@@ -39,6 +39,15 @@ flag the artifact's own geography decides and refuses a carried flag that
 disagrees with that geography. Both ladder gates fail a table that lacks a
 flag its geography decides.
 
+The rungs belong to the whole household table: one row without a block
+withholds the place rung from every row. A step that removes rows (a
+frozen-support or L0 selection) can therefore make a place-rule flag
+decidable, so it derives the flags again on the rows it keeps; deriving a
+support whose flags are already complete returns it unchanged. A step that
+must keep an artifact's columns and bytes, and so cannot write the flags,
+calls :func:`us_local_jurisdiction_artifact_receipt` instead, which refuses
+an artifact that lacks a flag its geography decides.
+
 A residence flag alone moves no tax: ``pa_philadelphia_wage_tax`` returns 0
 unless the person input ``pa_philadelphia_wage_tax_taxable_wages`` is
 nonzero. The second packaged registry, ``us_local_tax_inputs.json`` (its
@@ -51,13 +60,15 @@ work, wages or a claim is provisioned:
   default, because the nonresident (work-location) component has no source;
 - provision ``unavailable``: no source decides the input at microcosm's
   geography (a nonresident's earnings in Yonkers or Wilmington, Denver
-  occupational-privilege-tax months, the petition-claimed Philadelphia
-  reduced rate). It is never written, and the receipt says why.
+  occupational-privilege-tax months, the Philadelphia reduced rate a worker
+  claims after the year). It is never written, and the receipt says why.
 
 A line writes these with :func:`with_us_local_tax_inputs` once both the
 residence flag and the wages are final, which is after the wage transfers
 rather than at the geography step on the stacked pool.
-:func:`rederive_us_local_jurisdiction_flags` re-derives them with the flags.
+:func:`rederive_us_local_jurisdiction_flags` re-derives them with the flags,
+and :func:`us_local_jurisdiction_artifact_receipt` refuses an artifact that
+lacks or contradicts an input its own flags and wages decide.
 """
 
 from __future__ import annotations
@@ -571,16 +582,24 @@ def rederive_us_local_jurisdiction_flags(
     """Derive an existing artifact's flags from the geography it carries.
 
     For a step that exports or recalibrates an artifact rather than running a
-    geography line. A base H5 built before the flags existed carries none,
-    and exporting it as-is would leave the engine default (``False``) on
-    every resident. The rungs come from the artifact's own geography
-    (:func:`us_local_jurisdiction_rungs_present`). A flag the artifact
-    already carries must agree with that geography, or this raises:
-    re-deriving it would hide a corrupt artifact.
+    geography line, and for every step that then removes rows from it. A base
+    H5 built before the flags existed carries none, and exporting it as-is
+    would leave the engine default (``False``) on every resident. The rungs
+    come from the artifact's own geography
+    (:func:`us_local_jurisdiction_rungs_present`), so a selection that drops
+    every row without a block makes the place-rule flags decidable on the
+    rows it keeps. A flag the artifact already carries must agree with that
+    geography, or this raises: re-deriving it would hide a corrupt artifact.
 
     The local-tax inputs are then derived from the re-derived flags and the
     artifact's wages (:func:`with_us_local_tax_inputs`); a carried input that
     disagrees with the artifact's own flags and wages is refused the same way.
+
+    An artifact that already carries exactly the flags its rungs decide, as
+    boolean columns, and exactly the local-tax inputs those flags and its
+    wages decide, as float64 columns, comes back as the same object with the
+    same receipt that writing them again would give; writing them would only
+    copy every table.
 
     The receipt adds ``carried_flags``, the flags the artifact already held,
     ``local_tax_inputs``, the local-tax input receipt, and
@@ -589,44 +608,181 @@ def rederive_us_local_jurisdiction_flags(
 
     resolved = registry or packaged_us_local_jurisdiction_registry()
     household = frame.table("household")
+    person = frame.table("person")
     failures = us_local_jurisdiction_flag_failures(
-        household, person=frame.table("person"), registry=resolved
+        household, person=person, registry=resolved
     )
     if failures:
         raise ValueError(
             "The artifact carries local-jurisdiction flags that disagree with "
             "its own geography: " + "; ".join(failures)
         )
-    failures = us_local_tax_input_failures(
-        frame.table("person"), jurisdictions=resolved
-    )
+    failures = us_local_tax_input_failures(person, jurisdictions=resolved)
     if failures:
         raise ValueError(
             "The artifact carries local-tax inputs that disagree with its own "
             "residence flags and wages: " + "; ".join(failures)
         )
-    carried = sorted(
-        item.flag
-        for item in resolved.jurisdictions
-        if item.flag in frame.table(item.entity)
+    carried = _carried_flags(frame, resolved)
+    carried_tax_inputs = _carried_local_tax_inputs(frame)
+    rungs = us_local_jurisdiction_rungs_present(household)
+    values = us_local_jurisdiction_flag_values(
+        household, rungs=rungs, registry=resolved
     )
-    derived, receipt = with_us_local_jurisdiction_flags(
-        frame,
-        rungs=us_local_jurisdiction_rungs_present(household),
+    complete = set(carried) == set(values) and all(
+        frame.table(item.entity)[item.flag].dtype == np.dtype(bool)
+        for item in resolved.jurisdictions
+        if item.flag in values
+    )
+    if complete:
+        # Every carried flag agrees with the geography (checked above), and
+        # the carried set is the derivable set: writing them changes nothing.
+        derived = frame
+        receipt = us_local_jurisdiction_flag_receipt(
+            values,
+            rungs=rungs,
+            registry=resolved,
+            household_weights=frame.weights_for("household").values,
+        )
+    else:
+        derived, receipt = with_us_local_jurisdiction_flags(
+            frame, rungs=rungs, registry=resolved
+        )
+    receipt["carried_flags"] = carried
+    if derived is frame and _local_tax_inputs_complete(person, jurisdictions=resolved):
+        # The carried inputs agree with the flags and wages (checked above),
+        # and every input those flags decide is present in the dtype the rule
+        # writes: writing them changes nothing.
+        tax_input_receipt = _local_tax_input_receipt(frame, jurisdictions=resolved)
+    else:
+        derived, tax_input_receipt = with_us_local_tax_inputs(
+            derived, jurisdictions=resolved
+        )
+    receipt["local_tax_inputs"] = tax_input_receipt
+    receipt["carried_local_tax_inputs"] = carried_tax_inputs
+    return derived, receipt
+
+
+def us_local_jurisdiction_artifact_receipt(
+    frame: Frame,
+    *,
+    registry: UsLocalJurisdictionRegistry | None = None,
+) -> dict[str, Any]:
+    """Require an artifact to carry its flags and inputs already; return its receipt.
+
+    For a step that must keep an artifact's columns and bytes, so it cannot
+    write the flags or the local-tax inputs itself (the annual static-aging
+    lane copies its parent's source year and keeps its columns in every
+    projected year). The artifact must carry every flag its own geography
+    decides (:func:`us_local_jurisdiction_rungs_present`), each agreeing with
+    that geography, and no flag its rungs cannot decide. It must also carry
+    every local-tax input those flags decide, each agreeing with its rule on
+    the artifact's own flags and wages, and no input nothing decides
+    (:func:`us_local_tax_input_failures` with ``require_derivable``).
+    Otherwise this raises: the engine would default a missing flag to
+    ``False``, and a missing taxable-wage input to 0, on every resident. The
+    receipt has the shape :func:`rederive_us_local_jurisdiction_flags`
+    returns, and on such an artifact it equals the receipt re-deriving gives.
+    """
+
+    resolved = registry or packaged_us_local_jurisdiction_registry()
+    household = frame.table("household")
+    person = frame.table("person")
+    rungs = us_local_jurisdiction_rungs_present(household)
+    failures = us_local_jurisdiction_flag_failures(
+        household,
+        person=person,
+        required_rungs=rungs,
         registry=resolved,
     )
+    values = us_local_jurisdiction_flag_values(
+        household, rungs=rungs, registry=resolved
+    )
+    carried = _carried_flags(frame, resolved)
+    failures.extend(
+        f"{flag}: present, but this artifact's rungs {list(rungs)} do not decide it"
+        for flag in carried
+        if flag not in values
+    )
+    failures.extend(
+        us_local_tax_input_failures(
+            person, require_derivable=True, jurisdictions=resolved
+        )
+    )
+    if failures:
+        raise ValueError(
+            "The artifact lacks or contradicts local-jurisdiction flags or "
+            "local-tax inputs its own geography and wages decide: "
+            + "; ".join(failures)
+        )
+    receipt = us_local_jurisdiction_flag_receipt(
+        values,
+        rungs=rungs,
+        registry=resolved,
+        household_weights=frame.weights_for("household").values,
+    )
     receipt["carried_flags"] = carried
-    carried_tax_inputs = sorted(
+    receipt["local_tax_inputs"] = _local_tax_input_receipt(
+        frame, jurisdictions=resolved
+    )
+    receipt["carried_local_tax_inputs"] = _carried_local_tax_inputs(frame)
+    return receipt
+
+
+def _carried_flags(frame: Frame, registry: UsLocalJurisdictionRegistry) -> list[str]:
+    return sorted(
+        item.flag
+        for item in registry.jurisdictions
+        if item.flag in frame.table(item.entity)
+    )
+
+
+def _carried_local_tax_inputs(frame: Frame) -> list[str]:
+    return sorted(
         item.variable
         for item in packaged_us_local_tax_input_registry().inputs
         if item.variable in frame.table(item.entity)
     )
-    derived, tax_input_receipt = with_us_local_tax_inputs(
-        derived, jurisdictions=resolved
+
+
+def _local_tax_inputs_complete(
+    person: pd.DataFrame, *, jurisdictions: UsLocalJurisdictionRegistry
+) -> bool:
+    """Whether ``person`` already holds every local-tax input its flags decide.
+
+    True when every input the table's flags and wages decide is present,
+    agrees with its rule, and is stored as ``float64``, the dtype the rule
+    writes, and no other input is present. Writing the inputs then changes
+    no value, dtype or column.
+    """
+
+    registry = packaged_us_local_tax_input_registry()
+    if us_local_tax_input_failures(
+        person, require_derivable=True, registry=registry, jurisdictions=jurisdictions
+    ):
+        return False
+    return all(
+        person[item.variable].dtype == np.dtype(np.float64)
+        for item in registry.with_provision(LOCAL_TAX_INPUT_RESIDENT_WAGES)
+        if item.variable in person
     )
-    receipt["local_tax_inputs"] = tax_input_receipt
-    receipt["carried_local_tax_inputs"] = carried_tax_inputs
-    return derived, receipt
+
+
+def _local_tax_input_receipt(
+    frame: Frame, *, jurisdictions: UsLocalJurisdictionRegistry
+) -> dict[str, Any]:
+    """The receipt :func:`with_us_local_tax_inputs` gives ``frame``, unwritten.
+
+    It runs the same derivation on shallow copies and discards the tables, so
+    the receipt cannot drift from the one writing the inputs would give.
+    """
+
+    _tables, receipt = apply_us_local_tax_inputs(
+        {entity: frame.table(entity) for entity in frame.entities},
+        jurisdictions=jurisdictions,
+        household_weights=frame.weights_for("household").values,
+    )
+    return receipt
 
 
 def _person_household_positions(
@@ -1415,6 +1571,7 @@ __all__ = [
     "packaged_us_local_jurisdiction_registry",
     "packaged_us_local_tax_input_registry",
     "rederive_us_local_jurisdiction_flags",
+    "us_local_jurisdiction_artifact_receipt",
     "us_local_jurisdiction_flag_failures",
     "us_local_jurisdiction_flag_receipt",
     "us_local_jurisdiction_flag_values",

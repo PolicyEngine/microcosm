@@ -3,6 +3,10 @@
 Each projection starts from the same base frame. Only one projected year is
 held in memory at a time. The original H5 is copied byte for byte, and all later
 files retain its entity/column/row layout with an explicit ``_time_period``.
+No file adds a column, so the parent must already carry every local-jurisdiction
+flag its own geography decides, and every local-tax input those flags and its
+wages decide; the lane refuses a parent that lacks one before any model work.
+Each projected year re-derives the taxable-wage inputs from that year's wages.
 Run ``python -m microcosm.build.us_annual_static_aging --help``.
 """
 
@@ -21,12 +25,6 @@ from typing import Any
 
 import pandas as pd
 
-from microcosm.build.us_runtime.local_jurisdictions import (
-    LOCAL_TAX_INPUT_RESIDENT_WAGES,
-    packaged_us_local_tax_input_registry,
-    us_local_tax_input_failures,
-    us_resident_wage_tax_values,
-)
 from microcosm.calibrate import (
     SeriesProjection,
     ssa_population_projection,
@@ -52,6 +50,14 @@ def _rederive_local_tax_inputs(
     at base-year wages while the wages themselves grow. A base that does not
     carry an input gains none.
     """
+
+    # Imported here so that importing this module (for --help, or for the
+    # serializer registry's _write_year) does not load the us_runtime package.
+    from microcosm.build.us_runtime.local_jurisdictions import (
+        LOCAL_TAX_INPUT_RESIDENT_WAGES,
+        packaged_us_local_tax_input_registry,
+        us_resident_wage_tax_values,
+    )
 
     out = dict(tables)
     rederived: list[str] = []
@@ -84,6 +90,33 @@ def _json(path: Path, value: Any) -> None:
 def _check_pin(path: Path, expected: str) -> None:
     if len(expected) != 64 or _sha256(path) != expected:
         raise ValueError(f"SHA256 mismatch for {path}")
+
+
+def _parent_local_jurisdiction_flags(frame: Frame) -> dict:
+    """Require the parent to carry its local flags and inputs, with a receipt.
+
+    The lane copies the parent's base year byte for byte and keeps the
+    parent's columns in every projected year, so it cannot write a flag or a
+    local-tax input the parent lacks: the engine would default a flag to
+    ``False``, and a resident's taxable wages to 0, in every year.
+    """
+
+    # Imported here so that importing this module (for --help, or for the
+    # serializer registry's _write_year) does not load the us_runtime package.
+    from microcosm.build.us_runtime.local_jurisdictions import (
+        us_local_jurisdiction_artifact_receipt,
+    )
+
+    try:
+        return us_local_jurisdiction_artifact_receipt(frame)
+    except ValueError as error:
+        raise ValueError(
+            "The annual lane keeps its parent's columns and base-year bytes, so "
+            "it needs a parent that already carries every local-jurisdiction "
+            "flag its own geography decides and every local-tax input those "
+            "flags and its wages decide; rebuild the parent with them. "
+            f"{error}"
+        ) from error
 
 
 def _model_provenance(*, source: Path, commit: str, version: str) -> dict:
@@ -270,13 +303,8 @@ def build_annual_static_aging(
     ssa = Path(ssa_csv).expanduser().absolute()
     _check_pin(base, base_sha256)
     _check_pin(ssa, ssa_sha256)
-    model_kwargs = {
-        "source": Path(model_source),
-        "commit": model_commit,
-        "version": model_version,
-    }
-    model = _model_provenance(**model_kwargs)
-    runtime = _runtime_provenance()
+    # Read the parent before any model work, so a parent this lane cannot
+    # carry forward fails first.
     with pd.HDFStore(base, "r") as store:
         _period(store, base_year)
         tables = {
@@ -293,6 +321,14 @@ def build_annual_static_aging(
     frame = Frame(
         tables, US_SCHEMA, {"household": Weights(weights, WeightKind.CALIBRATED)}
     )
+    local_jurisdiction_flags = _parent_local_jurisdiction_flags(frame)
+    model_kwargs = {
+        "source": Path(model_source),
+        "commit": model_commit,
+        "version": model_version,
+    }
+    model = _model_provenance(**model_kwargs)
+    runtime = _runtime_provenance()
     base_tables = {
         entity: table.loc[:, columns[entity]]
         for entity, table in engine_tables(
@@ -301,13 +337,7 @@ def build_annual_static_aging(
     }
     _verify(base, base_tables, base_year)
     del tables, base_tables
-    local_tax_input_failures = us_local_tax_input_failures(frame.table("person"))
-    if local_tax_input_failures:
-        raise ValueError(
-            "Base local-tax inputs disagree with its residence flags and wages: "
-            + "; ".join(local_tax_input_failures)
-        )
-    demographics = ssa_population_projection(ssa, age_top=85, age_bands={80: 84})
+    demographics =ssa_population_projection(ssa, age_top=85, age_bands={80: 84})
     for year in range(base_year, end_year + 1):
         demographics.for_year(year)
     cells = list(demographics.cells)
@@ -335,6 +365,7 @@ def build_annual_static_aging(
             "parent_release": parent_release,
             "path": str(base),
             "sha256": base_sha256,
+            "local_jurisdiction_flags": local_jurisdiction_flags,
         },
         "inputs": {"ssa": {"path": str(ssa), "sha256": ssa_sha256}},
         "model": model,

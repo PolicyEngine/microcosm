@@ -10,7 +10,14 @@ Hypothesis):
 - derivation is deterministic and commutes with any reordering of household
   or person rows, and each person carries its household's value;
 - a line without a place rung never writes a place-rule flag, and missing or
-  malformed geography raises instead of yielding ``False``.
+  malformed geography raises instead of yielding ``False``;
+- deriving a selection of a derived support equals deriving the selected rows
+  from scratch, and leaves every flag the kept rows' geography decides;
+- deriving a support whose flags and local-tax inputs are already complete
+  returns it unchanged;
+- an artifact a step must keep unchanged passes the artifact receipt exactly
+  when it carries every flag and local-tax input its geography and wages
+  decide, and its receipt then equals the receipt re-deriving gives.
 """
 
 from __future__ import annotations
@@ -22,7 +29,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.us_runtime.geography_ladder import (
@@ -43,6 +50,7 @@ from microcosm.build.us_runtime.local_jurisdictions import (
     load_us_local_jurisdiction_registry,
     packaged_us_local_jurisdiction_registry,
     rederive_us_local_jurisdiction_flags,
+    us_local_jurisdiction_artifact_receipt,
     us_local_jurisdiction_flag_failures,
     us_local_jurisdiction_flag_values,
     us_local_jurisdiction_rungs_present,
@@ -59,6 +67,7 @@ from microcosm.frame import US_SCHEMA
 from test_support.microcosm_build.us_local_jurisdictions import (
     FIXTURE_BLOCK_BY_NAME,
     FIXTURE_BLOCKS,
+    WAGE_INPUT,
     FixtureBlock,
     block_ladder,
     households_on_blocks,
@@ -75,6 +84,8 @@ REGISTRY = packaged_us_local_jurisdiction_registry()
 HOUSEHOLD_FLAGS = ("in_denver", "in_wilmington", "in_yonkers")
 PERSON_FLAGS = ("pa_philadelphia_wage_tax_resident",)
 PLACE_FLAGS = ("in_wilmington", "in_yonkers")
+RESIDENT = "pa_philadelphia_wage_tax_resident"
+TAXABLE = "pa_philadelphia_wage_tax_taxable_wages"
 
 # The registry geographies, written out independently of the registry file:
 # a code mistyped there fails these oracles.
@@ -815,7 +826,27 @@ def _assigned_block_frame():
     frame = us_frame(
         households_on_blocks(_NAMES), person_inputs=[[{}, {}] for _ in _NAMES]
     )
-    return with_household_us_geography_ladder(frame, block_ladder(), seed=3)
+    # What the block line writes: the ladder's flags, then the local-tax inputs.
+    assigned, _receipt = with_us_local_tax_inputs(
+        with_household_us_geography_ladder(frame, block_ladder(), seed=3)
+    )
+    return assigned
+
+
+def _with_person_columns(frame, **columns):
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = tables["person"].assign(**columns)
+    return type(frame)(
+        tables, frame.schema, {"household": frame.weights_for("household")}
+    )
+
+
+def _without_person_columns(frame, *columns: str):
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = tables["person"].drop(columns=list(columns))
+    return type(frame)(
+        tables, frame.schema, {"household": frame.weights_for("household")}
+    )
 
 
 def test_gate_requires_every_flag_its_rungs_decide() -> None:
@@ -1006,3 +1037,325 @@ def test_rederiving_without_a_county_writes_no_flag() -> None:
         rederive_us_local_jurisdiction_flags(
             us_frame([{"state_fips": 36, "in_denver": False}])
         )
+
+
+# --------------------------------------------------------------------------- #
+# Selections of a pooled support, and artifacts a step must keep unchanged
+# --------------------------------------------------------------------------- #
+
+# ACS rows carry a county from the PUMA ladder and no place or block.
+_ACS_COUNTIES = ("08031", "36119", "42101", "10003", "06037")
+_POOLED_ROWS = st.one_of(
+    st.tuples(st.just("block"), st.sampled_from(_NAMES)),
+    st.tuples(st.just("acs"), st.sampled_from(_ACS_COUNTIES)),
+)
+
+
+def _pooled_household(row: tuple[str, str]) -> dict[str, object]:
+    kind, value = row
+    if kind == "block":
+        block = FIXTURE_BLOCK_BY_NAME[value]
+        return {
+            "state_fips": block.state_fips,
+            "county_fips": block.county_fips,
+            "place_fips": "" if block.place_fips == 0 else f"{block.place_fips:05d}",
+            "block_geoid": f"{block.block_geoid:015d}",
+        }
+    return {
+        "state_fips": int(value[:2]),
+        "county_fips": value,
+        "place_fips": None,
+        "block_geoid": None,
+    }
+
+
+def _pooled_frame(rows: list[tuple[str, str]]):
+    # Each household's first person earns and its second reports a loss, so
+    # a Philadelphia household's taxable wages are neither all 0 nor all its
+    # wages.
+    return us_frame(
+        [_pooled_household(row) for row in rows],
+        person_inputs=[
+            [{WAGE_INPUT: 1_000.0 * (index + 1)}, {WAGE_INPUT: -250.0}]
+            for index in range(len(rows))
+        ],
+        weights=np.arange(1, len(rows) + 1, dtype=np.float64),
+    )
+
+
+def _select_households(frame, positions: list[int]):
+    """Keep the households at ``positions``, as a frozen or L0 support does."""
+
+    kept = frame.table("household")["household_id"].to_numpy()[positions]
+    return frame.select(frame.table("person")["person_household_id"].isin(kept))
+
+
+@st.composite
+def _pool_and_selection(draw) -> tuple[list[tuple[str, str]], list[int]]:
+    rows = draw(st.lists(_POOLED_ROWS, min_size=1, max_size=10))
+    keep = draw(st.sets(st.integers(0, len(rows) - 1), min_size=1))
+    return rows, sorted(keep)
+
+
+_CARRIED_KEYS = ("carried_flags", "carried_local_tax_inputs")
+
+
+def _without_carried(receipt: dict[str, object]) -> dict[str, object]:
+    return {key: value for key, value in receipt.items() if key not in _CARRIED_KEYS}
+
+
+def _flag_receipt(receipt: dict[str, object]) -> dict[str, object]:
+    """The part of a re-derivation receipt that writing the flags alone gives."""
+
+    return {
+        key: value
+        for key, value in _without_carried(receipt).items()
+        if key != "local_tax_inputs"
+    }
+
+
+def _derived_flags(receipt: dict[str, object]) -> list[str]:
+    return sorted(
+        flag
+        for flag, entry in receipt["flags"].items()
+        if entry["status"] == JURISDICTION_FLAG_DERIVED
+    )
+
+
+@settings(max_examples=80, deadline=None)
+@example(case=([("block", "yonkers"), ("acs", "08031")], [0]))
+@given(case=_pool_and_selection())
+def test_rederiving_after_a_selection_equals_deriving_the_kept_rows(case) -> None:
+    # Invariant: for every pooled support and every non-empty selection of its
+    # households, deriving the selection of a derived support gives the same
+    # tables and receipt as deriving the selected rows from scratch, and the
+    # result carries every flag its own geography decides. Selection alone
+    # can break the last property: the rungs belong to the whole table, so
+    # dropping every row without a block makes the place-rule flags decidable.
+    rows, keep = case
+    frame = _pooled_frame(rows)
+    derived, derived_receipt = rederive_us_local_jurisdiction_flags(frame)
+    selected = _select_households(derived, keep)
+
+    rederived, receipt = rederive_us_local_jurisdiction_flags(selected)
+    fresh, fresh_receipt = rederive_us_local_jurisdiction_flags(
+        _select_households(frame, keep)
+    )
+
+    for entity in ("household", "person"):
+        pd.testing.assert_frame_equal(
+            rederived.table(entity), fresh.table(entity), check_like=True
+        )
+    assert _without_carried(receipt) == _without_carried(fresh_receipt)
+    complete = us_local_jurisdiction_artifact_receipt(rederived)
+    assert _without_carried(complete) == _without_carried(receipt)
+    assert complete["carried_flags"] == _derived_flags(receipt)
+    # Every pooled row has a county, so the Philadelphia flag, and with it the
+    # taxable wages, is always decided.
+    assert complete["carried_local_tax_inputs"] == [TAXABLE]
+    if receipt["rungs"] != derived_receipt["rungs"]:
+        # Only a gain is possible: the selection turned the place rung on.
+        assert derived_receipt["rungs"] == list(PUMA_GEOGRAPHY_RUNGS)
+        assert receipt["rungs"] == list(BLOCK_GEOGRAPHY_RUNGS)
+        with pytest.raises(ValueError, match="in_yonkers: absent"):
+            us_local_jurisdiction_artifact_receipt(selected)
+
+
+@settings(max_examples=60, deadline=None)
+@given(case=_pool_and_selection())
+def test_rederiving_a_complete_support_returns_it_unchanged(case) -> None:
+    # Invariant: re-deriving a support whose flags and local-tax inputs are
+    # already complete returns the same object with the receipt writing them
+    # would give.
+    rows, _keep = case
+    derived, _receipt = rederive_us_local_jurisdiction_flags(_pooled_frame(rows))
+
+    again, again_receipt = rederive_us_local_jurisdiction_flags(derived)
+    written, written_receipt = with_us_local_jurisdiction_flags(
+        derived,
+        rungs=us_local_jurisdiction_rungs_present(derived.table("household")),
+    )
+    rewritten, tax_input_receipt = with_us_local_tax_inputs(derived)
+
+    assert again is derived
+    for entity in ("household", "person"):
+        pd.testing.assert_frame_equal(again.table(entity), written.table(entity))
+        pd.testing.assert_frame_equal(again.table(entity), rewritten.table(entity))
+    assert _flag_receipt(again_receipt) == written_receipt
+    assert again_receipt["local_tax_inputs"] == tax_input_receipt
+    assert again_receipt["carried_flags"] == _derived_flags(written_receipt)
+    assert again_receipt["carried_local_tax_inputs"] == [TAXABLE]
+
+
+@settings(max_examples=60, deadline=None)
+@given(case=_pool_and_selection())
+def test_artifact_receipt_accepts_exactly_what_rederiving_writes(case) -> None:
+    # Invariant: for every pooled support and selection, the support that
+    # re-deriving writes passes the artifact receipt, and its receipt equals
+    # the one re-deriving it again gives. Without the taxable wages its
+    # Philadelphia flag decides, or with a resident's taxable wages off by
+    # one dollar, the same support fails instead: the engine would tax that
+    # resident on the wrong base in every year a step carries it forward.
+    rows, keep = case
+    derived, _receipt = rederive_us_local_jurisdiction_flags(
+        _select_households(_pooled_frame(rows), keep)
+    )
+
+    receipt = us_local_jurisdiction_artifact_receipt(derived)
+    again, again_receipt = rederive_us_local_jurisdiction_flags(derived)
+
+    assert again is derived
+    assert receipt == again_receipt
+    with pytest.raises(ValueError, match=f"{TAXABLE}: absent, but {RESIDENT}"):
+        us_local_jurisdiction_artifact_receipt(
+            _without_person_columns(derived, TAXABLE)
+        )
+    person = derived.table("person")
+    off = person[TAXABLE].to_numpy() + np.where(person[RESIDENT], 1.0, 0.0)
+    if person[RESIDENT].any():
+        with pytest.raises(ValueError, match=f"{TAXABLE}: [0-9]+/[0-9]+ person row"):
+            us_local_jurisdiction_artifact_receipt(
+                _with_person_columns(derived, **{TAXABLE: off})
+            )
+
+
+def test_rederiving_writes_the_inputs_a_support_with_complete_flags_lacks() -> None:
+    # Complete flags alone do not return the support unchanged: the taxable
+    # wages its Philadelphia flag decides must be there too.
+    frame = us_frame(
+        households_on_blocks(_NAMES),
+        person_inputs=[[{WAGE_INPUT: 5_000.0}, {WAGE_INPUT: -10.0}] for _ in _NAMES],
+    )
+    flags_only = with_household_us_geography_ladder(frame, block_ladder(), seed=3)
+
+    rederived, receipt = rederive_us_local_jurisdiction_flags(flags_only)
+
+    assert rederived is not flags_only
+    assert TAXABLE not in flags_only.table("person")
+    person = rederived.table("person")
+    np.testing.assert_array_equal(
+        person[TAXABLE].to_numpy(),
+        np.where(person[RESIDENT], np.maximum(person[WAGE_INPUT], 0.0), 0.0),
+    )
+    assert person[TAXABLE].max() == 5_000.0
+    assert receipt["carried_flags"] == sorted(EXPECTED_RULES)
+    assert receipt["carried_local_tax_inputs"] == []
+    assert rederive_us_local_jurisdiction_flags(rederived)[0] is rederived
+
+
+def test_rederiving_rewrites_taxable_wages_stored_without_float64() -> None:
+    assigned = _assigned_block_frame()
+    carried = _with_person_columns(
+        assigned, **{TAXABLE: assigned.table("person")[TAXABLE].astype(np.float32)}
+    )
+
+    rederived, receipt = rederive_us_local_jurisdiction_flags(carried)
+
+    assert rederived is not carried
+    assert rederived.table("person")[TAXABLE].dtype == np.float64
+    assert receipt["carried_local_tax_inputs"] == [TAXABLE]
+
+
+def test_rederiving_rewrites_a_carried_flag_stored_without_a_boolean_dtype() -> None:
+    assigned = _assigned_block_frame()
+    tables = {entity: assigned.table(entity) for entity in assigned.entities}
+    tables["household"] = tables["household"].assign(
+        in_denver=tables["household"]["in_denver"].astype(object)
+    )
+    carried = type(assigned)(
+        tables, assigned.schema, {"household": assigned.weights_for("household")}
+    )
+
+    rederived, receipt = rederive_us_local_jurisdiction_flags(carried)
+
+    assert rederived is not carried
+    assert rederived.table("household")["in_denver"].dtype == bool
+    assert receipt["carried_flags"] == sorted(EXPECTED_RULES)
+
+
+def test_artifact_receipt_refuses_an_artifact_without_the_flags_it_decides() -> None:
+    assigned = _assigned_block_frame()
+
+    with pytest.raises(ValueError, match="lacks or contradicts") as refused:
+        us_local_jurisdiction_artifact_receipt(_without_flags(assigned))
+
+    for flag in EXPECTED_RULES:
+        assert f"{flag}: absent, but this table's" in str(refused.value)
+
+
+@pytest.mark.parametrize("flag", sorted(EXPECTED_RULES))
+def test_artifact_receipt_refuses_a_flag_that_disagrees(flag: str) -> None:
+    assigned = _assigned_block_frame()
+    tables = {entity: assigned.table(entity) for entity in assigned.entities}
+    entity = "person" if flag in PERSON_FLAGS else "household"
+    tables[entity] = tables[entity].assign(**{flag: ~tables[entity][flag]})
+    corrupt = type(assigned)(
+        tables, assigned.schema, {"household": assigned.weights_for("household")}
+    )
+
+    with pytest.raises(ValueError, match=f"{flag}: [0-9]+/[0-9]+ {entity} row"):
+        us_local_jurisdiction_artifact_receipt(corrupt)
+
+
+def test_artifact_receipt_refuses_a_place_flag_its_rungs_cannot_decide() -> None:
+    # The ACS row stores its missing place and block as empty strings: the
+    # stored in_yonkers agrees with the place rule, but no place rung
+    # decided it for that row.
+    households = [
+        {
+            "state_fips": 36,
+            "county_fips": "36119",
+            "place_fips": "84000",
+            "block_geoid": "361190001001000",
+        },
+        {"state_fips": 36, "county_fips": "36119", "place_fips": "", "block_geoid": ""},
+    ]
+    derived, _receipt = rederive_us_local_jurisdiction_flags(
+        us_frame(households, person_inputs=[[{}], [{}]])
+    )
+    tables = {entity: derived.table(entity) for entity in derived.entities}
+    tables["household"] = tables["household"].assign(in_yonkers=[True, False])
+    carrying = type(derived)(
+        tables, derived.schema, {"household": derived.weights_for("household")}
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"in_yonkers: present, but this artifact's rungs \['county'\] do not",
+    ):
+        us_local_jurisdiction_artifact_receipt(carrying)
+    # Re-deriving removes it instead.
+    rederived, receipt = rederive_us_local_jurisdiction_flags(carrying)
+    assert "in_yonkers" not in rederived.table("household")
+    assert receipt["flags"]["in_yonkers"]["status"] == JURISDICTION_FLAG_UNAVAILABLE
+
+
+def test_artifact_receipt_matches_the_rederived_receipt_on_a_complete_artifact() -> (
+    None
+):
+    assigned = _assigned_block_frame()
+
+    receipt = us_local_jurisdiction_artifact_receipt(assigned)
+
+    assert receipt == rederive_us_local_jurisdiction_flags(assigned)[1]
+    assert receipt["carried_flags"] == sorted(EXPECTED_RULES)
+    assert receipt["carried_local_tax_inputs"] == [TAXABLE]
+    assert receipt["local_tax_inputs"]["inputs"][TAXABLE]["status"] == (
+        JURISDICTION_FLAG_DERIVED
+    )
+    # An artifact with no county decides no flag, so it carries none, and
+    # nothing decides its taxable wages either.
+    bare = us_local_jurisdiction_artifact_receipt(us_frame([{"state_fips": 36}]))
+    assert bare["rungs"] == []
+    assert bare["carried_flags"] == []
+    assert bare["carried_local_tax_inputs"] == []
+    assert bare["local_tax_inputs"]["inputs"][TAXABLE]["status"] == (
+        JURISDICTION_FLAG_UNAVAILABLE
+    )
+
+
+def test_artifact_receipt_refuses_taxable_wages_no_flag_decided() -> None:
+    carrying = us_frame([{"state_fips": 36}], person_inputs=[[{TAXABLE: 0.0}]])
+
+    with pytest.raises(ValueError, match=f"{TAXABLE}: present, but {RESIDENT}"):
+        us_local_jurisdiction_artifact_receipt(carrying)

@@ -351,7 +351,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1259's recipient-share bound in puf_support moves it again.
             # microcosm#1261's entity split of line 32 moves it too.
             # The local-tax derive operator (with_us_local_tax_inputs) moves it.
-            "spec_sha256": "c69a4313618e0099e9d4dbeb18af80e7a3aac797c0263bd0e4f16d87b442af0e",
+            "spec_sha256": 'c58b0c1098432004abc376e5f58944f3d352b55336d330d7d9afe5006ee044e7',
         },
     }
 
