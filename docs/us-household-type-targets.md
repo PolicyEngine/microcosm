@@ -70,9 +70,10 @@ specific filing status.
 | `hhs_acf_liheap.fy2024.national_profile` | `households_served`, `state_programs`, national | FY2024 | Assisted households only |
 | `irs_soi.ty2022.historic_table_2.us` and `.state_broad.<postal>` | All-status return counts, national and 51 states/DC | TY2022 | All tax units rather than specific statuses |
 | `irs_soi.ty2023.historic_table_2.state_agi.<postal>` | All-status return counts, four high-AGI bands per state/DC, rebased to state controls | TY2023 | Income distribution, rather than filing-status distribution |
-| `irs_soi.ty2023.state_2022.us.return_count` and `.eitc_three_or_more_children_returns` | National all returns and EITC returns with three or more qualifying children | TY2023 | All-status total or receipt subset |
+| `irs_soi.ty2023.state_2022.us.return_count` and `.eitc_three_or_more_children_returns` | National all returns and EITC returns with three or more qualifying children | TY2022 data (`22in54us.xlsx`), labelled tax year 2023 in the feed | All-status total or receipt subset |
 | `irs_soi.ty2023.table_1_1`, `.table_1_2.all_returns`, `.table_4_3.all_returns_excluding_dependents` | National all-status return counts, including the Table 4.3 dependent exclusion | TY2023 | No status split; Table 1.2 supplies the duplicated all-status returns and AGI |
 | `irs_soi.ty2022.historic_table_2.us` | National all-status CTC claims and amount | TY2022 | Superseded by the newer Table 1.3 status partition; both old aggregates receive reviewed exclusions |
+| `irs_soi.ty2022.historic_table_2.state_broad.<postal>` | All-status CTC claims and amount, 51 states/DC | TY2022 | The same credit vectors split by state; they stay bound beside the status partition (see below) |
 
 The new eight ACS cells add household composition constraints; the sixteen
 SOI cells split the existing family's universe by status. The two Table 1.3
@@ -85,9 +86,26 @@ partition replaces these two aggregates. This corrects the design's missing
 overlap and explains why the net count increase is 22 rather than 24.
 The profile gate now requires all four national Table 1.3 CTC amount cells.
 The existing CTC critical-fit selectors cover each new status count and
-amount, retaining their default 15% tolerance, the existing incumbent-improvement
-rule and the older names for historical releases.
-Other pre-existing SOI vintage choices stay outside this change.
+amount, keeping their default 15% tolerance and the older names for
+historical releases. The incumbent-improvement rule lets a row past 15% pass
+only if three things hold: the incumbent release carries the same row with
+the same target, the new fit improves on the incumbent's, and the new error
+is within the 25% hard stop. No incumbent carries the status rows yet, so the
+first release that binds them must fit each one within 15%.
+
+The state Historic Table 2 CTC count and amount cells
+(`irs_soi.ty2022.historic_table_2.state_broad.<postal>.all.ctc_claims` and
+`.ctc_amount`) split the same vectors by state, and they stay bound. Their 51
+claim cells sum to 37,955,640, 2.6% below the status cells' 38,949,527. The
+retired national cell was 0.3% above the states. Aged to 2024, the state
+amounts sum to $92.56 billion and the status cells to $91.78 billion: here
+the states are 0.85% higher, the opposite direction. The ACS-local lane
+selects the same state cells as targets, so retiring or rebasing them here
+would change that lane's targets. This change keeps them and leaves that
+choice to the re-pin that moves both Chronicle pins together. The state
+refundable CTC cells share a vintage with the national refundable cells, so
+they don't conflict. Other pre-existing SOI vintage choices stay outside this
+change.
 
 ## Materializer and household universe
 
