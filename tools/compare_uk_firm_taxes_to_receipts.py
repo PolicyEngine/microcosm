@@ -91,15 +91,18 @@ VAT_IN_SAMPLE_CAVEAT = (
 )
 
 PAYBILL_ASSUMED_CAVEAT = (
-    "Assumed input, not a validation: firm_paybill is not observed, and this "
-    "build does not set it. Any total here rests on a paybill assumed outside "
-    "the build, so agreement or disagreement reflects that assumption, not the "
-    "model."
+    "Assumed input, not a validation: firm_paybill is not observed. It is the "
+    "generator's headcount times the ONS ASHE 2025 section mean annual gross "
+    "pay (all employee jobs), with working proprietors counted as employees "
+    "unless the build is given --bpe-dir (which takes them out), and "
+    "out-of-frame zero-turnover traders included, so agreement or "
+    "disagreement here reflects that assumption, not the model."
 )
 
 PAY_SPLIT_UNSET_CAVEAT = (
     "The pay-distribution inputs (firm_employees_below_secondary_threshold, "
-    "firm_paybill_below_secondary_threshold) are unset, so policyengine-uk "
+    "firm_paybill_below_secondary_threshold) are unset unless the build is "
+    "given --pay-distribution-dir; when unset, policyengine-uk "
     "takes the Class 1 base as paybill less headcount times the secondary "
     "threshold (an average-pay approximation), which understates the base "
     "where some staff earn below the threshold."
@@ -121,13 +124,14 @@ MODEL_CAVEATS: Mapping[str, str] = {
         + " Model: employer Class 1 secondary NICs after the Employment "
         "Allowance, accrued; official: cash, and also includes Class 1A "
         "(benefits in kind), so the official figure is larger in concept. "
-        "Employment Allowance: firm_is_single_director_company is unset, so no "
-        "firm is excluded as a single-director company. ONS statuses 4-6 are "
-        "marked firm_is_public_body (assumed) and excluded; employers with "
-        "secondary NICs "
-        "of £100,000 or more in the prior year are excluded only through "
-        "policyengine-uk's prior-year input, which falls back to the current "
-        "year. The allowance is likely overstated. Employers outside the generated VAT/PAYE frame (e.g. "
+        "Employment Allowance: unless the build sets the assumed flags "
+        "(--employment-allowance-flags), firm_is_single_director_company and "
+        "firm_claims_employment_allowance are left at their defaults, so no firm "
+        "is excluded as a single-director company or as having no employees. "
+        "ONS statuses 4-6 are marked firm_is_public_body (assumed) and "
+        "excluded; employers with secondary NICs of £100,000 or more in the prior year are excluded "
+        "only through policyengine-uk's prior-year input, which falls back to "
+        "the current year. The allowance is likely overstated. Employers outside the generated VAT/PAYE frame (e.g. "
         "households employing domestic staff) pay into the official total."
     ),
     "apprenticeship_levy": (
