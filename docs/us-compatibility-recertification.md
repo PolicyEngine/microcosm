@@ -350,6 +350,11 @@ recorded commit.
   nothing measured.
 - **Not numerical acceptance.** The replay proves loading; the drift reports
   movement; neither is a calibration to the new engine.
+- **Carried diagnostics.** The child republishes the parent's declared release
+  files byte for byte, so a `reform_validation.json` or
+  `reform_coverage_smoke.json` among them keeps the parent engine's scores.
+  When the parent used a policyengine-us version before 2.29.9, see the
+  [child tax credit order dependence](us-known-issues.md#child-tax-credit-order-dependence-on-policyengine-us-221).
 
 ## Local checks
 
