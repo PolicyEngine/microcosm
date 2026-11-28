@@ -48,6 +48,9 @@ from microcosm.build.us_runtime.target_aging import (
     age_us_dollar_targets,
     enforce_period_contract,
 )
+from microcosm.build.us_runtime.target_sets import (
+    require_declared_us_target_levels,
+)
 from microcosm.calibrate import (
     CalibrationHierarchy,
     CalibrationHierarchySeed,
@@ -474,11 +477,17 @@ def compile_us_fiscal_target_registry(
             materialized_facts,
             target_period=target_period,
         )
-    return enforce_period_contract(
+    registry = enforce_period_contract(
         registry,
         target_period=target_period,
         allow_unaged_dollar_targets=allow_unaged_dollar_targets,
     )
+    # The level contract: every compiled target has a level that the US level
+    # rule declares (us/spec/target_sets.yaml). It runs here, where the targets
+    # are compiled, so a new level in a feed stops a build before the build
+    # loads a frame or runs the engine (microcosm#1728).
+    require_declared_us_target_levels(registry.specs)
+    return registry
 
 
 def us_fiscal_target_exclusion_receipt(
@@ -766,6 +775,13 @@ def _derived_chip_enrollment_metadata(
     state_fips = combined_spec.metadata.get("state_fips")
     if state_fips:
         metadata["state_fips"] = state_fips
+    # The derived row is at the level of the two rows it is derived from. The
+    # compile's level contract needs a level on every compiled target
+    # (require_declared_us_target_levels); before it, this row had none and
+    # read as "unspecified".
+    level = combined_spec.metadata.get("ledger_geography_level")
+    if level:
+        metadata["ledger_geography_level"] = level
     return metadata
 
 

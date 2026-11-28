@@ -568,8 +568,10 @@ for each mode, and the country's level rule (microcosm#1728, microcosm#1759).
 The schema is country-free, and the UK and the US both ship the file. The
 release tools read the typed domain themselves through
 `country_spec.load_country_target_sets`. Each `description` and `rationale` is
-documentation; the rest is normative. It is the one typed US file that is
-written by hand: the constants-era code never held it. See
+documentation; the rest is normative. A clause's `left_out_levels` is a list
+of `{level, rationale}`: the level is normative, and its reason is
+documentation. It is the one typed US file that is written by hand: the
+constants-era code never held it. See
 [US target sets](us-target-sets.md) and [UK target sets](uk-target-sets.md).
 
 ### publication.yaml

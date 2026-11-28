@@ -4,9 +4,9 @@
     "version": 1
   },
   "country": "us",
-  "documentation_sha256": "3342f5315eeef08e5d2e91f29c9d06e6f8e5e065dfdb0222c8de573716bf0a97",
+  "documentation_sha256": "999cf34e11dd027eed73ad2f228425a5407aca04b3a4419cc057502616886691",
   "field_usage": {
-    "authored_normative_field_count": 32771,
+    "authored_normative_field_count": 32791,
     "claim_count": 49,
     "claims": [
       {
@@ -691,8 +691,8 @@
         "legacy_sinks": [],
         "mode": "front_end_validation",
         "pointer_class": "all",
-        "pointer_count": 144,
-        "pointer_sha256": "476b22fb8944797601151d253e4a1f1c545d1e49029dc3d391f0b7ff89733b6d",
+        "pointer_count": 164,
+        "pointer_sha256": "c1a9245821b6dd9abc1e16c2a9548ab4e7b5dd160fbc948dcf4830256deba0e0",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1target_sets.yaml",
@@ -772,20 +772,20 @@
         "verifier": "vintages"
       }
     ],
-    "configuration_field_count": 42557,
-    "consumed_field_count": 42557,
+    "configuration_field_count": 42577,
+    "consumed_field_count": 42577,
     "generation0_effect_counts": {
       "legacy_behavior": 38780,
-      "no_generation0_effect": 3777
+      "no_generation0_effect": 3797
     },
     "mode_counts": {
       "compiler_semantic": 27674,
-      "front_end_validation": 511,
+      "front_end_validation": 531,
       "identity_only": 103,
       "legacy_behavior": 14269
     },
     "multiple_primary_use_field_count": 0,
-    "pointer_inventory_sha256": "7c37171ae40e7e9f43e9ecf36937cbd0a907b5516868b45dc3d9cf7ddec12d4d",
+    "pointer_inventory_sha256": "f1d419987535467fea0ea54d1ef29bbc87832e3c101f2cef142300b44726fc54",
     "resolved_binding_field_count": 9786,
     "unused_field_count": 0
   },
@@ -2599,7 +2599,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "e76daa6c13870a3d09a3201321ffbd5d55e27023578c69e3be20ed7685c0c220"
+      "spec_sha256": "e2c6a7b443e815fa13790439f9ec4505c0ddd569bc0bc5aed3bf6c5d33a98a2d"
     }
   },
   "report_schema_version": 3,
@@ -2609,7 +2609,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "e76daa6c13870a3d09a3201321ffbd5d55e27023578c69e3be20ed7685c0c220"
+    "spec_sha256": "e2c6a7b443e815fa13790439f9ec4505c0ddd569bc0bc5aed3bf6c5d33a98a2d"
   },
   "status": "pass"
 }

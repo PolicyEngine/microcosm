@@ -15,9 +15,11 @@ import pytest
 
 from microcosm.calibrate.target_sets import (
     UNSPECIFIED_LEVEL,
+    TargetLevelError,
     TargetSetDeclarationError,
     clause_predicate,
     load_target_set_declarations,
+    require_declared_levels,
     select_by_levels,
     select_target_set,
     target_set_census,
@@ -98,6 +100,10 @@ DECLARATIONS = {
                             "id": "tax",
                             "families": ["tax"],
                             "levels": ["state"],
+                            "left_out_levels": [
+                                {"level": "country", "rationale": "r"},
+                                {"level": "district", "rationale": "r"},
+                            ],
                             "metadata": {
                                 "state": {"present": True},
                                 "role": {"not_equals": "band"},
@@ -124,6 +130,7 @@ DECLARATIONS = {
                             "id": "tax",
                             "families": ["tax"],
                             "levels": ["state", "district"],
+                            "left_out_levels": [{"level": "country", "rationale": "r"}],
                             "metadata": {"state": {"present": True}},
                             "rule": "shares",
                             "rationale": "r",
@@ -346,14 +353,10 @@ def test_a_selection_counts_the_specs_it_leaves_out_by_level() -> None:
 
     declarations = _declarations()
     state = declarations.declaration("local", "state")
-    county_benefit = _spec("county_benefit", "benefit", level="county", state="06")
-    specs = (*SPECS, county_benefit)
 
-    selection = select_target_set(state, specs)
+    selection = select_target_set(state, SPECS)
 
-    assert "county_benefit" not in _names(selection.specs)
     assert dict(selection.left_out_by_level) == {
-        ("benefit", "county"): 1,
         ("tax", "country"): 1,
         ("tax", "district"): 1,
     }
@@ -363,17 +366,16 @@ def test_a_selection_counts_the_specs_it_leaves_out_by_level() -> None:
     assert "ca_tax" not in _names(selection.specs)
 
     # Only the active clauses count.
-    only_tax = select_target_set(state, specs, clause_ids=["tax"])
-    assert dict(only_tax.left_out_by_level) == {
-        ("tax", "country"): 1,
-        ("tax", "district"): 1,
-    }
+    only_benefit = select_target_set(state, SPECS, clause_ids=["benefit"])
+    assert dict(only_benefit.left_out_by_level) == {}
     # A mode that lists no level reads no level and leaves none out.
-    everything = select_target_set(declarations.declaration("national", "all"), specs)
+    everything = select_target_set(declarations.declaration("national", "all"), SPECS)
     assert dict(everything.left_out_by_level) == {}
 
     # With one clause for each level, a subset of the clauses leaves out the
     # rows of the other levels, and every clause together leaves out none.
+    # The clauses that the run turned off still declare their levels, so the
+    # subset is not refused.
     level_mode = _level_mode()
     rows = (
         _spec("a", "tax", level="country"),
@@ -384,6 +386,214 @@ def test_a_selection_counts_the_specs_it_leaves_out_by_level() -> None:
     assert _names(subset.specs) == ["a"]
     assert dict(subset.left_out_by_level) == {("benefit", "la"): 1, ("tax", "la"): 1}
     assert dict(select_target_set(level_mode, rows).left_out_by_level) == {}
+
+
+def test_a_selection_refuses_a_level_that_no_clause_keeps_or_leaves_out() -> None:
+    """The case of the review of microcosm#1755: a county row of a family
+    whose clause keeps the state level. The clause must state the county
+    level: keep it, or leave it out with a reason."""
+
+    state = _declarations().declaration("local", "state")
+    county = (
+        _spec("county_benefit", "benefit", level="county", state="06"),
+        _spec("county_benefit_2", "benefit", level="county", state="06"),
+        _spec("county_tax", "tax", level="county", state="06"),
+    )
+
+    with pytest.raises(TargetLevelError) as refusal:
+        select_target_set(state, (*SPECS, *county))
+
+    message = str(refusal.value)
+    assert message.startswith("local/state: 3 target(s) are at a level that no clause")
+    # One error names every family and level, with a count and target names.
+    assert (
+        "- family 'benefit', level 'county': 2 target(s) "
+        "('county_benefit', 'county_benefit_2')" in message
+    )
+    assert "- family 'tax', level 'county': 1 target(s) ('county_tax')" in message
+    assert "left_out_levels" in message
+    # A clause that is off for the run does not refuse: no active clause
+    # names the family of its rows.
+    only_tax = select_target_set(state, (*SPECS, *county[:2]), clause_ids=["tax"])
+    assert ("benefit", "county") not in only_tax.left_out_by_level
+
+    # The reviewed edit: each clause leaves the county level out with a reason.
+    declared = _declarations(
+        products__local__modes__state__compiled__benefit__left_out_levels=[
+            {
+                "level": "county",
+                "rationale": "The local surface has no county benefit row.",
+            }
+        ],
+        products__local__modes__state__compiled__tax__left_out_levels=[
+            {"level": "country", "rationale": "r"},
+            {"level": "district", "rationale": "r"},
+            {"level": "county", "rationale": "r"},
+        ],
+    ).declaration("local", "state")
+    selection = select_target_set(declared, (*SPECS, *county))
+    assert dict(selection.left_out_by_level) == {
+        ("benefit", "county"): 2,
+        ("tax", "country"): 1,
+        ("tax", "county"): 1,
+        ("tax", "district"): 1,
+    }
+    assert declared.clause("benefit").left_out_levels == {
+        "county": "The local surface has no county benefit row."
+    }
+    # The kept rows are the same with and without the county rows.
+    assert _names(selection.specs) == _names(select_target_set(state, SPECS).specs)
+
+
+@pytest.mark.parametrize(
+    ("left_out", "message"),
+    [
+        ([], "must be a nonempty list of levels with a rationale"),
+        ({"country": {"rationale": "r"}}, "must be a nonempty list of levels"),
+        (["country"], "must be an object"),
+        ([{"level": "country"}], "rationale"),
+        ([{"rationale": "r"}], "level"),
+        ([{"level": "country", "rationale": "r", "note": "n"}], "note"),
+        ([{"level": "country", "rationale": " "}], "rationale"),
+        ([{"level": "", "rationale": "r"}], "level"),
+        (
+            [
+                {"level": "country", "rationale": "r"},
+                {"level": "country", "rationale": "again"},
+            ],
+            "repeats the level 'country'",
+        ),
+        (
+            [{"level": "state", "rationale": "r"}],
+            r"names \['state'\], which the clause also keeps",
+        ),
+    ],
+)
+def test_malformed_left_out_levels_are_refused(left_out, message) -> None:
+    with pytest.raises(TargetSetDeclarationError, match=message):
+        _declarations(
+            products__local__modes__state__compiled__tax__left_out_levels=left_out
+        )
+
+
+def test_a_clause_that_keeps_every_level_leaves_none_out() -> None:
+    with pytest.raises(TargetSetDeclarationError, match="needs a list of levels"):
+        _declarations(
+            products__national__modes__all__compiled__all__left_out_levels=[
+                {"level": "country", "rationale": "r"}
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "where"),
+    [
+        (
+            "products__local__modes__state__compiled__tax__levels",
+            ["state", "stat"],
+            r"compiled\[1\]\.levels: names \['stat'\]",
+        ),
+        (
+            "products__local__modes__state__compiled__tax__left_out_levels",
+            [{"level": "county", "rationale": "r"}],
+            r"compiled\[1\]\.left_out_levels: names \['county'\]",
+        ),
+        (
+            "products__local__modes__state__built__population__levels",
+            {"state": "state", "cd": "puma"},
+            r"built\[0\]\.levels: names \['puma'\]",
+        ),
+    ],
+)
+def test_a_closed_rule_refuses_a_level_name_it_does_not_declare(
+    path, value, where
+) -> None:
+    """A misspelled level stops the load. With an open rule it would keep, or
+    leave out, nothing, and no step would say so."""
+
+    closed = {
+        "keys": ["level", "geo"],
+        "values": ["country", "state", "district"],
+        "conflict": "refuse",
+        "rationale": "r",
+    }
+    assert _declarations(level_rule=closed).level_rule.values == frozenset(
+        closed["values"]
+    )
+    with pytest.raises(TargetSetDeclarationError, match=where) as refusal:
+        _declarations(level_rule=closed, **{path: value})
+    assert "which the level rule does not declare" in str(refusal.value)
+    # The open rule of the toy declarations takes the same names.
+    _declarations(**{path: value})
+
+
+def test_the_level_check_refuses_every_bad_target_in_one_error() -> None:
+    """The check a country runs where its targets are compiled."""
+
+    rule = _level_mode().level_rule
+    good = (
+        _spec("a", "tax", level="country"),
+        _spec("b", "tax", geo="la"),
+        _spec("c", "benefit", level="la", geo="la"),
+    )
+    require_declared_levels(rule, good)
+    require_declared_levels(rule, ())
+
+    bad = (
+        _spec("zcta_1", "tax", level="zcta"),
+        _spec("zcta_2", "tax", level="zcta"),
+        _spec("zcta_3", "tax", level="zcta"),
+        _spec("zcta_4", "tax", level="zcta"),
+        _spec("no_level", "tax"),
+        _spec("empty_level", "benefit", level="", geo=None),
+        _spec("two_levels", "benefit", level="la", geo="region"),
+    )
+    with pytest.raises(TargetLevelError) as refusal:
+        require_declared_levels(rule, (*good, *bad), what="compiled test targets")
+
+    message = str(refusal.value)
+    assert message.startswith(
+        "7 of the compiled test targets have a geography level that the level "
+        "rule does not accept (keys ['level', 'geo'], declared levels "
+        f"{sorted(LEVELS)}):"
+    )
+    assert (
+        "- family 'tax', the level 'zcta' is not a declared level: 4 target(s) "
+        "('zcta_1', 'zcta_2', 'zcta_3', ...)" in message
+    )
+    assert "- family 'tax', it has no level: 1 target(s) ('no_level')" in message
+    assert "- family 'benefit', it has no level: 1 target(s) ('empty_level')" in message
+    assert (
+        "- family 'benefit', its level keys disagree (la, region): 1 target(s) "
+        "('two_levels')" in message
+    )
+    # The check and the strict reader agree on each target.
+    for spec in (*good, *bad):
+        if rule.problem(spec) is None:
+            assert rule.level_of(spec) == rule.read(spec)
+        else:
+            with pytest.raises(ValueError):
+                rule.level_of(spec)
+
+    # An open rule accepts every target.
+    open_rule = _level_mode(values="*", conflict="first").level_rule
+    require_declared_levels(open_rule, (*good, *bad))
+    assert [open_rule.problem(spec) for spec in bad] == [None] * len(bad)
+
+
+def test_a_level_rule_reads_without_a_check() -> None:
+    """``read`` never refuses, so a late step is not the first to stop a build.
+    It gives ``level_of``'s answer for every target that the rule accepts."""
+
+    rule = _level_mode().level_rule
+    assert rule.read(_spec("a", "tax", level="country")) == "country"
+    assert rule.read(_spec("b", "tax", geo="la")) == "la"
+    assert rule.read(_spec("c", "tax", level="", geo="la")) == "la"
+    # What the check refuses still has a reading.
+    assert rule.read(_spec("d", "tax", level="zcta")) == "zcta"
+    assert rule.read(_spec("e", "tax", level="la", geo="region")) == "la"
+    assert rule.read(_spec("f", "tax")) == UNSPECIFIED_LEVEL
+    assert rule.read(_spec("g", "tax", level=None, geo="")) == UNSPECIFIED_LEVEL
 
 
 def test_a_rule_takes_its_clause_specs_and_returns_specs_and_a_receipt() -> None:
@@ -416,6 +626,8 @@ def test_metadata_tests_match_their_definitions() -> None:
     declarations = copy.deepcopy(DECLARATIONS)
     clause = declarations["products"][1]["modes"][0]["compiled"][1]
     clause["levels"] = "*"
+    # A clause that keeps every level leaves none out.
+    del clause["left_out_levels"]
     clause["metadata"] = {
         "record": {"not_prefix": "district_file."},
         "role": {"equals": "total"},
@@ -697,7 +909,8 @@ def test_select_by_levels_needs_a_level_mode() -> None:
 
 
 def test_a_selection_that_tests_no_level_reads_no_level() -> None:
-    """A closed rule refuses an unplaced target only where a clause tests levels."""
+    """A selection reads a level only where a clause tests levels, and it reads
+    with no check. The check of the level rule is ``require_declared_levels``."""
 
     declarations = _level_declarations()
     declarations["products"].append(
@@ -735,5 +948,21 @@ def test_a_selection_that_tests_no_level_reads_no_level() -> None:
         predicates={"off_line": lambda spec: spec.name == "local_only"},
     )
     assert [spec.name for spec in selection.specs] == ["placed", "unplaced"]
-    with pytest.raises(ValueError, match="'unplaced' has unsupported geography level"):
-        select_target_set(loaded.declaration("full", "levels"), specs)
+    # Where the clauses test levels, the selection refuses, in one error, each
+    # level that no clause keeps or leaves out. A target with no level reads
+    # as "unspecified" there.
+    levels = loaded.declaration("full", "levels")
+    with pytest.raises(TargetLevelError) as refusal:
+        select_target_set(levels, specs)
+    assert "- family 'tax', level 'unspecified': 1 target(s) ('unplaced')" in str(
+        refusal.value
+    )
+    assert "- family 'tax', level 'nation': 1 target(s) ('local_only')" in str(
+        refusal.value
+    )
+    # The level rule's own check refuses the same two targets.
+    with pytest.raises(TargetLevelError, match="2 of the targets have a geography"):
+        require_declared_levels(loaded.level_rule, specs)
+    # A clause predicate answers for every spec: it does not refuse.
+    accepted = clause_predicate(levels, "la")
+    assert [accepted(spec) for spec in specs] == [True, False, False]

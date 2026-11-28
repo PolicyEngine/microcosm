@@ -11,13 +11,20 @@ level_rule:
   keys:
   - ledger_geography_level
   - geography_level
-  values: '*'
-  conflict: first
+  values:
+  - country
+  - state
+  - congressional_district
+  - county
+  conflict: refuse
   rationale: A compiled US target names its level in the Ledger's metadata (ledger_geography_level). A
     row that a tool builds from the PUMA ladder or the county facts names it in its local metadata (geography_level).
-    The first key that has a value gives the level, and a target with neither has the level unspecified.
-    The target-loss rows read this rule too (us_runtime.target_loss_weights.target_geography_level, microcosm#1729),
-    so a US target has one level everywhere.
+    The compile refuses a target at any other level, a target with no level and a target whose two keys
+    disagree (us_runtime.target_sets.require_declared_us_target_levels, at the end of compile_us_fiscal_target_registry),
+    so a new level in a feed stops a build before it spends any compute. The target-loss rows read the
+    level by the same keys with no check (us_runtime.target_loss_weights.target_geography_level, microcosm#1729).
+    A row that a tool makes for the solve alone, such as a selection-mass protection row, has no level
+    and reads as unspecified there.
 products:
 - id: national
   tool: tools/build_us_fiscal_refresh_release.py
@@ -58,6 +65,10 @@ products:
       - usda_snap
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -67,6 +78,10 @@ products:
       - cms_medicaid
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -78,6 +93,13 @@ products:
       - irs_soi
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
+      - level: congressional_district
+        rationale: The default mode keeps the SOI state rows only. The modes totals, full and state_cd
+          keep the district rows (docs/us-acs-local-soi-target-surface.md has the history).
       metadata:
         state_fips:
           present: true
@@ -106,6 +128,10 @@ products:
       - usda_snap
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -115,6 +141,10 @@ products:
       - cms_medicaid
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -127,6 +157,10 @@ products:
       levels:
       - state
       - congressional_district
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -155,6 +189,10 @@ products:
       - usda_snap
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -164,6 +202,10 @@ products:
       - cms_medicaid
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -176,6 +218,10 @@ products:
       levels:
       - state
       - congressional_district
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -201,6 +247,10 @@ products:
       - usda_snap
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -210,6 +260,10 @@ products:
       - cms_medicaid
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -222,6 +276,10 @@ products:
       levels:
       - state
       - congressional_district
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -249,6 +307,10 @@ products:
       - usda_snap
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -258,6 +320,10 @@ products:
       - cms_medicaid
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
       metadata:
         state_fips:
           present: true
@@ -269,6 +335,13 @@ products:
       - irs_soi
       levels:
       - state
+      left_out_levels:
+      - level: country
+        rationale: A country row has no state. A local mode keeps the rows of one state each
+          (state_fips), and the national build calibrates to the country rows.
+      - level: congressional_district
+        rationale: As in the state mode. The county rows split the state rows, and this mode keeps no
+          district SOI row.
       metadata:
         state_fips:
           present: true

@@ -155,6 +155,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # sets with the shared reader when it loads the bundle, and the US
         # field ledger does the same for its target_sets claim.
         "microcosm.calibrate.target_sets",
+        # microcosm#1728: us_runtime.fiscal_targets ends its compile with the
+        # level check of the declared US level rule, which the US adapter of
+        # the declared target sets gives it.
+        "microcosm.build.us_runtime.target_sets",
         # microcosm#1585: the US keyed draws call
         # stochastic_assignment.stable_identity_uniforms.
         "microcosm.build.stochastic_assignment",

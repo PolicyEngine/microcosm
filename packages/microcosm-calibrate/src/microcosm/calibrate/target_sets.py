@@ -50,11 +50,29 @@ accepted, and a target with no level has the level ``"unspecified"``. With
 ``"conflict": "refuse"``, a target whose keys hold two different levels is
 refused; with ``"first"``, the first key that has a value gives the level.
 
+A rule has two uses, and a country chooses where each one runs:
+
+- :func:`require_declared_levels` is the check. It reads every target and
+  refuses, in one error, all the targets that the rule does not accept. A
+  country runs it where its targets are compiled, so that a build stops
+  before it spends any compute.
+- :meth:`LevelRule.read` is the reading with no check: the first key that has
+  a value, else ``"unspecified"``. For a target that passed the check it is
+  the level that :meth:`LevelRule.level_of` gives. A step that runs late in a
+  build reads levels with it, so that step is never the first to refuse a
+  target. :meth:`LevelRule.level_of` reads and checks one target.
+
+With a closed rule, the loader also refuses a clause or a built entry that
+names a level outside ``values``, so a misspelled level stops the load.
+
 **Compiled clauses.** A clause keeps the compiled specs that pass all of its
 tests, in compile order:
 
 - ``families``: family names, or ``"*"`` for any family;
 - ``levels``: level names, or ``"*"`` for any level;
+- ``left_out_levels`` (optional, only with a list of ``levels``): the levels
+  of the clause's families that the clause leaves out on purpose, as a list
+  of ``{"level": ..., "rationale": ...}``;
 - ``metadata`` (optional): one test for each named key, one of
   ``{"present": true}`` (the key is in the metadata), ``{"equals": v}``,
   ``{"not_equals": v}`` (a missing key is not equal), or
@@ -77,6 +95,16 @@ level (``left_out_by_level``), so a target that a product does not keep
 because of its level leaves a record: a target is counted when an active
 clause names its family and no active clause that names its family keeps its
 level. A tool writes the counts in its receipt.
+
+A level must be left out on purpose. The selection refuses a counted target
+unless a clause of the mode that names its family keeps the level or lists it
+in ``left_out_levels``. A clause that a run turned off still counts: the
+declaration states the level, and the run chose not to keep it. So the
+clauses of a mode state every level of their families: they keep the level,
+or they leave it out with a reason. A new level in a feed stops the
+selection, with the family and the level in the error, and the answer is a
+reviewed edit of the declaration. A tool selects right after it compiles, so
+this refusal also comes before the compute.
 
 **Built rows.** A tool also makes rows that are not compiled (for example
 population marginals from a ladder). A ``built`` entry names their family and
@@ -103,7 +131,7 @@ import hashlib
 import json
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
@@ -121,12 +149,14 @@ __all__ = [
     "MetadataTest",
     "ProductDeclaration",
     "TargetSetClause",
+    "TargetLevelError",
     "TargetSetDeclaration",
     "TargetSetDeclarationError",
     "TargetSetDeclarations",
     "TargetSetSelection",
     "clause_predicate",
     "load_target_set_declarations",
+    "require_declared_levels",
     "select_by_levels",
     "select_target_set",
     "target_set_census",
@@ -146,8 +176,20 @@ _LEVEL_RULE_KEYS = frozenset({"keys", "values", "conflict", "rationale"})
 _PRODUCT_KEYS = frozenset({"id", "tool", "option", "default_mode", "modes"})
 _MODE_KEYS = frozenset({"id", "description", "compiled", "built"})
 _CLAUSE_KEYS = frozenset(
-    {"id", "families", "levels", "metadata", "exclude", "rule", "rationale"}
+    {
+        "id",
+        "families",
+        "levels",
+        "left_out_levels",
+        "metadata",
+        "exclude",
+        "rule",
+        "rationale",
+    }
 )
+_LEFT_OUT_LEVEL_KEYS = frozenset({"level", "rationale"})
+#: How many target names an error about levels gives for each group.
+_LEVEL_ERROR_EXAMPLES = 3
 _BUILT_KEYS = frozenset({"id", "family", "levels", "option", "source", "rationale"})
 _TEST_KINDS = frozenset({"present", "equals", "not_equals", "not_prefix"})
 
@@ -157,6 +199,15 @@ Rule = Callable[[tuple[Any, ...]], tuple[Sequence[Any], Any]]
 
 class TargetSetDeclarationError(ValueError):
     """A declaration that does not have the declared form."""
+
+
+class TargetLevelError(ValueError):
+    """Targets at a geography level that the declarations do not accept.
+
+    Either the country's level rule refuses the level
+    (:func:`require_declared_levels`), or no clause of the selected mode
+    keeps the level or declares it as left out (:func:`select_target_set`).
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +230,36 @@ class LevelRule:
     values: frozenset[str] | None = None
     conflict: str = "first"
     rationale: str = ""
+
+    def read(self, spec: Any) -> str:
+        """The level that the keys give, with no check.
+
+        The first truthy value of ``keys``, else ``"unspecified"``. For a
+        target that the rule accepts, this is :meth:`level_of`.
+        """
+
+        for key in self.keys:
+            value = spec.metadata.get(key)
+            if value:
+                return str(value)
+        return UNSPECIFIED_LEVEL
+
+    def problem(self, spec: Any) -> str | None:
+        """Why the rule refuses ``spec``, or ``None`` when it accepts it."""
+
+        present = [value for key in self.keys if (value := spec.metadata.get(key))]
+        if self.conflict == "refuse" and any(
+            value != present[0] for value in present[1:]
+        ):
+            different = sorted({str(value) for value in present})
+            return f"its level keys disagree ({', '.join(different)})"
+        if self.values is None:
+            return None
+        if not present:
+            return "it has no level"
+        if present[0] not in self.values:
+            return f"the level {str(present[0])!r} is not a declared level"
+        return None
 
     def level_of(self, spec: Any) -> str:
         held = [spec.metadata.get(key) for key in self.keys]
@@ -229,6 +310,11 @@ class TargetSetClause:
     exclude: tuple[str, ...]
     rule: str | None
     rationale: str
+    #: The levels of the clause's families that the clause leaves out on
+    #: purpose, each with its reason.
+    left_out_levels: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def accepts(
         self, spec: Any, level: str, predicates: Mapping[str, Predicate]
@@ -431,15 +517,65 @@ def _clause(where: str, raw: object) -> TargetSetClause:
     if not isinstance(exclude, list | tuple):
         raise _fail(f"{where}.exclude", "must be a list of predicate names.")
     rule = clause.get("rule")
+    levels = _names(f"{where}.levels", clause["levels"])
+    left_out = _left_out_levels(
+        f"{where}.left_out_levels", clause.get("left_out_levels"), levels
+    )
     return TargetSetClause(
         clause_id=_text(f"{where}.id", clause["id"]),
         families=_names(f"{where}.families", clause["families"]),
-        levels=_names(f"{where}.levels", clause["levels"]),
+        levels=levels,
         metadata=_metadata_tests(f"{where}.metadata", clause.get("metadata")),
         exclude=tuple(_text(f"{where}.exclude", name) for name in exclude),
         rule=None if rule is None else _text(f"{where}.rule", rule),
         rationale=_text(f"{where}.rationale", clause["rationale"]),
+        left_out_levels=left_out,
     )
+
+
+def _left_out_levels(
+    where: str, raw: object, levels: frozenset[str] | None
+) -> Mapping[str, str]:
+    """A clause's ``left_out_levels``: each level with its reason."""
+
+    if raw is None:
+        return MappingProxyType({})
+    if not isinstance(raw, list | tuple) or not raw:
+        raise _fail(where, "must be a nonempty list of levels with a rationale.")
+    if levels is None:
+        raise _fail(
+            where,
+            'needs a list of levels: with "*" the clause keeps every level, so '
+            "it leaves none out.",
+        )
+    left_out: dict[str, str] = {}
+    for index, raw_entry in enumerate(raw):
+        at = f"{where}[{index}]"
+        entry = _require_keys(at, raw_entry, _LEFT_OUT_LEVEL_KEYS, _LEFT_OUT_LEVEL_KEYS)
+        level = _text(f"{at}.level", entry["level"])
+        if level in left_out:
+            raise _fail(where, f"repeats the level {level!r}.")
+        left_out[level] = _text(f"{at}.rationale", entry["rationale"])
+    both = sorted(set(left_out) & levels)
+    if both:
+        raise _fail(where, f"names {both}, which the clause also keeps in levels.")
+    return MappingProxyType(left_out)
+
+
+def _require_rule_levels(
+    where: str, named: Iterable[str], level_rule: LevelRule
+) -> None:
+    """With a closed level rule, a named level must be one of its values."""
+
+    if level_rule.values is None:
+        return
+    unknown = sorted(set(named) - level_rule.values)
+    if unknown:
+        raise _fail(
+            where,
+            f"names {unknown}, which the level rule does not declare; its "
+            f"values are {sorted(level_rule.values)}.",
+        )
 
 
 def _level_rule(where: str, top: Mapping[str, Any]) -> LevelRule:
@@ -506,6 +642,16 @@ def _mode(
     ids = [clause.clause_id for clause in compiled] + [b.built_id for b in built]
     if len(set(ids)) != len(ids):
         raise _fail(where, "repeats a clause or built id.")
+    for index, clause in enumerate(compiled):
+        at = f"{where}.compiled[{index}]"
+        _require_rule_levels(f"{at}.levels", clause.levels or (), level_rule)
+        _require_rule_levels(
+            f"{at}.left_out_levels", clause.left_out_levels, level_rule
+        )
+    for index, entry in enumerate(built):
+        _require_rule_levels(
+            f"{where}.built[{index}].levels", entry.levels.values(), level_rule
+        )
     return TargetSetDeclaration(
         country=country,
         product=product,
@@ -524,7 +670,9 @@ def load_target_set_declarations(source: Mapping[str, Any]) -> TargetSetDeclarat
     bundle. The spec engine has already read the file strictly and checked
     its form against the schema. This function builds the objects a selection
     uses, and it refuses what the schema cannot state: a repeated product,
-    mode, clause or built id, and a default mode that is not declared.
+    mode, clause or built id, a default mode that is not declared, a level
+    that a clause both keeps and leaves out, and, with a closed level rule, a
+    clause or built entry that names a level outside the rule's values.
     """
 
     where = "target sets"
@@ -579,6 +727,76 @@ def load_target_set_declarations(source: Mapping[str, Any]) -> TargetSetDeclarat
 
 
 # ---------------------------------------------------------------------------
+# The level check
+# ---------------------------------------------------------------------------
+
+
+def _declares_level(declaration: TargetSetDeclaration, family: Any, level: str) -> bool:
+    """Whether a clause that names ``family`` keeps ``level`` or leaves it out.
+
+    Every clause of the mode counts, also one that a run turned off: the
+    declaration states the level, and the run chose not to keep it.
+    """
+
+    for clause in declaration.compiled:
+        if clause.families is not None and family not in clause.families:
+            continue
+        if (
+            clause.levels is None
+            or level in clause.levels
+            or level in clause.left_out_levels
+        ):
+            return True
+    return False
+
+
+def _level_error_lines(groups: Mapping[tuple[str, str], Sequence[str]]) -> str:
+    """One line for each (family, detail) group: its count and some names."""
+
+    lines = []
+    for (family, detail), names in sorted(groups.items()):
+        examples = ", ".join(repr(name) for name in names[:_LEVEL_ERROR_EXAMPLES])
+        more = "" if len(names) <= _LEVEL_ERROR_EXAMPLES else ", ..."
+        lines.append(
+            f"- family {family!r}, {detail}: {len(names)} target(s) ({examples}{more})"
+        )
+    return "\n".join(lines)
+
+
+def require_declared_levels(
+    level_rule: LevelRule, specs: Iterable[Any], *, what: str = "targets"
+) -> None:
+    """Refuse every target of ``specs`` whose level ``level_rule`` refuses.
+
+    The check reads all of ``specs`` and raises one error that lists each
+    family and problem, with a count and some target names. A country runs it
+    at the step that compiles its targets, so that a target at an unknown
+    level stops a build before the build spends any compute. An open rule
+    (``"values": "*"`` and ``"conflict": "first"``) accepts every target.
+
+    Raises:
+        TargetLevelError: If the rule refuses one or more targets.
+    """
+
+    refused: dict[tuple[str, str], list[str]] = {}
+    for spec in specs:
+        problem = level_rule.problem(spec)
+        if problem is not None:
+            refused.setdefault((str(spec.family), problem), []).append(str(spec.name))
+    if not refused:
+        return
+    declared = "any" if level_rule.values is None else sorted(level_rule.values)
+    raise TargetLevelError(
+        f"{sum(map(len, refused.values()))} of the {what} have a geography "
+        f"level that the level rule does not accept (keys {list(level_rule.keys)}, "
+        f"declared levels {declared}):\n"
+        + _level_error_lines(refused)
+        + "\nDeclare the level in the level rule and in the clauses that keep "
+        "or leave out its targets, or correct the targets."
+    )
+
+
+# ---------------------------------------------------------------------------
 # Selection
 # ---------------------------------------------------------------------------
 
@@ -610,13 +828,19 @@ def select_target_set(
     Each compiled clause (only those in ``clause_ids``, when given) keeps the
     specs it accepts, in compile order; a clause with a rule passes them to
     the rule. The selection is the clauses' outputs in declaration order. A
-    spec's level is read only when an active clause tests levels, so a
-    closed level rule refuses only the specs that a selection places by
-    level. The selection also counts the specs that the active clauses leave
-    out because of their level (``left_out_by_level``).
+    spec's level is read only when an active clause tests levels, and it is
+    read with no check (:meth:`LevelRule.read`):
+    :func:`require_declared_levels` is the check of the level rule. The
+    selection also counts the specs that the active clauses leave out because
+    of their level (``left_out_by_level``), and it refuses a level that no
+    clause leaves out on purpose.
 
     Raises:
         KeyError: If ``clause_ids`` names a clause the declaration lacks.
+        TargetLevelError: If the selection leaves a spec out because of its
+            level, and no clause of the mode that names the spec's family
+            keeps the level or lists it in ``left_out_levels``. The error
+            lists every such family and level.
         ValueError: If a clause names a predicate or rule not passed, or if
             two clauses keep the same spec.
     """
@@ -645,11 +869,14 @@ def select_target_set(
                 f"{clause.clause_id!r} names rule {clause.rule!r}, which the "
                 "caller did not pass."
             )
-    # A level is read only when a clause tests levels, so a closed level rule
-    # does not refuse a target that no active clause places by level.
+    # A level is read only when a clause tests levels.
     left_out: Counter[tuple[str, str]] = Counter()
+    not_on_purpose: dict[tuple[str, str], list[str]] = {}
     if any(clause.levels is not None for clause in clauses):
-        levels = [declaration.level_of(spec) for spec in specs]
+        # Read with no check: require_declared_levels is the check of the
+        # level rule, and the refusal below covers every level of the
+        # families that the clauses name.
+        levels = [declaration.level_rule.read(spec) for spec in specs]
         for spec, level in zip(specs, levels, strict=True):
             naming = [
                 clause
@@ -660,9 +887,26 @@ def select_target_set(
                 clause.levels is not None and level not in clause.levels
                 for clause in naming
             ):
-                left_out[(str(spec.family), level)] += 1
+                cell = (str(spec.family), level)
+                left_out[cell] += 1
+                if not _declares_level(declaration, spec.family, level):
+                    not_on_purpose.setdefault(cell, []).append(str(spec.name))
     else:
         levels = [UNSPECIFIED_LEVEL] * len(specs)
+    if not_on_purpose:
+        raise TargetLevelError(
+            f"{declaration.product}/{declaration.mode}: "
+            f"{sum(map(len, not_on_purpose.values()))} target(s) are at a level "
+            "that no clause keeps and no clause leaves out on purpose:\n"
+            + _level_error_lines(
+                {
+                    (family, f"level {level!r}"): names
+                    for (family, level), names in not_on_purpose.items()
+                }
+            )
+            + "\nAdd the level to the levels of a clause, or to its "
+            "left_out_levels with a rationale."
+        )
     kept: list[Any] = []
     counts: dict[str, int] = {}
     receipts: dict[str, Any] = {}
@@ -832,7 +1076,9 @@ def clause_predicate(
     """One compiled clause as a spec predicate; its rule is not applied.
 
     With ``test_family=False`` the predicate skips the family test, for a
-    caller that has already selected the family.
+    caller that has already selected the family. The predicate reads a level
+    with no check, so it answers for every spec: a spec with no level, or at
+    a level that the clause does not list, is not accepted.
     """
 
     clause = declaration.clause(clause_id)
@@ -845,7 +1091,7 @@ def clause_predicate(
         )
 
     def accepted(spec: Any) -> bool:
-        level = declaration.level_of(spec)
+        level = declaration.level_rule.read(spec)
         if test_family:
             return clause.accepts(spec, level, predicates)
         return clause.accepts_level_and_metadata(spec, level, predicates)

@@ -82,6 +82,12 @@ DECLARATIONS = {
                             "id": "benefit",
                             "families": ["benefit"],
                             "levels": ["state"],
+                            "left_out_levels": [
+                                {
+                                    "level": "country",
+                                    "rationale": "Why no country row.",
+                                }
+                            ],
                             "metadata": {"state": {"present": True}},
                             "rationale": "Why the benefit rows.",
                         },
@@ -238,6 +244,28 @@ def test_the_target_sets_kind_has_one_schema() -> None:
             "is not valid",
         ),
         ({f"{_STATE}__compiled__0__left": 1}, "Additional properties"),
+        # The levels left out on purpose are a list of {level, rationale}.
+        ({f"{_STATE}__compiled__0__left_out_levels": []}, "should be non-empty"),
+        (
+            {f"{_STATE}__compiled__0__left_out_levels": {"country": "a reason"}},
+            "is not of type 'array'",
+        ),
+        (
+            {f"{_STATE}__compiled__0__left_out_levels": [{"level": "country"}]},
+            "'rationale' is a required property",
+        ),
+        (
+            {f"{_STATE}__compiled__0__left_out_levels": [{"rationale": "r"}]},
+            "'level' is a required property",
+        ),
+        (
+            {
+                f"{_STATE}__compiled__0__left_out_levels": [
+                    {"level": "country", "rationale": "r", "note": "n"}
+                ]
+            },
+            "Additional properties",
+        ),
         ({f"{_STATE}__built__0__levels": {}}, "should be non-empty"),
         ({f"{_STATE}__built__0__source": _DELETE}, "'source' is a required property"),
     ],
@@ -283,8 +311,9 @@ def test_the_descriptions_and_rationales_are_documentation() -> None:
         "description",
         "rationale",
     }
-    # Top, level rule, three modes, four clauses and one built entry.
-    assert len(documentation) == 10
+    # Top, level rule, three modes, four clauses, one level left out and one
+    # built entry.
+    assert len(documentation) == 11
     assert not any(
         path.rsplit("/", 1)[1] in {"description", "rationale"} for path in normative
     )
@@ -305,6 +334,12 @@ def test_the_descriptions_and_rationales_are_documentation() -> None:
         {f"{_STATE}__description": "Other words."},
         {f"{_STATE}__compiled__0__rationale": "Another reason."},
         {f"{_STATE}__built__0__rationale": "Another reason."},
+        # The reason for a level left out is prose; the level is content.
+        {
+            f"{_STATE}__compiled__0__left_out_levels": [
+                {"level": "country", "rationale": "Another reason."}
+            ]
+        },
         # Names in a list of families or levels are a set.
         {f"{_STATE}__compiled__1__families": ["levy", "tax"]},
         {f"{_STATE}__compiled__1__levels": ["district", "state"]},
@@ -362,6 +397,18 @@ def test_the_content_hash_does_not_read_the_layout_of_the_file(tmp_path) -> None
         {f"{_STATE}__compiled__0__families": "*"},
         {f"{_STATE}__compiled__0__levels": ["state", "district"]},
         {f"{_STATE}__compiled__0__levels": "*"},
+        {f"{_STATE}__compiled__0__left_out_levels": _DELETE},
+        {
+            f"{_STATE}__compiled__0__left_out_levels": [
+                {"level": "district", "rationale": "Why no country row."}
+            ]
+        },
+        {
+            f"{_STATE}__compiled__0__left_out_levels": [
+                {"level": "country", "rationale": "Why no country row."},
+                {"level": "district", "rationale": "Why no district row."},
+            ]
+        },
         {f"{_STATE}__compiled__0__metadata": {"state": {"present": False}}},
         {f"{_STATE}__compiled__1__metadata__role": {"equals": "band"}},
         {f"{_STATE}__compiled__0__exclude": ["a_predicate"]},
@@ -457,6 +504,31 @@ def test_the_reader_refuses_what_the_schema_cannot_state(tmp_path) -> None:
         load_country_target_sets(_package(tmp_path, twice))
     with pytest.raises(ValueError, match="lives in the 'zz' package"):
         load_country_target_sets(_package(tmp_path, _edited(country="yy")))
+    # A level cannot be both kept and left out, or left out twice, and with
+    # a closed level rule every named level is one of the rule's values.
+    left_out = f"{_STATE}__compiled__0__left_out_levels"
+    for entries, message in [
+        ([{"level": "state", "rationale": "r"}], "which the clause also keeps"),
+        (
+            [
+                {"level": "country", "rationale": "r"},
+                {"level": "country", "rationale": "r"},
+            ],
+            "repeats the level 'country'",
+        ),
+        (
+            [{"level": "county", "rationale": "r"}],
+            "which the level rule does not declare",
+        ),
+    ]:
+        with pytest.raises(TargetSetDeclarationError, match=message):
+            load_country_target_sets(_package(tmp_path, _edited(**{left_out: entries})))
+    with pytest.raises(
+        TargetSetDeclarationError, match="which the level rule does not declare"
+    ):
+        load_country_target_sets(
+            _package(tmp_path, _edited(**{f"{_STATE}__compiled__0__levels": ["stat"]}))
+        )
 
 
 @pytest.mark.parametrize("country", ["uk", "us"])

@@ -23,11 +23,13 @@ from microcosm.build.us_runtime.target_sets import (
     LOCAL_PRODUCT,
     NATIONAL_PRODUCT,
     STATE_CD_RULE,
+    require_declared_us_target_levels,
     us_target_set_declaration,
     us_target_set_declarations,
 )
 from microcosm.calibrate import TargetRegistry
 from microcosm.calibrate.target_sets import (
+    TargetLevelError,
     select_target_set,
     target_set_census,
     undeclared_cells,
@@ -192,6 +194,10 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
         "ledger_geography_level",
         "geography_level",
     )
+    # The rule is closed: the four US levels, and two keys that disagree are
+    # refused. The loader holds every clause and built entry to these names.
+    assert declarations.level_rule.values == frozenset(US_LEVELS)
+    assert declarations.level_rule.conflict == "refuse"
     national_state = declarations.declaration(NATIONAL_PRODUCT, "national_state")
     assert national_state.compiled[0].exclude == (CONGRESSIONAL_DISTRICT_PREDICATE,)
     for mode in ("state", "state_county"):
@@ -262,7 +268,11 @@ def _target_geography_level_before_the_declared_rule(spec) -> str:
     ],
 )
 def test_the_target_loss_rows_read_the_declared_level_rule(metadata) -> None:
-    """The declared rule reads a level as the target-loss code did."""
+    """The declared rule's keys read a level as the target-loss code did.
+
+    The target-loss rows read with no check, so the solve is never the step
+    that refuses a target: a level that the closed rule refuses at the
+    compile, and a row with no level, still have their old reading here."""
 
     from types import SimpleNamespace
 
@@ -277,6 +287,136 @@ def test_the_target_loss_rows_read_the_declared_level_rule(metadata) -> None:
         target_geography_level(spec)
         == us_target_level(spec)
         == _target_geography_level_before_the_declared_rule(spec)
+    )
+
+
+def _row(name: str, family: str, **metadata):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(name=name, family=family, metadata=metadata)
+
+
+def test_the_level_check_of_the_compile_takes_the_four_us_levels() -> None:
+    """``require_declared_us_target_levels`` is the last step of
+    ``compile_us_fiscal_target_registry``. It takes a compiled row (the
+    Ledger's key) and a built row (the local key) at each declared level."""
+
+    rows = [
+        _row(f"{key}_{level}", "irs_soi", **{key: level})
+        for key in ("ledger_geography_level", "geography_level")
+        for level in sorted(US_LEVELS)
+    ]
+    require_declared_us_target_levels(rows)
+    require_declared_us_target_levels(
+        [
+            _row(
+                "both",
+                "irs_soi",
+                ledger_geography_level="state",
+                geography_level="state",
+            )
+        ]
+    )
+
+    with pytest.raises(TargetLevelError) as refusal:
+        require_declared_us_target_levels(
+            [
+                *rows,
+                _row("puma_row", "census_population", ledger_geography_level="puma"),
+                _row("no_level", "cms_medicaid"),
+                _row(
+                    "two_levels",
+                    "irs_soi",
+                    ledger_geography_level="state",
+                    geography_level="county",
+                ),
+            ]
+        )
+    message = str(refusal.value)
+    assert message.startswith("3 of the compiled US targets have a geography level")
+    assert (
+        "family 'census_population', the level 'puma' is not a declared level"
+        in message
+    )
+    assert "family 'cms_medicaid', it has no level" in message
+    assert "family 'irs_soi', its level keys disagree (county, state)" in message
+
+
+FAMILY_CLAUSE = {"usda_snap": "snap", "cms_medicaid": "medicaid", "irs_soi": "soi"}
+
+
+def test_each_local_mode_leaves_out_on_purpose_what_the_pinned_feed_leaves_out() -> (
+    None
+):
+    """The declared ``left_out_levels`` are the levels that each local mode
+    leaves out on the pinned feed (``PINNED_LOCAL_LEVELS_LEFT_OUT``), and no
+    other. So the selection, which refuses a level that no clause keeps or
+    leaves out, does not refuse the pinned feed, and a new level in a later
+    feed is a refusal until the declaration states it."""
+
+    for mode, left_out_on_the_feed in PINNED_LOCAL_LEVELS_LEFT_OUT.items():
+        declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
+        declared = {
+            (family, level)
+            for family, clause_id in FAMILY_CLAUSE.items()
+            for level in declaration.clause(clause_id).left_out_levels
+        }
+        assert declared == set(left_out_on_the_feed), mode
+        for clause in declaration.compiled:
+            assert all(clause.left_out_levels.values()), (mode, clause.clause_id)
+    # The national modes keep every level, so they leave none out.
+    for mode in us_target_set_declarations().product(NATIONAL_PRODUCT).mode_names:
+        for clause in us_target_set_declaration(NATIONAL_PRODUCT, mode).compiled:
+            assert clause.levels is None and not clause.left_out_levels
+
+
+@pytest.mark.parametrize("mode", sorted(PINNED_LOCAL_LEVELS_LEFT_OUT))
+def test_a_local_mode_refuses_a_row_at_a_level_it_does_not_state(mode) -> None:
+    """A county row of a local family: no clause keeps the county level, and
+    none leaves it out, so the selection stops. The local tool selects right
+    after the compile, before it loads the staging frame."""
+
+    declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
+    state_rows = [
+        _row(
+            f"{family}_state",
+            family,
+            ledger_geography_level="state",
+            state_fips="06",
+            target_role="medicaid_enrollment",
+            ledger_layout_record_set_spec_id="irs_soi.historic_table_2_state",
+        )
+        for family in FAMILY_CLAUSE
+    ]
+    left_out_rows = [
+        _row(f"{family}_country", family, ledger_geography_level="country")
+        for family in FAMILY_CLAUSE
+    ]
+    rules = {STATE_CD_RULE: lambda specs: (specs, {})}
+
+    kept = select_target_set(declaration, [*state_rows, *left_out_rows], rules=rules)
+    assert [spec.name for spec in kept.specs] == [row.name for row in state_rows]
+    assert dict(kept.left_out_by_level) == {
+        (family, "country"): 1 for family in sorted(FAMILY_CLAUSE)
+    }
+
+    county = _row(
+        "snap_county", "usda_snap", ledger_geography_level="county", state_fips="06"
+    )
+    with pytest.raises(TargetLevelError) as refusal:
+        select_target_set(
+            declaration, [*state_rows, *left_out_rows, county], rules=rules
+        )
+    assert (
+        f"local/{mode}: 1 target(s) are at a level that no clause keeps and no "
+        "clause leaves out on purpose" in str(refusal.value)
+    )
+    assert "family 'usda_snap', level 'county': 1 target(s) ('snap_county')" in str(
+        refusal.value
+    )
+    # With --families medicaid the SNAP clause is off: the run names no SNAP row.
+    select_target_set(
+        declaration, [*state_rows, county], clause_ids=["medicaid"], rules=rules
     )
 
 

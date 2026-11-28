@@ -33,9 +33,18 @@ level_rule:
 
 `uk_runtime.graph_targets.target_geography` and the national problem
 (`graph_national.national_target_geography_levels`) read levels with this
-rule. The US file declares its rule in the same form: an open rule
-(`"values": "*"`, `"conflict": "first"`) that takes the first key. The reader
+rule. The US file declares its rule in the same form, with its own four
+levels (`country`, `state`, `congressional_district`, `county`). The reader
 has one form for the rule, so each country states its reading in full.
+
+The shared reader gives a rule two uses. `require_declared_levels` checks
+every target and lists all the refused ones in one error; the US compile
+runs it as its last step. `LevelRule.level_of` reads and checks one target.
+The UK target nodes read with `level_of`. The target compile and selection
+nodes are the first to read a level, and they run before the measures and the
+solve, so a UK target at an unknown level also stops a build early. With a
+closed rule, the loader refuses a clause that names a level outside the
+rule's values.
 
 ## The products
 

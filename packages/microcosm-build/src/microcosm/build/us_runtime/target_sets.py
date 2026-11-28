@@ -9,6 +9,13 @@ the US file, products, predicates and rules. The file also declares the US
 level rule, which gives every US target its geography level; the UK declares
 its rule the same way, in ``uk/spec/target_sets.yaml`` (microcosm#1759).
 
+The US level rule is closed: a compiled target has one of the declared levels.
+The check runs once, where the targets are compiled
+(:func:`require_declared_us_target_levels`, at the end of
+``fiscal_targets.compile_us_fiscal_target_registry``), so a target at an
+unknown level stops a build before the build spends any compute. Every later
+step reads a level with :func:`us_target_level`, which does not refuse.
+
 The file is a typed resource of the US spec bundle (kind ``target_sets``):
 the spec engine reads it strictly, checks it against
 ``target_sets.schema.json`` and keeps its descriptions and rationales apart
@@ -19,6 +26,7 @@ written by hand: the constants-era code never held it, so
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
@@ -28,6 +36,7 @@ from microcosm.calibrate.target_sets import (
     TargetSetDeclaration,
     TargetSetDeclarations,
     load_target_set_declarations,
+    require_declared_levels,
 )
 
 __all__ = [
@@ -36,6 +45,7 @@ __all__ = [
     "NATIONAL_PRODUCT",
     "STATE_CD_RULE",
     "US_TARGET_SETS_RESOURCE",
+    "require_declared_us_target_levels",
     "us_target_level",
     "us_target_set_declaration",
     "us_target_set_declarations",
@@ -80,7 +90,32 @@ def us_target_set_declaration(product: str, mode: str) -> TargetSetDeclaration:
     return us_target_set_declarations().declaration(product, mode)
 
 
-def us_target_level(spec: Any) -> str:
-    """A US target's geography level, by the declared level rule."""
+def require_declared_us_target_levels(specs: Iterable[Any]) -> None:
+    """Refuse the compiled US targets whose level the level rule refuses.
 
-    return us_target_set_declarations().level_rule.level_of(spec)
+    The US compile calls this as its last step. One error lists every family
+    and level that the rule does not accept: a level outside the declared
+    ones, a target with no level, or two level keys that disagree.
+
+    Raises:
+        microcosm.calibrate.target_sets.TargetLevelError: If the rule refuses
+            one or more targets.
+    """
+
+    require_declared_levels(
+        us_target_set_declarations().level_rule,
+        specs,
+        what="compiled US targets",
+    )
+
+
+def us_target_level(spec: Any) -> str:
+    """A US target's geography level, read by the keys of the declared rule.
+
+    It does not check the level: :func:`require_declared_us_target_levels`
+    does that where the targets are compiled. For a compiled target the two
+    agree. A row that a tool makes for the solve alone (for example a
+    selection-mass protection row) has no level and reads as ``"unspecified"``.
+    """
+
+    return us_target_set_declarations().level_rule.read(spec)

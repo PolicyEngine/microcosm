@@ -182,6 +182,14 @@
     "levels": {
      "$ref": "#/$defs/names_or_any"
     },
+    "left_out_levels": {
+     "type": "array",
+     "minItems": 1,
+     "description": "The levels of the clause's families that the clause leaves out on purpose, each with its reason. A selection refuses a target of those families at a level that no clause keeps or leaves out. Only with a list of levels. Each level is named once.",
+     "items": {
+      "$ref": "#/$defs/left_out_level"
+     }
+    },
     "metadata": {
      "type": "object",
      "description": "One test for each metadata key; every test must pass.",
@@ -198,6 +206,24 @@
      }
     },
     "rule": {
+     "$ref": "#/$defs/name"
+    },
+    "rationale": {
+     "type": "string",
+     "minLength": 1,
+     "x-spec-surface": "documentation"
+    }
+   }
+  },
+  "left_out_level": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "level",
+    "rationale"
+   ],
+   "properties": {
+    "level": {
      "$ref": "#/$defs/name"
     },
     "rationale": {

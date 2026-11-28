@@ -37,6 +37,9 @@ Each mode states three things:
 1. **Compiled clauses.** Each clause keeps the compiled targets of some
    families at some levels that pass its tests:
    - `families` and `levels`: lists of names, or `"*"` for any;
+   - `left_out_levels`: the levels of the clause's families that the clause
+     leaves out on purpose, each with a `rationale` (see "Rows left out by
+     level");
    - `metadata`: tests on metadata keys (`present`, `equals`, `not_equals`,
      `not_prefix`);
    - `exclude`: named predicates that drop a target (the national
@@ -64,22 +67,45 @@ rule that the file declares, in the form the UK file uses:
 ```yaml
 level_rule:
   keys: [ledger_geography_level, geography_level]
-  values: "*"
-  conflict: first
+  values: [country, state, congressional_district, county]
+  conflict: refuse
 ```
 
 - The level is the first of the two keys that has a value. A compiled target
   names its level in `ledger_geography_level`. A row that a tool builds from
   the PUMA ladder or the county facts names it in `geography_level`.
-- The rule is open (`"values": "*"`): it accepts any level, and a target with
-  neither key has the level `unspecified`.
+- The rule is closed: a compiled target has one of the four levels. A target
+  at another level, a target with no level, and a target whose two keys
+  disagree are refused.
+- With a closed rule, the loader also holds the declarations to the four
+  names: a clause or a built entry that names another level (for example a
+  misspelled one) stops the load.
 
-The target-loss rows read the same rule
-(`us_runtime.target_loss_weights.target_geography_level`, microcosm#1729), so
-a target has one family and one level everywhere. The US levels are
-`country`, `state`, `congressional_district` and `county`. On the pinned feed
-every compiled target sets `ledger_geography_level` only, so the two keys of a
-compiled target cannot disagree; `test_us_target_sets.py` holds that.
+### Where the level check runs
+
+The check runs once, where the targets are compiled. It is the last step of
+`compile_us_fiscal_target_registry`
+(`us_runtime.target_sets.require_declared_us_target_levels`), after the
+period contract. Both release tools compile before they load a frame or run
+the engine, so a new level in a feed stops a build before the build spends
+any compute. One error lists every family and level that the rule does not
+accept, with a count and some target names.
+
+No later step refuses a target for its level. The target-loss rows
+(`us_runtime.target_loss_weights.target_geography_level`, microcosm#1729)
+read the level with the keys of the same rule and with no check, so a target
+has one family and one level everywhere, and the solve is never the first
+step to stop. A row that a tool makes for the solve alone has no level and
+reads as `unspecified` there (the selection-mass protection rows of the
+national tool).
+
+On the pinned feed every compiled target sets `ledger_geography_level` only,
+at `country`, `state` or `congressional_district`, so the check accepts the
+feed; `test_us_target_sets.py` holds that with the pinned feed. The compile
+has one derived row, the CHIP enrollment that it computes as combined
+enrollment minus Medicaid enrollment when a feed has no direct CHIP fact.
+That row had no level, and it now takes the level of the two rows it comes
+from. The pinned feed has the direct fact, so it has no such row.
 
 ## What the declarations select
 
@@ -148,8 +174,10 @@ rows and the full state set is decision 1 of microcosm#1728.
   object is not content, and neither is the order of the names in a list of
   families or levels.
 - **What the schema cannot state.** The shared reader refuses a repeated
-  product, mode, clause or built id, a default mode that is not declared, and
-  `"*"` inside a list of names.
+  product, mode, clause or built id, a default mode that is not declared,
+  `"*"` inside a list of names, a level that a clause both keeps and leaves
+  out, a level left out twice, and a level name outside the values of a
+  closed level rule.
 - **Written by hand.** The other US typed files are generated from the
   constants-era code (`tools/generate_us_bundle_from_constants.py`). The
   constants-era code never held the target sets, so this file is the
@@ -201,7 +229,33 @@ level. The selection counts those rows by family and level
 (`TargetSetSelection.left_out_by_level`), and the local tool writes the counts
 in `materialize_rss.json`, under `target_levels_left_out`, beside the SOI
 receipt. So a row that a mode does not keep because of its level leaves a
-record. On the pinned feed:
+record.
+
+A level must be left out on purpose. Each local clause lists the levels that
+it leaves out, with a reason:
+
+```yaml
+- id: soi
+  families: [irs_soi]
+  levels: [state]
+  left_out_levels:
+  - level: country
+    rationale: A country row has no state. ...
+  - level: congressional_district
+    rationale: The default mode keeps the SOI state rows only. ...
+```
+
+The selection refuses a row that it leaves out because of its level, unless a
+clause of the mode that names the row's family keeps the level or lists it in
+`left_out_levels`. A clause that `--families` turned off still counts: the
+declaration states the level, and the run chose not to keep it. The error
+lists every such family and level, with a count and some target names. The
+local tool selects right after the compile, at the start of its materialize
+stage and before it loads the staging frame, so this refusal also comes
+before the compute. The level is part of the file's content (and of the
+bundle's `spec_sha256`); its reason is documentation.
+
+On the pinned feed:
 
 | Family | Level | Rows | Left out by |
 |---|---|---:|---|
@@ -210,11 +264,14 @@ record. On the pinned feed:
 | `irs_soi` | `country` | 441 | every local mode |
 | `irs_soi` | `congressional_district` | 22,996 | `state` and `state_county` |
 
-`test_us_target_sets.py` pins these counts for each mode. After a feed re-pin,
-a row of one of the three families at a new level (for example a county SNAP
-row) is a new line in the record and a failure of that test, which runs with
-the pinned feed. The national modes list no level, so they leave no row out
-by level.
+`test_us_target_sets.py` pins these counts for each mode with the pinned
+feed. It also holds, with no feed, that the declared `left_out_levels` are
+these levels and no other. After a feed re-pin, a row of one of the three
+families at a new level (for example a county SNAP row) stops the local
+build at the selection, with its family and level in the error. The answer is
+a reviewed edit of the file: add the level to the clause's `levels`, or to
+its `left_out_levels` with a reason. The national modes list no level, so
+they leave no row out by level.
 
 The SOI clause of `state` and `state_county` reads a row's level as every
 clause does: `ledger_geography_level`, else `geography_level`. The filter it
