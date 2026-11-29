@@ -97,25 +97,34 @@ fresh simulation in each batch and asks it only for that arm's measure.
   its own. In every arm that keeps New York's credit, its eligibility test
   makes the `pre_tcja_ctc` branch in every batch with a New York household. The
   credit asks that branch for the cap only if a New York tax unit in the batch
-  has a child who qualifies under pre-2018 rules. Both branches start from the
-  values the simulation held when that eligibility test ran. By then
+  has a child who qualifies under pre-2018 rules. The eligibility test copies
+  the simulation into `pre_tcja_ctc`, and the cap's formula later copies
+  `pre_tcja_ctc` into `no_salt`. In between, the eligibility test and the
+  credit's formula each clear the child tax credit values in `pre_tcja_ctc`,
+  which then recalculates those values but calculates nothing that depends on
+  SALT. So `no_salt` starts from whatever pre-credit tax, taxable income and
+  deductions the simulation held when the eligibility test ran. By then
   `state_income_tax` has gone through every state's tax before refundable
   credits, in a fixed order, and then the refundable credits that come before
   New York's child credit. The simulation skips each of those taxes and credits
   for any state, or New York City, with no household in the batch. It runs each
   of the others for every tax unit in the batch and keeps the federal values
-  they calculate. If one of them calculates pre-credit tax, as Georgia's and
-  California's child care credits do, New York's cap includes SALT. If they
-  calculate only federal taxable income or the total deductions that set it, as
-  North Dakota's taxable income does, the cap keeps SALT in regular tax. But it
-  leaves SALT out of the alternative minimum tax add-back, so it can fall below
-  the actual liability. If they calculate neither, as in a batch of New York
-  households alone, the cap leaves SALT out. New York's credit never falls as
-  its cap rises when its other inputs stay the same. So a cap above the actual
-  liability can raise the credit, and a cap below it can lower the credit. The
-  row that repeals New York's Empire State Child Credit neutralizes `ny_ctc`,
-  so its arm never makes these branches. This route can therefore reach the
-  probe and the other eleven repeal rows.
+  they calculate. If one of those taxes or credits calculates pre-credit tax,
+  as Georgia's and California's child care credits do, New York's cap includes
+  SALT. If none of those taxes and credits calculates pre-credit tax but one
+  calculates a federal value that carries the SALT deduction into taxable
+  income, the cap keeps SALT in regular tax. For example, North Dakota's
+  taxable income reads federal deductions, and Virginia's deductions read the
+  federal choice to itemize, whose formula calculates federal itemized
+  deductions. Even then, the cap can leave SALT out of the alternative minimum
+  tax add-back and fall below the actual liability. If `no_salt` starts with no
+  value that keeps the SALT deduction, as in a batch of New York households
+  alone, the branch recalculates the liability without SALT. New York's credit
+  never falls as its cap rises when its other inputs stay the same. So a cap
+  above the actual liability can raise the credit, and a cap below it can lower
+  the credit. The row that repeals New York's Empire State Child Credit
+  neutralizes `ny_ctc`, so its arm never makes these branches. This route can
+  therefore reach the probe and the other eleven repeal rows.
 - Oklahoma's 2024 credit asks for pre-credit tax before it reads how the
   federal credit splits into non-refundable and refundable parts. An earlier
   formula can still reach the federal credit first. The simulation then keeps,
