@@ -60,6 +60,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import platform
 import shlex
@@ -1535,8 +1536,46 @@ def host_checks(
     return checks
 
 
+#: Where a Linux container's memory limit is read: cgroup v2's file, then
+#: cgroup v1's.
+_CGROUP_MEMORY_LIMITS = (
+    Path("/sys/fs/cgroup/memory.max"),
+    Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+)
+#: A cgroup v1 limit at or above this many bytes is its "no limit", a value
+#: near 2**63.
+_CGROUP_NO_LIMIT_BYTES = 2**60
+
+
+def container_memory_limit_gib(
+    paths: Sequence[Path] = _CGROUP_MEMORY_LIMITS,
+) -> float | None:
+    """A Linux container's memory limit in GiB, or None where none is set or
+    none can be read: the first of ``paths`` that reads, where cgroup v2's
+    ``max`` and cgroup v1's near-2**63 value both mean no limit
+    (microcosm#931)."""
+
+    for path in paths:
+        try:
+            text = path.read_text(encoding="ascii").strip()
+        except OSError:
+            continue
+        if text == "max":
+            return None
+        try:
+            limit = int(text)
+        except ValueError:
+            continue
+        if limit <= 0 or limit >= _CGROUP_NO_LIMIT_BYTES:
+            return None
+        return limit / 2**30
+    return None
+
+
 def physical_memory_gib() -> float | None:
-    """This host's physical memory in GiB, or None where the system does not say."""
+    """The memory this host gives a build, in GiB: its physical memory, or a
+    container's limit where that is lower (microcosm#931); None where the
+    system does not give its physical memory."""
 
     try:
         page_size = os.sysconf("SC_PAGE_SIZE")
@@ -1545,7 +1584,20 @@ def physical_memory_gib() -> float | None:
         return None
     if page_size <= 0 or pages <= 0:  # sysconf's -1: the value is indeterminate
         return None
-    return page_size * pages / 2**30
+    host = page_size * pages / 2**30
+    limit = container_memory_limit_gib()
+    return host if limit is None else min(host, limit)
+
+
+def _memory_floor_gib(value: str) -> float:
+    """``--min-memory-gib``: a finite number of GiB, zero or less for none."""
+
+    floor = float(value)
+    if not math.isfinite(floor):
+        raise argparse.ArgumentTypeError(
+            "--min-memory-gib must be a finite number of GiB (0 for none)"
+        )
+    return floor
 
 
 def memory_check(min_memory_gib: float, *, physical_gib: float | None = None) -> Check:
@@ -1556,6 +1608,13 @@ def memory_check(min_memory_gib: float, *, physical_gib: float | None = None) ->
     which is no floor.
     """
 
+    if not math.isfinite(min_memory_gib):
+        return Check(
+            "physical memory",
+            False,
+            "the floor is not a finite number of GiB "
+            "(--min-memory-gib 0 builds without one)",
+        )
     physical = physical_memory_gib() if physical_gib is None else physical_gib
     if physical is None:
         if min_memory_gib <= 0:
@@ -2338,7 +2397,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--min-memory-gib",
-        type=float,
+        type=_memory_floor_gib,
         default=DENSE_SPINE_MIN_MEMORY_GIB,
         help=(
             "the physical-memory floor in GiB, which only dense-spine checks "

@@ -12,7 +12,7 @@ import re
 import shlex
 import zipfile
 from collections.abc import Mapping
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -2090,7 +2090,56 @@ def test_the_host_memory_is_read_from_sysconf_or_not_at_all(
 
     host = SimpleNamespace() if values is None else SimpleNamespace(sysconf=sysconf)
     monkeypatch.setattr(cut, "os", host)
+    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: None)
     assert cut.physical_memory_gib() == expected
+
+
+@pytest.mark.parametrize(
+    "files, expected",
+    [
+        ({"memory.max": "8589934592\n"}, 8.0),
+        ({"memory.max": "max\n"}, None),
+        ({"memory.limit_in_bytes": "4294967296"}, 4.0),
+        ({"memory.limit_in_bytes": "9223372036854771712"}, None),
+        ({"memory.max": "not a number", "memory.limit_in_bytes": "2147483648"}, 2.0),
+        ({}, None),
+    ],
+)
+def test_a_containers_memory_limit_is_read_from_its_cgroup(tmp_path, files, expected):
+    """cgroup v2's memory.max, else cgroup v1's limit: a number of bytes, or
+    "max" and v1's near-2**63 value for no limit (microcosm#931)."""
+
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="ascii")
+    paths = (tmp_path / "memory.max", tmp_path / "memory.limit_in_bytes")
+    assert cut.container_memory_limit_gib(paths) == expected
+
+
+def test_a_container_limit_below_the_host_is_the_memory_the_floor_reads(monkeypatch):
+    """In a container whose limit is below the host's physical memory, the
+    floor reads the limit, so a build there stops before it starts and not
+    in the SPI income stage (microcosm#931)."""
+
+    sizes = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 96 * 2**30 // 4096}
+    monkeypatch.setattr(cut, "os", SimpleNamespace(sysconf=sizes.__getitem__))
+    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: 32.0)
+    assert cut.physical_memory_gib() == 32.0
+    assert not cut.memory_check(cut.DENSE_SPINE_MIN_MEMORY_GIB).ok
+    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: 128.0)
+    assert cut.physical_memory_gib() == 96.0
+
+
+def test_a_floor_that_is_not_a_finite_number_is_refused(tmp_path):
+    """``--min-memory-gib nan`` would compare false against every host and so
+    turn the floor off; the flag and the check both refuse it."""
+
+    argv = ["dense-spine", "--label", "test", "--work-dir", str(tmp_path)]
+    for value in ("nan", "inf", "-inf"):
+        with pytest.raises(SystemExit), redirect_stderr(io.StringIO()):
+            cut._parse([*argv, "--min-memory-gib", value])
+    check = cut.memory_check(float("nan"), physical_gib=96.0)
+    assert not check.ok and check.blocking
+    assert "--min-memory-gib 0" in check.detail
 
 
 def test_a_host_under_the_memory_floor_fetches_nothing(tmp_path, monkeypatch):
