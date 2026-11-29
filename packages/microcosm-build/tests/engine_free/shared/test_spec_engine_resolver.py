@@ -8,9 +8,11 @@ import pytest
 
 from microcosm.build.spec_engine.resolver import (
     KernelRegistry,
+    ResolutionResult,
     SpecResolutionError,
     resolve_cross_references,
 )
+from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
 from microcosm.build.spec_engine.typed_closure import compile_producer_outputs
 
 Mutation = Callable[[dict[str, Any]], None]
@@ -158,8 +160,8 @@ def _valid_resources() -> dict[str, Any]:
     }
 
 
-def _resolve(resources: dict[str, Any]) -> None:
-    resolve_cross_references(
+def _resolve(resources: dict[str, Any]) -> ResolutionResult:
+    return resolve_cross_references(
         resources,
         kernel_registry=KernelRegistry.from_ids([]),
     )
@@ -386,7 +388,12 @@ def test_imputation_semantic_mutations_refuse_deterministically(
 
 
 def test_imputation_semantic_fixture_resolves() -> None:
-    _resolve(_valid_resources())
+    result = _resolve(_valid_resources())
+    assert [
+        artifact.id
+        for artifact in result.artifacts
+        if artifact.kind == "producer_node"
+    ] == ["primary_puf_qrf", "transfer:person/late"]
 
 
 def test_family_owned_outputs_compile_in_deterministic_materialized_order() -> None:
@@ -420,7 +427,7 @@ def test_family_owned_outputs_compile_in_deterministic_materialized_order() -> N
 
 
 def test_empty_imputation_domain_resolves_for_minimal_country_bundle() -> None:
-    _resolve(
+    result = _resolve(
         {
             "bundle": {
                 "country": "xx",
@@ -430,6 +437,10 @@ def test_empty_imputation_domain_resolves_for_minimal_country_bundle() -> None:
             "imputation": {},
         }
     )
+    assert result.seed_protocol is LEGACY_V1_PROTOCOL
+    assert result.artifacts == ()
+    assert result.scopes == ()
+    assert result.columns == ()
 
 
 def test_resolution_error_text_is_stable_across_repeated_runs() -> None:
@@ -487,7 +498,12 @@ def _resources_with_reviewed_vintages() -> dict[str, Any]:
 
 
 def test_reviewed_vintage_compatibility_resolves() -> None:
-    _resolve(_resources_with_reviewed_vintages())
+    result = _resolve(_resources_with_reviewed_vintages())
+    records = result.vintage_authorities["records"]
+    assert {name: record["value"] for name, record in records.items()} == {
+        "source_period": 2015,
+        "target_period": 2024,
+    }
 
 
 @pytest.mark.parametrize(
@@ -581,7 +597,19 @@ def _resources_with_catalog() -> dict[str, Any]:
 
 
 def test_catalog_contracts_resolve_against_typed_outputs() -> None:
-    _resolve(_resources_with_catalog())
+    result = _resolve(_resources_with_catalog())
+    assert [column.key for column in result.columns] == [
+        "person.early_1",
+        "person.early_2",
+        "person.early_3",
+        "person.late_1",
+        "person.primary_1",
+        "person.primary_2",
+    ]
+    assert {
+        (column.entity.id, column.dtype, column.period, column.nullable)
+        for column in result.columns
+    } == {("person", "float64", "year", False)}
 
 
 def test_duplicate_catalog_key_refuses() -> None:

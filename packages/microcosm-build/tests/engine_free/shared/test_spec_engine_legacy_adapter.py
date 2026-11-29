@@ -112,8 +112,9 @@ def test_legacy_payload_diff_is_type_exact() -> None:
 
 def test_equal_payload_has_no_differences() -> None:
     payload = {"ordered": [1, {"value": None}], "finite": 2.5}
-    assert diff_legacy_payloads(payload, payload) == ()
-    assert_legacy_payload_equal(payload, payload)
+    same_content = {"finite": 2.5, "ordered": [1, {"value": None}]}
+    assert diff_legacy_payloads(payload, same_content) == ()
+    assert_legacy_payload_equal(payload, same_content)
 
 
 def test_compiler_adapter_covers_all_named_legacy_surfaces(
