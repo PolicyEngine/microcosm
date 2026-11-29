@@ -78,7 +78,7 @@ from microcosm.build.transport.compose import (
     validate_transport_activation,
 )
 from microcosm.build.transport.population_kernels import TRANSPORT_CURRENCY
-from microcosm.build.transport.takeup_kernels import GAP_TYPE
+from microcosm.build.transport.takeup_kernels import GAP_TYPE, TAKEUP_GAP
 from microcosm.build.transport.target_kernels import CALIBRATION_PREPARE
 from microcosm.build.transport.terminal_kernels import materialize_export
 from microcosm.frame.kernels import SimulateRulesKernel
@@ -133,7 +133,16 @@ from test_support.microcosm_build.transport_composed import (
 from test_support.microcosm_build.transport_entitlement import (
     make_entitlement_fixture,
 )
-from test_support.microcosm_build.transport_graph import descendants
+from test_support.microcosm_build.transport_graph import (
+    COUNTRY,
+    ENTITIES,
+    descendants,
+    reference_document,
+    reference_row,
+    toy_fact,
+    toy_frame,
+    write_facts,
+)
 from test_support.microcosm_build.transport_population import UNIT_RULE
 from test_support.paths import paths_for
 
@@ -946,6 +955,9 @@ def test_holdout_and_family_semantics_have_no_calibration_ancestry(
     family_ref = composed.registry.engine_refs["family_housing"]
     family_columns = set(FAMILY_INPUTS) | set(PROGRAMS["family_housing"]["outputs"])
     ancestors = through(graph, CALIBRATION).nodes
+    assert {CALIBRATION, "nz.targets.problem", "nz.rules.main_benefits"} <= {
+        node.id for node in ancestors
+    }
     for node in ancestors:
         assert "nz_holdout_facts" not in node.sources
         assert node.params.get("engine_ref") != family_ref
@@ -1190,6 +1202,17 @@ def test_precalibration_ancestry_selector_stage_in_both_passes(
     compose_module.validate_transport_calibration_ancestry(
         spec, graph=graph, config=composed.config
     )
+
+    stage = spec["resources"]["precalibration_stages"]["stages"][0]
+    stage["outputs"][0].update(column="toy_family_eligible", purpose="classification")
+    for composed_graph in (None, graph):
+        with pytest.raises(
+            ValueError,
+            match="node 'nz.calibrate' carries undeclared pre-calibration stage output",
+        ):
+            compose_module.validate_transport_calibration_ancestry(
+                spec, graph=composed_graph, config=composed.config
+            )
 
 
 def test_precalibration_ancestry_unlisted_unit_stage_refuses(
@@ -1712,10 +1735,13 @@ def test_activation_refuses_invalid_receipt_contract_before_preparation(
 
 def test_activation_accepts_optional_json_nulls(composed):
     spec = copy.deepcopy(composed.spec)
-    spec["resources"]["receipt_contract"]["receipts"]["programs"][0][
-        "payment_column"
-    ] = None
+    program = spec["resources"]["receipt_contract"]["receipts"]["programs"][0]
+    program["payment_column"] = None
     validate_transport_activation(spec)
+
+    program["judgment_column"] = None
+    with pytest.raises(ValueError, match=r"receipt_contract.*judgment_column"):
+        validate_transport_activation(spec)
 
 
 def _transport_spec_with_reference_profile(composed, suffix=""):
@@ -1859,9 +1885,11 @@ def test_factor_context_is_read_without_composition_feed_io(tmp_path, monkeypatc
         "numerator": 1100000,
         "denominator": 1000000,
     }
+    references = view[0]["target_references"]
+    assert {row["name"] for row in references} == {"toy-money", "toy-count"}
     assert all(
         row["metadata"]["activation_status"] == "requires_prerequisites"
-        for row in view[0]["target_references"]
+        for row in references
     )
     assert compose_module.transport_resource(spec, "target_references") == view[0]
 
@@ -1912,10 +1940,9 @@ def test_preflight_resolves_empty_knobs_only_once(tmp_path, monkeypatch):
         return original(spec, selection)
 
     monkeypatch.setattr(compose_module, "reference_profile_view", recording_view)
-    with pytest.raises(ValueError, match="Transport spec is not activated"):
-        validate_transport_activation(spec)
-    assert selections
-    assert all(selection is None for selection in selections)
+    views = compose_module.reference_profile_views(spec)
+    assert len(views) == 1
+    assert selections == [None]
 
 
 def test_preflight_validates_scenario_factor_context_before_activation(tmp_path):
@@ -1968,6 +1995,7 @@ def test_declared_ageing_scenarios_bind_selected_evidence_and_preserve_locality(
             receipt["selected_declarations_sha256"]
             == hashlib.sha256(canonical_json(chosen)).hexdigest()
         )
+    assert {"S0", "V1", "V2", "V4"} <= receipts.keys()
     profiles["dimensions"]["aging_index"]["profiles"]["high"]["notes"] = (
         "Reviewed edit confined to the unselected high profile."
     )
@@ -2110,16 +2138,67 @@ def _positive_payment_preparation(payments):
     )
 
 
-def test_h1_positive_payment_producer_counts_recipients_and_h2_annualises_dollars():
-    payments = [0, 0.5, 3.25]
-    result = _positive_payment_preparation(payments)
+def test_h1_positive_payment_producer_counts_recipients_and_h2_annualises_dollars(
+    tmp_path,
+):
+    frame = toy_frame(weights=[2, 3, 5, 1, 1, 1])
+    tables = {entity: frame.table(entity).copy() for entity in ENTITIES}
+    family = tables["family"]
+    family["weekly_payment"] = [0.0, 0.5, 3.25, 0.0, 0.0, 0.0, 0.0, 0.0]
+    result = _positive_payment_preparation(family["weekly_payment"])
     indicator = result.columns["family", "positive_payment"]
-    assert indicator.tolist() == [False, True, True]
-    weights = np.asarray([2, 3, 5])
-    assert np.sum(weights * indicator.to_numpy() * 1) == 8
-    assert np.sum(weights * np.asarray(payments) * 52) == 923
+    assert indicator.tolist() == [False, True, True, False, False, False, False, False]
     receipt = json.loads(result.artifacts["preparation"])
     assert receipt["bindings"]["columns"][0]["predicates"][0]["operator"] == "gt"
+    family["positive_payment"] = indicator
+
+    references = reference_document(
+        [
+            reference_row("recipients", entity="family", measure="positive_payment"),
+            reference_row("annual_payment", entity="family", measure="weekly_payment"),
+        ]
+    )
+    facts = write_facts(
+        tmp_path / "holdout.jsonl",
+        [
+            toy_fact("recipients", 10, entity="family"),
+            toy_fact("annual_payment", 1000, entity="family"),
+        ],
+    )
+    node = Node(
+        "holdout",
+        TAKEUP_GAP.ref,
+        population="open",
+        sources=("facts",),
+        params={
+            "country": COUNTRY,
+            "scenario": "S0",
+            "references": canonical_json(references).decode(),
+            "references_sha256": hashlib.sha256(canonical_json(references)).hexdigest(),
+            "entities": ENTITIES,
+            "weight_entity": "family",
+            "annualisation_factors": canonical_json(
+                {"recipients": 1, "annual_payment": 52}
+            ).decode(),
+        },
+        artifact_outputs=(ArtifactOutput("gap", GAP_TYPE),),
+    )
+    gap = TAKEUP_GAP.run(
+        KernelContext(
+            node=node,
+            tables=tables,
+            weights={"family": frame.resolve_weights("family")},
+            strata=frame.strata,
+            params=node.params,
+            rng=np.random.default_rng(0),
+            sources={"facts": facts},
+        )
+    )
+    rows = json.loads(gap.artifacts["gap"])["gaps"]
+    assert {row["name"]: row["E"] for row in rows} == {
+        "recipients": 8,
+        "annual_payment": 923,
+    }
 
 
 @pytest.mark.parametrize("payment", [-0.01, float("nan"), float("inf"), True, "1"])
@@ -2274,6 +2353,12 @@ def test_closed_export_contract_on_one_declared_unit_needs_no_legacy_rule(compos
     spec = _closed_export_on_create2(composed, units)
     assert "benefit_unit_rule" not in spec["resources"]
     compile_graph(compose_transport_graph(spec, composed.config))
+
+    spec["resources"]["closed_export"]["forbidden"] = ["person_family_id"]
+    with pytest.raises(
+        ValueError, match="Export contract export includes columns outside its closed roster"
+    ):
+        compose_transport_graph(spec, composed.config)
 
 
 @pytest.mark.parametrize("keep_legacy_rule", [False, True])
@@ -2840,7 +2925,9 @@ def test_packaged_holdout_references_are_disjoint_from_calibration_references(
         return {row["name"] for row in rows}
 
     calibration = names("target_references") | names("precal_references")
-    assert names("holdout_references").isdisjoint(calibration)
+    holdout = names("holdout_references")
+    assert calibration and holdout
+    assert holdout.isdisjoint(calibration)
     _precalibration_guard_variant(spec, guard, monkeypatch)
     assert _precalibration_outcome(_precalibration_reference_guard, spec) is None
     compose_module.validate_transport_calibration_ancestry(spec)
@@ -3110,6 +3197,8 @@ def test_cli_factor_currency_decision_allows_historical_replay(tmp_path, monkeyp
     assert compose_module.reference_profile_view(spec)[2]["selected_factors"]
     monkeypatch.setattr(cli_module, "_today", lambda: _AFTER_FACTOR_EXPIRY)
     cli_module._require_current_run_factors(spec, resume="require")
+    with pytest.raises(ValueError, match="toy_factor.*reviewed re-declaration"):
+        cli_module._require_current_run_factors(spec, resume="auto")
 
 
 def test_cli_main_and_path_loader_success(composed, tmp_path, monkeypatch, capsys):
