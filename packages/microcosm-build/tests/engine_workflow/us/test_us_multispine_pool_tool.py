@@ -376,7 +376,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Importing torch inside the solve functions that use it, and the
             # QRF chain passing its workers a lock-file check record, move it
             # again.
-            "spec_sha256": "fd92fb8889e913c400e662b5db4cf4bfb96f870f7e269bf83a266aaca3429332",
+            "spec_sha256": "1936ead9ae2ff19ed12d1e7ee8b6ba180d841817e5aa260cc84de280482555c0",
         },
     }
 
