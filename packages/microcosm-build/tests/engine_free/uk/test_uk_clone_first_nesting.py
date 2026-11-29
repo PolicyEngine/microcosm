@@ -245,7 +245,9 @@ _AFTER_MERGE = (
     "through the engine"
 )
 _FLAGS_AT_TWO_CLONES = (
-    "exactly, its flags at K = 2, in test_uk_uc_housing_costs_claim.py"
+    "exactly on equal inputs, its flags at K = 2, in "
+    "test_uk_uc_housing_costs_claim.py; in a spine its inputs come through stages "
+    "that nest only in distribution"
 )
 _SHARES_AT_TWO_CLONES = (
     "only in distribution: the pool's and each clone's shares below each probe "

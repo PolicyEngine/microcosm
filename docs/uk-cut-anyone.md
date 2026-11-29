@@ -568,7 +568,9 @@ A dense build binds the uploaded spine with `--input-h5`, `--input-sha256`
 (the digest in the `.sha256` file) and, for a release candidate,
 `--spine-support-ew`, `--spine-support-scotland` and `--spine-support-ni`.
 The release checks hold the bound spine's resource and stage artifact pins,
-its spine gate list and policyengine-uk to the checkout's. They do not hold
+the digests of its spine gate declarations, its gate list and policyengine-uk
+to the checkout's, so an edit of a spine gate's notes stops the spine binding.
+They do not hold
 the stage code, the stage declarations or a resource a stage reads without
 declaring it, so build the dense line at the spine's commit.
 

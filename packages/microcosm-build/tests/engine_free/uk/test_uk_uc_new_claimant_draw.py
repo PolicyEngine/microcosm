@@ -366,6 +366,9 @@ def test_at_two_clones_the_pool_and_each_clone_draw_near_uniform() -> None:
         _frame(units, weights=weights[:count] * 2.0), engine_answers=_answers(units)
     )
     once = one.frame.table("benunit")[UC_NEW_CLAIMANT_DRAW_OUTPUT].to_numpy()
+    # The draw ranks every clone's units together, so clone 0 is not the
+    # one-clone draw. When it ranks within each clone (the third review's
+    # item 1, which waits for the next spine), this assert turns round.
     assert not np.array_equal(
         draws[:count][population[:count]], once[population[:count]]
     )

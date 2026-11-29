@@ -42,15 +42,10 @@ from microcosm.graph.randomness import keyed_uniform
 
 __all__ = [
     "BAND_MIX_SOURCE",
-    "COUNCIL_TAX_BANDS",
-    "METHOD_VERSION",
     "OWNER_RANK_BASIS",
-    "PROPERTY_LOCALISATION_MODES",
     "PROPERTY_STREAM_EXPERIMENT",
     "RANK_BASIS_COLUMN",
-    "SCOTLAND_BAND_MIX_RESOURCE",
     "SCOTLAND_BAND_MIX_SOURCE",
-    "SCOTLAND_BAND_PERIOD",
     "SUPPORT_STRATUM_LOWER",
     "QUANTILES_SOURCE",
     "ValueKnots",
@@ -65,11 +60,7 @@ BAND_MIX_SOURCE = "uk_voa_band_mix"
 #: The Scottish Government's chargeable dwellings by council-tax band per
 #: council area (CTAXBASE), vendored from Chronicle (microcosm#1095 B12).
 SCOTLAND_BAND_MIX_SOURCE = "uk_scotgov_band_mix"
-SCOTLAND_BAND_MIX_RESOURCE = "scotgov_chargeable_dwellings_by_band.json"
-SCOTLAND_BAND_PERIOD = "2025-09"
-PROPERTY_LOCALISATION_MODES: tuple[str, ...] = ("none", "price_paid")
 PROPERTY_STREAM_EXPERIMENT = "uk-post-clone-property-localisation-v1"
-METHOD_VERSION = "uk-property-localisation-v1"
 #: Owner households at or above this within-region rank are the high-value
 #: support stratum (microcosm#1240 fix 1, ruled top 5%).
 SUPPORT_STRATUM_LOWER = 0.95
@@ -78,9 +69,7 @@ SUPPORT_STRATUM_LOWER = 0.95
 #: the regional property uprating divides by (``area_home_values``,
 #: microcosm#931). The release boundary drops it.
 RANK_BASIS_COLUMN = "main_residence_value_rank_basis"
-COUNCIL_TAX_BANDS: tuple[str, ...] = ("A", "B", "C", "D", "E", "F", "G", "H", "I")
 KNOTS_KIND = "uk_high_value_home_value_knots"
-BAND_MIX_KIND = "uk_voa_council_tax_band_mix_lsoa"
 _OWNER_CATEGORIES = frozenset({UK_TENURE_OWNED_OUTRIGHT, UK_TENURE_OWNED_WITH_MORTGAGE})
 #: The process names of the owners' keyed draws: the tie-break among equal
 #: values and the point inside each row's slice. The spine keys each row on its
