@@ -16,6 +16,7 @@ from microcosm.build.uk_runtime.frs_spine import (
     FRS_UC_CLAIM_MONTHS_COLUMN,
     FRS_UC_CLAIM_MONTHS_NOT_LINKED,
 )
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.uc_new_claimant_draw import (
     UC_NEW_CLAIMANT_DRAW_OUTPUT,
@@ -47,7 +48,19 @@ _UNITS = [
 ]
 
 
-def _frame(units=_UNITS, *, weights=None, carrier: bool = True, role: bool = True):
+def _frame(
+    units=_UNITS,
+    *,
+    weights=None,
+    carrier: bool = True,
+    role: bool = True,
+    clones: int = 1,
+):
+    # At ``clones`` geographic clones each unit's household appears once per
+    # clone, under ids of its own, with its clone index and one true source,
+    # as the clone-first spine carries it (microcosm#931).
+    base = len(units)
+    units = list(units) * clones
     count = len(units)
     ids = np.arange(1, count + 1)
     benunit = pd.DataFrame({"benunit_id": ids})
@@ -72,16 +85,20 @@ def _frame(units=_UNITS, *, weights=None, carrier: bool = True, role: bool = Tru
             "region": ["WALES"] * count,
             "household_source_id": ids,
             # The true source each floor counts (microcosm#931).
-            "source_household_id": ids,
+            "source_household_id": np.tile(np.arange(1, base + 1), clones),
             "household_is_spi_synthetic": [row[3] for row in units],
         }
     )
+    if clones > 1:
+        household[ladder_clone_index_column("household")] = np.repeat(
+            np.arange(clones), base
+        )
     return uk_national_frame(
         person=person,
         benunit=benunit,
         household=household,
         household_weights=(
-            np.full(count, 1000.0) if weights is None else np.asarray(weights)
+            np.full(count, 1000.0 / clones) if weights is None else np.asarray(weights)
         ),
         weight_kind=WeightKind.IMPORTANCE,
         time_period="2024",
@@ -303,3 +320,52 @@ def test_the_committed_stage_binds_its_operations_closed_world() -> None:
     # The last stage of the spine, after every writer of an award input.
     names = [entry.stage for entry in load_country_spec("uk").sources.stages]
     assert names[-1] == UC_NEW_CLAIMANT_DRAW_STAGE_NAME
+
+
+def test_at_two_clones_the_pool_and_each_clone_draw_near_uniform() -> None:
+    """At two geographic clones (microcosm#931) the draw ranks the pooled
+    population, so the pool's weighted share below each probe is the probe
+    to one unit's weight, and each clone's own share is within two units'
+    weight of it, since a unit's two clones sit side by side in the order. A
+    unit outside the population keeps the uniform keyed on its own id, which
+    differs between its clones. Clone 0 is not the one-clone draw: each slice
+    is half as wide at two clones, so its midpoint moves."""
+
+    rng = np.random.default_rng(11)
+    count = 300
+    # Distinct claim months, so no two units tie in the order.
+    units = [
+        (float(months), int(rng.integers(18, 65)), bool(rng.random() < 0.6), False)
+        for months in rng.permutation(count)
+    ]
+    weights = np.tile(rng.uniform(100.0, 3000.0, count), 2) / 2.0
+    result = assign_uc_new_claimant_draw(
+        _frame(units, weights=weights, clones=2), engine_answers=_answers(units * 2)
+    )
+    draws = result.frame.table("benunit")[UC_NEW_CLAIMANT_DRAW_OUTPUT].to_numpy()
+    population = np.tile([row[2] for row in units], 2)
+    clone = np.repeat([0, 1], count)
+    unit = weights[population].max()
+    total = weights[population].sum()
+    for probe in np.linspace(0.05, 0.95, 19):
+        pooled = weights[population & (draws < probe)].sum() / total
+        assert abs(pooled - probe) <= unit / total
+        for index in (0, 1):
+            members = population & (clone == index)
+            mass = weights[members].sum()
+            share = weights[members & (draws < probe)].sum() / mass
+            assert abs(share - probe) <= 2.0 * unit / mass
+    outside = ~population
+    np.testing.assert_array_equal(
+        draws[outside], _identity(np.flatnonzero(outside) + 1)
+    )
+    assert not np.array_equal(
+        draws[outside & (clone == 0)], draws[outside & (clone == 1)]
+    )
+    one = assign_uc_new_claimant_draw(
+        _frame(units, weights=weights[:count] * 2.0), engine_answers=_answers(units)
+    )
+    once = one.frame.table("benunit")[UC_NEW_CLAIMANT_DRAW_OUTPUT].to_numpy()
+    assert not np.array_equal(
+        draws[:count][population[:count]], once[population[:count]]
+    )

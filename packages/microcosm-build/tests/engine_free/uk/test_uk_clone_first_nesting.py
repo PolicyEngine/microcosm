@@ -244,6 +244,14 @@ _AFTER_MERGE = (
     "only after merge: test_h2_clone_first.py runs every stage at four clones "
     "through the engine"
 )
+_FLAGS_AT_TWO_CLONES = (
+    "exactly, its flags at K = 2, in test_uk_uc_housing_costs_claim.py"
+)
+_SHARES_AT_TWO_CLONES = (
+    "only in distribution: the pool's and each clone's shares below each probe "
+    "at K = 2, in test_uk_uc_new_claimant_draw.py; clone 0 is not the one-clone "
+    "draw, since the draw ranks every clone's units together"
+)
 _NESTING_HELD: Mapping[str, str] = {
     **dict.fromkeys(
         ("geographic_identity", "atomic_area_assign", "local_authority", "rfdr"),
@@ -279,8 +287,13 @@ _NESTING_HELD: Mapping[str, str] = {
             "spi_benefit_coherence",
             "uc_capital_coherence",
             "uc_limited_capability",
-            # main's housing costs claim (B1 of microcosm#1710).
-            "uc_housing_costs_claim",
+        ),
+        _AFTER_MERGE,
+    ),
+    # main's housing costs claim (B1 of microcosm#1710).
+    "uc_housing_costs_claim": _FLAGS_AT_TWO_CLONES,
+    **dict.fromkeys(
+        (
             "uc_take_up",
             "uc_legacy_closure_take_up",
             "pension_credit_take_up",
@@ -305,11 +318,11 @@ _NESTING_HELD: Mapping[str, str] = {
             "isa_subscriptions",
             "pip_points",
             "trading_allowance_receipts",
-            # main's new-claimant draw (microcosm#1687), the roster's last.
-            "uc_new_claimant_draw",
         ),
         _AFTER_MERGE,
     ),
+    # main's new-claimant draw (microcosm#1687), the roster's last.
+    "uc_new_claimant_draw": _SHARES_AT_TWO_CLONES,
 }
 #: The clone counts held to one clone: the plan's 2, 3 and 7, and a K = 15 on
 #: the same small frame.
@@ -842,12 +855,16 @@ def test_every_post_clone_stage_says_where_its_clone_zero_is_held() -> None:
     assert set(classes[_COPIES_HERE]) == set(_WEIGHED_STAGES) - {G1}
     assert set(classes[_APPROXIMATELY_HERE]) == set(_STAGES) - set(_WEIGHED_STAGES)
     assert classes[_RECEIPT_HERE] == [HOUSEHOLD_DRAWS]
+    assert classes[_FLAGS_AT_TWO_CLONES] == ["uc_housing_costs_claim"]
+    assert classes[_SHARES_AT_TWO_CLONES] == ["uc_new_claimant_draw"]
     assert set(classes) == {
         _IN_THE_PREFIX,
         _FRAME_HERE,
         _COPIES_HERE,
         _APPROXIMATELY_HERE,
         _RECEIPT_HERE,
+        _FLAGS_AT_TWO_CLONES,
+        _SHARES_AT_TWO_CLONES,
         _AFTER_MERGE,
     }
 

@@ -42,6 +42,8 @@ from microcosm.build.uk_runtime import (
     stage_health,
     support_clip,
     uc_capital_coherence,
+    uc_new_claimant_draw,
+    uc_take_up,
 )
 
 #: What a constant counts: "ratio" bounds a ratio of weighted means, which
@@ -815,6 +817,64 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         ),
         gate_parameters=frozenset(
             {("uk_high_value_homes_support", "minimum_distinct_sources")}
+        ),
+    ),
+    KSensitiveConstant(
+        name="Universal Credit take-up pool sources",
+        where="uc_take_up.UC_TAKE_UP_MINIMUM_POOL_SOURCES",
+        read=lambda: uc_take_up.UC_TAKE_UP_MINIMUM_POOL_SOURCES,
+        value=30,
+        counts="source count",
+        treatment="kept",
+        reason=(
+            "a floor on the distinct true source households of each take-up "
+            "pool, counted over every clone while a pool's members are per "
+            "clone, so a pool can close at K = 15 where it pools with its "
+            "neighbour at K = 1; kept, since it counts sources as the "
+            "disclosure floor does (uc_take_up, microcosm#931)"
+        ),
+    ),
+    KSensitiveConstant(
+        name="new-claimant draw pool sources",
+        where="uc_new_claimant_draw.UC_NEW_CLAIMANT_MINIMUM_POOL_SOURCES",
+        read=lambda: uc_new_claimant_draw.UC_NEW_CLAIMANT_MINIMUM_POOL_SOURCES,
+        value=30,
+        counts="source count",
+        treatment="kept",
+        reason=(
+            "a floor on the distinct true source households of each draw "
+            "pool, counted over every clone while a pool's members are per "
+            "clone, so a pool can stand alone at K = 15 where it pools with "
+            "its neighbour at K = 1; kept, since it counts sources as the "
+            "disclosure floor does (uc_new_claimant_draw, microcosm#931)"
+        ),
+    ),
+    KSensitiveConstant(
+        name="Child Benefit copy cell sources",
+        where="child_benefit_take_up.CHILD_BENEFIT_COPY_MINIMUM_SOURCE_HOUSEHOLDS",
+        read=lambda: child_benefit_take_up.CHILD_BENEFIT_COPY_MINIMUM_SOURCE_HOUSEHOLDS,
+        value=30,
+        counts="source count",
+        treatment="kept",
+        reason=(
+            "a floor on the FRS source households behind each SPI copy report "
+            "cell, counted over every clone while a cell's members are per "
+            "clone, so a cell can stand alone at K = 15 where it pools with "
+            "its neighbour at K = 1; kept, since it counts sources as the "
+            "disclosure floor does (child_benefit_take_up, microcosm#931)"
+        ),
+    ),
+    KSensitiveConstant(
+        name="Child Benefit receipt floor",
+        where="child_benefit_take_up.CHILD_BENEFIT_RECEIPT_FLOOR",
+        read=lambda: child_benefit_take_up.CHILD_BENEFIT_RECEIPT_FLOOR,
+        value=3,
+        counts="source count",
+        treatment="later",
+        reason=(
+            "the disclosure floor under which the Child Benefit receipts "
+            "withhold a figure; which count each receipt holds to it is taken "
+            "up later (child_benefit_take_up, microcosm#931)"
         ),
     ),
 )

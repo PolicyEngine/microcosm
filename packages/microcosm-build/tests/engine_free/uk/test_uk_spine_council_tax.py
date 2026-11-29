@@ -80,7 +80,13 @@ from microcosm.build.source_manifest import (
 from microcosm.build.uk_runtime.atomic_area_conditioning import (
     IDENTITY_COLUMN,
     UK_SPINE_LADDER_COLUMNS,
+    UK_SPINE_LAYERS,
+    uk_draw_frame,
+    uk_draw_inputs,
+    uk_draw_levels,
+    uk_draw_systems,
 )
+from microcosm.build.uk_runtime.atomic_area_support import ASSIGNMENT_COLUMNS
 from microcosm.build.uk_runtime.council_tax_band_d import (
     SCOTLAND_BAND_D_RESOURCE,
     UK_BAND_D_ENGLAND_WALES_RESOURCE,
@@ -123,9 +129,11 @@ from microcosm.build.uk_runtime.spine_council_tax import (
     UKCouncilTaxLocaliseResult,
     UKCouncilTaxLocaliseStageTransform,
     UKSpineCouncilTax,
+    _draw_weights,
     council_tax_localise_operation_parameters,
     localise_uk_council_tax,
     localise_uk_spine_council_tax,
+    relocalise_uk_council_tax,
     uk_council_tax_band_ratio_text,
     uk_council_tax_references,
 )
@@ -1981,3 +1989,122 @@ def test_the_transform_runs_the_scottish_arm_with_the_frames_period() -> None:
     with pytest.raises(ValueError, match="maps Scotland's Band D to build period"):
         transform(_with(_frame(1), time_period="2025"))
     assert transform.last_result is None
+
+
+# --- The high-value rescale against G6 itself -------------------------------------
+
+
+#: How far, in ulps, the rescale may sit from G6 run again: G6 rounds its
+#: ratio and its product once each at either authority, and the rescale its
+#: quotient once, so five roundings of half an ulp each part them at most.
+_ROUNDING_ULPS = 4.0
+
+
+def _ulps(got: np.ndarray, want: np.ndarray) -> np.ndarray:
+    got = np.asarray(got, dtype=np.float64)
+    want = np.asarray(want, dtype=np.float64)
+    out = np.zeros(len(got))
+    differ = got != want
+    out[differ] = np.abs(got[differ] - want[differ]) / np.spacing(
+        np.maximum(np.abs(got[differ]), np.abs(want[differ]))
+    )
+    return out
+
+
+def _placed_elsewhere(clones: int) -> tuple[pd.DataFrame, np.ndarray]:
+    """The toy frame's households with each Great Britain row that can move
+    placed at an area of its own draw cell under another local authority, as
+    the high-value placement places a copy, and which rows moved. The draw
+    inputs stay the row's, so its level and cell do (microcosm#931)."""
+
+    household = _frame(clones).table("household")
+    spec = validate_assignment_spec(_definition())
+    supports = _supports()
+    inputs = uk_draw_inputs(household)
+    at_level = uk_draw_frame(inputs, uk_draw_levels(inputs, spec, supports))
+    systems = uk_draw_systems(inputs, spec)
+    rules = {system["id"]: system for system in spec["systems"]}
+    great_britain = _local(clones).references.great_britain
+    authorities = household["local_authority_code"].to_numpy(dtype=object)
+    placed = household.copy()
+    moved = np.zeros(len(household), dtype=bool)
+    for row in np.flatnonzero(great_britain).tolist():
+        system = rules[systems[row]]
+        support = supports[system["id"]]
+        cell = np.ones(len(support.arrays["area"]), dtype=bool)
+        for constraint in system["constraints"]:
+            value = at_level[constraint["input"]].iloc[row]
+            if not pd.isna(value):
+                cell &= (
+                    np.asarray(support.arrays[constraint["support"]], dtype=object)
+                    == value
+                )
+        weight = _draw_weights(at_level, np.array([row]), system)[0]
+        cell &= np.asarray(support.arrays[weight], dtype=np.int64) > 0
+        authority = np.asarray(support.arrays["local_authority_code"], dtype=object)
+        others = np.flatnonzero(cell & (authority != authorities[row]))
+        if not len(others):
+            continue
+        position = int(others[row % len(others)])
+        placed.iloc[row, placed.columns.get_loc(ASSIGNMENT_COLUMNS[0])] = str(
+            support.arrays["area"][position]
+        )
+        for column, output in UK_SPINE_LAYERS:
+            placed.iloc[row, placed.columns.get_loc(output)] = str(
+                support.arrays[column][position]
+            )
+        moved[row] = True
+    return placed, moved
+
+
+@pytest.mark.parametrize("clones", [1, 3])
+def test_the_high_value_rescale_is_g6_run_again_at_the_new_authority(clones) -> None:
+    """``relocalise_uk_council_tax`` carries G6's amounts to a household that
+    a later stage places again in another authority of its draw cell, as the
+    high-value placement places a copy. On every Great Britain path the
+    frame holds, the bill, the rebate and each person's reduction are G6's
+    own amounts at the new authority, to rounding, and the same rows are
+    capped (microcosm#931)."""
+
+    household = _frame(clones).table("household")
+    person = _frame(clones).table("person")
+    before = _local(clones)
+    placed, moved = _placed_elsewhere(clones)
+    again = localise_uk_council_tax(
+        placed,
+        person,
+        definition=_definition(),
+        supports=_supports(),
+        band_d=_band_d(),
+    )
+    carried = placed.copy()
+    carried["council_tax"] = before.council_tax.to_numpy()
+    carried["council_tax_rebate"] = before.council_tax_rebate.to_numpy()
+    carried_person = person.copy()
+    carried_person["council_tax_benefit_reported"] = (
+        before.council_tax_benefit_reported.to_numpy()
+    )
+    rescaled = relocalise_uk_council_tax(
+        carried,
+        carried_person,
+        rows=moved,
+        authorities_before=household["local_authority_code"].to_numpy(dtype=object),
+        band_d=_band_d(),
+    )
+    # The moved rows hold a statute row, an FRS ratio row and a support
+    # channel row, whatever the clone count.
+    paths = set(before.paths[moved])
+    assert {"formula_missing", "ratio_observed_gross", "ratio_support_channel"} <= paths
+    for column in ("council_tax", "council_tax_rebate"):
+        got = getattr(rescaled, column).to_numpy()[moved]
+        want = getattr(again, column).to_numpy()[moved]
+        assert _ulps(got, want).max(initial=0.0) <= _ROUNDING_ULPS, column
+    owners = pd.Index(household["household_id"]).get_indexer(
+        person["person_household_id"]
+    )
+    persons = moved[owners]
+    assert persons.any()
+    got = rescaled.council_tax_benefit_reported.to_numpy()[persons]
+    want = again.council_tax_benefit_reported.to_numpy()[persons]
+    assert _ulps(got, want).max(initial=0.0) <= _ROUNDING_ULPS
+    assert np.array_equal(before.capped[moved], again.capped[moved])
