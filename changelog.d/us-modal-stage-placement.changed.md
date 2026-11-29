@@ -1,0 +1,1 @@
+Record in `docs/us-modal-stage-runbook.md` that later certified US builds may run their release, preflights and certification on Modal, with their PUF-derived files on its volumes, and list the work that comes first.

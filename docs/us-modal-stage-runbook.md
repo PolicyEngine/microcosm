@@ -994,8 +994,17 @@ is this registration's, flag for flag.
 ### The historical base plan
 
 On 29 September 2026 Max ruled to run only Route A's base stage on Modal:
-non-preemptible, capped at 4 hours of wall, about $15. The release, its
-preflight and certification stay on the build machine.
+non-preemptible, capped at 4 hours of wall, about $15. He kept the release,
+its preflight and certification on the build machine.
+
+On 29 November 2026 Max answered "modal also fine", and we recorded that as
+a yes on d3307 for later certified US builds. Route A's `prefetch`,
+`release`, `preflight-base`, `certify` and `preflight-release` stages may run
+in the `policyengine` workspace, and the files they make from the PUF may sit
+on its volumes (see "Data placement"). Each paid launch, its cost cap and its
+placement class still need his go. The yes doesn't cover publishing, the
+`publisher-preflight` stage included. No registered tool runs those five
+stages yet; "What this does not cover yet" lists the work that comes first.
 
 **How this change reads the cap (not confirmed by Max).** The ruling caps
 the run at 4 hours of wall and about $15; it does not say whose wall, the
@@ -1954,13 +1963,16 @@ allowed there. On 29 September 2026 Max ruled that the IRS PUF files may sit
 on the `policyengine` Modal volumes for Route A's base ("puf there is
 fine"): the processed PUF (`puf_2024.h5`, `--puf-h5`) and the restricted
 TY2015 IRS PUF CSV (`puf_2015.csv`, `--puf-source-year-csv`), both on
-`microcosm-us-stage-inputs` under `cas/sha256/`. The ruling covers that
-workspace's volumes and the base stage; it does not put the PUF anywhere
-else (the Hub, logs, receipts). The base's checkpoints and output on
-`microcosm-us-stage-runs` are built from the PUF. This change reads the
-ruling as covering them too; that is this change's reading, not Max's
-words, which named the PUF. Logs hold only what the tool prints. Receipts
-hold digests, sizes and paths, never file contents.
+`microcosm-us-stage-inputs` under `cas/sha256/`. On 29 November 2026 he
+answered "modal also fine", and we recorded that as a yes on two calls: the
+PUF files stay on the inputs volume (d3486), and licensed and PUF-derived
+files may sit on the workspace's volumes (d3307). The second covers the
+base's checkpoints and output on `microcosm-us-stage-runs` and, for later
+certified builds, the release's checkpoints, weights and artifacts, the
+national H5 and the certification files. Neither puts the PUF files anywhere
+else (the Hub, logs, receipts), and neither covers publishing. Logs hold only
+what the tool prints. Receipts hold digests, sizes and paths, never file
+contents.
 
 ## What this does not cover yet
 
@@ -1999,4 +2011,19 @@ hold digests, sizes and paths, never file contents.
   it; none exists yet.
 - **Certification.** A receipt proves which bytes a stage produced. It does
   not certify a release. Preflight (`tools/preflight_us_release_gates.py`)
-  and certification still run on the output as before.
+  and certification still run on the output as before, on the build machine.
+- **The release, its preflights and certification on Modal.** They may run
+  there under d3307 (see "The historical base plan"), but no registered tool
+  runs `build_us_fiscal_refresh_release.py` or `certify_us_national_build.py`
+  yet. Four pieces of work come first:
+  - register the stages;
+  - measure the build's wall time since the build/certify split;
+  - pin, as inputs, the run-time donors that `prefetch` fetches today: the
+    ASEC unemployment archive, the SCF extracts, the SIPP donors and the ORG
+    donor;
+  - split certification so that each piece's class timeout, plus the hour
+    the launch adds (`TELEMETRY_TOKEN_EXTRA_SECONDS`), fits the collector's
+    24-hour token cap (`COLLECTOR_TOKEN_LIFETIME_CAP_SECONDS` in
+    `tools/modal_us_stage_plan.py`). On the 24 October Route A build, the
+    work after calibration, most of which certification now runs, took 52.8
+    of 56.5 hours ([the release build rule](us-release-build-rule.md)).
