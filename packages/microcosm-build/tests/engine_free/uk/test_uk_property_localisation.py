@@ -24,10 +24,6 @@ def _knots() -> pl.ValueKnots:
     return pl.load_value_knots(json.dumps(toy_property_resources()["knots"]).encode())
 
 
-def _mix() -> pl.BandMix:
-    return pl.load_band_mix(json.dumps(toy_property_resources()["band_mix"]).encode())
-
-
 # ----------------------------------------------------------------------------
 # Resources
 
@@ -35,18 +31,12 @@ def _mix() -> pl.BandMix:
 def test_resource_loaders_validate_shape() -> None:
     knots = _knots()
     assert knots.cap == 2_000_000 and knots.grid[0] == 0.0 and knots.grid[-1] == 1.0
-    mix = _mix()
-    assert all(values[-1] == 1.0 for values in mix.cumulative.values())
     bad = toy_property_resources()["knots"]
     bad["levels"]["constituency"][next(iter(bad["levels"]["constituency"]))][
         "quantiles"
     ][2] = 5.0e6
     with pytest.raises(ValueError, match="outside"):
         pl.load_value_knots(json.dumps(bad).encode())
-    bad_mix = toy_property_resources()["band_mix"]
-    next(iter(bad_mix["lsoa"].values()))["cumulative"][-1] = 0.9
-    with pytest.raises(ValueError, match="malformed"):
-        pl.load_band_mix(json.dumps(bad_mix).encode())
 
 
 # ----------------------------------------------------------------------------
@@ -233,92 +223,6 @@ def test_owner_slice_uniforms_refuse(change, match) -> None:
 # Maps
 
 
-def test_localise_values_interpolates_caps_and_leaves_others_untouched() -> None:
-    knots = _knots()
-    seat = next(iter(knots.quantiles))
-    values = np.array([400_000.0, 250_000.0, 0.0, 300_000.0, 700_000.0])
-    tenure = np.array(
-        [
-            "OWNED_OUTRIGHT",
-            "OWNED_WITH_MORTGAGE",
-            "RENT_PRIVATELY",
-            "OWNED_OUTRIGHT",
-            "OWNED_OUTRIGHT",
-        ]
-    )
-    codes = np.array([seat, seat, seat, "S14000001", seat])
-    u = np.array([0.5, 1.0, 0.2, 0.9, 0.0])
-    new_value, new_wealth, receipt = pl.localise_values(
-        u=u,
-        constituency_code=codes,
-        tenure_type=tenure,
-        value=values,
-        property_wealth=values + 10.0,
-        knots=knots,
-    )
-    assert new_value[0] == pytest.approx(100_000 + 1_900_000 * 0.5)
-    assert new_value[1] == pytest.approx(2_000_000.0)  # the cap
-    assert (
-        new_value[2] == 0.0 and new_value[3] == 300_000.0
-    )  # renter, Scotland untouched
-    assert new_value[4] == pytest.approx(100_000.0)
-    assert new_wealth[0] == pytest.approx(new_value[0] + 10.0)
-    assert receipt["rows_rewritten"] == 3 and receipt["rows_at_cap"] == 1
-    assert receipt["rows_untouched"] == {
-        "not_owner_occupied": 1,
-        "zero_value_owner": 0,
-        "outside_england_wales": 1,
-    }
-    with pytest.raises(ValueError, match="No value knots"):
-        pl.localise_values(
-            u=u[:1],
-            constituency_code=np.array(["E14999999"]),
-            tenure_type=tenure[:1],
-            value=values[:1],
-            property_wealth=values[:1],
-            knots=knots,
-        )
-
-
-def test_the_value_half_is_localise_values_values_bit_for_bit() -> None:
-    """The WAS chain reads its home values through the value half of
-    localise_values (microcosm#931): the same values, bit for bit, and the
-    rows it rewrote."""
-
-    knots = _knots()
-    seats = sorted(knots.quantiles)
-    rng = np.random.default_rng(931)
-    n = 64
-    codes = np.asarray(
-        [seats[i % len(seats)] for i in range(n - 8)]
-        + ["S14000001"] * 4
-        + ["N05000001"] * 4,
-        dtype=object,
-    )
-    tenure = np.resize(
-        np.asarray(["OWNED_OUTRIGHT", "OWNED_WITH_MORTGAGE", "RENT_PRIVATELY"]), n
-    )
-    values = np.where(rng.uniform(size=n) < 0.2, 0.0, rng.uniform(50_000, 900_000, n))
-    u = rng.uniform(size=n)
-
-    new_value, target = pl.localise_main_residence_values(
-        u=u, constituency_code=codes, tenure_type=tenure, value=values, knots=knots
-    )
-    whole, _, receipt = pl.localise_values(
-        u=u,
-        constituency_code=codes,
-        tenure_type=tenure,
-        value=values,
-        property_wealth=values + 5.0,
-        knots=knots,
-    )
-
-    assert new_value.view(np.int64).tolist() == whole.view(np.int64).tolist()
-    assert int(target.sum()) == receipt["rows_rewritten"]
-    assert not target[codes == "S14000001"].any()
-    assert (new_value[~target] == values[~target]).all()
-
-
 def test_the_value_half_refuses_a_seat_without_knots_by_a_count_free_text() -> None:
     with pytest.raises(ValueError, match="No value knots") as caught:
         pl.localise_main_residence_values(
@@ -331,115 +235,6 @@ def test_the_value_half_refuses_a_seat_without_knots_by_a_count_free_text() -> N
     # The text names no constituency: a row's constituency is its place.
     assert "E14999999" not in str(caught.value)
     assert not any(character.isdigit() for character in str(caught.value))
-
-
-def test_localise_bands_is_monotone_in_the_uniform_and_skips_scotland() -> None:
-    mix = _mix()
-    lsoa = next(iter(mix.cumulative))
-    u = np.array([0.0, 0.124, 0.126, 0.5, 0.999, 0.3, 0.999])
-    codes = np.array([lsoa] * 5 + ["S01000001", lsoa])
-    band = np.array(["D", "D", "D", "D", "D", "A", "C"])
-    tenure = np.array(["OWNED_OUTRIGHT"] * 6 + ["RENT_PRIVATELY"])
-    new_band, receipt = pl.localise_bands(
-        u=u, lsoa_code=codes, band=band, tenure_type=tenure, mix=mix
-    )
-    assert list(new_band[:5]) == ["A", "A", "B", "E", "H"]
-    assert new_band[5] == "A"
-    # An England renter keeps the spine's band whatever its uniform says.
-    assert new_band[6] == "C"
-    assert (
-        receipt["rows_rewritten"] == 5
-        and receipt["rows_untouched_outside_england_wales"] == 1
-        and receipt["rows_untouched_renters_england_wales"] == 1
-    )
-    assert pl.monotone_violations(u[:5], new_band[:5], codes[:5]) == 0
-    assert receipt["band_mix_after"]["I"] == 0
-
-
-def _scotland_mix() -> pl.BandMix:
-    return pl.load_scotland_band_mix(
-        json.dumps(toy_property_resources()["scotland_band_mix"]).encode()
-    )
-
-
-def test_scotland_band_mix_needs_every_band_of_every_council_area() -> None:
-    resource = toy_property_resources()["scotland_band_mix"]
-    mix = pl.load_scotland_band_mix(json.dumps(resource).encode())
-    # Scotland's bands run A to H, so band I adds nothing.
-    assert all(values[-2] == values[-1] == 1.0 for values in mix.cumulative.values())
-    assert mix.as_at == pl.SCOTLAND_BAND_PERIOD
-    short = {**resource, "rows": resource["rows"][1:]}
-    with pytest.raises(ValueError, match="lacks bands"):
-        pl.load_scotland_band_mix(json.dumps(short).encode())
-    with pytest.raises(ValueError, match="not the vendored CTAXBASE facts"):
-        pl.load_scotland_band_mix(json.dumps({**resource, "kind": "other"}).encode())
-    # Only the September 2025 rows are read.
-    stale = {
-        **resource,
-        "rows": [
-            {**row, "period": {"type": "month", "value": "2024-09"}}
-            for row in resource["rows"]
-        ],
-    }
-    with pytest.raises(ValueError, match="no council areas"):
-        pl.load_scotland_band_mix(json.dumps(stale).encode())
-
-
-def test_localise_bands_draws_scottish_owners_from_their_council_area() -> None:
-    """With the CTAXBASE mix a Scottish owner draws its band from its council
-    area's shares at its uniform; a Scottish renter and Northern Ireland keep
-    theirs (microcosm#1095 B12)."""
-    mix, scotland = _mix(), _scotland_mix()
-    lsoa = next(iter(mix.cumulative))
-    area = next(iter(scotland.cumulative))
-    u = np.array([0.0, 0.124, 0.126, 0.999, 0.6, 0.6, 0.3])
-    codes = np.array(["S01000001"] * 5 + ["N00000001", lsoa])
-    areas = np.array([area] * 5 + ["N09000001", "E06000001"])
-    band = np.array(["D"] * 7)
-    tenure = np.array(
-        ["OWNED_OUTRIGHT"] * 4 + ["RENT_PRIVATELY"] + ["OWNED_OUTRIGHT"] * 2
-    )
-    new_band, receipt = pl.localise_bands(
-        u=u,
-        lsoa_code=codes,
-        band=band,
-        tenure_type=tenure,
-        mix=mix,
-        scotland_mix=scotland,
-        local_authority_code=areas,
-    )
-    # The toy council area splits A to H in eighths, so no owner reads I.
-    assert list(new_band[:4]) == ["A", "A", "B", "H"]
-    assert new_band[4] == "D" and new_band[5] == "D"
-    # England and Wales draw as before.
-    assert new_band[6] == "C"
-    scottish = receipt["scotland"]
-    assert scottish["rows_rewritten"] == 4 and scottish["rows_untouched_renters"] == 1
-    assert scottish["council_areas"] == 1 and scottish["band_mix_after"]["I"] == 0
-    assert scottish["as_at"] == "2025-09"
-    # Scotland's owners leave the untouched count; the renter and
-    # Northern Ireland stay in it.
-    assert receipt["rows_untouched_outside_england_wales"] == 2
-    assert pl.monotone_violations(u[:4], new_band[:4], areas[:4]) == 0
-    with pytest.raises(ValueError, match="No Scottish band mix"):
-        pl.localise_bands(
-            u=u,
-            lsoa_code=codes,
-            band=band,
-            tenure_type=tenure,
-            mix=mix,
-            scotland_mix=scotland,
-            local_authority_code=np.where(areas == area, "S12999999", areas),
-        )
-    with pytest.raises(ValueError, match="council areas"):
-        pl.localise_bands(
-            u=u,
-            lsoa_code=codes,
-            band=band,
-            tenure_type=tenure,
-            mix=mix,
-            scotland_mix=scotland,
-        )
 
 
 # ----------------------------------------------------------------------------
