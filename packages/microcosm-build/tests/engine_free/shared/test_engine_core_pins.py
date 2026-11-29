@@ -34,7 +34,7 @@ US_ENGINE = {
 #: policyengine-core its own floor brings.
 UK_ENGINE = {
     "policyengine-core": "3.36.1",
-    "policyengine-uk": "2.177.7",
+    "policyengine-uk": "2.180.0",
 }
 ENGINE_PACKAGES = ("microcosm-build", "microcosm-data", "microcosm-frame")
 

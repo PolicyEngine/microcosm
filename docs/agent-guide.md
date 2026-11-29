@@ -14,12 +14,16 @@ the PEP 420 namespace `microcosm.<x>`: `frame`, `fit`, `calibrate`, `build`,
 
 ## Commands
 
-UK build completion exports and stages Orrery graph evidence. No build uploads
-its graph: the staged bundle submits the graph's inputs to the collector
-through the separately installed `microcosm-emitter`, which the build starts
-through `microcosm-emitter-interface`; see [UK graph publication](orrery-publication.md). Staging run files and staged
-dataset bundles go through the same emitter. No new producer secret is required. Keep graph export/publication tests independent
-of the hosted runs app and collector; use synthetic files and fake HTTP.
+UK builds write and stage their graph's Orrery inputs (the compiler schema,
+the execution overlay and linked upstream files); Microcosm makes no Orrery
+document and no build uploads its graph. The staged bundle submits the inputs
+to the collector, which builds the Orrery graph files, through the separately
+installed `microcosm-emitter`, which the build starts through
+`microcosm-emitter-interface`; see [UK graph inputs](orrery-publication.md).
+Staging run files and staged dataset bundles go through the same emitter. No
+new producer secret is required. Keep graph-input and staging tests
+independent of the run viewer and the collector; use synthetic files and
+fake HTTP.
 
 ```bash
 uv sync --all-packages   # set up the whole workspace
@@ -103,8 +107,8 @@ or country mapping.
 
 Each ordinary behavioral job has a Python 3.13/3.14 matrix and reports the 25
 slowest tests. The engine-free job installs no country extra, always runs every
-engine-free test, installs its locked JavaScript test dependencies, and
-distributes files across two pytest workers with `--dist loadfile`.
+engine-free test, and distributes files across two pytest workers with
+`--dist loadfile`.
 Changed-file selection only controls the more resource-intensive country jobs.
 A documentation-only pull request selects neither country; a US-only or UK-only
 pull request selects that country; shared, mixed, unknown, or empty changed-path
@@ -144,16 +148,13 @@ aggregate-result jobs. Add a test category to `TEST_GROUPS` before its
 executor; do not create a separate selection system, test workflow, or
 single-purpose behavioral test job.
 
-The Orrery parser compatibility assertion lives in
-`packages/microcosm-graph/tests/engine_free/shared/test_graph_orrery.py`. The
-engine-free runner installs the supported public Orrery range and locked Node
-dependency set under `tools/orrery-contract/`; the pytest test generates a
-document through Microcosm's public Python API and requires Orrery's public
-parser to accept it. The recorded-evidence assertion in `test_graph_evidence.py`
-uses the same pinned parser for groups, statuses, activities and artifacts, and
-the one in `test_graph_reconstruction.py` uses it for the reconstruction marker
-of a declaration-only document.
-These CI tests perform no browser rendering.
+Microcosm makes no Orrery document, so no test runs Orrery's parser and the
+engine-free job installs no JavaScript dependencies; the collector validates
+the documents it projects.
+`packages/microcosm-graph/tests/engine_free/shared/test_graph_no_orrery_projection.py`
+checks that the graph package keeps no projection module or export, and
+`packages/microcosm-build/tests/engine_free/uk/test_uk_orrery_inputs.py`
+checks the files a UK build registers and hands to the collector.
 
 Workspace tests use an in-memory emitter client by default
 (`test_support/microcosm_build/emitter.py`), and the shared fixture refuses to
@@ -371,9 +372,11 @@ certify data artifacts.
 Builds, calibrations, and releases run outside PR CI, need gated Hugging Face
 data and credentials, and cannot run from forks. Release publication is a
 deliberate human step. The UK national and dense releases, each UK local-area
-release that the dataset registry names, and the US releases
+release that the dataset registry names, the US releases
 (`microcosm-us-2024-national`, the US default, `-local`,
-`-receipt-donor`, `-evidence`, `-annual` and `-local-annual`) publish each build into its own folder
+`-receipt-donor`, `-evidence`, `-annual` and `-local-annual`) and BE's
+releases (`microcosm-be-2025-national` and `microcosm-be-2026-national`)
+publish each build into its own folder
 through the emitter (`microcosm-publish-release-build`, from
 `microcosm.build.release_publication`), which records it in the repository's
 `releases.json`; making a published build current is a separate deliberate
@@ -391,14 +394,12 @@ package stage prints both commands itself.
 need no calibration on the base before a build, and again with the finished
 build's `--release-manifest`. The emitter changes
 no current build while any `latest*.json` pointer file exists; the UK and US
-repositories' switches to `releases.json` deleted them. The tagged publisher
-(`tools/publish_release.sh` → `microcosm-publish-release`) refuses every one of
-these releases and any repository that has `releases.json`, so no UK or US
-release publishes with tags. The UK repository's switch moved the June 2023 UK
-build into release `populace-uk-2023`, which takes no new builds, and
-`populace-uk-<year>-<tier>-k<N>` releases have no publication path there. This
-holds for the US from its repository's switch commit; Microcosm's US change
-(microcosm#1570) merges straight after it. Tests hand release changes to the
+repositories' switches to `releases.json` deleted them. No release publishes
+with tags: the tagged publisher (`microcosm-publish-release`) has been
+removed, and `microcosm-publish-release-build` takes only the releases that
+`publishes_to_build_folder` names. The UK repository's switch moved the June
+2023 UK build into release `populace-uk-2023`, which takes no new builds, and
+`populace-uk-<year>-<tier>-k<N>` releases have no publication path. Tests hand release changes to the
 in-memory client (`client.release_requests`), which applies them to
 `hub_files` with the interface's shared `releases.json` checks. See README
 "Releasing & alerts". Before launching a US
@@ -411,7 +412,8 @@ release whose build recorded staging telemetry that never reached its repo
 publishes without the flag. A UK national cut runs end to end with
 `tools/run_uk_cut.py` ([uk-cut-anyone.md](uk-cut-anyone.md)): inputs fetched
 by pin, a signing key registered in `microcosm.data.gate_signing_keys`, and
-an inspection-only `--publish`. Never publish or promote artifacts as a side
+a `--publish` that publishes the build through the emitter
+(`microcosm-publish-release-build`) without making it current. Never publish or promote artifacts as a side
 effect of another task. A UK rowwise run's **staged** bundle
 (`staged/<run_id>/` in the private repository, written by the build itself)
 is inspection evidence, not a release: it never moves `releases/` or
@@ -561,6 +563,17 @@ worked-last-year inputs on every final person row and binds that verdict to
 the H5 hash. ACS staging checks its preserved ASEC donor before acquisition;
 historical donors and staging files missing these inputs must be rebuilt
 through the exact ASEC restoration/fiscal carry and native ACS mapping.
+The one reviewed exception is the County Files proof of concept
+(microcosm#922): `tools/patch_us_acs_donor_columns.py` writes a patched copy of
+766b7c7's donor, with the three work columns restored from the pinned ASEC
+person files by source year and `PERIDNUM`, and a receipt (and, when asked, a
+build-folder release manifest for the copy, for `--donor-release-manifest`),
+and the staging builder's
+`--allow-default-donor-column COLUMN=REASON` accepts named all-default donor
+columns and records each one in the staging summary. Neither changes a
+default. Both are temporary for the County Files proof of concept
+(microcosm#1647; removal tracked in microcosm#1661): do not use them for the
+final County Files build, whose donor is a new national build.
 US household ladders carry both `county_fips` (2020 counties for the locked
 policyengine-us rules) and `county_fips_2023` (3,144 county-equivalents for
 calibration, including Connecticut's nine planning regions). The latter is
@@ -623,12 +636,14 @@ and writes local annual H5 files without running the base graph or publishing.
 See [the annual candidate guide](us-annual-static-aging.md). Its completion
 manifest is build evidence, not release certification.
 Optional annual release metadata invokes additional artifact, identity, and
-acceptance checks alongside the normal release checks. Annual builds pin every file
-to one `<base_release>-annual-<YYYYMMDDTHHMMSSZ>-<hex8>` tag, and a build folder
-pins no revision, so an annual build has no publication path in the US
-repository since its switch to `releases.json`: the tagged publisher refuses
-that repository. Qualify source-enrichment bases before adding annual metadata,
-in the candidate guide's qualification order.
+acceptance checks alongside the normal release checks. An annual build of the
+tagged layout pins every file to one
+`<base_release>-annual-<YYYYMMDDTHHMMSSZ>-<hex8>` tag, so it has no publication
+path: a build folder pins no revision, and the tagged publisher, which took
+such builds, has been removed. A new annual build is a build of
+`microcosm-us-2024-annual` in its own folder, pins no revision and publishes
+with `microcosm-publish-release-build`. Qualify source-enrichment bases before
+adding annual metadata, in the candidate guide's qualification order.
 
 ## Concept schema and engine mappings
 

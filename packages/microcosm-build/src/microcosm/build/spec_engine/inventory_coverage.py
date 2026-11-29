@@ -364,7 +364,7 @@ EXPECTED_HASHES = {
     "early_families": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd",
     "full_checkpoint": "90345ce0983f346297801be3e840e6f5cc384bf5615e8609fef8ba5ba98ed0e1",
     "gap_fill_schedule": "1c31f9868f7884347cc19cf1ff65da43f950b9114941a715bab168246db414a7",
-    "graph_nodes": "379cd14352d2ce812f1c828a48a60823090c20d5437a4ce34d4a28ced2b8cf7c",
+    "graph_nodes": "3c19bfdd4c690aec1e6dd1438c55675bff13f0a099f4db2f89f42d69e51adb87",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
     "late_resource_semantics": "c4218cf5d569caa6ef83b53f2b1563ab2cd52ed159e72da27db5921b18a87cad",
@@ -417,8 +417,22 @@ EXPECTED_HASHES = {
     # The in-place QRF leaf array in microcosm.fit.qrf (#1682) moves both again
     # on top of the engine refresh (#1676): the forests' leaf arrays are
     # byte-identical, and no draw changes.
-    "seed_map": "879d2c18ca85f3b6d09c974737b7e03aa4218d0c852f740b05ef3e3ee20319b7",
-    "seed_protocol": "369a50bc8c387b0d0de4c30d550ebc2c21412d17b5274fdd4c6e3f0635bb98ec",
+    # The ACS transfer fitting and drawing one QRF target at a time, and
+    # freeing each target's forests before the next, moves both again:
+    # acs_transfer's attested bytes change; no draw, RNG rule or QRF target does.
+    # The QRF draw's default thread count, joblib.cpu_count() in place of
+    # os.cpu_count() in microcosm.fit.qrf, moves both again; no draw changes.
+    # calibrate's return_frame option in solve moves both again; the default
+    # is unchanged, and no draw changes.
+    # microcosm#1686's shared SIPP person-file read moves both again: the five
+    # SIPP donor tables are byte-identical, and no draw changes.
+    # The SIPP 2023 donor download tag and the financial-asset cache lookup
+    # move both again: the donor bytes are unchanged, and no draw changes.
+    # Importing torch inside the solve functions that use it, and the QRF chain
+    # handing each worker a record of its caller's lock-file check, move both
+    # again: solve's and puf_qrf_chain's attested bytes change; no draw does.
+    "seed_map": "d7c06093f390060602e2d304303cc84b1dba275d045fafe8958a82d5fc12bc2d",
+    "seed_protocol": "314b4cc5ee86ff3c06b1f19be1db59f72e170b0e5ea85638f81953832442462d",
     "source_manifest": "777ba41a83bf75ee00937f694a08208e93dcd7c91c9d096d316affd67d424267",
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936",
@@ -539,10 +553,11 @@ def _without_operational_bindings(value: object) -> object:
     """Strip execution-profile subtrees before semantic inventory digesting.
 
     ``worker_execution`` is the primary-QRF worker's execution binding: its
-    semantic identity hashes the interpreter binary, ABI, ``pyvenv.cfg``,
-    the installed distributions' RECORD files, and the resolved fit
-    controls (CPU count included), and its audit aliases spell the
-    interpreter path. All of that authenticates an environment for replay
+    semantic identity hashes the interpreter binary, ABI, ``pyvenv.cfg`` and
+    the installed distributions' RECORD files, its audit aliases spell the
+    interpreter path, and its audit thread controls record the fit-job and
+    prediction-worker counts (the CPU count included). All of that
+    authenticates or describes an environment for replay
     and legitimately differs between macOS and the Linux CI runners; none
     of it is spec evidence. Inventory digests are therefore computed over
     the receipt with the whole subtree removed, as they were before the

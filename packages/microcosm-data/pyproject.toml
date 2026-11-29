@@ -19,9 +19,6 @@ dependencies = [
 [tool.uv.sources]
 microcosm-diagnostics = { workspace = true }
 
-[project.scripts]
-microcosm-publish-release = "microcosm.data.publish_cli:main"
-
 # Country engines are optional: install the one(s) you load. The extra name is
 # the country slug, matching the registry key and the loader's error message.
 [project.optional-dependencies]
@@ -37,7 +34,7 @@ us = ["policyengine-us>=2.145.3,<3", "policyengine-core==3.36.1"]
 # The UK artifact lives in a PRIVATE repo (UK Data Service licence): loads
 # require an authenticated HF token with access. The loader surfaces the
 # 401 with that explanation rather than retrying.
-uk = ["policyengine-uk>=2.177.7"]
+uk = ["policyengine-uk>=2.180.0"]
 
 [project.urls]
 Homepage = "https://microcosm.institute"
