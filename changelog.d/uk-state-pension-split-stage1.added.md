@@ -1,0 +1,1 @@
+Add the engine-free core of the UK State Pension split (`uk_runtime/state_pension_split.py`), which computes `state_pension_flat_share` and `state_pension_addon_weekly_base` from arrays. No build stage calls it yet.
