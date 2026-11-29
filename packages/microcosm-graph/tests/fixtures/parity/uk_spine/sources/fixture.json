@@ -353,13 +353,14 @@
           "draw_inputs": {
             "atomic_draw_council_tax_band": {
               "column": "council_tax_band",
+              "drawn_on_copies_of": "spi_support_channel",
               "observed": "council_tax_band_observed"
             },
             "atomic_draw_imd_decile": {
               "column": "imd_decile",
+              "missing_on_copies_of": "spi_support_channel",
               "unobserved": 0
-            },
-            "missing_on_copies_of": "spi_support_channel"
+            }
           },
           "fallback_levels": [
             {
