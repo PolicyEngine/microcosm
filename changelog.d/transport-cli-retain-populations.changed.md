@@ -1,0 +1,1 @@
+The transport CLI's checkpoint, prepare and terminal passes now keep only the population versions they read, and drop the prepared population before the next pass, so a transport build holds less memory. Every output byte is unchanged.
