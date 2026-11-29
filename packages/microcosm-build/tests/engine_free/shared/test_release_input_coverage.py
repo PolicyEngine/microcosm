@@ -8,6 +8,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import microcosm.build.us_runtime.release_input_coverage as coverage_module
+from microcosm.build.us_runtime.post_export_requests import RECORDS_REQUESTS_ONLY
 from microcosm.build.us_runtime.release_input_coverage import (
     US_RELEASE_INPUT_COVERAGE_SCHEMA_VERSION,
     ListParameterEdit,
@@ -394,7 +395,7 @@ class TestReformCoverageSmokeGate:
             return _Sim(4.16e10 if reform is not None else 4.0e10)
 
         if flag:
-            setattr(simulate, smoke_module.RECORDS_REQUESTS_ONLY, True)
+            setattr(simulate, RECORDS_REQUESTS_ONLY, True)
         probes = [_probe(), _list_edit_probe()]
         result = us_reform_coverage_smoke_gate(
             simulate=simulate, probes=probes, period=2024
@@ -2235,3 +2236,57 @@ class TestCapitalGainDistributionRouteGuarantee:
 
         with pytest.raises(ValueError, match=column):
             assert_release_input_coverage_manifest_current(manifest=demoted)
+
+
+def test_clearing_the_installed_parameter_cache_frees_the_cached_system(
+    monkeypatch,
+) -> None:
+    """The release tool clears the cache after its start-up check, so the
+    tax-benefit system the check built is not kept for the whole run; the next
+    caller builds it again. The real cached function runs, on stand-ins for the
+    engine packages."""
+    import gc
+    import sys
+    import types
+    import weakref
+
+    class ParameterTree:
+        """A stand-in for the reformed system's parameter tree."""
+
+    trees_built: list[weakref.ref] = []
+
+    class CountryTaxBenefitSystem:
+        def __init__(self, reform=()):
+            self.parameters = ParameterTree()
+            trees_built.append(weakref.ref(self.parameters))
+
+    class Reform:
+        """A stand-in for policyengine-core's reform base class."""
+
+    engine = types.ModuleType("policyengine_us")
+    engine.CountryTaxBenefitSystem = CountryTaxBenefitSystem
+    core = types.ModuleType("policyengine_core")
+    reforms = types.ModuleType("policyengine_core.reforms")
+    reforms.Reform = Reform
+    core.reforms = reforms
+    monkeypatch.setitem(sys.modules, "policyengine_us", engine)
+    monkeypatch.setitem(sys.modules, "policyengine_core", core)
+    monkeypatch.setitem(sys.modules, "policyengine_core.reforms", reforms)
+    cached = coverage_module._installed_parameter_stages
+    cached.cache_clear()
+    try:
+        first = cached()
+        assert cached() is first
+        del first
+        gc.collect()
+        assert len(trees_built) == 1 and trees_built[0]() is not None
+
+        coverage_module.clear_installed_list_parameter_baseline_cache()
+        gc.collect()
+
+        assert trees_built[0]() is None
+        cached()
+        assert len(trees_built) == 2
+    finally:
+        # No stand-in system stays cached for a later test.
+        cached.cache_clear()

@@ -38,7 +38,7 @@ the gates stood on. See [Optional diagnostics](#optional-diagnostics-microcosm13
   bytes), which the publication command's release-contract check also reads.
 - For publication: `HF_TOKEN` (or `HUGGINGFACE_TOKEN`, or a token saved by
   `hf auth login`) with write access to `policyengine/populace-uk-private`,
-  and the separately installed `microcosm-emitter` 0.16.0 or later, which the
+  and the separately installed `microcosm-emitter` 0.17.0 or later, which the
   publication command starts as its child process and which uses the token it
   inherits, for the release commit and for submitting the build's calibration
   diagnostics to the collector. These come from your shell: the command does not read
@@ -154,10 +154,11 @@ households, nor of the rows that would give them back by difference
 (microcosm#1262, #1383). Every row is judged by the fit gates and carries its
 figures in the diagnostics, the targets table and the gate reports, so a
 release goes only to the licensed private repository. The graph's evidence
-summaries do not: the export stops if a summary carries a row's estimates or
-a failure line. No build publishes its graph to the public Orrery; its staged
-bundle submits the graph's inputs to the collector, which keeps a licensed
-build's graph private ([UK graph publication](orrery-publication.md)).
+summaries do not: if a summary carries a row's estimates or a failure line,
+the build's graph step hands the collector no Orrery inputs. No build
+publishes its graph to the public Orrery; its staged bundle submits the
+graph's inputs to the collector, which keeps a licensed build's graph private
+([UK graph inputs](orrery-publication.md)).
 
 ### Sized release (microcosm#1124)
 

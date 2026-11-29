@@ -21,7 +21,7 @@ Before starting, export:
   copied certification.
 - `HF_TOKEN` (or `HUGGINGFACE_TOKEN`, or a token saved by `hf auth login`),
   with write access to `policyengine/populace-uk-private`. The publication
-  command starts the separately installed `microcosm-emitter` (0.16.0 or
+  command starts the separately installed `microcosm-emitter` (0.17.0 or
   later) as its child process, and the emitter uses the token it inherits,
   for the release commit and for submitting the build's calibration
   diagnostics to the collector.
@@ -91,7 +91,7 @@ recorded as `status: error` and warned. Without the flags the manifest says
 is scored with `tools/score_uk_national_candidate.py`, given `--reference-h5`
 and `--reference-record`.
 
-The role's doctrine is the campaign posture (1,500 epochs, `family_equal`,
+The role's doctrine is the campaign posture (1,500 epochs, `loss_family_equal`,
 learning rate 0.02, seed 0): a certified cut passes no solve flags and records
 no overrides. It writes `microcosm_uk_2024_25.h5`,
 `calibration_diagnostics.json`, `build_record.json`,
