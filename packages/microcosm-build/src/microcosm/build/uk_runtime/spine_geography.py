@@ -442,12 +442,13 @@ def atomic_area_assign_operation_parameters() -> tuple[
                     DECILE_INPUT_COLUMN: {
                         "column": FRS_IMD_DECILE_COLUMN,
                         "unobserved": FRS_IMD_DECILE_UNOBSERVED,
+                        "missing_on_copies_of": SUPPORT_CHANNEL_BRANCH,
                     },
                     BAND_INPUT_COLUMN: {
                         "column": COUNCIL_TAX_BAND_COLUMN,
                         "observed": FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN,
+                        "drawn_on_copies_of": SUPPORT_CHANNEL_BRANCH,
                     },
-                    "missing_on_copies_of": SUPPORT_CHANNEL_BRANCH,
                 },
                 "fallback_levels": [
                     {

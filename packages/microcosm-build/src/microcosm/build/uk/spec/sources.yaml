@@ -1415,10 +1415,11 @@ stages:
       atomic_draw_imd_decile:
         column: imd_decile
         unobserved: 0
+        missing_on_copies_of: spi_support_channel
       atomic_draw_council_tax_band:
         column: council_tax_band
         observed: council_tax_band_observed
-      missing_on_copies_of: spi_support_channel
+        drawn_on_copies_of: spi_support_channel
     fallback_levels:
     - name: L0
       constraints:
