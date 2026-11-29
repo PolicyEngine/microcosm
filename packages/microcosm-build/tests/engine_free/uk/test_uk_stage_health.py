@@ -5357,6 +5357,42 @@ def test_the_packaged_mapping_gates_read_the_area_stages_records() -> None:
         ) in result.failures
 
 
+def test_a_copy_mapping_gate_accepts_not_run_only_on_a_frame_without_its_copies() -> (
+    None
+):
+    """A copy-area stage records not_run on a frame without one of its
+    copies, so its packaged gate accepts not_run only where the phase's frame
+    marks none of the copies the stage places: on the area draw's frame it
+    passes, and on the copy stage's own frame, which holds SPI copies, it
+    fails and says why (microcosm#931)."""
+
+    from microcosm.build.uk_runtime import spine_geography
+
+    run = _toy_area_runs(2)
+    parameters = _packaged_parameters("uk_spi_copy_area_mapping_integrity")
+    not_run = {"outcome": spine_geography._CHECKS_NOT_RUN, "scope": _SCOPE}
+    receipt = {**run["copies"], "validation": not_run}
+
+    def gate(frame):
+        return uk_stage_health_gate(
+            evidence=receipt,
+            stage=parameters["stage"],
+            check=parameters["check"],
+            parameters=parameters,
+            frame=frame,
+            geography=run["geography"],
+            supports=run["supports"],
+        )
+
+    assert _passed(gate(run["placed"]))
+    result = gate(run["copied"])
+    assert not _passed(result)
+    assert (
+        "spi_copy_areas: atomic_mapping_integrity: the validation's outcome is "
+        "not_run, but the phase's frame holds copies the stage places."
+    ) in result.failures
+
+
 def test_the_packaged_copy_gate_holds_each_later_layer_on_the_copy_stages_columns() -> (
     None
 ):

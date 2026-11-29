@@ -515,3 +515,57 @@ def test_the_council_tax_rescale_refuses_what_it_cannot_price_naming_columns() -
         relocalise_uk_council_tax(
             household, person, rows=rows, authorities_before=before, band_d=object()
         )
+
+
+@pytest.mark.parametrize("clones", [1, 3])
+def test_the_packaged_mapping_gate_reads_the_stages_own_record_on_its_frame(
+    clones,
+) -> None:
+    """The packaged high-value area mapping gate passes the stage's own
+    receipt on the frame it wrote, which holds its copies, and fails that
+    frame with a record that says not_run (microcosm#931)."""
+
+    from importlib.resources import files
+
+    from microcosm.build.uk_runtime.country_adapter import (
+        UK_SYNTHETIC_SUPPORT_REGISTER,
+        uk_spine_geography_binding,
+    )
+    from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+
+    result, _ = _run(clones)
+    assert _copies(result.frame.table("household")).any()
+    gates = json.loads(files("microcosm.build.uk").joinpath("gates.json").read_text())
+    (parameters,) = [
+        gate["parameters"]
+        for gate in gates["gates"]
+        if gate["id"] == "uk_high_value_copy_area_mapping_integrity"
+    ]
+    payloads = toy_conditioned_support_payloads()
+
+    def gate(evidence):
+        return uk_stage_health_gate(
+            evidence=evidence,
+            stage=parameters["stage"],
+            check=parameters["check"],
+            parameters=parameters,
+            frame=result.frame,
+            geography=uk_spine_geography_binding(
+                payloads, register=UK_SYNTHETIC_SUPPORT_REGISTER
+            ),
+            supports=payloads,
+        )
+
+    evidence = result.evidence()
+    passed = gate(evidence)
+    assert passed.passed, passed.failures
+    record = evidence[parameters["evidence_record"]]
+    not_run = {**record["validation"], "outcome": "not_run"}
+    failed = gate(
+        {**evidence, parameters["evidence_record"]: {**record, "validation": not_run}}
+    )
+    assert not failed.passed
+    assert (
+        "high_value_home_support: atomic_mapping_integrity: the validation's outcome "
+        "is not_run, but the phase's frame holds copies the stage places."
+    ) in failed.failures

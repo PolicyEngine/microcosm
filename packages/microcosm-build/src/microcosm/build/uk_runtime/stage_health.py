@@ -5252,7 +5252,9 @@ def _atomic_mapping_integrity_gate(
 
     - the record: the outcome is one the gate accepts (``accepted_outcomes``,
       by default ``pass``; the copy stages record ``not_run`` on a frame
-      without a copy), and the scope is the declared ``validation_scope``;
+      without a copy, which the check accepts only where the phase's frame
+      holds none of the copies that stage places), and the scope is the
+      declared ``validation_scope``;
     - the binding: the record's ``definition_sha256`` is the one
       ``geography``, the spine's geography block, gives, and its
       ``support_sha256`` gives each declared support system, and no other,
@@ -5271,6 +5273,12 @@ def _atomic_mapping_integrity_gate(
       keeps the decile. At the assembled boundary those are the rows the
       area draw placed; at the transferred boundary every row, the copies'
       among them.
+
+    What it does not hold: it repeats no draw and reads no geography key, so
+    it cannot tell a draw that dropped the band weights (L0 drawn as L1, L2
+    as L3) from the declared draw, nor a copy left at its parent's area
+    where that area lies in the copy's region and decile; and it reads no
+    BRMA, rural fuel duty relief flag or council tax (microcosm#931).
 
     Run without the block, the supports or a frame the check fails; in a
     battery, whose stage-health binding declares the frame and both
@@ -5312,6 +5320,13 @@ def _atomic_mapping_integrity_gate(
             failures.append(
                 f"{stage}: {check}: the validation's outcome is not one the gate "
                 "accepts."
+            )
+        elif outcome == _NOT_RUN and _frame_holds_copies_of(
+            frame, _COPY_AREA_STAGE_BRANCHES.get(stage)
+        ):
+            failures.append(
+                f"{stage}: {check}: the validation's outcome is not_run, but the "
+                "phase's frame holds copies the stage places."
             )
         if validation.get("scope") != scope:
             failures.append(
@@ -5373,6 +5388,40 @@ def _atomic_mapping_integrity_gate(
     if failures:
         return _fail(stage, check, failures, details)
     return _pass(stage, check, details)
+
+
+#: The outcome a copy-area stage records on a frame without one of its copies.
+_NOT_RUN = "not_run"
+#: The copy branch each copy-area stage places (``UK_COPY_LINEAGE``'s branch
+#: names): the mapping check accepts the stage's ``not_run`` only on a frame
+#: that marks no row a copy of it (microcosm#931).
+_COPY_AREA_STAGE_BRANCHES = {
+    "spi_copy_areas": "spi_support_channel",
+    "high_value_home_support": "high_value_support",
+}
+
+
+def _frame_holds_copies_of(frame: object | None, branch_name: str | None) -> bool:
+    """Whether the phase's household table marks a row a copy of the copy
+    lineage's branch ``branch_name``, read off the branch's marker column
+    alone. No branch, no frame, or a table without the marker holds none."""
+
+    from microcosm.build.uk_runtime.household_lineage import UK_COPY_LINEAGE
+
+    if branch_name is None or frame is None or not hasattr(frame, "table"):
+        return False
+    try:
+        household = frame.table("household")
+    except (KeyError, ValueError):
+        return False
+    branch = next(
+        (item for item in UK_COPY_LINEAGE.branches if item.name == branch_name), None
+    )
+    if branch is None or branch.marker is None:
+        return False
+    if branch.marker not in household.columns:
+        return False
+    return bool(household[branch.marker].eq(branch.copy).any())
 
 
 def _binding_pins(
