@@ -6,7 +6,8 @@ total, a weighted rank or median, or records spread by weight. Over an engine
 block or batch that holds part of the pool they read the part, not the pool
 (microcosm#931). :data:`UK_ENGINE_POPULATION` classifies each one for the
 shared machinery in :mod:`microcosm.frame.adapters.engine_population`,
-reviewed against policyengine-uk 2.179.2:
+reviewed against policyengine-uk 2.179.2 and held on 2.180.0, the lock's
+release, whose pinned sources are byte-equal to 2.179.2's:
 
 - corrected: ``shareholding`` and ``consumption_shareholding`` allocate by
   ``x / sum(x * w)`` where the data supplies no UK total of their key, so a
@@ -104,7 +105,7 @@ def _as_baseline(path: str) -> ParameterTest:
 UK_ENGINE_POPULATION = PopulationDeclaration(
     engine="policyengine_uk",
     distribution="policyengine-uk",
-    reviewed_version="2.179.2",
+    reviewed_version="2.180.0",
     list_source="policyengine_uk.utils.household_subset:WHOLE_POPULATION_VARIABLES",
     weight_variable="household_weight",
     corrected={
