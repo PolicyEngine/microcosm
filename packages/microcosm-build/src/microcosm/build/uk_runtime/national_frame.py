@@ -46,7 +46,6 @@ from microcosm.frame import (
     put_frame_table,
     read_frame_table,
 )
-from microcosm.frame.concepts import SOURCE_HOUSEHOLD_ID_COLUMN
 
 __all__ = [
     "UK_BUILD_IDENTIFIER_COLUMNS",
@@ -903,9 +902,10 @@ UK_BUILD_IDENTIFIER_COLUMNS: Mapping[str, str] = {
 }
 
 #: Every identifier column of a built UK frame beside the schema's id and
-#: membership columns: each entity's build identifier and pre-clone source id
-#: (``{entity}_source_id``), and the household's true source
-#: (``source_household_id``). They label records rather than measure them, so
+#: membership columns and the household's true source
+#: (``source_household_id``, which the shared helper skips for every country):
+#: each entity's build identifier and pre-clone source id
+#: (``{entity}_source_id``). They label records rather than measure them, so
 #: input mass skips them as it skips entity ids
 #: (:func:`microcosm.build.input_mass.input_mass_structural_columns`): the
 #: copy id table renumbers copy rows, which moves their weighted sums with no
@@ -913,7 +913,6 @@ UK_BUILD_IDENTIFIER_COLUMNS: Mapping[str, str] = {
 UK_LINEAGE_IDENTIFIER_COLUMNS: tuple[str, ...] = (
     *UK_BUILD_IDENTIFIER_COLUMNS.values(),
     *(f"{entity}_source_id" for entity in UK_BUILD_IDENTIFIER_COLUMNS),
-    SOURCE_HOUSEHOLD_ID_COLUMN,
 )
 
 _UK_ENTITY_IDENTIFIER_COLUMNS: Mapping[str, str] = {

@@ -984,8 +984,9 @@ def test_lineage_identifiers_are_not_input_mass() -> None:
     """Renumbering copy rows moves no total and no carrier count (microcosm#931).
 
     The copy id table renumbers copy rows, so a weighted sum of their build
-    ids, source ids or true sources means nothing. The shared helper sums
-    them unless told; the UK names them, so it skips each of them as it skips
+    ids, source ids or true sources means nothing. The shared helper skips
+    the true source for every country and sums the UK's own build and source
+    ids unless told; the UK names those, so it skips each of them as it skips
     entity ids.
     """
 
@@ -1032,10 +1033,12 @@ def test_lineage_identifiers_are_not_input_mass() -> None:
     identifiers = set(UK_LINEAGE_IDENTIFIER_COLUMNS)
     base, renumbered = frame(0), frame(10**11)
 
-    assert len(identifiers) == 7
-    assert identifiers <= set(input_mass_totals(base))
+    assert len(identifiers) == 6
+    shared = set(input_mass_totals(base))
+    assert identifiers <= shared
+    assert "source_household_id" not in shared
     for helper in (uk_input_mass_totals, uk_input_mass_carriers):
-        assert not identifiers & set(helper(base))
+        assert not (identifiers | {"source_household_id"}) & set(helper(base))
         assert helper(renumbered) == helper(base)
     totals = uk_input_mass_totals(base)
     assert totals == {"employment_income": 2.0 * 10.0, "council_tax": 4 * 2.0 * 10.0}

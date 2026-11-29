@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.frame import EntitySchema, Frame
+from microcosm.frame.concepts import SOURCE_HOUSEHOLD_ID_COLUMN
 
 __all__ = [
     "PERSON_REFERENCE_COLUMNS",
@@ -45,13 +46,19 @@ def input_mass_structural_columns(
     """The columns input mass skips: identifiers, not measured quantities.
 
     The schema's id and membership columns, :data:`PERSON_REFERENCE_COLUMNS`,
-    and ``identifiers``: the further identifier columns a country declares,
-    such as a build's lineage and build ids (microcosm#931). A weighted sum of
-    identifiers means nothing and moves whenever records are renumbered, so a
-    parity comparison across id spaces would fail for no reason.
+    the shared lineage concept ``source_household_id`` (a household's true
+    source, which its copies and clones repeat), and ``identifiers``: the
+    further identifier columns a country declares, such as a build's own
+    lineage and build ids (microcosm#931). A weighted sum of identifiers
+    means nothing and moves whenever records are renumbered, so a parity
+    comparison across id spaces would fail for no reason.
     """
 
-    structural = {schema.person_id_column, *PERSON_REFERENCE_COLUMNS}
+    structural = {
+        schema.person_id_column,
+        *PERSON_REFERENCE_COLUMNS,
+        SOURCE_HOUSEHOLD_ID_COLUMN,
+    }
     for group in schema.group_entities:
         structural.add(schema.id_column(group))
         structural.add(schema.membership_column(group))
@@ -72,7 +79,8 @@ def input_mass_totals(
     entities without their own vector); boolean columns total their weighted
     ``True`` mass. String/enum columns and the structural columns of
     :func:`input_mass_structural_columns` (entity ids, person membership ids,
-    :data:`PERSON_REFERENCE_COLUMNS` and ``identifiers``) are skipped.
+    :data:`PERSON_REFERENCE_COLUMNS`, ``source_household_id`` and
+    ``identifiers``) are skipped.
 
     Args:
         frame: A microcosm frame in any country schema.
