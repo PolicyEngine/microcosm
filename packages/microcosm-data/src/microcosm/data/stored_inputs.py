@@ -191,6 +191,15 @@ _SUPPORT_CLONE_INDEX = (
     "source record (microcosm.build.us_runtime.support_provenance."
     "support_clone_index_column). Build lineage, not a model input."
 )
+_LOCATION_CLONE_INDEX = (
+    "Location provenance: the index k in 0..K-1 of this {entity} row among "
+    "the K location copies of its unit (microcosm.build.us_runtime."
+    "support_provenance.location_clone_index_column), written by "
+    "microcosm.build.us_runtime.block_location.clone_frame_for_location when "
+    "a build draws K > 1 location clones. With the {entity}'s source id and "
+    "support clone index it identifies a distinct copy. Build lineage, not a "
+    "model input."
+)
 _SPINE_SOURCE_ID = (
     "Support provenance: the {entity} record's raw id in the source spine it "
     "came from, before spine assembly remaps colliding ids (microcosm.build."
@@ -280,14 +289,21 @@ _US_ENTITIES = ("person", "household", "tax_unit", "spm_unit", "family", "marita
 #: - the ACS local-area release ``populace-us-2024-buildo-acs-local-
 #:   767312d60-20260923T074941Z`` (the ``*_spine`` tags as well).
 #:
-#: One pair postdates those files: ``parent_1_id`` and ``parent_2_id``
-#: (microcosm#884). No examined file stores them yet, so they rest on their
-#: live producer, ``eligibility_inputs.US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS``,
-#: which ``test_us_stored_input_register.py`` binds, and leave the register
-#: once the pinned engine defines them. The four federal student loan inputs
-#: (microcosm#1073) likewise postdate them: their producer is
-#: ``scf_education_debt.US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS``, and they leave
-#: the register once the pinned engine carries policyengine-us#9721 and #9724.
+#: Later entries rest on live producers, which
+#: ``test_us_stored_input_register.py`` binds:
+#:
+#: - ``parent_1_id`` and ``parent_2_id`` (microcosm#884), whose producer is
+#:   ``eligibility_inputs.US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS``. They leave
+#:   the register once the pinned engine defines them.
+#: - the six ``{entity}_location_clone_index`` columns, named by
+#:   ``support_provenance.location_clone_index_column`` and written by
+#:   ``block_location.clone_frame_for_location`` on every entity table when a
+#:   build draws K > 1 location clones. A K = 1 build stores none of them. The
+#:   test clones a frame and requires the column written for every entity to
+#:   be both the helper's name and this register's entry.
+#: - the four federal student loan inputs (microcosm#1073), produced by
+#:   ``scf_education_debt.US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS``. They leave
+#:   the register once the pinned engine carries policyengine-us#9721 and #9724.
 #:
 #: Two model-named non-variable columns that the published default, its
 #: receipt child and the ACS local-area release store are deliberately absent,
@@ -339,6 +355,12 @@ US_STORED_NON_VARIABLE_COLUMNS: Mapping[str, str] = MappingProxyType(
         },
         **{
             f"{entity}_support_clone_index": _SUPPORT_CLONE_INDEX.format(entity=entity)
+            for entity in _US_ENTITIES
+        },
+        **{
+            f"{entity}_location_clone_index": _LOCATION_CLONE_INDEX.format(
+                entity=entity
+            )
             for entity in _US_ENTITIES
         },
         **{
