@@ -1607,7 +1607,8 @@ base, keeps `base.sha256` (the H5, copied with its mtime, is not newer than
 it), and logs that digest for the H5 it passes to the preflight and the
 release.
 
-The release and certification still run locally. Route A's driver takes
+The release and certification still run locally: no registered tool runs
+them on Modal yet (see "What this does not cover yet"). Route A's driver takes
 the base H5 from its run directory and runs the preflight, the release and
 the publisher's `--preflight-only` check on the build machine. The receipt
 proves which bytes Modal produced; it does not certify the base. After the
