@@ -119,11 +119,13 @@ def test_each_pass_keeps_only_the_versions_it_reads(
     cold = _Recorder(cli.run_graph)
     monkeypatch.setattr(cli, "run_graph", cold)
     # Reference counting alone must free the prepared population.
+    enabled = gc.isenabled()
     gc.disable()
     try:
         _execute(composed, extended, out)
     finally:
-        gc.enable()
+        if enabled:
+            gc.enable()
 
     assert [step.retained for step in cold.passes] == [
         *([()] * checkpoints),

@@ -435,8 +435,9 @@ def _run(
     ``retain_populations`` names the population versions the caller reads
     from the returned manifest, as ``run_graph`` takes them: the run frees
     every other version once its last reader has run. ``None`` keeps them all.
-    It changes no node's input, key, receipt or cache record, and manifest
-    JSON carries no population.
+    It changes no node's input, key, receipt content or cache record, and
+    manifest JSON carries no population. Wall times can still differ, as they
+    do between any two runs.
     """
 
     used = {name for node in graph.nodes for name in node.sources}
