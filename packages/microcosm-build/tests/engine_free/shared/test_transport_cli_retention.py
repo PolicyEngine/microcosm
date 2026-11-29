@@ -1,7 +1,7 @@
 """Population retention across the transport CLI's passes.
 
-Each pass names the population versions it reads from its manifest, so a pass
-frees the rest once their last reader has run, and the prepared population is
+Each pass names the population versions the CLI may read from its manifest,
+so a pass frees the rest once their last reader has run, and the prepared population is
 dropped before the next pass starts. With the run clock pinned, every output
 byte, the graph store included, matches a run that retains everything.
 """

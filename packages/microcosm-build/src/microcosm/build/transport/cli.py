@@ -432,7 +432,7 @@ def _run(
 ) -> RunManifest:
     """Run one pass of the graph.
 
-    ``retain_populations`` names the population versions the caller reads
+    ``retain_populations`` names the population versions the caller may read
     from the returned manifest, as ``run_graph`` takes them: the run frees
     every other version once its last reader has run. ``None`` keeps them all.
     It changes no node's input, key, receipt content or cache record, and
