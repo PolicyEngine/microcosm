@@ -1346,8 +1346,11 @@ def test_committed_degenerate_register_is_the_policy_of_record() -> None:
     assert basis.approved_by == "juaristi22"
     assert basis.approved_on == "2026-10-13"
     assert basis.expires_on == "2027-04-13"
-    # Constant by construction only on the local line's K-clone pool.
-    assert basis.release_lines == ("local",)
+    # Constant by construction on both lines: the national line's spine of one
+    # clone draws its areas by the same spec (signed for it on 29 Nov 2026,
+    # microcosm#931).
+    assert basis.release_lines == ("local", "national")
+    assert "national line signed by juaristi22 on 2026-11-29" in basis.adjudication
     record = register["household.source_year"]
     assert record.adjudication == "microcosm#630"
     assert record.approved_by == "juaristi22"

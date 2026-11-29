@@ -677,24 +677,20 @@ def test_the_exclusion_check_takes_the_review_date_and_reads_no_clock(tmp_path):
     assert "today" not in source and "now(" not in source
 
 
-def test_the_committed_register_is_not_yet_signed_for_the_national_line():
+def test_the_committed_register_is_signed_for_the_national_line():
     """The committed register as it stands, on a fixed date inside its entry's
-    window: the entry applies on the local line alone, so the national line
-    refuses. Signing the entry for the national line (a register edit and the
-    contract re-pin, in their own commit) lifts the refusal with no code
-    change, and flips this test."""
+    window: María signed the entry for the national line on 29 Nov 2026, beside
+    the local line (a register edit and the contract re-pin, in their own
+    commit; microcosm#931), so the national line's check passes with no code
+    change."""
     entry = load_uk_reviewed_exclusion_register(
         None, resource=UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE
     )[NATIONAL_AREA_EXCLUSION]
     day = date(2027, 1, 15)
     assert not entry.premature(day) and not entry.expired(day)
-    assert not entry.applies_on(NATIONAL_LINE)
-    with pytest.raises(ValueError) as refused:
-        require_national_exclusion_signed(day)
-    assert str(refused.value) == (
-        _EXCLUSION_LEAD + f"its entry, in force from {entry.approved_on} through "
-        f"{entry.expires_on}, does not list the national line."
-    )
+    assert entry.applies_on(NATIONAL_LINE)
+    assert entry.applies_on("local")
+    require_national_exclusion_signed(day)
 
 
 def test_the_exclusion_refusals_name_the_entry_the_line_and_the_window_only(
