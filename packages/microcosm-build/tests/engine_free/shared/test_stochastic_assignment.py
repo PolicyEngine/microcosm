@@ -30,7 +30,8 @@ def test_reported_anchor_forces_true_for_reporters() -> None:
 
     result = assign_binary_with_anchored_residual(draws, 0.3, anchor)
 
-    assert result[:100].all()
+    assert result.shape == draws.shape
+    assert result[anchor].all()
 
 
 def test_reported_anchor_hits_target_rate() -> None:
@@ -50,8 +51,7 @@ def test_reported_anchor_when_reporters_exceed_target() -> None:
 
     result = assign_binary_with_anchored_residual(draws, 0.3, anchor)
 
-    assert result[:500].all()
-    assert not result[500:].any()
+    np.testing.assert_array_equal(result, anchor)
 
 
 def test_reported_anchor_length_validation() -> None:
