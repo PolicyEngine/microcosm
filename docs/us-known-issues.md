@@ -23,8 +23,8 @@ ACS local-area builds.
 
 Both builds scored each diagnostic file in 177 batches of up to 2,000
 households. In each batch, the build asks one simulation for all of the file's
-baseline figures, in order of year. It also runs each reform in a fresh
-simulation in each batch and asks it only for the reform's measure.
+baseline figures, in order of year. It also runs each simulated reform arm in a
+fresh simulation in each batch and asks it only for that arm's measure.
 
 ### Affected
 
@@ -90,53 +90,72 @@ simulation in each batch and asks it only for the reform's measure.
 - The build scores the twelve 2024 state credit repeal rows in
   `reform_validation.json` and the `state_income_tax` probe for 2024 in fresh
   simulations that start from `state_income_tax`. The build asks the baseline
-  simulation for `income_tax` first, so each effect carries the whole error of
-  its reform arm. In those arms, New York's 2024 child credit recomputes the
-  federal credit under pre-2018 rules in a `pre_tcja_ctc` branch, which takes
-  its cap from a `no_salt` branch of its own. Both branches start from the
-  values the simulation held when New York's credit started. By then the
-  simulation has run most of the tax formulas of each other state in the batch,
-  but none for a state with no households in the batch. If one of them
-  calculates pre-credit tax, as Georgia's and California's child care credits
-  do, New York's cap includes SALT. If they calculate only federal deductions
-  or taxable income, as North Dakota's taxable income does, the cap keeps SALT
-  in regular tax. But it leaves SALT out of the alternative minimum tax
-  add-back, so it can fall below the actual liability. If they calculate
-  neither, as in a batch of New York households alone, the cap leaves SALT out.
-  A cap without SALT can only raise New York's credit, and a cap below the
-  actual liability can only lower it. The build cuts each batch from up to
-  2,000 consecutive households in the H5 file it writes, and we haven't
-  measured how the file's household order mixes states across batches. The row
-  that repeals New York's Empire State Child Credit neutralizes `ny_ctc`, so
-  its arm never makes these branches. This route therefore reaches the probe
-  and the other eleven repeal rows.
+  simulation for 2024 `income_tax` before any child tax credit variable, so
+  each effect carries the whole error of its reform arm. In those arms, New
+  York's 2024 child credit recomputes the federal credit under pre-2018 rules
+  in a `pre_tcja_ctc` branch, which takes its cap from a `no_salt` branch of
+  its own. In every arm that keeps New York's credit, its eligibility test
+  makes the `pre_tcja_ctc` branch in every batch with a New York household. The
+  credit asks that branch for the cap only if a New York tax unit in the batch
+  has a child who qualifies under pre-2018 rules. Both branches start from the
+  values the simulation held when that eligibility test ran. By then
+  `state_income_tax` has gone through every state's tax before refundable
+  credits, in a fixed order, and then the refundable credits that come before
+  New York's child credit. The simulation skips each of those taxes and credits
+  for any state, or New York City, with no household in the batch. It runs each
+  of the others for every tax unit in the batch and keeps the federal values
+  they calculate. If one of them calculates pre-credit tax, as Georgia's and
+  California's child care credits do, New York's cap includes SALT. If they
+  calculate only federal taxable income or the total deductions that set it, as
+  North Dakota's taxable income does, the cap keeps SALT in regular tax. But it
+  leaves SALT out of the alternative minimum tax add-back, so it can fall below
+  the actual liability. If they calculate neither, as in a batch of New York
+  households alone, the cap leaves SALT out. New York's credit never falls as
+  its cap rises when its other inputs stay the same. So a cap above the actual
+  liability can raise the credit, and a cap below it can lower the credit. The
+  row that repeals New York's Empire State Child Credit neutralizes `ny_ctc`,
+  so its arm never makes these branches. This route can therefore reach the
+  probe and the other eleven repeal rows.
 - Oklahoma's 2024 credit asks for pre-credit tax before it reads how the
   federal credit splits into non-refundable and refundable parts. An earlier
   formula can still reach the federal credit first. The simulation then keeps,
   for the rest of the batch, a cap that leaves SALT out of all or part of the
   liability. For example, Ohio's Pell grant deduction reaches the credit
-  through Medicaid eligibility and whether each tax unit files. In a batch with
-  Ohio and Oklahoma households and no state that calculates pre-credit tax
-  before Ohio's formula runs, Oklahoma's credit can then read such a cap. This
-  route reaches all twelve repeal rows and the probe.
+  through Medicaid eligibility and whether each tax unit files. It does so in
+  any batch with an Ohio household, whether or not anyone in the batch receives
+  a Pell grant. In a batch with Ohio and Oklahoma households and no state that
+  calculates pre-credit tax before Ohio's formula runs, Oklahoma's credit can
+  then read such a cap. In a batch with Ohio and Oregon households, Oregon's
+  subtraction for federal income tax runs after Ohio's formula and can read
+  that cap too. This route can reach all twelve repeal rows and the probe.
+  Whether either route changes a score depends on which states share each
+  batch, which tax units qualify, the reform and what the simulation has
+  already calculated. The build cuts each batch from up to 2,000 consecutive
+  households in the H5 file it writes, and we haven't measured how the file's
+  household order mixes states across batches. So we don't know whether either
+  route moved a figure the builds published.
 - The ACA and Medicaid take-up steps and the other-health-insurance premium
   step write H5 inputs from fresh 2024 simulations. Each reaches the decision
   whether a tax unit files before it reaches pre-credit tax. The itemization
-  comparison asks for `income_tax` only inside its own branches, and what they
-  calculate never reaches the step's simulation, so the cap these steps see can
+  comparison asks for `income_tax` only inside its own branches, and the
+  pre-credit tax they calculate stays there, so the cap these steps see can
   leave out SALT. policyengine-us 2.2.1 taxes collectibles gains at 28% even at
   zero taxable income, so a tax unit with no duty to file can still owe tax
   before credits. Without SALT, its cap can then reach its full child tax
   credit and leave no refundable credit. A tax unit with no EITC that files
-  only to claim credits then stops filing, loses any premium tax credit and
-  moves to Medicaid's rules for non-filers. So the error can change the take-up
-  and premium inputs, and through them the calibration weights. We haven't
-  measured how many tax units in either build meet these conditions. The
-  `aca_ptc` and `spm_unit_benefits` reforms for 2024 in
+  only to claim credits then stops filing. If it had a premium tax credit, that
+  credit falls to zero and the ACA take-up step no longer counts the tax unit
+  as eligible. Its members who aren't tax dependents fall under Medicaid's
+  rules for non-filers, which can change their eligibility, while dependents
+  keep the rules they had. So the error can change the take-up and premium
+  inputs, and through them the calibration weights. We haven't measured how
+  many tax units in either build meet these conditions, or how far these inputs
+  and weights move. The `aca_ptc` and `spm_unit_benefits` reforms for 2024 in
   `reform_coverage_smoke.json` also reach the filing decision before pre-credit
   tax, `aca_ptc` directly and `spm_unit_benefits` through Medicaid eligibility.
-  Each effect carries the whole error of its reform arm, since the build asks
-  the baseline simulation for `income_tax` first.
+  The build asks the baseline simulation for 2024 `income_tax` before any child
+  tax credit variable. So each effect carries the whole error of its reform
+  arm, an error we haven't measured.
 
 ### Unaffected
 
@@ -145,8 +164,8 @@ the following.
 
 - In each batch, the build asks each file's baseline simulation for 2024
   `income_tax` before any child tax credit variable, and for every 2024 figure
-  before any later year. So every 2024 baseline figure in both files uses the
-  cap with SALT. Those figures include the `IRS SOI actual`,
+  before any later year. So no 2024 baseline figure in either file uses the cap
+  without SALT. The 2024 baseline figures include the `IRS SOI actual`,
   `State program actual`, `Federal EITC by state` and `Census state SPM` rows
   in `reform_validation.json`.
 - In `reform_validation.json`, each reform arm for the 18 OBBBA rows (2026)
@@ -183,16 +202,17 @@ non-refundable credits, as the calling simulation calculates them, and floors
 the result at zero. The simulation makes the branch on the first call, as a
 copy of every value it holds at that moment, and reuses that branch for every
 later call in any period. Setting SALT to zero clears none of the values in the
-copy, and values the simulation calculates after the copy never reach the
-branch. So the result depends on what the copy holds for the period of the
-request. If it holds `income_tax_before_credits`, which a request for
-`income_tax` calculates first, the branch returns that value, the tax unit's
-pre-credit tax with its SALT deduction. If it holds nothing for that period
-that depends on SALT, the branch recalculates the liability without SALT. That
-happens when a request reaches the credit first, and in any period the
-simulation hadn't calculated when it made the branch. If it holds only some
-values that depend on SALT, `taxable_income` for example, the branch mixes them
-with no-SALT values, and the result can fall outside both liabilities.
+copy. Later calculations in the simulation reach the branch only through the
+itemization choice, which the formula gives it on every call. So the result
+depends on what the copy holds for the period of the request. If it holds
+`income_tax_before_credits`, which a request for `income_tax` calculates first,
+the branch returns that value, the tax unit's pre-credit tax with its SALT
+deduction. If it holds nothing for that period that depends on SALT, the branch
+recalculates the liability without SALT. That happens when a request reaches
+the cap before any value that depends on SALT, and in any period the simulation
+hadn't calculated when it made the branch. If it holds only some values that
+depend on SALT, `taxable_income` for example, the branch mixes them with
+no-SALT values, and the result can fall outside both liabilities.
 
 [policyengine-us#9740](https://github.com/PolicyEngine/policyengine-us/issues/9740)
 reports the issue, and the policyengine-us changelog records two fixes. Version
