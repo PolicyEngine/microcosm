@@ -615,14 +615,17 @@ def test_the_compile_list_lives_in_a_module_no_compile_kernel_hashes():
     compile_list = _compile_list()
     assert target_kernels._COMPILE_MODULES == compile_list.transport_compile_modules()
     for kernel, module in KERNELS_HASHING_THE_COMPILE_MODULES:
-        assert compile_list.__name__ not in hashed_module_names(kernel, module)
+        hashed = hashed_module_names(kernel, module)
+        assert module.__name__ in hashed, kernel.ref
+        assert compile_list.__name__ not in hashed, kernel.ref
 
 
 def test_every_direct_import_of_a_compile_module_is_listed_or_excluded():
     compile_list = _compile_list()
+    listed = compile_list.TRANSPORT_COMPILE_MODULE_NAMES
+    assert geography_constants_module.__name__ in listed
     uncovered = unlisted_imports(
-        compile_list.TRANSPORT_COMPILE_MODULE_NAMES,
-        frozenset(compile_list.EXCLUDED_DIRECT_IMPORTS),
+        listed, frozenset(compile_list.EXCLUDED_DIRECT_IMPORTS)
     )
     assert not uncovered, sorted(uncovered)
 
@@ -632,8 +635,7 @@ def test_compile_exclusions_are_live_and_never_listed():
     listed = compile_list.TRANSPORT_COMPILE_MODULE_NAMES
     excluded = set(compile_list.EXCLUDED_DIRECT_IMPORTS)
     imported = set().union(*map(first_party_imports, listed))
-    assert excluded <= imported, sorted(excluded - imported)
-    assert not excluded & set(listed)
+    assert excluded == imported - set(listed)
 
 
 def test_every_import_a_compile_kernel_reaches_is_hashed_or_recorded():
