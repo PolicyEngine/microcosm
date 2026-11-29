@@ -1045,8 +1045,8 @@ def uk_spine_package_pin_failures(
 ) -> tuple[str, ...]:
     """What a bound spine's recorded pins fail of the current package's.
 
-    A release builds only on a spine built from the package it is released
-    from (microcosm#931): the spine's stages read the committed resources
+    A release builds only on a spine whose declared inputs are the package's
+    (microcosm#931): the spine's stages read the committed resources
     (the knots, the band mixes, the BRMA and RFDR layers, the rent
     resources, the Band D tables among them) and the declared tables and
     files, so a spine built at another commit whose resources have changed
@@ -1055,7 +1055,10 @@ def uk_spine_package_pin_failures(
     :func:`uk_spine_package_pins` of the stages it records (``stages``), so
     each of them must also be a stage the package declares. Each failure
     names the field, the stage, the resource or the artifact, and what it
-    must be, never a digest, a size or a locator.
+    must be, never a digest, a size or a locator. The pins hold only what the
+    stages declare: not the stage code or the stage declarations, not a
+    resource a stage reads without declaring it, and not an artifact with
+    neither a table nor a filename.
     """
 
     spec = load_country_spec("uk") if spec is None else spec

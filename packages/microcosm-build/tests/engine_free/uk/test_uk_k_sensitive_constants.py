@@ -405,8 +405,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         counts="share",
         treatment="invariant",
         reason=(
-            "a weighted mid-rank within each FRS region's owners, a share of "
-            "their weight, which K clones at 1 / K of it leave as it was"
+            "a weighted mid-rank over every clone's owners in each FRS region, "
+            "a share of their weight, which K clones at 1 / K of it leave as it "
+            "was; since G8 gives each clone its own value (17 Nov), clone 0's "
+            "selected rows are not K = 1's, though the share is (microcosm#931)"
         ),
     ),
     KSensitiveConstant(

@@ -16,7 +16,7 @@ band. Where an input is missing or its cell is empty, the draw falls back,
 level by level, to the region alone. Every later stage runs on the clones and
 sees each clone's area. The SPI support channel's copies and its income band
 donors draw an area of their own in `spi_copy_areas`, after the housing shell
-has drawn their council-tax band. Every later copy keeps its parent's area. Each household's area then
+has drawn their council-tax band. Every later copy keeps its parent's area, except a high-value copy, which `high_value_home_support` places again in its parent's draw cell (item 9 below). Each household's area then
 stays fixed through enrichment, calibration and export. The dense line builds
 on a spine of K clones and the national line on a spine of one, and both ship
 the areas (María's rulings of 4 and 6 November 2026). For the UK this order

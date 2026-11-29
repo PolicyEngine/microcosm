@@ -567,8 +567,10 @@ uv run --no-sync hf upload policyengine/microcosm-uk-build-inputs \
 A dense build binds the uploaded spine with `--input-h5`, `--input-sha256`
 (the digest in the `.sha256` file) and, for a release candidate,
 `--spine-support-ew`, `--spine-support-scotland` and `--spine-support-ni`.
-The bound spine's gate digests, resource pins and policyengine-uk must be
-the checkout's, so build the dense line at the spine's commit.
+The release checks hold the bound spine's resource and stage artifact pins,
+its spine gate list and policyengine-uk to the checkout's. They do not hold
+the stage code, the stage declarations or a resource a stage reads without
+declaring it, so build the dense line at the spine's commit.
 
 **Cost.** The first full-sample spine at 15 clones (24 Nov) peaked at 68.4
 GiB of memory in `hmrc_spi_income_spine`, with 54.6 GiB in `nts_bus_travel`

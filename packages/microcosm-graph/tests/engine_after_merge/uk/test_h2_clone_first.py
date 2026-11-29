@@ -33,7 +33,8 @@ engine-uk-after-merge job on pushes to main.
   spi_support_channel copies K = 1's households in clone 0, at nesting
   weights, spi_income_band_donors seats K = 1's households in K = 1's bands
   with K = 1's carriers, and spi_copy_areas gives clone 0's copies K = 1's
-  keys and areas (microcosm#931).
+  keys, and K = 1's areas where a copy's drawn band is K = 1's
+  (microcosm#931).
 - **The band donors' weights:** their mass scale is reported first. The stage
   funds every clone's donors at one scale, the smallest any clone's region
   allows, and on this fixture's capped rung that scale at K = 4 is below one
@@ -47,7 +48,8 @@ engine-uk-after-merge job on pushes to main.
   but K; from frs_take_up on, every output every clone carries, at a weighted
   share near one clone's (private_rent's ranks and scales pool over the clones, so its
   rents nest only so, and so do the main residences the WAS chain's area home
-  values read off each owner's constituency at a rank within its region, G8,
+  values read off each owner's constituency at a keyed point in its weighted
+  slice of that constituency and clone, G8,
   and the regional uprating that divides by their kept draw), and every node
   keeps K = 1's household mass.
 - **Receipts:** the clone count in geographic_expand's, spi_support_channel's
@@ -228,14 +230,13 @@ SPI = UK_SPI_SUPPORT_STAGE_NAME
 DONORS = UK_SPI_INCOME_BAND_DONORS_STAGE_NAME
 COPY_AREAS = SPI_COPY_AREAS_STAGE_NAME
 COUNCIL_TAX = COUNCIL_TAX_LOCALISE_STAGE_NAME
-#: The spine's stage count since the area stages (microcosm#931): 56, with
-#: main's uc_limited_capability and pip_points (microcosm#1095 Y1 and P1), G1
-#: and G1b, then atomic_area_assign, local_authority, rfdr, spi_copy_areas and
-#: private_rent, with area_brma in frs_brma's place, less regional_home_values,
-#: whose England and Wales home values the WAS chain now reads, and
-#: council_tax_localise after private_rent; main's uc_new_claimant_draw
-#: (microcosm#1687) runs last, and its uc_housing_costs_claim (B1 of
-#: microcosm#1710) after uc_limited_capability.
+#: The packaged spine's stage count (microcosm#931): 65. The area stages G1,
+#: G1b, atomic_area_assign, local_authority, rfdr, spi_copy_areas,
+#: private_rent, area_brma (in frs_brma's place) and council_tax_localise are
+#: among them, regional_home_values is not (the WAS chain reads England and
+#: Wales home values), and main's uc_new_claimant_draw (microcosm#1687) runs
+#: last, with its uc_housing_costs_claim (B1 of microcosm#1710) after
+#: uc_limited_capability.
 _STAGE_COUNT = 65
 #: The area stages before the draws, which key each row's area on its
 #: geography key, as G1b left it.

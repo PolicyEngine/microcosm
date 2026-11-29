@@ -714,7 +714,8 @@ def uk_fallback_reasons(
     present but no level that keeps it has mass. Column ``band`` likewise for
     the band's weight, or ``none`` where the household's system weighs no
     band (Northern Ireland). An L0 household reads ``kept`` twice. An
-    SPI-channel row's inputs are missing by rule, so it reads ``unobserved``.
+    SPI-channel row's decile is missing by rule, so its ``decile`` reads
+    ``unobserved``; its band is the one the housing shell drew (microcosm#931).
     On ``inputs``' index, in its row order.
     """
 

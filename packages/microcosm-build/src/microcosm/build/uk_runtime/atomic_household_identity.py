@@ -44,13 +44,13 @@ def household_draw_key(
 ) -> str:
     """Encode an original-source ID and explicit ordered clone branch path.
 
-    Each geographic clone, SPI copy and income band donor takes a distinct
-    key; a copy a later step makes keeps its parent's key, with its area
-    (microcosm#931). Branch ordinals are supplied lineage identities, never
-    sample row counters. Original branches should use their declared ordinal
-    consistently; growing K must not change an existing path. The clone
-    count, weights, income and copy ids are deliberately not inputs. Exact
-    IDs above 2**53 remain distinct.
+    Each geographic clone, SPI copy, income band donor and high-value home
+    support copy takes a distinct key; a copy a later step makes keeps its
+    parent's key, with its area (microcosm#931). Branch ordinals are
+    supplied lineage identities, never sample row counters. Original
+    branches should use their declared ordinal consistently; growing K must
+    not change an existing path. The clone count, weights, income and copy
+    ids are deliberately not inputs. Exact IDs above 2**53 remain distinct.
     """
     _require(
         all(
