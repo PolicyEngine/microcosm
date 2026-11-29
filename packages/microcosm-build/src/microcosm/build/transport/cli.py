@@ -436,7 +436,7 @@ def _run(
     from the returned manifest, as ``run_graph`` takes them: the run frees
     every other version once its last reader has run. ``None`` keeps them all.
     It changes no node's input, key, receipt or cache record, and manifest
-    JSON carries no population, so it changes memory only.
+    JSON carries no population.
     """
 
     used = {name for node in graph.nodes for name in node.sources}
@@ -609,8 +609,9 @@ def execute_transport_graph(
     )
     # Checkpoint and terminal passes write only their manifests' JSON, so they
     # keep no population. The prepare pass keeps the one version the skeleton
-    # H5 is written from. The final pass keeps every version, because the
-    # explorer reads them and callers receive its manifest.
+    # H5 is written from, and none under ``require``, which only validates the
+    # existing H5. The final pass keeps every version, because the explorer
+    # reads them and callers receive its manifest.
     for label, endpoint in checkpoints:
         manifest = _run(
             through(graph, endpoint),
@@ -632,7 +633,7 @@ def execute_transport_graph(
         supplied,
         store,
         current,
-        retain_populations=(version,),
+        retain_populations=() if resume == "require" else (version,),
     )
     descriptor_bytes = store.load_bytes(
         prepared.nodes[prepare.id].opaque_artifacts["export_descriptor"]
