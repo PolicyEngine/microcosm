@@ -980,6 +980,68 @@ def test_carriers_count_source_households_not_rows() -> None:
     assert carriers["council_tax"] == 3
 
 
+def test_lineage_identifiers_are_not_input_mass() -> None:
+    """Renumbering copy rows moves no total and no carrier count (microcosm#931).
+
+    The copy id table renumbers copy rows, so a weighted sum of their build
+    ids, source ids or true sources means nothing. The shared helper sums
+    them unless told; the UK names them, so it skips each of them as it skips
+    entity ids.
+    """
+
+    from microcosm.build.input_mass import input_mass_totals
+    from microcosm.build.uk_runtime.national_frame import (
+        UK_LINEAGE_IDENTIFIER_COLUMNS,
+    )
+
+    def frame(offset: int):
+        household_ids = np.arange(1, 5, dtype=np.int64)
+        person_ids = np.arange(101, 105, dtype=np.int64)
+        benunit_ids = np.arange(201, 205, dtype=np.int64)
+        return uk_national_frame(
+            person=pd.DataFrame(
+                {
+                    "person_id": person_ids,
+                    "person_household_id": household_ids,
+                    "person_benunit_id": benunit_ids,
+                    "person_build_id": person_ids + offset,
+                    "person_source_id": person_ids + offset,
+                    "employment_income": np.arange(1, 5, dtype=float),
+                }
+            ),
+            benunit=pd.DataFrame(
+                {
+                    "benunit_id": benunit_ids,
+                    "benunit_build_id": benunit_ids + offset,
+                    "benunit_source_id": benunit_ids + offset,
+                }
+            ),
+            household=pd.DataFrame(
+                {
+                    "household_id": household_ids,
+                    "household_weight": np.full(4, 2.0),
+                    "council_tax": np.full(4, 10.0),
+                    "household_build_id": household_ids + offset,
+                    "household_source_id": household_ids + offset,
+                    "source_household_id": np.array([7, 7, 8, 9], dtype=np.int64),
+                }
+            ),
+            time_period="2023",
+        )
+
+    identifiers = set(UK_LINEAGE_IDENTIFIER_COLUMNS)
+    base, renumbered = frame(0), frame(10**11)
+
+    assert len(identifiers) == 7
+    assert identifiers <= set(input_mass_totals(base))
+    for helper in (uk_input_mass_totals, uk_input_mass_carriers):
+        assert not identifiers & set(helper(base))
+        assert helper(renumbered) == helper(base)
+    totals = uk_input_mass_totals(base)
+    assert totals == {"employment_income": 2.0 * 10.0, "council_tax": 4 * 2.0 * 10.0}
+    assert uk_input_mass_carriers(base) == {"employment_income": 3, "council_tax": 3}
+
+
 def test_expired_exclusion_stops_suppressing_and_names_its_receipt() -> None:
     """Honored through expires_on; strictly after it, renew-or-remove fails."""
 

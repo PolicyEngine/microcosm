@@ -20,9 +20,13 @@ from collections.abc import Iterable
 import numpy as np
 import pandas as pd
 
-from microcosm.frame import Frame
+from microcosm.frame import EntitySchema, Frame
 
-__all__ = ["PERSON_REFERENCE_COLUMNS", "input_mass_totals"]
+__all__ = [
+    "PERSON_REFERENCE_COLUMNS",
+    "input_mass_structural_columns",
+    "input_mass_totals",
+]
 
 #: Person columns whose values name another person (a co-resident parent's
 #: ``person_id``, ``0`` = unknown; microcosm#884). Like entity ids they are
@@ -33,18 +37,42 @@ __all__ = ["PERSON_REFERENCE_COLUMNS", "input_mass_totals"]
 PERSON_REFERENCE_COLUMNS: frozenset[str] = frozenset({"parent_1_id", "parent_2_id"})
 
 
+def input_mass_structural_columns(
+    schema: EntitySchema,
+    *,
+    identifiers: Iterable[str] = (),
+) -> frozenset[str]:
+    """The columns input mass skips: identifiers, not measured quantities.
+
+    The schema's id and membership columns, :data:`PERSON_REFERENCE_COLUMNS`,
+    and ``identifiers``: the further identifier columns a country declares,
+    such as a build's lineage and build ids (microcosm#931). A weighted sum of
+    identifiers means nothing and moves whenever records are renumbered, so a
+    parity comparison across id spaces would fail for no reason.
+    """
+
+    structural = {schema.person_id_column, *PERSON_REFERENCE_COLUMNS}
+    for group in schema.group_entities:
+        structural.add(schema.id_column(group))
+        structural.add(schema.membership_column(group))
+    structural.update(str(name) for name in identifiers)
+    return frozenset(structural)
+
+
 def input_mass_totals(
     frame: Frame,
     *,
     columns: Iterable[str] | None = None,
+    identifiers: Iterable[str] = (),
 ) -> dict[str, float]:
     """Weighted totals of the frame's numeric and boolean value columns.
 
     Every non-structural numeric column is summed under the owning entity's
     effective weights (household weights broadcast through membership for
     entities without their own vector); boolean columns total their weighted
-    ``True`` mass. String/enum columns and structural columns (entity ids,
-    person membership ids, and :data:`PERSON_REFERENCE_COLUMNS`) are skipped.
+    ``True`` mass. String/enum columns and the structural columns of
+    :func:`input_mass_structural_columns` (entity ids, person membership ids,
+    :data:`PERSON_REFERENCE_COLUMNS` and ``identifiers``) are skipped.
 
     Args:
         frame: A microcosm frame in any country schema.
@@ -52,6 +80,8 @@ def input_mass_totals(
             totalled. Pass the engine's input-variable list on raw build
             frames so source-survey scratch columns that never persist do not
             enter the comparison.
+        identifiers: Further identifier columns the country declares, skipped
+            as structural.
 
     Returns:
         Column name -> weighted total. The mapping is flat because the frame
@@ -60,14 +90,11 @@ def input_mass_totals(
     UK national frames carry a materialized ``household_weight`` column;
     UK callers should use
     ``microcosm.build.uk_runtime.weighted_integrity.uk_input_mass_totals``,
-    which removes exported weight columns.
+    which removes exported weight columns and skips the UK's lineage
+    identifiers.
     """
 
-    schema = frame.schema
-    structural = {schema.person_id_column, *PERSON_REFERENCE_COLUMNS}
-    for group in schema.group_entities:
-        structural.add(schema.id_column(group))
-        structural.add(schema.membership_column(group))
+    structural = input_mass_structural_columns(frame.schema, identifiers=identifiers)
     requested = None if columns is None else {str(name) for name in columns}
 
     totals: dict[str, float] = {}
