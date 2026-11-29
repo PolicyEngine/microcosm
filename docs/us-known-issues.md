@@ -3,9 +3,9 @@
 ## Child tax credit order dependence on policyengine-us 2.2.1
 
 policyengine-us 2.2.1 caps the non-refundable child tax credit at a tax
-liability that depends on the order in which a simulation calculates
-variables. In some orders it leaves out the state and local tax (SALT)
-deduction. A tax unit that itemizes and deducts SALT can then lose refundable
+liability that depends on the order in which a simulation calculates variables.
+In some orders it leaves the state and local tax (SALT) deduction out of that
+liability. A tax unit that itemizes and deducts SALT can then lose refundable
 credit and pay that much more federal income tax.
 
 Two national builds scored their diagnostics on policyengine-us 2.2.1 with
@@ -18,139 +18,186 @@ The b5db384 [compatibility recertification](us-compatibility-recertification.md)
 `populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9`, republishes that
 build's `reform_validation.json` and `reform_coverage_smoke.json` byte for
 byte, and its `compatibility_recertification.json` records policyengine-us
-2.2.1 as the parent's engine. We haven't checked other builds, including the
+2.2.1 as that build's engine. We haven't checked other builds, including the
 ACS local-area builds.
+
+Both builds scored each diagnostic file in 177 batches of up to 2,000
+households. In each batch, the build asks one simulation for all of the file's
+baseline figures, in order of year. It also runs each reform in a fresh
+simulation in each batch and asks it only for the reform's measure.
 
 ### Affected
 
-- The build calculates the shared baseline of the eight 2026 `income_tax`
-  probes in `reform_coverage_smoke.json` after its 2024 variables in one
-  simulation, and each reform on a fresh 2026 simulation. It records their
-  effects as `baseline_total` less `reform_total`, so a baseline that runs too
-  high raises each effect by the same amount. We estimate that amount at $0.146
-  billion in the b5db384 build and its recertification and $0.123 billion in
-  the 0fb05b6 build, 0.0055% and 0.0046% of the baseline. We compare the
-  baseline with a fresh 2026 score of current-law income tax, the
-  `reform_total` of `obbba_charitable_floor` in `reform_validation.json`, so
-  the estimate takes in every difference between the two scoring paths. The
-  two we found both come from the cap, directly and through the choice to
-  itemize. Against the fresh score all eight probes still pass, and the
-  closest, auto loan interest, clears its threshold by $1.04 billion (b5db384)
-  and $1.02 billion (0fb05b6).
+- The baseline simulation for `reform_coverage_smoke.json` calculates one
+  baseline for its eight `income_tax` probes for 2026, after its 2024
+  variables. The build records each probe's effect as `baseline_total` less
+  `reform_total`, so a baseline that runs too high raises each effect by the
+  same amount. We estimate that amount at $0.146 billion (0.0055% of the
+  baseline) in the b5db384 build and its recertification, and $0.123 billion
+  (0.0046%) in the 0fb05b6 build. We compare the baseline with a fresh 2026
+  score of current-law income tax, the `reform_total` of
+  `obbba_charitable_floor` in `reform_validation.json`. So the estimate takes
+  in every difference between the two scoring paths. The cap makes them differ
+  in two ways, directly and through the choice to itemize. If we put the fresh
+  score in place of the baseline and keep each reform total, all eight probes
+  still pass. The closest, auto loan interest, clears its $100 million
+  threshold by $1.04 billion (b5db384) and $1.02 billion (0fb05b6).
 - The build also calculates the 2026 baseline of Oklahoma SB2156
-  (`state.ok.sb2156`) in `reform_validation.json` after that file's 2024 rows,
-  in one shared simulation. Oklahoma allows the greater of 5% of the federal
+  (`state.ok.sb2156`) in the baseline simulation for `reform_validation.json`,
+  after that file's 2024 rows. Oklahoma allows the greater of 5% of the federal
   child tax credit and 20% of the federal child care credit, so a smaller
-  federal credit can only raise baseline Oklahoma tax. The reform sets every
-  Oklahoma rate to zero, so the credit can't move the reform total. Through
-  this route the row's cuts of $5.39 billion (b5db384) and $5.41 billion
-  (0fb05b6) in 2026 Oklahoma income tax can only run too large, by an amount we
-  haven't measured. Oklahoma denies the credit above $100,000 of federal AGI,
-  prorates it by the ratio of Oklahoma to federal AGI and lets it cut tax only
-  to zero. Each of these, and the greater-of test, can shrink or remove the
-  effect for a tax unit.
-- `tools/audit_us_ctc_line19_proxies.py` asks a fresh 2024 simulation for
+  federal credit can only raise baseline Oklahoma tax. The build models SB2156
+  by setting the three positive 2026 bracket rates in each of Oklahoma's five
+  filing-status schedules to zero. Oklahoma then taxes no income in 2026 under
+  the reform, so the credit can't move the reform total. Through this route the
+  row's cuts of $5.39 billion (b5db384) and $5.41 billion (0fb05b6) in 2026
+  Oklahoma income tax can only run too large, by an amount we haven't measured.
+  Oklahoma denies the credit above $100,000 of federal AGI. It prorates the
+  credit by the ratio of Oklahoma to federal AGI. It caps that ratio at one,
+  floors it at zero and sets it to zero when federal AGI equals zero. It also
+  lets the credit cut tax only to zero. Each of these limits, and the
+  greater-of test, can shrink or remove the effect for a tax unit.
+- `tools/audit_us_ctc_line19_proxies.py`, which compares proxies for the IRS
+  SOI child tax credit on Form 1040 line 19, asks a fresh 2024 simulation for
   `non_refundable_ctc` before `income_tax_before_credits`. So on
   policyengine-us 2.2.1 its `policyengine_non_refundable_ctc`,
   `current_pe_ctc_limit` and `refundable_ctc` proxies and its
   `non_refundable_ctc`, `refundable_ctc` and `ctc_limiting_tax_liability`
-  component totals use the cap without SALT. Its other outputs don't.
+  component totals use the cap without SALT, and its other outputs don't.
 
 ### Possibly affected
 
-- Every 2025-2027 state reform row in `reform_validation.json` except the
-  three Connecticut rows measures a state tax whose formula depends on the
-  federal choice to itemize. So does the measure of both 2026 qualified
-  business income deduction probes. The state rows cover Iowa, Michigan and
-  North Dakota (2025); Georgia, Idaho, Kansas (two rows) and Oklahoma (2026);
-  and California, Colorado and Maryland (2027). The routes we found run
-  directly or through federal taxable income or deductions, the qualified
-  business income deduction, or a credit that can't exceed pre-credit tax,
-  such as the child care credit. policyengine-us 2.2.1 decides whether a tax
-  unit itemizes by comparing its income tax in an `itemizing` branch and a
-  `not_itemizing` branch. In these baselines the simulation made the
-  `itemizing` branch's own [`no_salt` branch](#how-request-order-sets-the-cap)
-  during 2024, so in later years that branch's cap leaves out SALT. A tax unit
-  that deducts SALT and whose liability limits its child tax credit can then
-  switch to the standard deduction. The build runs each reform on a fresh
-  simulation for its year, without that switch, so each effect includes the
-  whole baseline error, which we haven't measured. The two qualified business
-  income deduction probes clear their $1 million thresholds by $0.88 billion
-  or more in both builds.
-- The build scores each 2024 reform on a fresh simulation that starts from the
-  measured variable. In a `state_income_tax` simulation, New York's 2024 child
-  credit recomputes the federal credit under pre-2018 rules in a branch of its
-  own, which makes its own `no_salt` branch. New York's cap therefore includes
-  SALT only if the simulation had calculated `income_tax_before_credits`
-  before New York's formula ran. That order depends on which states each
-  household batch contains. So in the twelve 2024 state credit repeal rows in
-  `reform_validation.json` and the 2024 `state_income_tax` probe, the cap can
-  miss the actual liability. Oklahoma's credit asks for the federal child care
-  credit, and with it pre-credit tax, before it reads the federal split, so we
-  found no route through Oklahoma in 2024.
-
-We found no route to the cap for the Connecticut rows, the 2026 `snap` probe,
-the 2024 `snap` and `spm_unit_capped_work_childcare_expenses` probes, or the
-2024 `ssi` asset limit and disability criteria probes. We haven't ruled one
-out.
+- Every 2025-2027 state reform row in `reform_validation.json` except the three
+  Connecticut rows measures a state tax whose formula depends on the federal
+  choice to itemize. So does the measure of both qualified business income
+  deduction probes for 2026. The state rows cover Iowa, Michigan and North
+  Dakota (2025); Georgia, Idaho, Kansas (two rows) and Oklahoma (2026); and
+  California, Colorado and Maryland (2027). Their formulas read the choice
+  directly, or through federal taxable income or deductions, the qualified
+  business income deduction, or a credit that can't exceed pre-credit tax, such
+  as the child care credit. policyengine-us 2.2.1 decides whether a tax unit
+  itemizes by comparing its income tax in an `itemizing` branch and a
+  `not_itemizing` branch. In each batch's baseline simulation, the `itemizing`
+  branch made its own [`no_salt` branch](#how-request-order-sets-the-cap)
+  during 2024, so in later years its cap leaves out SALT. A tax unit that
+  deducts SALT and whose liability limits its child tax credit can then switch
+  to the standard deduction. Each reform's fresh simulation makes its branches
+  in the reform's own year, so the switch never happens there. Each effect
+  therefore includes the whole baseline error, which we haven't measured. In
+  the scores each build published, which include that error, the two qualified
+  business income deduction probes clear their $1 million thresholds by $0.88
+  billion or more.
+- The build scores the twelve 2024 state credit repeal rows in
+  `reform_validation.json` and the `state_income_tax` probe for 2024 in fresh
+  simulations that start from `state_income_tax`. The build asks the baseline
+  simulation for `income_tax` first, so each effect carries the whole error of
+  its reform arm. In those arms, New York's 2024 child credit recomputes the
+  federal credit under pre-2018 rules in a `pre_tcja_ctc` branch, which takes
+  its cap from a `no_salt` branch of its own. Both branches start from the
+  values the simulation held when New York's credit started. By then the
+  simulation has run most of the tax formulas of each other state in the batch,
+  but none for a state with no households in the batch. If one of them
+  calculates pre-credit tax, as Georgia's and California's child care credits
+  do, New York's cap includes SALT. If they calculate only federal deductions
+  or taxable income, as North Dakota's taxable income does, the cap keeps SALT
+  in regular tax. But it leaves SALT out of the alternative minimum tax
+  add-back, so it can fall below the actual liability. If they calculate
+  neither, as in a batch of New York households alone, the cap leaves SALT out.
+  A cap without SALT can only raise New York's credit, and a cap below the
+  actual liability can only lower it. The build cuts each batch from up to
+  2,000 consecutive households in the H5 file it writes, and we haven't
+  measured how the file's household order mixes states across batches. The row
+  that repeals New York's Empire State Child Credit neutralizes `ny_ctc`, so
+  its arm never makes these branches. This route therefore reaches the probe
+  and the other eleven repeal rows.
+- Oklahoma's 2024 credit asks for pre-credit tax before it reads how the
+  federal credit splits into non-refundable and refundable parts. An earlier
+  formula can still reach the federal credit first. The simulation then keeps,
+  for the rest of the batch, a cap that leaves SALT out of all or part of the
+  liability. For example, Ohio's Pell grant deduction reaches the credit
+  through Medicaid eligibility and whether each tax unit files. In a batch with
+  Ohio and Oklahoma households and no state that calculates pre-credit tax
+  before Ohio's formula runs, Oklahoma's credit can then read such a cap. This
+  route reaches all twelve repeal rows and the probe.
+- The ACA and Medicaid take-up steps and the other-health-insurance premium
+  step write H5 inputs from fresh 2024 simulations. Each reaches the decision
+  whether a tax unit files before it reaches pre-credit tax. The itemization
+  comparison asks for `income_tax` only inside its own branches, and what they
+  calculate never reaches the step's simulation, so the cap these steps see can
+  leave out SALT. policyengine-us 2.2.1 taxes collectibles gains at 28% even at
+  zero taxable income, so a tax unit with no duty to file can still owe tax
+  before credits. Without SALT, its cap can then reach its full child tax
+  credit and leave no refundable credit. A tax unit with no EITC that files
+  only to claim credits then stops filing, loses any premium tax credit and
+  moves to Medicaid's rules for non-filers. So the error can change the take-up
+  and premium inputs, and through them the calibration weights. We haven't
+  measured how many tax units in either build meet these conditions. The
+  `aca_ptc` and `spm_unit_benefits` reforms for 2024 in
+  `reform_coverage_smoke.json` also reach the filing decision before pre-credit
+  tax, `aca_ptc` directly and `spm_unit_benefits` through Medicaid eligibility.
+  Each effect carries the whole error of its reform arm, since the build asks
+  the baseline simulation for `income_tax` first.
 
 ### Unaffected
 
-- The build scores every 2024 baseline figure in both files on fresh
-  simulations that request `income_tax` before any child tax credit variable.
-  Those figures include the IRS SOI, state program, federal EITC by state and
-  SPM poverty levels in `reform_validation.json`.
-- In `reform_validation.json`, the build scores the 18 OBBBA rows (2026), the
-  three `Federal reform` rows and the five `Tax expenditure` rows (2024) on
-  fresh simulations that start from `income_tax` (`estate_tax` for the estate
-  exemption). For the 11 `JCT tax expenditure` rows (CY2024), it reports the
-  calibration's final estimates, from targets it computed with two simulations
-  that both start from `income_tax`. The `Mechanical check` row measures
-  `basic_income`, which reads no child tax credit variable.
-- The build computes 2024 `income_tax` before any calibration target in each
-  household batch. The ACA, Medicaid and SNAP take-up steps and the
-  other-health-insurance premium step, which write H5 inputs from the engine,
-  run 2024 simulations that never ask for `income_tax`. They reach the credit
-  only through whether each tax unit files. The SSI take-up step, which also
-  writes H5 inputs, reaches no child tax credit variable. So those inputs, and
-  the weights the build calibrates to them, change only if the error flips a
-  2024 filing decision. We infer that it can't. A unit below the filing
-  threshold that itemizes owes no tax before credits. Dropping at most $10,000
-  of SALT, the 2024 cap, leaves its liability under $1,000, short of its
-  $2,000-per-child credit, so it can't lose all of a refundable credit it has.
-  policyengine-us 2.2.1 requires a married person filing separately to file
-  with any gross income in 2024, so that decision doesn't depend on tax.
+Given the inputs and weights each build published, the error reaches none of
+the following.
+
+- In each batch, the build asks each file's baseline simulation for 2024
+  `income_tax` before any child tax credit variable, and for every 2024 figure
+  before any later year. So every 2024 baseline figure in both files uses the
+  cap with SALT. Those figures include the `IRS SOI actual`,
+  `State program actual`, `Federal EITC by state` and `Census state SPM` rows
+  in `reform_validation.json`.
+- In `reform_validation.json`, each reform arm for the 18 OBBBA rows (2026)
+  asks only for `income_tax`, or `estate_tax` for the estate exemption. The
+  OBBBA rows take their baselines from such arms too. Each arm for the three
+  `Federal reform` and five `Tax expenditure` rows (2024) also asks only for
+  `income_tax`. For the 11 `JCT tax expenditure` rows (CY2024), the calibration
+  fits each tax expenditure to JCT's figure, and the build reports the
+  calibration's final estimate. The build computes each household's estimate as
+  the change in its 2024 `income_tax` when a simulation zeroes the item, and in
+  each batch both simulations start from `income_tax`. The `Mechanical check`
+  row measures `basic_income`, which reads no child tax credit variable.
+- The build's calibration target step scores each household batch in a fresh
+  2024 simulation, which it asks for `income_tax` before any target column, so
+  each target uses the cap with SALT. The SSI take-up step, which also writes
+  H5 inputs, reaches no child tax credit variable.
 - Of the 2024 reforms in `reform_coverage_smoke.json`, nine start from
-  `income_tax`, and two on the qualified business income deduction reach the
-  credit only inside the itemization branches, which calculate pre-credit tax
-  first. Eight more set their measure to zero. The `aca_ptc` and
-  `spm_unit_benefits` reforms reach the credit only through the filing
-  decision, as far as we found, so we infer that they don't change either.
+  `income_tax` and eight more set their measure to zero. Two on the qualified
+  business income deduction reach the credit only inside the itemization
+  branches, which calculate pre-credit tax first.
+
+We found no route to the cap from the Connecticut rows, the SNAP take-up step
+or the `snap` probe for 2026. For 2024 we found none from the five `snap`
+probes, the `spm_unit_capped_work_childcare_expenses` probe or the `ssi` asset
+limit and disability criteria probes.
 
 ### How request order sets the cap
 
-policyengine-us 2.2.1 computes the cap, `ctc_limiting_tax_liability`, in a
-`no_salt` branch. There it sets the SALT deduction to zero, copies the tax
-unit's itemization choice and asks for `income_tax_before_credits`, then
-subtracts the tax unit's other non-refundable credits. The simulation makes
-the branch on the first call, as a copy of every value it has calculated so
-far, and reuses it for every later call and period. Setting SALT to zero
-clears none of the copied values, so the result depends on what the simulation
-had calculated for the period when it made the branch. If it had calculated
-`income_tax_before_credits`, as a request for `income_tax` does first, the
-branch returns that value. It includes SALT and matches the limit in 26 U.S.C.
-26(a). If it had calculated nothing that depends on SALT, as happens when a
-request reaches the credit first and in every later period, the branch
-recalculates the liability without SALT. If it had calculated only some values
-that depend on SALT, `taxable_income` for example, the branch mixes them with
-no-SALT values, and the result can fall outside both liabilities.
+policyengine-us 2.2.1 computes the cap, `ctc_limiting_tax_liability`, from a
+`no_salt` branch. The formula sets the branch's SALT deduction to zero, gives
+it the tax unit's itemization choice and asks it for
+`income_tax_before_credits`. It then subtracts the tax unit's other
+non-refundable credits, as the calling simulation calculates them, and floors
+the result at zero. The simulation makes the branch on the first call, as a
+copy of every value it holds at that moment, and reuses that branch for every
+later call in any period. Setting SALT to zero clears none of the values in the
+copy, and values the simulation calculates after the copy never reach the
+branch. So the result depends on what the copy holds for the period of the
+request. If it holds `income_tax_before_credits`, which a request for
+`income_tax` calculates first, the branch returns that value, the tax unit's
+pre-credit tax with its SALT deduction. If it holds nothing for that period
+that depends on SALT, the branch recalculates the liability without SALT. That
+happens when a request reaches the credit first, and in any period the
+simulation hadn't calculated when it made the branch. If it holds only some
+values that depend on SALT, `taxable_income` for example, the branch mixes them
+with no-SALT values, and the result can fall outside both liabilities.
 
 [policyengine-us#9740](https://github.com/PolicyEngine/policyengine-us/issues/9740)
-reports the issue. The policyengine-us changelog records two fixes: 2.23.3
-makes the branches again for each period
+reports the issue, and the policyengine-us changelog records two fixes. Version
+2.23.3 makes the branches again for each period
 ([policyengine-us#9738](https://github.com/PolicyEngine/policyengine-us/pull/9738)),
-and 2.29.9 caps the credit at the actual liability, SALT deduction included,
-in any request order
+and 2.29.9 starts the cap from the actual pre-credit tax, with its SALT
+deduction, in any request order
 ([policyengine-us#9741](https://github.com/PolicyEngine/policyengine-us/pull/9741)).
-We haven't read the source of any other version of policyengine-us or
-policyengine-core.
