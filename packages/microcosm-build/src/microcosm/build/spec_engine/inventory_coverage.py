@@ -418,8 +418,8 @@ EXPECTED_HASHES = {
     # Importing torch inside the solve functions that use it, and the QRF chain
     # handing each worker a record of its caller's lock-file check, move both
     # again: solve's and puf_qrf_chain's attested bytes change; no draw does.
-    "seed_map": '44e5d87c927a800aa5f232e61896e70c949e1d5607722691e0c8b732284a70c4',
-    "seed_protocol": '5a1264820d12f7e448126f56a65feaba96d6d2fbb30540b2dc84d8485f141ba1',
+    "seed_map": "901b9ed1a98d205e2d2be7c85b1e71c9f9900435c6c7df3e10b0691ce90be9cb",
+    "seed_protocol": "f12d404f769783e58d271fad276ecbf46ed11f3c0613cc408d754720fc78ec49",
     "source_manifest": "dc3879886d2a69f20fb982a675d7fb322c0e4017afef6471be54b0ee3cbd2af6",
     "take_up": "9522ce40f7dea569312dd7a7beb474e5a5afadd2f1e10cb5876534c3ef623d35",
     "tail": "565f0ceeadab69d3e96a886a00dd0305f7425fa3acde24d12ba48db2b37d5fc0",
