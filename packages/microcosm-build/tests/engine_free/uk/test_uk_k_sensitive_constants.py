@@ -669,14 +669,13 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             ),
             _source_names(spi_benefit_coherence._redraw_spi_uc_take_up, "strata"),
         ),
-        value=(True, False),
+        value=(True, True),
         counts="rows",
-        treatment="kept",
+        treatment="per clone",
         reason=(
-            "int(rate x n) rounds once over the SPI units of every clone: the "
-            "redraw lies outside the stages #931 nests clone 0 on, so it keeps "
-            "one count over every clone, which its clone index as strata would "
-            "take per clone"
+            "int(rate x n) rounds within each geographic clone: the redraw hands "
+            "the draw its SPI units' clone index as strata, as frs_take_up does, "
+            "so clone 0's flags are a one-clone spine's (microcosm#1815)"
         ),
     ),
     KSensitiveConstant(
