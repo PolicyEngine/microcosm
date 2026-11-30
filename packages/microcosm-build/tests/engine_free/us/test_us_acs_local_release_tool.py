@@ -1380,18 +1380,29 @@ def test_release_names_a_rebuild_only_for_income_counted_twice(
 def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
     module = _load_tool_module()
 
+    simple_statements = (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)
     for stage in (module.do_materialize, module._write_calibrated_artifact):
         # Each check may run inside the lambda its gate battery shadow site
         # evaluates at once (microcosm#1585 item 11), so the statements are
-        # compared, not the lines.
+        # compared, not the lines. The statements may sit in a nested block
+        # (the calibrated write runs them inside the try that closes the
+        # staging H5), so every block of the function is searched.
         (function,) = ast.parse(textwrap.dedent(inspect.getsource(stage))).body
-        statements = [ast.unparse(statement) for statement in function.body]
-        hours = next(
-            index
-            for index, statement in enumerate(statements)
-            if "_require_local_hours(frame" in statement
-        )
-        assert "_require_acs_self_employment_identity(frame)" in statements[hours + 1]
+        checked = 0
+        for node in ast.walk(function):
+            for field in ("body", "orelse", "finalbody"):
+                block = getattr(node, field, None)
+                if not isinstance(block, list):
+                    continue
+                for index, statement in enumerate(block):
+                    if isinstance(statement, simple_statements) and (
+                        "_require_local_hours(frame" in ast.unparse(statement)
+                    ):
+                        assert "_require_acs_self_employment_identity(frame)" in (
+                            ast.unparse(block[index + 1])
+                        )
+                        checked += 1
+        assert checked == 1, stage.__name__
 
 
 def test_local_hours_failure_propagates_to_release_boundary(monkeypatch) -> None:
