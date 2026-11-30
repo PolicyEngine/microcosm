@@ -155,6 +155,12 @@ class FixedFrameTableReader:
                     raise ValueError(
                         f"{key!r} block {number} is not a (rows, columns) array."
                     )
+                if int(node.shape[0]) != self.nrows:
+                    raise ValueError(
+                        f"{key!r} block {number} has {int(node.shape[0])} rows "
+                        f"and its row labels {self.nrows}; pandas refuses such "
+                        "a table."
+                    )
                 storage = _ARRAY
                 dtype = np.dtype(node.dtype)
             block = _StoredBlock(number, storage, items, dtype)
@@ -178,18 +184,38 @@ class FixedFrameTableReader:
         return self._blocks[number], position
 
     def is_row_readable(self, column: str) -> bool:
-        """Whether ``column`` sits in a number or Boolean array (row ranges)."""
+        """Whether ``column`` can be read in row ranges as stored.
 
-        return self._block_of(column)[0].storage == _ARRAY
-
-    def pickled_blocks(self) -> tuple[tuple[str, ...], ...]:
-        """The columns of each pickled block (string column or object block).
-
-        Reading several columns of one block with :meth:`read_columns`
-        unpickles the block once.
+        True for a column in a number or Boolean array, unless the table's
+        nullable-Boolean codec names it: ``read_frame_table`` restores such a
+        column to Python Booleans (or refuses it), so it is read whole.
         """
 
-        return tuple(block.columns for block in self._blocks if block.storage != _ARRAY)
+        return (
+            self._block_of(column)[0].storage == _ARRAY
+            and column not in self.nullable_boolean_columns
+        )
+
+    def whole_column_groups(self) -> tuple[tuple[str, ...], ...]:
+        """The columns read whole, grouped so each group is read at once.
+
+        Each pickled block (a string column or an object block) is one group:
+        reading several of its columns with :meth:`read_columns` unpickles it
+        once. A number or Boolean array column the codec names is a group of
+        its own.
+        """
+
+        groups = []
+        for block in self._blocks:
+            if block.storage != _ARRAY:
+                groups.append(block.columns)
+            else:
+                groups.extend(
+                    (column,)
+                    for column in block.columns
+                    if column in self.nullable_boolean_columns
+                )
+        return tuple(groups)
 
     def dtype(self, column: str) -> np.dtype | None:
         """The NumPy dtype of a row-readable column; ``None`` for a pickled one."""
@@ -222,10 +248,11 @@ class FixedFrameTableReader:
         by_block: dict[int, list[tuple[str, int]]] = {}
         for column in columns:
             block, position = self._block_of(column)
-            if block.storage != _ARRAY:
+            if not self.is_row_readable(column):
                 raise ValueError(
                     f"{self._key!r} column {column!r} is stored as one pickled "
-                    "object; read it whole with read_columns."
+                    "object, or named by the nullable-Boolean codec; read it "
+                    "whole with read_columns."
                 )
             by_block.setdefault(block.number, []).append((column, position))
         values: dict[str, np.ndarray] = {}
@@ -268,6 +295,11 @@ class FixedFrameTableReader:
                 continue
             node = getattr(self._group, f"block{number}_values")
             stored = node[0]
+            if len(stored) != self.nrows:
+                raise ValueError(
+                    f"{self._key!r} block {number} has {len(stored)} rows and "
+                    f"its row labels {self.nrows}; pandas refuses such a table."
+                )
             if block.storage == _STRINGS:
                 # pandas.io.pytables.GenericFixed.read_array for a string block.
                 values = pd.array(stored, dtype=node._v_attrs.value_type)

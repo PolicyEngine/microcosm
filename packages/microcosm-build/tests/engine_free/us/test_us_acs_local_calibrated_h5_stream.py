@@ -533,7 +533,9 @@ def test_streamed_calibrated_h5_stores_each_column_as_the_whole_frame_write(
                     column
                 )
                 assert written.dtype(column) == expected.dtype(column)
-            assert sorted(written.pickled_blocks()) == sorted(expected.pickled_blocks())
+            assert sorted(written.whole_column_groups()) == sorted(
+                expected.whole_column_groups()
+            )
 
 
 @pytest.mark.parametrize("sampled", [False, True], ids=["full", "development-rung"])

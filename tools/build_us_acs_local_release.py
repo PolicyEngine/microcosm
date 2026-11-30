@@ -4103,18 +4103,18 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
 
 
 def _check_unloaded_person_objects(reader, listed: set[str]) -> None:
-    """Decode and check the unloaded person columns pandas stores pickled.
+    """Decode and check the unloaded person columns that are read whole.
 
     The whole-frame load refused a nullable-Boolean column holding a
     non-Boolean value, and an object column mixing strings and other values,
-    in every column, including those the projection then drops. Number and
-    Boolean arrays cannot hold either, so only pickled blocks are read, one at
-    a time.
+    in every column, including those the projection then drops. Only pickled
+    blocks and the columns the nullable-Boolean codec names can hold either,
+    so only those are read, one block or column at a time.
     """
 
     from microcosm.build.serialization_dtypes import canonical_string_series
 
-    for block in reader.pickled_blocks():
+    for block in reader.whole_column_groups():
         unloaded = [column for column in block if column not in listed]
         if not unloaded:
             continue
@@ -4182,12 +4182,13 @@ class _StreamedEntityPlan:
     def staged(self) -> list[str]:
         return [column for column in self.columns if column not in self.memory]
 
-    def pickled_staged_groups(self) -> list[list[str]]:
-        """Staged columns pickled in the staging H5, grouped by staging block."""
+    def whole_staged_groups(self) -> list[list[str]]:
+        """Staged columns read whole from the staging H5 (pickled blocks and
+        codec-named columns), grouped so each group is read at once."""
 
         staged = set(self.staged)
         groups = []
-        for block in self.reader.pickled_blocks():
+        for block in self.reader.whole_column_groups():
             group = [column for column in block if column in staged]
             if group:
                 groups.append(group)
@@ -4199,7 +4200,7 @@ class _StreamedEntityPlan:
 
         missing = [column for column in columns if column not in self._array_cache]
         if missing:
-            for group in self.pickled_staged_groups():
+            for group in self.whole_staged_groups():
                 wanted = [column for column in group if column in missing]
                 if wanted:
                     for column, series in self.finished_staged_series(wanted).items():
@@ -4304,6 +4305,44 @@ def _final_export_series(series: pd.Series, *, entity: str, column: str):
     )
     materialized = materialize_nullable_booleans_for_pytables(series.to_frame(column))
     return materialized.table[column], column in materialized.missing_columns
+
+
+def _copied_fill_failures(plan, *, rows: int) -> dict[str, Exception]:
+    """The first exception each copied column's fill raises, if any.
+
+    Applies each fill the plan records, a row range at a time for columns
+    read in row ranges and whole for the others, and keeps nothing else.
+    """
+
+    failures: dict[str, Exception] = {}
+    in_ranges = [column for column in plan.fills if plan.reader.is_row_readable(column)]
+    for start in range(0, rows if in_ranges else 0, plan.window):
+        stop = min(start + plan.window, rows)
+        wanted = [column for column in in_ranges if column not in failures]
+        if not wanted:
+            break
+        chunk = _staged_rows(
+            plan.reader, wanted, start, stop, plan.positions, plan.window
+        )
+        for column in wanted:
+            fill_value, value_type = plan.fills[column]
+            try:
+                _filled_values(
+                    pd.Series(chunk.pop(column), copy=False), fill_value, value_type
+                )
+            except Exception as error:
+                failures[column] = error
+    for group in plan.whole_staged_groups():
+        wanted = [column for column in group if column in plan.fills]
+        if not wanted:
+            continue
+        for column, series in plan.staged_series(wanted).items():
+            fill_value, value_type = plan.fills[column]
+            try:
+                _filled_values(series, fill_value, value_type)
+            except Exception as error:
+                failures[column] = error
+    return failures
 
 
 def _streamed_calibrated_tables(
@@ -4427,7 +4466,7 @@ def _streamed_calibrated_tables(
             if plan.reader.is_row_readable(column) and column not in floats:
                 null_rows[(entity, column)] = 0
                 null_rows_by_spine[(entity, column)] = {}
-        for group in plan.pickled_staged_groups():
+        for group in plan.whole_staged_groups():
             for column, series in plan.staged_series(group).items():
                 missing = series.isna().to_numpy(dtype=bool)
                 null_rows[(entity, column)] = int(missing.sum())
@@ -4453,6 +4492,12 @@ def _streamed_calibrated_tables(
     )
     context = _reviewed_null_context(_staging_summary_path(args))
     fills, drift_warnings, violations = [], [], []
+    # fill_reviewed_nulls raised the first fill that failed, in its column
+    # order, before writing the manifest. A copied column is filled as it is
+    # written, so its fill is tried here first, and the first failure in that
+    # order is raised before the manifest.
+    fill_order: dict[tuple[str, str], int] = {}
+    fill_failures: dict[tuple[str, str], Exception] = {}
     for entity in US_SCHEMA.entities:
         plan = plans[entity]
         table = projected.table(entity)
@@ -4471,15 +4516,26 @@ def _streamed_calibrated_tables(
             if outcome.violation is not None:
                 violations.append(outcome.violation)
                 continue
+            fill_order[(entity, column)] = len(fill_order)
             if column in plan.memory:
-                table[column] = _filled_values(
-                    table[column], outcome.fill_value, outcome.value_type
-                )
+                try:
+                    table[column] = _filled_values(
+                        table[column], outcome.fill_value, outcome.value_type
+                    )
+                except Exception as error:
+                    fill_failures[(entity, column)] = error
             else:
                 plan.fills[column] = (outcome.fill_value, outcome.value_type)
             fills.append(outcome.entry)
             if outcome.drift is not None:
                 drift_warnings.append(outcome.drift)
+    for entity, plan in plans.items():
+        for column, error in _copied_fill_failures(
+            plan, rows=len(projected.table(entity))
+        ).items():
+            fill_failures[(entity, column)] = error
+    if fill_failures:
+        raise fill_failures[min(fill_failures, key=fill_order.__getitem__)]
     _finish_reviewed_null_fills(
         fills,
         drift_warnings,
@@ -4524,7 +4580,7 @@ def _streamed_calibrated_tables(
             plan.memory[column] = final
             if codec:
                 plan.nullable_boolean_columns.append(column)
-        for group in plan.pickled_staged_groups():
+        for group in plan.whole_staged_groups():
             for column, series in plan.finished_staged_series(group).items():
                 plan.dtypes[column] = series.dtype
             del series
