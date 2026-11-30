@@ -362,3 +362,52 @@ def test_reader_refuses_a_datetime_column(tmp_path) -> None:
         pytest.raises(TypeError, match="born"),
     ):
         FixedFrameTableReader(store, "person")
+
+
+def test_reader_refuses_row_labels_stored_as_pickled_objects(tmp_path) -> None:
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    path = tmp_path / "object_index.h5"
+    with pd.HDFStore(path, mode="w") as store:
+        store.put(
+            "person",
+            pd.DataFrame(
+                {"income": np.arange(6, dtype=float)},
+                index=pd.Index(list(range(6)), dtype=object),
+            ),
+            format="fixed",
+        )
+    with (
+        pd.HDFStore(path, mode="r") as store,
+        pytest.raises(ValueError, match="row labels as pickled objects"),
+    ):
+        FixedFrameTableReader(store, "person")
+
+
+def test_reader_refuses_a_table_without_rows(tmp_path) -> None:
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    path = tmp_path / "empty.h5"
+    with pd.HDFStore(path, mode="w") as store:
+        store.put(
+            "person",
+            pd.DataFrame({"age": np.array([], dtype=np.int64)}),
+            format="fixed",
+        )
+    with (
+        pd.HDFStore(path, mode="r") as store,
+        pytest.raises(ValueError, match="has no rows"),
+    ):
+        FixedFrameTableReader(store, "person")
+
+
+def test_reader_refuses_a_column_asked_for_twice(tmp_path) -> None:
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    path = _pandas_table_file(tmp_path, _mixed_table())
+    with pd.HDFStore(path, mode="r") as store:
+        reader = FixedFrameTableReader(store, "person")
+        with pytest.raises(ValueError, match=r"more than once: \['spine'\]"):
+            reader.read_columns(["spine", "spine"])
+        with pytest.raises(ValueError, match=r"more than once: \['age'\]"):
+            reader.read_rows(["age", "income", "age"], 0, 3)

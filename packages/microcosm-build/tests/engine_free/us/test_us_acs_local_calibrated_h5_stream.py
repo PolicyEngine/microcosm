@@ -774,3 +774,27 @@ def test_an_unregistered_null_in_a_streamed_column_is_refused_before_the_h5(
     assert [
         violation["column"] for violation in manifest["unregistered_violations"]
     ] == ["rental_income"]
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        pd.Series(["acs", None, "acs", "asec"], dtype="string"),
+        pd.Series(["acs", None, "acs", "asec"], dtype=object),
+        pd.Series(["acs", np.nan, "acs", "asec"], dtype=_STRINGS),
+        pd.Series(["acs", "acs", "acs", "asec"], dtype="category"),
+    ],
+    ids=["string-with-NA", "object", "canonical-string", "category"],
+)
+def test_null_rows_by_origin_tag_match_the_three_valued_count(tags) -> None:
+    """The per-tag null counts in the fill manifest skip rows whose tag is
+    missing, as pandas' three-valued ``&`` of two Series did."""
+
+    module = _load_tool_module()
+    missing = np.array([True, True, False, True])
+    expected = {
+        str(spine): int((pd.Series(missing) & tags.eq(spine)).sum())
+        for spine in sorted(map(str, tags.dropna().unique()))
+        if int((pd.Series(missing) & tags.eq(spine)).sum())
+    }
+    assert module._missing_rows_by_spine(missing, tags) == expected
