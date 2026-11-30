@@ -489,6 +489,8 @@ def test_the_closure_never_resolves_an_imported_name_by_case(
             "    return QRF\n"
         ),
     }
+    # Python itself ignores case on macOS and Windows when this is set.
+    monkeypatch.delenv("PYTHONCASEOK", raising=False)
     importlib, _ = _probe_package(tmp_path, monkeypatch, files)
     try:
         module = importlib.import_module("g5b_rel.gates_mod")

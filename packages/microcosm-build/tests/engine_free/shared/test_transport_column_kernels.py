@@ -1498,7 +1498,7 @@ def test_wrappers_refuse_missing_resource_ids_missing_columns_and_non_input_over
         )
 
 
-def test_capabilities_are_deterministic_country_neutral_and_hash_code_only(
+def test_capabilities_are_deterministic_country_neutral_and_rekey_on_source_edits(
     tmp_path, monkeypatch
 ):
     for kernel in (
