@@ -4,6 +4,7 @@
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.us_runtime.block_location import clone_frame_for_location
 from microcosm.build.us_runtime.puf_support import (
     _zero_passive_partnership_s_corp_without_line_32,
 )
@@ -147,6 +148,13 @@ def test_puf_support_channel_refuses_to_run_twice() -> None:
 
     with pytest.raises(ValueError, match="should run exactly once"):
         clone_us_frame_for_puf_support(expanded)
+
+
+def test_puf_support_channel_refuses_location_clones() -> None:
+    located = clone_frame_for_location(_minimal_us_frame(), 2)
+
+    with pytest.raises(ValueError, match="must run before location cloning"):
+        clone_us_frame_for_puf_support(located)
 
 
 def test_puf_tax_unit_donor_from_arrays_aggregates_person_values() -> None:

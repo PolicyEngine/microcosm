@@ -55,6 +55,7 @@ from microcosm.build.us_runtime.support_provenance import (
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     has_assembled_support_metadata,
     has_support_role_metadata,
+    location_clone_index_column,
     puf_tax_detail_clone_mask,
     spine_source_id_column,
     support_channel_column,
@@ -2811,6 +2812,17 @@ def _reject_metadata_collisions(
         raise ValueError(
             "PUF support expansion metadata column(s) already exist: "
             f"{collisions}. The stage should run exactly once."
+        )
+    located = sorted(
+        column
+        for column in map(location_clone_index_column, frame.entities)
+        if column in existing
+    )
+    if located:
+        raise ValueError(
+            "PUF support expansion must run before location cloning: it copies "
+            "each row's current ID into its source ID, so every location copy "
+            f"would become its own source unit. Found {located}."
         )
     if channels[0] != BASE_ASEC_SUPPORT_CHANNEL:
         raise ValueError(

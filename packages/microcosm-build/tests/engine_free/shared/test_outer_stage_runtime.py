@@ -314,6 +314,33 @@ def test_identity_ignores_values_but_binds_rows_and_source_provenance() -> None:
     assert frame_identity(original) != frame_identity(changed_source)
 
 
+def _with_location_index(frame: Frame, values: dict[str, list[int]]) -> Frame:
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    for entity, index in values.items():
+        tables[entity][f"{entity}_location_clone_index"] = np.array(
+            index, dtype=np.int64
+        )
+    return Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=frame.mass_log,
+    )
+
+
+def test_identity_binds_the_location_clone_index() -> None:
+    original = _source_frame()
+    zeros = _with_location_index(original, {"person": [0, 0, 0], "household": [0, 0]})
+    located = _with_location_index(original, {"person": [0, 0, 1], "household": [0, 1]})
+
+    assert frame_identity(zeros) != frame_identity(original)
+    assert frame_identity(located) != frame_identity(zeros)
+    # A location step that keeps K = 1 may not add the column.
+    with pytest.raises(AssertionError, match="household_location"):
+        assert_unchanged_identity(original, zeros, stage="household_location")
+
+
 def test_clone_expansion_asserts_doubling_order_channel_and_source_ids() -> None:
     source = _source_frame()
     clone = _clone_frame(source)
