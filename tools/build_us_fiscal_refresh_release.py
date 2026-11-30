@@ -72,6 +72,7 @@ import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
+from functools import partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
 from types import SimpleNamespace
@@ -99,11 +100,24 @@ from microcosm.build.gates import (
     target_fit_gate,
     target_profile_coverage_gate,
 )
+from microcosm.build.household_pass_reuse import (
+    HouseholdPassRecord,
+    HouseholdPassReuse,
+    record_household_pass,
+    reuse_household_pass,
+)
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
-from microcosm.build.staging import DEFAULT_STAGING_PREFIX, StagingRunBundleWriter
 from microcosm.build.staging_storage import confirm_and_report_final_commit
+from microcosm.build.staging_v2 import (
+    EMITTER_MAX_FILE_BYTES,
+    MAX_MESSAGE_CHARACTERS,
+    EventStatus,
+    StagingContentPolicy,
+    StagingRunBundleWriterV2,
+    disabled_staging_delivery,
+)
 from microcosm.build.telemetry_emitter import (
     LocalTelemetryEmitter,
     start_local_telemetry_emitter_service,
@@ -349,9 +363,13 @@ from microcosm.build.us_runtime.household_batches import (
     group_to_household_positions,
     household_batch_plan,
     household_position_batches,
+    one_pass_garbage_collection,
     record_engine_branches,
     refuse_batch_population_aggregates,
     select_households_by_position,
+)
+from microcosm.build.us_runtime.household_pass_inputs import (
+    us_household_pass_inputs,
 )
 from microcosm.build.us_runtime.input_mass import (
     us_input_mass_parity_gate,
@@ -1873,8 +1891,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--staging-dir",
         type=Path,
         help=(
-            "Optional local directory for staging run files. Defaults "
-            "to <out>/staging/runs/<run_id> when --staging-repo-id is set."
+            "Local root for the build's version 2 staging run files, which go "
+            "to <dir>/runs/<run_id>/. Defaults to <out>/staging when "
+            "--staging-repo-id is set; without a repository, it makes a "
+            "local-only run."
         ),
     )
     parser.add_argument(
@@ -1913,14 +1933,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Disable staging run files and their uploads for this build; hosted "
             "telemetry remains active."
-        ),
-    )
-    parser.add_argument(
-        "--staging-prefix",
-        default=_env_default("POPULACE_STAGING_PREFIX", DEFAULT_STAGING_PREFIX),
-        help=(
-            "Repo prefix for staging run artifacts. Defaults to "
-            "POPULACE_STAGING_PREFIX or runs."
         ),
     )
     parser.add_argument(
@@ -2068,10 +2080,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error(
                 "ExactKExplicitSeedError: --exact-k requires an explicit "
                 "non-negative --seed."
-            )
-        if not args.no_staging:
-            parser.error(
-                "ExactKPointerSuppressionError: --exact-k requires --no-staging."
             )
         if not math.isfinite(args.exact_k_pi_hi) or not (
             0.0 <= args.exact_k_pi_hi <= 1.0
@@ -4571,6 +4579,7 @@ def _with_medicaid_take_up_outputs(
     substitutions: Sequence[dict[str, object]] = (),
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    eligibility_recorder: Callable[[Frame, np.ndarray], None] | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign Medicaid take-up (microcosm #331) and return frame + diagnostics.
 
@@ -4579,6 +4588,8 @@ def _with_medicaid_take_up_outputs(
     they ride the take-up diagnostics so the gate can rot-check a backfilled
     substitution and the ``us_medicaid_take_up.json`` release artifact records
     exactly which states shipped a substituted point-in-time count.
+    ``eligibility_recorder``, when given, receives the frame and the
+    eligibility array computed on it, before the take-up assignment.
     """
     target_table = _medicaid_source_target_table(target_specs)
     if target_table.empty:
@@ -4592,6 +4603,8 @@ def _with_medicaid_take_up_outputs(
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
     )
+    if eligibility_recorder is not None:
+        eligibility_recorder(frame, eligibility)
     return with_us_medicaid_take_up(
         frame,
         is_medicaid_eligible=eligibility,
@@ -4602,6 +4615,150 @@ def _with_medicaid_take_up_outputs(
     )
 
 
+def _medicaid_claim_crossing(frame: Frame) -> str | None:
+    """Why ``frame``'s households are not independent for Medicaid, if they are not.
+
+    ``is_medicaid_eligible`` reads each person's claiming tax unit through
+    joins over every person in the simulation. A positive
+    ``medicaid_claiming_tax_unit_id`` that does not resolve within the
+    person's own household links two households, so neither can reuse a
+    value computed without the other.
+    """
+
+    try:
+        assert_medicaid_claiming_tax_units_local(frame, work="Medicaid eligibility")
+    except ValueError:
+        return (
+            "a positive medicaid_claiming_tax_unit_id does not resolve within "
+            "the person's own household"
+        )
+    return None
+
+
+def _household_pass_record(
+    frame: Frame,
+    values: np.ndarray,
+    *,
+    variable: str,
+    reuse_refused: str | None = None,
+) -> HouseholdPassRecord:
+    """Keep one pre-calibration pass of ``variable`` for reuse after calibration.
+
+    The record holds the values, the person IDs and a digest of each
+    household's rows over every column the installed policyengine-us can
+    read for ``variable`` (``us_household_pass_inputs``: its static
+    dependency graph plus the reads that graph does not follow); it holds no
+    frame.
+    """
+
+    from policyengine_us.system import system
+
+    inputs = us_household_pass_inputs(
+        variable,
+        metadata_index=_formula_owned_gate_adapter(),
+        system=system,
+    )
+    return record_household_pass(frame, values, inputs, reuse_refused=reuse_refused)
+
+
+def _reuse_household_pass(
+    record: HouseholdPassRecord,
+    frame: Frame,
+    *,
+    recompute: Callable[[Frame], np.ndarray],
+    maximum_microsim_batch_size: int | None,
+    description: str,
+    telemetry: _BuildProgress | None = None,
+    telemetry_stage: str = "take_up_final_diagnostics",
+    reuse_refused: str | None = None,
+) -> HouseholdPassReuse:
+    """The pass's values on ``frame``, running policyengine-us only where needed.
+
+    Households whose digest matches the record take their recorded values.
+    ``recompute`` runs the pass on the others, together with one batch of
+    unchanged households spread over the frame as a check, in selections of
+    one batch at most; if that check disagrees with the record, ``recompute``
+    runs on the whole frame (see
+    :func:`microcosm.build.household_pass_reuse.reuse_household_pass`). The
+    passes inside share one full garbage collection, as a full pass has.
+    With ``telemetry``, ``telemetry_stage`` is reported running before the
+    reuse and again with the counts after it; the counts are also printed.
+    No release file records them. ``reuse_refused`` (a reason) runs the whole
+    frame, as does a record made with one. Without a positive batch size the
+    reruns take one selection, as the unbatched pass does.
+    """
+
+    def report(message: str, **details: object) -> None:
+        if telemetry is None:
+            return
+        # Reporting only: a telemetry failure must not stop the build here
+        # or mask an earlier failure (microcosm#547).
+        try:
+            telemetry.stage(telemetry_stage, message=message, **details)
+        except Exception as error:
+            print(
+                f"WARNING: the {description} reuse report did not reach "
+                f"telemetry: {error}",
+                flush=True,
+            )
+
+    batched = (
+        maximum_microsim_batch_size is not None and maximum_microsim_batch_size > 0
+    )
+    checked_households = (
+        maximum_microsim_batch_size if batched else DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
+    )
+    batch_households = maximum_microsim_batch_size if batched else frame.n("household")
+    report(
+        f"Reusing pre-calibration {description} for households whose inputs "
+        "are unchanged."
+    )
+    with one_pass_garbage_collection():
+        reuse = reuse_household_pass(
+            record,
+            frame,
+            recompute=recompute,
+            checked_household_count=checked_households,
+            batch_household_count=batch_households,
+            reuse_refused=reuse_refused,
+        )
+    total = reuse.reused_households + reuse.recomputed_households
+    if reuse.reuse_refused is not None:
+        message = (
+            f"{description} recomputed for all {total:,} households without "
+            f"reuse: {reuse.reuse_refused}."
+        )
+    elif reuse.check_failed:
+        message = (
+            f"WARNING: {description} recomputed for all {total:,} households. "
+            f"On {reuse.checked_households:,} households whose inputs did not "
+            "change, policyengine-us gave at least one person a value that "
+            "differs from the pre-calibration pass, so the input list misses "
+            f"something the engine reads ({record.inputs.description})."
+        )
+    else:
+        message = (
+            f"Reused pre-calibration {description} for "
+            f"{reuse.reused_households:,} of {total:,} households; ran "
+            f"policyengine-us on {reuse.recomputed_households:,} households "
+            f"whose inputs changed and on {reuse.checked_households:,} "
+            "unchanged households as a check."
+        )
+    print(message, flush=True)
+    report(
+        message,
+        household_pass_reuse={
+            "variable": record.inputs.variable,
+            "reused_households": reuse.reused_households,
+            "recomputed_households": reuse.recomputed_households,
+            "checked_households": reuse.checked_households,
+            "check_failed": reuse.check_failed,
+            "reuse_refused": reuse.reuse_refused,
+        },
+    )
+    return reuse
+
+
 def _medicaid_diagnostics_for_existing_output(
     frame: Frame,
     target_specs: tuple,
@@ -4609,18 +4766,30 @@ def _medicaid_diagnostics_for_existing_output(
     seed: int,
     substitutions: Sequence[dict[str, object]] = (),
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    eligibility: np.ndarray | None = None,
 ) -> dict[str, object]:
-    """Diagnose persisted Medicaid flags on actual release weights."""
+    """Diagnose persisted Medicaid flags on actual release weights.
+
+    ``eligibility`` is the person-aligned ``is_medicaid_eligible`` of
+    ``frame`` when the caller already has it (the post-calibration reuse of
+    the first pass); otherwise this runs the pass.
+    """
 
     target_table = _medicaid_source_target_table(target_specs)
     if target_table.empty:
         raise RuntimeError(
             "Final Medicaid take-up diagnostics require CMS state targets."
         )
-    eligibility = _medicaid_person_eligibility(
-        frame,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-    )
+    if eligibility is None:
+        eligibility = _medicaid_person_eligibility(
+            frame,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+        )
+    elif np.shape(eligibility) != (frame.n("person"),):
+        raise ValueError(
+            "Final Medicaid eligibility must hold one value per export person: "
+            f"{frame.n('person')} people, shape {np.shape(eligibility)}."
+        )
     assigned = us_medicaid_source_person_table(
         frame,
         is_medicaid_eligible=eligibility,
@@ -12818,12 +12987,158 @@ def _calibration_epoch_every(args: argparse.Namespace) -> int:
     return calibration_epoch_stride(int(args.epochs) * solves)
 
 
+#: The pipeline a US staging run names, as the build's hosted telemetry does.
+US_STAGING_PIPELINE = "us_fiscal_refresh"
+#: The operation of a build's staging run, and of its certification's.
+US_BUILD_STAGING_OPERATION = "us_fiscal_refresh_build"
+US_CERTIFICATION_STAGING_OPERATION = "us_fiscal_refresh_certification"
+#: The version 2 event status for each status a US build reports for a stage.
+#: Any other status (``skipped``, or a check's own verdict such as ``PASS``)
+#: becomes a completed event whose details keep it as ``stage_status``.
+_STAGING_EVENT_STATUSES: Mapping[str, EventStatus] = {
+    "running": "started",
+    "failed": "failed",
+}
+#: The size limit of a US result file reviewed to hold rows of aggregates
+#: (lists of objects, one per state, age band, program, reform or target),
+#: as version 2 allows a file of no rows.
+_US_AGGREGATE_ROWS_BYTES = 5 * 1024 * 1024
+
+
+class _StagedResultFile:
+    """How a US staging run carries one result file: its version 2 fields.
+
+    ``aggregate_rows_bytes`` is set for a file reviewed to hold rows of
+    aggregates, and is then its size limit; a file without it may hold no
+    lists of objects and keeps version 2's 5 MiB limit. (A plain class, for
+    the reason :class:`_RecordedCalibrationResult` gives.)
+    """
+
+    __slots__ = ("aggregate_rows_bytes", "artifact_kind", "classification")
+
+    def __init__(
+        self,
+        artifact_kind: str,
+        classification: str = "aggregate",
+        aggregate_rows_bytes: int | None = None,
+    ) -> None:
+        self.artifact_kind = artifact_kind
+        self.classification = classification
+        self.aggregate_rows_bytes = aggregate_rows_bytes
+
+
+_AGGREGATE_ROWS = _US_AGGREGATE_ROWS_BYTES
+#: The result files a US staging run carries, by logical name (microcosm#1135).
+#: Each was checked against version 2's content rules on real US runs: none
+#: holds a sensitive or row-level field, an individual record or a row
+#: collection, and those that hold rows hold aggregates. A file attached under
+#: any other name stays out of the run, with a warning, as does one the
+#: content checks refuse.
+US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
+    "build_manifest": _StagedResultFile(
+        "build_metadata", "non_row_level", _AGGREGATE_ROWS
+    ),
+    "build_record": _StagedResultFile(
+        "build_metadata", "non_row_level", _AGGREGATE_ROWS
+    ),
+    # Per-target rows, which the dashboard's calibration view reads: 33.4 MB
+    # for the national build in October 2026, up to the emitter's own limit.
+    "calibration_diagnostics": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=EMITTER_MAX_FILE_BYTES
+    ),
+    "demographics": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "esi_premiums": _StagedResultFile("validation_summary"),
+    "input_coverage": _StagedResultFile("validation_summary"),
+    "input_mass_parity": _StagedResultFile("validation_summary"),
+    "qrf_tail_concentration": _StagedResultFile("validation_summary"),
+    "reform_coverage_smoke": _StagedResultFile(
+        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "reform_validation": _StagedResultFile(
+        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "release_manifest": _StagedResultFile(
+        "build_metadata", "non_row_level", _AGGREGATE_ROWS
+    ),
+    US_STORED_INPUTS_EVIDENCE_KEY: _StagedResultFile("validation_summary"),
+    "us_medicaid_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_medicare_irmaa_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_population_structure_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_snap_state_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_source_coverage": _StagedResultFile(
+        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_ssi_social_security_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_ssi_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_take_up_participation": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+}
+#: Version 2's content checks with the US files reviewed to hold rows.
+US_STAGING_CONTENT_POLICY = StagingContentPolicy(
+    aggregate_tables={
+        name: result_file.aggregate_rows_bytes
+        for name, result_file in US_STAGING_RESULT_FILES.items()
+        if result_file.aggregate_rows_bytes is not None
+    }
+)
+
+
+def _close_run(error: BaseException, bundle: StagingRunBundleWriterV2) -> None:
+    """Close a staging run the build did not finish.
+
+    A build whose release checks failed once its record was written
+    (:class:`_BuildFailedReleaseGatesError`, exit 3) reached a decision and
+    the checks refused it, so its run is ``blocked``; any other ending is a
+    failure, classified as the hosted telemetry classifies it.
+    """
+    if isinstance(error, _BuildFailedReleaseGatesError):
+        bundle.block(
+            phase="release_gates",
+            blocking_gate_ids=[],
+            blocking_failure_count=max(1, len(error.failures)),
+        )
+        return
+    classified = classify_failure(error)
+    bundle.fail(
+        error,
+        error_code=classified.error_code or "BUILD_FAILED",
+        failure_class=classified.failure_class,
+    )
+
+
+def _staging_message(message: str | None) -> str | None:
+    if message is None:
+        return None
+    return message[:MAX_MESSAGE_CHARACTERS]
+
+
 class _BuildProgress:
     """Report progress to an emitter and, independently, a staging bundle.
 
     Both receive the same calibration epochs: each solve's first and last and
     every ``epoch_every``-th epoch, the rule the UK build follows too
-    (microcosm#1292).
+    (microcosm#1292). The staging run is best-effort: once it is open, an
+    error in it (a local write, the version 2 checks refusing a document or
+    a result file) prints a warning and never stops the build or its hosted
+    telemetry, which hears of every stage before the staging run does.
+    Opening the run (``_build_progress``) checks its identity and writes its
+    first documents, so a refused ``--staging-run-id`` or an unwritable
+    staging directory stops the build at its start.
     """
 
     def __init__(
@@ -12831,7 +13146,7 @@ class _BuildProgress:
         *,
         run_id: str,
         emitter: LocalTelemetryEmitter,
-        staging_bundle: StagingRunBundleWriter | None,
+        staging_bundle: StagingRunBundleWriterV2 | None,
         staging_opt_out_reason: str | None = None,
         epoch_every: int = CALIBRATION_EPOCH_EVERY,
     ) -> None:
@@ -12847,11 +13162,21 @@ class _BuildProgress:
             return None
         return self.staging_bundle.repo_id
 
-    @property
-    def uploads_succeeded(self) -> int:
+    def _staged(
+        self, action: str, call: Callable[[StagingRunBundleWriterV2], object]
+    ) -> None:
+        """Make one call on the staging run; an error in it only warns."""
         if self.staging_bundle is None:
-            return 0
-        return self.staging_bundle.uploads_succeeded
+            return
+        try:
+            call(self.staging_bundle)
+        except Exception as error:
+            print(
+                f"warning: the staging run could not {action} "
+                f"({type(error).__name__}: {error}); the build and its hosted "
+                "telemetry go on.",
+                file=sys.stderr,
+            )
 
     def stage(
         self,
@@ -12867,46 +13192,111 @@ class _BuildProgress:
             message=message,
             **details,
         )
-        if self.staging_bundle is not None:
-            self.staging_bundle.stage(
+        event_status = _STAGING_EVENT_STATUSES.get(status)
+        staged_details = (
+            details if event_status is not None else {**details, "stage_status": status}
+        )
+        self._staged(
+            f"record the stage {stage}",
+            lambda bundle: bundle.stage(
                 stage,
-                message=message,
-                status=status,
-                **details,
-            )
+                event_status=event_status or "completed",
+                message=_staging_message(message),
+                **staged_details,
+            ),
+        )
 
     def calibration_progress(self, event: dict[str, object]) -> None:
         if not forwards_calibration_epoch(event, every=self.epoch_every):
             return
         self.emitter.transition_calibration_progress(event)
-        if self.staging_bundle is not None:
-            self.staging_bundle.calibration_progress(event)
+        self._staged(
+            "record calibration progress",
+            lambda bundle: bundle.calibration_progress(event),
+        )
 
-    def attach_artifact(
-        self,
-        name: str,
-        path: Path | str,
-        **details: Any,
-    ) -> None:
-        if self.staging_bundle is not None:
-            self.staging_bundle.attach_artifact(name, path, **details)
+    def attach_artifact(self, name: str, path: Path | str) -> None:
+        if self.staging_bundle is None:
+            return
+        result_file = US_STAGING_RESULT_FILES.get(name)
+        if result_file is None:
+            print(
+                f"warning: the staging run does not carry the result file {name}, "
+                "which is not one it was reviewed for; the build goes on.",
+                file=sys.stderr,
+            )
+            return
+        self._staged(
+            f"carry the result file {name}",
+            lambda bundle: bundle.add_artifact(
+                name,
+                path,
+                artifact_kind=result_file.artifact_kind,
+                classification=result_file.classification,
+            ),
+        )
 
     def fail(self, error: BaseException) -> None:
         # The staging run's failed state is handed to the emitter, and its
         # final commit confirmed, before the telemetry outcome shuts the
         # emitter down (it drops a run's events after its outcome).
         try:
-            if self.staging_bundle is not None:
-                self.staging_bundle.fail(error)
-                confirm_and_report_final_commit(
-                    self.staging_bundle, self.emitter, error=error
-                )
+            # A run whose closing finished keeps its state: an error after it
+            # completed is the build's, for the hosted telemetry alone.
+            bundle = self.staging_bundle
+            if bundle is not None and not bundle.closing_finished:
+                ended_by: BaseException = error
+                try:
+                    self._close_staging_run(bundle, error)
+                except KeyboardInterrupt as interrupt:
+                    # A SIGTERM or Ctrl-C ends the close only, as one during
+                    # the final commit check does (microcosm#1749): the
+                    # close-out goes on, so the build keeps its own outcome
+                    # and exit status, the run's state as it stands is handed
+                    # over once more and its final commit is checked by
+                    # receipt.
+                    print(
+                        "warning: closing the staging run was interrupted; its "
+                        "state is handed over once more and the build keeps "
+                        "its own outcome.",
+                        file=sys.stderr,
+                    )
+                    ended_by = interrupt
+                    try:
+                        self._close_staging_run(bundle, error)
+                    except KeyboardInterrupt:
+                        print(
+                            "warning: the staging run's second hand-over was "
+                            "interrupted too.",
+                            file=sys.stderr,
+                        )
+                confirm_and_report_final_commit(bundle, self.emitter, error=ended_by)
         finally:
             _fail_emitter(self.emitter, error)
 
+    def _close_staging_run(
+        self, bundle: StagingRunBundleWriterV2, error: BaseException
+    ) -> None:
+        """Close a running run, or finish closing one an interrupt stopped.
+
+        A run whose state changed but whose final state an interrupt kept from
+        the emitter (during completion, say) keeps that state and is handed
+        over again.
+        """
+        if bundle.status == "running":
+            self._staged("record how the build ended", partial(_close_run, error))
+        elif not bundle.closing_finished:
+            self._staged(
+                "hand over its final state", lambda run: run.hand_over_final_state()
+            )
+
     def complete(self) -> None:
+        # An interrupt here is not contained: the build's failure path then
+        # records it, so the emitter never hears of a completion first.
         if self.staging_bundle is not None:
-            self.staging_bundle.complete()
+            self._staged(
+                "record the build's completion", lambda bundle: bundle.complete()
+            )
             confirm_and_report_final_commit(self.staging_bundle, self.emitter)
         self.emitter.complete()
 
@@ -13610,13 +14000,8 @@ def _staging_manifest_block(telemetry: _BuildProgress | None) -> dict[str, objec
             if telemetry is None
             else telemetry.staging_opt_out_reason or "--no-staging"
         )
-        return {"enabled": False, "reason": reason}
-    return {
-        "enabled": True,
-        "run_id": telemetry.run_id,
-        "repo_id": telemetry.repo_id,
-        "uploads_succeeded": telemetry.uploads_succeeded,
-    }
+        return disabled_staging_delivery(reason)
+    return telemetry.staging_bundle.delivery_summary
 
 
 def _build_progress(
@@ -13627,7 +14012,19 @@ def _build_progress(
     run_id: str | None = None,
     emitter: LocalTelemetryEmitter,
     epoch_every: int | None = None,
+    candidate_id: str | None = None,
+    operation_id: str = US_BUILD_STAGING_OPERATION,
+    run_kind: str = "release",
 ) -> _BuildProgress:
+    """The build's progress, with its version 2 staging run unless opted out.
+
+    The run carries the identity the build's hosted telemetry has: its
+    candidate (``candidate_id``, the build itself by default), the release
+    build it is to become (``release_id``) and its kind of run. Its files are
+    written below ``--staging-dir`` (``<out>/staging`` by default), at
+    ``runs/<run_id>/``, and committed through the build's emitter when a
+    staging repository is set.
+    """
     global _ACTIVE_PROGRESS
     # Each call establishes the current run, so a handle from a previous one
     # can never be marked failed in place of this build's.
@@ -13653,16 +14050,24 @@ def _build_progress(
             "empty and staging_dir is unset. Set no_staging to skip staging, "
             "or give a staging_dir for a local-only run."
         )
-    run_dir = args.staging_dir or release_root / "staging" / "runs" / run_id
-    staging_bundle = StagingRunBundleWriter(
+    remote = bool(args.staging_repo_id)
+    staging_bundle = StagingRunBundleWriterV2(
         run_id=run_id,
-        candidate_release_id=release_id,
-        run_dir=run_dir,
-        repo_id=args.staging_repo_id,
-        path_prefix=args.staging_prefix,
+        country_code="US",
+        operation_id=operation_id,
+        pipeline_id=US_STAGING_PIPELINE,
+        pipeline_version=importlib.metadata.version("microcosm-build"),
+        candidate_id=candidate_id or release_id,
+        release_id=release_id,
+        local_dir=args.staging_dir or release_root / "staging",
+        run_kind=run_kind,
+        delivery_mode="local_and_remote" if remote else "local_only",
+        repo_id=args.staging_repo_id if remote else None,
         # The build's emitter commits the run files with its own credential.
-        emitter_client=emitter.client,
+        emitter_client=emitter.client if remote else None,
+        content_policy=US_STAGING_CONTENT_POLICY,
     )
+    staging_bundle.set_sample({"mode": "full"})
     _ACTIVE_PROGRESS = _BuildProgress(
         run_id=run_id,
         emitter=emitter,
@@ -13712,13 +14117,8 @@ class _TerminalBatchProgress:
     def stage(self, stage: str, **details: Any) -> None:
         self._call("stage", stage, **details)
 
-    def attach_artifact(
-        self,
-        name: str,
-        path: Path | str,
-        **details: Any,
-    ) -> None:
-        self._call("attach_artifact", name, path, **details)
+    def attach_artifact(self, name: str, path: Path | str) -> None:
+        self._call("attach_artifact", name, path)
 
 
 def _print_build_result(
@@ -13780,8 +14180,12 @@ class _BuildFailedReleaseGatesError(RuntimeError):
 
     Raised once the H5, the calibration weights and the record are written;
     run as a script, the build then exits
-    :data:`US_BUILD_FAILED_RELEASE_GATES_EXIT`.
+    :data:`US_BUILD_FAILED_RELEASE_GATES_EXIT`. ``failures`` are the record's.
     """
+
+    def __init__(self, failures: Sequence[str]) -> None:
+        self.failures = tuple(failures)
+        super().__init__("Release gates failed: " + "; ".join(self.failures))
 
 
 #: The build record a build leaves beside ``artifacts/`` and ``build/``
@@ -14412,8 +14816,8 @@ def _certify_parser() -> argparse.ArgumentParser:
         "--staging-dir",
         type=Path,
         help=(
-            "Local directory for the certification's staging run files. "
-            "Defaults to <build_dir>/staging/runs/<run id>."
+            "Local root for the certification's version 2 staging run files, "
+            "which go to <dir>/runs/<run id>/. Defaults to <build_dir>/staging."
         ),
     )
     return parser
@@ -14431,10 +14835,11 @@ def _certify_progress(
 
     The post-export verdicts and the manifests reach the staging dashboard,
     as they did when a build certified itself (microcosm#1585 item 11, PR
-    4a). Certification stages where its build did, to the build's repository
-    and prefix, in a run of its own, since a staging run's files start afresh
-    when it opens. A build that did not stage (``--no-staging``, which
-    ``--exact-k`` requires) is certified without staging. ``--no-staging``
+    4a). Certification stages where its build did, to the build's repository,
+    in a version 2 run of its own, since a staging run's files start afresh
+    when it opens; the run names the build as its candidate and the build
+    certification publishes as its release. A build that did not stage
+    (``--no-staging``) is certified without staging. ``--no-staging``
     opts certification out where the build staged too, as a build may opt
     out: the publisher accepts a stated opt-out, and the reason says the
     build staged, so the manifest shows that its certification did not.
@@ -14459,20 +14864,22 @@ def _certify_progress(
     staging_dir = args.staging_dir
     if staging_dir is None and not settings["repo_id"]:
         # A build that staged only locally is certified into the same layout.
-        staging_dir = record.release_root / "staging" / "runs" / run_id
+        staging_dir = record.release_root / "staging"
     return _build_progress(
         SimpleNamespace(
             no_staging=False,
             staging_run_id=run_id,
             staging_dir=staging_dir,
             staging_repo_id=settings["repo_id"],
-            staging_prefix=settings["prefix"],
         ),
         release_root=record.release_root,
         release_id=build,
         run_id=run_id,
         emitter=emitter,
         epoch_every=CALIBRATION_EPOCH_EVERY,
+        candidate_id=record.build,
+        operation_id=US_CERTIFICATION_STAGING_OPERATION,
+        run_kind="certification",
     )
 
 
@@ -14768,7 +15175,8 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
     Certification opens its own staging run where the build staged
     (:func:`_certify_progress`) and marks it failed if it does not finish.
     A SIGTERM is recorded as a termination, as in :func:`main`, and the
-    command then exits 143.
+    command then exits 143, unless it arrives while a failing certification
+    closes its staging run, as in :func:`main`.
     """
 
     with raise_on_sigterm():
@@ -15169,7 +15577,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     closes the ordinary exception and termination half of the gap. A SIGTERM
     raises ``BuildTerminatedError`` (``microcosm.build.termination``), which
     closes the staging run as failed and records a termination with the
-    emitter, and the program then exits 143.
+    emitter, and the program then exits 143. One that arrives once the build
+    is already closing its staging run after a failure, or during the final
+    commit check, ends only that step (``_BuildProgress.fail``), and the
+    program keeps the failure's exit status.
 
     A build returns ``None``. ``--dry-run-gates-report`` leaves through
     ``SystemExit`` with the report's exit code: 1 on any certain failure, 2 on
@@ -17174,6 +17585,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
     )
+    # The post-calibration measurement reuses these values for every
+    # household whose December SSI inputs are unchanged on the export frame.
+    # A dry run stops before calibration and needs no record.
+    ssi_pass_record = (
+        _household_pass_record(base_frame, ssi_uncapped_amount, variable="uncapped_ssi")
+        if dry_run is None
+        else None
+    )
     base_frame, ssi_take_up_stage_diagnostics = with_us_ssi_take_up(
         base_frame,
         uncapped_ssi=ssi_uncapped_amount,
@@ -17486,13 +17905,32 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "state enrollment snapshots."
             ),
         )
+    # As for SSI, the post-calibration Medicaid diagnostics reuse this pass for
+    # households whose eligibility inputs are unchanged on the export frame.
+    medicaid_pass_records: list[HouseholdPassRecord] = []
     base_frame, medicaid_take_up_diagnostics = _with_medicaid_take_up_outputs(
         base_frame,
         target_specs,
         seed=args.seed,
         substitutions=medicaid_enrollment_substitutions,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        eligibility_recorder=(
+            None
+            if dry_run is not None
+            else lambda frame, eligibility, records=medicaid_pass_records: (
+                records.append(
+                    _household_pass_record(
+                        frame,
+                        eligibility,
+                        variable="is_medicaid_eligible",
+                        reuse_refused=_medicaid_claim_crossing(frame),
+                    )
+                )
+            )
+        ),
     )
+    medicaid_pass_record = medicaid_pass_records[0] if medicaid_pass_records else None
+    del medicaid_pass_records
     medicaid_take_up_gate = shadow_gate(
         "us_national_medicaid_take_up",
         lambda: us_medicaid_take_up_gate(medicaid_take_up_diagnostics),
@@ -18255,10 +18693,21 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             weights="calibrated_household_weights",
         )
     compilation = dict(compilation)
-    final_uncapped_ssi = _ssi_person_uncapped_amount(
+    final_uncapped_ssi = _reuse_household_pass(
+        ssi_pass_record,
         export_frame,
+        # A rerun of only some households holds part of the population, so
+        # the population-aggregate refusal is on whatever its batch count.
+        recompute=lambda frame: _ssi_person_uncapped_amount(
+            frame,
+            maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+            refuse_population_aggregates=None if frame is export_frame else True,
+        ),
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-    )
+        description="December SSI candidate amounts",
+        telemetry=telemetry,
+    ).values
+    del ssi_pass_record
     ssi_take_up_diagnostics = dict(
         us_ssi_take_up_diagnostics(
             export_frame,
@@ -18341,17 +18790,38 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         _final_medicaid_diagnostics_or_quarantine(
             ssi_law_degraded=ssi_law_degraded,
             degraded=bool(early_terminal_gate_failures),
-            evaluate=lambda: dict(
+            evaluate=lambda record=medicaid_pass_record: dict(
                 _medicaid_diagnostics_for_existing_output(
                     export_frame,
                     target_specs,
                     seed=args.seed,
                     substitutions=medicaid_enrollment_substitutions,
                     maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+                    eligibility=_reuse_household_pass(
+                        record,
+                        export_frame,
+                        recompute=lambda frame: _medicaid_person_eligibility(
+                            frame,
+                            maximum_microsim_batch_size=(
+                                args.maximum_microsim_batch_size
+                            ),
+                            refuse_population_aggregates=(
+                                None if frame is export_frame else True
+                            ),
+                        ),
+                        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+                        description="Medicaid eligibility",
+                        telemetry=telemetry,
+                        # A failed SSI delivery check closes the running
+                        # stage; the Medicaid measurement opens its own.
+                        telemetry_stage="medicaid_final_diagnostics",
+                        reuse_refused=_medicaid_claim_crossing(export_frame),
+                    ).values,
                 )
             ),
         )
     )
+    del medicaid_pass_record
     early_terminal_gate_failures.extend(medicaid_guard_failures)
     # Signal gates re-check the exported support: sparse selection can drop
     # rows, and a column nonconstant on the candidate base can flatten on the
@@ -19143,9 +19613,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             message="Release gates failed (batched pre-export report).",
             failures=terminal_gate_failures,
         )
-        build_refusal = _BuildFailedReleaseGatesError(
-            "Release gates failed: " + "; ".join(terminal_gate_failures)
-        )
+        build_refusal = _BuildFailedReleaseGatesError(terminal_gate_failures)
     # A green run must not inherit a prior failed attempt's weight evidence
     # (microcosm#568 round 2): with --out/--release-id reuse, stale evidence
     # files would coexist with a green build whose record knows nothing about
@@ -19244,13 +19712,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # own checks exits as a refusal (exit 1), not with
         # US_BUILD_FAILED_RELEASE_GATES_EXIT: no tier certifies it, so a
         # driver must not keep it for certification.
-        refusal = (
-            RuntimeError
+        build_refusal = (
+            RuntimeError("Release gates failed: " + "; ".join(terminal_gate_failures))
             if artifact_integrity_failures
-            else _BuildFailedReleaseGatesError
-        )
-        build_refusal = refusal(
-            "Release gates failed: " + "; ".join(terminal_gate_failures)
+            else _BuildFailedReleaseGatesError(terminal_gate_failures)
         )
     timing["build_seconds"] = time.perf_counter() - build_started
     build_record_path = _write_us_build_record(
@@ -19321,7 +19786,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             staging_settings={
                 "no_staging": bool(args.no_staging),
                 "repo_id": args.staging_repo_id or None,
-                "prefix": args.staging_prefix,
             },
         ),
     )

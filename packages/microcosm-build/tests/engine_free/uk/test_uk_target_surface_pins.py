@@ -26,6 +26,12 @@ So when the package pins another feed, the tests skip: measure the surface,
 the selections and the national registry again on the new feed (two compiles,
 about two hours), and set ``PINNED_FEED_COMMIT``, ``REVIEW_DATE`` and the
 digests together.
+
+microcosm#931 retired the selection node's ``brma_rows`` parameter with the
+dense line's BRMA draw. The three cases that set it (``no_brma``,
+``no_brma_levels`` and ``refuse_brma_without_rows``) passed at ``9130ebe15``
+too, and they are not in the tables below: the node does not read the
+parameter now.
 """
 
 from __future__ import annotations
@@ -73,17 +79,11 @@ SELECTIONS: dict[str, dict] = {
         "target_families": ["census_households/constituency"],
         "geography_levels": ["constituency"],
     },
-    "no_brma": {"brma_rows": False},
-    "no_brma_levels": {
-        "brma_rows": False,
-        "geography_levels": ["country", "region", "constituency", "la"],
-    },
     "refuse_unknown_level": {"geography_levels": ["nowhere"]},
     "refuse_empty_levels": {"geography_levels": []},
     "refuse_repeated_level": {"geography_levels": ["la", "la"]},
     "refuse_blank_level": {"geography_levels": [" la"]},
     "refuse_unknown_family": {"target_families": ["no_such_family"]},
-    "refuse_brma_without_rows": {"brma_rows": False, "geography_levels": ["brma"]},
 }
 
 #: label -> {"sha256", "targets"} or {"error", "message"}, at 38dbd0187.
@@ -132,14 +132,6 @@ PINNED_SELECTIONS: dict[str, dict] = {
         "sha256": "cc5da76d3f8c76ae3107cd531a19f6f6cd993b93f31ff1a791535e9ea85e02b3",
         "targets": 650,
     },
-    "no_brma": {
-        "sha256": "3782a85a3d700cf87ea4f51ea925e78a49d025883dfb9e9261f90f28008034b3",
-        "targets": 28708,
-    },
-    "no_brma_levels": {
-        "sha256": "3066f8d9e9e08898eae3bcf548831c6aa4dabdc6c60eeabff6e5b425dbc42d4b",
-        "targets": 28708,
-    },
     "refuse_unknown_level": {
         "error": "ValueError",
         "message": "Target selector contains unknown geography levels ['nowhere'].",
@@ -159,10 +151,6 @@ PINNED_SELECTIONS: dict[str, dict] = {
     "refuse_unknown_family": {
         "error": "ValueError",
         "message": "Target selection requires a nonempty selected problem.",
-    },
-    "refuse_brma_without_rows": {
-        "error": "ValueError",
-        "message": "Target selector contains unknown geography levels ['brma'].",
     },
 }
 
