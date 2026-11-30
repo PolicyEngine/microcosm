@@ -133,9 +133,10 @@ def test_no_transport_kernel_hashes_a_hash_input():
 
 def test_every_direct_import_of_a_compile_module_is_listed_or_excluded():
     compile_list = _compile_list()
+    listed = compile_list.TRANSPORT_COMPILE_MODULE_NAMES
+    assert geography_constants_module.__name__ in listed
     uncovered = unlisted_imports(
-        compile_list.TRANSPORT_COMPILE_MODULE_NAMES,
-        frozenset(compile_list.EXCLUDED_DIRECT_IMPORTS),
+        listed, frozenset(compile_list.EXCLUDED_DIRECT_IMPORTS)
     )
     assert not uncovered, sorted(uncovered)
 
@@ -145,5 +146,4 @@ def test_compile_exclusions_are_live_and_never_listed():
     listed = compile_list.TRANSPORT_COMPILE_MODULE_NAMES
     excluded = set(compile_list.EXCLUDED_DIRECT_IMPORTS)
     imported = set().union(*map(first_party_imports, listed))
-    assert excluded <= imported, sorted(excluded - imported)
-    assert not excluded & set(listed)
+    assert excluded == imported - set(listed)

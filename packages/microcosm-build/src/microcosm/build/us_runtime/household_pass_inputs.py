@@ -18,17 +18,26 @@ reads, so the list adds, until nothing new appears:
   generated at import without a class source (the state flags such as ``CA``
   read ``state_code_str`` this way);
 * each listed variable's ``defined_for`` variable (state programs name their
-  state flag as a ``StateCode`` member, not a string).
+  state flag as a ``StateCode`` member, not a string);
+* every string that names an engine variable in the module-level helper
+  functions a listed formula calls by name, and in the helpers those call,
+  with each such variable's own graph. A helper is a function whose code is in
+  the engine's own source files, so this covers the helpers a variable file
+  defines, which policyengine-core loads under a generated module name.
+  policyengine-us 2.145.3 computes the charitable deduction's ceilings, the
+  capital gains tax and the self-employed health insurance limit in such
+  helpers (``add(tax_unit, period, ["resolved_charitable_..."])``).
 
 A string that names a variable without reading it only adds a column to the
 digest, which can rerun a household but never reuses a wrong value.
 
-Reads inside module-level helper functions are not followed: in
-policyengine-us 2.2.1 the only variables those helpers read outside the list
-are behavioral-response measurements (``household_net_income``,
-``marginal_tax_rate`` and similar), which a simulation without a reform does
-not compute. ``test_us_household_pass_inputs.py`` pins that set, so an engine
-whose helpers read anything else fails until it is reviewed.
+The helpers' reads leave out the behavioral-response measurements
+(``_BEHAVIORAL_RESPONSE_READS``): ``get_behavioral_response_measurements``,
+``calculate_income_lsr_effect`` and ``calculate_substitution_lsr_effect`` read
+them only when the simulation has a baseline branch and nonzero elasticities,
+and a pass builds no reform. ``test_us_household_pass_inputs.py`` pins that
+set, so an engine whose helpers read another variable outside the list fails
+until it is reviewed.
 """
 
 from __future__ import annotations
@@ -39,11 +48,25 @@ import inspect
 import textwrap
 import types
 from functools import cache
+from pathlib import Path
 
 from microcosm.build.household_pass_reuse import HouseholdPassInputs, PassInputColumn
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSVariableMetadataIndex
 
 __all__ = ["us_household_pass_inputs"]
+
+#: Variables the engine's helpers name that the list leaves out: the
+#: behavioral-response measurements, which the helpers read only when the
+#: simulation has a baseline branch and nonzero elasticities.
+_BEHAVIORAL_RESPONSE_READS = frozenset(
+    {
+        "household_net_income",
+        "income_elasticity",
+        "marginal_tax_rate",
+        "marginal_tax_rate_on_capital_gains",
+        "substitution_elasticity",
+    }
+)
 
 
 def _stored_default(definition) -> object:
@@ -108,7 +131,7 @@ def us_household_pass_inputs(
         description=(
             f"policyengine-us {closure.engine_version}: {len(columns)} variables "
             f"{variable} can read (dependency graph sha256 {closure.sha256}, "
-            "with string and defined_for reads)"
+            "with string, helper and defined_for reads)"
         ),
     )
 
@@ -174,6 +197,53 @@ def _formula_strings(definition) -> set[str]:
     return strings
 
 
+@cache
+def _engine_source_root() -> Path:
+    import policyengine_us
+
+    return Path(policyengine_us.__file__).resolve().parent
+
+
+@cache
+def _in_engine_source(filename: str) -> bool:
+    return Path(filename).resolve().is_relative_to(_engine_source_root())
+
+
+def _code_names(code: types.CodeType) -> set[str]:
+    names = set(code.co_names)
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType):
+            names |= _code_names(constant)
+    return names
+
+
+def _helper_strings(definition) -> set[str]:
+    """Strings in the engine helpers the formulas call by name, recursively."""
+
+    pending = [
+        getattr(formula, "__globals__", {}).get(name)
+        for formula in definition.formulas.values()
+        if getattr(formula, "__code__", None) is not None
+        for name in _code_names(formula.__code__)
+    ]
+    strings: set[str] = set()
+    seen: set[types.FunctionType] = set()
+    while pending:
+        helper = pending.pop()
+        if (
+            not isinstance(helper, types.FunctionType)
+            or helper in seen
+            or not _in_engine_source(helper.__code__.co_filename)
+        ):
+            continue
+        seen.add(helper)
+        strings |= _code_strings(helper.__code__)
+        pending.extend(
+            helper.__globals__.get(name) for name in _code_names(helper.__code__)
+        )
+    return strings
+
+
 def _extra_reads(definition, system) -> set[str]:
     """Variables ``definition`` reads that its static graph may not show."""
 
@@ -183,6 +253,11 @@ def _extra_reads(definition, system) -> set[str]:
             _class_string_constants(type(definition)) | _formula_strings(definition)
         )
         if value in system.variables
+    }
+    reads |= {
+        value
+        for value in _helper_strings(definition)
+        if value in system.variables and value not in _BEHAVIORAL_RESPONSE_READS
     }
     defined_for = getattr(definition, "defined_for", None)
     if defined_for is not None:
