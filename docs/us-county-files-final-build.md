@@ -16,9 +16,16 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 - Memory: 128 GiB. Peaks on the 17 November proof of concept: R1 48.0 GiB,
   the AGI check 40.7 GiB, R2 materialize 59.7 GiB, calibrate 47.7 GiB. Earlier
   full materialize runs peaked at 75.6 to 93.9 GB ([the rung doc](us-acs-local-county-rung.md)).
-  Run nothing heavy beside it.
-- Disk: keep 60 GB free. The staging H5 is about 11.5 GB and the calibrated
-  file about 10.6 GB.
+  Run nothing heavy beside it. The proof of concept's donor had 57,240
+  households; the national built at `12693b9db` is dense, with 345,942, so
+  the pooled file has about 18% more households and every stage runs longer
+  and peaks higher. R1 most of all: its QRF fits train on about six times as
+  many donor households, and the QRF keeps full leaves for continuous
+  targets, so the proof of concept's 48 GiB and about 4 hours do not bound
+  it.
+- Disk: keep about 100 GB free. On the proof of concept the staging H5 was
+  about 11.5 GB and the calibrated file about 10.6 GB; with this donor each is
+  larger, and package writes a copy of the release.
 - Checkout: a clean worktree at the commit María names, outside which `$RUN`
   and every log live. R2 records the commit, and package refuses a dirty tree
   (an untracked file counts). Run `uv sync --python 3.14 --all-packages
@@ -99,7 +106,7 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 
 ## 4. Steps
 
-### Step 1: R1, the staging (about 4 hours)
+### Step 1: R1, the staging (4 hours or more)
 
 ```bash
 POPULACE_ACS_POOL_PEAK_LIMIT_BYTES=100000000000 \
@@ -150,7 +157,7 @@ uv run --no-sync python tools/check_us_acs_county_agi_support.py \
   moves, its SOI support included. Exit 2 or 3 names the counties R2 would
   refuse. Stop and send both reports.
 
-### Step 3: R2, the 2024 county release (about 4.5 hours)
+### Step 3: R2, the 2024 county release (about 5 hours or more)
 
 ```bash
 R2="uv run --no-sync python tools/build_us_acs_local_release.py"
