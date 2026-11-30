@@ -1,0 +1,535 @@
+"""Loading some columns, or some households, of a calibrated US H5.
+
+``load_legacy_calibrated_us_h5_columns`` and ``LegacyCalibratedUSH5Households``
+(``microcosm.build.us_runtime.h5_io``) read part of the file that
+``load_legacy_calibrated_us_h5`` reads whole. These tests hold them to the
+whole load: the values, dtypes and row labels they give are the whole load's,
+and every file the whole load refuses, they refuse.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import microcosm.build.us_runtime.h5_io as h5_io
+from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
+from microcosm.build.us_runtime.h5_io import (
+    LegacyCalibratedUSH5Households,
+    content_identity_of_household_weights,
+    load_legacy_calibrated_us_h5,
+    load_legacy_calibrated_us_h5_columns,
+    pool_h5_content_identity,
+    write_nullable_us_h5,
+)
+from microcosm.frame import Frame, WeightKind, Weights
+from microcosm.frame.materialize import put_frame_table
+from microcosm.frame.units import US_SCHEMA
+
+pytestmark = pytest.mark.skipif(
+    importlib.util.find_spec("tables") is None,
+    reason="PyTables is required for HDF5 frame tables",
+)
+
+#: Household of each person, in stored person order. Persons of one household
+#: are not next to each other, so a household selection's persons are
+#: scattered rows of the person table.
+_PERSON_HOUSEHOLDS = np.array(
+    [3, 1, 3, 2, 1, 5, 4, 2, 6, 7, 5, 8, 3, 8], dtype=np.int64
+)
+_HOUSEHOLDS = np.arange(1, 9, dtype=np.int64)
+
+
+def _strings(values) -> pd.arrays.StringArray:
+    return pd.array(values, dtype=CANONICAL_STRING_DTYPE)
+
+
+def _calibrated_frame() -> Frame:
+    """A small calibrated frame with each kind of column the US tables store."""
+
+    persons = len(_PERSON_HOUSEHOLDS)
+    generator = np.random.default_rng(11)
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(101, 101 + persons, dtype=np.int64),
+            "person_household_id": _PERSON_HOUSEHOLDS,
+            "person_tax_unit_id": _PERSON_HOUSEHOLDS * 10,
+            "person_spm_unit_id": _PERSON_HOUSEHOLDS * 100,
+            "person_family_id": _PERSON_HOUSEHOLDS * 1000,
+            "person_marital_unit_id": np.arange(1, persons + 1, dtype=np.int64),
+            "person_spine": _strings(
+                [
+                    "asec_puf" if household < 4 else "acs_2024_1yr"
+                    for household in _PERSON_HOUSEHOLDS
+                ]
+            ),
+            "age": generator.integers(0, 90, persons).astype(np.float64),
+            "employment_income": generator.normal(30_000, 9_000, persons),
+            "is_disabled": generator.random(persons) < 0.3,
+            "detailed_occupation_recode": generator.integers(0, 50, persons).astype(
+                np.int32
+            ),
+            "ssi_reported": pd.array(
+                [
+                    True,
+                    None,
+                    False,
+                    False,
+                    None,
+                    True,
+                    False,
+                    False,
+                    None,
+                    False,
+                    True,
+                    False,
+                    False,
+                    None,
+                ],
+                dtype="boolean",
+            ),
+            "takes_up_snap_if_eligible_person": pd.array(
+                [True] * persons, dtype="boolean"
+            ),
+            "immigration_status_str": _strings(
+                [None if row % 5 == 0 else "CITIZEN" for row in range(persons)]
+            ),
+        }
+    )
+    household = pd.DataFrame(
+        {
+            "household_id": _HOUSEHOLDS,
+            "household_spine": _strings(
+                [
+                    "asec_puf" if household < 4 else "acs_2024_1yr"
+                    for household in _HOUSEHOLDS
+                ]
+            ),
+            "state_fips": np.array([6, 6, 36, 36, 48, 48, 6, 36], dtype=np.int64),
+            "county_fips": _strings(
+                ["06037", "06001", None, "36061", "48201", "48113", "06037", "36047"]
+            ),
+            "VEH": np.array([1.0, 2.0, np.nan, 0.0, 3.0, 1.0, 2.0, 1.0]),
+        }
+    )
+    spm_unit = pd.DataFrame(
+        {
+            "spm_unit_id": _HOUSEHOLDS * 100,
+            "spm_unit_spine": household["household_spine"].array,
+            "receives_snap": pd.array(
+                [True, None, False, True, False, None, True, False], dtype="boolean"
+            ),
+        }
+    )
+    tax_unit = pd.DataFrame(
+        {
+            "tax_unit_id": _HOUSEHOLDS * 10,
+            "filing_status_input": _strings(["SINGLE"] * 8),
+        }
+    )
+    family = pd.DataFrame({"family_id": _HOUSEHOLDS * 1000})
+    marital_unit = pd.DataFrame(
+        {"marital_unit_id": np.arange(1, persons + 1, dtype=np.int64)}
+    )
+    return Frame(
+        {
+            "person": person,
+            "household": household,
+            "tax_unit": tax_unit,
+            "spm_unit": spm_unit,
+            "family": family,
+            "marital_unit": marital_unit,
+        },
+        US_SCHEMA,
+        {
+            "household": Weights(
+                np.array([10.5, 3.25, 7.0, 1.0, 22.0, 4.5, 9.75, 2.0]),
+                WeightKind.CALIBRATED,
+            )
+        },
+    )
+
+
+def _write_calibrated(path: Path, frame: Frame | None = None) -> Path:
+    write_nullable_us_h5(
+        frame if frame is not None else _calibrated_frame(),
+        path,
+        period=2024,
+        artifact_kind="calibrated_local_area_artifact",
+    )
+    return path
+
+
+def _write_tables(path: Path, tables: dict[str, pd.DataFrame]) -> Path:
+    """Write entity tables as given, without the writer's own refusals, so a
+    test can store a file that the loaders must refuse."""
+
+    with pd.HDFStore(path, mode="w") as store:
+        for entity, table in tables.items():
+            put_frame_table(store, entity, table, preferred_format="fixed")
+    return path
+
+
+def _stored_tables() -> dict[str, pd.DataFrame]:
+    frame = _calibrated_frame()
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["household"]["household_weight"] = frame.weights_for("household").values
+    return tables
+
+
+def _loaded_columns(whole: Frame, entity: str, requested) -> list[str]:
+    """The columns the column loader keeps: requested ones the file stores,
+    plus ids and memberships, in stored order."""
+
+    always = {US_SCHEMA.entity_id_column(entity)}
+    if entity == US_SCHEMA.person_entity:
+        always |= {
+            US_SCHEMA.membership_column(group) for group in US_SCHEMA.group_entities
+        }
+    wanted = always | set(requested.get(entity, ()))
+    return [column for column in whole.table(entity).columns if column in wanted]
+
+
+def _assert_tables_equal(actual: pd.DataFrame, expected: pd.DataFrame) -> None:
+    pd.testing.assert_frame_equal(
+        pd.DataFrame(actual), pd.DataFrame(expected), check_exact=True
+    )
+    pd.testing.assert_index_equal(actual.index, expected.index, exact=True)
+    assert list(actual.dtypes) == list(expected.dtypes)
+
+
+# --- Column subsets ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "requested",
+    [
+        {},
+        {"person": ["age", "ssi_reported"], "household": ["VEH"]},
+        {
+            "person": ["person_spine", "immigration_status_str", "never_stored"],
+            "household": ["county_fips", "household_spine", "state_fips"],
+            "spm_unit": ["receives_snap", "spm_unit_spine"],
+            "tax_unit": ["filing_status_input"],
+        },
+        {
+            entity: list(_calibrated_frame().table(entity).columns)
+            for entity in US_SCHEMA.entities
+        },
+    ],
+)
+def test_column_load_is_the_whole_load_restricted_to_its_columns(
+    tmp_path, requested
+) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    whole = load_legacy_calibrated_us_h5(path)
+    loaded = load_legacy_calibrated_us_h5_columns(path, requested)
+
+    for entity in US_SCHEMA.entities:
+        columns = _loaded_columns(whole, entity, requested)
+        assert list(loaded.table(entity).columns) == columns
+        _assert_tables_equal(loaded.table(entity), whole.table(entity)[columns])
+    assert loaded.weights_for("household").kind is WeightKind.CALIBRATED
+    assert (
+        loaded.weights_for("household").values.tobytes()
+        == whole.weights_for("household").values.tobytes()
+    )
+    assert "household_weight" not in loaded.table("household")
+
+
+def test_column_load_refuses_reads_of_stored_columns_it_left_out(tmp_path) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    loaded = load_legacy_calibrated_us_h5_columns(path, {"person": ["age"]})
+    person = loaded.table("person")
+    assert "age" in person
+    assert "never_stored" not in person
+    with pytest.raises(KeyError, match="employment_income"):
+        "employment_income" in person  # noqa: B015
+    with pytest.raises(KeyError, match="state_fips"):
+        loaded.table("household").get("state_fips")
+    # Row selections the checks make keep the refusal.
+    with pytest.raises(KeyError, match="employment_income"):
+        person.loc[person["age"] > 0]["employment_income"]
+
+
+def test_column_load_rejects_an_unknown_entity(tmp_path) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    with pytest.raises(ValueError, match="benefit_unit"):
+        load_legacy_calibrated_us_h5_columns(path, {"benefit_unit": ["age"]})
+
+
+# --- Household selections ----------------------------------------------------
+
+
+def _whole_selection(whole: Frame, household_positions: np.ndarray) -> Frame:
+    """What qa gives the engine today for these households."""
+
+    position_by_id = pd.Series(
+        np.arange(whole.n("household")),
+        index=whole.table("household")["household_id"].to_numpy(),
+    )
+    person_positions = position_by_id.reindex(
+        whole.table("person")["person_household_id"].to_numpy()
+    ).to_numpy()
+    return whole.select(np.isin(person_positions, household_positions))
+
+
+@pytest.mark.parametrize(
+    "household_positions",
+    [
+        list(range(8)),
+        [0, 1, 2],
+        [3, 4, 5],
+        [6, 7],
+        [0, 2, 7],
+        [4],
+    ],
+)
+def test_household_selection_is_select_on_the_whole_load(
+    tmp_path, household_positions
+) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    whole = load_legacy_calibrated_us_h5(path)
+    positions = np.asarray(household_positions, dtype=np.int64)
+    expected = _whole_selection(whole, positions)
+    with LegacyCalibratedUSH5Households(path) as households:
+        selected = households.select(positions)
+    for entity in US_SCHEMA.entities:
+        assert list(selected.table(entity).columns) == list(
+            expected.table(entity).columns
+        )
+        _assert_tables_equal(selected.table(entity), expected.table(entity))
+    assert (
+        selected.weights_for("household").values.tobytes()
+        == expected.weights_for("household").values.tobytes()
+    )
+    assert selected.weights_for("household").kind is WeightKind.CALIBRATED
+    pd.testing.assert_series_equal(selected.strata, expected.strata, check_exact=True)
+
+
+def test_household_reader_gives_the_whole_load_ids_and_weights(tmp_path) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    whole = load_legacy_calibrated_us_h5(path)
+    with LegacyCalibratedUSH5Households(path) as households:
+        assert households.n_households == whole.n("household")
+        assert (
+            households.household_ids.tobytes()
+            == whole.table("household")["household_id"].to_numpy().tobytes()
+        )
+        assert (
+            households.household_weights.tobytes()
+            == whole.weights_for("household").values.tobytes()
+        )
+        assert (
+            households.person_household_ids.tobytes()
+            == whole.table("person")["person_household_id"].to_numpy().tobytes()
+        )
+
+
+@pytest.mark.parametrize("positions", [[], [2, 1], [1, 1], [-1], [8]])
+def test_household_reader_refuses_positions_that_are_not_its_households(
+    tmp_path, positions
+) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    with LegacyCalibratedUSH5Households(path) as households:
+        with pytest.raises(ValueError, match="household positions"):
+            households.select(np.asarray(positions, dtype=np.int64))
+
+
+def test_household_reader_refuses_a_file_changed_while_it_was_read(
+    tmp_path, monkeypatch
+) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    digests = iter(["a" * 64, "b" * 64])
+    monkeypatch.setattr(h5_io, "_file_sha256_stream", lambda _path: next(digests))
+    with pytest.raises(ValueError, match="changed while being read"):
+        with LegacyCalibratedUSH5Households(path) as households:
+            households.select(np.arange(households.n_households))
+
+
+# --- Refusals: every file the whole load refuses ----------------------------
+
+
+def _with_column(entity: str, column: str, values) -> dict[str, pd.DataFrame]:
+    tables = _stored_tables()
+    tables[entity] = tables[entity].assign(**{column: values})
+    return tables
+
+
+def _file_with_a_column_on_two_tables(path: Path) -> Path:
+    tables = _stored_tables()
+    tables["person"]["VEH"] = 1.0
+    return _write_tables(path, tables)
+
+
+def _file_with_a_reserved_weight_column(path: Path) -> Path:
+    return _write_tables(path, _with_column("person", "person_weight", 1.0))
+
+
+def _file_with_a_non_boolean_codec_value(path: Path) -> Path:
+    """A column the nullable-Boolean codec names that holds a number."""
+
+    tables = _stored_tables()
+    person = tables.pop("person")
+    person["ssi_reported"] = pd.Series(
+        [
+            True,
+            pd.NA,
+            3,
+            False,
+            pd.NA,
+            True,
+            False,
+            False,
+            pd.NA,
+            False,
+            True,
+            False,
+            False,
+            pd.NA,
+        ],
+        dtype=object,
+    )
+    _write_tables(path, tables)
+    with pd.HDFStore(path, mode="a") as store:
+        store.put("person", person, format="fixed")
+        store.get_storer(
+            "person"
+        ).attrs._microcosm_frame_table_codec = (
+            '{"codec_version":1,"nullable_boolean_columns":["ssi_reported"]}'
+        )
+    return path
+
+
+def _file_with_a_mixed_object_column(path: Path) -> Path:
+    mixed = pd.Series(["a", 1, None, "b", "c", "d", "e", "f"], dtype=object)
+    return _write_tables(
+        path, _with_column("household", "mixed_codes", mixed.to_numpy())
+    )
+
+
+def _file_with_an_unreferenced_household(path: Path) -> Path:
+    tables = _stored_tables()
+    extra = tables["household"].iloc[[-1]].copy()
+    extra["household_id"] = 99
+    tables["household"] = pd.concat([tables["household"], extra], ignore_index=True)
+    return _write_tables(path, tables)
+
+
+def _file_with_duplicate_person_ids(path: Path) -> Path:
+    tables = _stored_tables()
+    tables["person"].loc[3, "person_id"] = tables["person"].loc[2, "person_id"]
+    return _write_tables(path, tables)
+
+
+def _file_without_a_family_table(path: Path) -> Path:
+    tables = _stored_tables()
+    del tables["family"]
+    return _write_tables(path, tables)
+
+
+def _file_with_negative_weights(path: Path) -> Path:
+    tables = _stored_tables()
+    tables["household"].loc[0, "household_weight"] = -1.0
+    return _write_tables(path, tables)
+
+
+_REFUSED_FILES = {
+    "column on two tables": _file_with_a_column_on_two_tables,
+    "reserved weight column": _file_with_a_reserved_weight_column,
+    "non-boolean codec value": _file_with_a_non_boolean_codec_value,
+    "mixed object column": _file_with_a_mixed_object_column,
+    "unreferenced household": _file_with_an_unreferenced_household,
+    "duplicate person ids": _file_with_duplicate_person_ids,
+    "missing family table": _file_without_a_family_table,
+    "negative weight": _file_with_negative_weights,
+}
+
+
+@pytest.mark.parametrize("refused", list(_REFUSED_FILES))
+def test_partial_loads_refuse_every_file_the_whole_load_refuses(
+    tmp_path, refused
+) -> None:
+    """The bad column is never one the partial loads are asked for."""
+
+    path = _REFUSED_FILES[refused](tmp_path / "refused.h5")
+    with pytest.raises(Exception) as whole_refusal:
+        load_legacy_calibrated_us_h5(path)
+    with pytest.raises(type(whole_refusal.value)) as column_refusal:
+        load_legacy_calibrated_us_h5_columns(path, {"person": ["age"]})
+    with pytest.raises(type(whole_refusal.value)) as household_refusal:
+        LegacyCalibratedUSH5Households(path)
+    for refusal in (column_refusal, household_refusal):
+        assert str(refusal.value) == str(whole_refusal.value)
+
+
+@pytest.mark.parametrize("identity", ["bytes", "content"])
+def test_partial_loads_refuse_a_denied_pool(tmp_path, monkeypatch, identity) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    weights = _calibrated_frame().weights_for("household").values
+    denied = h5_io.DeniedPoolPublication(
+        manifest_sha256="0" * 64,
+        pool_h5_sha256=(
+            h5_io._file_sha256_stream(path) if identity == "bytes" else "1" * 64
+        ),
+        content_identity_sha256=(
+            content_identity_of_household_weights(weights)
+            if identity == "content"
+            else "2" * 64
+        ),
+        release_id="fixture-release",
+        reason="fixture pool is denied",
+        reference="fixture",
+    )
+    monkeypatch.setattr(h5_io, "DENIED_POOL_PUBLICATIONS", {"denied-run": denied})
+    with pytest.raises(ValueError, match="denied-run"):
+        load_legacy_calibrated_us_h5_columns(path, {})
+    with pytest.raises(ValueError, match="denied-run"):
+        LegacyCalibratedUSH5Households(path)
+
+
+def test_column_load_refuses_a_file_changed_while_it_was_read(
+    tmp_path, monkeypatch
+) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    digests = iter(["a" * 64, "b" * 64])
+    monkeypatch.setattr(h5_io, "_file_sha256_stream", lambda _path: next(digests))
+    with pytest.raises(ValueError, match="changed while being read"):
+        load_legacy_calibrated_us_h5_columns(path, {})
+
+
+# --- The on-disk content identity reads one column ----------------------------
+
+
+def test_content_identity_reads_only_the_household_weight_column(
+    tmp_path, monkeypatch
+) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    expected = content_identity_of_household_weights(
+        _calibrated_frame().weights_for("household").values
+    )
+
+    def refuse_whole_table_reads(store, key, *args, **kwargs):
+        raise AssertionError(f"read the whole {key} table")
+
+    monkeypatch.setattr(pd.HDFStore, "get", refuse_whole_table_reads)
+    monkeypatch.setattr(pd.HDFStore, "__getitem__", refuse_whole_table_reads)
+    assert pool_h5_content_identity(path) == expected
+
+
+def test_content_identity_still_reads_a_table_format_household(tmp_path) -> None:
+    path = tmp_path / "table_format.h5"
+    weights = np.array([1.5, 2.5, 4.0])
+    with pd.HDFStore(path, mode="w") as store:
+        store.put(
+            "household",
+            pd.DataFrame({"household_id": [1, 2, 3], "household_weight": weights}),
+            format="table",
+        )
+    assert pool_h5_content_identity(path) == content_identity_of_household_weights(
+        weights
+    )
