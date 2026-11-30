@@ -4960,9 +4960,9 @@ def test_finalize_binds_the_hours_gate_to_the_calibrated_artifact_bytes(
     monkeypatch.setattr(
         module,
         "_load_calibrated_columns",
-        lambda path, columns: (
+        lambda path, columns, *prefixes: (
             loads.append(len(hashed)),
-            real_load(path, columns),
+            real_load(path, columns, *prefixes),
         )[1],
     )
     _message, report = _run_finalize(module, monkeypatch, args)
@@ -8134,9 +8134,11 @@ def test_block_location_gate_passes_on_the_written_calibrated_bytes(
     _write_calibrated(module, monkeypatch, tmp_path, frame, block_ladder=ladder_path)
     # Through finalize's own column list, which must carry every column the
     # block-location check reads.
-    written = load_columns(tmp_path / "out.h5", module._finalize_columns()).table(
-        "household"
-    )
+    written = load_columns(
+        tmp_path / "out.h5",
+        module._finalize_columns(),
+        module._finalize_column_prefixes(),
+    ).table("household")
     gate = us_block_location_gate(written, load_us_location_ladder(ladder_path))
     assert gate.passed, gate.failures
 
@@ -8185,10 +8187,11 @@ _CONDITIONALLY_READ_COLUMNS = {
 }
 
 
-def _every_checked_column_frame(*, conditional: bool):
+def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = False):
     """A calibrated frame storing every column a finalize or package check
     reads, columns no check reads, and (``conditional``) the columns some
-    checks read only when stored."""
+    checks read only when stored. ``asec_record_type`` also stores an ASEC
+    record-type field, whose presence the SPM check refuses."""
 
     from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
@@ -8310,7 +8313,9 @@ def _every_checked_column_frame(*, conditional: bool):
         "tract_geoid": strings(
             [
                 "06037101110",
-                "36061000100",
+                # In Kings County, not county_fips_2023's New York County: the
+                # PUMA ladder check reports the disagreement.
+                "36047000100",
                 "48201100000",
                 "06037101120",
                 "36047000200",
@@ -8319,9 +8324,15 @@ def _every_checked_column_frame(*, conditional: bool):
         ),
         "household_vehicles_owned": np.array([1.0, 2.0, 0.0, 1.0, 3.0, 2.0]),
         "VEH": np.array([np.nan, np.nan, np.nan, 1.0, 3.0, 2.0]),
-        "TYPEHUGQ": np.array([np.nan, np.nan, np.nan, 1.0, 1.0, 2.0]),
+        # Housing units only: a group-quarters household of two persons stops
+        # the SPM check before most of its reads.
+        "TYPEHUGQ": np.array([np.nan, np.nan, np.nan, 1.0, 1.0, 1.0]),
         "FS": np.array([np.nan, np.nan, np.nan, 1.0, 2.0, 2.0]),
-        "household_support_channel": strings(household_spines),
+        # The other origin's tag: the SPM check reads it only when
+        # household_spine is not stored, and would then classify differently.
+        "household_support_channel": strings(
+            ["acs" if spine == "asec_puf" else "asec_puf" for spine in household_spines]
+        ),
         "net_worth": np.round(generator.uniform(0, 1e5, 6), 2),
     }
     spm_unit = {
@@ -8358,6 +8369,8 @@ def _every_checked_column_frame(*, conditional: bool):
     if not conditional:
         for entity, columns in _CONDITIONALLY_READ_COLUMNS.items():
             tables[entity] = tables[entity].drop(columns=list(columns))
+    if asec_record_type:
+        tables["household"]["H_TYPE"] = 1.0
     return Frame(
         tables,
         US_SCHEMA,
@@ -8381,7 +8394,7 @@ def _check_outcome(check, frame) -> str:
         return f"raised {type(error).__name__}: {error}"
     if is_dataclass(result):
         result = asdict(result)
-    return json.dumps(result, sort_keys=True, default=repr)
+    return json.dumps(result, default=repr)
 
 
 def _finalize_checks(module):
@@ -8430,9 +8443,9 @@ def _finalize_checks(module):
 
 
 def _package_checks(module):
-    from microcosm.build.us_runtime.spm_measurement_gate import (
-        check_release_spm_measurement,
-    )
+    # The real SPM check: an autouse fixture in this module replaces the
+    # module attribute with one that always passes.
+    check_release_spm_measurement = _REAL_CHECK_RELEASE_SPM_MEASUREMENT
 
     return {
         "work experience": lambda frame: (
@@ -8455,11 +8468,24 @@ def _package_checks(module):
     }
 
 
+_FIXTURE_VARIANTS = {
+    "stored": {"conditional": True},
+    "not-stored": {"conditional": False},
+    "asec-record-type": {"conditional": True, "asec_record_type": True},
+}
+
+
+def _step_columns_and_checks(module, step: str):
+    if step == "finalize":
+        return module._finalize_columns(), _finalize_checks(module)
+    return module._package_columns(), _package_checks(module)
+
+
 @requires_pytables
-@pytest.mark.parametrize("conditional", [True, False], ids=["stored", "not-stored"])
+@pytest.mark.parametrize("variant", list(_FIXTURE_VARIANTS))
 @pytest.mark.parametrize("step", ["finalize", "package"])
 def test_finalize_and_package_checks_give_the_whole_loads_results(
-    tmp_path, step, conditional
+    tmp_path, step, variant
 ) -> None:
     """Each check finalize or package runs gives, on the columns the step
     loads, exactly what it gives on the whole frame: the same result or the
@@ -8471,15 +8497,98 @@ def test_finalize_and_package_checks_give_the_whole_loads_results(
 
     module = _load_tool_module()
     path = tmp_path / "calibrated.h5"
-    _write_frame_h5(path, _every_checked_column_frame(conditional=conditional))
+    _write_frame_h5(path, _every_checked_column_frame(**_FIXTURE_VARIANTS[variant]))
     whole = load_legacy_calibrated_us_h5(path)
-    if step == "finalize":
-        columns, checks = module._finalize_columns(), _finalize_checks(module)
-    else:
-        columns, checks = module._package_columns(), _package_checks(module)
+    columns, checks = _step_columns_and_checks(module, step)
     loaded = module._load_calibrated_columns(path, columns)
     # The step loads a strict subset of the stored person columns.
     assert set(loaded.table("person").columns) < set(whole.table("person").columns)
     assert "employment_income" not in set(loaded.table("person").columns)
     for name, check in checks.items():
         assert _check_outcome(check, loaded) == _check_outcome(check, whole), name
+
+
+#: Listed columns whose absence no check's result on the comparison fixture
+#: shows, per step and fixture variant, and why. Every other listed column the
+#: fixture stores must change some check's result when the step does not
+#: load it.
+_CHANNEL_FALLBACK = (
+    "the SPM check reads it only when household_spine is not stored, and the "
+    "fixture stores household_spine"
+)
+_AFTER_RECORD_TYPE_REFUSAL = (
+    "the SPM check refuses the stored ASEC record-type field before it reads this"
+)
+_COLUMNS_THE_FIXTURE_DOES_NOT_EXERCISE = {
+    ("finalize", "stored"): {},
+    ("finalize", "asec-record-type"): {},
+    ("package", "stored"): {"household_support_channel": _CHANNEL_FALLBACK},
+    ("package", "asec-record-type"): {
+        "household_support_channel": _CHANNEL_FALLBACK,
+        "SPM_ID": _AFTER_RECORD_TYPE_REFUSAL,
+        "spm_unit_spm_universe_status": _AFTER_RECORD_TYPE_REFUSAL,
+    },
+}
+
+
+@requires_pytables
+@pytest.mark.parametrize("variant", ["stored", "asec-record-type"])
+@pytest.mark.parametrize("step", ["finalize", "package"])
+def test_the_comparison_fixture_exercises_every_listed_column(
+    tmp_path, step, variant
+) -> None:
+    """Leaving any listed column out of the step's load changes some check's
+    result (or raises), so the comparison above would catch a short list for
+    every column the fixture stores, including columns read only through
+    ``table.columns``, which the unloaded-column guard does not see."""
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5
+
+    module = _load_tool_module()
+    path = tmp_path / "calibrated.h5"
+    _write_frame_h5(path, _every_checked_column_frame(**_FIXTURE_VARIANTS[variant]))
+    whole = load_legacy_calibrated_us_h5(path)
+    columns, checks = _step_columns_and_checks(module, step)
+    expected = {name: _check_outcome(check, whole) for name, check in checks.items()}
+    unexercised = []
+    for entity, listed in columns.items():
+        for column in listed:
+            if column not in whole.table(entity).columns:
+                continue
+            shorter = {
+                **columns,
+                entity: tuple(name for name in listed if name != column),
+            }
+            loaded = module._load_calibrated_columns(path, shorter)
+            if all(
+                _check_outcome(check, loaded) == expected[name]
+                for name, check in checks.items()
+            ):
+                unexercised.append(column)
+    assert set(unexercised) == set(
+        _COLUMNS_THE_FIXTURE_DOES_NOT_EXERCISE[step, variant]
+    )
+
+
+@requires_pytables
+def test_finalize_loads_every_stored_congressional_district_plan(tmp_path) -> None:
+    """The block-location check reads one column per congressional district
+    plan the ladder carries; finalize loads every stored plan column."""
+
+    module = _load_tool_module()
+    frame = _every_checked_column_frame(conditional=True)
+    path = tmp_path / "calibrated.h5"
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["household"] = tables["household"].assign(
+        congressional_district_geoid__cd118="0601"
+    )
+    from microcosm.frame import US_SCHEMA, Frame
+
+    _write_frame_h5(
+        path,
+        Frame(tables, US_SCHEMA, {"household": frame.weights_for("household")}),
+    )
+    loaded = module._load_calibrated_columns(
+        path, module._finalize_columns(), module._finalize_column_prefixes()
+    )
+    assert "congressional_district_geoid__cd118" in loaded.table("household")

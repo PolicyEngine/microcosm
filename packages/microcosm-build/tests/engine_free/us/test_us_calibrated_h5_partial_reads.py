@@ -439,6 +439,21 @@ def _file_without_a_family_table(path: Path) -> Path:
     return _write_tables(path, tables)
 
 
+def _file_without_a_membership_column(path: Path) -> Path:
+    tables = _stored_tables()
+    tables["person"] = tables["person"].drop(columns=["person_family_id"])
+    return _write_tables(path, tables)
+
+
+def _file_with_an_empty_family_table(path: Path) -> Path:
+    tables = _stored_tables()
+    tables["family"] = tables["family"].iloc[:0]
+    with pd.HDFStore(path, mode="w") as store:
+        for entity, table in tables.items():
+            store.put(entity, table, format="fixed")
+    return path
+
+
 def _file_with_negative_weights(path: Path) -> Path:
     tables = _stored_tables()
     tables["household"].loc[0, "household_weight"] = -1.0
@@ -453,6 +468,8 @@ _REFUSED_FILES = {
     "unreferenced household": _file_with_an_unreferenced_household,
     "duplicate person ids": _file_with_duplicate_person_ids,
     "missing family table": _file_without_a_family_table,
+    "missing membership column": _file_without_a_membership_column,
+    "empty family table": _file_with_an_empty_family_table,
     "negative weight": _file_with_negative_weights,
 }
 
@@ -509,6 +526,110 @@ def test_column_load_refuses_a_file_changed_while_it_was_read(
         load_legacy_calibrated_us_h5_columns(path, {})
 
 
+# --- Files the whole load accepts that cannot be read in parts --------------
+
+
+def _file_with_a_table_format_family(path: Path) -> Path:
+    tables = _stored_tables()
+    family = tables.pop("family")
+    _write_tables(path, tables)
+    with pd.HDFStore(path, mode="a") as store:
+        store.put("family", family, format="table")
+    return path
+
+
+def _file_with_a_date_column(path: Path) -> Path:
+    tables = _stored_tables()
+    tables["household"]["moved_in"] = pd.to_datetime(["2020-01-01"] * 8)
+    return _write_tables(path, tables)
+
+
+def _file_with_inferred_extension_dtypes(path: Path) -> Path:
+    """Object columns pandas reads back as period and interval dtypes."""
+
+    tables = _stored_tables()
+    tables["household"]["survey_month"] = pd.Series(
+        [pd.Period("2024-01", freq="M")] * 8, dtype=object
+    )
+    tables["household"]["income_band"] = pd.Series(
+        [pd.Interval(0, 10)] * 8, dtype=object
+    )
+    return _write_tables(path, tables)
+
+
+def _file_with_an_integer_column_label(path: Path) -> Path:
+    tables = _stored_tables()
+    tables["household"][7] = 1.5
+    with pd.HDFStore(path, mode="w") as store:
+        for entity, table in tables.items():
+            store.put(entity, table, format="fixed")
+    return path
+
+
+_ACCEPTED_FILES = {
+    "table-format family": _file_with_a_table_format_family,
+    "date column": _file_with_a_date_column,
+    "inferred extension dtypes": _file_with_inferred_extension_dtypes,
+    "integer column label": _file_with_an_integer_column_label,
+}
+
+
+@pytest.mark.parametrize("accepted", list(_ACCEPTED_FILES))
+def test_partial_loads_accept_every_file_the_whole_load_accepts(
+    tmp_path, accepted
+) -> None:
+    path = _ACCEPTED_FILES[accepted](tmp_path / "accepted.h5")
+    whole = load_legacy_calibrated_us_h5(path)
+    requested = {
+        entity: list(whole.table(entity).columns) for entity in US_SCHEMA.entities
+    }
+    loaded = load_legacy_calibrated_us_h5_columns(path, requested)
+    for entity in US_SCHEMA.entities:
+        _assert_tables_equal(loaded.table(entity), whole.table(entity))
+    positions = np.array([0, 3, 6], dtype=np.int64)
+    expected = _whole_selection(whole, positions)
+    with LegacyCalibratedUSH5Households(path) as households:
+        selected = households.select(positions)
+    for entity in US_SCHEMA.entities:
+        _assert_tables_equal(selected.table(entity), expected.table(entity))
+
+
+def test_household_selection_groups_columns_by_dtype(tmp_path) -> None:
+    """A selection's tables hold one array per NumPy dtype, as a whole-loaded
+    table does, not one per column (which pandas warns about when a column is
+    then added)."""
+
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    with LegacyCalibratedUSH5Households(path) as households:
+        person = households.select(np.arange(8)).table("person")
+    numpy_dtypes = {
+        str(dtype) for dtype in person.dtypes if isinstance(dtype, np.dtype)
+    }
+    extension_columns = sum(not isinstance(dtype, np.dtype) for dtype in person.dtypes)
+    assert person._mgr.nblocks == len(numpy_dtypes) + extension_columns
+
+
+# --- Columns named by a prefix -------------------------------------------------
+
+
+def test_column_load_loads_every_stored_column_a_prefix_names(tmp_path) -> None:
+    tables = _stored_tables()
+    tables["household"]["congressional_district_geoid__cd118"] = "0601"
+    tables["household"]["congressional_district_geoid__cd119"] = "0602"
+    path = _write_tables(tmp_path / "plans.h5", tables)
+    loaded = load_legacy_calibrated_us_h5_columns(
+        path,
+        {"household": ["state_fips"]},
+        column_prefixes={"household": ["congressional_district_geoid__"]},
+    )
+    assert list(loaded.table("household").columns) == [
+        "household_id",
+        "state_fips",
+        "congressional_district_geoid__cd118",
+        "congressional_district_geoid__cd119",
+    ]
+
+
 # --- The on-disk content identity reads one column ----------------------------
 
 
@@ -526,6 +647,19 @@ def test_content_identity_reads_only_the_household_weight_column(
     monkeypatch.setattr(pd.HDFStore, "get", refuse_whole_table_reads)
     monkeypatch.setattr(pd.HDFStore, "__getitem__", refuse_whole_table_reads)
     assert pool_h5_content_identity(path) == expected
+
+
+def test_content_identity_still_refuses_non_numeric_weights(tmp_path) -> None:
+    """A household_weight column that is not numbers raised before; it still
+    raises, rather than reading as a file without weights."""
+
+    tables = _stored_tables()
+    tables["household"]["household_weight"] = pd.array(
+        ["heavy"] * 8, dtype=CANONICAL_STRING_DTYPE
+    )
+    path = _write_tables(tmp_path / "words.h5", tables)
+    with pytest.raises(ValueError):
+        pool_h5_content_identity(path)
 
 
 def test_content_identity_still_reads_a_table_format_household(tmp_path) -> None:

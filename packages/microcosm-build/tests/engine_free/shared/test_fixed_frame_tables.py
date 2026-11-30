@@ -328,7 +328,16 @@ def test_reader_scattered_rows_match_read_frame_table(
 
 @pytest.mark.parametrize(
     "positions",
-    [[], [3, 2], [1, 1], [-1, 2], [0, ROWS]],
+    [
+        np.array([], dtype=np.int64),
+        np.array([3, 2]),
+        np.array([1, 1]),
+        np.array([-1, 2]),
+        np.array([0, ROWS]),
+        # np.diff wraps around for unsigned integers: 9 - 10 is not negative.
+        np.array([10, 9], dtype=np.uint64),
+        np.array([1.0, 2.0]),
+    ],
 )
 def test_reader_refuses_rows_that_are_not_increasing_stored_rows(
     tmp_path, positions
@@ -339,9 +348,57 @@ def test_reader_refuses_rows_that_are_not_increasing_stored_rows(
     with pd.HDFStore(path, mode="r") as store:
         reader = FixedFrameTableReader(store, "person")
         with pytest.raises(ValueError, match="row positions"):
-            reader.read_rows_at(["age"], np.asarray(positions, dtype=np.int64))
+            reader.read_rows_at(["age"], positions)
         with pytest.raises(ValueError, match="row positions"):
-            reader.index_at(np.asarray(positions, dtype=np.int64))
+            reader.index_at(positions)
+
+
+def test_reader_reads_a_table_with_a_column_label_that_is_not_a_string(
+    tmp_path,
+) -> None:
+    """pandas stores and reads an integer column label; so does the reader."""
+
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    table = _mixed_table()
+    table[7] = np.arange(ROWS, dtype=np.float64)
+    path = tmp_path / "integer_label.h5"
+    with pd.HDFStore(path, mode="w") as store:
+        store.put("person", table, format="fixed")
+    with pd.HDFStore(path, mode="r") as store:
+        expected = store["person"]
+        reader = FixedFrameTableReader(store, "person")
+        assert reader.columns == tuple(expected.columns)
+        pd.testing.assert_series_equal(
+            reader.read_columns([7])[7], expected[7], check_exact=True
+        )
+
+
+def test_layout_refusals_are_one_exception_type(tmp_path) -> None:
+    """Every table the reader cannot read in parts raises FixedFrameLayoutError,
+    so a caller can read such a table whole instead. It is a ValueError and a
+    TypeError, as the reader's refusals were before."""
+
+    from microcosm.build.fixed_frame_tables import (
+        FixedFrameLayoutError,
+        FixedFrameTableReader,
+    )
+
+    assert issubclass(FixedFrameLayoutError, ValueError)
+    assert issubclass(FixedFrameLayoutError, TypeError)
+    path = tmp_path / "layouts.h5"
+    with pd.HDFStore(path, mode="w") as store:
+        store.put("table_format", pd.DataFrame({"income": [1.0, 2.0]}), format="table")
+        store.put(
+            "dates",
+            pd.DataFrame({"born": pd.to_datetime(["2000-01-01", "2001-01-01"])}),
+            format="fixed",
+        )
+        store.put("empty", pd.DataFrame({"age": np.array([], dtype=np.int64)}))
+    with pd.HDFStore(path, mode="r") as store:
+        for key in ("table_format", "dates", "empty"):
+            with pytest.raises(FixedFrameLayoutError):
+                FixedFrameTableReader(store, key)
 
 
 def test_reader_refuses_scattered_rows_of_a_pickled_column(tmp_path) -> None:
@@ -388,3 +445,9 @@ def test_unloaded_columns_raise_instead_of_reading_as_absent() -> None:
     pd.testing.assert_frame_equal(
         pd.DataFrame(table), pd.DataFrame({"age": [30, 40], "income": [1.0, 2.0]})
     )
+    # A column written under an unloaded name is the table's own: it reads back.
+    assigned = table.assign(weeks_worked=[52.0, 10.0])
+    assert "weeks_worked" in assigned
+    assert assigned["weeks_worked"].tolist() == [52.0, 10.0]
+    table["weeks_worked"] = [1.0, 2.0]
+    assert table.get("weeks_worked").tolist() == [1.0, 2.0]
