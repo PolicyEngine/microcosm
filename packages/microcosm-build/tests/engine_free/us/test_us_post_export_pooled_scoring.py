@@ -853,6 +853,35 @@ def test_the_execution_record_holds_the_plan_it_ran(
     )
 
 
+def test_certification_plans_each_worker_for_the_build_s_batch_size(
+    builder,
+    capsys,
+) -> None:
+    """Certification reads the batch size the build recorded in its scoring
+    plan; a plan that could not be built, or a record without one, gives no
+    size, which plans the larger figure."""
+    from types import SimpleNamespace
+
+    def record(payload):
+        return SimpleNamespace(payload=payload)
+
+    plan = {"method": builder.POST_EXPORT_SCORING_METHOD, "maximum_batch_size": 2000}
+    failed = {"method": builder.POST_EXPORT_SCORING_METHOD, "error": "fixture"}
+    assert (
+        builder._recorded_maximum_batch_size(record({"post_export_scoring_plan": plan}))
+        == 2000
+    )
+    for payload in ({"post_export_scoring_plan": failed}, {}):
+        assert builder._recorded_maximum_batch_size(record(payload)) is None
+    pooling = builder._post_export_pooling_from_environment(
+        {}, total_memory_bytes=128 * GIB, usable_cores=18, max_batch_households=2000
+    )
+    assert pooling.settings.workers == 15
+    assert pooling.settings.memory_cap_bytes == 6 * GIB
+    assert pooling.resources["worker_peak_bytes"] == 6 * GIB
+    assert "6.00 GiB per worker" in capsys.readouterr().out
+
+
 def test_certification_chooses_its_workers_before_it_places_the_build(
     builder,
 ) -> None:
@@ -861,12 +890,24 @@ def test_certification_chooses_its_workers_before_it_places_the_build(
     the pool settings reach the post-export scorer."""
     import ast
     import inspect
+    import textwrap
 
     source = inspect.getsource(builder._certify_main_with_close_out)
     chosen = source.index(
-        "post_export_pooling = _post_export_pooling_from_environment()"
+        "post_export_pooling = _post_export_pooling_from_environment("
     )
     assert chosen < source.index("_place_build_for_certification(")
+    # Each worker's figure follows the batch size the build recorded.
+    (assignment,) = [
+        node
+        for node in ast.walk(ast.parse(textwrap.dedent(source)))
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["post_export_pooling"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "_post_export_pooling_from_environment("
+        "max_batch_households=_recorded_maximum_batch_size(record))"
+    )
     calls = [
         node
         for node in ast.walk(ast.parse(source))
@@ -889,15 +930,31 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
 
     probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
     source = inspect.getsource(probe_tool.main)
-    chosen = source.index("post_export_pooling = post_export_pooling_for(stages)")
-    assert chosen < source.index("report = probe_export(")
+    tree = ast.parse(source)
+    (assignment,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["post_export_pooling"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "post_export_pooling_for(stages, max_batch_households=args.batch_size)"
+    )
+    (report,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["report"]
+    ]
+    assert assignment.lineno < report.lineno
     # Only a run with an engine stage reads the setting, so a probe of the
-    # frame-based stages alone runs on any machine.
+    # frame-based stages alone runs on any machine; one that does plans each
+    # worker for the largest batch it asked for.
     calls = []
 
     class Recording:
-        def _post_export_pooling_from_environment(self):
-            calls.append(True)
+        def _post_export_pooling_from_environment(self, **options):
+            calls.append(options)
             return "pooling"
 
     assert (
@@ -907,9 +964,10 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
         is None
     )
     assert calls == []
-    assert probe_tool.post_export_pooling_for(("demographics",), Recording()) == (
-        "pooling"
-    )
+    assert probe_tool.post_export_pooling_for(
+        ("demographics",), Recording(), max_batch_households=2_000
+    ) == ("pooling")
+    assert calls == [{"max_batch_households": 2_000}]
     (call,) = [
         node
         for node in ast.walk(ast.parse(source))

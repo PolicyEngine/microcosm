@@ -288,6 +288,8 @@ def test_the_plan_says_what_it_chose_and_why(pool_module) -> None:
         "workers": 2,
         "total_memory_bytes": 32 * GIB,
         "usable_cores": 10,
+        "max_batch_households": None,
+        "worker_peak_bytes": 8 * GIB,
         "budget_bytes": 24 * GIB,
         "planned_peak_bytes": 22 * GIB,
         "memory_cap_bytes": 9 * GIB,
@@ -296,6 +298,61 @@ def test_the_plan_says_what_it_chose_and_why(pool_module) -> None:
     line = plan.describe()
     for text in ("2 pool workers", "formula", "22.00 GiB", "24.00 GiB", "9.00 GiB"):
         assert text in line, text
+    assert "8.00 GiB per worker" in line
+    route_a = pool_module.plan_post_export_workers(
+        {}, total_memory_bytes=32 * GIB, usable_cores=10, max_batch_households=2_000
+    )
+    line = route_a.describe()
+    for text in ("3 pool workers", "6.00 GiB per worker", "2,000 households"):
+        assert text in line, text
+
+
+@pytest.mark.parametrize(
+    ("max_batch_households", "per_worker"),
+    [(2_000, 6), (1, 6), (2_001, 8), (5_000, 8), (0, 8), (None, 8)],
+)
+def test_each_workers_figure_follows_the_batch_size(
+    pool_module, max_batch_households, per_worker
+) -> None:
+    """Anthony, 1 December: batches of up to 2,000 households, which Route A's
+    builds use, plan 6 GiB per worker (1.4 · 6 measured 3.5-4.7 GiB at that
+    size); larger batches, a whole-file batch (0) and an unknown size plan
+    8 GiB (5.93 GiB measured at 5,000)."""
+    assert pool_module.worker_peak_bytes(max_batch_households) == per_worker * GIB
+    plan = pool_module.plan_post_export_workers(
+        {},
+        total_memory_bytes=128 * GIB,
+        usable_cores=18,
+        max_batch_households=max_batch_households,
+    )
+    assert plan.max_batch_households == max_batch_households
+    assert plan.worker_peak_bytes == per_worker * GIB
+    # The 128 GiB build Mac: 90 GiB of the budget is left for workers.
+    assert plan.workers == min(17, 90 // per_worker)
+    assert plan.memory_cap_bytes == max(per_worker * GIB, 90 * GIB // plan.workers)
+    assert plan.planned_peak_bytes == 6 * GIB + plan.workers * per_worker * GIB
+    assert plan.pool_settings().memory_cap_bytes == plan.memory_cap_bytes
+
+
+def test_route_a_s_batch_size_fits_smaller_machines(pool_module) -> None:
+    """At 2,000-household batches a 32 GiB machine gets 3 workers and a
+    16 GiB machine one, which larger batches refuse."""
+
+    def plan(memory, cores, max_batch_households):
+        return pool_module.plan_post_export_workers(
+            {},
+            total_memory_bytes=int(memory),
+            usable_cores=cores,
+            max_batch_households=max_batch_households,
+        )
+
+    mac = plan(32 * GIB, 10, 2_000)
+    assert (mac.workers, mac.memory_cap_bytes) == (3, 6 * GIB)
+    sixteen = plan(16 * GIB, 8, 2_000)
+    assert (sixteen.workers, sixteen.memory_cap_bytes) == (1, 6 * GIB)
+    for memory, max_batch_households in ((16 * GIB, 5_000), (15.9 * GIB, 2_000)):
+        with pytest.raises(pool_module.PostExportWorkersError):
+            plan(memory, 8, max_batch_households)
 
 
 def test_a_worker_refuses_a_release_tool_other_than_the_parents(
