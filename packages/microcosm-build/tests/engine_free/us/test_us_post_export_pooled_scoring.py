@@ -1376,6 +1376,10 @@ def _record_for_certification(builder, plan, fit, tmp_path: Path, **settings):
         return defaultdict(lambda: None)
 
     return types.SimpleNamespace(
+        build="fixture-build",
+        # The record's own digest names certification's failed attempts in
+        # the build's register (_record_certification_failures).
+        payload={"record_sha256": "f" * 64},
         certify_args=lambda *, evidence_release: argparse.Namespace(
             **options, evidence_release=evidence_release
         ),
