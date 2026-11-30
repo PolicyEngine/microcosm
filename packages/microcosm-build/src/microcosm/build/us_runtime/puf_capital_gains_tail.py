@@ -583,10 +583,9 @@ def assert_puf_capital_gains_tail_survives_selection(
             "calibration."
         )
     if located and len(base_tail):
-        # K comes from the largest index, so a base that lost every unit's highest
-        # copy reads as K one lower and passes. The H5 attribute
-        # populace_location_clones records the declared K, but the release loaders
-        # build the frame without it.
+        # K comes from the largest index. The release build and its preflight
+        # first compare that index with the K the base H5 declares
+        # (h5_io.require_declared_location_clones).
         clones = 1 + int(
             location_clone_index_series(base_tax_unit, entity="tax_unit").max()
         )

@@ -350,6 +350,7 @@ from microcosm.build.us_runtime.h5_io import (
     refuse_denied_pool_h5,
     refuse_denied_pool_h5_digest,
     require_authenticated_us_multispine_pool_h5,
+    require_declared_location_clones,
     us_multispine_pool_release_receipt,
 )
 from microcosm.build.us_runtime.household_batches import (
@@ -16772,6 +16773,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry.stage("load_base_frame", message="Loading base population H5.")
     if pool_frame is None:
         base_frame = _load_frame(base_h5, expected_sha256=base_dataset_sha256)
+        require_declared_location_clones(
+            base_frame,
+            base_h5,
+            consumer="US fiscal refresh release builder base H5",
+            expected_sha256=base_dataset_sha256,
+        )
     else:
         base_frame = pool_frame
     capital_gains_tail_presence = _shadow_tail_survival(

@@ -44,8 +44,14 @@ location copies: a ``K = 1`` selection cannot choose among a base identity's
 copies and is refused, as is a location-aware key on a ``K = 1`` base.
 Uniqueness and ambiguity are then checked on the effective key. A base must
 also carry every copy ``0..K-1`` of each identity, as
-``clone_frame_for_location`` writes it. A frame with no location column
-takes exactly the pre-location path: same key, same checks, same messages.
+``clone_frame_for_location`` writes it. ``K`` is one more than the base's
+largest index; the release build and its preflight first compare that index
+with the ``K`` the base H5 declares
+(``h5_io.require_declared_location_clones``). On a frame with no location
+column, a requested key that does not name ``household_location_clone_index``
+takes exactly the pre-location path: same key, same checks, same messages. A
+requested key that names it is refused, because the frame has no location
+copies to choose among.
 """
 
 from __future__ import annotations

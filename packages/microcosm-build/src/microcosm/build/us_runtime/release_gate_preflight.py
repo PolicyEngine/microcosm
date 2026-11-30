@@ -102,6 +102,7 @@ from microcosm.build.us_runtime.h5_io import (
     identify_us_multispine_pool_manifest,
     load_authenticated_us_multispine_pool_for_release,
     require_authenticated_us_multispine_pool_h5,
+    require_declared_location_clones,
     us_multispine_pool_release_receipt,
 )
 from microcosm.build.us_runtime.input_mass import (
@@ -1239,7 +1240,11 @@ def _load_preflight_base(
             )
         # A denied pool whose sidecar and metadata row were stripped lands
         # here; load_us_frame refuses its bytes before reading them.
-        return load_us_frame(base_h5), None, None
+        frame = load_us_frame(base_h5)
+        require_declared_location_clones(
+            frame, base_h5, consumer="release-gate preflight base H5"
+        )
+        return frame, None, None
 
     frame, manifest, authenticated_pool_h5 = (
         load_authenticated_us_multispine_pool_for_release(

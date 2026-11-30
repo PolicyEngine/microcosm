@@ -17,6 +17,7 @@ from microcosm.data.contract import (  # noqa: E402
 from microcosm.data.stored_inputs import (  # noqa: E402
     _US_ENTITIES,
     CertifiedEngine,
+    register_sha256,
     undefined_stored_inputs,
 )
 from test_support.microcosm_build.us_stored_input_register import *
@@ -421,10 +422,11 @@ def test_location_cloning_commutes_with_the_gate(builder, monkeypatch, clones):
 
 
 def test_the_gate_reading_at_k1_matches_the_pre_change_golden(builder, monkeypatch):
-    """K = 1 is byte-identical to the tree before the location entries: the
-    gate's modeled stored tables, failure lines and details (less the
-    register digest, which moves with any register change) hash to the value
-    computed on that tree. See ``_K1_GATE_READINGS_SHA256``."""
+    """At K = 1 the six location entries move one field of the gate's reading.
+    The modeled stored tables, failure lines and other details hash to the
+    value computed on the tree before the entries (see
+    ``_K1_GATE_READINGS_SHA256``), and ``register_sha256`` is the current
+    register's digest."""
 
     monkeypatch.setattr(builder, "installed_us_engine", lambda: _engine(*_STRUCTURAL))
     frames = {
@@ -435,6 +437,9 @@ def test_the_gate_reading_at_k1_matches_the_pre_change_golden(builder, monkeypat
     assert _canonical_sha256(_gate_readings(builder, frames)) == (
         _K1_GATE_READINGS_SHA256
     )
+    for frame in frames.values():
+        _, details = builder._stored_input_gate_failures(frame, stage="export frame")
+        assert details["register_sha256"] == register_sha256()
 
 
 @pytest.mark.parametrize(
