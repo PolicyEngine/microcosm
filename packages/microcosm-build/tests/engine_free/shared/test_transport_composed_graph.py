@@ -1203,16 +1203,37 @@ def test_precalibration_ancestry_selector_stage_in_both_passes(
         spec, graph=graph, config=composed.config
     )
 
+    # Keep the declaration clean: only the compiled calibration node reads the
+    # undeclared output, so refusal must come from the compiled predecessor pass.
+    compiled = replace(
+        graph,
+        nodes=tuple(
+            replace(
+                node,
+                inputs=tuple(
+                    replace(item, columns=(*item.columns, "toy_family_eligible"))
+                    if item.entity == "family"
+                    else item
+                    for item in node.inputs
+                ),
+            )
+            if node.id == CALIBRATION
+            else node
+            for node in graph.nodes
+        ),
+    )
+    refusal = "node 'nz.calibrate' carries undeclared pre-calibration stage output"
+    with pytest.raises(ValueError, match=refusal):
+        compose_module.validate_transport_calibration_ancestry(
+            spec, graph=compiled, config=composed.config
+        )
+
     stage = spec["resources"]["precalibration_stages"]["stages"][0]
     stage["outputs"][0].update(column="toy_family_eligible", purpose="classification")
-    for composed_graph in (None, graph):
-        with pytest.raises(
-            ValueError,
-            match="node 'nz.calibrate' carries undeclared pre-calibration stage output",
-        ):
-            compose_module.validate_transport_calibration_ancestry(
-                spec, graph=composed_graph, config=composed.config
-            )
+    with pytest.raises(ValueError, match=refusal):
+        compose_module.validate_transport_calibration_ancestry(
+            spec, config=composed.config
+        )
 
 
 def test_precalibration_ancestry_unlisted_unit_stage_refuses(
@@ -1932,6 +1953,9 @@ def test_preflight_refuses_missing_or_incompatible_default_factor_context(
 
 def test_preflight_resolves_empty_knobs_only_once(tmp_path, monkeypatch):
     _, _, _, _, spec = factor_transport_fixture(tmp_path)
+    spec["resources"]["scenarios"]["scenarios"] = [
+        {"id": name, "knobs": {}} for name in ("base", "repeat")
+    ]
     original = compose_module.reference_profile_view
     selections = []
 
@@ -1943,6 +1967,14 @@ def test_preflight_resolves_empty_knobs_only_once(tmp_path, monkeypatch):
     views = compose_module.reference_profile_views(spec)
     assert len(views) == 1
     assert selections == [None]
+
+    # Activation also resolves the target resource later, so only the walk above
+    # has an exact call count.
+    selections.clear()
+    with pytest.raises(ValueError, match="Transport spec is not activated"):
+        validate_transport_activation(spec)
+    assert selections
+    assert all(selection is None for selection in selections)
 
 
 def test_preflight_validates_scenario_factor_context_before_activation(tmp_path):
@@ -2150,7 +2182,9 @@ def test_h1_positive_payment_producer_counts_recipients_and_h2_annualises_dollar
     assert indicator.tolist() == [False, True, True, False, False, False, False, False]
     receipt = json.loads(result.artifacts["preparation"])
     assert receipt["bindings"]["columns"][0]["predicates"][0]["operator"] == "gt"
-    family["positive_payment"] = indicator
+    # Check the producer's ids, then assign by position whatever the table index.
+    assert indicator.index.tolist() == family["family_id"].tolist()
+    family["positive_payment"] = indicator.to_numpy()
 
     references = reference_document(
         [
@@ -2356,7 +2390,8 @@ def test_closed_export_contract_on_one_declared_unit_needs_no_legacy_rule(compos
 
     spec["resources"]["closed_export"]["forbidden"] = ["person_family_id"]
     with pytest.raises(
-        ValueError, match="Export contract export includes columns outside its closed roster"
+        ValueError,
+        match="Export contract export includes columns outside its closed roster",
     ):
         compose_transport_graph(spec, composed.config)
 
