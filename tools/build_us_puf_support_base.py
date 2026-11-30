@@ -655,7 +655,7 @@ _LOCATION_CLONES_BLOCKERS = (
     "build_us_puf_support_base.py requires the household_location_assignment "
     "stage to return its input rows and IDs",
     "build_us_fiscal_refresh_release.py:_qrf_tail_concentration_gate counts "
-    "records, so K copies at weight w / K lower the top-100 share it checks",
+    "records, so a column's top-100 share falls to about 1 / K on K copies",
     "source_runtime.py:_stable_draws keys ACA take-up on tax_unit_id, which "
     "differs on every location copy",
     "the QRF stages for SCF wealth, SIPP vehicle values, auto loans and "

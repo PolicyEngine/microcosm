@@ -345,7 +345,7 @@ def test_block_v1_refuses_location_clones_naming_the_route_a_checks(
         "SCF wealth, SIPP vehicle values, auto loans and education debt",
     ):
         assert blocker in message
-    # These checks now tell location copies apart, so none of them blocks K > 1.
+    # None of these checks blocks K > 1, so the refusal names none of them.
     for check in (
         "support_copy_rank_series",
         "_recipient_predictors",
