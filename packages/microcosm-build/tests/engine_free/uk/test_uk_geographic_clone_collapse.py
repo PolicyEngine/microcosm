@@ -554,3 +554,46 @@ def test_every_collapsing_stage_sees_the_lineage_live_at_it() -> None:
         "spi_housing_shell",
         "uc_capital_coherence",
     ]
+
+
+#: The readers of a row's geographic clone a stage takes its strata from.
+_CLONE_READERS = frozenset(
+    {
+        "clone_strata",
+        "clone_zero_training_fold",
+        "geographic_clone_indices",
+        "record_clone_indices",
+    }
+)
+
+
+def test_a_stage_that_counts_within_each_clone_sees_the_clone_index() -> None:
+    """A finite surface prunes what it does not declare. A stage that takes a
+    statistic within each geographic clone reads each row's clone off the
+    household table, and on a frame without the index every row reads as one
+    clone: the stage would count over every clone and say nothing. So every
+    stage whose module calls a clone reader, and whose surface is finite,
+    declares the clone index live (microcosm#1815): spi_benefit_coherence's
+    anchored residual counted over every clone until its surface carried it.
+    """
+
+    runtime = Path(inspect.getfile(graph_kernels)).parent
+    index = ("household", ladder_clone_index_column("household"))
+    readers = {}
+    for stage, module in graph_kernels._STAGE_MODULES.items():
+        tree = ast.parse((runtime / f"{module}.py").read_text(encoding="utf-8"))
+        if any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in _CLONE_READERS
+            for node in ast.walk(tree)
+        ):
+            readers[stage] = _STAGE_CONSUMES.get(stage)
+    assert "spi_benefit_coherence" in readers
+    assert "frs_take_up" in readers
+    missing = sorted(
+        stage
+        for stage, consumes in readers.items()
+        if consumes is not None and index not in consumes
+    )
+    assert not missing, missing

@@ -445,7 +445,6 @@ _CLONE_ZERO_OPEN = (
     "property_purchases",
     "lcfs_consumption",
     "etb_services",
-    "spi_benefit_coherence",
     "hmrc_cgt_gains_spine",
     "cgt_residential_split",
     "hmrc_cgt_asset_type_spine",

@@ -702,6 +702,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ),
             # The receipt counts support by source household.
             ("household", "source_household_id"),
+            # The UC draw's residual counts within each geographic clone, as
+            # frs_take_up's does; without the index on the stage's surface
+            # the draw would count over every clone (microcosm#1815).
+            ("household", "household_clone_index"),
             ("benunit", "benunit_support_channel"),
             ("benunit", "would_claim_uc"),
         }
