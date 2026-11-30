@@ -17,14 +17,20 @@ household stops the run without ``--allow-partial-geography``). So the test
 gives the population rows a small household table that supports every ladder
 cell, and pins the rows' matrix on that table too.
 
-The pins were measured at ``3316038cc``, before any code moved. Three pins of
-``state_cd`` (the registry, the roles and the receipts) were measured again
-for microcosm#1760, when the district rows took the metadata keys of the
-shared cross-grain operator (``cross_grain_*`` in place of ``state_cd_*``) and
-the receipt took its fields. No target value moved:
+The pins were measured at ``3316038cc``. That is after the declared target
+sets replaced the selection code (``7f4006fff``), and before any other code
+moved. So these bytes hold the later moves: the filter rules, the hold-outs,
+the ladder rows and the compile registers. The declared selection itself is
+held by ``test_us_target_sets.py``, whose registry versions, censuses and
+receipts were measured on main before that change.
+
+Three pins of ``state_cd`` (the registry, the roles and the receipts) were
+measured again for microcosm#1760, when the district rows took the metadata
+keys of the shared cross-grain operator (``cross_grain_*`` in place of
+``state_cd_*``) and the receipt took its fields. No target value moved:
 ``test_us_target_nesting_district.py`` holds each row of that surface, on the
 same feed, to the bits of its old value. The other modes hold no row that the
-operator makes, and their pins are the first ones.
+operator makes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and

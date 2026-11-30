@@ -1467,10 +1467,17 @@ class UKFullHoldoutKernel(KernelBase):
         import microcosm.calibrate.solve as calibrate_solve
         import microcosm.calibrate.target as calibrate_target
         import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
+        import microcosm.calibrate.target_sets as calibrate_target_sets
         from microcosm.frame import table_copies as frame_table_copies
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
-        from .. import cross_grain, gate_battery, holdout, stage_evidence
+        from .. import (
+            cross_grain,
+            declared_registers,
+            gate_battery,
+            holdout,
+            stage_evidence,
+        )
         from . import (
             council_tax_constants,
             cross_grain_declarations,
@@ -1491,6 +1498,7 @@ class UKFullHoldoutKernel(KernelBase):
             size_checkpoint,
             solve_progress,
             support_floor,
+            target_sets,
             target_weights,
             uprating_holds,
             weighted_integrity,
@@ -1562,6 +1570,15 @@ class UKFullHoldoutKernel(KernelBase):
                         gate_battery,
                         stage_evidence,
                         canonical_json,
+                        # The holdout rebuilds the problem inputs
+                        # (graph_targets.reconstruct_uk_full_problem_inputs):
+                        # each row's level comes from the declared level rule
+                        # (calibrate.target_sets through the UK adapter), and
+                        # the support floor's window from the review core
+                        # (microcosm#1759).
+                        calibrate_target_sets,
+                        target_sets,
+                        declared_registers,
                         dependencies=self.capabilities.dependencies,
                     ),
                     # The holdout repeats the solve: it keys on the solve

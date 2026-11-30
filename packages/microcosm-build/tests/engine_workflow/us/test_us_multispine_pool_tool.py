@@ -379,7 +379,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # #931's additions to stochastic_assignment move it again through
             # the seed protocol.
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
-            "spec_sha256": 'b0c27fd29fe3261da8a2ffbeb4a82247cf7be204bbe58873a24484d12f0ccc2d',
+            # microcosm#1728's three declared US resources (target sets, local
+            # target construction and compile registers) move it again.
+            "spec_sha256": '41e481e95db46cadcf303930d671810241560d62f277d173e7de6e38ba7ea7e7',
         },
     }
 
