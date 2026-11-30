@@ -362,11 +362,9 @@ def test_reader_reads_a_table_with_a_column_label_that_is_not_a_string(
 
     table = _mixed_table()
     table[7] = np.arange(ROWS, dtype=np.float64)
-    path = tmp_path / "integer_label.h5"
-    with pd.HDFStore(path, mode="w") as store:
-        store.put("person", table, format="fixed")
+    path = _pandas_table_file(tmp_path, table)
     with pd.HDFStore(path, mode="r") as store:
-        expected = store["person"]
+        expected = read_frame_table(store, "person")
         reader = FixedFrameTableReader(store, "person")
         assert reader.columns == tuple(expected.columns)
         pd.testing.assert_series_equal(

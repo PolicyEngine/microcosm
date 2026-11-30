@@ -448,10 +448,7 @@ def _file_without_a_membership_column(path: Path) -> Path:
 def _file_with_an_empty_family_table(path: Path) -> Path:
     tables = _stored_tables()
     tables["family"] = tables["family"].iloc[:0]
-    with pd.HDFStore(path, mode="w") as store:
-        for entity, table in tables.items():
-            store.put(entity, table, format="fixed")
-    return path
+    return _write_tables(path, tables)
 
 
 def _file_with_negative_weights(path: Path) -> Path:
@@ -560,10 +557,7 @@ def _file_with_inferred_extension_dtypes(path: Path) -> Path:
 def _file_with_an_integer_column_label(path: Path) -> Path:
     tables = _stored_tables()
     tables["household"][7] = 1.5
-    with pd.HDFStore(path, mode="w") as store:
-        for entity, table in tables.items():
-            store.put(entity, table, format="fixed")
-    return path
+    return _write_tables(path, tables)
 
 
 _ACCEPTED_FILES = {
