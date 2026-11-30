@@ -48,7 +48,7 @@ hosts, staging and publication she ruled on 18 November:
 | Probe (step 5) | About 21 GiB peak; about 10 hours; RSS cap 64 GiB | The 2 October probe of the published export ([evidence](evidence/us-export-subsample-design/route-a-p005/README.md)) |
 | Certify stage | The release stage's limits (`CERTIFY_WALL_SECONDS` sets its wall cap) | `route_a.sh` certify config |
 | Disk | About 50 GiB for the base (44 GB of frame checkpoints and a 2.35 GB H5 on 16 September), plus the release's checkpoints | `route_a.sh` base notes |
-| Telemetry | `microcosm-emitter` 0.16.0 or newer on `PATH` (or `MICROCOSM_EMITTER_COMMAND`) | `minimum_emitter_version.json` |
+| Telemetry | `microcosm-emitter` 0.17.0 or newer on `PATH` (or `MICROCOSM_EMITTER_COMMAND`) | `minimum_emitter_version.json` |
 | Secret | `AGENT_SECRET`: an executable that prints the Hugging Face token for `get HUGGING_FACE_TOKEN_MAX` | `with_hf_token.sh` (only with staging on) |
 
 Keep the run alive after logout: launchd on macOS, or tmux or a systemd user

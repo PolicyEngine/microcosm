@@ -12,6 +12,8 @@ import numpy as np
 import pytest
 
 from microcosm.build.us_runtime.engine_lifecycle import (
+    EngineVariableModuleScope,
+    release_engine_simulation,
     temporary_engine_variable_modules,
 )
 from test_support.microcosm_build.us_release_head_to_head_scorer import (
@@ -214,3 +216,413 @@ def test_temporary_variable_modules_clean_up_first_lazy_engine_import(
         assert all(reference() is None for reference in transient_refs)
     finally:
         sys.modules.pop(transient_name, None)
+
+
+def test_an_explicit_scope_spans_calls_and_closes_once(tmp_path) -> None:
+    """The explicit scope removes what was registered between open and close."""
+    variables_dir = tmp_path / "variables"
+    name = "7470001_-123_income_tax"
+    try:
+        scope = EngineVariableModuleScope(variables_dir).open()
+        retained = _register_variable_module(name, variables_dir)
+        assert sys.modules[name].IncomeTax().formula() == 42.0
+        scope.close()
+        gc.collect()
+        assert name not in sys.modules
+        assert all(reference() is None for reference in retained)
+        scope.close()  # Closing again does nothing.
+    finally:
+        sys.modules.pop(name, None)
+
+
+def test_an_unclosed_scope_removes_nothing_when_it_is_collected(tmp_path) -> None:
+    """A scope left open and dropped never removes a later scope's modules.
+
+    A suspended ``temporary_engine_variable_modules`` generator would run its
+    cleanup whenever the garbage collector closed it, removing modules that a
+    later scope registered and still uses.
+    """
+    variables_dir = tmp_path / "variables"
+    abandoned_name = "7480001_-123_income_tax"
+    later_name = "7480002_-123_income_tax"
+    try:
+        abandoned = EngineVariableModuleScope(variables_dir).open()
+        _register_variable_module(abandoned_name, variables_dir)
+        del abandoned
+        later = EngineVariableModuleScope(variables_dir).open()
+        _register_variable_module(later_name, variables_dir)
+        gc.collect()
+        assert later_name in sys.modules
+        assert abandoned_name in sys.modules
+        later.close()
+        assert later_name not in sys.modules
+    finally:
+        sys.modules.pop(abandoned_name, None)
+        sys.modules.pop(later_name, None)
+
+
+def test_closing_an_earlier_scope_keeps_a_later_open_scopes_modules(tmp_path) -> None:
+    """Scopes may close out of order without removing a module still in use."""
+    variables_dir = tmp_path / "variables"
+    earlier_name = "7500001_-123_income_tax"
+    later_name = "7500002_-123_income_tax"
+    try:
+        earlier = EngineVariableModuleScope(variables_dir).open()
+        _register_variable_module(earlier_name, variables_dir)
+        later = EngineVariableModuleScope(variables_dir).open()
+        _register_variable_module(later_name, variables_dir)
+
+        earlier.close()
+        assert earlier_name not in sys.modules
+        assert later_name in sys.modules
+
+        later.close()
+        assert later_name not in sys.modules
+    finally:
+        sys.modules.pop(earlier_name, None)
+        sys.modules.pop(later_name, None)
+
+
+def test_a_scope_collected_while_another_holds_the_lock_does_not_hang(
+    monkeypatch, tmp_path
+) -> None:
+    """A suspended ``with`` scope in a reference cycle can be freed by a garbage
+    collection that runs while another scope, in the same thread, holds the
+    scopes' lock; its cleanup must not wait for that lock for ever."""
+    import threading
+
+    import microcosm.build.us_runtime.engine_lifecycle as lifecycle
+
+    variables_dir = tmp_path / "variables"
+
+    class Holder:
+        pass
+
+    holder = Holder()
+    context = temporary_engine_variable_modules(variables_dir)
+    context.__enter__()
+    holder.context = context
+    holder.itself = holder
+    del holder, context
+
+    real_registrations = lifecycle._registrations
+
+    def collecting_registrations(directory):
+        gc.collect()  # Frees the suspended scope while ``open`` holds the lock.
+        return real_registrations(directory)
+
+    monkeypatch.setattr(lifecycle, "_registrations", collecting_registrations)
+    finished = threading.Event()
+
+    def open_and_close() -> None:
+        EngineVariableModuleScope(variables_dir).open().close()
+        finished.set()
+
+    thread = threading.Thread(target=open_and_close, daemon=True)
+    thread.start()
+    thread.join(10)
+    assert finished.is_set()
+
+
+def test_a_scope_closing_never_puts_back_a_module_another_scope_removed(
+    monkeypatch, tmp_path
+) -> None:
+    """A garbage collection during one scope's close can free a suspended scope
+    whose cleanup removes a module; the first scope must not then put it back."""
+    import microcosm.build.us_runtime.engine_lifecycle as lifecycle
+
+    variables_dir = tmp_path / "variables"
+    name = "7520001_-123_income_tax"
+
+    class Holder:
+        pass
+
+    try:
+        holder = Holder()
+        context = temporary_engine_variable_modules(variables_dir)
+        context.__enter__()
+        holder.context = context
+        holder.itself = holder
+        _register_variable_module(name, variables_dir)
+        explicit = EngineVariableModuleScope(variables_dir).open()
+        del holder, context
+
+        real_registrations = lifecycle._registrations
+
+        def registrations_then_collect(directory):
+            found = real_registrations(directory)
+            gc.collect()  # Frees the suspended scope, which removes the module.
+            return found
+
+        monkeypatch.setattr(lifecycle, "_registrations", registrations_then_collect)
+        explicit.close()
+        assert name not in sys.modules
+    finally:
+        sys.modules.pop(name, None)
+
+
+def test_an_earlier_scope_closing_keeps_a_later_open_scopes_reregistered_module(
+    tmp_path,
+) -> None:
+    """Core names modules after id(system), so a new system can take a dead one's
+    name. An earlier scope's snapshot of the old module must not replace the
+    module a later, still-open scope registered under that name."""
+    variables_dir = tmp_path / "variables"
+    name = "7530001_-123_income_tax"
+    try:
+        stale = _variable_module(name, variables_dir)
+        sys.modules[name] = stale
+        earlier = EngineVariableModuleScope(variables_dir).open()
+        later = EngineVariableModuleScope(variables_dir).open()
+        current = _variable_module(name, variables_dir)
+        sys.modules[name] = current
+
+        earlier.close()
+        assert sys.modules[name] is current
+
+        later.close()
+        assert sys.modules[name] is stale
+    finally:
+        sys.modules.pop(name, None)
+
+
+# policyengine-us 2.2.1's cache of rules pinned to earlier federal law, kept
+# by New York's pre-2024 credit formulas (``policyengine_us.tools.pinned_tbs``).
+_PINNED_RULES_MODULE = "policyengine_us.tools.pinned_tbs"
+
+
+class _StandInSystem:
+    """A tax-benefit system stand-in that, like the engine's, takes weak references."""
+
+    simulation = None
+
+
+def _stand_in_simulation(system, **branches) -> SimpleNamespace:
+    return SimpleNamespace(
+        tax_benefit_system=system,
+        branches=dict(branches),
+        baseline=None,
+        parent_branch=None,
+        populations={},
+    )
+
+
+def _install_pinned_rules_cache(monkeypatch, cache) -> ModuleType:
+    module = ModuleType(_PINNED_RULES_MODULE)
+    module._PINNED_TBS_CACHE = cache
+    monkeypatch.setitem(sys.modules, _PINNED_RULES_MODULE, module)
+    return module
+
+
+def _pinned_entry(base: _StandInSystem) -> tuple:
+    """An entry as policyengine-us 2.2.1 stores it: weak base, weak tree, clone."""
+    clone = _StandInSystem()
+    clone.simulation = base.simulation
+    return (weakref.ref(base), weakref.ref(_StandInSystem()), clone)
+
+
+def test_release_drops_rules_pinned_from_the_released_simulation_and_its_branches(
+    monkeypatch,
+) -> None:
+    """A finished engine's pinned copy of the rules goes with it; others stay.
+
+    The clone is held strongly by the cache entry and keeps the engine it was
+    made in through its copied ``simulation`` attribute, so the entry has to
+    go for either to be freed. A live engine's entry stays, so its next lookup
+    still finds its copy.
+    """
+    own_system, branch_system, baseline_system, live_system = (
+        _StandInSystem() for _ in range(4)
+    )
+    branch = _stand_in_simulation(branch_system)
+    simulation = _stand_in_simulation(own_system, pre_tcja_ctc=branch)
+    simulation.baseline = _stand_in_simulation(baseline_system)
+    branch.parent_branch = simulation
+    simulation.baseline.parent_branch = simulation
+    # A clone copies its base system's ``simulation``: the engine it was made in.
+    own_system.simulation = simulation
+    branch_system.simulation = branch
+    baseline_system.simulation = simulation.baseline
+    live_simulation = _stand_in_simulation(live_system)
+    live_system.simulation = live_simulation
+    own_entry = _pinned_entry(own_system)
+    cache = {
+        "ny_pre_tcja_ctc": own_entry,
+        "from_a_branch": _pinned_entry(branch_system),
+        "from_the_baseline_branch": _pinned_entry(baseline_system),
+        # policyengine-us 2.88.6 holds every part of an entry weakly.
+        "weak_only": (
+            weakref.ref(own_system),
+            weakref.ref(_StandInSystem()),
+            weakref.WeakValueDictionary(),
+            weakref.ref(own_entry[2]),
+        ),
+        "from_a_live_engine": _pinned_entry(live_system),
+    }
+    live_entry = cache["from_a_live_engine"]
+    clone_reference = weakref.ref(own_entry[2])
+    own_system_reference = weakref.ref(own_system)
+    _install_pinned_rules_cache(monkeypatch, cache)
+    del own_entry
+
+    release_engine_simulation(simulation)
+
+    assert cache == {"from_a_live_engine": live_entry}
+    del simulation, branch, own_system, branch_system, baseline_system
+    gc.collect()
+    assert clone_reference() is None
+    assert own_system_reference() is None
+
+
+def test_release_drops_rules_pinned_in_branches_a_formula_already_removed(
+    monkeypatch,
+) -> None:
+    """A copy made in a branch that is no longer in ``branches`` goes too.
+
+    policyengine-us's marginal tax rate formula makes a branch for each of
+    its first ``marginal_tax_rate_adults`` adults (``mtr_for_adult_1``, ...),
+    computes household income in it (reaching New York's pinned lookup) and
+    deletes the branch, so the release never walks that branch's system. The copy's
+    ``simulation`` names the deleted branch, whose ``parent_branch`` leads to
+    the released simulation, directly or through a walked branch.
+    """
+    own_system, kept_branch_system = _StandInSystem(), _StandInSystem()
+    kept_branch = _stand_in_simulation(kept_branch_system)
+    simulation = _stand_in_simulation(own_system, kept=kept_branch)
+    kept_branch.parent_branch = simulation
+    own_system.simulation = simulation
+    kept_branch_system.simulation = kept_branch
+
+    def deleted_branch_of(parent) -> _StandInSystem:
+        system = _StandInSystem()
+        deleted = _stand_in_simulation(system)
+        deleted.parent_branch = parent
+        system.simulation = deleted
+        return system
+
+    looping_system = _StandInSystem()
+    looping_simulation = _stand_in_simulation(looping_system)
+    looping_simulation.parent_branch = looping_simulation
+    looping_system.simulation = looping_simulation
+    finished_base = deleted_branch_of(simulation)
+    cache = {
+        "deleted_branch": _pinned_entry(deleted_branch_of(simulation)),
+        "deleted_branch_of_a_branch": _pinned_entry(deleted_branch_of(kept_branch)),
+        # A base already collected: the clone still names where it was made.
+        "dead_base_made_here": _pinned_entry(finished_base),
+        "unrelated_with_a_parent_loop": _pinned_entry(looping_system),
+    }
+    finished_base.simulation.tax_benefit_system = None
+    del finished_base
+    gc.collect()
+    assert cache["dead_base_made_here"][0]() is None
+    unrelated_entry = cache["unrelated_with_a_parent_loop"]
+    _install_pinned_rules_cache(monkeypatch, cache)
+
+    release_engine_simulation(simulation)
+
+    assert cache == {"unrelated_with_a_parent_loop": unrelated_entry}
+
+
+def test_release_drops_rules_pinned_in_a_simulation_without_a_system(
+    monkeypatch,
+) -> None:
+    """The match by where a copy was made does not need a walked system."""
+    simulation = _stand_in_simulation(None)
+    base = _StandInSystem()
+    base.simulation = simulation
+    cache = {"made_here": _pinned_entry(base)}
+    _install_pinned_rules_cache(monkeypatch, cache)
+
+    release_engine_simulation(simulation)
+
+    assert cache == {}
+
+
+class _ClonePropertyRaises:
+    """A clone whose ``simulation`` attribute raises when read."""
+
+    @property
+    def simulation(self):
+        raise RuntimeError("an engine attribute that raises")
+
+
+def _caches_the_release_leaves_alone(case: str, live_simulation):
+    """A fresh cache of each shape the release must not change.
+
+    ``live_simulation`` is an engine that is not being released.
+    """
+    dead_base = _StandInSystem()
+    dead_base.simulation = live_simulation
+    dead_entry = _pinned_entry(dead_base)
+    del dead_base
+    live_base = _StandInSystem()
+    collected_clone = _StandInSystem()
+    dead_proxy = weakref.proxy(collected_clone)
+    del collected_clone
+    return {
+        "no-cache-attribute": None,
+        "cache-not-a-dict": [("ny_pre_tcja_ctc",)],
+        "unrecognised-or-dead-entries": {
+            "not_a_tuple": ["entry"],
+            "empty": (),
+            "not_weak": ("base", "tree", "clone"),
+            "dead_base_made_elsewhere": dead_entry,
+        },
+        "clones-that-raise": {
+            "dead_proxy": (weakref.ref(live_base), None, dead_proxy),
+            "raising_attribute": (
+                weakref.ref(live_base),
+                None,
+                _ClonePropertyRaises(),
+            ),
+            # Not an entry the release recognises; it keeps the base alive.
+            "holds_the_live_base": live_base,
+        },
+    }[case]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no-cache-attribute",
+        "cache-not-a-dict",
+        "unrecognised-or-dead-entries",
+        "clones-that-raise",
+    ],
+)
+def test_release_leaves_pinned_rules_caches_it_does_not_recognise_alone(
+    monkeypatch, case
+) -> None:
+    """Other engine versions and stand-ins pass through unchanged."""
+    system = _StandInSystem()
+    simulation = _stand_in_simulation(system)
+    system.simulation = simulation
+    live_system = _StandInSystem()
+    live_simulation = _stand_in_simulation(live_system)
+    live_system.simulation = live_simulation
+    cache = _caches_the_release_leaves_alone(case, live_simulation)
+    module = _install_pinned_rules_cache(monkeypatch, cache)
+    if cache is None:
+        del module._PINNED_TBS_CACHE
+    before = None if cache is None else type(cache)(cache)
+
+    release_engine_simulation(simulation)
+
+    if cache is None:
+        assert not hasattr(module, "_PINNED_TBS_CACHE")
+    else:
+        assert cache == before
+
+
+def test_release_without_the_engines_pinned_rules_module(monkeypatch) -> None:
+    """An engine-free process, or an engine without the cache, needs nothing."""
+    monkeypatch.delitem(sys.modules, _PINNED_RULES_MODULE, raising=False)
+    system = _StandInSystem()
+    simulation = _stand_in_simulation(system)
+    system.simulation = simulation
+
+    release_engine_simulation(simulation)
+
+    assert system.simulation is None
+    assert _PINNED_RULES_MODULE not in sys.modules

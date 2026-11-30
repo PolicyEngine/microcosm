@@ -32,8 +32,21 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # kernels' bytes too.
     # microcosm#1641's docstring and comment wording in solve and ssi_take_up
     # moves it again.
+    # The in-place QRF leaf array moves the fit kernels' bytes again.
+    # The ACS transfer fitting and drawing one QRF target at a time moves it
+    # again (acs_transfer's attested bytes; no draw changes).
+    # The QRF draw's default thread count, joblib.cpu_count() in
+    # microcosm.fit.qrf, moves the fit kernels' bytes again.
+    # calibrate's return_frame option in solve moves it again.
+    # microcosm#1686's shared SIPP person-file read moves it again.
+    # The SIPP 2023 donor download tag and the financial-asset cache lookup
+    # move it again.
+    # Importing torch inside the solve functions that use it, and the QRF chain
+    # passing its workers a lock-file check record, move it again.
+    # #931's additions to stochastic_assignment move it again.
+    # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
     assert first.spec_sha256 == (
-        "18d8a98e67b84f2f35eab47288bd3ee01bedab57164d56ec762d1f90fb42be92"
+        '7828d622ccf20a7a4f568be9292db0ba060b89bf5a179f1633e020889720322e'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

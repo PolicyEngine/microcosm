@@ -303,42 +303,32 @@ def test_agi_engine_inputs_are_the_static_closure_of_agi(check) -> None:
     assert check.agi_engine_inputs(_Index()) == {"age", "employment_income_before_lsr"}
 
 
-@dataclass(frozen=True)
-class _EdgeClosure:
-    input_leaves: tuple[str, ...]
-    edges: tuple[tuple[str, str], ...]
+def _formula_variable(formula) -> SimpleNamespace:
+    return SimpleNamespace(
+        get_formula=lambda period: formula, adds=None, subtracts=None
+    )
 
 
-def test_agi_engine_inputs_stop_at_a_deduction_the_year_does_not_list(check) -> None:
-    """Past an unread deduction the walk reads nothing; a leaf it reaches by
-    another path stays."""
+def test_the_probe_runs_a_formula_as_a_pass_without_a_reform(check) -> None:
+    """The probe's simulation has no baseline, as an engine pass without a
+    reform has none (R2's and the check's): a behavioral response that returns
+    then reads nothing, while asking the simulation anything else, or reading
+    a variable, is a read."""
 
-    class _Index:
-        def variable_dependency_closure(self, name):
-            assert name == "adjusted_gross_income"
-            return _EdgeClosure(
-                input_leaves=("age", "employment_income_before_lsr", "takes_up_x"),
-                edges=(
-                    ("adjusted_gross_income", "irs_gross_income"),
-                    ("adjusted_gross_income", "charitable_contributions_ald"),
-                    ("irs_gross_income", "employment_income_before_lsr"),
-                    ("charitable_contributions_ald", "tax_unit_itemizes"),
-                    ("tax_unit_itemizes", "takes_up_x"),
-                    ("tax_unit_itemizes", "age"),
-                    ("irs_gross_income", "age"),
-                ),
-            )
+    def responds(population, period, parameters):
+        if population.simulation.baseline is None:
+            return 0
+        return population("household_net_income", period)
 
-    unread = ("charitable_contributions_ald",)
-    assert check.agi_engine_inputs(_Index(), unread=unread) == {
-        "age",
-        "employment_income_before_lsr",
-    }
-    assert check.agi_engine_inputs(_Index()) == {
-        "age",
-        "employment_income_before_lsr",
-        "takes_up_x",
-    }
+    def branches(population, period, parameters):
+        return population.simulation.get_branch("baseline")
+
+    def reads(population, period, parameters):
+        return population("household_net_income", period)
+
+    assert check._reads_nothing(_formula_variable(responds), "2024", None)
+    assert not check._reads_nothing(_formula_variable(branches), "2024", None)
+    assert not check._reads_nothing(_formula_variable(reads), "2024", None)
 
 
 def _stub_release(frame: Frame) -> SimpleNamespace:

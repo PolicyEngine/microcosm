@@ -152,7 +152,7 @@ def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
     enrolled = 0
     aggregate_periods = []
     for position in range(frame.n("household")):
-        batch_frame = builder._select_households_by_position(
+        batch_frame = builder.select_households_by_position(
             frame, np.asarray([position], dtype=np.int64)
         )
         simulation = Microsimulation(

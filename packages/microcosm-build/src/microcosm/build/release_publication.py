@@ -2,7 +2,7 @@
 
 A release whose builds can publish into their own folders (the UK national
 and dense releases, each UK local-area release that the dataset registry
-names, and the US releases, which
+names, the US releases and BE's releases, which
 ``microcosm.data.contract.publishes_to_build_folder`` names) is handed to the
 separately installed emitter with the interface's ``publish_release`` call.
 Microcosm decides what the build contains and checks it with the release
@@ -18,9 +18,9 @@ while one exists. So the command lists the repository's files first and
 refuses, before any emitter starts, while any pointer file is there: in a
 repository without ``releases.json`` it says the switch has not run, since
 the loader follows those files and the switch reads them, and in one with
-it, that the file appeared after the switch and should be removed. The
-tagged publisher refuses these releases, and any repository that has
-``releases.json``.
+it, that the file appeared after the switch and should be removed. No
+other command publishes a release: the tagged publisher, which committed,
+tagged and wrote pointer files on the Hub directly, is gone.
 
 ``microcosm-withdraw-release-build`` (:func:`withdraw_release_build`) names a
 published build by its repository, release and build and hands its
@@ -37,8 +37,10 @@ the release's current build requested after it landed first.
 
 A publication names its build for the collector (:func:`collector_provenance`),
 so the emitter, whose collector submissions are on, submits the build's
-calibration diagnostics, with its build and release manifests, to the
-collector after the release commit, under the build's folder
+calibration diagnostics, with its build and release manifests and, when the
+release has them, its ``parent_build_manifest.json`` and
+``reform_validation.json`` (emitter 0.17.0 and later), to the collector after
+the release commit, under the build's folder
 ``releases/<release>/<build>``. Once the publication has landed, the command
 waits for the collector to accept them before it closes its emitter, which
 starts no new submission once it is closing, and prints the collector's
@@ -105,6 +107,7 @@ from microcosm_emitter_interface.publication import (
 from microcosm_emitter_interface.releases import is_pointer_file
 
 from microcosm.build.collector_submissions import (
+    BE_COLLECTOR_COUNTRY_CODE,
     COLLECTOR_RECEIPT_POLL_SECONDS,
     COLLECTOR_SUBMISSION_WAIT_SECONDS,
     UK_COLLECTOR_COUNTRY_CODE,
@@ -114,14 +117,18 @@ from microcosm.build.collector_submissions import (
 )
 from microcosm.build.staging_dataset import hub_offline, write_access_problem
 from microcosm.build.telemetry_emitter import start_bundle_emitter
-from microcosm.data.contract import US_RELEASES, publishes_to_build_folder
-from microcosm.data.publish_cli import publication_refusal
+from microcosm.data.contract import (
+    US_RELEASES,
+    is_be_release,
+    publishes_to_build_folder,
+)
 from microcosm.data.release import (
     TAGGED_RELEASE_ADVICE,
     BuildFolderRelease,
     build_folder_identity,
     not_a_build_folder_release_reason,
     prepare_build_folder_release,
+    publication_refusal,
 )
 from microcosm.data.releases_record import RELEASES_RECORD_PATH
 
@@ -266,20 +273,29 @@ def collector_provenance(release: str, build: str) -> CollectorProvenance | None
     dense releases, and each local-area release that the dataset registry
     names) used licensed microdata, so the collector keeps its Orrery outputs
     private; a US build is published in the public US repository, so it used
-    none whose licence keeps its outputs private. None for a release whose
-    builds do not publish into their own folders, a UK local-area release
-    that the registry does not name among them. The interface raises
-    ``ValueError`` for a build ID it does not accept.
+    none whose licence keeps its outputs private. A BE build is named with
+    BE's own country code. Its inputs carry no restricting licence, but it
+    is published in BE's private repository and making any of it public is
+    Max's decision, so it too is reported with ``licensed_data`` true: here
+    the flag keeps the collector's Orrery outputs of the build private, as
+    for a UK build. Under the collector's rules a build's calibration tree
+    may be public either way. None for a release whose builds do not publish into
+    their own folders, a UK local-area release that the registry does not
+    name among them. The interface raises ``ValueError`` for a build ID it
+    does not accept.
     """
     if not publishes_to_build_folder(release):
         return None
-    us_build = release in US_RELEASES
+    if release in US_RELEASES:
+        country_code, licensed_data = US_COLLECTOR_COUNTRY_CODE, False
+    elif is_be_release(release):
+        country_code, licensed_data = BE_COLLECTOR_COUNTRY_CODE, True
+    else:
+        country_code, licensed_data = UK_COLLECTOR_COUNTRY_CODE, True
     return CollectorProvenance(
-        country_code=US_COLLECTOR_COUNTRY_CODE
-        if us_build
-        else UK_COLLECTOR_COUNTRY_CODE,
+        country_code=country_code,
         build_id=build,
-        licensed_data=not us_build,
+        licensed_data=licensed_data,
         release=release,
     )
 
@@ -620,8 +636,7 @@ def _refuse_recertification_as_current(release_dir: Path | str) -> None:
     """Refuse to make a compatibility recertification its release's current build.
 
     A recertification republishes its parent's data under a wider
-    compatibility claim. As with the tagged publisher, which never moved
-    ``latest.json`` to one, it is published without becoming current, and
+    compatibility claim, so it is published without becoming current, and
     consumers load it with ``build=``.
     """
     from microcosm.data import compatibility_recertification
@@ -658,8 +673,8 @@ def publish_release_build(
     emitter starts, when the repository still has ``latest*.json`` pointer
     files; it hands nothing over unless the emitter's write-access check
     passes. A recertification is handed over only once the Hub shows its
-    parent published with the manifest it carries, as the tagged publisher
-    required, and never with ``make_current``. Once the publication has
+    parent published with the manifest it carries, and never with
+    ``make_current``. Once the publication has
     landed, it waits at most ``collector_wait_seconds`` for the collector to
     accept the build's submissions.
     """
@@ -836,8 +851,9 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Publish a build of a release whose builds publish into their own "
             "folders (the UK national and dense releases, each UK local-area "
-            "release the dataset registry names, and the US releases) through "
-            "the emitter, or make a published build current. " + TAGGED_RELEASE_ADVICE
+            "release the dataset registry names, the US releases and BE's "
+            "releases) through the emitter, or make a published build current. "
+            + TAGGED_RELEASE_ADVICE
         ),
     )
     parser.add_argument("release_dir", type=Path, help="The local release directory.")
@@ -965,9 +981,9 @@ def _claim_records(release_dir: Path) -> dict[str, Any]:
 
 
 def _print_claim_records(records: Mapping[str, Any]) -> None:
-    """Say a build's compatibility records on stderr, as the tagged command
-    did, on the preflight and on publication, which needs no preflight
-    first; the preflight's verdict on stdout carries them too."""
+    """Say a build's compatibility records on stderr, on the preflight and
+    on publication, which needs no preflight first; the preflight's verdict
+    on stdout carries them too."""
     if "narrowed_claims" in records:
         print(
             "note: this build records a compatibility narrowing from an "

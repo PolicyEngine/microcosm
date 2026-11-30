@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.uk_runtime.national_frame import UK_TOTAL_COLUMNS
 from microcosm.build.uk_runtime.terminal_gates import (
     UK_DEFAULT_ZERO_WEIGHT_STRATA,
     UKInputMassParityPolicy,
@@ -494,16 +495,25 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
     # disability carriers, the salary-sacrifice pre-conversion pay carrier,
     # the landlord carrier, the FRS bonus carrier (microcosm#1340), the
     # in-household care hours carrier (microcosm#1418), the admin UC limited
-    # capability carrier (microcosm#1095, Y1), the limiting condition carrier
-    # its imputation reads (PolicyEngine/microcosm#1663), the company car carriers
-    # (PolicyEngine/uk-autumn-budget-dashboard-2026#316), the value the
-    # regional home values replaced (microcosm#1112) and the household ISA
-    # totals policyengine-uk sums from the person balances (microcosm#1415),
-    # and nothing else.
+    # capability carrier (microcosm#1095, Y1), the admin UC housing element
+    # carrier (B1 of microcosm#1710), the limiting condition carrier
+    # its imputation reads (PolicyEngine/microcosm#1663), the UC claim recency
+    # carrier (microcosm#1095), the company car carriers
+    # (PolicyEngine/uk-autumn-budget-dashboard-2026#316), the WAS chain's kept
+    # draw of the main residence (microcosm#1112, microcosm#931), the household
+    # ISA totals policyengine-uk sums from the person balances
+    # (microcosm#1415), the root's area-conditioning carriers (microcosm#931)
+    # and the council-tax localisation's two carriers, each bill's provenance
+    # and the paid bill kept from before the localisation (microcosm#931), and
+    # nothing else.
+    from microcosm.build.uk_runtime.frs_council_tax import (
+        FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN,
+    )
     from microcosm.build.uk_runtime.frs_disability import (
         UK_INTERNAL_DISABILITY_REPORTED_COLUMNS,
     )
     from microcosm.build.uk_runtime.frs_spine import (
+        FRS_AREA_CONDITIONING_COLUMNS,
         FRS_BONUS_CARRIER_COLUMN,
         FRS_CARE_RECIPIENTS_COLUMN,
         FRS_COMPANY_CAR_CARRIER_COLUMNS,
@@ -511,11 +521,16 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
         FRS_IN_HOUSEHOLD_CARE_HOURS_COLUMN,
         FRS_LANDLORD_CARRIER_COLUMN,
         FRS_UC_CARER_ELEMENT_COLUMN,
+        FRS_UC_CLAIM_MONTHS_COLUMN,
+        FRS_UC_HOUSING_ELEMENT_COLUMN,
         FRS_UC_LCW_STATUS_COLUMN,
     )
     from microcosm.build.uk_runtime.property_localisation import RANK_BASIS_COLUMN
     from microcosm.build.uk_runtime.salary_sacrifice import (
         SALSAC_PRE_CONVERSION_PAY_COLUMN,
+    )
+    from microcosm.build.uk_runtime.spine_council_tax import (
+        COUNCIL_TAX_FRS_BILL_COLUMN,
     )
 
     dropped = {
@@ -536,14 +551,231 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
         | {f"person.{FRS_IN_HOUSEHOLD_CARE_HOURS_COLUMN}"}
         | {f"person.{FRS_CARE_RECIPIENTS_COLUMN}"}
         | {f"person.{FRS_UC_LCW_STATUS_COLUMN}"}
+        | {f"person.{FRS_UC_HOUSING_ELEMENT_COLUMN}"}
         | {f"person.{FRS_CONDITION_LIMITS_COLUMN}"}
         | {f"person.{FRS_UC_CARER_ELEMENT_COLUMN}"}
+        | {f"benunit.{FRS_UC_CLAIM_MONTHS_COLUMN}"}
         | {f"person.{column}" for column in FRS_COMPANY_CAR_CARRIER_COLUMNS}
         | {f"household.{RANK_BASIS_COLUMN}"}
         | {"household.cash_isa", "household.stocks_and_shares_isa"}
+        | {f"household.{column}" for column in FRS_AREA_CONDITIONING_COLUMNS}
+        | {
+            f"household.{FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN}",
+            f"household.{COUNCIL_TAX_FRS_BILL_COLUMN}",
+        }
     )
     # A frame without the column passes through untouched.
     assert uk_release_export_frame(exported) is exported
+
+
+def test_the_release_boundary_drops_the_root_area_conditioning_carriers() -> None:
+    """The root's IMD decile and band flag leave at the release boundary
+    (microcosm#931): they are no engine inputs, and the clone-first spine's
+    area assignment is their only reader. Every other column stays."""
+    import numpy as np
+    import pandas as pd
+
+    from microcosm.build.uk_runtime.frs_spine import (
+        FRS_AREA_CONDITIONING_COLUMNS,
+        FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN,
+        FRS_IMD_DECILE_COLUMN,
+    )
+    from microcosm.build.uk_runtime.national_frame import (
+        UK_RELEASE_EXPORT_DROPPED_COLUMNS,
+        uk_national_frame,
+        uk_release_export_frame,
+    )
+    from microcosm.build.uk_runtime.terminal_gates import uk_export_candidate_columns
+
+    assert set(FRS_AREA_CONDITIONING_COLUMNS) <= set(
+        UK_RELEASE_EXPORT_DROPPED_COLUMNS["household"]
+    )
+    frame = uk_national_frame(
+        person=pd.DataFrame(
+            {
+                "person_id": [1, 2],
+                "person_benunit_id": [1, 2],
+                "person_household_id": [1, 2],
+                "age": [30, 40],
+            }
+        ),
+        benunit=pd.DataFrame({"benunit_id": [1, 2]}),
+        household=pd.DataFrame(
+            {
+                "household_id": [1, 2],
+                "region": ["LONDON", "WALES"],
+                "council_tax_band": ["D", "I"],
+                FRS_IMD_DECILE_COLUMN: np.asarray([0, 4], dtype="int64"),
+                FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN: [False, True],
+            }
+        ),
+        time_period="2024",
+        household_weights=np.asarray([1.0, 2.0]),
+    )
+
+    exported = uk_release_export_frame(frame)
+
+    household = exported.table("household")
+    assert set(FRS_AREA_CONDITIONING_COLUMNS).isdisjoint(household.columns)
+    assert household["council_tax_band"].tolist() == ["D", "I"]
+    assert {
+        f"household.{column}" for column in FRS_AREA_CONDITIONING_COLUMNS
+    }.isdisjoint(uk_export_candidate_columns(exported))
+    # The spine keeps them: the boundary drops them from the export alone.
+    assert set(FRS_AREA_CONDITIONING_COLUMNS) <= set(frame.table("household").columns)
+
+
+def test_the_release_boundary_drops_the_council_tax_localisations_carriers() -> None:
+    """Each bill's provenance from frs_council_tax and the paid bill
+    council_tax_localise keeps from before it localises leave at the release
+    boundary on the dense and the national lines (microcosm#931): they are no
+    engine inputs, the localisation and the WAS chain's bill predictor their
+    only readers, and neither is a reviewed extra of the export surface. The
+    localised bill, rebate and reduction stay."""
+    import numpy as np
+    import pandas as pd
+
+    from microcosm.build.uk_runtime.frs_council_tax import (
+        FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN,
+        FRS_COUNCIL_TAX_BILL_PROVENANCE_VALUES,
+    )
+    from microcosm.build.uk_runtime.national_frame import (
+        UK_RELEASE_EXPORT_DROPPED_COLUMNS,
+        uk_national_frame,
+        uk_release_export_frame,
+    )
+    from microcosm.build.uk_runtime.spine_council_tax import (
+        COUNCIL_TAX_FRS_BILL_COLUMN,
+    )
+    from microcosm.build.uk_runtime.terminal_gates import (
+        UK_ALLOWED_EXTRA_EXPORT_COLUMNS,
+        uk_export_candidate_columns,
+    )
+
+    carriers = (FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN, COUNCIL_TAX_FRS_BILL_COLUMN)
+    assert set(carriers) <= set(UK_RELEASE_EXPORT_DROPPED_COLUMNS["household"])
+    assert not {f"household.{column}" for column in carriers} & set(
+        UK_ALLOWED_EXTRA_EXPORT_COLUMNS
+    )
+    frame = uk_national_frame(
+        person=pd.DataFrame(
+            {
+                "person_id": [1, 2],
+                "person_benunit_id": [1, 2],
+                "person_household_id": [1, 2],
+                "age": [30, 40],
+                "council_tax_benefit_reported": [0.0, 120.0],
+            }
+        ),
+        benunit=pd.DataFrame({"benunit_id": [1, 2]}),
+        household=pd.DataFrame(
+            {
+                "household_id": [1, 2],
+                "region": ["LONDON", "WALES"],
+                "council_tax": [1_500.0, 1_000.0],
+                "council_tax_rebate": [0.0, 120.0],
+                FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN: pd.Series(
+                    list(FRS_COUNCIL_TAX_BILL_PROVENANCE_VALUES[:2]),
+                    dtype=pd.StringDtype("python"),
+                ),
+                COUNCIL_TAX_FRS_BILL_COLUMN: [1_400.0, 900.0],
+            }
+        ),
+        time_period="2024",
+        household_weights=np.asarray([1.0, 2.0]),
+    )
+
+    for line in ("local", "national", None):
+        exported = uk_release_export_frame(frame, line=line)
+        household = exported.table("household")
+        assert set(carriers).isdisjoint(household.columns), line
+        assert {f"household.{column}" for column in carriers}.isdisjoint(
+            uk_export_candidate_columns(exported)
+        ), line
+        assert household["council_tax"].tolist() == [1_500.0, 1_000.0], line
+        assert household["council_tax_rebate"].tolist() == [0.0, 120.0], line
+        assert exported.table("person")["council_tax_benefit_reported"].tolist() == [
+            0.0,
+            120.0,
+        ], line
+    # The spine keeps them: the boundary drops them from the export alone.
+    assert set(carriers) <= set(frame.table("household").columns)
+
+
+def test_what_a_national_release_of_a_one_clone_spine_exports_is_allow_listed() -> None:
+    """The national allow-list pin (microcosm#931), on the reference model of
+    microcosm#1095. A national release of a geography-first spine of one
+    clone keeps every lineage column but the geographic clone indices, and
+    every column the spine's clone, key and area stages write, the three area
+    codes under the consumers' names. The export-surface gate compares with
+    the current build of the national line, which exports the lineage and
+    build-id columns already, so UK_ALLOWED_EXTRA_EXPORT_COLUMNS reviews only
+    what the spine adds beyond them: the area columns and the geography key.
+    The national line needs no list change. The clone indices stay in the
+    list, as the dense line's lineage."""
+    from microcosm.build.uk_runtime.atomic_area_conditioning import (
+        UK_SPINE_AREA_COLUMNS,
+    )
+    from microcosm.build.uk_runtime.geographic_clones import (
+        GEOGRAPHY_HOUSEHOLD_KEY_COLUMN,
+        UK_GEOGRAPHIC_SOURCE_COLUMNS,
+        ladder_clone_index_column,
+    )
+    from microcosm.build.uk_runtime.geography_ladder import (
+        UK_EXPORT_AREA_CODE_COLUMNS,
+    )
+    from microcosm.build.uk_runtime.household_lineage import (
+        UK_HOUSEHOLD_LINEAGE_COLUMNS,
+    )
+    from microcosm.build.uk_runtime.national_frame import (
+        UK_BUILD_IDENTIFIER_COLUMNS,
+        uk_release_export_frame,
+    )
+    from microcosm.build.uk_runtime.terminal_gates import (
+        UK_ALLOWED_EXTRA_EXPORT_COLUMNS,
+        uk_export_candidate_columns,
+    )
+    from test_support.microcosm_build.uk_full_population_graph import (
+        source_frame,
+        spine_frame,
+    )
+
+    allowed = set(UK_ALLOWED_EXTRA_EXPORT_COLUMNS)
+    clone_indices = {
+        f"{entity}.{ladder_clone_index_column(entity)}"
+        for entity in ("person", "benunit", "household")
+    }
+    before = uk_export_candidate_columns(
+        uk_release_export_frame(source_frame(), line="national")
+    )
+    after = uk_export_candidate_columns(
+        uk_release_export_frame(spine_frame(1), line="national")
+    )
+    lineage = {
+        f"household.{column}"
+        for column in (
+            *UK_HOUSEHOLD_LINEAGE_COLUMNS,
+            *UK_GEOGRAPHIC_SOURCE_COLUMNS,
+            GEOGRAPHY_HOUSEHOLD_KEY_COLUMN,
+        )
+    } - clone_indices
+    lineage |= {
+        f"{entity}.{column}" for entity, column in UK_BUILD_IDENTIFIER_COLUMNS.items()
+    }
+    areas = {
+        f"household.{UK_EXPORT_AREA_CODE_COLUMNS.get(column, column)}"
+        for column in (
+            *UK_SPINE_AREA_COLUMNS,
+            "local_authority",
+            "in_rural_fuel_duty_relief_area",
+        )
+    }
+    assert lineage | areas <= after
+    assert areas | {f"household.{GEOGRAPHY_HOUSEHOLD_KEY_COLUMN}"} <= allowed
+    assert not clone_indices & after
+    assert clone_indices <= allowed
+    added = after - before
+    assert added - lineage <= allowed, sorted(added - lineage - allowed)
 
 
 def test_no_spine_column_writes_an_input_signed_at_the_engine_default() -> None:
@@ -719,10 +951,8 @@ def test_committed_target_fit_register_retains_only_live_deferrals() -> None:
     # fails the deferral as stale.
     assert set(register) == {
         "dwp/uc_payment_dist/COUPLE_WITH_CHILDREN_annual_payment_19_200_to_20_400@2025",
-        "hmrc.spi.employment_income.count_by_self_employment_income_band.band_1000_2000@2025",
         "hmrc.spi.savings_interest_income.amount_by_total_income_band.band_12570@2025",
         "hmrc.spi.savings_interest_income.amount_by_total_income_band.band_15000@2025",
-        "hmrc.spi.savings_interest_income.amount_by_total_income_band.band_20000@2025",
         "hmrc.spi_region.taxpayers_by_region_200000_plus@S92000003@2025",
         "hmrc/dividend_income_income_band_20_000_to_30_000@2025",
         "hmrc/dividend_income_income_band_30_000_to_40_000@2025",
@@ -732,8 +962,6 @@ def test_committed_target_fit_register_retains_only_live_deferrals() -> None:
         "hmrc/private_pension_income_income_band_12_570_to_15_000@2025",
         "hmrc/property_income_income_band_12_570_to_15_000@2025",
         "hmrc/property_income_income_band_15_000_to_20_000@2025",
-        "hmrc/state_pension_count_income_band_500_000_to_1_000_000@2025",
-        "ons.population.female_19@2025",
     }
     assert {record.release_lines for record in register.values()} == {("local",)}
 
@@ -758,39 +986,42 @@ def test_committed_local_target_fit_register_is_empty_and_well_formed() -> None:
         assert "%" not in record.reason, key
     assert uk_default_local_target_fit_reviewed_exclusions() is register
     assert set(register) == {
+        "age_structure/E06000018/age/20_30",
         "age_structure/E06000023/age/20_30",
         "age_structure/E07000008/age/20_30",
         "age_structure/E07000178/age/20_30",
-        "age_structure/E07000212/age/20_30",
-        "age_structure/E14001080/age/20_30",
-        "age_structure/E14001116/age/20_30",
-        "age_structure/E14001123/age/20_30",
+        "age_structure/E14001096/age/20_30",
         "age_structure/E14001131/age/20_30",
         "age_structure/E14001149/age/20_30",
         "age_structure/E14001182/age/20_30",
         "age_structure/E14001231/age/20_30",
         "age_structure/E14001319/age/20_30",
+        "age_structure/E14001327/age/20_30",
         "age_structure/E14001338/age/20_30",
         "age_structure/E14001352/age/20_30",
         "age_structure/E14001353/age/20_30",
         "age_structure/E14001410/age/20_30",
         "age_structure/E14001412/age/20_30",
-        "age_structure/E14001459/age/20_30",
+        "age_structure/E14001420/age/20_30",
         "age_structure/E14001467/age/20_30",
-        "age_structure/S14000085/age/20_30",
         "age_structure/W07000091/age/20_30",
         "council_tax/E06000014/council_tax/band_a",
         "council_tax/E08000028/council_tax/band_f",
-        "council_tax/E09000019/council_tax/band_b",
+        "council_tax/E09000017/council_tax/band_b",
         "council_tax/E09000020/council_tax/band_b",
         "council_tax/E09000020/council_tax/band_c",
+        "council_tax/E09000025/council_tax/band_g",
         "council_tax/E09000033/council_tax/band_b",
         "council_tax/E09000033/council_tax/band_f",
         "council_tax/S12000013/council_tax/band_c",
+        "domestic_energy/E14001352/energy/gas_connected_households",
         "hmrc_income_by_area/E09000020/hmrc/self_employment_income/amount",
-        "hmrc_income_by_area/E14001175/hmrc/self_employment_income/count",
+        "hmrc_income_by_area/E09000030/hmrc/pension_income/count",
         "hmrc_income_by_area/E14001310/hmrc/self_employment_income/amount",
+        "hmrc_income_by_area/E14001576/hmrc/self_employment_income/count",
+        "hmrc_income_by_area/S12000027/hmrc/self_employment_income/count",
         "tenure/E09000033/tenure/owned_mortgage",
+        "tenure/S12000050/tenure/private_rent",
         "uc_households/E14001098/uc_hh_3plus_children",
     }
     assert {record.release_lines for record in register.values()} == {("local",)}
@@ -1109,13 +1340,17 @@ def test_committed_degenerate_register_is_the_policy_of_record() -> None:
         "household.source_year",
         "person.tax_free_childcare_spend_routed_share",
         "person.trading_allowance_full_relief",
+        *(f"household.{column}" for column in UK_TOTAL_COLUMNS),
     }
     basis = register["household.atomic_area_basis"]
     assert basis.approved_by == "juaristi22"
     assert basis.approved_on == "2026-10-13"
     assert basis.expires_on == "2027-04-13"
-    # Constant by construction only on the local line's K-clone pool.
-    assert basis.release_lines == ("local",)
+    # Constant by construction on both lines: the national line's spine of one
+    # clone draws its areas by the same spec (signed for it on 29 Nov 2026,
+    # microcosm#931).
+    assert basis.release_lines == ("local", "national")
+    assert "national line signed by juaristi22 on 2026-11-29" in basis.adjudication
     record = register["household.source_year"]
     assert record.adjudication == "microcosm#630"
     assert record.approved_by == "juaristi22"
@@ -1147,6 +1382,44 @@ def test_committed_degenerate_register_is_the_policy_of_record() -> None:
     assert full_relief.expires_on == "2027-05-11"
     assert not full_relief.release_lines
     assert full_relief.reason.strip()
+    # The release boundary writes each UK total the same on every row
+    # (microcosm#1687), on both lines.
+    for column in UK_TOTAL_COLUMNS:
+        total = register[f"household.{column}"]
+        assert total.adjudication.startswith("microcosm#1687 ")
+        assert total.approved_by == "juaristi22"
+        assert total.approved_on == "2026-11-22"
+        assert total.expires_on == "2027-05-22"
+        assert not total.release_lines
+        assert total.reason.strip()
+
+
+def test_committed_register_admits_the_uk_totals_the_release_writes() -> None:
+    # microcosm#1687: every uk_total_* column the release writes is the same on
+    # every row, and the gate refuses a constant column the register lacks.
+    base = _dataset()
+    dataset = SimpleNamespace(
+        person=base.person,
+        benunit=base.benunit,
+        household=base.household.assign(
+            **{column: 1.0e12 for column in UK_TOTAL_COLUMNS}
+        ),
+    )
+    totals = sorted(f"household.{column}" for column in UK_TOTAL_COLUMNS)
+
+    refused = uk_degenerate_release_surface_gate(
+        dataset, reviewed_exclusions={}, now=date(2026, 11, 22)
+    )
+    admitted = uk_degenerate_release_surface_gate(
+        dataset,
+        reviewed_exclusions=uk_default_degenerate_reviewed_exclusions(),
+        now=date(2026, 11, 22),
+    )
+
+    assert not refused.passed
+    assert refused.details["constant_columns"] == totals
+    assert admitted.passed, admitted.failures
+    assert sorted(admitted.details["reviewed_exclusions"]) == totals
 
 
 def test_policy_of_record_is_immutable_and_loaded_once() -> None:

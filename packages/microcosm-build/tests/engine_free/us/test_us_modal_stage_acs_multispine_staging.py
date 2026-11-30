@@ -63,6 +63,7 @@ OWNED_FLAGS = {
     "--block-ladder",
     # microcosm#454: a Modal staging run always enforces the ESI premium.
     "--allow-esi-premium-gaps",
+    "--allow-default-donor-column",
 }
 
 
