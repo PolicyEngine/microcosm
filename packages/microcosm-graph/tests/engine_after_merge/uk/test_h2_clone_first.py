@@ -59,8 +59,8 @@ engine-uk-after-merge job on pushes to main.
 - **Receipts:** the clone count in geographic_expand's, spi_support_channel's
   and spi_income_band_donors' receipts and, at K = 4 only, the support clips'
   and property components' (was_wealth's area home values block carries its
-  own at every K); the geographic fold receipts at the six folding fits at
-  K = 4, and none at one clone.
+  own at every K); the six fits' receipts of how their records' clones vary
+  at K = 4, and none at one clone. Each fit trains on clone 0's rows alone.
 - **Areas and keys, at one clone and at four:** from area_brma on every
   household carries its area, ladder, local authority, fuel-relief flag and
   BRMA; the geography keys are unique through area_brma, the SPI copies and
@@ -308,9 +308,9 @@ _KEPT = (
 )
 #: The label of the spine's last population, which the key checks read too.
 _FINAL = "the last node"
-#: The fits that fold geographic clones into their survey records, each
-#: receipting the fold at K > 1 (hmrc_spi_income_spine's two forests share one
-#: receipt).
+#: The fits that train on geographic clone 0's rows (microcosm#1815), each
+#: receipting at K > 1 how many of its records' clones differ on what it reads
+#: (hmrc_spi_income_spine's two forests share one receipt).
 _FOLDING_STAGES = frozenset(
     {
         "hmrc_spi_income_spine",
@@ -436,25 +436,18 @@ def _nonzero(values: pd.Series) -> np.ndarray:
 #: clone, or reads what an earlier open node moved. A stage that takes its
 #: statistics within each clone leaves the list, and the list is empty when
 #: clone 0 is the one-clone frame after every node. spi_income_band_donors
-#: left it when each clone took its own mass scale.
+#: left it when each clone took its own mass scale, and ten more nodes when
+#: the six FRS-trained fits trained on clone 0's rows. The fixture is small:
+#: a stage it does not exercise (private_rent re-draws no rent on it) is not
+#: listed, and is held by its own tests.
 _CLONE_ZERO_OPEN = (
     "hmrc_spi_income_spine",
-    "spi_employment_shell",
-    "aps_occupation",
-    "spi_housing_shell",
-    "spi_copy_areas",
-    "council_tax_localise",
-    "was_wealth",
-    "was_lisa",
     "high_value_home_support",
     "property_components",
     "property_purchases",
-    "nts_bus_travel",
     "lcfs_consumption",
-    "etb_vat",
     "etb_services",
-    "uc_capital_coherence",
-    "cgt_incidence_clone",
+    "hmrc_cgt_gains_spine",
     "cgt_residential_split",
     "hmrc_cgt_asset_type_spine",
     "salary_sacrifice",

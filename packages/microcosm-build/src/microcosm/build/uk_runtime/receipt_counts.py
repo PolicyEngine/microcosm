@@ -110,20 +110,18 @@ def record_source_households(
         ) from error
 
 
-def record_clone_zero_rows(
+def record_clone_indices(
     tables: Mapping[str, pd.DataFrame] | Any, entity: str
-) -> np.ndarray:
-    """Whether each ``entity`` row belongs to geographic clone 0 (microcosm#931).
+) -> np.ndarray | None:
+    """Each ``entity`` row's geographic clone, or ``None`` (microcosm#931).
 
     ``tables`` is a frame or its tables by entity, as for
     :func:`record_source_households`. A row's clone is its household's
     ``household_clone_index``: a person's household's, or that of the
     household a benefit unit's members share. A frame without the index is
-    one clone, so every row is clone 0's. Each clone draws its own flags and
-    its own support copies, so a receipt counts a drawn or copied group in
-    distinct source households among clone 0's rows: the count does not grow
-    with the clone count, and it is the count a one-clone spine gives. A
-    person whose household is absent, or a unit without members, is refused.
+    one clone and gives ``None``. A stage that takes a statistic within each
+    clone reads its strata here (``clone_strata``, microcosm#1815). A person
+    whose household is absent, or a unit without members, is refused.
     """
 
     if not isinstance(tables, Mapping):
@@ -131,12 +129,12 @@ def record_clone_zero_rows(
     household = tables[UK_COPY_LINEAGE.entity]
     column = ladder_clone_index_column(UK_COPY_LINEAGE.entity)
     if column not in household.columns:
-        return np.ones(len(tables[entity]), dtype=bool)
-    clone_zero = household[column].to_numpy(dtype=np.int64) == 0
+        return None
+    clones = household[column].to_numpy(dtype=np.int64)
     if entity == UK_COPY_LINEAGE.entity:
-        return clone_zero
+        return clones
     by_household = pd.Series(
-        clone_zero,
+        clones,
         index=household[UK_NATIONAL_SCHEMA.id_column(UK_COPY_LINEAGE.entity)],
     )
     person = tables[UK_NATIONAL_SCHEMA.person_entity]
@@ -145,7 +143,7 @@ def record_clone_zero_rows(
         raise ValueError(
             "Every person needs a household on the frame to read its geographic clone."
         )
-    on_person = members.map(by_household).to_numpy(dtype=bool)
+    on_person = members.map(by_household).to_numpy(dtype=np.int64)
     if entity == UK_NATIONAL_SCHEMA.person_entity:
         return on_person
     by_unit = (
@@ -159,7 +157,32 @@ def record_clone_zero_rows(
     units = tables[entity][UK_NATIONAL_SCHEMA.id_column(entity)]
     if not units.isin(by_unit.index).all():
         raise ValueError(f"A {entity} without members has no geographic clone to read.")
-    return units.map(by_unit).to_numpy(dtype=bool)
+    return units.map(by_unit).to_numpy(dtype=np.int64)
+
+
+def record_clone_zero_rows(
+    tables: Mapping[str, pd.DataFrame] | Any, entity: str
+) -> np.ndarray:
+    """Whether each ``entity`` row belongs to geographic clone 0 (microcosm#931).
+
+    ``tables`` is a frame or its tables by entity, as for
+    :func:`record_source_households`. A row's clone is its household's
+    ``household_clone_index`` (:func:`record_clone_indices`): a person's
+    household's, or that of the household a benefit unit's members share. A
+    frame without the index is one clone, so every row is clone 0's. Each
+    clone draws its own flags and its own support copies, so a receipt counts
+    a drawn or copied group in distinct source households among clone 0's
+    rows: the count does not grow with the clone count, and it is the count
+    a one-clone spine gives. A person whose household is absent, or a unit
+    without members, is refused.
+    """
+
+    if not isinstance(tables, Mapping):
+        tables = {name: tables.table(name) for name in UK_NATIONAL_SCHEMA.entities}
+    clones = record_clone_indices(tables, entity)
+    if clones is None:
+        return np.ones(len(tables[entity]), dtype=bool)
+    return clones == 0
 
 
 def own_source_households(person: pd.DataFrame) -> np.ndarray:

@@ -284,8 +284,8 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         counts="survey records",
         treatment="invariant",
         reason=(
-            "a benefit unit's geographic clones count once, whether they fold "
-            "into one row or donate apart"
+            "a benefit unit's geographic clones count once: geographic clone "
+            "0's units donate alone, as a one-clone spine's do (microcosm#1815)"
         ),
     ),
     KSensitiveConstant(
@@ -606,11 +606,11 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         ),
         value=(40, 40),
         counts="hyperparameter",
-        treatment="later",
+        treatment="invariant",
         reason=(
-            "rows of a fit, where geographic clones fold together unless they "
-            "differ; it is taken up with the fits' cross-fitted folds by true "
-            "source, later in #931"
+            "rows of a fit: the occupation model trains on geographic clone 0's "
+            "rows alone, a one-clone spine's training rows (microcosm#1815), "
+            "and the APS imputation on its own donor records"
         ),
     ),
     KSensitiveConstant(

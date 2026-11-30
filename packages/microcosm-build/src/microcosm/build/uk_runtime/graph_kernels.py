@@ -69,6 +69,7 @@ from .. import (
     gates,
     ledger_targets,
     raking,
+    replicate_strata,
     source_lineage,
     stage_evidence,
     stochastic_assignment,
@@ -93,6 +94,7 @@ from . import (
     cgt_structure,
     cgt_support,
     chronicle_feed,
+    clone_strata,
     copy_id_table,
     council_tax_band_d,
     council_tax_constants,
@@ -1158,17 +1160,21 @@ _STAGE_HELPER_MODULES = {
 
 # The receipts' counting rules and the shared lineage readers: every floor
 # counts true source households through receipt_counts, and the FRS-trained
-# fits fold geographic clones through household_lineage, both reading
+# fits read geographic clones through household_lineage, both reading
 # source_lineage on household_lineage's declaration, which names the
-# geographic clone index through geographic_clones (microcosm#931). An edit
-# to any of the four moves the hash of every stage whose module or helpers
-# import one of the first three; test_uk_graph derives this set from the
-# imports.
+# geographic clone index through geographic_clones (microcosm#931). A stage
+# that takes a statistic within each clone, or trains a fit on clone 0, does
+# so through clone_strata on the shared replicate_strata (microcosm#1815).
+# An edit to any of the six moves the hash of every stage whose module or
+# helpers import one of the first three; test_uk_graph derives this set from
+# the imports.
 _COUNTING_MODULES = (
     receipt_counts,
     household_lineage,
     source_lineage,
     geographic_clones,
+    clone_strata,
+    replicate_strata,
 )
 _COUNTING_STAGES = frozenset(
     {
