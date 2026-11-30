@@ -544,6 +544,8 @@ def test_remote_producers_have_disjoint_run_scoped_upload_paths(tmp_path):
     filenames = ("run_manifest.json", "progress.json", "events.ndjson")
     assert first_paths == {f"runs/first/{name}" for name in filenames}
     assert second_paths == {f"runs/second/{name}" for name in filenames}
+    # The hand-over names the run to the emitter separately from these paths.
+    assert set(_remote_files(emitter)) == first_paths | second_paths
 
 
 def test_remote_delivery_matches_local_delivery_after_completion(tmp_path):
