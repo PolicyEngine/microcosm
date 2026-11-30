@@ -1454,7 +1454,7 @@ def _household_agi(
             "table; frame is invalid."
         )
     if n_households > hh_chunk:
-        release_tool._assert_group_entities_nest_in_households(frame)
+        assert_group_entities_nest_in_households(frame)
     agi = np.zeros(n_households, dtype=np.float64)
     started = time.time()
     for low in range(0, n_households, hh_chunk):
