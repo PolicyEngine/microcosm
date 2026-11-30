@@ -339,20 +339,31 @@ def _refuse_carried_lineage(frame: Frame) -> None:
         )
 
 
-def _source_year(frame: Frame) -> int:
-    """The frame's time period as a year: the source year the SPI support
-    channel wrote before this stage took the column over."""
+def _source_years(frame: Frame) -> np.ndarray:
+    """Each household's source year: the frame's time period, less the
+    household's ordinal in the copy-id table's ``vintage`` field.
+
+    The time period is the source year the SPI support channel wrote before
+    this stage took the column over, and the anchor FRS year's. A pooled
+    older year's households carry their ordinal, ``anchor year - survey
+    year``, in their ids (microcosm#1765), so each reads its own survey year;
+    a one-year frame's households all read the time period, as before.
+    """
 
     try:
-        return int(uk_time_period(frame))
+        period = int(uk_time_period(frame))
     except ValueError as error:
         raise ValueError(
             "The geographic expansion writes each household's source_year from "
             "the frame's time period, which must name a year."
         ) from error
+    household_ids = frame.table("household")[
+        UK_NATIONAL_SCHEMA.id_column("household")
+    ].to_numpy()
+    return (period - copy_id_table.ordinal(household_ids, "vintage")).astype(np.int64)
 
 
-def _with_source_year_and_key(frame: Frame, source_year: int) -> Frame:
+def _with_source_year_and_key(frame: Frame, source_years: np.ndarray) -> Frame:
     """``frame`` with each household's ``source_year`` and
     ``source_household_key``, before any clone exists.
 
@@ -366,9 +377,10 @@ def _with_source_year_and_key(frame: Frame, source_year: int) -> Frame:
 
     household = frame.table("household").copy()
     ids = household[UK_NATIONAL_SCHEMA.id_column("household")].tolist()
-    household[SOURCE_YEAR_COLUMN] = np.full(len(household), source_year, np.int64)
+    years = np.asarray(source_years, dtype=np.int64)
+    household[SOURCE_YEAR_COLUMN] = years
     household[SOURCE_HOUSEHOLD_KEY_COLUMN] = pd.Series(
-        [f"{source_year}:{source}" for source in ids],
+        [f"{year}:{source}" for year, source in zip(years.tolist(), ids, strict=True)],
         index=household.index,
         dtype=object,
     )
@@ -415,7 +427,7 @@ def expand_uk_geographic_clones(
     validate_uk_national_frame(frame)
     _refuse_carried_lineage(frame)
     _refuse_narrow_ids(frame)
-    base = _with_source_year_and_key(frame, _source_year(frame))
+    base = _with_source_year_and_key(frame, _source_years(frame))
     expanded = expand_clones(base, clones=count, declaration=UK_GEOGRAPHIC_CLONES)
     validate_uk_national_frame(expanded)
     sources = record_source_households(

@@ -934,3 +934,46 @@ def test_a_stage_declaring_an_artifact_is_refused() -> None:
         ValueError, match="reads no artifact; the stage must declare none, got 1"
     ):
         UKGeographicExpandStageTransform(_stage(artifacts=(artifact,)), clones=2)
+
+
+def test_each_pooled_household_carries_its_own_survey_year() -> None:
+    """A pooled older year's households read their survey year off their
+    ids' vintage digits; the anchor's read the time period, as a one-year
+    frame's do (microcosm#1765)."""
+    from microcosm.build.uk_runtime.frs_pool import (
+        concat_frs_years,
+        mint_frs_frame_ids,
+        uk_frs_pool,
+    )
+    from microcosm.build.uk_runtime.national_frame import uk_national_frame
+    from test_support.microcosm_build.uk_clone_first_frames import base_id_tables
+
+    def year_frame():
+        tables = base_id_tables(4)
+        household = tables.household[["household_id"]].copy()
+        household["region"] = "WALES"
+        return uk_national_frame(
+            person=tables.person,
+            benunit=tables.benunit,
+            household=household,
+            household_weights=np.full(4, 100.0),
+            time_period="2024",
+        )
+
+    pool = uk_frs_pool(("2022_23", "2024_25"))
+    pooled = concat_frs_years(
+        {
+            vintage: mint_frs_frame_ids(year_frame(), pool=pool, vintage=vintage)
+            for vintage in pool.vintages
+        },
+        pool,
+    )
+
+    household = expand_uk_geographic_clones(pooled, clones=2).frame.table("household")
+
+    years = household["source_year"].to_numpy()
+    assert sorted(set(years.tolist())) == [2022, 2024]
+    assert household["source_year"].dtype == np.dtype("int64")
+    for key, year in zip(household["source_household_key"], years, strict=True):
+        assert key.startswith(f"{year}:")
+    assert household["source_household_key"].nunique() == len(household) // 2

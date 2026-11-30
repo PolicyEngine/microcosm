@@ -422,6 +422,7 @@ _STAGE_HELPER_MODULES = {
     # FRS vintage the release pins for each source year (microcosm#931).
     "geographic_identity": (
         atomic_household_identity,
+        copy_id_table,
         frs_release,
         graph_canonical,
         geography_first_roster,
@@ -476,6 +477,7 @@ _STAGE_HELPER_MODULES = {
     "spi_copy_areas": (
         *_ENGINE_STAGE_MODULES,
         atomic_geography,
+        copy_id_table,
         atomic_support_conditioning,
         atomic_area_conditioning,
         atomic_area_support,
