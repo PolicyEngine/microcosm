@@ -136,18 +136,14 @@ def toy_support_sources(paths: dict[str, Path]) -> dict[str, Path]:
 
 
 def toy_property_resources() -> dict[str, dict]:
-    """The microcosm#1240 knots and band-mix resources over the toy areas.
+    """The microcosm#1240 knots resource over the toy areas.
 
     Every toy constituency carries one straight-line distribution from
     100,000 to 2,000,000 (so a uniform ``u`` reads ``100000 + 1900000 u``),
-    winsorised at 2,000,000; every toy LSOA splits bands A to H equally.
+    winsorised at 2,000,000.
     """
-    from microcosm.build.uk_runtime.property_localisation import COUNCIL_TAX_BANDS
-
     grid = [0.0, 0.25, 0.5, 0.75, 1.0]
     seats = {}
-    lsoas = {}
-    council_areas = set()
     for rows in toy_support_frames().values():
         for row in rows:
             seat = str(row["constituency_code"])
@@ -157,12 +153,6 @@ def toy_property_resources() -> dict[str, dict]:
                     "weight": 100.0,
                     "quantiles": [100_000.0 + 1_900_000.0 * p for p in grid],
                 }
-            if str(row["local_authority_code"]).startswith("S12"):
-                council_areas.add(str(row["local_authority_code"]))
-            lsoa = str(row["lsoa_code"])
-            if lsoa[0] in "EW":
-                cumulative = [(i + 1) / 8 for i in range(8)] + [1.0]
-                lsoas[lsoa] = {"all_properties": 800, "cumulative": cumulative}
     knots = {
         "schema_version": 1,
         "kind": "uk_high_value_home_value_knots",
@@ -178,46 +168,7 @@ def toy_property_resources() -> dict[str, dict]:
         "levels": {"constituency": seats},
         "suppressed": {"constituency": []},
     }
-    band_mix = {
-        "schema_version": 1,
-        "kind": "uk_voa_council_tax_band_mix_lsoa",
-        "resource": "toy-band-mix.json",
-        "built_on": "2026-10-13",
-        "method": "toy",
-        "description": "toy",
-        "source": {"sha256": "toy", "as_at": "2025-03-31"},
-        "bands": list(COUNCIL_TAX_BANDS),
-        "receipts": {},
-        "lsoa": lsoas,
-    }
-    # Each toy council area splits bands A to H equally, in the vendored
-    # CTAXBASE rows the Scottish draw reads (microcosm#1095 B12).
-    scotland_rows = [
-        {
-            "concept": f"scotgov.chargeable_dwellings_band_{band.lower()}",
-            "measure_id": f"band_{band.lower()}",
-            "geography": {"id": code, "level": "local_authority"},
-            "period": {"type": "month", "value": "2025-09"},
-            "value": 100.0,
-        }
-        for code in sorted(council_areas)
-        for band in COUNCIL_TAX_BANDS[:-1]
-    ]
-    scotland_band_mix = {
-        "schema_version": 1,
-        "country": "uk",
-        "kind": "uk_vendored_ledger_facts",
-        "resource": "scotgov_chargeable_dwellings_by_band.json",
-        "source_fact_feed": {"facts_sha256": "toy"},
-        "selections": [],
-        "row_count": len(scotland_rows),
-        "rows": scotland_rows,
-    }
-    return {
-        "knots": knots,
-        "band_mix": band_mix,
-        "scotland_band_mix": scotland_band_mix,
-    }
+    return {"knots": knots}
 
 
 #: Toy weekly rent levels by BRMA; each category scales its BRMA's level.
