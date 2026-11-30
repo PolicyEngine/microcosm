@@ -70,6 +70,7 @@ from microcosm.build.uk_runtime.national_frame import (
 )
 from microcosm.build.uk_runtime.receipt_counts import (
     distinct_count,
+    record_clone_zero_rows,
     record_source_households,
     rounded_count,
     small_cell_share,
@@ -442,6 +443,15 @@ def assign_uc_new_claimant_draw(
         "benunit",
         stage=UC_NEW_CLAIMANT_DRAW_STAGE_NAME,
     )
+    # Every count of benefit units in the receipt is of distinct source
+    # households among geographic clone 0's units, so it does not grow with
+    # the clone count (microcosm#931, microcosm#1815).
+    counted = record_clone_zero_rows(
+        {"person": person, "benunit": benunit, "household": household}, "benunit"
+    )
+
+    def units(mask: np.ndarray) -> int | str:
+        return rounded_count(distinct_count(sources, mask & counted))
 
     role = person[UC_NEW_CLAIMANT_AGE_ROLE].fillna(False).to_numpy(dtype=bool)
     age = pd.to_numeric(person["age"], errors="raise").to_numpy(dtype=np.float64)
@@ -491,7 +501,7 @@ def assign_uc_new_claimant_draw(
                 "linked_support": support_band(
                     distinct_count(sources, pool_donors, weights)
                 ),
-                "imputed_benefit_units": rounded_count(int(takers.sum())),
+                "imputed_benefit_units": units(takers),
                 "imputed_support": support_band(
                     distinct_count(sources, takers, weights)
                 ),
@@ -529,8 +539,9 @@ def assign_uc_new_claimant_draw(
         "imputation_rule": UC_NEW_CLAIMANT_IMPUTATION_RULE,
         "rule": UC_NEW_CLAIMANT_DRAW_RULE,
         "entitlement_year": entitlement_year,
+        "counted_among": "clone_0",
         "population": {
-            "benefit_units": rounded_count(int(population.sum())),
+            "benefit_units": units(population),
             "support": support_band(population_support),
             "weighted": small_cell_share(
                 round(population_weight, -3), population_support
@@ -545,7 +556,7 @@ def assign_uc_new_claimant_draw(
             min(linked_support, imputed_support),
         ),
         "pools": pool_receipts,
-        "imputed_without_linked_claims": rounded_count(int(without_donors.sum())),
+        "imputed_without_linked_claims": units(without_donors),
         "probes": list(UC_NEW_CLAIMANT_PROBES),
         "population_share_below": [
             share_below(population, population_weight, population_support, probe)
