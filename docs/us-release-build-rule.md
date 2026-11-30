@@ -508,24 +508,25 @@ one Microsimulation over the whole file.
   default (`_PooledPostExportScorer`, `microcosm.build.worker_pool`), after
   running the baseline passes itself, and the stages run afterwards in the
   certifying process, over the results. The worker
-  settings are tracker decision 1.4 · 6's, until task 2.6 · 2's planner
-  replaces them (`plan_post_export_workers` in
+  settings are tracker decision 1.4 · 6's, with the memory figures Anthony
+  raised on 30 November, until task 2.6 · 2's planner replaces them
+  (`plan_post_export_workers` in
   `microcosm.build.us_runtime.post_export_pool`):
   - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
-    min(usable cores − 1, ⌊(0.75 × memory − 3 GiB) ÷ 5 GiB⌋) workers, at
-    least one. Usable cores are the CPUs the process may run on, limited by a
-    cgroup CPU quota; memory is the machine's, limited by a cgroup memory
-    limit (`microcosm.build.host_resources`). 0.75 is decision 1.1 · 2's
-    budget, 3 GiB the certifying process's planned peak and 5 GiB one
-    worker's. On a machine under about 10.7 GiB that leaves no room for one
-    worker, and certification refuses before it places the build or loads
-    the H5.
+    min(usable cores − 1, ⌊(0.75 × memory − 6 GiB) ÷ 8 GiB⌋) workers, at
+    least one: 2 on a 32 GiB machine, 11 on the 128 GiB build Mac. Usable
+    cores are the CPUs the process may run on, limited by a cgroup CPU
+    quota; memory is the machine's, limited by a cgroup memory limit
+    (`microcosm.build.host_resources`). 0.75 is decision 1.1 · 2's budget,
+    6 GiB the certifying process's planned peak and 8 GiB one worker's. On a
+    machine under about 18.7 GiB that leaves no room for one worker, and
+    certification refuses before it places the build or loads the H5.
   - A positive whole number: that many workers (`1` is one worker, a process
     of its own), whatever the formula gives; `serial`: every pass in the
     certifying process, as before. Anything else stops certification at the
     same point.
   - Each worker is replaced after 2 units and capped at
-    max(5 GiB, (0.75 × memory − 3 GiB) ÷ workers) of memory footprint; a
+    max(8 GiB, (0.75 × memory − 6 GiB) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
   - Certification prints the plan: the workers, the planned peak beside the
@@ -620,15 +621,22 @@ one Microsimulation over the whole file.
     if it did, and the report of every pool the scorer ran
     (worker starts, failed attempts, peak worker memory). That record is run
     metadata, outside every output comparison (decision 1.1 · 1).
-  - The 5 GiB per worker comes from reform passes (1.4 · 6's one-batch check
-    peaked at about 3.5-4.7 GiB over two reform passes of 2,000 households).
-    The plan's 3 GiB for the certifying process applies while workers run,
-    after its baseline engines are released; its peak during the baseline
-    passes is the serial scorer's, with no worker running. Neither figure
-    has been measured at certification's 5,000-household batches, and freed
-    memory is not always returned to the system. The execution record
-    reports the process's footprint when the workers start, so a run shows
-    how it compares with the 3 GiB; nothing checks it or changes the plan.
+  - Where the figures come from: 1.4 · 6 set 5 GiB per worker and 3 GiB
+    for the certifying process from reform passes over 2,000-household
+    batches (about 3.5-4.7 GiB over two). In the export probe at
+    certification's 5,000-household batches (28 November, a 12% subsample of
+    a published file), one reform pass, the smoke's `state_income_tax@2024`
+    reform, reached 5.93 GiB in a worker, and the certifying process's
+    footprint was 4.05 GiB when the workers started; Anthony raised the
+    figures to 8 GiB and 6 GiB. That probe measured 24 of the 108 reform
+    units; reform validation's did not run, because its baseline pass
+    stopped on the file's `SPMInputError`.
+  - The certifying process's 6 GiB applies while workers run, after its
+    baseline engines are released; its peak during the baseline passes is
+    the serial scorer's, with no worker running. Freed memory is not always
+    returned to the system. The execution record reports the process's
+    footprint when the workers start, so a run shows how it compares with
+    the 6 GiB; nothing checks it or changes the plan.
 - Each batch engine keeps policyengine-us's projection of the release year to
   its last CPI-U year (2035), because the plans request keys in later years
   (reform validation reaches past 2025). The build's own simulations hold

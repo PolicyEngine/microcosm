@@ -7391,8 +7391,9 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
         plan, and if it raises, each consumer's own pass. The serial scorer
         runs a consumer's own pass when that consumer opens; here every one
         runs now, in the consumers' order, so no baseline engine is built in
-        this process while workers run (each worker's cap, and the plan's
-        3 GiB for this process, are sized for reform passes). A consumer's own
+        this process while workers run (each worker's cap is sized for reform
+        passes, and the plan gives this process 6 GiB while they run). A
+        consumer's own
         pass that raises is kept, with its traceback as a note and without
         its frames, and raised when that consumer opens; a refused batch file,
         or an error raised while the build is being interrupted or

@@ -443,18 +443,22 @@ POST_EXPORT_WORKERS_VARIABLE = "MICROCOSM_POST_EXPORT_WORKERS"
 MEMORY_BUDGET_FRACTION = 0.75
 
 #: The certifying process's planned peak while workers score, after its
-#: baseline passes: the release tool's imports (about 1.1-1.2 GiB) and the
-#: merged baseline arrays it holds (up to about 1.1 GiB at national size).
-#: Not measured: what its baseline passes leave resident (freed memory is not
-#: always returned to the system), and, after a failed merged pass, every
-#: stage's own baseline arrays, held at once (a key several stages plan is
-#: held once per stage). The execution record reports the process's footprint
-#: when the workers start.
-PARENT_PEAK_BYTES = 3 * _GIB
+#: baseline passes (Anthony, 30 November). In the export probe at
+#: certification's 5,000-household batches its memory footprint was 4.05 GiB
+#: when the workers started, against 1.4 · 6's 3 GiB: the release tool's
+#: imports, the baseline arrays it holds, and what its baseline passes left
+#: resident (freed memory is not always returned to the system). After a
+#: failed merged pass it also holds every stage's own baseline arrays at once
+#: (a key several stages plan is held once per stage). The execution record
+#: reports the process's footprint when the workers start.
+PARENT_PEAK_BYTES = 6 * _GIB
 
-#: One worker's planned peak over its replacement interval (1.4 · 6's one-batch
-#: check: about 3.5-4.7 GiB over two reform passes).
-WORKER_PEAK_BYTES = 5 * _GIB
+#: One worker's planned peak over its replacement interval (Anthony, 30
+#: November). In the export probe at certification's 5,000-household batches
+#: one reform pass reached 5.93 GiB, over 1.4 · 6's 5 GiB (measured at 2,000
+#: households, about 3.5-4.7 GiB over two reform passes); 24 of 108 reform
+#: units were measured.
+WORKER_PEAK_BYTES = 8 * _GIB
 
 #: Units a worker runs before a fresh worker takes its place. A reform unit is
 #: one reformed simulation's passes (one pass for every shipped consumer).
@@ -584,13 +588,13 @@ def plan_post_export_workers(
 ) -> PostExportWorkerPlan:
     """Choose the post-export pool's workers and limits for this machine.
 
-    - Workers: ``min(usable cores - 1, floor((0.75 * memory - 3 GiB) / 5 GiB))``,
+    - Workers: ``min(usable cores - 1, floor((0.75 * memory - 6 GiB) / 8 GiB))``,
       at least one, unless ``MICROCOSM_POST_EXPORT_WORKERS`` names a count
       (``1`` is one pool worker, a process of its own) or ``serial``.
     - A memory term below one means no room for this process and one worker
       within the budget, which is refused unless the variable names a count
       or ``serial``.
-    - Each worker is capped at ``max(5 GiB, (0.75 * memory - 3 GiB) /
+    - Each worker is capped at ``max(8 GiB, (0.75 * memory - 6 GiB) /
       workers)`` of memory footprint and replaced after
       :data:`UNITS_PER_WORKER` units; it inherits this process's thread
       variables.
