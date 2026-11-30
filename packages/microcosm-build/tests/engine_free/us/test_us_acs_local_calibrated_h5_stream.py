@@ -996,3 +996,69 @@ def test_the_listed_person_columns_hold_every_column_the_steps_check_by_name() -
         _MEDICARE_COVERAGE,
         "SPORDER",
     } <= listed
+
+
+def test_the_real_take_up_step_gives_the_same_result_on_the_narrow_load(
+    tmp_path,
+) -> None:
+    """``with_acs_local_take_up_inputs`` reads the most person columns of the
+    steps before the write. On the take-up tests' fixture, plus person
+    columns it does not read, it gives the same receipt (its digest
+    included) and the same filled columns on the narrow load as on the
+    whole-frame load."""
+
+    from microcosm.build.us_runtime.acs_local_take_up import (
+        with_acs_local_take_up_inputs,
+    )
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        load_legacy_calibrated_us_h5,
+        write_nullable_us_h5,
+    )
+
+    module = _load_tool_module()
+    spec = importlib.util.spec_from_file_location(
+        "acs_local_take_up_fixtures",
+        Path(__file__).with_name("test_us_acs_local_take_up.py"),
+    )
+    fixtures = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(fixtures)
+    frame = fixtures._frame(n_asec=120, n_acs=900)
+    persons = len(frame.table("person"))
+    generator = np.random.default_rng(5)
+    person = frame.table("person").assign(
+        employment_income=generator.normal(30_000, 5_000, persons),
+        is_disabled=generator.random(persons) < 0.1,
+        occupation_code=pd.array(["4720"] * persons, dtype=_STRINGS),
+    )
+    frame = _with_person_table(frame, person)
+    staging = tmp_path / "staging.h5"
+    write_nullable_us_h5(
+        frame,
+        staging,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
+
+    whole, whole_receipt = with_acs_local_take_up_inputs(
+        load_legacy_calibrated_us_h5(staging), seed=3
+    )
+    read = module._open_staging_for_calibrated_write(staging)
+    try:
+        narrow_frame = module._staging_frame_for_calibrated_write(read)
+        assert "employment_income" not in set(narrow_frame.table("person").columns)
+        narrow, narrow_receipt = with_acs_local_take_up_inputs(narrow_frame, seed=3)
+    finally:
+        read.close()
+    assert narrow_receipt == whole_receipt
+    for entity in ("spm_unit", "household"):
+        pd.testing.assert_frame_equal(
+            narrow.table(entity), whole.table(entity), check_exact=True
+        )
+    loaded = list(narrow.table("person").columns)
+    pd.testing.assert_frame_equal(
+        pd.DataFrame(narrow.table("person")),
+        whole.table("person")[loaded],
+        check_exact=True,
+    )
