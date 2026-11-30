@@ -501,12 +501,18 @@ def assert_puf_capital_gains_tail_survives_selection(
             "Frozen support carries location-clone provenance the base lacks: "
             f"{[location_column]}."
         )
+    source_column = support_source_id_column("tax_unit")
+    if located and source_column not in base_tax_unit:
+        raise ValueError(
+            "Location-cloned PUF capital-gains tail base lacks the source IDs that "
+            f"name each tail recipient: {[source_column]}."
+        )
     required = {
         PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN,
         PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN,
     }
     if located:
-        required.add(location_column)
+        required.update((location_column, source_column))
     missing = sorted(required - set(selected_tax_unit.columns))
     if missing:
         raise ValueError(
@@ -531,6 +537,10 @@ def assert_puf_capital_gains_tail_survives_selection(
                 "effective_weight": frame.resolve_weights("tax_unit").values[applied],
             }
         )
+        if located:
+            rows["recipient_source_id"] = tax_unit.loc[
+                applied, source_column
+            ].to_numpy()
         if rows.duplicated(["donor_source_id", "location_clone_index"]).any():
             raise ValueError(
                 "PUF capital-gains tail donor provenance must remain one-to-one."
@@ -568,6 +578,31 @@ def assert_puf_capital_gains_tail_survives_selection(
             "Frozen support changed PUF capital-gains tail design weights before "
             "calibration."
         )
+    if located and len(base_tail):
+        clones = 1 + int(
+            location_clone_index_series(base_tax_unit, entity="tax_unit").max()
+        )
+        by_donor = base_tail.groupby("donor_source_id")
+        # The keys are unique, so K copies of a donor below index K are 0..K-1.
+        incomplete = int((by_donor.size() != clones).sum())
+        if incomplete:
+            raise ValueError(
+                f"PUF capital-gains tail base lacks some of the {clones} location "
+                f"copies of {incomplete} donor(s)."
+            )
+        if (by_donor["recipient_source_id"].nunique(dropna=False) != 1).any():
+            raise ValueError(
+                "PUF capital-gains tail donor must keep one recipient on every "
+                "location copy."
+            )
+        if not np.array_equal(
+            base_tail["recipient_source_id"].to_numpy(),
+            selected_tail["recipient_source_id"].to_numpy(),
+        ):
+            raise ValueError(
+                "Frozen support moved a PUF capital-gains tail donor to another "
+                "recipient."
+            )
     # Each location copy carries its donor's ID; the digest names donors once.
     donor_ids = sorted(set(base_tail["donor_source_id"].astype("int64").tolist()))
     receipt: dict[str, object] = {

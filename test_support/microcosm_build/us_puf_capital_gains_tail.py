@@ -26,6 +26,7 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
 from microcosm.build.us_runtime.puf_support import (
     US_PERSON_REFERENCE_ID_COLUMNS,
     support_clone_index_column,
+    support_source_id_column,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
@@ -84,6 +85,7 @@ def synthetic_tail_frame(
         "tax_unit": pd.DataFrame(
             {
                 "tax_unit_id": unit_ids,
+                support_source_id_column("tax_unit"): unit_ids,
                 PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN: applied_values,
                 PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN: donors,
             }
@@ -150,6 +152,20 @@ def tail_household_mask(frame: Frame) -> np.ndarray:
         person["person_tax_unit_id"].isin(applied_units), "person_household_id"
     ]
     return frame.table("household")["household_id"].isin(carriers).to_numpy()
+
+
+def tail_weight_by_donor(frame: Frame) -> pd.Series:
+    """Summed effective weight of each donor's applied tail tax units."""
+
+    tax_unit = frame.table("tax_unit")
+    applied = tax_unit[PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN].astype(bool).to_numpy()
+    return (
+        pd.Series(frame.resolve_weights("tax_unit").values[applied])
+        .groupby(
+            tax_unit[PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN].to_numpy()[applied]
+        )
+        .sum()
+    )
 
 
 def survival_outcome(run: Callable[[], Mapping[str, object]]) -> str:
