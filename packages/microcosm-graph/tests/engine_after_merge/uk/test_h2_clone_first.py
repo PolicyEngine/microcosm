@@ -35,6 +35,12 @@ engine-uk-after-merge job on pushes to main.
   with K = 1's carriers, and spi_copy_areas gives clone 0's copies K = 1's
   keys, and K = 1's areas where a copy's drawn band is K = 1's
   (microcosm#931).
+- **Every node, every column:** after every node from geographic_expand on,
+  clone 0's rows, columns and four-times weights are compared with the
+  one-clone frame's, bit for bit. The nodes after which something newly
+  differs are listed in graph order (``_CLONE_ZERO_OPEN``, microcosm#1815),
+  and the test holds the list both ways, so it is the worklist of the stages
+  that still rank, pool, fit or count over every clone.
 - **The band donors' weights:** their mass scale is reported first. The stage
   funds every clone's donors at one scale, the smallest any clone's region
   allows, and on this fixture's capped rung that scale at K = 4 is below one
@@ -368,6 +374,7 @@ class _Run:
     problems: Mapping[str, tuple[str, ...]]
     shares: Mapping[tuple[str, str], tuple[float, tuple[int, ...]]]
     frames: Mapping[str, Frame]
+    clone_zero: Mapping[str, Mapping[str, pd.DataFrame]]
     handed: Mapping[str, tuple[np.ndarray, ...]]
     evidence: Mapping[str, Mapping[str, object]]
 
@@ -426,6 +433,104 @@ def _nonzero(values: pd.Series) -> np.ndarray:
     return values.fillna("").astype(str).ne("").to_numpy()
 
 
+#: The nodes after which clone 0 newly differs from the one-clone frame, in
+#: graph order (microcosm#1815). The first, spi_income_band_donors, funds every
+#: clone's donors at one scale, the smallest any clone's region allows, so its
+#: weights are not one clone's; each later one ranks, pools, fits or counts
+#: over every clone, or reads what an earlier one moved. A stage that takes
+#: its statistics within each clone leaves the list, and the list is empty
+#: when clone 0 is the one-clone frame after every node.
+_CLONE_ZERO_OPEN = (
+    "spi_income_band_donors",
+    "hmrc_spi_income_spine",
+    "spi_employment_shell",
+    "aps_occupation",
+    "spi_housing_shell",
+    "spi_copy_areas",
+    "council_tax_localise",
+    "was_wealth",
+    "was_lisa",
+    "high_value_home_support",
+    "property_components",
+    "property_purchases",
+    "nts_bus_travel",
+    "lcfs_consumption",
+    "etb_vat",
+    "etb_services",
+    "uc_reporter_redraw",
+    "spi_benefit_coherence",
+    "uc_capital_coherence",
+    "cgt_incidence_clone",
+    "cgt_residential_split",
+    "hmrc_cgt_asset_type_spine",
+    "salary_sacrifice",
+    "carers_allowance_take_up",
+    "isa_subscriptions",
+    "uc_new_claimant_draw",
+)
+#: Beside clone 0's rows, each row's household weight times the clone count:
+#: one clone's weight, bit for bit, where the clones split it at a power of two.
+_SCALED_WEIGHT = "<household weight x K>"
+
+
+def _clone_zero_tables(frame: Frame, clones: int) -> dict[str, pd.DataFrame]:
+    """Clone 0's rows of every table, in id order, each with its household
+    weight times the clone count beside it."""
+
+    tables: dict[str, pd.DataFrame] = {}
+    for entity in frame.entities:
+        table = frame.table(entity)
+        zero = table[ladder_clone_index_column(entity)].eq(0).to_numpy()
+        kept = table.loc[zero].copy()
+        kept[_SCALED_WEIGHT] = _entity_weights(frame, entity)[zero] * clones
+        tables[entity] = kept.sort_values(f"{entity}_id", kind="stable").reset_index(
+            drop=True
+        )
+    return tables
+
+
+def _clone_zero_differing(
+    one: Mapping[str, pd.DataFrame], many: Mapping[str, pd.DataFrame]
+) -> set[str]:
+    """Where clone 0's tables differ from one clone's: a table's rows, and
+    each column on the rows both hold."""
+
+    differing: set[str] = set()
+    for entity, reference in one.items():
+        other = many[entity]
+        ids = f"{entity}_id"
+        if not other[ids].equals(reference[ids]):
+            differing.add(f"{entity}: rows")
+            common = np.intersect1d(reference[ids].to_numpy(), other[ids].to_numpy())
+            reference = reference.loc[reference[ids].isin(common)].reset_index(
+                drop=True
+            )
+            other = other.loc[other[ids].isin(common)].reset_index(drop=True)
+        for column in dict.fromkeys((*reference.columns, *other.columns)):
+            if column not in reference.columns or column not in other.columns:
+                differing.add(f"{entity}.{column}: at one K only")
+            elif not other[column].equals(reference[column]):
+                differing.add(f"{entity}.{column}")
+    return differing
+
+
+def _clone_zero_report(one: _Run, many: _Run) -> dict[str, tuple[str, ...]]:
+    """Per node, in graph order, what differs there on clone 0 and did not at
+    the node before."""
+
+    report: dict[str, tuple[str, ...]] = {}
+    before: set[str] = set()
+    for node in many.order:
+        if node not in many.clone_zero or node not in one.clone_zero:
+            continue
+        found = _clone_zero_differing(one.clone_zero[node], many.clone_zero[node])
+        new = tuple(sorted(found - before))
+        if new:
+            report[node] = new
+        before = found
+    return report
+
+
 def _clone_index_problems(frame: Frame, clones: int) -> tuple[str, ...]:
     """Where ``frame`` breaks the clone-index invariant: a table without its
     index, an index of another dtype or other values than exactly 0 to
@@ -482,6 +587,7 @@ def _run(directory: Path, clones: int, pending: Mapping[str, list]) -> _Run:
     problems: dict[str, tuple[str, ...]] = {}
     shares: dict[tuple[str, str], tuple[float, tuple[int, ...]]] = {}
     frames: dict[str, Frame] = {}
+    clone_zero: dict[str, dict[str, pd.DataFrame]] = {}
     handed: dict[str, tuple[np.ndarray, ...]] = {}
 
     def observe(node_id: str, population) -> None:
@@ -495,6 +601,7 @@ def _run(directory: Path, clones: int, pending: Mapping[str, list]) -> _Run:
         masses[node_id] = math.fsum(frame.weights_for("household").values)
         if order.index(node_id) >= first_clone_node:
             problems[node_id] = _clone_index_problems(frame, clones)
+            clone_zero[node_id] = _clone_zero_tables(frame, clones)
         else:
             problems[node_id] = tuple(
                 f"the {entity} table carries its clone index before {G1}"
@@ -551,6 +658,7 @@ def _run(directory: Path, clones: int, pending: Mapping[str, list]) -> _Run:
         problems=problems,
         shares=shares,
         frames=frames,
+        clone_zero=clone_zero,
         handed=handed,
         evidence={stage: document["evidence"] for stage, document in artifacts.items()},
     )
@@ -855,6 +963,29 @@ def test_clone_zero_through_area_brma_is_the_one_clone_frame(runs) -> None:
     }
     assert areas
     assert _COUNTED_WITHIN_EACH_CLONE | {_BRMA} | areas <= drawn <= compared
+
+
+def test_clone_zero_is_the_one_clone_frame_after_every_node_but_the_open_ones(
+    runs,
+) -> None:
+    """After every node from geographic_expand on, clone 0 at four clones is
+    held to the one-clone frame: the same rows of every table, every column
+    bit for bit, and four times each row's household weight bit for bit
+    (four is a power of two, so the split scales exactly).
+
+    A node is open where something differs after it that did not differ after
+    the node before: its own outputs, on its own pooling or on inputs an
+    earlier open node moved. :data:`_CLONE_ZERO_OPEN` names the open nodes in
+    graph order (microcosm#1815), and the test holds the list both ways: a
+    node that starts to differ fails here, and so does a listed node that no
+    longer does, until its name leaves the list. The failure names nodes and
+    columns, never a value.
+    """
+
+    report = _clone_zero_report(runs[1], runs[_CLONES])
+    assert tuple(report) == _CLONE_ZERO_OPEN, "\n" + "\n".join(
+        f"{node}: {', '.join(new)}" for node, new in report.items()
+    )
 
 
 def test_clone_zero_s_copies_take_the_one_clone_copies_keys_and_areas(runs) -> None:
