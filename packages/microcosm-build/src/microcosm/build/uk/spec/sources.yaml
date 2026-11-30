@@ -4152,7 +4152,7 @@ stages:
     band_lower_bounds: [0, 10000, 20000, 30000, 40000, 50000, 60000, 70000, 80000, 90000, 100000]
     band_basis: PRIS 2024-25 Table 13 (all tax entities) scaled by Table 1's individuals' share of landlords
     order: profit descending, landlords tied on profit in ascending order of a uniform keyed on person_id under walk_seed and tie_salt, then person_id ascending
-    walk: top band first, each band filled with whole persons to its share of the individuals-basis landlords times the spine's landlord weight (the spine's total before calibration differs from PRIS's, and filling the published counts would push every profit rank into a higher band), at one seeded systematic offset (the CGT Table 3 walk's rule); the lowest band takes every remaining landlord
+    walk: within each geographic clone, on that clone's landlords at the clone count times the stage's weights (microcosm#1815), top band first, each band filled with whole persons to its share of the individuals-basis landlords times the spine's landlord weight (the spine's total before calibration differs from PRIS's, and filling the published counts would push every profit rank into a higher band), at one seeded systematic offset (the CGT Table 3 walk's rule); the lowest band takes every remaining landlord
     walk_seed: 0
     tie_salt: allocate_property_rental_income:tie
     within_band: linear in the weight-ranked position within the band, from its upper bound for the highest profit to its lower bound; never below the landlord's profit
@@ -4222,8 +4222,8 @@ stages:
     - NORTHERN_IRELAND
     hazard: (max(stock, minimum) / weighted mean eligible stock) ** 1
     event_score: -log1p(-u) / hazard
-    threshold: the score threshold whose weighted count of purchasers in the fit regions is closest to the transactions target, applied everywhere
-    price: min(stock, max(minimum, scale * band mean)), band drawn at the band shares, scale bisected to the value target; where the purchasers' stock cannot carry the value, every purchaser buys at its stock and the shortfall is recorded
+    threshold: within each geographic clone, at the clone count times the weights, the score threshold whose weighted count of the clone's purchasers in the fit regions is closest to the transactions target, applied everywhere in the clone
+    price: min(stock, max(minimum, scale * band mean)), band drawn at the band shares, scale bisected to the value target within each geographic clone; where the clone's purchasers' stock cannot carry the value, every purchaser buys at its stock and the shortfall is recorded
     minimum_value_share: 0.8
     weights: spine_design_weights
     streams:

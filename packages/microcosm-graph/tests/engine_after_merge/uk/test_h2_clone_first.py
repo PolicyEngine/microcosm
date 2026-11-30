@@ -441,8 +441,6 @@ def _nonzero(values: pd.Series) -> np.ndarray:
 #: a stage it does not exercise (private_rent re-draws no rent on it) is not
 #: listed, and is held by its own tests.
 _CLONE_ZERO_OPEN = (
-    "property_components",
-    "property_purchases",
     "lcfs_consumption",
     "etb_services",
     "hmrc_cgt_gains_spine",

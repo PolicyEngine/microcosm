@@ -3588,6 +3588,47 @@ def test_property_components_gate_caps_a_reported_allowance_at_two_weights() -> 
     assert failed.details["band_errors"][2]["allowance_weight"] == 19_000.0
 
 
+#: What a receipt of more than one clone gives of the other clones' walks.
+_PROPERTY_CLONES_BLOCK = {
+    "largest_band_error_in_boundary_weights": 0.4,
+    "bands_with_an_error_and_no_allowance": 0,
+    "largest_top_band_profit_multiplier": 1.5,
+}
+
+
+def _cloned_property_components_evidence(**block) -> dict:
+    evidence = _property_components_evidence()
+    evidence["clone_count"] = 4
+    evidence["receipts"]["clones"] = {**_PROPERTY_CLONES_BLOCK, **block}
+    return evidence
+
+
+def test_property_components_gate_holds_every_clone_s_walk() -> None:
+    """On more than one clone the receipt's bands are clone 0's walk, and its
+    clones block gives the other walks: the gate holds each (microcosm#1815).
+    """
+
+    result = _property_components(_cloned_property_components_evidence())
+    assert _passed(result)
+    assert result.details["clones"] == _PROPERTY_CLONES_BLOCK
+    for block, fragment in (
+        ({"largest_band_error_in_boundary_weights": 1.2}, "rounding allowance"),
+        ({"bands_with_an_error_and_no_allowance": 1}, "rounding allowance"),
+        ({"largest_top_band_profit_multiplier": 5.0}, "reached its cap"),
+    ):
+        failed = _property_components(_cloned_property_components_evidence(**block))
+        assert not _passed(failed)
+        assert any(
+            "a geographic clone" in failure and fragment in failure
+            for failure in failed.failures
+        )
+    # A receipt of more than one clone without the block is refused.
+    bare = _cloned_property_components_evidence()
+    del bare["receipts"]["clones"]
+    with pytest.raises(ValueError, match="clones"):
+        _property_components(bare)
+
+
 def _property_rows_gate(below: int, above: int, *, clone_count=None, maximum=1):
     evidence = _property_components_evidence()
     evidence["receipts"].update(
@@ -3595,6 +3636,8 @@ def _property_rows_gate(below: int, above: int, *, clone_count=None, maximum=1):
     )
     if clone_count is not None:
         evidence["clone_count"] = clone_count
+        if clone_count > 1:
+            evidence["receipts"]["clones"] = dict(_PROPERTY_CLONES_BLOCK)
     return uk_stage_health_gate(
         evidence=evidence,
         stage="property_components",
@@ -3764,6 +3807,41 @@ def test_property_purchases_gate_holds_each_kind_to_hmrc_within_the_contract() -
     no_share["derivation"]["residential_individuals_value_share"] = 1.2
     assert (
         "not a share" in _gate("uk_stage_property_purchases_fit", no_share).failures[0]
+    )
+
+
+def test_property_purchases_gate_holds_every_clone_s_fit() -> None:
+    """On more than one geographic clone each clone's purchases are fitted on
+    their own and a kind's figures are clone 0's; its clones block gives the
+    largest deviation and shortfall of any clone, held to the same limits
+    (microcosm#1815)."""
+
+    def cloned(**block) -> dict:
+        receipt = _purchases_receipt()
+        receipt["kinds"][0]["clones"] = {
+            "largest_transactions_relative_deviation": 0.02,
+            "largest_value_shortfall_share": 0.0,
+            **block,
+        }
+        return receipt
+
+    passed = _gate("uk_stage_property_purchases_fit", cloned())
+    assert _passed(passed)
+    assert passed.details["additional_residential"]["clones"] == {
+        "largest_transactions_relative_deviation": 0.02,
+        "largest_value_shortfall_share": 0.0,
+    }
+    far = _gate(
+        "uk_stage_property_purchases_fit",
+        cloned(largest_transactions_relative_deviation=0.5),
+    )
+    assert any("in a geographic clone" in failure for failure in far.failures)
+    short = _gate(
+        "uk_stage_property_purchases_fit", cloned(largest_value_shortfall_share=0.9)
+    )
+    assert any(
+        "in a geographic clone" in failure and "short of HMRC" in failure
+        for failure in short.failures
     )
 
 

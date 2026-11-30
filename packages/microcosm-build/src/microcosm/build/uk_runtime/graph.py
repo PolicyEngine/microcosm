@@ -442,6 +442,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ("household", "other_residential_property_value"),
             ("household", "non_residential_property_value"),
             ("household", "household_clone_index"),
+            # The receipts walk reads each person's clone through the shared
+            # clone readers, which count by this column (microcosm#1815).
+            ("household", "source_household_id"),
         }
     ),
     # Engine-free: each kind's stock, the region that marks where SDLT
@@ -453,6 +456,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ("household", "other_residential_property_value"),
             ("household", "non_residential_property_value"),
             ("household", "source_household_id"),
+            # Each geographic clone's purchases are fitted on their own
+            # (microcosm#1815).
+            ("household", "household_clone_index"),
         }
     ),
     # The NTS band model materializes an engine predictor (household gross

@@ -4920,6 +4920,15 @@ def _property_components_gate(
     its declared cap; a multiplier at its floor of 1 is reported, not failed.
     The two row maxima are declared for one geographic clone; on ``K`` clones
     they are multiplied by the receipt's ``clone_count`` (microcosm#931).
+
+    On ``K`` clones each clone's landlords are walked on their own
+    (microcosm#1815), and the receipt's bands are clone 0's walk at one-clone
+    weights. Its ``clones`` block gives what the other walks need held: the
+    largest band error over its rounding allowance among every clone's
+    bands, which must stay within the declared multiple; the bands with an
+    error and no allowance, which must be none; and the largest top-band
+    multiplier, which must stay below the cap. A receipt of more than one
+    clone without the block is refused.
     """
 
     check = "property_components"
@@ -5017,6 +5026,36 @@ def _property_components_gate(
     }
     if clone_count > 1:
         details["clone_count"] = clone_count
+        clones = _mapping(receipts.get("clones"), label=f"{stage}.receipts.clones")
+        ratio = _finite_number(
+            clones.get("largest_band_error_in_boundary_weights"),
+            label=f"{stage}.receipts.clones.largest_band_error_in_boundary_weights",
+        )
+        unallowed = int(
+            _finite_number(
+                clones.get("bands_with_an_error_and_no_allowance"),
+                label=f"{stage}.receipts.clones.bands_with_an_error_and_no_allowance",
+            )
+        )
+        most = _finite_number(
+            clones.get("largest_top_band_profit_multiplier"),
+            label=f"{stage}.receipts.clones.largest_top_band_profit_multiplier",
+        )
+        if ratio > factor or unallowed:
+            failures.append(
+                f"{stage}: a geographic clone's walk leaves a band beyond "
+                f"{factor} x its rounding allowance."
+            )
+        if most >= cap:
+            failures.append(
+                f"{stage}: a geographic clone's top-band profit multiplier "
+                f"reached its cap {cap}; the receipts total is out of reach."
+            )
+        details["clones"] = {
+            "largest_band_error_in_boundary_weights": ratio,
+            "bands_with_an_error_and_no_allowance": unallowed,
+            "largest_top_band_profit_multiplier": most,
+        }
     if failures:
         return _fail(stage, check, failures, details)
     return _pass(stage, check, details)
@@ -5124,7 +5163,10 @@ def _property_purchases_gate(
     and the individuals' shares that carry the all-buyers totals onto
     households are proper shares. A kind whose buyers rest on fewer than three
     sources, which the receipt prints "<3", is flagged unchecked, never
-    failed (María's ruling of 2026-10-26).
+    failed (María's ruling of 2026-10-26). On more than one geographic clone
+    each clone's purchases are fitted on their own and the kind's figures are
+    clone 0's; its ``clones`` block gives the largest deviation and shortfall
+    of any clone, held to the same limits (microcosm#1815).
     """
 
     check = "property_purchases"
@@ -5198,6 +5240,33 @@ def _property_purchases_gate(
                 f"{stage}: {name} fits value {fitted_value:.6g}, not HMRC's less "
                 f"the recorded shortfall ({expected_value:.6g})."
             )
+        # On more than one geographic clone each clone's purchases are fitted
+        # on their own and the figures above are clone 0's; the receipt gives
+        # the largest deviation and shortfall of any clone (microcosm#1815).
+        if kind.get("clones") is not None:
+            block = _mapping(kind.get("clones"), label=f"{stage}.{name}.clones")
+            worst = _finite_number(
+                block.get("largest_transactions_relative_deviation"),
+                label=f"{stage}.{name}.clones.largest_transactions_relative_deviation",
+            )
+            worst_shortfall = _finite_number(
+                block.get("largest_value_shortfall_share"),
+                label=f"{stage}.{name}.clones.largest_value_shortfall_share",
+            )
+            details[name]["clones"] = {
+                "largest_transactions_relative_deviation": worst,
+                "largest_value_shortfall_share": worst_shortfall,
+            }
+            if worst > deviation:
+                failures.append(
+                    f"{stage}: {name} draws {worst:.4f} from HMRC's transactions "
+                    f"in a geographic clone (limit {deviation})."
+                )
+            if not 0.0 <= worst_shortfall <= maximum_shortfall:
+                failures.append(
+                    f"{stage}: {name} falls {worst_shortfall:.4f} short of HMRC's "
+                    f"value in a geographic clone (limit {maximum_shortfall})."
+                )
     derivation = evidence.get("derivation")
     shares = {}
     if isinstance(derivation, Mapping):
