@@ -41,14 +41,12 @@ engine-uk-after-merge job on pushes to main.
   differs are listed in graph order (``_CLONE_ZERO_OPEN``, microcosm#1815),
   and the test holds the list both ways, so it is the worklist of the stages
   that still rank, pool, fit or count over every clone.
-- **The band donors' weights:** their mass scale is reported first. The stage
-  funds every clone's donors at one scale, the smallest any clone's region
-  allows, and on this fixture's capped rung that scale at K = 4 is below one
-  clone's. So clone 0's donors weigh K = 1's times the ratio of the two
-  scales, and each funding stratum's incumbents K = 1's times one ratio of
-  the stratum's own: K x clone-0 weights nest on one clone's only where the
-  two scales are equal. Whether the stage takes a scale per clone is open
-  (microcosm#931).
+- **The band donors' weights:** each clone takes the mass scale its own
+  regions allow, so clone 0 is funded as one clone is (microcosm#1815): K x
+  its weights after spi_income_band_donors are one clone's, bit for bit apart
+  from a row an exact-total correction moved. The receipt's mass scale is the
+  least any clone takes; on this fixture's capped rung it is below one
+  clone's at K = 4, which no longer reaches clone 0.
 - **Tolerance classes:** the draws keep their K-invariant receipt fields, and
   the area stages, private_rent and council_tax_localise every receipt field
   but K; from frs_take_up on, every output every clone carries, at a weighted
@@ -434,14 +432,12 @@ def _nonzero(values: pd.Series) -> np.ndarray:
 
 
 #: The nodes after which clone 0 newly differs from the one-clone frame, in
-#: graph order (microcosm#1815). The first, spi_income_band_donors, funds every
-#: clone's donors at one scale, the smallest any clone's region allows, so its
-#: weights are not one clone's; each later one ranks, pools, fits or counts
-#: over every clone, or reads what an earlier one moved. A stage that takes
-#: its statistics within each clone leaves the list, and the list is empty
-#: when clone 0 is the one-clone frame after every node.
+#: graph order (microcosm#1815): each ranks, pools, fits or counts over every
+#: clone, or reads what an earlier open node moved. A stage that takes its
+#: statistics within each clone leaves the list, and the list is empty when
+#: clone 0 is the one-clone frame after every node. spi_income_band_donors
+#: left it when each clone took its own mass scale.
 _CLONE_ZERO_OPEN = (
-    "spi_income_band_donors",
     "hmrc_spi_income_spine",
     "spi_employment_shell",
     "aps_occupation",
@@ -457,8 +453,6 @@ _CLONE_ZERO_OPEN = (
     "lcfs_consumption",
     "etb_vat",
     "etb_services",
-    "uc_reporter_redraw",
-    "spi_benefit_coherence",
     "uc_capital_coherence",
     "cgt_incidence_clone",
     "cgt_residential_split",
@@ -1082,79 +1076,22 @@ def _mass_scales(runs) -> tuple[float, float, str]:
     return one, many, report
 
 
-def test_the_band_donors_report_their_mass_scale_and_scale_clone_zero_donors_by_it(
-    runs,
-) -> None:
-    """Reported first: spi_income_band_donors' mass scale at one clone and at
-    four. Every clone's donors take one scale, the smallest any clone's region
-    allows, so each clone-0 donor weighs one clone's donor weight times the
-    ratio of the two scales, to the rounding of the two products (a few
-    ulps)."""
-
-    scale_one, scale_many, report = _mass_scales(runs)
-    one, many = runs[1].frames[DONORS], runs[_CLONES].frames[DONORS]
-    household = one.table("household").set_index("household_id")
-    donors = household.index[household[HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR]]
-    assert len(donors), report
-    left = _CLONES * _weights(many).loc[donors].to_numpy() * scale_one
-    right = _weights(one).loc[donors].to_numpy() * scale_many
-    off = int((np.abs(left - right) > 4 * np.spacing(right)).sum())
-    assert off == 0, f"{off} clone-0 donor(s) off the scales' ratio; {report}."
-
-
-def test_the_band_donors_fund_each_clone_zero_stratum_at_one_ratio(runs) -> None:
-    """K x clone-0 weights after spi_income_band_donors, over one clone's.
-    The stage scales every incumbent of a funding stratum by the stratum's
-    one factor, so in each stratum of clone 0 every incumbent takes one
-    ratio, the stratum's factor at K = 4 over its factor at one clone, to the
-    rounding of the two products (a few ulps), apart from the rows an
-    exact-total correction moved; a stratum without donors takes exactly
-    one, both its factors being one; and where the two mass scales are
-    equal, every ratio is one, so K x clone-0 weights nest. On the H2
-    fixture's capped rung the scale at K = 4 is below one clone's, so the
-    strata with donors take ratios other than one. Whether the stage takes a
-    mass scale per clone is open (microcosm#931)."""
+def test_the_band_donors_fund_clone_zero_as_one_clone(runs) -> None:
+    """Each clone takes the mass scale its own regions allow
+    (microcosm#1815), so clone 0 is funded as the one-clone frame is: K x
+    each clone-0 weight after spi_income_band_donors is one clone's, bit for
+    bit, apart from the rows an exact-total correction moved, which stay
+    within rows x K x 2.2e-16 relative. The receipt's mass scale is the least
+    any clone takes, so it is at most one clone's; on the H2 fixture's capped
+    rung another clone's region binds lower, which no longer reaches clone 0.
+    """
 
     one, many = runs[1], runs[_CLONES]
     scale_one, scale_many, report = _mass_scales(runs)
-    reference = _weights(one.frames[DONORS])
-    ratio = (
-        _CLONES * _weights(many.frames[DONORS]).loc[reference.index] / reference
-    ).to_numpy()
-    household = many.frames[DONORS].table("household")
-    by_id = household["household_id"].to_numpy()
-    strata = (
-        pd.Series(spi_band_donors._funding_strata(household).to_numpy(), index=by_id)
-        .loc[reference.index]
-        .to_numpy()
-    )
-    donor = (
-        pd.Series(
-            household[HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR].to_numpy(dtype=bool),
-            index=by_id,
-        )
-        .loc[reference.index]
-        .to_numpy()
-    )
-    corrected = reference.index.isin(list(_corrected(one, many, DONORS)))
-    funded = set(strata[donor])
-    ratios: dict[str, float] = {}
-    off: Counter[str] = Counter()
-    for stratum in sorted(set(strata[~donor])):
-        values = ratio[(strata == stratum) & ~donor & ~corrected]
-        if not values.size:
-            continue
-        ratios[stratum] = float(values[0])
-        if (np.abs(values - values[0]) > 8 * np.spacing(values[0])).any():
-            off["strata whose incumbents take more than one ratio"] += 1
-        if stratum not in funded and not (values == 1.0).all():
-            off["strata without donors off ratio one"] += 1
-    assert funded and funded <= set(ratios), report
-    if scale_many == scale_one and any(
-        abs(value - 1.0) > 8 * np.spacing(1.0) for value in ratios.values()
-    ):
-        off["strata off ratio one at equal mass scales"] += 1
-    assert not off, f"After {DONORS} at K={_CLONES}: {dict(off)}; {report}."
+    assert scale_many <= scale_one, report
+    classes, failures = _nesting_failures(one, many, DONORS)
+    assert classes["bitwise"], report
+    assert not failures, f"After {DONORS} at K={_CLONES}: {dict(failures)}; {report}."
 
 
 # --- tolerance classes ---------------------------------------------------------------

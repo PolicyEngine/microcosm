@@ -2226,7 +2226,11 @@ def _spi_income_band_donor_support_gate(
     over ``K``: a donor's weight times ``K`` must stay within the maximum, a
     band's donors split evenly across the clones, and at full seating the
     plan and the minimum are ``K`` times one clone's. The band's published
-    mass is checked as on one clone.
+    mass is checked as on one clone. Each clone funds its donors at its own
+    mass scale (microcosm#1815): the receipt's ``mass_scale`` is the least any
+    clone takes, a band row's ``donor_weight`` is clone 0's, and at full
+    seating the bands' mass is read from each band's ``weighted_taxpayers``,
+    which at a mass scale of one must be its donors at its donor weight.
 
     The receipt states the funding in two booleans at every seating
     (microcosm#931): ``funding_within_share``, every funding stratum keeping
@@ -2360,7 +2364,21 @@ def _spi_income_band_donor_support_gate(
                 row.get("published_taxpayers"), label=f"{stage}.published_taxpayers"
             )
             donor_total += donors
-            donor_mass += weight * donors
+            # The band's own donors' mass. Its donor_weight is clone 0's, and
+            # each clone funds its donors at its own mass scale, so weight x
+            # donors is the band's mass only where every clone takes one
+            # scale, as at a mass scale of one (microcosm#1815).
+            banded = _finite_number(
+                row.get("weighted_taxpayers"), label=f"{stage}.weighted_taxpayers"
+            )
+            donor_mass += banded
+            if mass_scale == 1.0 and abs(weight * donors - banded) > (
+                effective_tolerance * max(abs(banded), 1.0)
+            ):
+                failures.append(
+                    f"{stage}: band from {lower} carries other mass than its "
+                    "donors at its donor weight."
+                )
             if donors <= 0:
                 failures.append(f"{stage}: band from {lower} seats no donor.")
             if donors != carriers:

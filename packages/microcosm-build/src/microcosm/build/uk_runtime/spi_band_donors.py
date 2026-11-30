@@ -29,14 +29,15 @@ donors by the same walk over its own candidates, with the same seats per band,
 sized on the eligible households counted in distinct source households, so
 clone 0 seats exactly what a one-clone spine seats, at any clone count. Every
 donor weighs its band's weight over the clone count, and each clone's regions
-fund their own donors at one mass scale common to every clone, the smallest
-any clone's region allows. Clone 0's weights and funding factors are a
-one-clone spine's (its weights over the clone count) only while that scale is
-the one a one-clone spine takes: one at both, or bound by a region of clone 0.
-Where another clone's region binds, every clone's donors, clone 0's included,
-take the lower scale. The spine's ``geographic_expand`` stage writes the column
-before this stage runs, 0 on every household of a one-clone spine; a household
-table without it is one clone.
+fund their own donors at that clone's own mass scale, the smallest its own
+regions allow (microcosm#1815). So clone 0 is funded as a one-clone spine
+funds it, whatever the other clones hold: its weights and funding factors are
+a one-clone spine's (its weights over the clone count), and a band keeps one
+donor weight within each clone. The receipt's ``mass_scale`` is the least any
+clone takes, which is one only when every clone is funded in full, and each
+band row's ``donor_weight`` is clone 0's. The spine's ``geographic_expand``
+stage writes the column before this stage runs, 0 on every household of a
+one-clone spine; a household table without it is one clone.
 """
 
 from __future__ import annotations
@@ -177,9 +178,9 @@ SPI_INCOME_BAND_DONOR_SEATING_SCALE = (
     "least one per band"
 )
 SPI_INCOME_BAND_DONOR_MASS_SCALE = (
-    "min(1, min over the funding strata of every geographic clone of "
-    "maximum_reallocation_share x stratum mass / seated donor mass); one scale "
-    "for every band and clone"
+    "min(1, min over the funding strata of a geographic clone of "
+    "maximum_reallocation_share x stratum mass / seated donor mass), taken "
+    "within each geographic clone; one scale for every band of a clone"
 )
 #: The mass-change record's reason. It is hashed into the frame's content
 #: identity and restated by the release input coverage manifest, so it stays
@@ -273,6 +274,7 @@ class UKSPIIncomeBandDonorResult:
     maximum_reallocation_share: float
     seating_scale: float = field(repr=False)
     mass_scale: float
+    clone_mass_scales: tuple[float, ...] = field(repr=False)
     eligible_households: int | str
     expected_donor_count: int
     donor_count: int = field(repr=False)
@@ -636,9 +638,10 @@ def stack_spi_income_band_donors(
     with the same seats and the same person-keyed uniforms; the seats come
     from the eligible households counted in distinct source households, so
     they do not depend on the clone count. Each donor weighs its band's
-    weight over the clone count, each clone's regions fund their own donors,
-    and one mass scale, the smallest any clone's region allows, serves every
-    clone, so each band keeps one donor weight.
+    weight over the clone count, and each clone's regions fund their own
+    donors at the clone's own mass scale, the smallest its own regions allow,
+    so each band keeps one donor weight within each clone and clone 0 is
+    funded as a one-clone spine funds it (microcosm#1815).
     """
 
     validate_uk_national_frame(frame)
@@ -891,9 +894,10 @@ def stack_spi_income_band_donors(
     # stratum in proportion (the SPI support channel's own rule), so no mass is
     # created and every stratum keeps its mass. A clone's donors share the
     # band's mass with every other clone's, and a stratum is a region within a
-    # clone, so every clone keeps its own regions' mass; the mass scale is the
-    # smallest any stratum allows, one for every clone, so each band keeps one
-    # donor weight.
+    # clone, so every clone keeps its own regions' mass. Each clone takes the
+    # mass scale its own strata allow, the smallest of them, so a clone is
+    # funded as a one-clone spine funds it, whatever the other clones hold
+    # (microcosm#1815): a band keeps one donor weight within each clone.
     clone_weight = {band: plan[band][1] / clone_count for band in bands}
     planned_weights = np.asarray(
         [clone_weight[int(value)] for value in donor_band], dtype=float
@@ -915,10 +919,30 @@ def stack_spi_income_band_donors(
         * incumbent_mass.reindex(donor_mass.index)
         / donor_mass
     )
-    mass_scale = float(min(1.0, capacity.min()))
-    donor_weights = planned_weights * mass_scale
+    donor_clone = _geographic_clone_indices(donor_household)
+    if donor_clone is None:
+        donor_clone = np.zeros(len(donor_household), dtype=np.int64)
+    stratum_clone = (
+        pd.Series(donor_clone)
+        .groupby(donor_strata.to_numpy())
+        .first()
+        .reindex(donor_mass.index)
+    )
+    clone_scale = {
+        int(clone): float(min(1.0, allowed.min()))
+        for clone, allowed in capacity.groupby(stratum_clone.to_numpy())
+    }
+    # The least scale any clone takes: one when every clone is funded in full.
+    mass_scale = float(min(clone_scale.values(), default=1.0))
+    clone_mass_scales = tuple(
+        clone_scale.get(clone, 1.0) for clone in range(clone_count)
+    )
+    donor_weights = planned_weights * np.asarray(
+        [clone_scale[int(clone)] for clone in donor_clone], dtype=float
+    )
+    stratum_scale = stratum_clone.map(clone_scale).astype(float)
     factor_by_stratum = (
-        1.0 - (donor_mass * mass_scale / incumbent_mass.reindex(donor_mass.index))
+        1.0 - (donor_mass * stratum_scale / incumbent_mass.reindex(donor_mass.index))
     ).reindex(incumbent_mass.index, fill_value=1.0)
     incumbent_factor = incumbent_strata.map(factor_by_stratum).to_numpy(dtype=float)
     final_incumbent = incoming_weights * incumbent_factor
@@ -993,7 +1017,8 @@ def stack_spi_income_band_donors(
                 "carrier_source_households": carrier_support,
                 "eligible_households": rounded_count(band_eligible[band]),
                 "planned_donor_weight": float(clone_weight[band]),
-                "donor_weight": float(clone_weight[band] * mass_scale),
+                # Clone 0's donor weight, the weight a one-clone spine gives.
+                "donor_weight": float(clone_weight[band] * clone_mass_scales[0]),
                 "weighted_taxpayers": float(donor_weights[mask].sum()),
                 "published_taxpayers": float(band_taxpayers[band]),
                 "carrier_mean_age": (
@@ -1013,7 +1038,9 @@ def stack_spi_income_band_donors(
                 distinct_count(donor_sources, donor_stratum_labels == stratum)
             ),
             "incumbent_mass": float(incumbent_mass[stratum]),
-            "donor_mass": float(donor_mass.get(stratum, 0.0) * mass_scale),
+            "donor_mass": float(
+                donor_mass.get(stratum, 0.0) * stratum_scale.get(stratum, 1.0)
+            ),
             "factor": float(factor_by_stratum[stratum]),
         }
         for stratum in sorted(incumbent_mass.index, key=str)
@@ -1030,6 +1057,7 @@ def stack_spi_income_band_donors(
         maximum_reallocation_share=float(maximum_reallocation_share),
         seating_scale=float(seating_scale),
         mass_scale=mass_scale,
+        clone_mass_scales=clone_mass_scales,
         eligible_households=rounded_count(eligible_households),
         expected_donor_count=int(sum(count for count, _ in plan.values()))
         * clone_count,
@@ -1099,15 +1127,18 @@ def _funding_matches_bands(
 ) -> bool:
     """Whether the bands and the funding strata each carry the reallocated mass.
 
-    The bands carry each band's donor weight times its donors, the funding
-    strata their donor mass; each sum must lie within
+    The bands carry each band's own donors' mass (its weighted taxpayers),
+    the funding strata their donor mass; each sum must lie within
     :data:`SPI_INCOME_BAND_FUNDING_MASS_TOLERANCE` of the reallocated mass,
-    relative to it, as the stage gate held them (microcosm#931).
+    relative to it, as the stage gate held them (microcosm#931). A band's
+    ``donor_weight`` is clone 0's, and each clone funds its donors at its own
+    mass scale, so the weight times the band's donors is its mass only where
+    every clone takes one scale (microcosm#1815).
     """
 
     banded = 0.0
     for row in band_rows:
-        banded += float(row["donor_weight"]) * int(row["donor_households"])
+        banded += float(row["weighted_taxpayers"])
     funded = 0.0
     for row in funding_rows:
         funded += float(row["donor_mass"])

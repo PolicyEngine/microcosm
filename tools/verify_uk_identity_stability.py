@@ -50,7 +50,10 @@ from microcosm.build.uk_runtime.frs_take_up import (
     uc_age_eligible_benunits,
     uk_take_up_population_policy,
 )
-from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
+from microcosm.build.uk_runtime.geographic_clones import (
+    geographic_clone_count,
+    ladder_clone_index_column,
+)
 from microcosm.build.uk_runtime.household_lineage import (
     UK_COPY_LINEAGE,
     without_geographic_branch,
@@ -2356,18 +2359,28 @@ def _e8_band_donors(
     if without_one or len(carriers_per_household) != len(donor_ids):
         layer["donors_without_exactly_one_carrier"] = int(without_one)
     # Each band's donors in rounded distinct source households, the form the
-    # stage's capped receipt gives them in; its one donor weight is held here
-    # and against the rerun below, never written.
+    # stage's capped receipt gives them in. A band keeps one donor weight
+    # within each geographic clone, since each clone funds its donors at its
+    # own mass scale (microcosm#1815): each is held here and against the
+    # rerun below, never written.
     band_rows: list[dict[str, object]] = []
-    band_weight: dict[int, float | None] = {}
+    clone_column = ladder_clone_index_column("household")
+    row_clone = (
+        household[clone_column].to_numpy(dtype=np.int64)
+        if clone_column in household.columns
+        else np.zeros(len(household), dtype=np.int64)
+    )
+    band_weight: dict[tuple[int, int], float] = {}
     unequal = 0
     for band in SPI_INCOME_BAND_DONOR_LOWER_BOUNDS:
-        band_weights = weights[is_donor & (donor_band == band)]
-        if band_weights.size and not np.allclose(
-            band_weights, band_weights[0], rtol=1e-9, atol=1e-6
-        ):
-            unequal += 1
-        band_weight[int(band)] = float(band_weights[0]) if band_weights.size else None
+        in_band = is_donor & (donor_band == band)
+        uneven = False
+        for clone in np.unique(row_clone[in_band]).tolist():
+            band_weights = weights[in_band & (row_clone == clone)]
+            if not np.allclose(band_weights, band_weights[0], rtol=1e-9, atol=1e-6):
+                uneven = True
+            band_weight[(int(band), int(clone))] = float(band_weights[0])
+        unequal += int(uneven)
         band_rows.append(
             {
                 "lower_bound": int(band),
@@ -2498,9 +2511,18 @@ def _e8_band_donors(
             .astype("int64")
             .tolist()
         )
-        return seats, carrier_ids, result.evidence()
+        # Each band's donor weight in each clone: its planned weight at the
+        # clone's own mass scale.
+        clone_weights = {
+            (int(row["lower_bound"]), clone): float(row["planned_donor_weight"]) * scale
+            for row in result.band_rows
+            for clone, scale in enumerate(result.clone_mass_scales)
+        }
+        return seats, carrier_ids, result.evidence(), clone_weights
 
-    seats, carrier_ids, evidence = recompute(pre_person, pre_household, pre_weights)
+    seats, carrier_ids, evidence, recomputed_weight = recompute(
+        pre_person, pre_household, pre_weights
+    )
     receipt["seating_recomputed"] = True
     # Full or capped, as the stage's receipt says (microcosm#931). The mass
     # scale enters the band weights compared below and is not written.
@@ -2515,22 +2537,29 @@ def _e8_band_donors(
             problems["band_donor_bands_stored"] = moved
     if carrier_ids != stored_carriers:
         problems["band_donor_carriers_stored"] = len(carrier_ids ^ stored_carriers)
-    recomputed_weight = {
-        int(row["lower_bound"]): float(row["donor_weight"]) for row in evidence["bands"]
-    }
-    weight_off = [
-        band
-        for band, stored_weight in band_weight.items()
-        if stored_weight is None
-        or not np.isclose(stored_weight, recomputed_weight[band], rtol=1e-9, atol=1e-6)
-    ]
+    stored_bands = {band for band, _ in band_weight}
+    weight_off = sorted(
+        {
+            band
+            for (band, clone), stored_weight in band_weight.items()
+            if (band, clone) not in recomputed_weight
+            or not np.isclose(
+                stored_weight, recomputed_weight[(band, clone)], rtol=1e-9, atol=1e-6
+            )
+        }
+        | {
+            int(band)
+            for band in SPI_INCOME_BAND_DONOR_LOWER_BOUNDS
+            if int(band) not in stored_bands
+        }
+    )
     if weight_off:
         problems["band_donor_weights_stored"] = weight_off
 
     # A frame keeps its group tables sorted by id, so the permutation is over
     # the person rows, the table the candidates are read from.
     rng = np.random.default_rng(permutation_seed)
-    permuted_seats, permuted_carriers, _ = recompute(
+    permuted_seats, permuted_carriers, _, _ = recompute(
         pre_person.iloc[rng.permutation(len(pre_person))].reset_index(drop=True),
         pre_household,
         pre_weights,

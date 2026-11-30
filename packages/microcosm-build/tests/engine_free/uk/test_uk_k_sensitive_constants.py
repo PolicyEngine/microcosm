@@ -619,11 +619,12 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         read=lambda: spi_band_donors.SPI_INCOME_BAND_MAXIMUM_REALLOCATION_SHARE,
         value=0.5,
         counts="weight",
-        treatment="later",
+        treatment="per clone",
         reason=(
-            "a share of each funding stratum's mass, the stratum now a region "
-            "within a clone; its common mass scale is measured on a spine of "
-            "fifteen clones before any change"
+            "a share of each funding stratum's mass, the stratum a region "
+            "within a clone; each clone takes the mass scale its own strata "
+            "allow, so the share binds a clone as it binds a one-clone spine "
+            "(microcosm#1815)"
         ),
     ),
     KSensitiveConstant(

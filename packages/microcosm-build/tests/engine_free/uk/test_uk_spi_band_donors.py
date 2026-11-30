@@ -1439,8 +1439,8 @@ def test_clone_zero_seats_what_one_clone_seats_and_every_clone_takes_the_seats(
         assert set(seated[clone]) != set(seated[0])
 
     # Clone 0's weights, its donors' included, are the one clone's over the
-    # clone count while the common mass scale is the one clone's, as here,
-    # where it is one at both. On these small frames they nest to rtol 1e-12,
+    # clone count: each clone takes its own mass scale (microcosm#1815), here
+    # one in every clone. On these small frames they nest to rtol 1e-12,
     # not bit for bit: the exact-total correction moves one incumbent row by a
     # few ulps of the total, in whichever clone it lands, and the 1/K split
     # rounds when K is not a power of two, as 3 and 7 are not, so uncorrected
@@ -1532,7 +1532,7 @@ def test_each_clone_funds_its_donors_from_its_own_regions() -> None:
         )
 
 
-def test_one_mass_scale_serves_every_clone_when_one_clone_region_binds() -> None:
+def test_each_clone_takes_its_own_mass_scale_when_one_clone_region_binds() -> None:
     # Given clone 1 at a five-hundredth of its weight, its regions cannot fund
     # their donors at the band weights,
     frame = _clone_first_support_frame(200, 2)
@@ -1550,35 +1550,55 @@ def test_one_mass_scale_serves_every_clone_when_one_clone_region_binds() -> None
     result = _stack_small(light, sample_fraction=0.01)
     evidence = result.evidence()
 
-    # then the binding stratum gives up exactly the declared share, and its
-    # scale serves every band in every clone, so each band keeps one weight.
+    # then the binding stratum, in clone 1, gives up exactly the declared
+    # share, and its scale serves clone 1 alone: clone 0 is funded in full,
+    # as a one-clone spine funds it (microcosm#1815).
     factors = {row["stratum"]: row["factor"] for row in result.funding_rows}
     binding = min(factors, key=factors.get)
-    assert 0.0 < evidence["mass_scale"] < 1.0
+    full, scaled = result.clone_mass_scales
+    assert full == 1.0
+    assert 0.0 < scaled < 1.0
+    # The receipt's scale is the least any clone takes.
+    assert evidence["mass_scale"] == scaled
+    assert "clone_mass_scales" not in evidence
     assert binding.endswith("|1")
     assert factors[binding] == pytest.approx(0.5, rel=1e-12)
     assert all(factor > 0.5 for name, factor in factors.items() if name != binding)
     out = result.frame.table("household")
-    donor_weights = _weights_by_id(result.frame).loc[
-        out.loc[out[HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR], "household_id"]
-    ]
-    bands = out.loc[
-        out[HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR],
-        SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN,
-    ].to_numpy()
+    donors = out.loc[out[HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR]]
+    donor_weights = _weights_by_id(result.frame).loc[donors["household_id"]].to_numpy()
+    bands = donors[SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN].to_numpy()
+    clones = donors[_CLONE].to_numpy()
     for row in evidence["bands"]:
-        band_weights = donor_weights.to_numpy()[bands == row["lower_bound"]]
-        assert np.unique(band_weights).size == 1
-        assert band_weights[0] == row["donor_weight"]
-        assert row["donor_weight"] == pytest.approx(
-            row["planned_donor_weight"] * evidence["mass_scale"], rel=1e-12
-        )
+        in_band = bands == row["lower_bound"]
+        # A band keeps one donor weight within each clone: its planned weight
+        # at the clone's own scale. The band row gives clone 0's.
+        for clone, scale in enumerate(result.clone_mass_scales):
+            band_weights = donor_weights[in_band & (clones == clone)]
+            assert np.unique(band_weights).size == 1
+            assert band_weights[0] == pytest.approx(
+                row["planned_donor_weight"] * scale, rel=1e-12
+            )
+        assert row["donor_weight"] == donor_weights[in_band & (clones == 0)][0]
+        assert row["donor_weight"] == row["planned_donor_weight"]
     assert _mass_by_clone_and_region(result.frame) == pytest.approx(
         _mass_by_clone_and_region(light), rel=1e-12
     )
-    # The stage gate reconciles the scaled receipt band by band, and reads the
-    # binding stratum's funding, at the declared share to the gate's relative
-    # tolerance, from the receipt's booleans; its details give no factor.
+
+    # Clone 0's weights are a one-clone spine's over the clone count, whatever
+    # clone 1 holds: the same frame at one clone gives them.
+    alone = _stack_small(_clone_first_support_frame(200, 1), sample_fraction=0.01)
+    assert alone.clone_mass_scales == (1.0,)
+    in_clone_zero = out[_CLONE].eq(0).to_numpy()
+    clone_zero = np.sort(_weights_by_id(result.frame).to_numpy()[in_clone_zero])
+    one_clone = np.sort(_weights_by_id(alone.frame).to_numpy())
+    assert clone_zero.shape == one_clone.shape
+    assert 2.0 * clone_zero == pytest.approx(one_clone, rel=1e-9)
+
+    # The stage gate reconciles the scaled receipt from each band's own
+    # donors' mass, and reads the binding stratum's funding, at the declared
+    # share to the gate's relative tolerance, from the receipt's booleans; its
+    # details give no factor.
     assert evidence["funding_within_share"] is True
     assert evidence["funding_matches_bands"] is True
     gate = _small_gate(evidence)
@@ -2802,3 +2822,54 @@ def test_the_capped_gate_fails_a_dropped_carrier_and_an_uneven_split() -> None:
         assert not {"donor_count", "reallocated_mass", "heaviest_donor_weight"} & set(
             verdict.details
         )
+
+
+def test_e8_holds_one_donor_weight_per_band_within_each_clone() -> None:
+    """Each clone funds its donors at its own mass scale (microcosm#1815), so
+    a band's donors weigh alike within a clone and may differ between clones.
+    E8 holds each clone's stored weight to the rerun's, and still names a
+    donor that leaves its clone's weight."""
+
+    tool = _identity_tool()
+    propensity = _propensity()
+    frame = _clone_first_support_frame(200, 2)
+    household = frame.table("household")
+    weights = np.asarray(frame.weights_for("household").values, dtype=float).copy()
+    weights[household[_CLONE].eq(1).to_numpy()] *= 0.002
+    light = uk_national_frame(
+        person=frame.table("person"),
+        benunit=frame.table("benunit"),
+        household=household,
+        time_period="2024",
+        weight_kind=WeightKind.IMPORTANCE,
+        household_weights=weights,
+    )
+    result = stack_spi_income_band_donors(
+        light, propensity=propensity, band_taxpayers=TAXPAYERS, taxpayer_period=2024
+    )
+    full, scaled = result.clone_mass_scales
+    assert scaled < full
+    arguments = {
+        "propensity": propensity,
+        "band_taxpayers": TAXPAYERS,
+        "permutation_seed": 123,
+    }
+    problems: dict[str, object] = {}
+    receipt = tool._e8_band_donors(result.frame, problems, **arguments)
+    assert problems == {}
+    assert receipt["seating_recomputed"] is True
+
+    # A donor off its own clone's weight is still a stored-layer defect.
+    stacked = result.frame
+    table = stacked.table("household")
+    stored = np.asarray(stacked.weights_for("household").values, dtype=float).copy()
+    donor = int(
+        np.flatnonzero(
+            table[HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR].to_numpy()
+            & table[_CLONE].eq(1).to_numpy()
+        )[0]
+    )
+    stored[donor] *= 1.5
+    problems = {}
+    tool._e8_band_donors(_reweighted(stacked, stored), problems, **arguments)
+    assert problems["band_donor_layer"] == {"bands_with_unequal_donor_weights": 1}
