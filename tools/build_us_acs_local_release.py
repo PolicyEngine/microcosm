@@ -1268,7 +1268,9 @@ def _missing_rows_by_spine(missing: np.ndarray, tags) -> dict[str, int]:
         return {}
     counts = {}
     for spine in sorted(map(str, tags.dropna().unique())):
-        count = int((missing & tags.eq(spine).to_numpy(dtype=bool)).sum())
+        # A missing tag never matches, as with pandas' three-valued ``&``.
+        matches = tags.eq(spine).fillna(False).to_numpy(dtype=bool)
+        count = int((missing & matches).sum())
         if count:
             counts[str(spine)] = count
     return counts

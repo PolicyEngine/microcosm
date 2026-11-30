@@ -19,8 +19,13 @@ decodes them exactly as ``read_frame_table`` does. :func:`write_fixed_frame_tabl
 writes the same layout, asking its caller for the number and Boolean arrays a
 row range at a time and for each pickled block whole, so a caller never holds
 more than one row range or one pickled block. It writes through pandas' own
-storer for everything but the number and Boolean arrays, so a table it writes
-is node for node the table ``put_frame_table`` writes from the same values.
+storer for everything but the number and Boolean arrays, so pandas and
+``read_frame_table`` read a table it writes exactly as the table
+``put_frame_table`` writes from the same values: the same arrays, attributes
+and stored values. Only the arrays' numbering can differ. The writer numbers
+them in the order pandas gives a table it has to merge (string columns, then
+one array per dtype in dtype-name order); pandas keeps the existing order of a
+table whose columns already sit one array per dtype.
 """
 
 from __future__ import annotations
@@ -116,7 +121,17 @@ class FixedFrameTableReader:
         self._storer = storer
         self._group = group
         self.columns: tuple[str, ...] = tuple(storer.read_index("axis0"))
-        self.nrows: int = int(group.axis1.shape[0])
+        row_labels = group.axis1
+        if not isinstance(row_labels, tables.Array) or isinstance(
+            row_labels, tables.VLArray
+        ):
+            raise ValueError(
+                f"{key!r} stores its row labels as pickled objects, which "
+                "cannot be read in row ranges."
+            )
+        if "shape" in row_labels._v_attrs:
+            raise ValueError(f"{key!r} has no rows; there is nothing to read in parts.")
+        self.nrows: int = int(row_labels.shape[0])
         blocks: list[_StoredBlock] = []
         location: dict[str, tuple[int, int]] = {}
         for number in range(int(attributes.nblocks)):
@@ -203,6 +218,7 @@ class FixedFrameTableReader:
         """
 
         self._check_range(start, stop)
+        _refuse_repeats(self._key, columns)
         by_block: dict[int, list[tuple[str, int]]] = {}
         for column in columns:
             block, position = self._block_of(column)
@@ -233,6 +249,7 @@ class FixedFrameTableReader:
         from pandas._config import using_string_dtype
         from pandas._libs.lib import is_string_array
 
+        _refuse_repeats(self._key, columns)
         for column in columns:
             self._block_of(column)
         index = self.index()
@@ -295,6 +312,12 @@ class FixedFrameTableReader:
                 values[column][start:stop] = rows[:, position]
             del rows
         return values
+
+
+def _refuse_repeats(key: str, columns: Sequence[str]) -> None:
+    repeated = sorted({column for column in columns if list(columns).count(column) > 1})
+    if repeated:
+        raise ValueError(f"{key!r} columns asked for more than once: {repeated}.")
 
 
 def _stored_kind(column: str, dtype: Any) -> str:
