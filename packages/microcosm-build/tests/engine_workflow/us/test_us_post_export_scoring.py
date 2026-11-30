@@ -281,9 +281,11 @@ def test_shipped_baseline_plans_match_whole_file_policyengine_us(
     sweep = _load_sweep_module()
     path = _write_engine_h5(builder, tmp_path, _GUARD_HOUSEHOLDS)
     plans, _, counts = sweep._record_requests(builder)
-    # microcosm#1251's passive partnership/S-corp probe adds one smoke baseline key.
+    # microcosm#1251's passive partnership/S-corp probe adds one smoke baseline
+    # key. The SALT refund probe now scores income_tax (policyengine-us
+    # 2.145.3), so no probe needs the state_income_tax baseline.
     assert counts["baseline_keys"] == {
-        "reform_coverage_smoke": 20,
+        "reform_coverage_smoke": 19,
         "reform_validation": 75,
         "demographics": 1,
     }
@@ -308,14 +310,18 @@ def test_merged_baseline_and_shared_pre_obbba_pass_are_byte_identical(
     pass serves every planned consumer the same bytes (values, weights and
     dtypes) as that consumer's own pass, and the pre-OBBBA state scored once
     for both OBBBA groups gives each group's total the bytes of a pass of its
-    own (microcosm#1595). One person holds a taxable estate, so the estate
-    tax, which the shared pass computes after the income tax, is nonzero."""
+    own (microcosm#1595). One deceased person holds a taxable estate, so the
+    estate tax, which the shared pass computes after the income tax, is
+    nonzero: policyengine-us charges estate tax only to a deceased person."""
     people = sum(len(members) for _, _, members in _GUARD_HOUSEHOLDS)
     path = _write_engine_h5(
         builder,
         tmp_path,
         _GUARD_HOUSEHOLDS,
-        person_inputs={"taxable_estate_value": [30_000_000.0] + [0.0] * (people - 1)},
+        person_inputs={
+            "taxable_estate_value": [30_000_000.0] + [0.0] * (people - 1),
+            "is_deceased": [True] + [False] * (people - 1),
+        },
     )
     fit = _full_in_sample_fit(builder.PERIOD)
     plan = builder._record_post_export_scoring_plan(
@@ -444,6 +450,64 @@ def test_reform_passes_leave_no_rule_modules_behind_and_score_the_same(
     assert released == kept
 
 
+@pytest.mark.slow
+def test_reform_pass_leaves_no_pinned_copy_of_the_rules_behind(
+    builder, tmp_path, monkeypatch
+) -> None:
+    """New York's pre-2024 CTC formulas look up rules pinned to 2017 federal
+    law through ``policyengine_us.tools.pinned_tbs``. In policyengine-us 2.2.1
+    a lookup that misses clones the whole rules system into the module-level
+    ``_PINNED_TBS_CACHE``, and the clone's copied ``simulation`` attribute
+    keeps the batch engine and the reformed parameter tree alive after the
+    reform is finished (214,858 parameters on this fixture, about 1.3 GiB).
+    Releasing each batch engine removes that entry, so no parameter the
+    reform pass added is still alive once its reform is finished.
+
+    The reform is the shipped SALT refund probe's (``salt_refund_income``
+    neutralized), scored on ``state_income_tax`` for 2024 as the probe was
+    on policyengine-us 2.2.1, built here so a manifest change to the probe
+    does not move the test off the lookup. The lookups are counted, so the
+    test fails if the pass stops reaching them. On policyengine-us 2.88.6 or
+    later the cache holds nothing strongly, so this holds there without the
+    removal too."""
+    from policyengine_core.parameters import Parameter
+    from policyengine_core.reforms import Reform
+    from policyengine_us.tools import pinned_tbs
+
+    class NeutralizeSaltRefundIncome(Reform):
+        def apply(self):
+            self.neutralize_variable("salt_refund_income")
+
+    source = _write_engine_h5(builder, tmp_path / "export", _GUARD_HOUSEHOLDS)
+    lookups: list[str] = []
+    original_lookup = pinned_tbs._get_pinned_tbs
+
+    def counted_lookup(base_tbs, pin_name, pin_function):
+        lookups.append(pin_name)
+        return original_lookup(base_tbs, pin_name, pin_function)
+
+    monkeypatch.setattr(pinned_tbs, "_get_pinned_tbs", counted_lookup)
+
+    def live_parameter_ids() -> set[int]:
+        gc.collect()
+        return {id(item) for item in gc.get_objects() if isinstance(item, Parameter)}
+
+    scorer = builder._HouseholdBatchedPostExportScorer(
+        source, maximum_microsim_batch_size=None
+    )
+    consumer = scorer.open_consumer("fixture", ())
+    before = live_parameter_ids()
+    consumer.simulate(NeutralizeSaltRefundIncome).calculate(
+        "state_income_tax", period=2024
+    )
+    scorer.finish_consumer(consumer)
+    scorer.close()
+    added = live_parameter_ids() - before
+
+    assert "ny_pre_tcja_ctc" in lookups
+    assert len(added) == 0
+
+
 def test_batches_read_from_their_files_equal_the_written_h5s_batches(
     builder, tmp_path
 ) -> None:
@@ -458,8 +522,8 @@ def test_batches_read_from_their_files_equal_the_written_h5s_batches(
     path = _write_engine_h5(builder, tmp_path, _GUARD_HOUSEHOLDS)
     written = builder._load_frame(path, expected_sha256=builder._sha256(path))
     expected = [
-        builder._select_households_by_position(written, positions)
-        for positions in builder._household_position_batches(written.n("household"), 3)
+        builder.select_households_by_position(written, positions)
+        for positions in builder.household_position_batches(written.n("household"), 3)
     ]
     scorer = builder._HouseholdBatchedPostExportScorer(
         path, maximum_microsim_batch_size=3

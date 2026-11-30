@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_spec_engine_loader.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from test_support.microcosm_build.spec_engine_loader import *
 
 
@@ -43,8 +44,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # move it again.
     # Importing torch inside the solve functions that use it, and the QRF chain
     # passing its workers a lock-file check record, move it again.
+    # #931's additions to stochastic_assignment move it again.
+    # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
     assert first.spec_sha256 == (
-        "55fe6aee2557efed00c0a4da13f1bac5d28b6c12a28608bc1016e346c9fbb952"
+        '7828d622ccf20a7a4f568be9292db0ba060b89bf5a179f1633e020889720322e'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
@@ -88,7 +91,9 @@ def test_loads_typed_domains_injects_defaults_and_emits_valid_lock(tmp_path) -> 
     assert spec.spec_binding.attestation == "mirror-attested"
     lock = bundle_lock_payload(spec)
     load_schema_registry().validate(lock, "locks.schema.json#/$defs/bundle_lock")
-    assert bundle_lock_bytes(spec) == bundle_lock_bytes(spec)
+    emitted = bundle_lock_bytes(spec)
+    assert emitted == canonical_json_bytes(lock)
+    assert bundle_lock_bytes(spec) == emitted
     assert spec.seed_protocol is LEGACY_V1_PROTOCOL
     assert lock["seed_protocol"] == spec.seed_protocol.to_wire()
 

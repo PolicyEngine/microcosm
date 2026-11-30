@@ -120,7 +120,6 @@ __all__ = [
     "compatibility_claim_declarer_error",
     "is_be_release",
     "is_us_release",
-    "line_for_release_id",
     "publishes_to_build_folder",
     "release_artifact_role",
     "release_dataset_role",
@@ -189,7 +188,7 @@ REQUIRED_RELEASE_FILES = (
 
 # Dataset-role classes (microcosm#398). The national default keeps the full
 # historical contract; a non-default local-area artifact gets its own
-# contract and can never move the latest.json pointer.
+# contract and never takes the national default's place.
 NATIONAL_DEFAULT_DATASET_ROLE = "national_default"
 NON_DEFAULT_LOCAL_AREA_DATASET_ROLE = "non_default_local_area"
 
@@ -376,9 +375,10 @@ def publishes_to_build_folder(release_id: str) -> bool:
 def unregistered_uk_local_release(release_id: str) -> bool:
     """Whether ``release_id`` is a UK local-area name that no registry entry names.
 
-    No layout of such a release validates and neither publisher takes it: the
-    pull request that authorizes a ``k``'s first publication adds its registry
-    entry, and its builds then publish into build folders.
+    No layout of such a release validates and
+    ``microcosm-publish-release-build`` refuses it: the pull request that
+    authorizes a ``k``'s first publication adds its registry entry, and its
+    builds then publish into build folders.
     """
     return _is_uk_local_release_name(release_id) and not _uk_registry_entry_names(
         release_id
@@ -737,13 +737,13 @@ _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "e16b3c080588e96f1b1a54f3fb15aa88ae9234f22377a1144a9f20788b203f02"
+    "31eeba9ac55c55f1da0d44a7434a2ab8488d8deb9963ccaad5cd3f891aea1981"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "a21e594a1016b36201db954dd2444ea281c046fe35bdf20efa3173605b2e2ef8"
+    "26cb5b862fa88d18b724dda1ed323ef79e5896e01e12383393ada7ee041887c5"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "52451f8f793d739bf816b78214f5a32bb6855dcc80a33bff593e6162e6c99029"
+    "44c6f5cb87e2244d968c09e737c52e1ece7e2b4398a33d43210ca3156346209d"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -762,7 +762,7 @@ _UK_GATE_BATTERY_ENTRY_LEGACY_NAMES = {
     "uk_export_surface": "export_surface",
     "uk_take_up_signal": "take_up_signal",
     "uk_brma_enum_domain": "enum_domain",
-    "uk_local_brma_enum_domain": "enum_domain",
+    "uk_local_authority_enum_domain": "enum_domain",
     "uk_ons_household_type_enum_domain": "enum_domain",
     "uk_capital_gains_asset_type_enum_domain": "enum_domain",
     "uk_council_tax_band_domain": "enum_domain",
@@ -804,6 +804,7 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_stage_lcfs_consumption_excise_quantities": ("stage_health", "transferred"),
     "uk_stage_lcfs_consumption_gambling_participation": ("stage_health", "transferred"),
     "uk_stage_lcfs_consumption_basis": ("stage_health", "transferred"),
+    "uk_stage_lcfs_consumption_decile_fit": ("stage_health", "transferred"),
     "uk_stage_etb_vat_support": ("stage_health", "transferred"),
     "uk_stage_etb_services_support": ("stage_health", "transferred"),
     "uk_stage_etb_services_support_pricing": ("stage_health", "transferred"),
@@ -844,7 +845,7 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
         "transferred",
     ),
     "uk_stage_student_loans_realization": ("stage_health", "transferred"),
-    "uk_stage_regional_home_values_ranking": ("stage_health", "transferred"),
+    "uk_stage_area_home_values_ranking": ("stage_health", "transferred"),
     "uk_stage_property_purchases_fit": ("stage_health", "transferred"),
     "uk_stage_uc_legacy_closure_take_up_contract": ("stage_health", "transferred"),
     "uk_stage_frs_person_draws_apprentices": ("stage_health", "transferred"),
@@ -853,6 +854,12 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_stage_company_cars_invariants": ("stage_health", "transferred"),
     "uk_stage_spi_employment_shell_fit": ("stage_health", "transferred"),
     "uk_stage_aps_occupation_fit": ("stage_health", "transferred"),
+    # The spine geography gates (microcosm#931).
+    "uk_atomic_area_mapping_integrity": ("stage_health", "assembled"),
+    "uk_spi_copy_area_mapping_integrity": ("stage_health", "transferred"),
+    "uk_high_value_copy_area_mapping_integrity": ("stage_health", "transferred"),
+    "uk_copy_area_agreement": ("stage_health", "transferred"),
+    "uk_council_tax_reduction_within_bill": ("stage_health", "transferred"),
     "uk_stage_frs_take_up_signal": ("stage_health", "assembled"),
     "uk_stage_frs_person_draws_take_up_signal": ("stage_health", "assembled"),
     "uk_stage_frs_household_draws_take_up_signal": ("stage_health", "assembled"),
@@ -876,7 +883,9 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_aggregate_admin": ("aggregate_admin", "terminal"),
     "uk_export_surface": ("export_surface", "terminal"),
     "uk_take_up_signal": ("take_up_signal", "terminal"),
-    "uk_brma_enum_domain": ("enum_domain", "assembled"),
+    "uk_brma_enum_domain": ("enum_domain", "transferred"),
+    "uk_local_authority_enum_domain": ("enum_domain", "transferred"),
+    "uk_geography_ladder": ("spine_agreement", "transferred"),
     "uk_ons_household_type_enum_domain": ("enum_domain", "assembled"),
     "uk_capital_gains_asset_type_enum_domain": ("enum_domain", "transferred"),
     "uk_council_tax_band_domain": ("enum_domain", "transferred"),
@@ -900,7 +909,6 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
         "spine_agreement",
         "terminal",
     ),
-    "uk_local_brma_enum_domain": ("enum_domain", "terminal"),
     "uk_local_area_support": ("area_support", "terminal"),
     "uk_local_target_fit": ("target_fit", "terminal"),
     "uk_local_per_family_fit": ("per_family_fit", "terminal"),
@@ -911,7 +919,11 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
 }
 _UK_GATE_BATTERY_ENTRY_IDS = frozenset(_UK_GATE_BATTERY_ENTRY_GATES)
 _UK_GATE_BATTERY_DIAGNOSTIC_IDS = frozenset(
-    {"uk_high_value_homes_benchmarks", "uk_high_value_homes_support"}
+    {
+        "uk_high_value_homes_benchmarks",
+        "uk_high_value_homes_support",
+        "uk_stage_lcfs_consumption_decile_fit",
+    }
 )
 #: The entries whose bindings contribute an evidence digest; their keys are
 #: the only ones a schema-4 ``evidence_sha256`` may carry, and each appears
@@ -941,6 +953,7 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
         "uk_stage_lcfs_consumption_excise_quantities",
         "uk_stage_lcfs_consumption_gambling_participation",
         "uk_stage_lcfs_consumption_basis",
+        "uk_stage_lcfs_consumption_decile_fit",
         "uk_stage_etb_vat_support",
         "uk_stage_etb_services_support",
         "uk_stage_etb_services_support_pricing",
@@ -963,7 +976,7 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
         "uk_stage_cgt_incidence_anchor_composition",
         "uk_stage_salary_sacrifice_realization",
         "uk_stage_student_loans_realization",
-        "uk_stage_regional_home_values_ranking",
+        "uk_stage_area_home_values_ranking",
         "uk_stage_property_purchases_fit",
         "uk_stage_uc_legacy_closure_take_up_contract",
         "uk_stage_frs_person_draws_apprentices",
@@ -972,6 +985,11 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
         "uk_stage_company_cars_invariants",
         "uk_stage_spi_employment_shell_fit",
         "uk_stage_aps_occupation_fit",
+        "uk_atomic_area_mapping_integrity",
+        "uk_spi_copy_area_mapping_integrity",
+        "uk_high_value_copy_area_mapping_integrity",
+        "uk_copy_area_agreement",
+        "uk_council_tax_reduction_within_bill",
         "uk_stage_frs_take_up_signal",
         "uk_stage_frs_person_draws_take_up_signal",
         "uk_stage_frs_household_draws_take_up_signal",
@@ -990,7 +1008,7 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
 # is a vintage pin that moves with every reviewed register edit (the same
 # tripwire as the policy digest).
 _UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
-    "7906286f9ca7eacea56276d2f63f37746031866c6edd8e5c29adbd3749e90e52"
+    "acd8465979b3bc64bf1a239c26128d4dab74ef1e36eea0d40a5bfa0cfdb742c6"
 )
 
 
@@ -1015,40 +1033,6 @@ _UK_NATIONAL_RELEASE_ID = "microcosm-uk-2024-25-national"
 _UK_LOCAL_LINE_RELEASE_ID_RE = re.compile(
     r"^microcosm-uk-2024-25-local-k(?P<n>[1-9][0-9]*)$"
 )
-
-
-def line_for_release_id(release_id: str) -> str | None:
-    """Return the ``<line>`` name of the ``latest-<line>.json`` pointer file.
-
-    Each such pointer file named the current build of one UK release before
-    those releases published into build folders: ``national`` for the national
-    release and ``local-k<N>`` for a local-area one. Only the pointer reader
-    still needs it.
-    """
-    if release_id == _UK_NATIONAL_RELEASE_ID:
-        return "national"
-    match = _UK_LOCAL_LINE_RELEASE_ID_RE.fullmatch(release_id)
-    if match is not None:
-        return f"local-k{match.group('n')}"
-    return None
-
-
-def dataset_role_for_line(line: str) -> str:
-    """The one dataset role a publication line may carry.
-
-    The national line carries national-default releases; every local-area
-    line carries non-default local-area releases. The loader refuses a
-    manifest that reached a ``latest-<line>.json`` pointer with the wrong
-    role, so a local-area release can never ride the national pointer (or
-    the reverse) on the strength of its release id alone. Nothing writes
-    those pointers any more; the loader still follows them in a repository
-    that has no ``releases.json``.
-    """
-    if line == "national":
-        return NATIONAL_DEFAULT_DATASET_ROLE
-    if re.fullmatch(r"local-k[1-9][0-9]*", line):
-        return NON_DEFAULT_LOCAL_AREA_DATASET_ROLE
-    raise ValueError(f"{line!r} is not a publication line.")
 
 
 # The dense joint national + local release (microcosm#762 A18, ruling
@@ -1092,7 +1076,6 @@ _UK_DENSE_INCUMBENT_FILES = (
 _UK_DENSE_GATE_ENTRY_IDS = frozenset(
     {
         "uk_local_area_support",
-        "uk_local_brma_enum_domain",
         "uk_local_geography_ladder_post_calibration",
         "uk_local_per_family_fit",
         "uk_local_target_fit",
@@ -1103,9 +1086,9 @@ _UK_DENSE_GATE_ENTRY_IDS = frozenset(
 _UK_DENSE_RELEASE_BLOCKING_IDS = _UK_DENSE_GATE_ENTRY_IDS
 _UK_DENSE_GATE_PHASES = ("terminal",)
 _UK_DENSE_GATE_DIGESTS = {
-    "gates_manifest_sha256": "e5bc33678ce84ed255ba118016f99fb61e5260e00347aa78f616bf53d04de309",
-    "policy_sha256": "7b97d72a15756b983ecf32a7b4155e0558533044408eb02e6a2d8be52ebe55d4",
-    "spec_fingerprint": "b4d77cdd8c75dcb67e3533040f82273944e45432d9605595cdb14bf58658c955",
+    "gates_manifest_sha256": "238f51220fc1e3bfb5907fd4c934e23fa5c7cd0a86d34f436d31b3775e194de1",
+    "policy_sha256": "6d5f12892a04d1b99b86d0c9a4c4d108243aab1a024444bb679e99b2a8acb0f4",
+    "spec_fingerprint": "1b37bbb587487d2934badc14a319ff4c9bd5bbed2a95b010f3c6ed72268e6e91",
 }
 _UK_DENSE_SOURCE_COVERAGE_KEYS = (
     "spine",
@@ -1131,23 +1114,6 @@ _UK_DENSE_SIGNED_EXCLUSION_GATES = (
     "uk_local_target_fit",
     "uk_input_mass_parity",
 )
-# The per-build tag shape UK national and local-area builds were tagged with
-# before the switch: the release, then the calibration attempt's time and
-# digest. The pointer-file reader and writer in microcosm.data.release check a
-# latest-<line>.json revision against it, so a hand-edited or stale pointer
-# cannot name a tag outside the release's builds.
-_UK_NATIONAL_REVISION_SUFFIX_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
-
-
-def _uk_line_cut_tag_re(release_id: str) -> re.Pattern[str] | None:
-    """Return the immutable cut-tag grammar for a promotable UK line."""
-    if line_for_release_id(release_id) is None:
-        return None
-    return re.compile(
-        re.escape(release_id) + "-" + _UK_NATIONAL_REVISION_SUFFIX_RE.pattern
-    )
-
-
 # The canonical release-dir filenames of the evidence the certification signs
 # (tools/assemble_uk_release_dir.py copies each byte-for-byte). Validation
 # binds every local file to its signed digest: a certification whose evidence
@@ -1274,7 +1240,6 @@ _UK_CERTIFICATION_SHARED_GATE_IDS = frozenset({"uk_aggregate_admin"})
 _UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
     {
         "uk_local_geography_ladder_post_calibration",
-        "uk_local_brma_enum_domain",
         "uk_local_area_support",
         "uk_local_target_fit",
         "uk_local_per_family_fit",
@@ -1292,10 +1257,17 @@ _UK_CERTIFICATION_PART_PHASES: Mapping[str, tuple[str, ...]] = {
 _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
     "spine": frozenset(
         {
+            "uk_atomic_area_mapping_integrity",
             "uk_brma_enum_domain",
             "uk_capital_gains_asset_type_enum_domain",
+            "uk_copy_area_agreement",
             "uk_council_tax_band_domain",
+            "uk_council_tax_reduction_within_bill",
+            "uk_geography_ladder",
+            "uk_high_value_copy_area_mapping_integrity",
+            "uk_local_authority_enum_domain",
             "uk_ons_household_type_enum_domain",
+            "uk_spi_copy_area_mapping_integrity",
             "uk_stage_age_tail_targets",
             "uk_stage_cgt_support_split_mass",
             "uk_stage_cgt_residential_split_mass",
@@ -1325,6 +1297,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_stage_spi_employment_shell_fit",
             "uk_stage_aps_occupation_fit",
             "uk_stage_lcfs_consumption_basis",
+            "uk_stage_lcfs_consumption_decile_fit",
             "uk_stage_lcfs_consumption_bus_pricing",
             "uk_stage_lcfs_consumption_energy_rake",
             "uk_stage_lcfs_consumption_excise_quantities",
@@ -1338,7 +1311,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_stage_pension_credit_take_up",
             "uk_stage_property_components",
             "uk_stage_property_purchases_fit",
-            "uk_stage_regional_home_values_ranking",
+            "uk_stage_area_home_values_ranking",
             "uk_stage_salary_sacrifice_realization",
             "uk_stage_spi_benefit_coherence",
             "uk_stage_spi_support_channel_mass",
@@ -1392,10 +1365,10 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "b6f74fe633416d9685fde5d2d1cc6a8eb808ef4668613838ba3dd3c13fec3135"
+            "01455c9b551106847d19a45ac9d338d71e0925cf17f0b09690a17ca0c2472b71"
         ),
         "policy_sha256": (
-            "c3af4fbfec6266c66f46662306366c58707b9daf704b5ee9b040490db3078a50"
+            "7749b423484bc4953b88d386f8c220a2ae7ff46fcc8c5cf3f022d977b4e96792"
         ),
     },
     "calibration_seam": {
@@ -1408,7 +1381,7 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "f8c201e9da37448fdf9297b55daaedb360e0351aba3c8d04d090402ce57256ee"
+            "a1fc92804f4613ce29ae0334f68ece82273960d4cb432a38fdb44a2191ddeeff"
         ),
         "policy_sha256": (
             "c5228ffee556e0366e32697561462c223ae186f9589b670e17b63dcb59bd4a96"
@@ -5698,7 +5671,7 @@ def _check_uk_dense_gate_report(
     """Verify the signed local gate-battery report the dense line ships.
 
     Same producer and signing dance as the exact-k terminal report, scoped to
-    the local battery: the seven local entries, one terminal phase, the local
+    the local battery: the six local entries, one terminal phase, the local
     scoped digests, release posture attested, every release-blocking entry
     passed, ``gate_outcomes_sha256`` recomputed, and the HMAC over the
     canonical report re-nulled at the signature slot.
@@ -7664,8 +7637,7 @@ def release_dataset_role(release_dir: Path | str) -> str:
 
     Read from ``release_manifest.json``'s ``dataset_role``. An absent field
     or unreadable manifest is the national default — the pre-role-class
-    shape — so every historical release keeps its meaning; the publish path
-    separately refuses pointer updates for any non-default role.
+    shape — so every historical release keeps its meaning.
     """
 
     manifest_path = Path(release_dir) / "release_manifest.json"

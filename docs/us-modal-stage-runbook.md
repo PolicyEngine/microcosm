@@ -923,9 +923,14 @@ against 1.6 hours locally. At the preemption rate this run saw, a 5- to
 7-hour preemptible run finishes uninterrupted 1 to 3% of the time, so
 non-preemptible is the practical placement for it. The Modal path works,
 but it does not yet make this stage cheaper or faster. The run did show that the stage runs as one long single-core
-loop over 80 chunks of households. If the chunks are independent, which
-this runbook has not checked in `materialize_chunked`, fanning them out
-across containers would let preemption lose one chunk instead of the run.
+loop over 80 chunks of households. Two tests compare the target matrix
+`materialize_chunked` returns at several `--hh-chunk` and `--batch` values
+with one chunk in one batch, bit for bit: a fake-engine test in
+`packages/microcosm-build/tests/engine_free/us/test_us_acs_local_sparse_cd.py`
+and a real-engine test on six households in
+`packages/microcosm-build/tests/engine_workflow/us/test_us_acs_local_materialize_chunks.py`.
+The chunks are independent in those tests, so fanning them out across
+containers would let preemption lose one chunk instead of the run.
 
 ## Route A's base stage
 
@@ -993,17 +998,28 @@ is this registration's, flag for flag.
 
 ### The historical base plan
 
-On 29 September 2026 Max ruled to run only Route A's base stage on Modal:
-non-preemptible, capped at 4 hours of wall, about $15. The release, its
-preflight and certification stay on the build machine.
+On 29 September 2026 Max ruled to run only Route A's base stage on Modal,
+non-preemptible, and capped it at four hours of elapsed time and about $15.
+He kept the release, its preflight and certification on the build machine.
 
-**How this change reads the cap (not confirmed by Max).** The ruling caps
-the run at 4 hours of wall and about $15; it does not say whose wall, the
-tool's or the container's. This registration reads the 4 hours as the
-tool's wall: the plan's `max_wall_seconds` is 14,400. Each container may
-then execute for up to the class timeout, 16,500 seconds (4 hours 35
-minutes): the tool's 4 hours, 5 minutes for staging and 30 minutes for
-stopping the tool, mirroring and the receipt. It holds the $15 at $14.90,
+On 29 November 2026 Max answered "modal also fine". The d3307 ruling reads
+that answer, with an earlier remark of his that day, as a yes for later
+certified US builds. Route A's `prefetch`,
+`release`, `preflight-base`, `certify` and `preflight-release` stages may run
+in the `policyengine` workspace, and the files they make from the PUF may sit
+on its volumes (see "Data placement"). Each paid launch, its cost cap and its
+placement class still need his go. The yes doesn't cover publishing, the
+`publisher-preflight` stage included. No registered tool runs those five
+stages yet; "What this does not cover yet" lists the work that comes first.
+
+**The September cap's four hours: this registration's reading, which Max
+has not confirmed.** The 29 September ruling caps the base run at four hours
+of elapsed time and about $15; it does not say whose clock, the tool's or
+the container's. This registration reads the four hours as the tool's: the
+plan sets `max_wall_seconds` to 14,400. Each container may then execute for
+up to the class timeout, 16,500 seconds (4 hours 35 minutes): the tool's
+4 hours, 5 minutes for staging and 30 minutes for stopping the tool,
+mirroring and the receipt. It holds the $15 at $14.90,
 the class's request for the whole timeout at the non-preemptible list
 price. If Max means the container's execution time, the other reading is a
 14,400-second class timeout with `max_wall_seconds` cut to 12,300 (the same
@@ -1270,7 +1286,11 @@ The plan is `docs/us-modal-stage-route-a-base-plan.json` (run
   (`BASE_MIRRORED_STATE_GIB`): the local run's 44 GB of checkpoints and
   2.35 GB H5, plus the final checkpoint's hard-linked alias
   (`stage_all.frame.h5`), which the mirror copies as a second file. After a
-  clean exit it copies about 4 GB (see "What the push copies").
+  clean exit it copies about 4 GB (see "What the push copies"). At
+  4b57d15a2, which this plan pins, that final checkpoint is `final_export`'s
+  own copy of the frame, about 2 GB of the 44 GB. Later code in which
+  `final_export` writes no checkpoint links the alias to the previous
+  stage's checkpoint and leaves about 2 GB less.
 - *The write probe.* No container-to-volume write rate has been measured,
   so the check measures one. It copies 1 GiB to the runs volume, commits
   it, deletes it, and reports `runs_volume_write_probe`. The check fails
@@ -1594,7 +1614,8 @@ base, keeps `base.sha256` (the H5, copied with its mtime, is not newer than
 it), and logs that digest for the H5 it passes to the preflight and the
 release.
 
-The release and certification still run locally. Route A's driver takes
+The release and certification still run locally: no registered tool runs
+them on Modal yet (see "What this does not cover yet"). Route A's driver takes
 the base H5 from its run directory and runs the preflight, the release and
 the publisher's `--preflight-only` check on the build machine. The receipt
 proves which bytes Modal produced; it does not certify the base. After the
@@ -1950,13 +1971,17 @@ allowed there. On 29 September 2026 Max ruled that the IRS PUF files may sit
 on the `policyengine` Modal volumes for Route A's base ("puf there is
 fine"): the processed PUF (`puf_2024.h5`, `--puf-h5`) and the restricted
 TY2015 IRS PUF CSV (`puf_2015.csv`, `--puf-source-year-csv`), both on
-`microcosm-us-stage-inputs` under `cas/sha256/`. The ruling covers that
-workspace's volumes and the base stage; it does not put the PUF anywhere
-else (the Hub, logs, receipts). The base's checkpoints and output on
-`microcosm-us-stage-runs` are built from the PUF. This change reads the
-ruling as covering them too; that is this change's reading, not Max's
-words, which named the PUF. Logs hold only what the tool prints. Receipts
-hold digests, sizes and paths, never file contents.
+`microcosm-us-stage-inputs` under `cas/sha256/`. On 29 November 2026 he
+answered "modal also fine". The d3486 ruling keeps `puf_2015.csv` and
+`puf_2024.h5` there. The d3307 ruling reads his answer, with an earlier
+remark of his that day, as a yes for licensed and PUF-derived files on the
+workspace's volumes. That yes covers the base's checkpoints and
+output on `microcosm-us-stage-runs` and, for later certified builds, the
+release's checkpoints, weights and artifacts, the national H5 and the
+certification files. Neither ruling puts the PUF files anywhere else (the
+Hub, logs, receipts), and neither covers publishing. Logs hold only
+what the tool prints. Receipts hold digests, sizes and paths, never file
+contents.
 
 ## What this does not cover yet
 
@@ -1995,4 +2020,21 @@ hold digests, sizes and paths, never file contents.
   it; none exists yet.
 - **Certification.** A receipt proves which bytes a stage produced. It does
   not certify a release. Preflight (`tools/preflight_us_release_gates.py`)
-  and certification still run on the output as before.
+  and certification still run on the output as before, on the build machine.
+- **`prefetch`, the release, its two release-gate preflights
+  (`preflight-base`, `preflight-release`) and certification on Modal.** They
+  may run there under d3307 (see "The historical base plan"); publishing,
+  the publisher's preflight included, stays outside it. No registered tool
+  runs `build_us_fiscal_refresh_release.py` or `certify_us_national_build.py`
+  yet. Four pieces of work come first:
+  - register the stages;
+  - measure the build's wall time since the build/certify split;
+  - pin, as inputs, the run-time donors that `prefetch` fetches today: the
+    ASEC unemployment archive, the SCF extracts, the SIPP donors and the ORG
+    donor;
+  - split certification so that each piece's class timeout, plus the hour
+    the launch adds (`TELEMETRY_TOKEN_EXTRA_SECONDS`), fits the collector's
+    24-hour token cap (`COLLECTOR_TOKEN_LIFETIME_CAP_SECONDS` in
+    `tools/modal_us_stage_plan.py`). On the 24 October Route A build, the
+    work after calibration, most of which certification now runs, took 52.8
+    of 56.5 hours ([the release build rule](us-release-build-rule.md)).

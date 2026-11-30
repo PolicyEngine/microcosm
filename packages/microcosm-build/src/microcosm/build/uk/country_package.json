@@ -28,6 +28,11 @@
       "schema_id": "spine.schema.json"
     },
     {
+      "path": "spec/target_sets.yaml",
+      "kind": "target_sets",
+      "schema_id": "target_sets.schema.json"
+    },
+    {
       "path": "spec/vintages.yaml",
       "kind": "vintages",
       "schema_id": "vintages.schema.json"
@@ -119,6 +124,11 @@
     },
     {
       "path": "scotgov_band_d_liability_facts.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "scotgov_band_d_council_tax_2024_25.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -334,6 +344,11 @@
     },
     {
       "path": "rfdr_area_layer.provenance.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "council_tax_band_d_england_wales_2024_25.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -589,6 +604,11 @@
     },
     {
       "path": "ons_household_expenditure_facts.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "ons_family_spending_income_decile_facts.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },

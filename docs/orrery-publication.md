@@ -61,10 +61,11 @@ into a new directory and uploads nothing (see
 a later emitter command, `microcosm-emitter backfill-orrery <dir>`, is planned
 to run it and submit the result.
 
-`--publish-orrery`, which asked for an upload to the public Orrery (María's
-ruling of 2026-10-26 made that upload opt-in), now prints a warning and
-changes nothing; `--no-publish-orrery` is accepted too and changes nothing.
-A later cleanup removes both flags.
+Builds have no `--publish-orrery` or `--no-publish-orrery` option any more.
+The first asked for an upload to the public Orrery (María's ruling of
+2026-10-26 made that upload opt-in), and both changed nothing once builds
+stopped uploading their graph; a build given either now stops with an
+unrecognized-argument error.
 
 Microcosm's build adapter (`microcosm.build.telemetry_emitter`) starts the
 separately installed `microcosm-emitter` command as the build's child process
@@ -116,6 +117,7 @@ them is submitted to the collector.
 | `MICROCOSM_TELEMETRY_REQUIRED` | Optional, read by the build adapter (`microcosm.build.telemetry_emitter`) each time a build starts its emitter; only builds that start the adapter read it. `1`: the build stops with `TelemetryRequiredError` if the emitter cannot be prepared or is missing, its `version` times out or fails, it is older than `MINIMUM_EMITTER_VERSION`, it lists no protocol version 1, its `hello` fails, it exits or times out before it is ready, or it starts without its telemetry module (for a failure the interface reports, its line saying the build will continue does not apply); unset or `0`: it continues without the emitter; any other value: `ValueError` | Whoever starts the build. The Modal stage runner sets `1` unless the plan sets `0`; workstations: the operator's shell. Leaving it off (unset or `0`) exists only for people outside PolicyEngine who run Microcosm without access to the collector; PolicyEngine's own builds keep telemetry required. Not a credential |
 | `MICROCOSM_TELEMETRY_RUN_ID` | Optional, read by the US build programs that open a run through `microcosm.build.program_telemetry`: the telemetry run ID they report under; the part before its last `.` becomes the run's candidate ID. Unset, each attempt makes its own ID (`<pipeline>-<UTC time>-<8 hex digits>`); a value the collector would refuse stops the program with `ValueError` before any work | The Modal stage runner sets `<plan run_id>.<stage>`, and a plan may not set it; workstations: the operator's shell, usually unset. Not a credential |
 | `MICROCOSM_TELEMETRY_PARENT_PID` | Read by the same programs: when it equals the process's parent's ID, the process is a child stage whose parent records its telemetry, and it starts no emitter | Set by `build_us_puf_support_base.py --stage all` for the child interpreters it starts; a plan may not set it. Not a credential |
+| `MICROCOSM_US_BASE_STEP_REPORT` | Read by the step processes of `build_us_puf_support_base.py`. When it names the process's parent and the process's `--stage` is one of the 16 steps from `capital_gains_tail_transfer` to `education_inputs_post_clone`, the process runs those steps from its `--stage` on and writes each step's name to the pipe the variable names as the step starts; the parent then records that step's telemetry stage. Otherwise the process runs its one step. A malformed value stops any step process that finds it, and one naming a descriptor that is not an open pipe stops a process it would take effect in. The process-ID comparison does not identify the run: a copy used where process IDs repeat (a fresh container) can match | Set by `build_us_puf_support_base.py --stage all` for the child it starts when two or more of those steps remain, and removed from the environment of its other children. Not a credential |
 
 Producer tests contact neither the runs application nor the collector.
 
@@ -161,11 +163,16 @@ Hugging Face.
 ## Emitter dependency
 
 `packages/microcosm-build` depends on `microcosm-emitter-interface`
-(`>=0.16.0,<1`), the dependency-free package of typed calls, which `uv.lock`
+(`>=0.18.0,<1`), the dependency-free package of typed calls, which `uv.lock`
 records with its hashes. The emitter itself, `microcosm-emitter`, is not a
 workspace dependency: each machine installs it on its own with
-`uv tool install microcosm-emitter`, and the Modal image installs the newest
-release when it is built for a plan commit. A running build keeps the
+`uv tool install microcosm-emitter`. The US Modal stage runner's image
+installs the newest release when it is built for a plan commit; the UK
+launcher's image (`tools/modal_uk_cut.py`), which clones its commit only at
+run time, installs the newest release when Modal first builds that step and
+keeps it until the minimum below rises or Modal rebuilds the layer, as it
+does when an earlier step of the image or Modal's image builder version
+changes. A running build keeps the
 emitter it started; the next build uses whichever release is installed then.
 So an emitter release needs no Microcosm change. The socket protocol carries
 its own version (`PROTOCOL_VERSION`), every emitter release accepts the
@@ -173,18 +180,22 @@ versions interfaces still send, and an emitter that lacks a module the build
 asks for starts without it.
 
 A build does not start an emitter older than `MINIMUM_EMITTER_VERSION` in
-`microcosm.build.telemetry_emitter`, now 0.17.0, and the Modal image installs
-at least the same release (`image_emitter_requirement()` in
-`tools/modal_us_stage_plan.py`, `microcosm-emitter>=0.17.0`). The release is
+`microcosm.build.telemetry_emitter`, now 0.17.0, and both Modal images install
+at least the same release (`microcosm-emitter>=0.17.0`): the US stage
+runner's through `image_emitter_requirement()` in
+`tools/modal_us_stage_plan.py`, the UK launcher's through
+`emitter_requirement()` in `tools/modal_uk_cut.py`. The release is
 written once, in microcosm-build's package data,
 `packages/microcosm-build/src/microcosm/build/minimum_emitter_version.json`:
-the adapter reads it as package data, and the runner, which imports nothing
-from the workspace, reads it by its path in the checkout that launches the
-app. The image adds that checkout's file beside the runner's copy of the
-plan module, so the check, which runs in the container, reads the same
-file. At a Modal launch the install step therefore comes from the launching
-checkout and the minimum from the commit the plan pins (see the
-[US Modal stage runbook](us-modal-stage-runbook.md)). Releases
+the adapter reads it as package data, and both launchers, which import
+nothing from the workspace, read it by its path in the checkout that
+launches the app. At a Modal launch the install step therefore comes from
+the launching checkout and the minimum from the commit the build runs. The
+US runner's image adds the launching checkout's file beside its copy of the
+plan module, so its check, which runs in the container, reads the same file
+(see the [US Modal stage runbook](us-modal-stage-runbook.md)). The UK
+launcher's plan reads the commit's file with `git show` and refuses a
+commit whose minimum is higher than the launching checkout's. Releases
 before 0.10.0 send telemetry to the collector's Cloud Run address, which
 changes when the collector moves to another Google Cloud project. From 0.10.0
 on, the emitter's default collector address is the collector's hostname,

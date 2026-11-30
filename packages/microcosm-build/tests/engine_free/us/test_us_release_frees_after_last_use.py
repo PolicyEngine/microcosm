@@ -584,14 +584,18 @@ def test_main_passes_each_donor_table_straight_into_its_stage(builder) -> None:
         )
 
 
-def test_main_frees_base_frame_after_the_export_input_mass_check(builder) -> None:
-    """``base_frame = None`` follows the check that reads it last."""
+def test_main_frees_base_frame_after_the_qrf_tail_gate(builder) -> None:
+    """``base_frame = None`` follows the check that reads it last: the QRF
+    tail gate, which takes its verdict at base weights (ruled 17 Nov 2026) and
+    runs after the export input-mass check."""
     main = _main_function(builder)
     released_at = _single_top_level_release(main, "base_frame")
     released_line = main.body[released_at].lineno
     check = main.body[released_at - 1]
-    assert isinstance(check, ast.Assign)
-    assert _calls_named(check, "_record_export_input_mass_gate")
+    assert isinstance(check, ast.Expr)
+    assert _calls_named(check, "_record_qrf_tail_concentration_gate")
+    (mass_check,) = _calls_named(main, "_record_export_input_mass_gate")
+    assert mass_check.lineno < check.lineno
     # Every read, the shadow-gate lambdas' included, comes before the release.
     assert max(_name_lines(main, "base_frame", ast.Load)) < released_line
     assert max(_name_lines(main, "base_frame", ast.Store)) == released_line

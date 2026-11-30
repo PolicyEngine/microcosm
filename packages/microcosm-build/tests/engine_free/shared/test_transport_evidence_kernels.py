@@ -147,18 +147,37 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1030: us_runtime.fiscal_targets imports the source-vintage
         # corrections for restamped Chronicle facts.
         "microcosm.build.us_runtime.source_vintage",
+        # microcosm#1728: us_runtime.fiscal_targets and source_vintage read
+        # their reviewed registers through these two modules.
+        "microcosm.build.declared_registers",
+        "microcosm.build.us_runtime.fiscal_target_registers",
+        # microcosm#1755: the country spec checks a package's declared target
+        # sets with the shared reader when it loads the bundle, and the US
+        # field ledger does the same for its target_sets claim.
+        "microcosm.calibrate.target_sets",
+        # microcosm#1728: us_runtime.fiscal_targets ends its compile with the
+        # level check of the declared US level rule, which the US adapter of
+        # the declared target sets gives it.
+        "microcosm.build.us_runtime.target_sets",
         # microcosm#1585: the US keyed draws call
         # stochastic_assignment.stable_identity_uniforms.
         "microcosm.build.stochastic_assignment",
         # microcosm#1585 item 11: us_runtime.multispine_pool's shadow sites
         # import us_runtime.gate_shadow.
         "microcosm.build.us_runtime.gate_shadow",
+        # microcosm#1676: the policyengine-us 2.145.3 frame adapter keeps the
+        # static consumer index's helper reviews in their own module, which
+        # microcosm.frame.adapters.policyengine_us imports.
+        "microcosm.frame.adapters._policyengine_us_helper_reviews",
         # microcosm#1722: us_runtime.reform_coverage_smoke imports
         # RECORDS_REQUESTS_ONLY from us_runtime.post_export_requests.
         "microcosm.build.us_runtime.post_export_requests",
         # microcosm#1686: the five SIPP donor modules import the shared read
         # of the SIPP person file.
         "microcosm.build.us_runtime.sipp_december_person_rows",
+        # microcosm#1776: us_runtime.other_health_insurance runs its premium
+        # batches through us_runtime.household_batches.
+        "microcosm.build.us_runtime.household_batches",
         # microcosm#1405: the gate battery refuses a signing key the committed
         # registry does not let sign, so it imports
         # microcosm.data.gate_signing_keys, and with it the microcosm.data
@@ -179,7 +198,6 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.data.registry",
         "microcosm.data.release",
         "microcosm.data.releases_record",
-        "microcosm.data.slack",
         "microcosm.data.source_enrichment",
         "microcosm.data.stored_inputs",
         "microcosm.data.us_critical_targets",
@@ -472,6 +490,12 @@ class TestImplementationHashes:
                 "microcosm.frame.adapters.axiom",
                 # S2: the producer calls schema.entity_id_column.
                 "microcosm.frame.schema",
+                # microcosm#931: the engines are RulesEngines, and the
+                # AxiomEngine class builds its tables through materialize,
+                # which checks the frame's shared columns (microcosm#1683).
+                "microcosm.frame.rules",
+                "microcosm.frame.materialize",
+                "microcosm.frame.shared_columns",
                 "microcosm.graph.canonical",
                 "microcosm.build.transport.evidence_contract",
             ),
@@ -484,6 +508,8 @@ class TestImplementationHashes:
                 "microcosm.calibrate.solve",
                 # S2: the trace finds these in run(); the list missed them.
                 "microcosm.calibrate.target",
+                # microcosm#931: the decoded problem's targets carry it.
+                "microcosm.calibrate.hierarchy",
                 "microcosm.frame.schema",
                 "microcosm.frame.weights",
                 "microcosm.graph.canonical",
@@ -589,7 +615,10 @@ class TestImplementationHashes:
         # w4 adds the leaf and exactly the modules it imports that the
         # bindings did not already reach (the graph package among them).
         # microcosm#1073 adds us_runtime.scf_education_debt, which the
-        # us_runtime package imports, so the base now holds 198.
+        # us_runtime package imports, so the base held 198; microcosm#1135
+        # deletes microcosm.build.staging, which the microcosm.build package
+        # imported, and with it microcosm.build.staging_storage, which
+        # nothing else in the base imports, so the base now holds 196.
         # Modules the bindings later reach without the leaf are listed in
         # BINDING_MODULES_ADDED_AFTER_BASE.
         modules = set()
@@ -597,7 +626,7 @@ class TestImplementationHashes:
             _, digests = binding_identity.describe(binding, path=name)
             modules |= set(digests)
         assert len(modules) == (
-            198 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
+            196 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
         )
         assert BINDING_MODULES_ADDED_AFTER_BASE <= modules
         assert LEAF_ADDED_MODULES <= modules

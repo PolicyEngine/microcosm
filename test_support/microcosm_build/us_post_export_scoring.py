@@ -469,7 +469,7 @@ def fake_reforms(monkeypatch, builder):
     Full garbage collections are stubbed too; these stand-ins do not create
     the engine state collected between production passes.
     """
-    monkeypatch.setattr(builder, "_collect_family_garbage", lambda: None)
+    monkeypatch.setattr(builder, "collect_pass_garbage", lambda: None)
     monkeypatch.setattr(
         reform_validation_module, "gc", SimpleNamespace(collect=lambda *args: 0)
     )
@@ -923,7 +923,8 @@ def _write_engine_h5(
 
     One tax unit, SPM unit and family per household; household ``i`` weighs
     ``1,000 * i``. ``person_inputs`` maps an extra person input column to its
-    values, one per person in household order.
+    values, one per person in household order: boolean values stay boolean
+    and the rest are written as floats.
     """
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
@@ -947,7 +948,8 @@ def _write_engine_h5(
             )
     person = pd.DataFrame(rows)
     for column, values in (person_inputs or {}).items():
-        person[column] = np.asarray(values, dtype=np.float64)
+        values = np.asarray(values)
+        person[column] = values if values.dtype == bool else values.astype(np.float64)
     household_ids = np.arange(1, len(households) + 1, dtype=np.int64)
     frame = Frame(
         {

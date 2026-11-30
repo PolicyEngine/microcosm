@@ -28,10 +28,10 @@ It computes the value R2 stores, with R2's own functions and the engine:
 - R2's stages fill some ``NEVER_DEFAULT_FILLED`` columns on the ACS rows
   before its fill step (``stage_filled_never_default``, shared with the
   reviewed-fill pre-check). The check holds back such a column while its
-  nulls are on ACS rows only and the AGI does not read it. It refuses every
-  other null in a never-default column, as R2's fill step does: a null on a
-  donor row, a null in a column that no R2 stage fills, and a null the AGI
-  reads.
+  nulls are on ACS rows only and the AGI does not read it in the check's
+  year (``agi_engine_inputs``). It refuses every other null in a
+  never-default column, as R2's fill step does: a null on a donor row, a
+  null in a column that no R2 stage fills, and a null the AGI reads.
 - With ``--puma-ladder`` it applies R2's own minimum-support moves
   (``plan_minimum_support`` with ``--county-min-support``, default R2's 3)
   and takes the county list from the ladder, as R2 does.
@@ -93,6 +93,9 @@ if str(_TOOLS) not in sys.path:
 import check_us_acs_local_reviewed_fills as reviewed_fills  # noqa: E402
 import us_acs_local_county_surface as county_surface  # noqa: E402
 
+from microcosm.build.us_runtime.household_batches import (  # noqa: E402
+    assert_group_entities_nest_in_households,
+)
 from microcosm.frame import Frame  # noqa: E402
 
 TOOL = "tools/check_us_acs_county_agi_support.py"
@@ -120,14 +123,127 @@ def _release_tool():
     return module
 
 
-def agi_engine_inputs(index: Any) -> frozenset[str]:
-    """The engine inputs ``adjusted_gross_income`` can read (static closure).
+class _Read(BaseException):
+    """A probed formula touched its population.
 
-    ``index`` is a ``PolicyEngineUSVariableMetadataIndex`` (or a stand-in
-    with ``variable_dependency_closure``).
+    A ``BaseException``, so that a formula's own ``except Exception`` cannot
+    hide the read.
     """
 
-    return frozenset(index.variable_dependency_closure(AGI_VARIABLE).input_leaves)
+
+class _ReadRefusingPopulation:
+    """A population for probing a formula: anything but its size is a read.
+
+    ``count``, ``empty_array`` and ``filled_array`` give one entity's array
+    without reading a variable. Any other call or attribute records a read
+    and raises ``_Read``.
+    """
+
+    count = 1
+
+    def __init__(self) -> None:
+        self.touched = False
+
+    def empty_array(self) -> np.ndarray:
+        return np.zeros(1)
+
+    def filled_array(self, value: Any, dtype: Any = None) -> np.ndarray:
+        return np.full(1, value, dtype=dtype)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        self.touched = True
+        raise _Read
+
+    def __getattr__(self, name: str) -> Any:
+        self.touched = True
+        raise _Read
+
+
+def _reads_nothing(variable: Any, period: Any, parameters: Any) -> bool:
+    """Whether the engine computes ``variable`` in ``period`` without a read.
+
+    It reads nothing when no formula, ``adds`` or ``subtracts`` is in force
+    then, or when the formula in force returns before it touches its
+    population. The formula runs as the engine runs it, on the engine's
+    parameters, so the years in which it reads come from the engine: in
+    policyengine-us 2.145.3, ``charitable_contributions_ald`` returns 0 in a
+    year whose above-the-line deductions leave it out. Anything else, an
+    error included, counts as a read.
+    """
+
+    formula = variable.get_formula(period)
+    if formula is None:
+        return not variable.adds and not variable.subtracts
+    population = _ReadRefusingPopulation()
+    try:
+        if formula.__code__.co_argcount == 2:
+            formula(population, period)
+        else:
+            formula(population, period, parameters)
+    except _Read:
+        return False
+    except Exception:  # noqa: BLE001 - an error does not show that nothing is read
+        return False
+    return not population.touched
+
+
+def _year_periods(variable: Any, year: int) -> list[Any] | None:
+    """The periods in which the engine computes ``variable`` for ``year``.
+
+    None for a variable defined over another period: it is not probed.
+    """
+
+    from policyengine_core.periods import MONTH, YEAR
+    from policyengine_core.periods import period as engine_period
+
+    if variable.definition_period == YEAR:
+        return [engine_period(str(year))]
+    if variable.definition_period == MONTH:
+        return [engine_period(f"{year}-{month:02d}") for month in range(1, 13)]
+    return None
+
+
+def agi_engine_inputs(
+    index: Any, period: int | None = None, *, system: Any = None
+) -> frozenset[str]:
+    """The engine inputs ``adjusted_gross_income`` can read.
+
+    ``index`` is a ``PolicyEngineUSVariableMetadataIndex`` (or a stand-in
+    with ``variable_dependency_closure``). Without ``period`` this is AGI's
+    static closure. With ``period`` (a year), a formula of the closure that
+    reads nothing in that year (``_reads_nothing``) passes on none of its
+    reads but its ``defined_for`` variable, which the engine computes before
+    the formula. ``system`` is the engine's tax-benefit system, by default
+    policyengine-us's.
+    """
+
+    closure = index.variable_dependency_closure(AGI_VARIABLE)
+    if period is None:
+        return frozenset(closure.input_leaves)
+    if system is None:
+        from policyengine_us import CountryTaxBenefitSystem
+
+        system = CountryTaxBenefitSystem()
+    idle: dict[str, str | None] = {}
+    for name in closure.formula_nodes:
+        variable = system.variables.get(name)
+        periods = None if variable is None else _year_periods(variable, int(period))
+        if periods and all(
+            _reads_nothing(variable, each, system.parameters) for each in periods
+        ):
+            idle[name] = variable.defined_for
+    dependencies: dict[str, set[str]] = defaultdict(set)
+    for consumer, target in closure.edges:
+        if consumer not in idle or target == idle[consumer]:
+            dependencies[consumer].add(target)
+    reached: set[str] = set()
+    pending = [closure.root]
+    while pending:
+        node = pending.pop()
+        if node not in reached:
+            reached.add(node)
+            pending.extend(dependencies[node] - reached)
+    return frozenset(reached.intersection(closure.input_leaves))
 
 
 def hold_back_null_runtime_columns(
@@ -226,7 +342,7 @@ def household_agi(
         projected,
         never_default_filled=release.NEVER_DEFAULT_FILLED,
         stage_filled=reviewed_fills.stage_filled_never_default(release),
-        agi_inputs=agi_engine_inputs(PolicyEngineUSVariableMetadataIndex()),
+        agi_inputs=agi_engine_inputs(PolicyEngineUSVariableMetadataIndex(), period),
     )
     fills, drift = release.fill_reviewed_nulls(
         projected, summary_path, manifest_path=None, period=period
@@ -244,7 +360,7 @@ def household_agi(
     if n_households > hh_chunk:
         # A chunk keeps every group its persons reference, so a group across
         # two chunks would be simulated twice, each time in part.
-        fiscal._assert_group_entities_nest_in_households(projected)
+        assert_group_entities_nest_in_households(projected)
     agi = np.zeros(n_households, dtype=np.float64)
     chunks = 0
     for low in range(0, n_households, hh_chunk):

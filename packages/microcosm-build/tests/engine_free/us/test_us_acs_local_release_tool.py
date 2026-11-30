@@ -53,6 +53,12 @@ requires_pytables = pytest.mark.skipif(
 #: fixture below replaces them, for the tests that pin the contract itself.
 _REAL_REQUIRE_H5_STORED_INPUTS = stored_inputs.require_h5_stored_inputs
 #: A policyengine-us stand-in for the package stage's stored-input contract.
+#: Until the reviewed-fill register's re-review (microcosm#1675), the lane's
+#: tests model a release on the register's reviewed engine, policyengine-us
+#: 2.2.1 (``_REVIEWED_ENGINE`` below), so the stand-in keeps that label. The
+#: stored-input register follows the locked engine, 2.145.3, which defines
+#: tax_unit_role_input as an input (policyengine-us#9617), so the stand-in
+#: defines it too.
 _PACKAGE_ENGINE = stored_inputs.CertifiedEngine(
     label="policyengine-us 2.2.1",
     variables=frozenset(
@@ -80,6 +86,8 @@ _PACKAGE_ENGINE = stored_inputs.CertifiedEngine(
             "partnership_income",
             "s_corp_income",
             "passive_partnership_s_corp_income",
+            # Defined by the locked engine (see above).
+            "tax_unit_role_input",
             *US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS,
         }
     ),
@@ -2699,10 +2707,19 @@ def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=
     )
 
     def helper(column, name):
-        def evaluate(view, *, maximum_microsim_batch_size):
+        def evaluate(
+            view, *, maximum_microsim_batch_size, refuse_population_aggregates=None
+        ):
             # The engine sees the projected view, never a formula output.
             assert "invented_formula_output" not in view.table("person")
-            calls.append((name, view.n("household"), maximum_microsim_batch_size))
+            calls.append(
+                (
+                    name,
+                    view.n("household"),
+                    maximum_microsim_batch_size,
+                    refuse_population_aggregates,
+                )
+            )
             values = view.table("person")[column].to_numpy()
             return (
                 values if eligible is None or name != "eligible" else eligible(values)
@@ -2751,16 +2768,18 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
     assert calls == [
         ("project",),
         ("fill", summary),
-        ("uncapped", 40, 100),
+        # The donor and ACS views are each part of the population, so the
+        # population-aggregate refusal is on even for a view in one chunk.
+        ("uncapped", 40, 100, True),
         ("project",),
         ("fill", summary),
-        ("eligible", 40, 100),
+        ("eligible", 40, 100, True),
         ("project",),
         ("fill", summary),
-        ("uncapped", 600, 100),
+        ("uncapped", 600, 100, True),
         ("project",),
         ("fill", summary),
-        ("eligible", 600, 100),
+        ("eligible", 600, 100, True),
     ]
     assert receipt["gate"] == {
         "name": "acs_local_ssi_medicaid_take_up_signal",
@@ -3742,9 +3761,7 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # at-large districts (each copy repeated its state row).
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert len(totals_soi) == 102
-    assert {spec.metadata["ledger_geography_level"] for spec in totals_soi} == {
-        "state"
-    }
+    assert {spec.metadata["ledger_geography_level"] for spec in totals_soi} == {"state"}
     assert {spec.metadata["source_measure_id"] for spec in totals_soi} == {
         "premium_tax_credit_returns",
         "premium_tax_credit_amount",
@@ -5637,10 +5654,10 @@ def test_package_records_the_stored_input_gate_bound_to_the_packaged_bytes(
             "failures": [],
             "engine": "policyengine-us 2.2.1",
             "register_sha256": stored_inputs.register_sha256(),
-            # The ACS rows' base-spine tag and the tax-unit role the
-            # self-employment gate reads (microcosm#1387), both reviewed
-            # register entries.
-            "registered_non_variables": ["person_spine", "tax_unit_role_input"],
+            # The ACS rows' base-spine tag, a reviewed register entry. The
+            # tax-unit role the self-employment gate reads (microcosm#1387) is
+            # an engine input (policyengine-us#9617), so it is not one.
+            "registered_non_variables": ["person_spine"],
             "artifact_sha256": result["root_artifact"]["sha256"],
             "checked_at_stage": "package",
         }
