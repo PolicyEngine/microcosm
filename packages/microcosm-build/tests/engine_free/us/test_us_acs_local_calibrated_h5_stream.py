@@ -209,9 +209,9 @@ def _staging_frame(
     )
 
 
-def _register(frame) -> list[dict]:
+def _register(frame, registered=_REGISTERED) -> list[dict]:
     entries = []
-    for entity, column in _REGISTERED:
+    for entity, column in registered:
         missing = int(frame.table(entity)[column].isna().sum())
         if (entity, column) == ("tax_unit", "tax_unit_childcare_expenses"):
             missing += 1
@@ -255,17 +255,27 @@ def _stand_in_take_up(frame, *, seed):
     )
 
 
-def _install_stand_ins(module, monkeypatch, *, sampled: bool = False, take_up=None):
+def _install_stand_ins(
+    module,
+    monkeypatch,
+    *,
+    sampled: bool = False,
+    take_up=None,
+    inputs=None,
+    formula_owned=None,
+):
     from microcosm.data import stored_inputs
 
+    inputs = _INPUTS if inputs is None else inputs
+    formula_owned = _FORMULA_OWNED if formula_owned is None else formula_owned
     variables = {
         name: SimpleNamespace(default_value=default, value_type=value_type)
-        for name, (default, value_type) in _INPUTS.items()
+        for name, (default, value_type) in inputs.items()
     }
     monkeypatch.setattr(
         module,
         "_default_reviewed_null_engine",
-        lambda: SimpleNamespace(variables=lambda: list(_INPUTS)),
+        lambda: SimpleNamespace(variables=lambda: list(inputs)),
     )
     monkeypatch.setattr(
         module,
@@ -276,14 +286,14 @@ def _install_stand_ins(module, monkeypatch, *, sampled: bool = False, take_up=No
         module,
         "_formula_owned_column_names",
         lambda columns_by_entity: (
-            _FORMULA_OWNED
+            formula_owned
             & {column for columns in columns_by_entity.values() for column in columns}
         ),
     )
     monkeypatch.setattr(
         stored_inputs,
         "installed_us_engine",
-        lambda: SimpleNamespace(variables=set(_INPUTS)),
+        lambda: SimpleNamespace(variables=set(inputs)),
     )
     for name in (
         "_require_local_immigration",
@@ -316,7 +326,9 @@ def _install_stand_ins(module, monkeypatch, *, sampled: bool = False, take_up=No
     )
 
 
-def _run_inputs(module, tmp_path: Path, frame, *, sampled: bool = False):
+def _run_inputs(
+    module, tmp_path: Path, frame, *, sampled: bool = False, registered=_REGISTERED
+):
     """Write the staging H5, its summary and the lean checkpoint; return the
     stage's arguments and calibrated weights for its households."""
 
@@ -336,7 +348,7 @@ def _run_inputs(module, tmp_path: Path, frame, *, sampled: bool = False):
         json.dumps(
             {
                 "reviewed_limitations": [],
-                "reviewed_engine_input_nulls": _register(frame),
+                "reviewed_engine_input_nulls": _register(frame, registered),
                 "orchestration": {"max_households": None},
             }
         )
@@ -798,3 +810,192 @@ def test_null_rows_by_origin_tag_match_the_three_valued_count(tags) -> None:
         if int((pd.Series(missing) & tags.eq(spine)).sum())
     }
     assert module._missing_rows_by_spine(missing, tags) == expected
+
+
+def _with_person_table(frame, person):
+    from microcosm.frame import Frame
+
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = person
+    return Frame(tables, frame.schema, {"household": frame.weights_for("household")})
+
+
+def _assert_tables_match_the_reference(args, reference_path: Path) -> None:
+    from microcosm.frame.materialize import read_frame_table
+
+    with (
+        pd.HDFStore(args.out_h5, mode="r") as streamed,
+        pd.HDFStore(reference_path, mode="r") as reference,
+    ):
+        for entity in (
+            "person",
+            "household",
+            "tax_unit",
+            "spm_unit",
+            "family",
+            "marital_unit",
+        ):
+            pd.testing.assert_frame_equal(
+                read_frame_table(streamed, entity),
+                read_frame_table(reference, entity),
+                check_exact=True,
+            )
+
+
+def test_an_object_column_missing_on_the_first_rows_is_written(
+    tmp_path, monkeypatch
+) -> None:
+    """pandas reads a row range of an object column with only missing values
+    as its string dtype; the write must still accept a correct file whose
+    object column is missing on the first thousand rows (review round 1)."""
+
+    module = _load_tool_module()
+    frame = _staging_frame(households=800)
+    person = frame.table("person").copy()
+    flags = person["raw_flag"].copy()
+    flags.iloc[:1_000] = pd.NA
+    person["raw_flag"] = flags
+    assert person["raw_flag"].iloc[1_000:].notna().any()
+    frame = _with_person_table(frame, person)
+    _install_stand_ins(module, monkeypatch)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    _whole_frame_reference(
+        module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
+    )
+    module._write_calibrated_artifact(
+        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+    )
+    _assert_tables_match_the_reference(args, tmp_path / "reference.h5")
+
+
+@pytest.mark.parametrize("sampled", [False, True], ids=["full", "development-rung"])
+def test_a_copied_number_column_filled_with_a_text_default_is_written(
+    tmp_path, monkeypatch, sampled
+) -> None:
+    """A copied float column missing on every row, filled with an Enum
+    default, is stored as the strings the whole-frame write stores (review
+    round 1)."""
+
+    module = _load_tool_module()
+    frame = _staging_frame()
+    person = frame.table("person").assign(cps_race_input=np.nan)
+    frame = _with_person_table(frame, person)
+    inputs = {**_INPUTS, "cps_race_input": (_MaritalStatus.MARRIED, _MaritalStatus)}
+    registered = (*_REGISTERED, ("person", "cps_race_input"))
+    _install_stand_ins(module, monkeypatch, sampled=sampled, inputs=inputs)
+    args, weights = _run_inputs(
+        module, tmp_path, frame, sampled=sampled, registered=registered
+    )
+    _whole_frame_reference(
+        module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
+    )
+    module._write_calibrated_artifact(
+        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+    )
+    _assert_tables_match_the_reference(args, tmp_path / "reference.h5")
+
+
+def _restore_person_column(staging: Path, column: str, values) -> None:
+    """Store a person column ``write_nullable_us_h5`` would refuse, as an older
+    or foreign writer could have."""
+
+    from microcosm.frame.materialize import put_frame_table, read_frame_table
+
+    with pd.HDFStore(staging, mode="a") as store:
+        person = read_frame_table(store, "person")
+        person[column] = values
+        store.remove("person")
+        put_frame_table(store, "person", person, preferred_format="fixed")
+
+
+def test_a_mixed_object_column_is_refused_at_load_even_when_it_is_dropped(
+    tmp_path, monkeypatch
+) -> None:
+    """The whole-frame load refused an object column mixing strings and other
+    values before any step, even one the projection then drops; so does the
+    narrow load (review round 1)."""
+
+    module = _load_tool_module()
+    frame = _staging_frame()
+
+    def must_not_run(frame, *, seed):
+        raise AssertionError("a step ran after a refused load")
+
+    _install_stand_ins(
+        module,
+        monkeypatch,
+        take_up=must_not_run,
+        formula_owned=_FORMULA_OWNED | {"mixed_formula"},
+    )
+    args, weights = _run_inputs(module, tmp_path, frame)
+    persons = len(frame.table("person"))
+    _restore_person_column(
+        args.staging_h5,
+        "mixed_formula",
+        pd.Series(["a" if row % 2 else 1.5 for row in range(persons)], dtype=object),
+    )
+    with pytest.raises(
+        TypeError, match=r"ambiguous object column person\.mixed_formula"
+    ):
+        module._write_calibrated_artifact(
+            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        )
+    assert not Path(args.out_h5).exists()
+
+
+def test_a_staging_change_is_refused_before_the_fill_manifest_is_written(
+    tmp_path, monkeypatch
+) -> None:
+    """The whole-frame load refused a staging file that changed while it was
+    read before any record was written (review round 1)."""
+
+    module = _load_tool_module()
+    frame = _staging_frame()
+    _install_stand_ins(module, monkeypatch)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    real_frame = module._staging_frame_for_calibrated_write
+
+    def then_change(staging):
+        loaded = real_frame(staging)
+        with open(args.staging_h5, "ab") as handle:
+            handle.write(b"appended")
+        return loaded
+
+    monkeypatch.setattr(module, "_staging_frame_for_calibrated_write", then_change)
+    with pytest.raises(ValueError, match="changed while being read"):
+        module._write_calibrated_artifact(
+            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        )
+    assert not (args.checkpoint_dir / "consumer_reviewed_null_fills.json").exists()
+    assert not Path(args.out_h5).exists()
+
+
+def test_the_listed_person_columns_hold_every_column_the_steps_check_by_name() -> None:
+    """Steps that check a person column's presence through ``table.columns``
+    are not caught by the narrow table's guard, so their columns must be
+    listed (review round 1)."""
+
+    from microcosm.build.us_runtime.acs_local_take_up import (
+        _AGE_COLUMN,
+        _MEDICARE_COVERAGE,
+    )
+    from microcosm.build.us_runtime.esi_premiums import US_ESI_PREMIUMS_OUTPUT_COLUMNS
+    from microcosm.build.us_runtime.retired_stored_inputs import (
+        LIVE_WIC_INPUT,
+        RETIRED_PART_B_INPUT,
+        RETIRED_WIC_INPUT,
+    )
+    from microcosm.build.us_runtime.take_up import _SOURCE_IDENTITY_COLUMNS
+
+    module = _load_tool_module()
+    listed = set(module.CALIBRATED_EXPORT_PERSON_COLUMNS)
+    assert {
+        RETIRED_WIC_INPUT,
+        LIVE_WIC_INPUT,
+        RETIRED_PART_B_INPUT,
+        *US_ESI_PREMIUMS_OUTPUT_COLUMNS,
+        *_SOURCE_IDENTITY_COLUMNS,
+        _AGE_COLUMN,
+        _MEDICARE_COVERAGE,
+        "SPORDER",
+    } <= listed
