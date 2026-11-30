@@ -22,7 +22,10 @@ from microcosm.build.stochastic_assignment import (
 from microcosm.build.uk_runtime.annuity_trust_column import (
     ANNUITY_AND_TRUST_INCOME_COLUMN,
 )
-from microcosm.build.uk_runtime.clone_strata import clone_zero_training_fold
+from microcosm.build.uk_runtime.clone_strata import (
+    clone_strata,
+    clone_zero_training_fold,
+)
 from microcosm.build.uk_runtime.frs_annual_income import (
     ANNUAL_SHARE_COLUMNS,
     EMPLOYMENT_INCOME_ANNUAL_SHARE,
@@ -4044,9 +4047,11 @@ def _spi_pension_coherence(
 #: columns are nominal, as their uprating mapping (None) keeps them.
 SPI_GIFT_ANCHOR_COLUMNS = ("gift_aid", "charitable_investment_gifts")
 SPI_GIFT_ANCHOR_BASIS = (
-    "each column's total over the drawn copies at the stage's household "
-    "weights equals the prepared tape's FACT-weighted total; a column the "
-    "tape or the copies carry none of is left as drawn"
+    "within each geographic clone, each column's total over the clone's drawn "
+    "copies, at the clone count times the stage's household weights, equals "
+    "the prepared tape's FACT-weighted total; a column the tape or the clone's "
+    "copies carry none of is left as drawn; the factors given are geographic "
+    "clone 0's"
 )
 
 
@@ -4059,24 +4064,45 @@ def _anchor_spi_gifts_to_tape(
 ) -> tuple[pd.DataFrame, dict[str, object]]:
     """Scale the copies' gift leaves to the tape's FACT-weighted totals.
 
-    The receipt records each column's factor only, never a total or a count.
+    Each geographic clone's copies are scaled on their own, at the weights of
+    a one-clone spine (the clone count times the stage's), so every clone
+    carries the tape's total as a one-clone spine does and clone 0's values
+    do not depend on the other clones' draws (microcosm#1815). A frame of
+    one clone, with or without the clone index, is scaled as before.
+
+    The receipt records each column's factor only, clone 0's, never a total
+    or a count.
     """
 
     weights = _person_household_weights(person, household).to_numpy(dtype=np.float64)
     rows = spi_people.reindex(person.index).fillna(False).to_numpy(dtype=bool)
     fact = donor["FACT"].to_numpy(dtype=np.float64)
+    strata = clone_strata(
+        {"person": person, "household": household},
+        "person",
+        stage="The SPI income stage",
+    )
     factors: dict[str, float] = {}
     for column in SPI_GIFT_ANCHOR_COLUMNS:
         tape = float((fact * donor[column].to_numpy(dtype=np.float64)).sum())
         values = person[column].to_numpy(dtype=np.float64, copy=True)
-        drawn = float((weights[rows] * values[rows]).sum())
-        if tape <= 0.0 or drawn <= 0.0:
-            factors[column] = 1.0
-            continue
-        factor = tape / drawn
-        values[rows] = values[rows] * factor
-        person[column] = values
-        factors[column] = factor
+        clone_factors: list[float] = []
+        scaled = False
+        for stratum in strata:
+            copies = stratum.rows[rows[stratum.rows]]
+            drawn = float(
+                (weights[copies] * stratum.weight_factor * values[copies]).sum()
+            )
+            if tape <= 0.0 or drawn <= 0.0:
+                clone_factors.append(1.0)
+                continue
+            factor = tape / drawn
+            values[copies] = values[copies] * factor
+            clone_factors.append(factor)
+            scaled = True
+        if scaled:
+            person[column] = values
+        factors[column] = clone_factors[0]
     return person, {
         "columns": list(SPI_GIFT_ANCHOR_COLUMNS),
         "basis": SPI_GIFT_ANCHOR_BASIS,
