@@ -3384,17 +3384,23 @@ def reference_build_record(release_dir: Path | None) -> Path | None:
 ENGINE_STAGES = ("reform_coverage_smoke", "reform_validation", "demographics")
 
 
-def post_export_pooling_for(stages: Sequence[str], builder=None):
+def post_export_pooling_for(
+    stages: Sequence[str], builder=None, *, max_batch_households: int | None = None
+):
     """Certification's post-export pool for a run of ``stages``, or ``None``.
 
     Read from ``MICROCOSM_POST_EXPORT_WORKERS`` and this machine as
-    certification reads it (``_post_export_pooling_from_environment``), and
-    only when an engine stage runs: a probe of the frame-based stages alone
-    starts no pool, so it runs on any machine.
+    certification reads it (``_post_export_pooling_from_environment``), each
+    worker planned for batches of up to ``max_batch_households`` households
+    (the probe's ``--batch-size``), and only when an engine stage runs: a
+    probe of the frame-based stages alone starts no pool, so it runs on any
+    machine.
     """
     if not any(stage in ENGINE_STAGES for stage in stages):
         return None
-    return (builder or load_builder())._post_export_pooling_from_environment()
+    return (builder or load_builder())._post_export_pooling_from_environment(
+        max_batch_households=max_batch_households
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -3545,7 +3551,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # says serial; a bad setting, or a machine too small for one worker,
     # stops here, before the export is loaded.
     stages = tuple(stage.strip() for stage in args.stages.split(",") if stage)
-    post_export_pooling = post_export_pooling_for(stages)
+    post_export_pooling = post_export_pooling_for(
+        stages, max_batch_households=args.batch_size
+    )
     report = probe_export(
         args.export,
         args.out,

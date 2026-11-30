@@ -63,6 +63,8 @@ __all__ = [
     "MEMORY_BUDGET_FRACTION",
     "PARENT_PEAK_BYTES",
     "POST_EXPORT_WORKERS_VARIABLE",
+    "SMALL_BATCH_HOUSEHOLDS",
+    "SMALL_BATCH_WORKER_PEAK_BYTES",
     "UNITS_PER_WORKER",
     "WORKER_PEAK_BYTES",
     "PostExportPass",
@@ -453,13 +455,38 @@ MEMORY_BUDGET_FRACTION = 0.75
 #: reports the process's footprint when the workers start.
 PARENT_PEAK_BYTES = 6 * _GIB
 
-#: One worker's planned peak over its replacement interval (Anthony, 30
-#: November). In the export probe at the release tool's default
-#: 5,000-household batches one reform pass reached 5.93 GiB, over 1.4 · 6's
-#: 5 GiB (measured at 2,000 households, about 3.5-4.7 GiB over two reform
-#: passes); 24 of 108 reform units were measured. Route A's builds use
-#: 2,000-household batches; this figure does not depend on the batch size.
+#: One worker's planned peak over its replacement interval for batches of more
+#: than :data:`SMALL_BATCH_HOUSEHOLDS` households, a whole-file batch, or a
+#: batch size not known (Anthony, 30 November). In the export probe at the
+#: release tool's default 5,000-household batches one reform pass reached 5.93
+#: GiB, over 1.4 · 6's 5 GiB; 24 of 108 reform units were measured.
 WORKER_PEAK_BYTES = 8 * _GIB
+
+#: The largest batch, in households, that plans
+#: :data:`SMALL_BATCH_WORKER_PEAK_BYTES` per worker: Route A's builds pass
+#: ``--maximum-microsim-batch-size 2000``.
+SMALL_BATCH_HOUSEHOLDS = 2_000
+
+#: One worker's planned peak for batches of up to
+#: :data:`SMALL_BATCH_HOUSEHOLDS` households (Anthony, 1 December). 1.4 · 6's
+#: one-batch check measured about 3.5-4.7 GiB over two reform passes at 2,000
+#: households; the reform pass that reached 5.93 GiB at 5,000 is not measured
+#: alone at 2,000.
+SMALL_BATCH_WORKER_PEAK_BYTES = 6 * _GIB
+
+
+def worker_peak_bytes(max_batch_households: int | None) -> int:
+    """One worker's planned peak for batches of up to ``max_batch_households``
+    households: :data:`SMALL_BATCH_WORKER_PEAK_BYTES` up to
+    :data:`SMALL_BATCH_HOUSEHOLDS`, otherwise :data:`WORKER_PEAK_BYTES`, also
+    for a whole-file batch (``0``) and a size not known (``None``)."""
+    if (
+        max_batch_households is not None
+        and 0 < int(max_batch_households) <= SMALL_BATCH_HOUSEHOLDS
+    ):
+        return SMALL_BATCH_WORKER_PEAK_BYTES
+    return WORKER_PEAK_BYTES
+
 
 #: Units a worker runs before a fresh worker takes its place. A reform unit is
 #: one reformed simulation's passes (one pass for every shipped consumer).
@@ -487,6 +514,11 @@ class PostExportWorkerPlan:
         chosen_by: ``"formula"``, or ``MICROCOSM_POST_EXPORT_WORKERS=<value>``.
         total_memory_bytes: The machine's or container's memory.
         usable_cores: The cores this process may use.
+        max_batch_households: The largest household batch the scoring plans
+            for (the build's recorded maximum, or the probe's), ``0`` for a
+            whole-file batch, ``None`` when not known.
+        worker_peak_bytes: One worker's planned peak for that batch size
+            (:func:`worker_peak_bytes`).
         memory_cap_bytes: Each worker's memory-footprint cap; ``None`` when
             serial.
         max_units_per_worker: Units a worker runs before it is replaced;
@@ -500,6 +532,8 @@ class PostExportWorkerPlan:
     usable_cores: int
     memory_cap_bytes: int | None
     max_units_per_worker: int | None
+    max_batch_households: int | None = None
+    worker_peak_bytes: int = WORKER_PEAK_BYTES
 
     @property
     def budget_bytes(self) -> int:
@@ -511,7 +545,7 @@ class PostExportWorkerPlan:
         """This process's planned peak plus every worker's."""
         if self.workers is None:
             return None
-        return PARENT_PEAK_BYTES + self.workers * WORKER_PEAK_BYTES
+        return PARENT_PEAK_BYTES + self.workers * self.worker_peak_bytes
 
     def pool_settings(self) -> WorkerPoolSettings | None:
         """The shared pool's settings; ``None`` when serial. Workers inherit
@@ -532,6 +566,8 @@ class PostExportWorkerPlan:
             "workers": self.workers,
             "total_memory_bytes": self.total_memory_bytes,
             "usable_cores": self.usable_cores,
+            "max_batch_households": self.max_batch_households,
+            "worker_peak_bytes": self.worker_peak_bytes,
             "budget_bytes": self.budget_bytes,
             "planned_peak_bytes": self.planned_peak_bytes,
             "memory_cap_bytes": self.memory_cap_bytes,
@@ -551,12 +587,20 @@ class PostExportWorkerPlan:
             )
         planned, budget = self.planned_peak_bytes, self.budget_bytes
         against = "above" if planned > budget else "within"
+        batches = self.max_batch_households
+        if batches is None:
+            batch_size = "batch size not known"
+        elif batches == 0:
+            batch_size = "one batch of the whole file"
+        else:
+            batch_size = f"batches of up to {batches:,} households"
         return (
             f"Post-export scoring: up to {self.workers} pool worker"
             f"{'' if self.workers == 1 else 's'} ({self.chosen_by}; {machine}). "
             f"Planned peak {_gib(planned)} ({_gib(PARENT_PEAK_BYTES)} for this "
-            f"process, {_gib(WORKER_PEAK_BYTES)} per worker), {against} the "
-            f"budget of {_gib(budget)} (75% of memory). Each worker is capped at "
+            f"process, {_gib(self.worker_peak_bytes)} per worker for "
+            f"{batch_size}), {against} the budget of {_gib(budget)} (75% of "
+            "memory). Each worker is capped at "
             f"{_gib(self.memory_cap_bytes)} and replaced after "
             f"{self.max_units_per_worker} units."
         )
@@ -586,19 +630,23 @@ def plan_post_export_workers(
     *,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
+    max_batch_households: int | None = None,
 ) -> PostExportWorkerPlan:
     """Choose the post-export pool's workers and limits for this machine.
 
-    - Workers: ``min(usable cores - 1, floor((0.75 * memory - 6 GiB) / 8 GiB))``,
+    With W, one worker's planned peak for ``max_batch_households``
+    (:func:`worker_peak_bytes`: 6 GiB for batches of up to 2,000 households,
+    8 GiB otherwise):
+
+    - Workers: ``min(usable cores - 1, floor((0.75 * memory - 6 GiB) / W))``,
       at least one, unless ``MICROCOSM_POST_EXPORT_WORKERS`` names a count
       (``1`` is one pool worker, a process of its own) or ``serial``.
     - A memory term below one means no room for this process and one worker
       within the budget, which is refused unless the variable names a count
       or ``serial``.
-    - Each worker is capped at ``max(8 GiB, (0.75 * memory - 6 GiB) /
-      workers)`` of memory footprint and replaced after
-      :data:`UNITS_PER_WORKER` units; it inherits this process's thread
-      variables.
+    - Each worker is capped at ``max(W, (0.75 * memory - 6 GiB) / workers)``
+      of memory footprint and replaced after :data:`UNITS_PER_WORKER` units;
+      it inherits this process's thread variables.
 
     ``total_memory_bytes`` and ``usable_cores`` replace the machine's readings
     (:mod:`microcosm.build.host_resources`), for tests.
@@ -617,6 +665,7 @@ def plan_post_export_workers(
         usable_cores if usable_cores is not None else host_resources.usable_cores()
     )
     room = memory * 3 // 4 - PARENT_PEAK_BYTES
+    per_worker = worker_peak_bytes(max_batch_households)
     if requested == "serial":
         return PostExportWorkerPlan(
             serial=True,
@@ -626,14 +675,16 @@ def plan_post_export_workers(
             usable_cores=cores,
             memory_cap_bytes=None,
             max_units_per_worker=None,
+            max_batch_households=max_batch_households,
+            worker_peak_bytes=per_worker,
         )
     if requested is None:
-        memory_term = room // WORKER_PEAK_BYTES
+        memory_term = room // per_worker
         if memory_term < 1:
             raise PostExportWorkersError(
                 f"There is no room for post-export scoring on this machine: "
                 f"this process and one pool worker need "
-                f"{_gib(PARENT_PEAK_BYTES + WORKER_PEAK_BYTES)} within the memory "
+                f"{_gib(PARENT_PEAK_BYTES + per_worker)} within the memory "
                 f"budget, 75% of {_gib(memory)}, which is {_gib(memory * 3 // 4)}. "
                 f"Set {POST_EXPORT_WORKERS_VARIABLE} to a number of workers, or "
                 "to serial to score in this process alone, to run it anyway."
@@ -649,6 +700,8 @@ def plan_post_export_workers(
         chosen_by=chosen_by,
         total_memory_bytes=memory,
         usable_cores=cores,
-        memory_cap_bytes=max(WORKER_PEAK_BYTES, room // workers),
+        memory_cap_bytes=max(per_worker, room // workers),
         max_units_per_worker=UNITS_PER_WORKER,
+        max_batch_households=max_batch_households,
+        worker_peak_bytes=per_worker,
     )

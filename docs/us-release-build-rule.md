@@ -534,24 +534,30 @@ one Microsimulation over the whole file.
   running the baseline passes itself, and the stages run afterwards in the
   certifying process, over the results. The worker
   settings are tracker decision 1.4 · 6's, with the memory figures Anthony
-  raised on 30 November, until task 2.6 · 2's planner replaces them
-  (`plan_post_export_workers` in
+  set on 30 November and 1 December, until task 2.6 · 2's planner replaces
+  them (`plan_post_export_workers` in
   `microcosm.build.us_runtime.post_export_pool`):
   - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
-    min(usable cores − 1, ⌊(0.75 × memory − 6 GiB) ÷ 8 GiB⌋) workers, at
-    least one: 2 on a 32 GiB machine, 11 on the 128 GiB build Mac. Usable
-    cores are the CPUs the process may run on, limited by a cgroup CPU
-    quota; memory is the machine's, limited by a cgroup memory limit
-    (`microcosm.build.host_resources`). 0.75 is decision 1.1 · 2's budget,
-    6 GiB the certifying process's planned peak and 8 GiB one worker's. On a
-    machine under about 18.7 GiB that leaves no room for one worker, and
-    certification refuses before it places the build or loads the H5.
+    min(usable cores − 1, ⌊(0.75 × memory − 6 GiB) ÷ W⌋) workers, at least
+    one. W, one worker's planned peak, follows the largest household batch
+    the build recorded (`--maximum-microsim-batch-size`, read from its
+    scoring plan): 6 GiB for batches of up to 2,000 households, which Route
+    A's builds use, and 8 GiB for larger batches, a whole-file batch or a
+    size not recorded. At 2,000 that is 3 workers on a 32 GiB machine and 15
+    on the 128 GiB build Mac; at the release tool's default 5,000, 2 and 11.
+    Usable cores are the CPUs the process may run on, limited by a cgroup
+    CPU quota; memory is the machine's, limited by a cgroup memory limit
+    (`microcosm.build.host_resources`). 0.75 is decision 1.1 · 2's budget
+    and 6 GiB the certifying process's planned peak. A machine under 16 GiB
+    (2,000-household batches) or about 18.7 GiB (larger batches) leaves no
+    room for one worker, and certification refuses before it places the
+    build or loads the H5.
   - A positive whole number: that many workers (`1` is one worker, a process
     of its own), whatever the formula gives; `serial`: every pass in the
     certifying process, as before. Anything else stops certification at the
     same point.
   - Each worker is replaced after 2 units and capped at
-    max(8 GiB, (0.75 × memory − 6 GiB) ÷ workers) of memory footprint; a
+    max(W, (0.75 × memory − 6 GiB) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
   - Certification prints the plan: the workers, the planned peak beside the
@@ -657,10 +663,12 @@ one Microsimulation over the whole file.
     certifying process's footprint was 4.05 GiB when the workers started;
     Anthony raised the figures to 8 GiB and 6 GiB. That probe measured 24 of
     the 108 reform units; reform validation's did not run, because its
-    baseline pass stopped on the file's `SPMInputError`. The figures do not
-    depend on the batch size, so at Route A's 2,000-household batches they
-    are above anything measured there: the 128 GiB build Mac gets 11
-    workers, where 1.4 · 6's figures gave 17.
+    baseline pass stopped on the file's `SPMInputError`. Review then pointed
+    out that Route A's builds use 2,000-household batches, where 8 GiB is
+    above anything measured; on 1 December Anthony set 6 GiB per worker for
+    batches of up to 2,000 households, about 1.3 GiB above 1.4 · 6's
+    largest reading at that size. The reform pass that reached 5.93 GiB at
+    5,000 has not been measured alone at 2,000.
   - The certifying process's 6 GiB applies while workers run, after its
     baseline engines are released; its peak during the baseline passes is
     the serial scorer's, with no worker running. Freed memory is not always

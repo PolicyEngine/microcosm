@@ -7553,15 +7553,18 @@ def _post_export_pooling_from_environment(
     *,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
+    max_batch_households: int | None = None,
 ) -> _PostExportPooling | None:
     """The post-export pool for this machine and ``MICROCOSM_POST_EXPORT_WORKERS``.
 
     Pooled scoring is the default, with the worker count and limits of
-    ``plan_post_export_workers`` (tracker decision 1.4 · 6); ``serial`` returns
-    ``None``, which scores in this process. Prints the plan: the workers, the
-    planned peak beside the memory budget, each worker's cap. A value that is
-    not a setting, or a machine too small for one worker, stops the command,
-    which certification and the export probe do before they load the H5.
+    ``plan_post_export_workers`` (tracker decision 1.4 · 6, with the memory
+    figures Anthony set), each worker planned for batches of up to
+    ``max_batch_households`` households; ``serial`` returns ``None``, which
+    scores in this process. Prints the plan: the workers, the planned peak
+    beside the memory budget, each worker's cap. A value that is not a
+    setting, or a machine too small for one worker, stops the command, which
+    certification and the export probe do before they load the H5.
     ``total_memory_bytes`` and ``usable_cores`` replace the machine's
     readings, for tests.
     """
@@ -7570,6 +7573,7 @@ def _post_export_pooling_from_environment(
             environment,
             total_memory_bytes=total_memory_bytes,
             usable_cores=usable_cores,
+            max_batch_households=max_batch_households,
         )
     except PostExportWorkersError as error:
         raise SystemExit(str(error)) from None
@@ -7579,6 +7583,17 @@ def _post_export_pooling_from_environment(
     return _PostExportPooling(
         plan.pool_settings(), chosen_by=plan.chosen_by, resources=plan.record()
     )
+
+
+def _recorded_maximum_batch_size(record) -> int | None:
+    """The largest household batch the build recorded in its post-export
+    scoring plan (``--maximum-microsim-batch-size``; ``0`` is the whole file),
+    or ``None`` when its plan could not be built or holds none."""
+    plan = record.payload.get("post_export_scoring_plan")
+    if not isinstance(plan, Mapping) or "error" in plan:
+        return None
+    size = plan.get("maximum_batch_size")
+    return None if isinstance(size, bool) or not isinstance(size, int) else size
 
 
 def _post_export_worker_settings(
@@ -17482,7 +17497,9 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
     _refuse_reusing_a_certified_build(record.release_root)
     # Pooled post-export scoring is the default; a bad setting, or a machine
     # too small for one worker, stops here, before the build is placed.
-    post_export_pooling = _post_export_pooling_from_environment()
+    post_export_pooling = _post_export_pooling_from_environment(
+        max_batch_households=_recorded_maximum_batch_size(record)
+    )
     certification = _Certification(
         evidence_release=args.evidence_release,
         owner_patterns=owner_patterns,
