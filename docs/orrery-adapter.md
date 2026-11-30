@@ -588,9 +588,10 @@ for such a build and submits the schema (see
 ## Submitting a saved build's inputs
 
 The emitter's `microcosm-emitter backfill-orrery` command submits the Orrery
-inputs of a UK build whose files exist only on the machine it runs on.
-It is in the microcosm-emitter release that follows
-PolicyEngine/microcosm-emitter#103. It runs one of the two commands above
+inputs of a UK build whose files exist only on the machine it runs on. It
+needs microcosm-emitter 0.19.0 or later
+(`uv tool install --upgrade 'microcosm-emitter>=0.19.0'`). It runs one of the
+two commands above
 and sends what that command wrote to the collector as one `orrery-inputs`
 submission:
 
@@ -630,8 +631,9 @@ microcosm-emitter backfill-orrery path/to/build \
 - **Identity:** the build ID is read from the build's `build.json` or
   `rowwise_candidate_manifest.json`, or given with `--build-id` for a build
   that recorded none. With `--schema` or `--evidence`, those files are not
-  read and `--build-id` is required: an interrupted build records its build
-  and run IDs in its attempt directory's `request.json`, as
+  read and `--build-id` is required: an interrupted UK full or national
+  build records its build and run IDs in its attempt directory's
+  `request.json`, as
   `attempt.build_id` and `attempt.run_id`. The run ID is `--run-id`, by
   default the build ID.
 - **A build already on Hugging Face:** the command does not check whether the
@@ -639,7 +641,9 @@ microcosm-emitter backfill-orrery path/to/build \
   staged adds a second document beside the first, and the new one becomes
   the current one.
 
-The command waits for the collector's final receipt and prints it as JSON.
+The command waits for the collector's final receipt, up to `--timeout`
+seconds (an hour by default), and prints it as JSON; `--dry-run` prints the
+planned submission and sends nothing.
 The emitter's README, under
 [Builds that exist only on one machine](https://github.com/PolicyEngine/microcosm-emitter#builds-that-exist-only-on-one-machine),
 lists every option and exit code.
