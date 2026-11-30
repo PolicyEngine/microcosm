@@ -532,18 +532,20 @@ def test_remote_read_back_rejects_schema_valid_content_changes(
 def test_remote_producers_have_disjoint_run_scoped_upload_paths(tmp_path):
     emitter = FakeEmitterClient()
     first, _ = _remote_recorder(
-        tmp_path / "first", emitter, run_id="first", candidate_id="first"
+        tmp_path / "first", emitter, run_id="first", candidate_id="shared"
     )
     second, _ = _remote_recorder(
-        tmp_path / "second", emitter, run_id="second", candidate_id="second"
+        tmp_path / "second", emitter, run_id="second", candidate_id="shared"
     )
 
     first_paths = {remote for _, remote in first._upload_paths()}
     second_paths = {remote for _, remote in second._upload_paths()}
 
-    assert first_paths.isdisjoint(second_paths)
-    assert all(path.startswith("runs/first/") for path in first_paths)
-    assert all(path.startswith("runs/second/") for path in second_paths)
+    filenames = ("run_manifest.json", "progress.json", "events.ndjson")
+    assert first_paths == {f"runs/first/{name}" for name in filenames}
+    assert second_paths == {f"runs/second/{name}" for name in filenames}
+    # The hand-over names the run to the emitter separately from these paths.
+    assert set(_remote_files(emitter)) == first_paths | second_paths
 
 
 def test_remote_delivery_matches_local_delivery_after_completion(tmp_path):
@@ -757,7 +759,15 @@ def test_canonical_version_2_fixture_cases_validate():
 @pytest.mark.parametrize("version", ["v2", "v3"])
 def test_contract_fixture_checksums_are_pinned(version):
     fixture_dir = FIXTURE_ROOT / version
-    for line in (fixture_dir / "SHA256SUMS").read_text().splitlines():
+    lines = (fixture_dir / "SHA256SUMS").read_text().splitlines()
+    assert lines, f"{version} SHA256SUMS has no entries"
+    on_disk = {
+        path.relative_to(fixture_dir).as_posix()
+        for path in fixture_dir.rglob("*")
+        if path.is_file() and path.name != "SHA256SUMS"
+    }
+    assert {line.split("  ", 1)[1] for line in lines} == on_disk
+    for line in lines:
         expected, relative_path = line.split("  ", 1)
         assert hashlib.sha256(
             (fixture_dir / relative_path).read_bytes()
@@ -955,12 +965,22 @@ def test_remote_read_back_covers_every_run_scoped_file(tmp_path):
     )
     telemetry.complete()
 
-    telemetry.verify_remote()
+    read_back = telemetry.verify_remote()
 
-    # The emitter compares each file it committed for the run with the Hub.
-    expected = {remote for _, remote in telemetry._upload_paths()}
+    # Name every expected file independently of the writer's upload paths.
+    expected = {
+        f"runs/uk-smoke-5-42/{name}"
+        for name in (
+            "run_manifest.json",
+            "progress.json",
+            "events.ndjson",
+            "calibration_progress.json",
+            "artifacts/aggregate-diagnostics.json",
+        )
+    }
     assert set(_remote_files(emitter)) == expected
     assert emitter.committed_paths(UK_STAGING, "uk-smoke-5-42") == expected
+    assert read_back["files"] == len(expected)
     assert telemetry.delivery_summary["read_back"] == "passed"
 
 
