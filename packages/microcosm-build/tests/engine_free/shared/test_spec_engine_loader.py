@@ -43,9 +43,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # move it again.
     # Importing torch inside the solve functions that use it, and the QRF chain
     # passing its workers a lock-file check record, move it again.
+    # #931's additions to stochastic_assignment move it again.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
     assert first.spec_sha256 == (
-        '6a4a1ee2d90f9cbd0548bee73e9971f7ff03f94b5ee93f411a43cf57e1fad69b'
+        '7828d622ccf20a7a4f568be9292db0ba060b89bf5a179f1633e020889720322e'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

@@ -430,9 +430,13 @@ EXPECTED_HASHES = {
     # Importing torch inside the solve functions that use it, and the QRF chain
     # handing each worker a record of its caller's lock-file check, move both
     # again: solve's and puf_qrf_chain's attested bytes change; no draw does.
+    # #931's keyed tie order, keyed label uniform, binomial share band and
+    # strata keyword in stochastic_assignment, an attested kernel module,
+    # move both again; stable_identity_uniforms, the one function the US
+    # keyed draws call, is unchanged, so no draw changes.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
-    "seed_map": 'd7c06093f390060602e2d304303cc84b1dba275d045fafe8958a82d5fc12bc2d',
-    "seed_protocol": '314b4cc5ee86ff3c06b1f19be1db59f72e170b0e5ea85638f81953832442462d',
+    "seed_map": 'ace6d76ea8a91ed8f8acb76cea9763d5057df5b2e157460a95ce104210be0637',
+    "seed_protocol": '54a6b01b7b225976f5c8ebf5b8a6c80385b741a7a684861e67c4b0cfe986456b',
     "source_manifest": '777ba41a83bf75ee00937f694a08208e93dcd7c91c9d096d316affd67d424267',
     "take_up": 'ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c',
     "tail": 'f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936',

@@ -376,8 +376,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Importing torch inside the solve functions that use it, and the
             # QRF chain passing its workers a lock-file check record, move it
             # again.
+            # #931's additions to stochastic_assignment move it again through
+            # the seed protocol.
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
-            "spec_sha256": '079cbfc9e0267ccd7a27a6069e63661e1638bfc91178d298f1351387e1959bdc',
+            "spec_sha256": '74f608b7a0c70eddef10d706430c9797b913de9b5d933f03f49885ef1345b4c6',
         },
     }
 
