@@ -1085,7 +1085,8 @@ def test__legacy_tool__block_v1_refuses_a_location_cloned_base(
         _run_block_v1_main(monkeypatch, tmp_path, base_clones="2")
     message = str(caught.value)
     assert "records '2' location clones" in message
-    assert ACS_POOL_LOCATION_CLONES_REFUSAL in message
+    assert "Build the donor base with --location-clones 1." in message
+    assert "Use location_clones=1" not in message
     assert not (tmp_path / "combined.h5").exists()
     assert not (tmp_path / "combined.summary.json").exists()
 

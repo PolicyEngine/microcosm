@@ -763,6 +763,7 @@ def clone_us_frame_for_puf_support(
     if frame.schema != US_SCHEMA:
         raise ValueError("PUF support expansion currently requires the US schema.")
     support_channels = _validate_channels(channels)
+    _refuse_location_clones(frame)
     has_assembly_provenance = _has_native_assembly_provenance(frame)
     if (clone_attachment_fraction is None) != (clone_attachment_seed is None):
         raise ValueError(
@@ -2790,6 +2791,23 @@ def _has_native_assembly_provenance(frame: Frame) -> bool:
     return True
 
 
+def _refuse_location_clones(frame: Frame) -> None:
+    existing = {
+        column for entity in frame.entities for column in frame.table(entity).columns
+    }
+    located = sorted(
+        column
+        for column in map(location_clone_index_column, frame.entities)
+        if column in existing
+    )
+    if located:
+        raise ValueError(
+            "PUF support expansion must run before location cloning: it copies "
+            "each row's current ID into its source ID, so every location copy "
+            f"would become its own source unit. Found {located}."
+        )
+
+
 def _reject_metadata_collisions(
     frame: Frame,
     channels: tuple[str, ...],
@@ -2812,17 +2830,6 @@ def _reject_metadata_collisions(
         raise ValueError(
             "PUF support expansion metadata column(s) already exist: "
             f"{collisions}. The stage should run exactly once."
-        )
-    located = sorted(
-        column
-        for column in map(location_clone_index_column, frame.entities)
-        if column in existing
-    )
-    if located:
-        raise ValueError(
-            "PUF support expansion must run before location cloning: it copies "
-            "each row's current ID into its source ID, so every location copy "
-            f"would become its own source unit. Found {located}."
         )
     if channels[0] != BASE_ASEC_SUPPORT_CHANNEL:
         raise ValueError(

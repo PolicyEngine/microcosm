@@ -520,7 +520,7 @@ def assert_puf_capital_gains_tail_survives_selection(
             f"{missing}."
         )
 
-    def tail_rows(frame: Frame) -> pd.DataFrame:
+    def tail_rows(frame: Frame, side: str) -> pd.DataFrame:
         tax_unit = frame.table("tax_unit")
         applied = (
             tax_unit[PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN].astype(bool).to_numpy()
@@ -538,9 +538,13 @@ def assert_puf_capital_gains_tail_survives_selection(
             }
         )
         if located:
-            rows["recipient_source_id"] = tax_unit.loc[
-                applied, source_column
-            ].to_numpy()
+            recipients = tax_unit.loc[applied, source_column]
+            if recipients.isna().any():
+                raise ValueError(
+                    f"{side} has PUF capital-gains tail row(s) without a recipient "
+                    f"source ID: {[source_column]}."
+                )
+            rows["recipient_source_id"] = recipients.to_numpy()
         if rows.duplicated(["donor_source_id", "location_clone_index"]).any():
             raise ValueError(
                 "PUF capital-gains tail donor provenance must remain one-to-one."
@@ -558,8 +562,8 @@ def assert_puf_capital_gains_tail_survives_selection(
             )
         )
 
-    base_tail = tail_rows(base_frame)
-    selected_tail = tail_rows(selected_frame)
+    base_tail = tail_rows(base_frame, "Location-cloned base")
+    selected_tail = tail_rows(selected_frame, "Frozen support")
     missing_ids = sorted(carriers(base_tail) - carriers(selected_tail))
     extra_ids = sorted(carriers(selected_tail) - carriers(base_tail))
     if missing_ids or extra_ids:
@@ -579,6 +583,10 @@ def assert_puf_capital_gains_tail_survives_selection(
             "calibration."
         )
     if located and len(base_tail):
+        # K comes from the largest index, so a base that lost every unit's highest
+        # copy reads as K one lower and passes. The H5 attribute
+        # populace_location_clones records the declared K, but the release loaders
+        # build the frame without it.
         clones = 1 + int(
             location_clone_index_series(base_tax_unit, entity="tax_unit").max()
         )

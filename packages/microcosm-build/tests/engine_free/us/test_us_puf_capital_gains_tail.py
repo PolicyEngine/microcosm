@@ -1178,6 +1178,31 @@ def test_tail_survival_refuses_a_donor_on_two_recipients() -> None:
         assert_puf_capital_gains_tail_survives_selection(located, crossed)
 
 
+@pytest.mark.parametrize("missing", [None, np.nan])
+@pytest.mark.parametrize("side", ["base", "selected"])
+def test_tail_survival_refuses_a_tail_row_without_a_recipient(
+    missing: float | None, side: str
+) -> None:
+    transferred, _manifest = _transferred_tail()
+    located = located_frame(transferred, 2)
+    source_column = support_source_id_column("tax_unit")
+    tax_unit = located.table("tax_unit").copy()
+    tax_unit[source_column] = tax_unit[source_column].astype(
+        object if missing is None else np.float64
+    )
+    donor = _applied_donor_ids(transferred)[0]
+    of_donor = tax_unit[PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN].eq(donor)
+    tax_unit.loc[of_donor, source_column] = missing
+    assert tax_unit.loc[of_donor, source_column].isna().all()
+    orphaned = rebuild_frame(located, tables={"tax_unit": tax_unit})
+
+    frames = (orphaned, located) if side == "base" else (located, orphaned)
+    label = "Location-cloned base" if side == "base" else "Frozen support"
+    message = f"{label} has PUF capital-gains tail row(s) without a recipient"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        assert_puf_capital_gains_tail_survives_selection(*frames)
+
+
 @pytest.mark.parametrize("frame_without", ["base", "selected"])
 def test_tail_survival_refuses_location_copies_without_source_ids(
     frame_without: str,

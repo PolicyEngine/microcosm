@@ -591,7 +591,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         if recorded_clones != "1":
             raise SystemExit(
                 f"--base-h5 {args.base_h5} records {recorded_clones!r} location "
-                f"clones. {ACS_POOL_LOCATION_CLONES_REFUSAL}"
+                "clones. This tool keeps each donor row's block, so it would pool "
+                "each location copy of a household as its own donor. Build the "
+                "donor base with --location-clones 1."
             )
 
     manifest = acs_sources.load_acs_source_manifest(args.source_manifest)

@@ -157,6 +157,21 @@ def test_puf_support_channel_refuses_location_clones() -> None:
         clone_us_frame_for_puf_support(located)
 
 
+def test_puf_support_channel_refuses_location_clones_before_either_branch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unreachable(frame: Frame) -> bool:
+        raise AssertionError("the assembled branch was reached")
+
+    monkeypatch.setattr(
+        puf_support_module, "_has_native_assembly_provenance", unreachable
+    )
+    located = clone_frame_for_location(_minimal_us_frame(), 2)
+
+    with pytest.raises(ValueError, match="must run before location cloning"):
+        clone_us_frame_for_puf_support(located)
+
+
 def test_puf_tax_unit_donor_from_arrays_aggregates_person_values() -> None:
     donor = puf_tax_unit_donor_from_arrays(
         {
