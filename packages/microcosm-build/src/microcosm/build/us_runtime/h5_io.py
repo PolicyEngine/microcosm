@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.fixed_frame_tables import (
+    FixedFrameLayoutError,
     FixedFrameTableReader,
     with_unloaded_columns,
 )
@@ -567,42 +568,50 @@ def pool_h5_content_identity(path: str | Path) -> str | None:
     """Content identity of an H5's household weights, or ``None`` if it has none.
 
     A whole-file digest changes when the artifact-metadata table is dropped
-    or the file is re-serialized; the household weights do not.
+    or the file is re-serialized; the household weights do not. A
+    fixed-format household table gives up its ``household_weight`` column
+    alone; any other table is read whole. An unreadable file, table or column
+    gives ``None``; weights that are not numbers raise, as they always did.
+    Reading one column means a household table that is damaged only in other
+    columns now gives an identity where the whole read gave ``None``.
     """
 
     try:
         with pd.HDFStore(path, mode="r") as store:
             if "/household" not in store.keys():
                 return None
-            weights = _stored_household_weights(store)
+            weights = _stored_household_weight_column(store)
     except Exception:  # noqa: BLE001 - unreadable or not an HDF file
         return None
     if weights is None:
         return None
-    return content_identity_of_household_weights(weights)
+    return content_identity_of_household_weights(weights.to_numpy(dtype=np.float64))
 
 
-def _stored_household_weights(store: pd.HDFStore) -> np.ndarray | None:
-    """The stored ``household_weight`` column, or ``None`` if there is none.
+def _stored_household_weight_column(store: pd.HDFStore) -> pd.Series | None:
+    """The stored ``household_weight`` column as pandas reads it, or ``None``.
 
-    A fixed-format household table gives up that one column alone. Any other
-    table, or one the fixed-format reader cannot decode, is read whole as
-    before, so the identity never depends on which way it was read.
+    Read alone from a fixed-format household table, and from the whole table
+    otherwise (pandas' own read, without the nullable-Boolean restoration, as
+    before).
     """
 
     try:
         reader = FixedFrameTableReader(store, "household")
-        if "household_weight" not in reader.columns:
+    except Exception:  # noqa: BLE001 - not readable in parts: read it whole
+        reader = None
+    if reader is not None and (
+        _HOUSEHOLD_WEIGHT_COLUMN not in reader.nullable_boolean_columns
+    ):
+        if _HOUSEHOLD_WEIGHT_COLUMN not in reader.columns:
             return None
-        return reader.read_columns(["household_weight"])["household_weight"].to_numpy(
-            dtype=np.float64
-        )
-    except Exception:  # noqa: BLE001 - fall back to pandas' own whole read
-        pass
+        return reader.read_columns([_HOUSEHOLD_WEIGHT_COLUMN])[_HOUSEHOLD_WEIGHT_COLUMN]
     table = store.get("household")
-    if not isinstance(table, pd.DataFrame) or "household_weight" not in table.columns:
+    if not isinstance(table, pd.DataFrame) or (
+        _HOUSEHOLD_WEIGHT_COLUMN not in table.columns
+    ):
         return None
-    return table["household_weight"].to_numpy(dtype=np.float64)
+    return table[_HOUSEHOLD_WEIGHT_COLUMN]
 
 
 def frame_content_identity(frame: Frame) -> str:
@@ -1168,16 +1177,51 @@ class _LegacyCalibratedTables:
         self.store.close()
 
 
+def _require_us_entities(by_entity: Mapping[str, object], *, what: str) -> None:
+    unknown = sorted(set(by_entity) - set(US_SCHEMA.entities))
+    if unknown:
+        raise ValueError(
+            f"{what} asked for from unknown entity table(s) {unknown}; the US "
+            f"schema declares {list(US_SCHEMA.entities)}."
+        )
+
+
+def _wanted_columns(
+    stored: Iterable[object],
+    entity: str,
+    columns: Mapping[str, Iterable[str]],
+    column_prefixes: Mapping[str, Iterable[str]],
+) -> list[object]:
+    """The stored columns a partial load keeps, in stored order: the named
+    ones, every one a prefix names, the ids and memberships, and
+    ``household_weight``."""
+
+    wanted = set(columns.get(entity, ())) | set(_structural_columns(entity))
+    if entity == "household":
+        wanted.add(_HOUSEHOLD_WEIGHT_COLUMN)
+    prefixes = tuple(column_prefixes.get(entity, ()))
+    return [
+        column
+        for column in stored
+        if column in wanted
+        or (prefixes and isinstance(column, str) and column.startswith(prefixes))
+    ]
+
+
 def load_legacy_calibrated_us_h5_columns(
-    path: str | Path, columns: Mapping[str, Iterable[str]]
+    path: str | Path,
+    columns: Mapping[str, Iterable[str]],
+    *,
+    column_prefixes: Mapping[str, Iterable[str]] | None = None,
 ) -> Frame:
     """:func:`load_legacy_calibrated_us_h5` limited to some columns of each table.
 
-    ``columns`` maps an entity to the columns wanted from its table. Each one
-    the table stores is loaded; one it does not store is left out, exactly as
-    the whole load would lack it. Every id and membership column is always
-    loaded, and ``household_weight`` always becomes the frame's calibrated
-    household weights. Every row is loaded.
+    ``columns`` maps an entity to the columns wanted from its table, and
+    ``column_prefixes`` to name prefixes: every stored column a prefix starts
+    is wanted too. Each wanted column the table stores is loaded; one it does
+    not store is left out, exactly as the whole load would lack it. Every id
+    and membership column is always loaded, and ``household_weight`` always
+    becomes the frame's calibrated household weights. Every row is loaded.
 
     The frame's tables raise ``KeyError`` when asked for a stored column that
     was not loaded (:func:`~microcosm.build.fixed_frame_tables.with_unloaded_columns`),
@@ -1188,28 +1232,28 @@ def load_legacy_calibrated_us_h5_columns(
     frame's id, membership, weight and column-name rules, a file that changes
     while it is read, and the value checks of every stored column read whole,
     loaded or not (each unloaded one is decoded, checked and dropped, one
-    stored block at a time).
+    stored block at a time). A file with a table the fixed-format reader
+    cannot read in parts (:class:`~microcosm.build.fixed_frame_tables.FixedFrameLayoutError`)
+    is read whole, as before, so it is refused or accepted exactly as the
+    whole load refuses or accepts it.
     """
 
-    unknown = sorted(set(columns) - set(US_SCHEMA.entities))
-    if unknown:
-        raise ValueError(
-            f"Columns asked for from unknown entity table(s) {unknown}; the US "
-            f"schema declares {list(US_SCHEMA.entities)}."
-        )
+    prefixes = column_prefixes or {}
+    _require_us_entities(columns, what="Columns")
+    _require_us_entities(prefixes, what="Column prefixes")
     consumer = (
         "legacy calibrated US H5 column loader (load_legacy_calibrated_us_h5_columns)"
     )
-    stored = _LegacyCalibratedTables(path, consumer=consumer)
+    try:
+        stored = _LegacyCalibratedTables(path, consumer=consumer)
+    except FixedFrameLayoutError:
+        return _columns_of_the_whole_load(path, columns, prefixes)
     try:
         tables: dict[str, pd.DataFrame] = {}
         for entity in US_SCHEMA.entities:
-            wanted = set(columns.get(entity, ())) | set(_structural_columns(entity))
-            if entity == "household":
-                wanted.add(_HOUSEHOLD_WEIGHT_COLUMN)
-            loaded = [
-                column for column in stored.readers[entity].columns if column in wanted
-            ]
+            loaded = _wanted_columns(
+                stored.readers[entity].columns, entity, columns, prefixes
+            )
             unloaded = set(stored.stored_columns(entity)) - set(loaded)
             stored.refuse_bad_whole_values(entity, unloaded)
             tables[entity] = with_unloaded_columns(
@@ -1225,6 +1269,9 @@ def load_legacy_calibrated_us_h5_columns(
             {"household": Weights(household_weights, WeightKind.CALIBRATED)},
         )
         stored.require_unchanged()
+    except FixedFrameLayoutError:
+        stored.close()
+        return _columns_of_the_whole_load(path, columns, prefixes)
     finally:
         stored.close()
     refuse_denied_frame(frame, consumer=consumer)
@@ -1233,6 +1280,24 @@ def load_legacy_calibrated_us_h5_columns(
         boundary=_LEGACY_CALIBRATED_LOAD_BOUNDARY,
         in_place=True,
     )
+
+
+def _columns_of_the_whole_load(
+    path: str | Path,
+    columns: Mapping[str, Iterable[str]],
+    column_prefixes: Mapping[str, Iterable[str]],
+) -> Frame:
+    """The whole load, limited to the wanted columns afterwards."""
+
+    whole = load_legacy_calibrated_us_h5(path)
+    tables = {}
+    for entity in US_SCHEMA.entities:
+        table = whole.table(entity)
+        loaded = _wanted_columns(table.columns, entity, columns, column_prefixes)
+        tables[entity] = with_unloaded_columns(
+            table[loaded], set(table.columns) - set(loaded)
+        )
+    return Frame(tables, US_SCHEMA, {"household": whole.weights_for("household")})
 
 
 class LegacyCalibratedUSH5Households:
@@ -1255,26 +1320,40 @@ class LegacyCalibratedUSH5Households:
     strings. Number and Boolean columns are read from the file for each
     selection, only the selected rows.
 
+    A file with a table the fixed-format reader cannot read in parts is loaded
+    whole, as before, and each selection is ``Frame.select`` on it.
+
     Leaving a ``with`` block without an exception refuses a file that changed
     since it was opened (:meth:`require_unchanged`), then closes it.
     """
 
     def __init__(self, path: str | Path) -> None:
-        consumer = (
+        self._consumer = (
             "legacy calibrated US H5 household reader (LegacyCalibratedUSH5Households)"
         )
-        self._stored = _LegacyCalibratedTables(path, consumer=consumer)
+        self._path = Path(path)
+        self._stored: _LegacyCalibratedTables | None = None
+        self._whole_frame: Frame | None = None
         try:
-            structure = {
-                entity: self._stored.read_table(
+            self._open_in_parts()
+        except FixedFrameLayoutError:
+            self._open_whole()
+
+    def _open_in_parts(self) -> None:
+        stored = _LegacyCalibratedTables(self._path, consumer=self._consumer)
+        try:
+            structure = {}
+            for entity in US_SCHEMA.entities:
+                structural = [*_structural_columns(entity)]
+                if entity == "household":
+                    structural.append(_HOUSEHOLD_WEIGHT_COLUMN)
+                stored_columns = set(stored.readers[entity].columns)
+                # A missing id or membership column is refused below by the
+                # frame's own rules, with the whole load's message.
+                structure[entity] = stored.read_table(
                     entity,
-                    [
-                        *_structural_columns(entity),
-                        *((_HOUSEHOLD_WEIGHT_COLUMN,) if entity == "household" else ()),
-                    ],
+                    [column for column in structural if column in stored_columns],
                 )
-                for entity in US_SCHEMA.entities
-            }
             weights = (
                 structure["household"]
                 .pop(_HOUSEHOLD_WEIGHT_COLUMN)
@@ -1285,39 +1364,53 @@ class LegacyCalibratedUSH5Households:
                 US_SCHEMA,
                 {"household": Weights(weights, WeightKind.CALIBRATED)},
             )
-            refuse_denied_frame(whole_structure, consumer=consumer)
-            self.household_weights: np.ndarray = weights
-            self.household_ids: np.ndarray = structure["household"][
-                "household_id"
-            ].to_numpy()
-            self.n_households: int = len(self.household_ids)
-            person = structure[US_SCHEMA.person_entity]
-            self.person_household_ids: np.ndarray = person[
-                US_SCHEMA.membership_column("household")
-            ].to_numpy()
-            self._memberships = {
-                group: person[US_SCHEMA.membership_column(group)].to_numpy()
-                for group in US_SCHEMA.group_entities
-            }
-            self._group_ids = {
-                group: structure[group][US_SCHEMA.id_column(group)].to_numpy()
-                for group in US_SCHEMA.group_entities
-            }
-            self._person_household_positions = np.searchsorted(
-                self.household_ids, self.person_household_ids
-            )
-            del structure, person, whole_structure
-            self._whole_columns: dict[str, dict[str, object]] = {}
+            refuse_denied_frame(whole_structure, consumer=self._consumer)
+            self._set_structure(whole_structure)
+            del structure, whole_structure
+            self._whole_columns: dict[str, dict[object, tuple[str, object]]] = {}
             for entity in US_SCHEMA.entities:
-                kept: dict[str, object] = {}
-                for column, values in self._stored.checked_whole_columns(
-                    entity, set(self._stored.stored_columns(entity))
+                kept: dict[object, tuple[str, object]] = {}
+                for column, values in stored.checked_whole_columns(
+                    entity, set(stored.stored_columns(entity))
                 ):
                     kept[column] = _compact_whole_column(values)
                 self._whole_columns[entity] = kept
         except BaseException:
-            self._stored.close()
+            stored.close()
             raise
+        self._stored = stored
+        self._sha256 = stored.sha256
+
+    def _open_whole(self) -> None:
+        self._sha256 = refuse_denied_pool_h5(self._path, consumer=self._consumer)
+        self._whole_frame = load_legacy_calibrated_us_h5(self._path)
+        self._set_structure(self._whole_frame)
+
+    def _set_structure(self, frame: Frame) -> None:
+        """Ids, memberships and weights of every row, from a frame holding them."""
+
+        self.household_weights: np.ndarray = np.asarray(
+            frame.weights_for("household").values, dtype=np.float64
+        )
+        self.household_ids: np.ndarray = frame.table("household")[
+            "household_id"
+        ].to_numpy()
+        self.n_households: int = len(self.household_ids)
+        person = frame.table(US_SCHEMA.person_entity)
+        self.person_household_ids: np.ndarray = person[
+            US_SCHEMA.membership_column("household")
+        ].to_numpy()
+        self._memberships = {
+            group: person[US_SCHEMA.membership_column(group)].to_numpy()
+            for group in US_SCHEMA.group_entities
+        }
+        self._group_ids = {
+            group: frame.table(group)[US_SCHEMA.id_column(group)].to_numpy()
+            for group in US_SCHEMA.group_entities
+        }
+        self._person_household_positions = np.searchsorted(
+            self.household_ids, self.person_household_ids
+        )
 
     def __enter__(self) -> LegacyCalibratedUSH5Households:
         return self
@@ -1332,10 +1425,11 @@ class LegacyCalibratedUSH5Households:
     def require_unchanged(self) -> None:
         """Refuse a file whose bytes changed since it was opened."""
 
-        self._stored.require_unchanged()
+        assert_h5_unchanged(self._path, self._sha256, consumer=self._consumer)
 
     def close(self) -> None:
-        self._stored.close()
+        if self._stored is not None:
+            self._stored.close()
 
     def select(self, household_positions) -> Frame:
         """The frame of the households at ``household_positions``.
@@ -1344,26 +1438,31 @@ class LegacyCalibratedUSH5Households:
         household row numbers.
         """
 
-        positions = np.asarray(household_positions)
+        requested = np.asarray(household_positions)
+        refusal = ValueError(
+            "household positions must be a nonempty, strictly increasing "
+            f"set of the file's {self.n_households} household rows."
+        )
         if (
-            positions.ndim != 1
-            or not len(positions)
-            or not np.issubdtype(positions.dtype, np.integer)
+            requested.ndim != 1
+            or not len(requested)
+            or not np.issubdtype(requested.dtype, np.integer)
+        ):
+            raise refusal
+        positions = requested.astype(np.int64)
+        if (
+            not np.array_equal(positions, requested)
             or int(positions[0]) < 0
             or int(positions[-1]) >= self.n_households
             or bool((np.diff(positions) <= 0).any())
         ):
-            raise ValueError(
-                "household positions must be a nonempty, strictly increasing "
-                f"set of the file's {self.n_households} household rows."
-            )
+            raise refusal
         chosen = np.zeros(self.n_households, dtype=bool)
         chosen[positions] = True
-        rows = {
-            US_SCHEMA.person_entity: np.flatnonzero(
-                chosen[self._person_household_positions]
-            )
-        }
+        person_chosen = chosen[self._person_household_positions]
+        if self._whole_frame is not None:
+            return self._whole_frame.select(person_chosen)
+        rows = {US_SCHEMA.person_entity: np.flatnonzero(person_chosen)}
         for group in US_SCHEMA.group_entities:
             referenced = np.unique(
                 self._memberships[group][rows[US_SCHEMA.person_entity]]
@@ -1401,6 +1500,8 @@ class LegacyCalibratedUSH5Households:
         else:
             # ... and renumbers the group rows from zero.
             index = pd.RangeIndex(len(rows))
+        # Built with a copy, so pandas groups the columns into one array per
+        # NumPy dtype, as in a whole-loaded table.
         table = pd.DataFrame(
             {
                 column: (
@@ -1411,35 +1512,44 @@ class LegacyCalibratedUSH5Households:
                 for column in columns
             },
             columns=columns,
-            copy=False,
         )
         table.columns.name = reader.columns_name
         return table
 
 
-def _compact_whole_column(values: pd.Series) -> object:
-    """A column read whole, kept for selections: strings in pyarrow-backed
-    form, anything else as its NumPy values."""
+def _compact_whole_column(values: pd.Series) -> tuple[str, object]:
+    """A column read whole, kept for selections.
+
+    Strings are kept in pyarrow-backed form; any other pandas extension array
+    (a period, interval or time-zone column pandas inferred from objects) as
+    itself; anything else as its NumPy values.
+    """
 
     if isinstance(values.dtype, pd.StringDtype):
-        return values.array.astype(pd.StringDtype("pyarrow", na_value=np.nan))
-    return values.to_numpy(copy=False)
+        return "strings", values.array.astype(
+            pd.StringDtype("pyarrow", na_value=np.nan)
+        )
+    if isinstance(values.dtype, np.dtype):
+        return "numpy", values.to_numpy(copy=False)
+    return "extension", values.array
 
 
-def _whole_column_rows(kept: object, rows: np.ndarray, index: pd.Index) -> pd.Series:
+def _whole_column_rows(
+    kept: tuple[str, object], rows: np.ndarray, index: pd.Index
+) -> pd.Series:
     """The rows of a kept whole column, as the whole load holds them.
 
     The dtype is explicit: pandas would read an object column whose selected
     rows are all missing as strings.
     """
 
-    if isinstance(kept, pd.api.extensions.ExtensionArray):
-        return pd.Series(
-            pd.array(kept.take(rows), dtype=CANONICAL_STRING_DTYPE),
-            index=index,
-            copy=False,
-        )
-    values = kept[rows]
+    kind, data = kept
+    if kind == "strings":
+        values = pd.array(data.take(rows), dtype=CANONICAL_STRING_DTYPE)
+    elif kind == "extension":
+        values = data.take(rows)
+    else:
+        values = data[rows]
     return pd.Series(values, index=index, dtype=values.dtype, copy=False)
 
 

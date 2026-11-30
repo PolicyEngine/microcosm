@@ -41,6 +41,7 @@ from microcosm.frame.materialize import (
 )
 
 __all__ = [
+    "FixedFrameLayoutError",
     "FixedFrameTableReader",
     "TableWithUnloadedColumns",
     "with_unloaded_columns",
@@ -52,6 +53,18 @@ _OBJECTS = "objects"
 #: Bytes of one row range of one block that the reader reads at a time when it
 #: assembles a whole number or Boolean column, or scattered rows of one.
 _WHOLE_COLUMN_READ_BYTES = 64 * 1024 * 1024
+
+
+class FixedFrameLayoutError(ValueError, TypeError):
+    """A stored table this reader cannot read in parts.
+
+    Raised for a table pandas may still read whole: table format, more than one
+    level of labels, row labels stored as pickled objects, no rows, a column
+    stored as dates or times, or arrays whose row counts disagree. A caller can
+    read such a table whole instead and get pandas' own result or refusal. It
+    is a ``ValueError`` and a ``TypeError``, the types the reader raised for
+    these cases before.
+    """
 
 
 @dataclass(frozen=True)
@@ -73,10 +86,10 @@ class FixedFrameTableReader:
 
     Raises:
         KeyError: If the store has no such key.
-        ValueError: If the key is not a fixed-format frame table with one level
-            of column and row labels.
-        TypeError: If a column is stored as dates or times, which the US frame
-            tables never hold and this reader does not decode.
+        FixedFrameLayoutError: If the key is not a fixed-format frame table
+            with one level of column and row labels and at least one row, or a
+            column is stored as dates or times, which the US frame tables never
+            hold and this reader does not decode.
     """
 
     def __init__(
@@ -101,13 +114,13 @@ class FixedFrameTableReader:
             or getattr(attributes, "pandas_type", None) != "frame"
             or int(getattr(attributes, "ndim", 0)) != 2
         ):
-            raise ValueError(
+            raise FixedFrameLayoutError(
                 f"{key!r} is not a pandas fixed-format frame table; it cannot "
                 "be read in parts."
             )
         for axis in ("axis0", "axis1"):
             if getattr(attributes, f"{axis}_variety", None) != "regular":
-                raise ValueError(
+                raise FixedFrameLayoutError(
                     f"{key!r} has a multi-level {axis}; only one level of "
                     "labels is read in parts."
                 )
@@ -123,12 +136,14 @@ class FixedFrameTableReader:
         if not isinstance(row_labels, tables.Array) or isinstance(
             row_labels, tables.VLArray
         ):
-            raise ValueError(
+            raise FixedFrameLayoutError(
                 f"{key!r} stores its row labels as pickled objects, which "
                 "cannot be read in row ranges."
             )
         if "shape" in row_labels._v_attrs:
-            raise ValueError(f"{key!r} has no rows; there is nothing to read in parts.")
+            raise FixedFrameLayoutError(
+                f"{key!r} has no rows; there is nothing to read in parts."
+            )
         self.nrows: int = int(row_labels.shape[0])
         blocks: list[_StoredBlock] = []
         location: dict[str, tuple[int, int]] = {}
@@ -141,7 +156,7 @@ class FixedFrameTableReader:
                 dtype = None
             else:
                 if value_type is not None or "shape" in node._v_attrs:
-                    raise TypeError(
+                    raise FixedFrameLayoutError(
                         f"{key!r} stores column(s) {list(items)} as "
                         f"{value_type or 'an empty array'}, which this reader "
                         "does not decode."
@@ -150,11 +165,11 @@ class FixedFrameTableReader:
                     not getattr(node._v_attrs, "transposed", False)
                     or len(node.shape) != 2
                 ):
-                    raise ValueError(
+                    raise FixedFrameLayoutError(
                         f"{key!r} block {number} is not a (rows, columns) array."
                     )
                 if int(node.shape[0]) != self.nrows:
-                    raise ValueError(
+                    raise FixedFrameLayoutError(
                         f"{key!r} block {number} has {int(node.shape[0])} rows "
                         f"and its row labels {self.nrows}; pandas refuses such "
                         "a table."
@@ -165,10 +180,10 @@ class FixedFrameTableReader:
             blocks.append(block)
             for position, column in enumerate(items):
                 location[column] = (number, position)
-        if sorted(location) != sorted(self.columns) or len(location) != len(
-            self.columns
-        ):
-            raise ValueError(f"{key!r} blocks do not hold each column exactly once.")
+        if len(location) != len(self.columns) or set(location) != set(self.columns):
+            raise FixedFrameLayoutError(
+                f"{key!r} blocks do not hold each column exactly once."
+            )
         self._blocks = tuple(blocks)
         self._location = location
         self.nullable_boolean_columns: frozenset[str] = frozenset(
@@ -263,20 +278,28 @@ class FixedFrameTableReader:
         return {column: values[column] for column in columns}
 
     def _checked_positions(self, positions) -> np.ndarray:
-        wanted = np.asarray(positions)
+        requested = np.asarray(positions)
+        refusal = ValueError(
+            f"{self._key!r} row positions must be a nonempty, strictly "
+            f"increasing set of its {self.nrows} rows."
+        )
         if (
-            wanted.ndim != 1
-            or not len(wanted)
-            or not np.issubdtype(wanted.dtype, np.integer)
+            requested.ndim != 1
+            or not len(requested)
+            or not np.issubdtype(requested.dtype, np.integer)
+        ):
+            raise refusal
+        # Signed before any difference: np.diff wraps around for unsigned
+        # integers, and a value past the int64 range turns negative here.
+        wanted = requested.astype(np.int64)
+        if (
+            not np.array_equal(wanted, requested)
             or int(wanted[0]) < 0
             or int(wanted[-1]) >= self.nrows
             or bool((np.diff(wanted) <= 0).any())
         ):
-            raise ValueError(
-                f"{self._key!r} row positions must be a nonempty, strictly "
-                f"increasing set of its {self.nrows} rows."
-            )
-        return wanted.astype(np.int64, copy=False)
+            raise refusal
+        return wanted
 
     def index_at(self, positions) -> pd.Index:
         """The row labels, as pandas reads them, of the rows at ``positions``.
@@ -362,7 +385,7 @@ class FixedFrameTableReader:
             node = getattr(self._group, f"block{number}_values")
             stored = node[0]
             if len(stored) != self.nrows:
-                raise ValueError(
+                raise FixedFrameLayoutError(
                     f"{self._key!r} block {number} has {len(stored)} rows and "
                     f"its row labels {self.nrows}; pandas refuses such a table."
                 )
@@ -445,7 +468,12 @@ class TableWithUnloadedColumns(pd.DataFrame):
             names = [name for name in key if isinstance(name, str)]
         else:
             names = []
-        asked = [name for name in names if name in unloaded]
+        # A column written under an unloaded name since is the table's own.
+        asked = [
+            name
+            for name in names
+            if name in unloaded and not super().__contains__(name)
+        ]
         if asked:
             raise KeyError(
                 f"Stored column(s) {asked} were not loaded; add them to the "

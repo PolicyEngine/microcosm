@@ -1943,17 +1943,24 @@ def _load_staging_frame(path: Path):
     return _load_base_frame(Path(path))
 
 
-def _load_calibrated_columns(path: Path, columns: dict[str, tuple[str, ...]]):
+def _load_calibrated_columns(
+    path: Path,
+    columns: dict[str, tuple[str, ...]],
+    column_prefixes: dict[str, tuple[str, ...]] | None = None,
+):
     """The calibrated H5 with only ``columns`` of each table, every row.
 
-    Ids, memberships and household weights are always loaded; a listed column
-    the file does not store is absent, as in the whole load. Asking the frame
-    for a stored column that is not listed raises ``KeyError``.
+    Every stored column a ``column_prefixes`` entry starts is loaded too. Ids,
+    memberships and household weights are always loaded; a listed column the
+    file does not store is absent, as in the whole load. Asking the frame for
+    a stored column that is not listed raises ``KeyError``.
     """
 
     from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5_columns
 
-    return load_legacy_calibrated_us_h5_columns(Path(path), columns)
+    return load_legacy_calibrated_us_h5_columns(
+        Path(path), columns, column_prefixes=column_prefixes
+    )
 
 
 def _open_calibrated_households(path: Path):
@@ -2056,6 +2063,20 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
         "household": tuple(dict.fromkeys(household)),
         "spm_unit": tuple(dict.fromkeys(spm_unit)),
     }
+
+
+def _finalize_column_prefixes() -> dict[str, tuple[str, ...]]:
+    """Name prefixes of the calibrated H5 columns finalize also loads.
+
+    The block-location check reads one ``congressional_district_geoid__<plan>``
+    column for each non-primary congressional district plan the block ladder
+    carries (``location_geography_columns``). The plans are known only from
+    the ladder, so every stored column with that prefix is loaded.
+    """
+
+    from microcosm.build.us_runtime.block_location import US_CD_PLAN_COLUMN_PREFIX
+
+    return {"household": (US_CD_PLAN_COLUMN_PREFIX,)}
 
 
 def _package_columns() -> dict[str, tuple[str, ...]]:
@@ -6211,7 +6232,9 @@ def do_finalize(args) -> None:
         out_h5_sha256=hours_artifact_sha,
         stage="finalize",
     )
-    frame = _load_calibrated_columns(args.out_h5, _finalize_columns())
+    frame = _load_calibrated_columns(
+        args.out_h5, _finalize_columns(), _finalize_column_prefixes()
+    )
     local_hours_gate = shadow_gate(
         "us_local_hours_finalize",
         lambda frame=frame: _local_hours_gate(frame, staging_summary),
