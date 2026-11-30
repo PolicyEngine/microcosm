@@ -411,3 +411,30 @@ def test_reader_refuses_a_column_asked_for_twice(tmp_path) -> None:
             reader.read_columns(["spine", "spine"])
         with pytest.raises(ValueError, match=r"more than once: \['age'\]"):
             reader.read_rows(["age", "income", "age"], 0, 3)
+
+
+def test_reader_refuses_an_array_with_more_rows_than_labels(tmp_path) -> None:
+    """pandas refuses a table whose arrays and row labels disagree in length;
+    so does the reader, instead of reading the first rows (review round 2)."""
+
+    import tables
+
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    path = _pandas_table_file(tmp_path, _mixed_table())
+    with tables.open_file(path, mode="a") as handle:
+        labels = handle.get_node("/person/axis1")
+        attributes = {
+            name: labels._v_attrs[name] for name in labels._v_attrs._f_list("user")
+        }
+        shorter = labels.read()[:-3]
+        labels._f_remove()
+        node = handle.create_array("/person", "axis1", shorter)
+        for name, value in attributes.items():
+            node._v_attrs[name] = value
+    with pd.HDFStore(path, mode="r") as store:
+        with pytest.raises(ValueError):
+            store["person"]
+        with pytest.raises(ValueError, match="rows"):
+            reader = FixedFrameTableReader(store, "person")
+            reader.read_columns(list(reader.columns))

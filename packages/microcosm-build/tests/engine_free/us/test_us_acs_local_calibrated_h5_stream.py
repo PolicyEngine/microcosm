@@ -1062,3 +1062,81 @@ def test_the_real_take_up_step_gives_the_same_result_on_the_narrow_load(
         whole.table("person")[loaded],
         check_exact=True,
     )
+
+
+def test_a_fill_that_fails_on_a_copied_column_fails_before_the_manifest(
+    tmp_path, monkeypatch
+) -> None:
+    """``fill_reviewed_nulls`` filled each column as it went, so a fill that
+    raised left no manifest; the streamed write applies a copied column's fill
+    later, and must still raise before the manifest (review round 2)."""
+
+    module = _load_tool_module()
+    frame = _staging_frame()
+    persons = len(frame.table("person"))
+    values = np.where(np.arange(persons) % 5 == 0, np.nan, 2.0)
+    values[3] = np.inf
+    person = frame.table("person").assign(child_count_input=values)
+    frame = _with_person_table(frame, person)
+    inputs = {**_INPUTS, "child_count_input": (0, int)}
+    registered = (*_REGISTERED, ("person", "child_count_input"))
+    _install_stand_ins(module, monkeypatch, inputs=inputs)
+    args, weights = _run_inputs(module, tmp_path, frame, registered=registered)
+    with pytest.raises(pd.errors.IntCastingNaNError):
+        _whole_frame_reference(
+            module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
+        )
+    assert not (tmp_path / "fills.json").exists()
+    with pytest.raises(pd.errors.IntCastingNaNError):
+        module._write_calibrated_artifact(
+            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        )
+    assert not (args.checkpoint_dir / "consumer_reviewed_null_fills.json").exists()
+    assert not Path(args.out_h5).exists()
+
+
+def _list_in_person_codec(staging: Path, columns: list[str]) -> None:
+    """Name number or Boolean array columns in the person table's nullable
+    Boolean codec, as a foreign writer could; ``read_frame_table`` restores
+    every column the codec names."""
+
+    from microcosm.frame.materialize import frame_table_codec_text
+
+    with pd.HDFStore(staging, mode="a") as store:
+        store.get_storer(
+            "person"
+        ).attrs._microcosm_frame_table_codec = frame_table_codec_text(columns)
+
+
+def test_a_codec_listed_boolean_array_column_is_written_as_the_whole_load_reads_it(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    frame = _staging_frame()
+    _install_stand_ins(module, monkeypatch)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    _list_in_person_codec(args.staging_h5, ["is_disabled"])
+    _whole_frame_reference(
+        module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
+    )
+    module._write_calibrated_artifact(
+        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+    )
+    _assert_tables_match_the_reference(args, tmp_path / "reference.h5")
+
+
+def test_a_codec_listed_number_column_is_refused_at_load(tmp_path, monkeypatch) -> None:
+    module = _load_tool_module()
+    frame = _staging_frame()
+
+    def must_not_run(frame, *, seed):
+        raise AssertionError("a step ran after a refused load")
+
+    _install_stand_ins(module, monkeypatch, take_up=must_not_run)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    _list_in_person_codec(args.staging_h5, ["employment_income"])
+    with pytest.raises(ValueError, match="employment_income.*non-boolean"):
+        module._write_calibrated_artifact(
+            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        )
+    assert not Path(args.out_h5).exists()
