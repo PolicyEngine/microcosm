@@ -20,6 +20,7 @@ from .spi_support import SPI_SYNTHETIC_SUPPORT_CHANNEL
 from .state_pension_split import (
     STATE_PENSION_SPLIT_SALT,
     STATE_PENSION_SPLIT_SEED,
+    refuse_state_pension_components,
     split_state_pension,
 )
 from .terminal_gates import STATE_PENSION_COPY_KEY, STATE_PENSION_SPLIT_COLUMNS
@@ -309,6 +310,7 @@ class UKStatePensionSplitStageTransform:
         person = frame.table("person")
         if set(STATE_PENSION_SPLIT_COLUMNS) & set(person):
             raise ValueError(f"{STAGE} inputs already stored on the source frame.")
+        refuse_state_pension_components(person.columns, f"{STAGE} source frame")
         if (
             "months_since_last_birthday" not in person
             or not np.isfinite(

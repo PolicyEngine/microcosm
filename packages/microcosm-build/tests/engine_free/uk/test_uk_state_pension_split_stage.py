@@ -156,6 +156,7 @@ def test_h5_stores_both_inputs_at_the_receipt_data_year(tmp_path):
         readback.table("person")[list(STATE_PENSION_SPLIT_COLUMNS)],
         out.table("person")[list(STATE_PENSION_SPLIT_COLUMNS)],
     )
+    assert not COMPONENTS & set(readback.table("person"))
 
 
 @pytest.mark.parametrize("column", PREDICTORS)
@@ -188,6 +189,15 @@ def test_refuses_wrong_period_missing_birthday_and_nonunique_slot_key():
     records = [({REPORT: 5500, "person_source_id": 1}, {})] * 2
     with pytest.raises(ValueError, match="unique SPI lineage key"):
         transform(state_pension_frame(records))
+    assert not engine.calls
+
+
+@pytest.mark.parametrize("column", sorted(COMPONENTS))
+def test_refuses_a_source_frame_that_stores_a_state_pension_component(column):
+    engine = FakeEngine(["NEW"], [5500])
+    frame = state_pension_frame([({REPORT: 5500, column: 0.0}, {})])
+    with pytest.raises(ValueError, match="stores State Pension component columns"):
+        _transform(engine)(frame)
     assert not engine.calls
 
 
@@ -337,6 +347,31 @@ def test_export_prepare_asserts_the_actual_stage_receipt_year(monkeypatch, impor
     with pytest.raises(
         ValueError, match="differs from the State Pension split data year"
     ):
+        UKExportPrepareKernel().run(context)
+
+
+@pytest.mark.parametrize("column", sorted(COMPONENTS))
+def test_export_prepare_refuses_a_state_pension_component(monkeypatch, column):
+    from microcosm.build.uk_runtime import graph_terminal
+
+    frame = state_pension_frame([({REPORT: 5200}, {})])
+    written = _transform(FakeEngine(["BASIC"], [5200]))(frame)
+    context = SimpleNamespace(
+        artifacts={}, params={"bindings": "{}", "solve_year": D + 1}
+    )
+    monkeypatch.setattr(
+        graph_terminal,
+        "describe_uk_export",
+        lambda frame, **_: {"time_period": uk_time_period(frame)},
+    )
+    monkeypatch.setattr(graph_terminal, "context_frame", lambda _: written)
+    UKExportPrepareKernel().run(context)
+    monkeypatch.setattr(
+        graph_terminal,
+        "context_frame",
+        lambda _: written.with_columns("person", **{column: 0.0}),
+    )
+    with pytest.raises(ValueError, match="stores State Pension component columns"):
         UKExportPrepareKernel().run(context)
 
 

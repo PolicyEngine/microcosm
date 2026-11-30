@@ -15,10 +15,22 @@ from microcosm.build.stochastic_assignment import (
 from microcosm.build.uk_runtime import receipt_counts
 from microcosm.build.uk_runtime.frs_spine import WEEKS_IN_YEAR
 
-__all__ = ["SharePrior", "split_state_pension"]
+__all__ = [
+    "STATE_PENSION_COMPONENT_COLUMNS",
+    "SharePrior",
+    "refuse_state_pension_components",
+    "split_state_pension",
+]
 
 STATE_PENSION_SPLIT_SEED = 0
 STATE_PENSION_SPLIT_SALT = "state_pension_flat_share"
+# policyengine-uk drops the stored split for every person in a period where any
+# of these components carries an input, and falls back to its cap split.
+STATE_PENSION_COMPONENT_COLUMNS = (
+    "basic_state_pension",
+    "new_state_pension",
+    "additional_state_pension",
+)
 
 # With uniforms at most the float below 1, every exponential draw is at
 # least 2**-53. This scale saturates every draw, including zero-weight rows.
@@ -50,6 +62,21 @@ class SharePrior:
 
 
 _DEFAULT_PRIOR = SharePrior()
+
+
+def refuse_state_pension_components(columns: Sequence[Hashable], where: str) -> None:
+    """Refuse a table that stores a State Pension component as a column.
+
+    A stored component switches policyengine-uk's split off for every person
+    in that period, so the split inputs would be ignored without an error.
+    """
+    stored = sorted(set(STATE_PENSION_COMPONENT_COLUMNS).intersection(columns))
+    if stored:
+        raise ValueError(
+            f"{where} stores State Pension component columns {stored}; "
+            "policyengine-uk would then ignore the State Pension split for "
+            "every person."
+        )
 
 
 def _fit_cell(
