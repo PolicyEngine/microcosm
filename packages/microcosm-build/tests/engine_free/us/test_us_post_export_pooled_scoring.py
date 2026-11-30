@@ -800,11 +800,11 @@ def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> No
     pooling = builder._post_export_pooling_from_environment({}, **resources)
     assert pooling.chosen_by == "formula"
     settings = pooling.settings
-    assert (settings.workers, settings.max_units_per_worker) == (4, 2)
-    assert settings.memory_cap_bytes == 21 * GIB // 4
+    assert (settings.workers, settings.max_units_per_worker) == (2, 2)
+    assert settings.memory_cap_bytes == 9 * GIB
     assert settings.worker_environment is None
-    assert pooling.resources["planned_peak_bytes"] == 23 * GIB
-    assert "4 pool workers" in capsys.readouterr().out
+    assert pooling.resources["planned_peak_bytes"] == 22 * GIB
+    assert "2 pool workers" in capsys.readouterr().out
     named = builder._post_export_pooling_from_environment(
         {WORKERS_VARIABLE: "6"}, **resources
     )

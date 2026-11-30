@@ -198,19 +198,21 @@ def _plan(pool_module, memory, cores, value=None):
 @pytest.mark.parametrize(
     ("memory", "cores", "workers", "cap"),
     [
-        # 1.4 · 6's table: the 32 GiB, 6-core design target, Anthony's Mac,
-        # the build Mac, and a 16 GiB machine.
-        (32 * GIB, 6, 4, 21 * GIB // 4),
-        (32 * GIB, 10, 4, 21 * GIB // 4),
-        (128 * GIB, 18, 17, 93 * GIB // 17),
-        (16 * GIB, 8, 1, 9 * GIB),
-        # The memory term reaches 4 from 30.67 GiB, so a Linux host's 31.3
-        # GiB keeps 4; a container given 32 * 10**9 bytes (29.8 GiB) gets 3.
-        (int(31.3 * GIB), 10, 4, (3 * int(31.3 * GIB) // 4 - 3 * GIB) // 4),
-        (32 * 10**9, 10, 3, (3 * 32 * 10**9 // 4 - 3 * GIB) // 3),
+        # 8 GiB per worker and 6 GiB for the certifying process (Anthony, 30
+        # November, after the export probe at 5,000-household batches): the
+        # 32 GiB, 6-core design target, Anthony's Mac and the build Mac.
+        (32 * GIB, 6, 2, 18 * GIB // 2),
+        (32 * GIB, 10, 2, 18 * GIB // 2),
+        (128 * GIB, 18, 11, 90 * GIB // 11),
+        # The memory term reaches 2 from about 29.3 GiB: a Linux host's 31.3
+        # GiB and a container given 32 * 10**9 bytes (29.8 GiB) get 2, and
+        # 29 GiB gets 1.
+        (int(31.3 * GIB), 10, 2, (3 * int(31.3 * GIB) // 4 - 6 * GIB) // 2),
+        (32 * 10**9, 10, 2, (3 * 32 * 10**9 // 4 - 6 * GIB) // 2),
+        (29 * GIB, 10, 1, 3 * 29 * GIB // 4 - 6 * GIB),
         # The cores term: usable cores less one, at least one.
-        (32 * GIB, 3, 2, 21 * GIB // 2),
-        (32 * GIB, 1, 1, 21 * GIB),
+        (128 * GIB, 3, 2, 90 * GIB // 2),
+        (32 * GIB, 1, 1, 18 * GIB),
     ],
 )
 def test_the_formula_picks_the_workers_and_each_ones_cap(
@@ -221,10 +223,10 @@ def test_the_formula_picks_the_workers_and_each_ones_cap(
         assert not plan.serial
         assert plan.workers == workers
         assert plan.chosen_by == "formula"
-        assert plan.memory_cap_bytes == max(5 * GIB, cap)
+        assert plan.memory_cap_bytes == max(8 * GIB, cap)
         assert plan.max_units_per_worker == 2
         assert plan.budget_bytes == int(memory) * 3 // 4
-        assert plan.planned_peak_bytes == 3 * GIB + workers * 5 * GIB
+        assert plan.planned_peak_bytes == 6 * GIB + workers * 8 * GIB
         settings = plan.pool_settings()
         assert settings.workers == workers
         assert settings.memory_cap_bytes == plan.memory_cap_bytes
@@ -237,32 +239,34 @@ def test_the_formula_picks_the_workers_and_each_ones_cap(
 def test_a_machine_too_small_for_one_worker_is_refused_unless_told(
     pool_module,
 ) -> None:
-    """Under about 10.7 GiB, 75% of memory less this process's 3 GiB leaves no
-    room for one 5 GiB worker: refused, before anything is loaded, unless the
+    """Under about 18.7 GiB, 75% of memory less this process's 6 GiB leaves no
+    room for one 8 GiB worker: refused, before anything is loaded, unless the
     operator names a count or serial scoring."""
     for value in (None, "auto"):
         with pytest.raises(pool_module.PostExportWorkersError) as refused:
-            _plan(pool_module, 10 * GIB, 8, value)
+            _plan(pool_module, 16 * GIB, 8, value)
         message = str(refused.value)
         assert "post-export scoring" in message
-        assert "8.00 GiB" in message and "7.50 GiB" in message
+        assert "14.00 GiB" in message and "12.00 GiB" in message
         assert VARIABLE in message and "serial" in message
-    assert _plan(pool_module, 10.7 * GIB, 8).workers == 1
-    explicit = _plan(pool_module, 10 * GIB, 8, "2")
+    with pytest.raises(pool_module.PostExportWorkersError):
+        _plan(pool_module, 18.6 * GIB, 8)
+    assert _plan(pool_module, 18.7 * GIB, 8).workers == 1
+    explicit = _plan(pool_module, 16 * GIB, 8, "2")
     assert (explicit.workers, explicit.chosen_by) == (2, f"{VARIABLE}=2")
-    assert explicit.memory_cap_bytes == 5 * GIB
+    assert explicit.memory_cap_bytes == 8 * GIB
     assert explicit.planned_peak_bytes > explicit.budget_bytes
     assert "above" in explicit.describe()
-    assert _plan(pool_module, 10 * GIB, 8, "serial").serial
+    assert _plan(pool_module, 16 * GIB, 8, "serial").serial
 
 
 def test_an_operator_names_a_count_or_serial_scoring(pool_module) -> None:
     one = _plan(pool_module, 32 * GIB, 10, "1")
     # One pool worker, a separate process with the cap and replacement.
     assert (one.serial, one.workers) == (False, 1)
-    assert one.memory_cap_bytes == 21 * GIB
+    assert one.memory_cap_bytes == 18 * GIB
     many = _plan(pool_module, 32 * GIB, 10, "12")
-    assert many.workers == 12 and many.memory_cap_bytes == 5 * GIB
+    assert many.workers == 12 and many.memory_cap_bytes == 8 * GIB
     serial = _plan(pool_module, 32 * GIB, 10, "serial")
     assert serial.serial and serial.workers is None
     assert serial.chosen_by == f"{VARIABLE}=serial"
@@ -281,16 +285,16 @@ def test_the_plan_says_what_it_chose_and_why(pool_module) -> None:
     assert plan.record() == {
         "mode": "pooled",
         "chosen_by": "formula",
-        "workers": 4,
+        "workers": 2,
         "total_memory_bytes": 32 * GIB,
         "usable_cores": 10,
         "budget_bytes": 24 * GIB,
-        "planned_peak_bytes": 23 * GIB,
-        "memory_cap_bytes": 21 * GIB // 4,
+        "planned_peak_bytes": 22 * GIB,
+        "memory_cap_bytes": 9 * GIB,
         "max_units_per_worker": 2,
     }
     line = plan.describe()
-    for text in ("4 pool workers", "formula", "23.00 GiB", "24.00 GiB", "5.25 GiB"):
+    for text in ("2 pool workers", "formula", "22.00 GiB", "24.00 GiB", "9.00 GiB"):
         assert text in line, text
 
 
