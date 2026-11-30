@@ -326,11 +326,12 @@ the certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
 cap, though, is (0.75 × memory − 6 GiB) ÷ workers, at least 6 GiB, so the
 certifying process's 6 GiB and the workers' caps together come to 75% of the
 machine's memory whatever the worker count. On a machine over about 147 GiB
-that is more than 110 GiB (144 GiB on a 192 GiB machine): setting
+that is more than 110 GiB (144 GiB on a 192 GiB machine). Setting
 `MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the formula gives more
-(about 144 GiB and 18 usable cores or more) keeps the plan under the limit,
-but workers that grow toward their caps can still reach it, and the
-supervisor then stops the stage. Sizing the plan to the stage's limit is
+(about 144 GiB and 18 usable cores or more) keeps the plan at 102 GiB or
+less, leaving 8 GiB of the limit for what the plan does not count (17
+workers, at 108 GiB, would leave 2 GiB); workers that grow toward their caps
+can still reach the limit, and the supervisor then stops the stage. Sizing the plan to the stage's limit is
 task 2.6 · 4. The 6 GiB for the certifying process is a plan, not a
 full-size measurement (a 12% subsample at 5,000-household batches gave 4.05
 GiB): the certifying process runs every

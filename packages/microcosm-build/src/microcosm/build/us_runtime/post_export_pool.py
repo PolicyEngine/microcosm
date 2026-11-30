@@ -475,14 +475,14 @@ SMALL_BATCH_HOUSEHOLDS = 2_000
 SMALL_BATCH_WORKER_PEAK_BYTES = 6 * _GIB
 
 
-def worker_peak_bytes(max_batch_households: int | None) -> int:
-    """One worker's planned peak for batches of up to ``max_batch_households``
+def worker_peak_bytes(maximum_batch_size: int | None) -> int:
+    """One worker's planned peak for batches of up to ``maximum_batch_size``
     households: :data:`SMALL_BATCH_WORKER_PEAK_BYTES` up to
     :data:`SMALL_BATCH_HOUSEHOLDS`, otherwise :data:`WORKER_PEAK_BYTES`, also
     for a whole-file batch (``0``) and a size not known (``None``)."""
     if (
-        max_batch_households is not None
-        and 0 < int(max_batch_households) <= SMALL_BATCH_HOUSEHOLDS
+        maximum_batch_size is not None
+        and 0 < int(maximum_batch_size) <= SMALL_BATCH_HOUSEHOLDS
     ):
         return SMALL_BATCH_WORKER_PEAK_BYTES
     return WORKER_PEAK_BYTES
@@ -514,7 +514,7 @@ class PostExportWorkerPlan:
         chosen_by: ``"formula"``, or ``MICROCOSM_POST_EXPORT_WORKERS=<value>``.
         total_memory_bytes: The machine's or container's memory.
         usable_cores: The cores this process may use.
-        max_batch_households: The largest household batch the scoring plans
+        maximum_batch_size: The largest household batch the scoring plans
             for (the build's recorded maximum, or the probe's), ``0`` for a
             whole-file batch, ``None`` when not known.
         worker_peak_bytes: One worker's planned peak for that batch size
@@ -532,7 +532,7 @@ class PostExportWorkerPlan:
     usable_cores: int
     memory_cap_bytes: int | None
     max_units_per_worker: int | None
-    max_batch_households: int | None = None
+    maximum_batch_size: int | None = None
     worker_peak_bytes: int = WORKER_PEAK_BYTES
 
     @property
@@ -566,7 +566,7 @@ class PostExportWorkerPlan:
             "workers": self.workers,
             "total_memory_bytes": self.total_memory_bytes,
             "usable_cores": self.usable_cores,
-            "max_batch_households": self.max_batch_households,
+            "maximum_batch_size": self.maximum_batch_size,
             "worker_peak_bytes": self.worker_peak_bytes,
             "budget_bytes": self.budget_bytes,
             "planned_peak_bytes": self.planned_peak_bytes,
@@ -587,7 +587,7 @@ class PostExportWorkerPlan:
             )
         planned, budget = self.planned_peak_bytes, self.budget_bytes
         against = "above" if planned > budget else "within"
-        batches = self.max_batch_households
+        batches = self.maximum_batch_size
         if batches is None:
             batch_size = "batch size not known"
         elif batches == 0:
@@ -630,11 +630,11 @@ def plan_post_export_workers(
     *,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
-    max_batch_households: int | None = None,
+    maximum_batch_size: int | None = None,
 ) -> PostExportWorkerPlan:
     """Choose the post-export pool's workers and limits for this machine.
 
-    With W, one worker's planned peak for ``max_batch_households``
+    With W, one worker's planned peak for ``maximum_batch_size``
     (:func:`worker_peak_bytes`: 6 GiB for batches of up to 2,000 households,
     8 GiB otherwise):
 
@@ -665,7 +665,7 @@ def plan_post_export_workers(
         usable_cores if usable_cores is not None else host_resources.usable_cores()
     )
     room = memory * 3 // 4 - PARENT_PEAK_BYTES
-    per_worker = worker_peak_bytes(max_batch_households)
+    per_worker = worker_peak_bytes(maximum_batch_size)
     if requested == "serial":
         return PostExportWorkerPlan(
             serial=True,
@@ -675,7 +675,7 @@ def plan_post_export_workers(
             usable_cores=cores,
             memory_cap_bytes=None,
             max_units_per_worker=None,
-            max_batch_households=max_batch_households,
+            maximum_batch_size=maximum_batch_size,
             worker_peak_bytes=per_worker,
         )
     if requested is None:
@@ -702,6 +702,6 @@ def plan_post_export_workers(
         usable_cores=cores,
         memory_cap_bytes=max(per_worker, room // workers),
         max_units_per_worker=UNITS_PER_WORKER,
-        max_batch_households=max_batch_households,
+        maximum_batch_size=maximum_batch_size,
         worker_peak_bytes=per_worker,
     )

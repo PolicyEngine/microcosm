@@ -3385,13 +3385,13 @@ ENGINE_STAGES = ("reform_coverage_smoke", "reform_validation", "demographics")
 
 
 def post_export_pooling_for(
-    stages: Sequence[str], builder=None, *, max_batch_households: int | None = None
+    stages: Sequence[str], builder=None, *, maximum_batch_size: int | None = None
 ):
     """Certification's post-export pool for a run of ``stages``, or ``None``.
 
     Read from ``MICROCOSM_POST_EXPORT_WORKERS`` and this machine as
     certification reads it (``_post_export_pooling_from_environment``), each
-    worker planned for batches of up to ``max_batch_households`` households
+    worker planned for batches of up to ``maximum_batch_size`` households
     (the probe's ``--batch-size``), and only when an engine stage runs: a
     probe of the frame-based stages alone starts no pool, so it runs on any
     machine.
@@ -3399,7 +3399,7 @@ def post_export_pooling_for(
     if not any(stage in ENGINE_STAGES for stage in stages):
         return None
     return (builder or load_builder())._post_export_pooling_from_environment(
-        max_batch_households=max_batch_households
+        maximum_batch_size=maximum_batch_size
     )
 
 
@@ -3552,7 +3552,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # stops here, before the export is loaded.
     stages = tuple(stage.strip() for stage in args.stages.split(",") if stage)
     post_export_pooling = post_export_pooling_for(
-        stages, max_batch_households=args.batch_size
+        stages, maximum_batch_size=args.batch_size
     )
     report = probe_export(
         args.export,

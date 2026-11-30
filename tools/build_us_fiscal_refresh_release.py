@@ -7521,8 +7521,9 @@ class _PostExportPooling:
     spawned worker. ``None`` keeps policyengine-us's ``Microsimulation``,
     :func:`_post_export_dataset` and ``build_post_export_reform``.
     ``resources`` is the record of the plan the settings came from (the
-    machine's memory and cores, the budget and the planned peak), which the
-    execution record carries. (A plain class, for the reason
+    machine's memory and cores, the batch size and each worker's planned
+    peak for it, the budget and the planned peak), which the execution
+    record carries. (A plain class, for the reason
     :class:`_PostExportScoringPlan` gives.)
     """
 
@@ -7553,14 +7554,14 @@ def _post_export_pooling_from_environment(
     *,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
-    max_batch_households: int | None = None,
+    maximum_batch_size: int | None = None,
 ) -> _PostExportPooling | None:
     """The post-export pool for this machine and ``MICROCOSM_POST_EXPORT_WORKERS``.
 
     Pooled scoring is the default, with the worker count and limits of
     ``plan_post_export_workers`` (tracker decision 1.4 · 6, with the memory
     figures Anthony set), each worker planned for batches of up to
-    ``max_batch_households`` households; ``serial`` returns ``None``, which
+    ``maximum_batch_size`` households; ``serial`` returns ``None``, which
     scores in this process. Prints the plan: the workers, the planned peak
     beside the memory budget, each worker's cap. A value that is not a
     setting, or a machine too small for one worker, stops the command, which
@@ -7573,7 +7574,7 @@ def _post_export_pooling_from_environment(
             environment,
             total_memory_bytes=total_memory_bytes,
             usable_cores=usable_cores,
-            max_batch_households=max_batch_households,
+            maximum_batch_size=maximum_batch_size,
         )
     except PostExportWorkersError as error:
         raise SystemExit(str(error)) from None
@@ -17498,7 +17499,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
     # Pooled post-export scoring is the default; a bad setting, or a machine
     # too small for one worker, stops here, before the build is placed.
     post_export_pooling = _post_export_pooling_from_environment(
-        max_batch_households=_recorded_maximum_batch_size(record)
+        maximum_batch_size=_recorded_maximum_batch_size(record)
     )
     certification = _Certification(
         evidence_release=args.evidence_release,

@@ -549,9 +549,9 @@ one Microsimulation over the whole file.
     CPU quota; memory is the machine's, limited by a cgroup memory limit
     (`microcosm.build.host_resources`). 0.75 is decision 1.1 · 2's budget
     and 6 GiB the certifying process's planned peak. A machine under 16 GiB
-    (2,000-household batches) or about 18.7 GiB (larger batches) leaves no
-    room for one worker, and certification refuses before it places the
-    build or loads the H5.
+    (batches of up to 2,000 households) or about 18.7 GiB (larger batches)
+    leaves no room for one worker, and certification refuses before it
+    places the build or loads the H5.
   - A positive whole number: that many workers (`1` is one worker, a process
     of its own), whatever the formula gives; `serial`: every pass in the
     certifying process, as before. Anything else stops certification at the
@@ -560,9 +560,10 @@ one Microsimulation over the whole file.
     max(W, (0.75 × memory − 6 GiB) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
-  - Certification prints the plan: the workers, the planned peak beside the
-    budget and each worker's cap. `tools/probe_us_post_export.py` reads the
-    same setting the same way.
+  - Certification prints the plan: the workers, the batch size and W, the
+    planned peak beside the budget, and each worker's cap; the manifests'
+    `execution` record holds the same. `tools/probe_us_post_export.py` reads
+    the same setting the same way, with W for its `--batch-size`.
   - Every baseline pass runs in the certifying process, with the serial
     scorer's own code, when the first stage opens and before any worker
     starts (Anthony's decision of 27 November). First the shared baseline
