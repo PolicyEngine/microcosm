@@ -359,7 +359,7 @@ def add_uk_spine_gate_nodes(
                     "stage_names": phase_stages,
                     **({f"{phase}_code": code()} if code is not None else {}),
                     "gate_manifest": json.dumps(
-                        gate_battery._gates_manifest_payload(gates), sort_keys=True
+                        gate_battery._gates_binding_payload(gates), sort_keys=True
                     ),
                     "engine_identity": engine_identity,
                     "release_candidate": release_candidate,
@@ -548,7 +548,7 @@ class UKSpineGateKernel(KernelBase):
 
         phase = str(context.params["phase"])
         expected = json.dumps(
-            gate_battery._gates_manifest_payload(self.gates), sort_keys=True
+            gate_battery._gates_binding_payload(self.gates), sort_keys=True
         )
         if (
             context.params["gate_manifest"] != expected
