@@ -133,6 +133,7 @@ def test_a2_a_second_run_on_the_same_store_executes_no_kernel(tmp_path) -> None:
     first = run_toy(tmp_path, sources)
     again = run_toy(tmp_path, sources, store=first.store, exported=first.exported)
 
+    assert again.prepared.nodes.keys() == first.prepared.nodes.keys()
     assert all(receipt.hit for receipt in again.prepared.nodes.values())
     assert all(receipt.hit for receipt in again.manifest.nodes.values())
     assert _keys(again.manifest) == _keys(first.manifest)
@@ -462,6 +463,7 @@ def test_a6_renaming_sources_changes_nothing(tmp_path) -> None:
         store=store,
     )
 
+    assert "toy.export.prepare" in first.nodes
     assert _keys(moved) == _keys(first)
     assert all(receipt.hit for receipt in moved.nodes.values())
 
