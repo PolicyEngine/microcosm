@@ -3156,7 +3156,8 @@ class StreamedEntityTable:
     whole. Both are called again, with the same arguments, to verify the
     written file, so they must return the same values each time.
     ``nullable_boolean_columns`` are the object columns holding nullable
-    Booleans that ``put_frame_table`` would record in its codec attribute.
+    Booleans that ``put_frame_table`` would record in its codec attribute;
+    ``columns_name`` is the column labels' name (``DataFrame.columns.name``).
     """
 
     columns: tuple[tuple[str, object], ...]
@@ -3164,6 +3165,7 @@ class StreamedEntityTable:
     row_values: Callable[[Sequence[str], int, int], Mapping[str, np.ndarray]]
     whole_columns: Callable[[Sequence[str]], Mapping[str, object]]
     nullable_boolean_columns: tuple[str, ...] = ()
+    columns_name: object = None
 
 
 def write_streamed_nullable_us_h5(
@@ -3229,6 +3231,7 @@ def write_streamed_nullable_us_h5(
                     whole_columns=table.whole_columns,
                     nullable_boolean_columns=table.nullable_boolean_columns,
                     chunk_rows=chunk_rows,
+                    columns_name=table.columns_name,
                 )
             _write_nullable_us_h5_trailer(
                 store,
@@ -3272,6 +3275,11 @@ def _verify_streamed_table(
     names = [column for column, _ in table.columns]
     if list(reader.columns) != names:
         raise refuse(f"columns {list(reader.columns)}, expected {names}")
+    if reader.columns_name != table.columns_name:
+        raise refuse(
+            f"column labels named {reader.columns_name!r}, expected "
+            f"{table.columns_name!r}"
+        )
     try:
         # As write_nullable_us_h5's verification compares them: a RangeIndex
         # is stored as integers and read back as an integer Index.

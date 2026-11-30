@@ -4082,6 +4082,7 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
         if entity == "person":
             columns = [column for column in columns if column in listed]
         table = pd.DataFrame(reader.read_columns(columns), index=reader.index())
+        table.columns.name = reader.columns_name
         if entity == "person":
             table = _PersonTableWithUnloadedColumns(table)
             table._unloaded_columns = frozenset(reader.columns) - set(columns)
@@ -4750,6 +4751,7 @@ def _write_calibrated_artifact(
                 row_values=plan.row_values,
                 whole_columns=plan.whole_columns,
                 nullable_boolean_columns=tuple(plan.nullable_boolean_columns),
+                columns_name=live.table(entity).columns.name,
             )
             for entity, plan in plans.items()
             if len(live.table(entity))

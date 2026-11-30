@@ -120,7 +120,10 @@ class FixedFrameTableReader:
         self._key = key
         self._storer = storer
         self._group = group
-        self.columns: tuple[str, ...] = tuple(storer.read_index("axis0"))
+        column_labels = storer.read_index("axis0")
+        self.columns: tuple[str, ...] = tuple(column_labels)
+        #: The column labels' name (``DataFrame.columns.name``), usually None.
+        self.columns_name = column_labels.name
         row_labels = group.axis1
         if not isinstance(row_labels, tables.Array) or isinstance(
             row_labels, tables.VLArray
@@ -418,6 +421,7 @@ def write_fixed_frame_table(
     whole_columns: Callable[[Sequence[str]], Mapping[str, Any]],
     nullable_boolean_columns: Sequence[str] = (),
     chunk_rows: int,
+    columns_name=None,
 ) -> None:
     """Write one fixed-format frame table without holding it whole.
 
@@ -440,6 +444,8 @@ def write_fixed_frame_table(
             ``pd.NA``; recorded in the table attribute ``read_frame_table``
             reads, as ``put_frame_table`` records them.
         chunk_rows: The most rows asked for at once.
+        columns_name: The column labels' name (``DataFrame.columns.name``);
+            pandas stores it with the column labels and each block's labels.
 
     Raises:
         TypeError: For a dtype the writer does not store, or values of
@@ -478,12 +484,12 @@ def write_fixed_frame_table(
         storer.set_object_info()
         storer.set_attrs()
         storer.attrs.ndim = 2
-        storer.write_index("axis0", pd.Index(names))
+        storer.write_index("axis0", pd.Index(names, name=columns_name))
         storer.write_index("axis1", index)
         storer.attrs.nblocks = len(layout)
         for number, (kind, dtype, block_columns) in enumerate(layout):
             value_key = f"block{number}_values"
-            items = pd.Index(list(block_columns))
+            items = pd.Index(list(block_columns), name=columns_name)
             if kind == _ARRAY:
                 node = store._handle.create_array(
                     group,
