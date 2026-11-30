@@ -58,8 +58,10 @@ build's evidence bundle. For a build whose files exist only on one machine,
 `python -m microcosm.build.uk_runtime.orrery_inputs` writes the same inputs
 into a new directory and uploads nothing (see
 [Writing inputs for a saved build](orrery-adapter.md#writing-inputs-for-a-saved-build));
-a later emitter command, `microcosm-emitter backfill-orrery <dir>`, is planned
-to run it and submit the result.
+the emitter's `microcosm-emitter backfill-orrery <dir>` command (from
+microcosm-emitter 0.19.0) runs it on that machine and submits the result to
+the collector with no Hugging Face location (see
+[Submitting a saved build's inputs](orrery-adapter.md#submitting-a-saved-builds-inputs)).
 
 Builds have no `--publish-orrery` or `--no-publish-orrery` option any more.
 The first asked for an upload to the public Orrery (María's ruling of
