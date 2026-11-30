@@ -544,9 +544,9 @@ def test_download_certified_reads_a_moved_builds_manifest(tmp_path: Path) -> Non
 
     path, certified = loader.download_certified("uk", 2025, hub_download=hub)
 
-    assert path.read_bytes() == UK_TAGGED_ARTIFACT
+    assert path.read_bytes() == UK_DATASET_BYTES
     assert certified.build == UK_NATIONAL_BUILD
-    assert certified.artifact_sha256 == hashlib.sha256(UK_TAGGED_ARTIFACT).hexdigest()
+    assert certified.artifact_sha256 == hashlib.sha256(UK_DATASET_BYTES).hexdigest()
 
 
 def _declare_build_file(
