@@ -70,21 +70,21 @@ def test_a_unit_names_its_batches_and_its_reform(pool_module) -> None:
         "post-export reform_validation reformed simulation 2 (1 pass(es), first "
         "'reform_validation reform x'), all 4 batch(es)"
     )
-    baseline = _unit(
-        pool_module,
-        consumer=None,
-        reformed_simulation=None,
-        reform=None,
-        passes=(pool_module.PostExportPass("merged baseline plan", (KEY,)),),
-        batch_start=1,
-        batch_stop=3,
-    )
-    assert baseline.describe() == "post-export merged baseline plan, batches 2-3 of 4"
+    part = _unit(pool_module, batch_start=1, batch_stop=3)
+    assert part.describe().endswith(", batches 2-3 of 4")
     for start, stop in ((0, 0), (3, 2), (-1, 2), (0, 5)):
         with pytest.raises(ValueError, match="non-empty range"):
             _unit(pool_module, batch_start=start, batch_stop=stop)
-    with pytest.raises(ValueError, match="names no reformed simulation"):
-        _unit(pool_module, reform=None)
+    # Baseline passes run in the certifying process, never in a worker.
+    for consumer in (None, "reform_validation"):
+        with pytest.raises(ValueError, match="baseline passes run in the certifying"):
+            _unit(
+                pool_module,
+                consumer=consumer,
+                reformed_simulation=None,
+                reform=None,
+                passes=(pool_module.PostExportPass("merged baseline plan", (KEY,)),),
+            )
     with pytest.raises(ValueError, match="names the consumer"):
         _unit(pool_module, consumer=None)
     with pytest.raises(TypeError, match="reformed simulation's number"):
@@ -198,19 +198,21 @@ def _plan(pool_module, memory, cores, value=None):
 @pytest.mark.parametrize(
     ("memory", "cores", "workers", "cap"),
     [
-        # 1.4 · 6's table: the 32 GiB, 6-core design target, Anthony's Mac,
-        # the build Mac, and a 16 GiB machine.
-        (32 * GIB, 6, 4, 21 * GIB // 4),
-        (32 * GIB, 10, 4, 21 * GIB // 4),
-        (128 * GIB, 18, 17, 93 * GIB // 17),
-        (16 * GIB, 8, 1, 9 * GIB),
-        # The memory term reaches 4 from 30.67 GiB, so a Linux host's 31.3
-        # GiB keeps 4; a container given 32 * 10**9 bytes (29.8 GiB) gets 3.
-        (int(31.3 * GIB), 10, 4, (3 * int(31.3 * GIB) // 4 - 3 * GIB) // 4),
-        (32 * 10**9, 10, 3, (3 * 32 * 10**9 // 4 - 3 * GIB) // 3),
+        # 8 GiB per worker and 6 GiB for the certifying process (Anthony, 30
+        # November, after the export probe at 5,000-household batches): the
+        # 32 GiB, 6-core design target, Anthony's Mac and the build Mac.
+        (32 * GIB, 6, 2, 18 * GIB // 2),
+        (32 * GIB, 10, 2, 18 * GIB // 2),
+        (128 * GIB, 18, 11, 90 * GIB // 11),
+        # The memory term reaches 2 from about 29.3 GiB: a Linux host's 31.3
+        # GiB and a container given 32 * 10**9 bytes (29.8 GiB) get 2, and
+        # 29 GiB gets 1.
+        (int(31.3 * GIB), 10, 2, (3 * int(31.3 * GIB) // 4 - 6 * GIB) // 2),
+        (32 * 10**9, 10, 2, (3 * 32 * 10**9 // 4 - 6 * GIB) // 2),
+        (29 * GIB, 10, 1, 3 * 29 * GIB // 4 - 6 * GIB),
         # The cores term: usable cores less one, at least one.
-        (32 * GIB, 3, 2, 21 * GIB // 2),
-        (32 * GIB, 1, 1, 21 * GIB),
+        (128 * GIB, 3, 2, 90 * GIB // 2),
+        (32 * GIB, 1, 1, 18 * GIB),
     ],
 )
 def test_the_formula_picks_the_workers_and_each_ones_cap(
@@ -221,10 +223,10 @@ def test_the_formula_picks_the_workers_and_each_ones_cap(
         assert not plan.serial
         assert plan.workers == workers
         assert plan.chosen_by == "formula"
-        assert plan.memory_cap_bytes == max(5 * GIB, cap)
+        assert plan.memory_cap_bytes == max(8 * GIB, cap)
         assert plan.max_units_per_worker == 2
         assert plan.budget_bytes == int(memory) * 3 // 4
-        assert plan.planned_peak_bytes == 3 * GIB + workers * 5 * GIB
+        assert plan.planned_peak_bytes == 6 * GIB + workers * 8 * GIB
         settings = plan.pool_settings()
         assert settings.workers == workers
         assert settings.memory_cap_bytes == plan.memory_cap_bytes
@@ -237,32 +239,34 @@ def test_the_formula_picks_the_workers_and_each_ones_cap(
 def test_a_machine_too_small_for_one_worker_is_refused_unless_told(
     pool_module,
 ) -> None:
-    """Under about 10.7 GiB, 75% of memory less this process's 3 GiB leaves no
-    room for one 5 GiB worker: refused, before anything is loaded, unless the
+    """Under about 18.7 GiB, 75% of memory less this process's 6 GiB leaves no
+    room for one 8 GiB worker: refused, before anything is loaded, unless the
     operator names a count or serial scoring."""
     for value in (None, "auto"):
         with pytest.raises(pool_module.PostExportWorkersError) as refused:
-            _plan(pool_module, 10 * GIB, 8, value)
+            _plan(pool_module, 16 * GIB, 8, value)
         message = str(refused.value)
         assert "post-export scoring" in message
-        assert "8.00 GiB" in message and "7.50 GiB" in message
+        assert "14.00 GiB" in message and "12.00 GiB" in message
         assert VARIABLE in message and "serial" in message
-    assert _plan(pool_module, 10.7 * GIB, 8).workers == 1
-    explicit = _plan(pool_module, 10 * GIB, 8, "2")
+    with pytest.raises(pool_module.PostExportWorkersError):
+        _plan(pool_module, 18.6 * GIB, 8)
+    assert _plan(pool_module, 18.7 * GIB, 8).workers == 1
+    explicit = _plan(pool_module, 16 * GIB, 8, "2")
     assert (explicit.workers, explicit.chosen_by) == (2, f"{VARIABLE}=2")
-    assert explicit.memory_cap_bytes == 5 * GIB
+    assert explicit.memory_cap_bytes == 8 * GIB
     assert explicit.planned_peak_bytes > explicit.budget_bytes
     assert "above" in explicit.describe()
-    assert _plan(pool_module, 10 * GIB, 8, "serial").serial
+    assert _plan(pool_module, 16 * GIB, 8, "serial").serial
 
 
 def test_an_operator_names_a_count_or_serial_scoring(pool_module) -> None:
     one = _plan(pool_module, 32 * GIB, 10, "1")
     # One pool worker, a separate process with the cap and replacement.
     assert (one.serial, one.workers) == (False, 1)
-    assert one.memory_cap_bytes == 21 * GIB
+    assert one.memory_cap_bytes == 18 * GIB
     many = _plan(pool_module, 32 * GIB, 10, "12")
-    assert many.workers == 12 and many.memory_cap_bytes == 5 * GIB
+    assert many.workers == 12 and many.memory_cap_bytes == 8 * GIB
     serial = _plan(pool_module, 32 * GIB, 10, "serial")
     assert serial.serial and serial.workers is None
     assert serial.chosen_by == f"{VARIABLE}=serial"
@@ -281,17 +285,78 @@ def test_the_plan_says_what_it_chose_and_why(pool_module) -> None:
     assert plan.record() == {
         "mode": "pooled",
         "chosen_by": "formula",
-        "workers": 4,
+        "workers": 2,
         "total_memory_bytes": 32 * GIB,
         "usable_cores": 10,
+        "maximum_batch_size": None,
+        "worker_peak_bytes": 8 * GIB,
         "budget_bytes": 24 * GIB,
-        "planned_peak_bytes": 23 * GIB,
-        "memory_cap_bytes": 21 * GIB // 4,
+        "planned_peak_bytes": 22 * GIB,
+        "memory_cap_bytes": 9 * GIB,
         "max_units_per_worker": 2,
     }
     line = plan.describe()
-    for text in ("4 pool workers", "formula", "23.00 GiB", "24.00 GiB", "5.25 GiB"):
+    for text in ("2 pool workers", "formula", "22.00 GiB", "24.00 GiB", "9.00 GiB"):
         assert text in line, text
+    assert "8.00 GiB per worker" in line
+    route_a = pool_module.plan_post_export_workers(
+        {}, total_memory_bytes=32 * GIB, usable_cores=10, maximum_batch_size=2_000
+    )
+    line = route_a.describe()
+    for text in ("3 pool workers", "6.00 GiB per worker", "2,000 households"):
+        assert text in line, text
+
+
+@pytest.mark.parametrize(
+    ("maximum_batch_size", "per_worker"),
+    [(2_000, 6), (1, 6), (2_001, 8), (5_000, 8), (0, 8), (None, 8)],
+)
+def test_each_workers_figure_follows_the_batch_size(
+    pool_module, maximum_batch_size, per_worker
+) -> None:
+    """Anthony, 1 December: batches of up to 2,000 households, which Route A's
+    builds use, plan 6 GiB per worker (1.4 · 6 measured 3.5-4.7 GiB at that
+    size); larger batches, a whole-file batch (0) and an unknown size plan
+    8 GiB (5.93 GiB measured at 5,000)."""
+    assert pool_module.worker_peak_bytes(maximum_batch_size) == per_worker * GIB
+    plan = pool_module.plan_post_export_workers(
+        {},
+        total_memory_bytes=128 * GIB,
+        usable_cores=18,
+        maximum_batch_size=maximum_batch_size,
+    )
+    assert plan.maximum_batch_size == maximum_batch_size
+    # Named as the build's plan names it: the manifests' scoring block holds
+    # the largest batch actually scored as max_batch_households.
+    assert plan.record()["maximum_batch_size"] == maximum_batch_size
+    assert "max_batch_households" not in plan.record()
+    assert plan.worker_peak_bytes == per_worker * GIB
+    # The 128 GiB build Mac: 90 GiB of the budget is left for workers.
+    assert plan.workers == min(17, 90 // per_worker)
+    assert plan.memory_cap_bytes == max(per_worker * GIB, 90 * GIB // plan.workers)
+    assert plan.planned_peak_bytes == 6 * GIB + plan.workers * per_worker * GIB
+    assert plan.pool_settings().memory_cap_bytes == plan.memory_cap_bytes
+
+
+def test_route_a_s_batch_size_fits_smaller_machines(pool_module) -> None:
+    """At 2,000-household batches a 32 GiB machine gets 3 workers and a
+    16 GiB machine one, which larger batches refuse."""
+
+    def plan(memory, cores, maximum_batch_size):
+        return pool_module.plan_post_export_workers(
+            {},
+            total_memory_bytes=int(memory),
+            usable_cores=cores,
+            maximum_batch_size=maximum_batch_size,
+        )
+
+    mac = plan(32 * GIB, 10, 2_000)
+    assert (mac.workers, mac.memory_cap_bytes) == (3, 6 * GIB)
+    sixteen = plan(16 * GIB, 8, 2_000)
+    assert (sixteen.workers, sixteen.memory_cap_bytes) == (1, 6 * GIB)
+    for memory, maximum_batch_size in ((16 * GIB, 5_000), (15.9 * GIB, 2_000)):
+        with pytest.raises(pool_module.PostExportWorkersError):
+            plan(memory, 8, maximum_batch_size)
 
 
 def test_a_worker_refuses_a_release_tool_other_than_the_parents(

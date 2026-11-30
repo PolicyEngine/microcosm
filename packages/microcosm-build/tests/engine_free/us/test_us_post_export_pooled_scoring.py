@@ -9,6 +9,11 @@ through it on the scoring tests' fake engine, in spawned workers, and require:
   be byte-identical to the serial scorer's, at one and at three workers
   (``assert_identical_across_worker_counts``), with only the block's
   ``execution`` record (run metadata) apart;
+- every baseline pass to run in the certifying process, as the serial scorer
+  runs it, before the pool starts, and the pool to run only reform passes
+  (Anthony's decision of 27 November: a worker's memory cap is sized for
+  reform passes, and a baseline pass over one batch went over it in the 5%
+  export probe);
 - the serial scorer's refusals to happen in the workers, with the serial
   error's class name and text: a population aggregate in a multi-batch pass,
   a baseline-branch reader in a reform pass, a reform that moves a
@@ -52,6 +57,7 @@ from microcosm.build.worker_pool import (
     WorkerPoolUnitError,
 )
 from microcosm.calibrate import TargetRegistry
+from test_support.microcosm_build import us_post_export_pool as fake_engines
 from test_support.microcosm_build.us_post_export_pool import (
     COMPUTES,
     ENGINE_LOG,
@@ -244,6 +250,36 @@ def _reform_unit_count(plan) -> int:
     )
 
 
+def _record_pool_starts(monkeypatch, builder) -> list[dict[str, int]]:
+    """Each pool the scorer creates, with how many fake engines this process
+    had built by then and how many of those were not yet released."""
+    starts: list[dict[str, int]] = []
+    pool_class = builder.WorkerPool
+
+    def recording_pool(*arguments, **options):
+        starts.append(
+            {
+                "built_here": len(fake_engines._ENGINES),
+                "unreleased_here": sum(
+                    engine.dataset is not None for engine in fake_engines._ENGINES
+                ),
+            }
+        )
+        return pool_class(*arguments, **options)
+
+    monkeypatch.setattr(builder, "WorkerPool", recording_pool)
+    return starts
+
+
+def _baseline_pass_records(execution) -> list[tuple[str, int, str | None]]:
+    """The execution record's baseline passes: label, keys and error."""
+    passes = execution["baseline_passes"]
+    assert all(
+        record["wall_seconds"] >= 0 and record["cpu_seconds"] >= 0 for record in passes
+    )
+    return [(record["label"], record["keys"], record["error"]) for record in passes]
+
+
 def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
     builder,
     pooled_reforms,
@@ -291,8 +327,18 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
     assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
 
     reform_units = _reform_unit_count(plan)
+    merged_keys = len(
+        builder._ascending_period_plan(
+            key for keys in plan.baseline_plans.values() for key in keys
+        )
+    )
     for workers, execution in executions.items():
         report = execution.pop("report")
+        assert _baseline_pass_records(execution) == [
+            ("merged baseline plan", merged_keys, None)
+        ]
+        del execution["baseline_passes"]
+        assert execution.pop("certifying_process_footprint_bytes_at_pool_start") > 0
         assert execution == {
             "mode": "pooled",
             "chosen_by": "test",
@@ -303,18 +349,24 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
             "max_attempts": 2,
             "max_units_ahead": None,
             "worker_environment_variables": [],
-            "units": {"baseline": workers, "reform": reform_units},
+            "units": {"reform": reform_units},
             "resources": None,
             "merged_baseline_fallback": None,
         }
-        assert report["units_completed"] == workers + reform_units
+        assert report["units_completed"] == reform_units
         assert report["failed_attempts"] == []
         assert 1 <= report["max_live_workers"] <= workers
 
     events = engine_log(logs[3])
     constructions = [event for event in events if event["event"] == "construct"]
-    assert os.getpid() not in {event["pid"] for event in events}
-    assert len({event["pid"] for event in constructions}) > 1
+    # The merged baseline pass ran here, one engine per batch; the workers
+    # built reform engines only.
+    here = [event for event in constructions if event["pid"] == os.getpid()]
+    assert len(here) == 3
+    assert all(event["system_reform"] is None for event in here)
+    in_workers = [event for event in constructions if event["pid"] != os.getpid()]
+    assert len({event["pid"] for event in in_workers}) > 1
+    assert all(event["system_reform"] is not None for event in in_workers)
     assert all(
         event["spm"] == dict(US_RELEASE_SPM_SELECTION) for event in constructions
     )
@@ -542,9 +594,11 @@ def test_a_failed_merged_pass_falls_back_as_the_serial_scorer_does(
     assert holdout["status"] == "unavailable"
     assert holdout["error"] == "RuntimeError: fixture engine refuses medicare_enrolled"
     planned = [name for name, keys in plan.baseline_plans.items() if keys]
-    assert execution["report"]["units_completed"] == (
-        2 + 2 * len(planned) + _reform_unit_count(plan)
-    )
+    assert [label for label, _, _ in _baseline_pass_records(execution)] == [
+        "merged baseline plan",
+        *(f"{name} baseline plan" for name in planned),
+    ]
+    assert execution["report"]["units_completed"] == _reform_unit_count(plan)
 
 
 def test_a_changed_batch_file_stops_pooled_scoring(
@@ -561,8 +615,11 @@ def test_a_changed_batch_file_stops_pooled_scoring(
             scorer.open_consumer(
                 "reform_coverage_smoke", plan.baseline_plan("reform_coverage_smoke")
             )
-        # Nothing more is served, and no consumer falls back to its own pass.
-        with pytest.raises(RuntimeError, match="stopped earlier"):
+        # Nothing more is served, and no consumer falls back to its own pass:
+        # scoring that could not start (here its merged baseline pass, run in
+        # this process) refuses every later consumer with a WorkerPoolError,
+        # which the held-out reports pass on.
+        with pytest.raises(builder.PostExportPoolStoppedError, match="could not start"):
             scorer.open_consumer(
                 "reform_validation", plan.baseline_plan("reform_validation")
             )
@@ -641,11 +698,41 @@ def test_a_reform_a_worker_cannot_unpickle_stops_the_run_and_names_its_unit(
         scorer.close()
 
 
-def test_the_pool_starts_no_more_workers_than_units(
+def test_the_pool_starts_no_more_workers_than_reform_units(
     builder,
     pooled_reforms,
     tmp_path,
 ) -> None:
+    def asks(total):
+        return [
+            (FIXTURE_REFORM, [("income_tax", 2024)]),
+            (OTHER_REFORM, [("income_tax", 2024)]),
+        ]
+
+    consumer = _fixture_consumer(asks)
+    plan = _fixture_plan(builder, consumer)
+    scorer = _pooled_scorer(builder, plan, tmp_path, 8)
+    try:
+        scoring = scorer.open_consumer("fixture", plan.baseline_plan("fixture"))
+        consumer(scoring.simulate)
+        scorer.finish_consumer(scoring)
+        execution = scorer.execution_record()
+    finally:
+        scorer.close()
+    assert execution["units"] == {"reform": 2}
+    assert (execution["requested_workers"], execution["workers"]) == (8, 2)
+    assert execution["report"]["max_live_workers"] <= 2
+    # What this process held when the workers started, after its baselines.
+    assert execution["certifying_process_footprint_bytes_at_pool_start"] > 0
+
+
+def test_a_consumer_without_reforms_starts_no_pool(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    starts = _record_pool_starts(monkeypatch, builder)
     plan = _fixture_plan(builder, _fixture_consumer(lambda total: []))
     scorer = _pooled_scorer(builder, plan, tmp_path, 8)
     try:
@@ -654,9 +741,13 @@ def test_the_pool_starts_no_more_workers_than_units(
         execution = scorer.execution_record()
     finally:
         scorer.close()
-    assert execution["units"] == {"baseline": 3, "reform": 0}
-    assert (execution["requested_workers"], execution["workers"]) == (8, 3)
-    assert execution["report"]["max_live_workers"] <= 3
+    assert starts == []
+    assert (execution["units"], execution["workers"], execution["report"]) == (
+        {"reform": 0},
+        0,
+        None,
+    )
+    assert execution["certifying_process_footprint_bytes_at_pool_start"] is None
 
 
 def test_workers_get_the_lock_check_record_and_the_set_environment(
@@ -711,18 +802,6 @@ def test_the_plan_records_each_consumers_requests_and_passes(builder) -> None:
     assert "consumer_requests" not in json.dumps(plan.record())
 
 
-def test_the_batch_ranges_cover_every_batch_once(builder) -> None:
-    for n_batches in (1, 2, 3, 7, 177):
-        for ranges in (1, 2, 4, 17, 200):
-            split = builder._post_export_batch_ranges(n_batches, ranges)
-            assert [position for batches in split for position in batches] == list(
-                range(n_batches)
-            )
-            assert len(split) == min(ranges, n_batches)
-            sizes = {len(batches) for batches in split}
-            assert max(sizes) - min(sizes) <= 1
-
-
 # ---------------------------------------------------------------------------
 # Pooled scoring is certification's default (1.4 · 6's settings, approved by
 # Anthony on 27 November)
@@ -737,11 +816,11 @@ def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> No
     pooling = builder._post_export_pooling_from_environment({}, **resources)
     assert pooling.chosen_by == "formula"
     settings = pooling.settings
-    assert (settings.workers, settings.max_units_per_worker) == (4, 2)
-    assert settings.memory_cap_bytes == 21 * GIB // 4
+    assert (settings.workers, settings.max_units_per_worker) == (2, 2)
+    assert settings.memory_cap_bytes == 9 * GIB
     assert settings.worker_environment is None
-    assert pooling.resources["planned_peak_bytes"] == 23 * GIB
-    assert "4 pool workers" in capsys.readouterr().out
+    assert pooling.resources["planned_peak_bytes"] == 22 * GIB
+    assert "2 pool workers" in capsys.readouterr().out
     named = builder._post_export_pooling_from_environment(
         {WORKERS_VARIABLE: "6"}, **resources
     )
@@ -790,6 +869,35 @@ def test_the_execution_record_holds_the_plan_it_ran(
     )
 
 
+def test_certification_plans_each_worker_for_the_build_s_batch_size(
+    builder,
+    capsys,
+) -> None:
+    """Certification reads the batch size the build recorded in its scoring
+    plan; a plan that could not be built, or a record without one, gives no
+    size, which plans the larger figure."""
+    from types import SimpleNamespace
+
+    def record(payload):
+        return SimpleNamespace(payload=payload)
+
+    plan = {"method": builder.POST_EXPORT_SCORING_METHOD, "maximum_batch_size": 2000}
+    failed = {"method": builder.POST_EXPORT_SCORING_METHOD, "error": "fixture"}
+    assert (
+        builder._recorded_maximum_batch_size(record({"post_export_scoring_plan": plan}))
+        == 2000
+    )
+    for payload in ({"post_export_scoring_plan": failed}, {}):
+        assert builder._recorded_maximum_batch_size(record(payload)) is None
+    pooling = builder._post_export_pooling_from_environment(
+        {}, total_memory_bytes=128 * GIB, usable_cores=18, maximum_batch_size=2000
+    )
+    assert pooling.settings.workers == 15
+    assert pooling.settings.memory_cap_bytes == 6 * GIB
+    assert pooling.resources["worker_peak_bytes"] == 6 * GIB
+    assert "6.00 GiB per worker" in capsys.readouterr().out
+
+
 def test_certification_chooses_its_workers_before_it_places_the_build(
     builder,
 ) -> None:
@@ -798,12 +906,24 @@ def test_certification_chooses_its_workers_before_it_places_the_build(
     the pool settings reach the post-export scorer."""
     import ast
     import inspect
+    import textwrap
 
     source = inspect.getsource(builder._certify_main_with_close_out)
     chosen = source.index(
-        "post_export_pooling = _post_export_pooling_from_environment()"
+        "post_export_pooling = _post_export_pooling_from_environment("
     )
     assert chosen < source.index("_place_build_for_certification(")
+    # Each worker's figure follows the batch size the build recorded.
+    (assignment,) = [
+        node
+        for node in ast.walk(ast.parse(textwrap.dedent(source)))
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["post_export_pooling"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "_post_export_pooling_from_environment("
+        "maximum_batch_size=_recorded_maximum_batch_size(record))"
+    )
     calls = [
         node
         for node in ast.walk(ast.parse(source))
@@ -826,15 +946,31 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
 
     probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
     source = inspect.getsource(probe_tool.main)
-    chosen = source.index("post_export_pooling = post_export_pooling_for(stages)")
-    assert chosen < source.index("report = probe_export(")
+    tree = ast.parse(source)
+    (assignment,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["post_export_pooling"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "post_export_pooling_for(stages, maximum_batch_size=args.batch_size)"
+    )
+    (report,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["report"]
+    ]
+    assert assignment.lineno < report.lineno
     # Only a run with an engine stage reads the setting, so a probe of the
-    # frame-based stages alone runs on any machine.
+    # frame-based stages alone runs on any machine; one that does plans each
+    # worker for the largest batch it asked for.
     calls = []
 
     class Recording:
-        def _post_export_pooling_from_environment(self):
-            calls.append(True)
+        def _post_export_pooling_from_environment(self, **options):
+            calls.append(options)
             return "pooling"
 
     assert (
@@ -844,9 +980,10 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
         is None
     )
     assert calls == []
-    assert probe_tool.post_export_pooling_for(("demographics",), Recording()) == (
-        "pooling"
-    )
+    assert probe_tool.post_export_pooling_for(
+        ("demographics",), Recording(), maximum_batch_size=2_000
+    ) == ("pooling")
+    assert calls == [{"maximum_batch_size": 2_000}]
     (call,) = [
         node
         for node in ast.walk(ast.parse(source))
@@ -944,7 +1081,7 @@ def _baseline_consumer(*variables):
     return consumer
 
 
-def test_a_merged_pass_a_worker_cannot_finish_falls_back_as_the_serial_scorer_does(
+def test_a_merged_pass_that_runs_out_of_memory_falls_back_here_before_the_pool(
     builder,
     pooled_reforms,
     tmp_path,
@@ -952,13 +1089,16 @@ def test_a_merged_pass_a_worker_cannot_finish_falls_back_as_the_serial_scorer_do
     capsys,
 ) -> None:
     """An engine runs out of memory on the merged pass's three keys but not
-    on either consumer's two. The serial scorer catches the MemoryError and
-    scores each consumer's own plan; so does the pool, once the merged unit
-    has failed on every attempt."""
+    on any consumer's own plan. As the serial scorer does, every consumer then
+    scores its own plan in this process; all of them are scored before the
+    pool starts, so no baseline engine is built here while workers run."""
     monkeypatch.setenv(MEMORY_KEYS, "2")
     consumers = {
         "first": _baseline_consumer("age", "snap"),
         "second": _baseline_consumer("age", "income_tax"),
+        "third": _fixture_consumer(
+            lambda total: [(FIXTURE_REFORM, [("income_tax", 2024)])]
+        ),
     }
     plan = builder._post_export_scoring_plan(
         n_households=N_HOUSEHOLDS,
@@ -983,19 +1123,35 @@ def test_a_merged_pass_a_worker_cannot_finish_falls_back_as_the_serial_scorer_do
 
     serial = run(_serial_scorer(builder, plan, tmp_path / "serial"))
     assert "merged baseline plan failed" in capsys.readouterr().out
+    starts = _record_pool_starts(monkeypatch, builder)
+    before = len(fake_engines._ENGINES)
     pooled = run(_pooled_scorer(builder, plan, tmp_path / "pooled", 1))
     assert "merged baseline plan failed" in capsys.readouterr().out
     assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
-    # The record keeps the failed pool's report: the attempts that failed and
-    # the workers they started, with the fallback's units.
+    # One engine for the merged pass (it fails in the first batch), then
+    # three batches for each consumer's own plan, all before the pool starts.
+    built_here = len(fake_engines._ENGINES) - before
+    assert built_here == 1 + 3 * 3
+    assert [start["built_here"] - before for start in starts] == [built_here]
+    assert [start["unreleased_here"] for start in starts] == [0]
     execution = executions[1]
-    assert execution["merged_baseline_fallback"].startswith("WorkerPoolUnitError")
-    assert execution["units"] == {"baseline": 1, "reform": 0, "fallback_baseline": 2}
+    assert execution["merged_baseline_fallback"] == (
+        "MemoryError: fixture engine holds more than 2 keys"
+    )
+    assert _baseline_pass_records(execution) == [
+        (
+            "merged baseline plan",
+            3,
+            "MemoryError: fixture engine holds more than 2 keys",
+        ),
+        ("first baseline plan", 2, None),
+        ("second baseline plan", 2, None),
+        ("third baseline plan", 1, None),
+    ]
+    assert execution["units"] == {"reform": 1}
     report = execution["report"]
-    assert report["pools"] == 2
-    assert len(report["failed_attempts"]) == 2
-    assert report["worker_starts"] >= 3
-    assert report["units_completed"] == 2
+    assert (report["pools"], report["failed_attempts"]) == (1, [])
+    assert report["units_completed"] == 1
 
 
 def test_a_unit_the_pool_cannot_finish_fails_its_own_consumer_alone(
@@ -1152,20 +1308,29 @@ def test_a_pool_that_cannot_start_refuses_every_consumer(
     digest, none starts, and every consumer is refused with a WorkerPoolError
     that names the refusal."""
     monkeypatch.setattr(builder, "_RELEASE_TOOL_SHA256", "0" * 64)
+    consumers = {
+        "first": _fixture_consumer(
+            lambda total: [(FIXTURE_REFORM, [("income_tax", 2024)])]
+        ),
+        "second": _fixture_consumer(
+            lambda total: [(OTHER_REFORM, [("income_tax", 2024)])]
+        ),
+    }
     plan = builder._post_export_scoring_plan(
         n_households=N_HOUSEHOLDS,
         maximum_microsim_batch_size=BATCH_SIZE,
-        consumers={
-            "first": _baseline_consumer("age"),
-            "second": _baseline_consumer("snap"),
-        },
+        consumers=consumers,
     )
     scorer = _pooled_scorer(builder, plan, tmp_path, 1)
     try:
+        # The baseline passes run here, so a consumer opens; its first reform
+        # request needs the workers.
+        first = scorer.open_consumer("first", plan.baseline_plan("first"))
         with pytest.raises(WorkerPoolError, match="SHA-256"):
-            scorer.open_consumer("first", plan.baseline_plan("first"))
+            consumers["first"](first.simulate)
+        second = scorer.open_consumer("second", plan.baseline_plan("second"))
         with pytest.raises(builder.PostExportPoolStoppedError):
-            scorer.open_consumer("second", plan.baseline_plan("second"))
+            consumers["second"](second.simulate)
     finally:
         scorer.close()
 
@@ -1223,12 +1388,15 @@ def test_the_execution_record_names_the_environment_workers_got(
         "us_engine_abi_lock_check_environment",
         lambda: {"MICROCOSM_TEST_HANDED_DOWN": "handed down"},
     )
-    plan = _fixture_plan(builder, _fixture_consumer(lambda total: []))
+    consumer = _fixture_consumer(
+        lambda total: [(FIXTURE_REFORM, [("income_tax", 2024)])]
+    )
+    plan = _fixture_plan(builder, consumer)
     scorer = _pooled_scorer(builder, plan, tmp_path, 1)
     try:
-        scorer.finish_consumer(
-            scorer.open_consumer("fixture", plan.baseline_plan("fixture"))
-        )
+        scoring = scorer.open_consumer("fixture", plan.baseline_plan("fixture"))
+        consumer(scoring.simulate)
+        scorer.finish_consumer(scoring)
         execution = scorer.execution_record()
     finally:
         scorer.close()
@@ -1290,20 +1458,21 @@ def test_workers_check_they_run_the_parents_release_tool(builder) -> None:
     assert builder._RELEASE_TOOL_SHA256 == hashlib.sha256(tool.read_bytes()).hexdigest()
 
 
-def test_a_stage_own_baseline_raises_its_first_problem_in_batch_order(
+def test_a_stage_whose_own_baseline_failed_raises_that_error_when_it_opens(
     builder,
     pooled_reforms,
     tmp_path,
     monkeypatch,
 ) -> None:
-    """After the merged pass fails, a stage's own baseline pass that raises in
-    its first batch raises that error, as the serial scorer does, even when a
-    later range of it also fails on every attempt in the pool."""
+    """After the merged pass fails, every stage's own baseline pass runs here
+    before the pool starts. One that raises is kept, without its traceback's
+    frames, and raised when that stage opens, with the error the serial
+    scorer raises then; the original traceback is a note on it."""
     monkeypatch.setenv(FAIL_ON_HOUSEHOLDS, json.dumps({"snap": [1]}))
-    monkeypatch.setenv(MEMORY_ON_HOUSEHOLDS, json.dumps({"snap": [7]}))
     consumers = {
         "first": _baseline_consumer("age", "income_tax"),
         "second": _baseline_consumer("age", "snap"),
+        "third": _baseline_consumer("age"),
     }
     plan = builder._post_export_scoring_plan(
         n_households=N_HOUSEHOLDS,
@@ -1311,25 +1480,313 @@ def test_a_stage_own_baseline_raises_its_first_problem_in_batch_order(
         consumers=consumers,
     )
 
-    def run(scorer):
+    def run(scorer, kept=None):
         observed = {}
         try:
             for name, consumer in consumers.items():
+                if kept is not None and name == "second":
+                    # Before it is raised again, which gives it a traceback.
+                    kept.extend(
+                        value.__traceback__
+                        for value in scorer._own_baselines.values()
+                        if isinstance(value, BaseException)
+                    )
                 try:
                     scoring = scorer.open_consumer(name, plan.baseline_plan(name))
-                except (RuntimeError, MemoryError) as error:
+                except RuntimeError as error:
                     observed[name] = f"{type(error).__name__}: {error}"
+                    notes = getattr(error, "__notes__", [])
+                    observed[f"{name} notes"] = any(
+                        "Traceback" in note for note in notes
+                    )
                     continue
                 observed[name] = consumer(scoring.simulate)
         finally:
             scorer.close()
         return observed
 
-    monkeypatch.setenv(MEMORY_ON_HOUSEHOLDS, "{}")
     serial = run(_serial_scorer(builder, plan, tmp_path / "serial"))
     assert serial["second"] == "RuntimeError: fixture engine refuses snap"
-    monkeypatch.setenv(MEMORY_ON_HOUSEHOLDS, json.dumps({"snap": [7]}))
-    assert run(_pooled_scorer(builder, plan, tmp_path / "pooled", 2)) == serial
+    kept: list = []
+    pooled = run(_pooled_scorer(builder, plan, tmp_path / "pooled", 2), kept)
+    assert pooled.pop("second notes") is True
+    serial.pop("second notes")
+    assert pooled == serial
+    assert kept == [None]
+
+
+# ---------------------------------------------------------------------------
+# Baseline passes in the certifying process: review round 1
+# ---------------------------------------------------------------------------
+
+
+def _fallback_plan(builder):
+    """Two consumers whose merged plan (three keys) runs out of memory under
+    ``MEMORY_KEYS=2`` while each one's own plan (two keys) fits."""
+    consumers = {
+        "first": _baseline_consumer("age", "snap"),
+        "second": _baseline_consumer("age", "income_tax"),
+    }
+    plan = builder._post_export_scoring_plan(
+        n_households=N_HOUSEHOLDS,
+        maximum_microsim_batch_size=BATCH_SIZE,
+        consumers=consumers,
+    )
+    return consumers, plan
+
+
+def test_closing_drops_the_baselines_of_stages_that_never_opened(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """After a failed merged pass every stage's own baseline is scored when
+    the first stage opens; a stage that never opens (the probe's held-out
+    reports, or every stage after one that stopped certification) must not
+    keep its values alive once the scorer closes."""
+    monkeypatch.setenv(MEMORY_KEYS, "2")
+    consumers, plan = _fallback_plan(builder)
+    scorer = _pooled_scorer(builder, plan, tmp_path, 1)
+    try:
+        scoring = scorer.open_consumer("first", plan.baseline_plan("first"))
+        consumers["first"](scoring.simulate)
+        assert set(scorer._own_baselines) == {"second"}
+    finally:
+        scorer.close()
+    assert scorer._own_baselines == {}
+
+
+def test_a_kept_baseline_error_leaves_the_callers_exception_alone(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """A stage's own baseline error is kept until that stage opens, with its
+    traceback as a note. The tracebacks raised inside its pass are dropped; a
+    caller's own exception, which it was raised while handling, keeps its
+    traceback: here the first stage opens while its caller handles one."""
+    monkeypatch.setenv(FAIL_ON_HOUSEHOLDS, json.dumps({"snap": [1]}))
+    consumers = {
+        "first": _baseline_consumer("age"),
+        "second": _baseline_consumer("age", "snap"),
+    }
+    plan = builder._post_export_scoring_plan(
+        n_households=N_HOUSEHOLDS,
+        maximum_microsim_batch_size=BATCH_SIZE,
+        consumers=consumers,
+    )
+    scorer = _pooled_scorer(builder, plan, tmp_path, 1)
+    try:
+        try:
+            raise LookupError("the caller's own exception")
+        except LookupError as handled:
+            callers_exception = handled
+            scorer.open_consumer("first", plan.baseline_plan("first"))
+        kept = scorer._own_baselines["second"]
+        assert kept.__traceback__ is None
+        assert kept.__context__ is callers_exception
+        assert callers_exception.__traceback__ is not None
+        (note,) = kept.__notes__
+        assert "Traceback" in note and "fixture engine refuses snap" in note
+        with pytest.raises(RuntimeError, match="fixture engine refuses snap"):
+            scorer.open_consumer("second", plan.baseline_plan("second"))
+    finally:
+        scorer.close()
+
+
+# ---------------------------------------------------------------------------
+# Baseline passes in the certifying process: review round 2
+# ---------------------------------------------------------------------------
+
+
+def _three_baseline_consumers(builder):
+    consumers = {
+        "first": _baseline_consumer("age"),
+        "second": _baseline_consumer("age", "snap"),
+        "third": _baseline_consumer("age", "income_tax"),
+    }
+    plan = builder._post_export_scoring_plan(
+        n_households=N_HOUSEHOLDS,
+        maximum_microsim_batch_size=BATCH_SIZE,
+        consumers=consumers,
+    )
+    return consumers, plan
+
+
+def _failing_passes(monkeypatch, builder, failures):
+    """Make ``_score_post_export_batches`` raise for some pass labels:
+    ``failures`` maps a label to a function that raises. Returns every label
+    scored, in order."""
+    original = builder._score_post_export_batches
+    labels: list[str] = []
+
+    def scoring(*arguments, label, **options):
+        labels.append(label)
+        if label in failures:
+            failures[label]()
+        return original(*arguments, label=label, **options)
+
+    monkeypatch.setattr(builder, "_score_post_export_batches", scoring)
+    return labels
+
+
+def _raise_merged_out_of_memory():
+    raise MemoryError("fixture merged pass out of memory")
+
+
+def _raise_while_terminated():
+    from microcosm.build.termination import BuildTerminatedError
+
+    try:
+        raise BuildTerminatedError()
+    except BuildTerminatedError:
+        # Raised while handling it, so the termination is its context.
+        raise RuntimeError("fixture cleanup failed while stopping")  # noqa: B904
+
+
+def test_a_kept_baseline_error_keeps_what_the_run_outcome_reads(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """The build's run outcome reads an error's cause chain: a failure raised
+    while a MemoryError unwinds is out of memory. A kept own-baseline error
+    keeps that chain, without its tracebacks, as the serial scorer raises it."""
+    from microcosm.build.run_outcome import classify_failure
+
+    def raise_during_out_of_memory():
+        try:
+            raise MemoryError("fixture batch engine out of memory")
+        except MemoryError:
+            # Raised while handling it, so the MemoryError is its context.
+            raise RuntimeError("fixture release after the engine failed")  # noqa: B904
+
+    consumers, plan = _three_baseline_consumers(builder)
+    _failing_passes(
+        monkeypatch,
+        builder,
+        {
+            "merged baseline plan": _raise_merged_out_of_memory,
+            "second baseline plan": raise_during_out_of_memory,
+        },
+    )
+    scorer = _pooled_scorer(builder, plan, tmp_path, 1)
+    try:
+        scorer.open_consumer("first", plan.baseline_plan("first"))
+        kept = scorer._own_baselines["second"]
+        assert isinstance(kept.__context__, MemoryError)
+        assert (kept.__traceback__, kept.__context__.__traceback__) == (None, None)
+        assert classify_failure(kept).error_code == "OUT_OF_MEMORY"
+        with pytest.raises(RuntimeError, match="fixture release") as raised:
+            scorer.open_consumer("second", plan.baseline_plan("second"))
+        assert classify_failure(raised.value).error_code == "OUT_OF_MEMORY"
+    finally:
+        scorer.close()
+
+
+def test_a_baseline_pass_stopped_by_a_termination_stops_scoring_at_once(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """An error raised while SIGTERM (``BuildTerminatedError``) or an
+    interrupt unwinds is not kept for its stage: it stops scoring at once,
+    before any later stage's own pass runs, as the build must stop."""
+    from microcosm.build.run_outcome import classify_failure
+
+    consumers, plan = _three_baseline_consumers(builder)
+    labels = _failing_passes(
+        monkeypatch,
+        builder,
+        {
+            "merged baseline plan": _raise_merged_out_of_memory,
+            "second baseline plan": _raise_while_terminated,
+        },
+    )
+    scorer = _pooled_scorer(builder, plan, tmp_path, 1)
+    try:
+        with pytest.raises(RuntimeError, match="fixture cleanup") as raised:
+            scorer.open_consumer("first", plan.baseline_plan("first"))
+        assert classify_failure(raised.value).error_code == "TERMINATED"
+        assert labels == [
+            "merged baseline plan",
+            "first baseline plan",
+            "second baseline plan",
+        ]
+    finally:
+        scorer.close()
+
+
+def test_a_kept_baseline_error_whose_traceback_cannot_be_formatted_is_kept(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Formatting the kept error's traceback can itself run out of memory;
+    the error is then kept with a note that says so, and its stage gets it
+    as the serial scorer raises it, instead of every stage being refused."""
+    import traceback
+
+    monkeypatch.setenv(FAIL_ON_HOUSEHOLDS, json.dumps({"snap": [1]}))
+    consumers, plan = _three_baseline_consumers(builder)
+
+    def out_of_memory(*arguments, **options):
+        raise MemoryError("fixture formatting out of memory")
+
+    scorer = _pooled_scorer(builder, plan, tmp_path, 1)
+    try:
+        monkeypatch.setattr(traceback, "format_exception", out_of_memory)
+        scorer.open_consumer("first", plan.baseline_plan("first"))
+        monkeypatch.undo()
+        (note,) = scorer._own_baselines["second"].__notes__
+        assert "could not be formatted" in note
+        with pytest.raises(RuntimeError, match="fixture engine refuses snap"):
+            scorer.open_consumer("second", plan.baseline_plan("second"))
+        scorer.open_consumer("third", plan.baseline_plan("third"))
+    finally:
+        scorer.close()
+
+
+# ---------------------------------------------------------------------------
+# Baseline passes in the certifying process: review round 3
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["serial", "pooled"])
+def test_a_merged_pass_stopped_by_a_termination_stops_scoring_at_once(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+    mode,
+) -> None:
+    """An error raised while SIGTERM unwinds the merged baseline pass is not a
+    failed merged pass to fall back from: in either scorer it stops scoring
+    at once, and the run outcome reads it as a termination."""
+    from microcosm.build.run_outcome import classify_failure
+
+    consumers, plan = _three_baseline_consumers(builder)
+    labels = _failing_passes(
+        monkeypatch, builder, {"merged baseline plan": _raise_while_terminated}
+    )
+    scorer = (
+        _serial_scorer(builder, plan, tmp_path)
+        if mode == "serial"
+        else _pooled_scorer(builder, plan, tmp_path, 1)
+    )
+    try:
+        with pytest.raises(RuntimeError, match="fixture cleanup") as raised:
+            scorer.open_consumer("first", plan.baseline_plan("first"))
+        assert classify_failure(raised.value).error_code == "TERMINATED"
+        assert labels == ["merged baseline plan"]
+        assert not scorer._merged_baseline_failed
+    finally:
+        scorer.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1468,8 +1925,9 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
     evidence_release,
     refusal,
 ) -> None:
-    """The reform-coverage check's reform units are the first reform units the
-    pool runs, after the merged baseline pass. When the check fails and that
+    """The reform-coverage check's reform units are the first units the pool
+    runs, after the baseline passes, which run in the certifying process
+    before the pool starts. When the check fails and that
     stops certification (the certified tier, or a failure no evidence owner
     matches), certification closes the scorer before its refusal leaves
     ``_certify_us_build``: the reform-validation unit a worker had already
@@ -1533,28 +1991,32 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
             tmp_path / "build" / builder.US_POST_EXPORT_BATCH_DIRECTORY
         ).exists()
 
-        # One worker ran every unit, in the order the pool handed them out:
-        # the merged baseline pass, the check's reformed simulations, then
-        # reform validation's first, which never finished.
+        # The certifying process built only the baseline engines, and one
+        # worker the reform engines, in the order the pool handed out their
+        # units: the check's reformed simulations, then reform validation's
+        # first, which never finished.
         events = _engine_events(log)
-        assert len({event["pid"] for event in events}) == 1
-        built = [event["reform"] for event in events if event["event"] == "construct"]
-        first_reform = next(
-            index for index, reform in enumerate(built) if reform is not None
-        )
-        assert first_reform > 0
-        assert None not in built[first_reform:]
+        here = os.getpid()
+        assert {
+            event["reform"]
+            for event in events
+            if event["pid"] == here and event["event"] == "construct"
+        } == {None}
+        in_workers = [event for event in events if event["pid"] != here]
+        assert len({event["pid"] for event in in_workers}) == 1
+        built = [
+            event["reform"] for event in in_workers if event["event"] == "construct"
+        ]
+        assert None not in built
         started = [
             reform
-            for index, reform in enumerate(built[first_reform:], start=first_reform)
-            if built[index - 1] != reform
+            for index, reform in enumerate(built)
+            if index == 0 or built[index - 1] != reform
         ]
         assert started[: len(probes)] == probe_ids
         assert len(started) == len(probes) + 1
         execution = scorer.execution_record()
-        assert execution["report"]["units_completed"] == (
-            execution["units"]["baseline"] + len(probes)
-        )
+        assert execution["report"]["units_completed"] == len(probes)
         release_dir = tmp_path / "release"
         assert (release_dir / "reform_coverage_smoke.json").exists()
         assert not (release_dir / "reform_validation.json").exists()
@@ -1858,9 +2320,7 @@ def test_a_stage_error_kills_the_units_still_running(
             tmp_path / "build" / builder.US_POST_EXPORT_BATCH_DIRECTORY
         ).exists()
         execution = scorer.execution_record()
-        assert execution["report"]["units_completed"] == (
-            execution["units"]["baseline"] + len(probes) + 1
-        )
+        assert execution["report"]["units_completed"] == len(probes) + 1
         assert not (tmp_path / "release" / "reform_validation.json").exists()
     finally:
         _close_opened(builder, opened)

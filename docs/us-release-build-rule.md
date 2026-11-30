@@ -529,77 +529,114 @@ one Microsimulation over the whole file.
   Nothing records the descriptors in a file; pooled scoring (next item) and
   the guard sweep below rebuild each reform from its descriptor in the worker
   that scores it.
-- Certification scores in the shared worker pool by default
-  (`_PooledPostExportScorer`, `microcosm.build.worker_pool`), and the stages
-  run afterwards in the certifying process, over the results. The worker
-  settings are tracker decision 1.4 · 6's, until task 2.6 · 2's planner
-  replaces them (`plan_post_export_workers` in
+- Certification scores the reform passes in the shared worker pool by
+  default (`_PooledPostExportScorer`, `microcosm.build.worker_pool`), after
+  running the baseline passes itself, and the stages run afterwards in the
+  certifying process, over the results. The worker
+  settings are tracker decision 1.4 · 6's, with the memory figures Anthony
+  set on 30 November and 1 December, until task 2.6 · 2's planner replaces
+  them (`plan_post_export_workers` in
   `microcosm.build.us_runtime.post_export_pool`):
   - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
-    min(usable cores − 1, ⌊(0.75 × memory − 3 GiB) ÷ 5 GiB⌋) workers, at
-    least one. Usable cores are the CPUs the process may run on, limited by a
-    cgroup CPU quota; memory is the machine's, limited by a cgroup memory
-    limit (`microcosm.build.host_resources`). 0.75 is decision 1.1 · 2's
-    budget, 3 GiB the certifying process's planned peak and 5 GiB one
-    worker's. On a machine under about 10.7 GiB that leaves no room for one
-    worker, and certification refuses before it places the build or loads
-    the H5.
+    min(usable cores − 1, ⌊(0.75 × memory − 6 GiB) ÷ W⌋) workers, at least
+    one. W, one worker's planned peak, follows the largest household batch
+    the build recorded (`--maximum-microsim-batch-size`, read from its
+    scoring plan): 6 GiB for batches of up to 2,000 households, which Route
+    A's builds use, and 8 GiB for larger batches, a whole-file batch or a
+    size not recorded. At 2,000 that is 3 workers on a 32 GiB machine and 15
+    on the 128 GiB build Mac; at the release tool's default 5,000, 2 and 11.
+    Usable cores are the CPUs the process may run on, limited by a cgroup
+    CPU quota; memory is the machine's, limited by a cgroup memory limit
+    (`microcosm.build.host_resources`). 0.75 is decision 1.1 · 2's budget
+    and 6 GiB the certifying process's planned peak. A machine under 16 GiB
+    (batches of up to 2,000 households) or about 18.7 GiB (larger batches)
+    leaves no room for one worker, and certification refuses before it
+    places the build or loads the H5.
   - A positive whole number: that many workers (`1` is one worker, a process
     of its own), whatever the formula gives; `serial`: every pass in the
     certifying process, as before. Anything else stops certification at the
     same point.
   - Each worker is replaced after 2 units and capped at
-    max(5 GiB, (0.75 × memory − 3 GiB) ÷ workers) of memory footprint; a
+    max(W, (0.75 × memory − 6 GiB) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
-  - Certification prints the plan: the workers, the planned peak beside the
-    budget and each worker's cap. `tools/probe_us_post_export.py` reads the
-    same setting the same way.
-  - The pool runs twice. First the shared baseline pass, split into one range
-    of batches per worker. Then one unit per reformed simulation, holding all
-    of that simulation's recorded passes over every batch, in the order the
-    stages run: a worker builds the reform's rules once per unit, as the
-    serial scorer builds them once per reformed simulation. If the shared pass
-    fails, the second run also holds each stage's own baseline pass before
-    that stage's reform units. That includes a range of the shared pass that
-    failed on every attempt (its worker ran out of memory, went over its cap
-    or died), as the serial scorer falls back when its shared pass raises
-    `MemoryError`.
+  - Certification prints the plan: the workers, the batch size and W, the
+    planned peak beside the budget, and each worker's cap; the manifests'
+    `execution` record holds the same. `tools/probe_us_post_export.py` reads
+    the same setting the same way, with W for its `--batch-size`.
+  - Every baseline pass runs in the certifying process, with the serial
+    scorer's own code, when the first stage opens and before any worker
+    starts (Anthony's decision of 27 November). First the shared baseline
+    pass. If it raises (`MemoryError` included), every stage's own baseline
+    pass runs next, in the order the stages run, where the serial scorer runs
+    each one when its stage opens; a stage whose own pass raised gets that
+    error when it opens, with the original traceback as a note, and the
+    exceptions it was raised from or while handling, so the build's run
+    outcome still reads them (out of memory). A changed batch file, or an
+    error raised while the build is being interrupted or terminated, in the
+    shared pass or a stage's own, stops scoring at once. Each batch engine is released before
+    the next is built, so no baseline engine is held in the certifying
+    process while workers run.
+  - After a failed shared pass this differs from the serial scorer in time
+    and memory, not in values: every stage's own pass runs when the first
+    stage opens (the export probe's held-out reports' too, which it never
+    opens), so the build telemetry and the probe count them all under that
+    stage, and a stage whose own pass failed gets its error only after the
+    other stages' own passes have run. Every stage's own values are held
+    until that stage opens or the scorer closes; a key several stages plan
+    is held once per stage.
+  - The pool then runs one unit per reformed simulation, holding all of that
+    simulation's recorded passes over every batch, in the order the stages
+    run: a worker builds the reform's rules once per unit, as the serial
+    scorer builds them once per reformed simulation. A build whose stages
+    open no reform starts no pool.
+  - Why: the worker cap is sized for reform passes. In the pooled export
+    probe on a 5% sample of a published file (27 November), a baseline pass
+    over one batch of 2,000 households went over the 5.25 GiB cap that
+    machine then had on every attempt, the shared pass at 5.37 and 5.38 GiB and the smoke's own pass
+    at 5.43 and 5.34 GiB, while the reform passes peaked at 1.35 to 2.00
+    GiB. The release tool's default batches are up to 5,000 households;
+    Route A's builds set 2,000 (`--maximum-microsim-batch-size 2000`), and
+    certification scores at the size the build recorded.
   - A worker reads each batch from the scorer's batch file, refusing one that
     changed, and scores it with the serial scorer's own code
     (`_score_post_export_batches`): one engine per batch, keys in ascending
     period order, the population-aggregate refusal in a pass over more than
-    one batch, the baseline-branch refusal and the behavioral-response check
-    of a reform pass.
+    one batch, and the baseline-branch refusal and the behavioral-response
+    check of a reform pass.
   - A failure in a worker comes back with the unit's results. The certifying
     process raises it when the stage asks for that pass, where the serial
     scorer would have raised, as an error with the worker's exception's class
     name and message, so a held-out report that records the error records the
     same text. A changed batch file raises `PostExportBatchFileError`. A unit
-    after the shared pass that failed on every attempt (its worker ran out of
-    memory, went over its cap or died) raises `WorkerPoolUnitError` in the
-    stage that asks for it, even when it failed while workers were still
-    running an earlier stage's units, and the pool goes on with the other
-    units in fresh workers. The shared pool stops a run at such a failure,
-    so the units then in flight, the one due among them, start again in the
-    fresh pool. In a stage's own baseline pass the first range in batch
-    order that failed, either way, is the error raised. A pool whose workers cannot start refuses every
-    stage that needs it (`PostExportPoolStoppedError`); a stage served from
-    the shared pass's values is still served. Each of these is a
-    `WorkerPoolError` and stops certification, the held-out reports included,
-    where the serial scorer, which has no memory cap, may have finished.
-  - The smoke's reform units are the first reform units in the second run,
-    after the shared baseline pass, so its result is known before reform
-    validation's units are due. Workers still run ahead of the stages, by up
-    to twice the worker count of units: with two or more workers, reform
-    validation's first units start while the smoke's last are running, and
-    with one, its first unit is handed out as the smoke's last result comes
-    back, before the smoke's result is decided. Any error that stops
-    certification during scoring (the smoke's refusal at the certified tier,
-    an evidence-tier failure with no owner, a stage's own error, a SIGTERM)
-    closes the scorer before the error leaves certification: workers still
-    running a unit are killed at once, idle workers are told to exit and
-    killed if they have not within 10 seconds, and the batch files are
+    that failed on every attempt (its worker ran out of memory, went over its
+    cap or died) raises `WorkerPoolUnitError` in the stage that asks for it,
+    even when it failed while workers were still running an earlier stage's
+    units, and the pool goes on with the other units in fresh workers. The
+    shared pool stops a run at such a failure, so the units then in flight,
+    the one due among them, start again in the fresh pool. When the pool's
+    workers cannot start, the first request that needs them raises the
+    pool's `WorkerPoolError` and every later one `PostExportPoolStoppedError`;
+    a stage's baseline values, scored in the certifying process, are still
+    served. When the pool cannot be built at all, the first stage's opening
+    raises that error and every later stage is refused with
+    `PostExportPoolStoppedError`, as after a changed batch file. Each of
+    these stops certification, the held-out reports included, where the
+    serial scorer, which has no memory cap, may have finished: the first
+    stage's error is the pool's or the batch file's own, and every later one
+    is a `WorkerPoolError`.
+  - The smoke's reform units are the first units the pool runs, after every
+    baseline pass has run in the certifying process, so its result is known
+    before reform validation's units are due. Workers still run ahead of the
+    stages, by up to twice the worker count of units: with two or more
+    workers, reform validation's first units start while the smoke's last are
+    running, and with one, its first unit is handed out as the smoke's last
+    result comes back, before the smoke's result is decided. Any error that
+    stops certification during scoring (the smoke's refusal at the certified
+    tier, an evidence-tier failure with no owner, a stage's own error, a
+    SIGTERM) closes the scorer before the error leaves certification: workers
+    still running a unit are killed at once, idle workers are told to exit
+    and killed if they have not within 10 seconds, and the batch files are
     removed. An ordinary error from closing is printed and the first error
     raised; an interrupt while closing (Ctrl-C, or a first SIGTERM) is raised
     instead, and batch files a failed close left are removed when the process
@@ -629,16 +666,34 @@ one Microsimulation over the whole file.
     mix two versions' results (the microcosm packages are not checked).
   - The manifests' `post_export_scoring` block records how scoring ran under
     `execution`: `{"mode": "serial"}`, or the pool's settings, how the worker
-    count was chosen, the plan's memory and core readings, unit counts, why
-    the shared pass fell back if it did, and the report of every pool the
-    scorer ran (worker starts, failed attempts, peak worker memory). That
-    record is run metadata, outside every output comparison (decision 1.1 · 1).
-  - The 5 GiB per worker comes from reform passes (1.4 · 6's one-batch check
-    peaked at about 3.5-4.7 GiB over two reform passes of 2,000 households).
-    The shared pass's units compute about 97 keys per batch engine and
-    reform validation's own pass 75, which nothing has measured yet; the
-    pooled export probe on a 5% sample reports each pool's peak worker
-    memory and every attempt the cap stopped.
+    count was chosen, the plan's memory and core readings, the number of
+    reform units, each baseline pass run in the certifying process (its
+    label, keys, wall and CPU time, and error if it raised), that process's
+    memory footprint when the workers started, why the shared pass fell back
+    if it did, and the report of every pool the scorer ran
+    (worker starts, failed attempts, peak worker memory). That record is run
+    metadata, outside every output comparison (decision 1.1 · 1).
+  - Where the figures come from: 1.4 · 6 set 5 GiB per worker and 3 GiB
+    for the certifying process from reform passes over 2,000-household
+    batches (about 3.5-4.7 GiB over two). In the export probe at the release
+    tool's default of 5,000 households per batch (28 November, a 12%
+    subsample of a published file), one reform pass, the smoke's
+    `state_income_tax@2024` reform, reached 5.93 GiB in a worker, and the
+    certifying process's footprint was 4.05 GiB when the workers started;
+    Anthony raised the figures to 8 GiB and 6 GiB. That probe measured 24 of
+    the 108 reform units; reform validation's did not run, because its
+    baseline pass stopped on the file's `SPMInputError`. Review then pointed
+    out that Route A's builds use 2,000-household batches, where 8 GiB is
+    above anything measured; on 1 December Anthony set 6 GiB per worker for
+    batches of up to 2,000 households, about 1.3 GiB above 1.4 · 6's
+    largest reading at that size. The reform pass that reached 5.93 GiB at
+    5,000 has not been measured alone at 2,000.
+  - The certifying process's 6 GiB applies while workers run, after its
+    baseline engines are released; its peak during the baseline passes is
+    the serial scorer's, with no worker running. Freed memory is not always
+    returned to the system. The execution record reports the process's
+    footprint when the workers start, so a run shows how it compares with
+    the 6 GiB; nothing checks it or changes the plan.
 - Each batch engine keeps policyengine-us's projection of the release year to
   its last CPI-U year (2035), because the plans request keys in later years
   (reform validation reaches past 2025). The build's own simulations hold

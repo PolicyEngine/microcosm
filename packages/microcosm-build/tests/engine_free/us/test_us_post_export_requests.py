@@ -734,8 +734,9 @@ def _json_ready(value):
     return value
 
 
-#: The plan record's digest at origin/main fcabe4e65, with the first method
-#: label, ``household_batched_written_h5``.
+#: The plan record's digest at origin/main 0ba5e85ee (after the
+#: policyengine-us 2.145.3 refresh, #1676), with the first method label,
+#: ``household_batched_written_h5``.
 _PLAN_SHA256_WITH_THE_FIRST_LABEL = (
     "0e105751c13b50655263584e9952597479428de8464219013fbd27ae560fc143"
 )

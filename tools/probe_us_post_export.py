@@ -20,8 +20,9 @@ consumers, writers and file names:
    stale count-calibrated check ``_main`` raises on.
 4. ``reform_coverage_smoke``: the release's smoke consumer on the
    household-batched scorer, from the plan the engine-free dry run records:
-   in the shared worker pool (``_PooledPostExportScorer``), as the command
-   scores by default, or in this process
+   with the reform passes in the shared worker pool and the baseline passes
+   in this process (``_PooledPostExportScorer``), as the command scores by
+   default, or every pass in this process
    (``_HouseholdBatchedPostExportScorer``, with
    ``MICROCOSM_POST_EXPORT_WORKERS=serial``).
 5. ``reform_validation``: ``_reform_validation_consumer``. With the build's
@@ -37,9 +38,9 @@ The engine stages run in ``_main``'s order (smoke, validation, demographics on
 one scorer, then source coverage). As in certification, the scorer registers
 every engine stage's recorded baseline plan, so one shared baseline pass, run
 when the first stage opens, serves them all; with the release tool's
-``_PostExportPooling`` (``ExportProbe(post_export_pooling=...)``) the stages'
-recorded requests are scored in the shared worker pool, as certification
-scores them. The command does so by default, with certification's worker
+``_PostExportPooling`` (``ExportProbe(post_export_pooling=...)``) the baseline
+passes run in this process and the stages' recorded reform passes in the
+shared worker pool, as certification scores them. The command does so by default, with certification's worker
 settings, unless ``MICROCOSM_POST_EXPORT_WORKERS=serial``. The frame-based stages (1-3) run first,
 while the loaded frame is held, instead of after the scorer as in ``_main``:
 they read only the frame, so the order changes no verdict. Unlike the
@@ -101,22 +102,24 @@ take-up diagnostics and geography record counts, read column by column.
 
 Every stage records wall time, CPU time and peak resident memory (sampled
 every 0.5 s with psutil, else the process peak); every batch-outer scoring
-pass is one line of ``passes.jsonl``. With pooled scoring, a line is one pass
-a pool worker ran (a range of the shared baseline pass, or one reform pass),
-with the worker's process ID, its wall and CPU time, and the worker's memory
-footprint and peak resident memory; each stage records the CPU time of the
-worker passes whose results reached it (``worker_cpu_seconds``), and the
-report's ``post_export_scoring.execution`` holds the pool's settings and
-report (worker starts, failed attempts, peak worker memory). A line is written
+pass is one line of ``passes.jsonl``, naming the process that ran it. With
+pooled scoring the baseline passes run in this process, before the pool
+starts, and are written as in the serial path; after a failed merged pass,
+though, every registered stage's own pass runs then (the held-out reports'
+too, which the probe never opens), all under the first stage. A reform pass
+is one pass a pool worker ran, with the worker's process ID, its wall and CPU
+time, and the worker's memory footprint and peak resident memory. Each stage
+records the CPU time of the worker passes whose results reached it
+(``worker_cpu_seconds``), and the report's ``post_export_scoring.execution``
+holds the pool's settings and report (worker starts, failed attempts, peak
+worker memory) and each baseline pass run here. A worker's line is written
 when the pass's results reach this process, so a pass whose results never do
 (the stage stopped, or the scorer closed first) has none, and the remaining
 passes of a stage that stopped early are written, and counted, under the stage
 that passes over them. A unit that fails on every attempt fails the stage that
-asks for it (a range of the merged baseline pass instead makes every stage
-score its own baseline pass), and the pool goes on with the other units in
-fresh workers; if no worker can start, each later stage that needs the pool
-records that it could not run as the probe's own failure, not the
-release's.
+asks for it, and the pool goes on with the other units in fresh workers; if
+no worker can start, each later stage that needs the pool records that it
+could not run as the probe's own failure, not the release's.
 
 Usage::
 
@@ -1630,10 +1633,11 @@ class StageClock:
         return record
 
 
-def _timed_scorer_class(builder, passes_path: Path, clock: StageClock):
-    """The release scorer, with one ``passes.jsonl`` line per scoring pass."""
+def _timed_scorer_class(builder, passes_path: Path, clock: StageClock, base=None):
+    """The release scorer (``base``, the serial one unless given), with one
+    ``passes.jsonl`` line per scoring pass it runs in this process."""
 
-    base = builder._HouseholdBatchedPostExportScorer
+    base = base or builder._HouseholdBatchedPostExportScorer
 
     class TimedScorer(base):
         def _score(self, keys, *, label, reform_system=None, **options):
@@ -1643,10 +1647,13 @@ def _timed_scorer_class(builder, passes_path: Path, clock: StageClock):
             before = sampler.reset() if sampler else 0
             wall = time.perf_counter()
             cpu = time.process_time()
+            failed = True
             try:
-                return super()._score(
+                values = super()._score(
                     keys, label=label, reform_system=reform_system, **options
                 )
+                failed = False
+                return values
             finally:
                 row = {
                     "stage": clock.current,
@@ -1654,6 +1661,8 @@ def _timed_scorer_class(builder, passes_path: Path, clock: StageClock):
                     "keys": len(keys),
                     "reform": reform_system is not None,
                     "batches": self.n_batches,
+                    "process": "certifying process",
+                    "failed": failed,
                     "wall_seconds": round(time.perf_counter() - wall, 3),
                     "cpu_seconds": round(time.process_time() - cpu, 3),
                     "rss_before_gib": _gib(before),
@@ -1946,9 +1955,9 @@ class ExportProbe:
             probes = us_release_reform_coverage_probes()
         self.probes = tuple(probes)
         self.scorer_options = dict(scorer_options or {})
-        # The release tool's ``_PostExportPooling``: with it the engine stages
-        # are scored in the shared worker pool, as certification scores them;
-        # without it every pass runs in this process. The pool settings name
+        # The release tool's ``_PostExportPooling``: with it the engine
+        # stages' reform passes run in the shared worker pool, as
+        # certification runs them; without it every pass runs in this process. The pool settings name
         # the workers' engine, so one given to the scorer as well is refused.
         if post_export_pooling is not None and self.scorer_options:
             raise ValueError(
@@ -2537,8 +2546,9 @@ class ExportProbe:
         order: for each, a function that returns its consumer (a function of
         the ``simulate`` seam).
 
-        The engine stages to run, and the two held-out reports, which
-        certification always registers: the probe does not report them, but
+        The engine stages to run, and the held-out reports certification
+        always registers (``_post_export_holdout_consumers``, so the probe
+        names no held-out module itself): the probe does not report them, but
         their keys are in certification's merged baseline pass, so the
         probe's merged pass is that pass (its keys, its time and memory, and
         its failure and fallback when a held-out report's key fails).
@@ -2550,12 +2560,8 @@ class ExportProbe:
             "demographics": lambda: builder._demographics_consumer,
         }
         consumers = {name: make for name, make in makers.items() if name in self.stages}
-        consumers["ssi_social_security_holdout"] = lambda: (
-            builder._ssi_social_security_holdout_consumer
-        )
-        consumers["medicare_irmaa_holdout"] = lambda: (
-            builder._medicare_irmaa_holdout_consumer
-        )
+        for name, consumer in builder._post_export_holdout_consumers().items():
+            consumers[name] = lambda consumer=consumer: consumer
         return consumers
 
     def _record_stage_requests(self) -> dict[str, Any]:
@@ -2582,8 +2588,9 @@ class ExportProbe:
 
         As in certification, every stage's baseline plan is registered, so
         one merged baseline pass serves them all; with ``post_export_pooling``
-        the recorded requests are scored in the shared worker pool, and each
-        pass a worker ran is one line of ``passes.jsonl``.
+        the baseline passes run here and the recorded reform passes in the
+        shared worker pool, and each pass a worker ran is one line of
+        ``passes.jsonl``, as is each pass run here.
         """
         builder = self.builder
         requests = self._record_stage_requests()
@@ -2600,7 +2607,14 @@ class ExportProbe:
         )
         self.scoring_plan = plan
         if self.post_export_pooling is not None:
-            scorer = builder._PooledPostExportScorer(
+            # Its baseline passes run here, each timed as in the serial path.
+            scorer_cls = _timed_scorer_class(
+                builder,
+                self.passes_path,
+                self.clock,
+                base=builder._PooledPostExportScorer,
+            )
+            scorer = scorer_cls(
                 self.export_path,
                 maximum_microsim_batch_size=self.batch_size,
                 consumer_requests=plan.consumer_requests,
@@ -3370,17 +3384,23 @@ def reference_build_record(release_dir: Path | None) -> Path | None:
 ENGINE_STAGES = ("reform_coverage_smoke", "reform_validation", "demographics")
 
 
-def post_export_pooling_for(stages: Sequence[str], builder=None):
+def post_export_pooling_for(
+    stages: Sequence[str], builder=None, *, maximum_batch_size: int | None = None
+):
     """Certification's post-export pool for a run of ``stages``, or ``None``.
 
     Read from ``MICROCOSM_POST_EXPORT_WORKERS`` and this machine as
-    certification reads it (``_post_export_pooling_from_environment``), and
-    only when an engine stage runs: a probe of the frame-based stages alone
-    starts no pool, so it runs on any machine.
+    certification reads it (``_post_export_pooling_from_environment``), each
+    worker planned for batches of up to ``maximum_batch_size`` households
+    (the probe's ``--batch-size``), and only when an engine stage runs: a
+    probe of the frame-based stages alone starts no pool, so it runs on any
+    machine.
     """
     if not any(stage in ENGINE_STAGES for stage in stages):
         return None
-    return (builder or load_builder())._post_export_pooling_from_environment()
+    return (builder or load_builder())._post_export_pooling_from_environment(
+        maximum_batch_size=maximum_batch_size
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -3531,7 +3551,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # says serial; a bad setting, or a machine too small for one worker,
     # stops here, before the export is loaded.
     stages = tuple(stage.strip() for stage in args.stages.split(",") if stage)
-    post_export_pooling = post_export_pooling_for(stages)
+    post_export_pooling = post_export_pooling_for(
+        stages, maximum_batch_size=args.batch_size
+    )
     report = probe_export(
         args.export,
         args.out,

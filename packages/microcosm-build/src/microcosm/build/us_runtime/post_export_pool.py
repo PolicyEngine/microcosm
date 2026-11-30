@@ -1,18 +1,18 @@
 """The units, results and worker entry points of pooled US post-export scoring.
 
 The release tool (``tools/build_us_fiscal_refresh_release.py``) scores the
-written release H5 in household batches. With pooled scoring it sends the
-scoring to worker processes of the shared pool
-(:mod:`microcosm.build.worker_pool`) and runs each post-export consumer again
-in its own process over the results:
+written release H5 in household batches. With pooled scoring it runs every
+baseline pass in its own process, then sends the reform passes to worker
+processes of the shared pool (:mod:`microcosm.build.worker_pool`) and runs
+each post-export consumer again in its own process over the results:
 
 - the engine-free dry run records every request each consumer makes
   (:mod:`microcosm.build.us_runtime.post_export_requests`), and which of a
   reformed simulation's requests the serial scorer scores together in one
   pass;
-- each :class:`PostExportUnit` is a run of one or more such passes over a range
-  of the H5's household batches: the merged baseline plan over a range of
-  batches, or every pass of one reformed simulation over all of them;
+- each :class:`PostExportUnit` is every pass of one reformed simulation over
+  the H5's household batches (a baseline unit is refused: each worker's
+  memory cap is sized for reform passes);
 - a worker reads each batch from the file the release tool's scorer wrote it
   to, builds one engine per batch, scores the pass's keys on it in ascending
   period order, applies the same refusals as the serial scorer, and returns
@@ -63,6 +63,8 @@ __all__ = [
     "MEMORY_BUDGET_FRACTION",
     "PARENT_PEAK_BYTES",
     "POST_EXPORT_WORKERS_VARIABLE",
+    "SMALL_BATCH_HOUSEHOLDS",
+    "SMALL_BATCH_WORKER_PEAK_BYTES",
     "UNITS_PER_WORKER",
     "WORKER_PEAK_BYTES",
     "PostExportPass",
@@ -110,8 +112,7 @@ class PostExportPass:
 
     Attributes:
         label: The pass's name in errors and progress, as the serial scorer
-            names it (``"merged baseline plan"``, ``"<consumer> baseline
-            plan"``, ``"<consumer> reform <variable>@<period>, ..."``).
+            names it (``"<consumer> reform <variable>@<period>, ..."``).
         keys: Unique keys in ascending period order.
     """
 
@@ -140,16 +141,19 @@ class PostExportPass:
 
 @dataclass(frozen=True)
 class PostExportUnit:
-    """Passes a worker runs over the household batches ``[batch_start, batch_stop)``.
+    """A reformed simulation's passes, which a worker runs over the household
+    batches ``[batch_start, batch_stop)``.
+
+    Baseline passes run in the certifying process, never in a worker (a
+    worker's memory cap is sized for reform passes; in the 5% export probe a
+    baseline pass over one 2,000-household batch went over it), so a unit
+    without a reform is refused.
 
     Attributes:
-        consumer: The consumer whose passes these are, or ``None`` for the
-            merged baseline plan of every consumer.
-        reformed_simulation: For a reform unit, which of the consumer's
-            ``simulate(reform)`` calls made the simulation, numbered from 0;
-            ``None`` for a baseline unit.
-        reform: ``None`` for a baseline unit; otherwise the description the
-            worker rebuilds the reform from
+        consumer: The consumer whose passes these are.
+        reformed_simulation: Which of the consumer's ``simulate(reform)``
+            calls made the simulation, numbered from 0.
+        reform: The description the worker rebuilds the reform from
             (:func:`~microcosm.build.us_runtime.post_export_requests.build_post_export_reform`).
             The worker builds the reform's rules once and scores every pass
             with them, as the serial scorer does for one reformed simulation.
@@ -161,9 +165,9 @@ class PostExportUnit:
             simulation, whatever part of the H5 this unit scores.
     """
 
-    consumer: str | None
-    reformed_simulation: int | None
-    reform: PostExportReform | None
+    consumer: str
+    reformed_simulation: int
+    reform: PostExportReform
     passes: tuple[PostExportPass, ...]
     batch_start: int
     batch_stop: int
@@ -190,11 +194,12 @@ class PostExportUnit:
         if self.consumer is not None and (
             not isinstance(self.consumer, str) or not self.consumer
         ):
-            raise ValueError("PostExportUnit.consumer must be a name or None.")
+            raise ValueError("PostExportUnit.consumer must be a name.")
         if self.reform is None:
-            if self.reformed_simulation is not None:
-                raise ValueError("A baseline unit names no reformed simulation.")
-            return
+            raise ValueError(
+                "A post-export pool unit needs a reform: baseline passes run in "
+                "the certifying process, never in a worker."
+            )
         check_post_export_reform(self.reform)
         if self.consumer is None:
             raise ValueError("A reform unit names the consumer that asked for it.")
@@ -212,8 +217,6 @@ class PostExportUnit:
             batches = (
                 f"batches {self.batch_start + 1}-{self.batch_stop} of {self.n_batches}"
             )
-        if self.reform is None:
-            return f"post-export {self.passes[0].label}, {batches}"
         return (
             f"post-export {self.consumer} reformed simulation "
             f"{self.reformed_simulation} ({len(self.passes)} pass(es), first "
@@ -441,14 +444,49 @@ POST_EXPORT_WORKERS_VARIABLE = "MICROCOSM_POST_EXPORT_WORKERS"
 #: The share of the machine's memory a build may plan to use (decision 1.1 · 2).
 MEMORY_BUDGET_FRACTION = 0.75
 
-#: The certifying process's planned peak while workers score: the release
-#: tool's imports (about 1.1-1.2 GiB) and the baseline arrays it holds (up to
-#: about 1.1 GiB at national size).
-PARENT_PEAK_BYTES = 3 * _GIB
+#: The certifying process's planned peak while workers score, after its
+#: baseline passes (Anthony, 30 November). In the export probe at the release
+#: tool's default 5,000-household batches its memory footprint was 4.05 GiB
+#: when the workers started, against 1.4 · 6's 3 GiB: the release tool's
+#: imports, the baseline arrays it holds, and what its baseline passes left
+#: resident (freed memory is not always returned to the system). After a
+#: failed merged pass it also holds every stage's own baseline arrays at once
+#: (a key several stages plan is held once per stage). The execution record
+#: reports the process's footprint when the workers start.
+PARENT_PEAK_BYTES = 6 * _GIB
 
-#: One worker's planned peak over its replacement interval (1.4 · 6's one-batch
-#: check: about 3.5-4.7 GiB over two reform passes).
-WORKER_PEAK_BYTES = 5 * _GIB
+#: One worker's planned peak over its replacement interval for batches of more
+#: than :data:`SMALL_BATCH_HOUSEHOLDS` households, a whole-file batch, or a
+#: batch size not known (Anthony, 30 November). In the export probe at the
+#: release tool's default 5,000-household batches one reform pass reached 5.93
+#: GiB, over 1.4 · 6's 5 GiB; 24 of 108 reform units were measured.
+WORKER_PEAK_BYTES = 8 * _GIB
+
+#: The largest batch, in households, that plans
+#: :data:`SMALL_BATCH_WORKER_PEAK_BYTES` per worker: Route A's builds pass
+#: ``--maximum-microsim-batch-size 2000``.
+SMALL_BATCH_HOUSEHOLDS = 2_000
+
+#: One worker's planned peak for batches of up to
+#: :data:`SMALL_BATCH_HOUSEHOLDS` households (Anthony, 1 December). 1.4 · 6's
+#: one-batch check measured about 3.5-4.7 GiB over two reform passes at 2,000
+#: households; the reform pass that reached 5.93 GiB at 5,000 is not measured
+#: alone at 2,000.
+SMALL_BATCH_WORKER_PEAK_BYTES = 6 * _GIB
+
+
+def worker_peak_bytes(maximum_batch_size: int | None) -> int:
+    """One worker's planned peak for batches of up to ``maximum_batch_size``
+    households: :data:`SMALL_BATCH_WORKER_PEAK_BYTES` up to
+    :data:`SMALL_BATCH_HOUSEHOLDS`, otherwise :data:`WORKER_PEAK_BYTES`, also
+    for a whole-file batch (``0``) and a size not known (``None``)."""
+    if (
+        maximum_batch_size is not None
+        and 0 < int(maximum_batch_size) <= SMALL_BATCH_HOUSEHOLDS
+    ):
+        return SMALL_BATCH_WORKER_PEAK_BYTES
+    return WORKER_PEAK_BYTES
+
 
 #: Units a worker runs before a fresh worker takes its place. A reform unit is
 #: one reformed simulation's passes (one pass for every shipped consumer).
@@ -476,6 +514,11 @@ class PostExportWorkerPlan:
         chosen_by: ``"formula"``, or ``MICROCOSM_POST_EXPORT_WORKERS=<value>``.
         total_memory_bytes: The machine's or container's memory.
         usable_cores: The cores this process may use.
+        maximum_batch_size: The largest household batch the scoring plans
+            for (the build's recorded maximum, or the probe's), ``0`` for a
+            whole-file batch, ``None`` when not known.
+        worker_peak_bytes: One worker's planned peak for that batch size
+            (:func:`worker_peak_bytes`).
         memory_cap_bytes: Each worker's memory-footprint cap; ``None`` when
             serial.
         max_units_per_worker: Units a worker runs before it is replaced;
@@ -489,6 +532,8 @@ class PostExportWorkerPlan:
     usable_cores: int
     memory_cap_bytes: int | None
     max_units_per_worker: int | None
+    maximum_batch_size: int | None = None
+    worker_peak_bytes: int = WORKER_PEAK_BYTES
 
     @property
     def budget_bytes(self) -> int:
@@ -500,7 +545,7 @@ class PostExportWorkerPlan:
         """This process's planned peak plus every worker's."""
         if self.workers is None:
             return None
-        return PARENT_PEAK_BYTES + self.workers * WORKER_PEAK_BYTES
+        return PARENT_PEAK_BYTES + self.workers * self.worker_peak_bytes
 
     def pool_settings(self) -> WorkerPoolSettings | None:
         """The shared pool's settings; ``None`` when serial. Workers inherit
@@ -521,6 +566,8 @@ class PostExportWorkerPlan:
             "workers": self.workers,
             "total_memory_bytes": self.total_memory_bytes,
             "usable_cores": self.usable_cores,
+            "maximum_batch_size": self.maximum_batch_size,
+            "worker_peak_bytes": self.worker_peak_bytes,
             "budget_bytes": self.budget_bytes,
             "planned_peak_bytes": self.planned_peak_bytes,
             "memory_cap_bytes": self.memory_cap_bytes,
@@ -540,12 +587,20 @@ class PostExportWorkerPlan:
             )
         planned, budget = self.planned_peak_bytes, self.budget_bytes
         against = "above" if planned > budget else "within"
+        batches = self.maximum_batch_size
+        if batches is None:
+            batch_size = "batch size not known"
+        elif batches == 0:
+            batch_size = "one batch of the whole file"
+        else:
+            batch_size = f"batches of up to {batches:,} households"
         return (
             f"Post-export scoring: up to {self.workers} pool worker"
             f"{'' if self.workers == 1 else 's'} ({self.chosen_by}; {machine}). "
             f"Planned peak {_gib(planned)} ({_gib(PARENT_PEAK_BYTES)} for this "
-            f"process, {_gib(WORKER_PEAK_BYTES)} per worker), {against} the "
-            f"budget of {_gib(budget)} (75% of memory). Each worker is capped at "
+            f"process, {_gib(self.worker_peak_bytes)} per worker for "
+            f"{batch_size}), {against} the budget of {_gib(budget)} (75% of "
+            "memory). Each worker is capped at "
             f"{_gib(self.memory_cap_bytes)} and replaced after "
             f"{self.max_units_per_worker} units."
         )
@@ -575,19 +630,23 @@ def plan_post_export_workers(
     *,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
+    maximum_batch_size: int | None = None,
 ) -> PostExportWorkerPlan:
     """Choose the post-export pool's workers and limits for this machine.
 
-    - Workers: ``min(usable cores - 1, floor((0.75 * memory - 3 GiB) / 5 GiB))``,
+    With W, one worker's planned peak for ``maximum_batch_size``
+    (:func:`worker_peak_bytes`: 6 GiB for batches of up to 2,000 households,
+    8 GiB otherwise):
+
+    - Workers: ``min(usable cores - 1, floor((0.75 * memory - 6 GiB) / W))``,
       at least one, unless ``MICROCOSM_POST_EXPORT_WORKERS`` names a count
       (``1`` is one pool worker, a process of its own) or ``serial``.
     - A memory term below one means no room for this process and one worker
       within the budget, which is refused unless the variable names a count
       or ``serial``.
-    - Each worker is capped at ``max(5 GiB, (0.75 * memory - 3 GiB) /
-      workers)`` of memory footprint and replaced after
-      :data:`UNITS_PER_WORKER` units; it inherits this process's thread
-      variables.
+    - Each worker is capped at ``max(W, (0.75 * memory - 6 GiB) / workers)``
+      of memory footprint and replaced after :data:`UNITS_PER_WORKER` units;
+      it inherits this process's thread variables.
 
     ``total_memory_bytes`` and ``usable_cores`` replace the machine's readings
     (:mod:`microcosm.build.host_resources`), for tests.
@@ -606,6 +665,7 @@ def plan_post_export_workers(
         usable_cores if usable_cores is not None else host_resources.usable_cores()
     )
     room = memory * 3 // 4 - PARENT_PEAK_BYTES
+    per_worker = worker_peak_bytes(maximum_batch_size)
     if requested == "serial":
         return PostExportWorkerPlan(
             serial=True,
@@ -615,14 +675,16 @@ def plan_post_export_workers(
             usable_cores=cores,
             memory_cap_bytes=None,
             max_units_per_worker=None,
+            maximum_batch_size=maximum_batch_size,
+            worker_peak_bytes=per_worker,
         )
     if requested is None:
-        memory_term = room // WORKER_PEAK_BYTES
+        memory_term = room // per_worker
         if memory_term < 1:
             raise PostExportWorkersError(
                 f"There is no room for post-export scoring on this machine: "
                 f"this process and one pool worker need "
-                f"{_gib(PARENT_PEAK_BYTES + WORKER_PEAK_BYTES)} within the memory "
+                f"{_gib(PARENT_PEAK_BYTES + per_worker)} within the memory "
                 f"budget, 75% of {_gib(memory)}, which is {_gib(memory * 3 // 4)}. "
                 f"Set {POST_EXPORT_WORKERS_VARIABLE} to a number of workers, or "
                 "to serial to score in this process alone, to run it anyway."
@@ -638,6 +700,8 @@ def plan_post_export_workers(
         chosen_by=chosen_by,
         total_memory_bytes=memory,
         usable_cores=cores,
-        memory_cap_bytes=max(WORKER_PEAK_BYTES, room // workers),
+        memory_cap_bytes=max(per_worker, room // workers),
         max_units_per_worker=UNITS_PER_WORKER,
+        maximum_batch_size=maximum_batch_size,
+        worker_peak_bytes=per_worker,
     )

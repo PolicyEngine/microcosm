@@ -1355,15 +1355,25 @@ def test_a_pooled_probe_writes_the_serial_probes_files_and_times_its_workers(
     assert {(row["stage"], row["label"]) for row in pooled_passes} == {
         (row["stage"], row["label"]) for row in serial_passes
     }
-    assert all(row["process"] == "pool worker" for row in pooled_passes)
-    assert os.getpid() not in {row["worker_pid"] for row in pooled_passes}
+    # The baseline passes ran in this process, as in the serial probe; the
+    # workers ran the reform passes.
+    assert all(row["process"] == "certifying process" for row in serial_passes)
+    assert all(row["failed"] is False for row in [*serial_passes, *pooled_passes])
+    in_workers = [row for row in pooled_passes if row["process"] == "pool worker"]
+    here = [row for row in pooled_passes if row["process"] == "certifying process"]
+    assert len(in_workers) + len(here) == len(pooled_passes)
+    assert here and not any(row["reform"] for row in here)
+    assert in_workers and all(row["reform"] for row in in_workers)
+    assert [(row["stage"], row["label"]) for row in here] == [
+        (row["stage"], row["label"]) for row in serial_passes if not row["reform"]
+    ]
+    assert os.getpid() not in {row["worker_pid"] for row in in_workers}
     assert all(
-        row["cpu_seconds"] >= 0 and row["worker_peak_rss_gib"] > 0
-        for row in pooled_passes
+        row["cpu_seconds"] >= 0 and row["worker_peak_rss_gib"] > 0 for row in in_workers
     )
     smoke_timing = pooled["stages"]["reform_coverage_smoke"]["timing"]
     assert smoke_timing["worker_passes"] == sum(
-        row["stage"] == "reform_coverage_smoke" for row in pooled_passes
+        row["stage"] == "reform_coverage_smoke" for row in in_workers
     )
     assert smoke_timing["worker_cpu_seconds"] > 0
     assert serial["stages"]["reform_coverage_smoke"]["timing"]["worker_passes"] == 0
@@ -1501,6 +1511,33 @@ def test_engine_options_and_pool_settings_are_not_given_together(
         post_export_pooling=pooling,
     )
     assert probe.scorer_options == {}
+
+
+def test_the_probe_registers_the_held_out_reports_certification_registers(
+    probe_tool, builder, fake_reforms, chain, tmp_path, monkeypatch
+) -> None:
+    """The probe takes the held-out reports from the release tool's
+    ``_post_export_holdout_consumers``, the list certification registers, so
+    its merged pass follows certification's when a report is added or
+    removed, and the probe names no held-out module itself."""
+    frame, path, receipt, _ = chain
+    monkeypatch.setattr(builder, "installed_us_engine", lambda: fixture_engine(frame))
+    monkeypatch.setattr(
+        builder,
+        "_post_export_holdout_consumers",
+        lambda: {"medicare_irmaa_holdout": builder._medicare_irmaa_holdout_consumer},
+    )
+    report, _ = run_fixture_probe(
+        probe_tool,
+        builder,
+        path,
+        tmp_path / "probe",
+        receipt=receipt,
+        stages=("demographics",),
+    )
+    record = report["stages"]["open_scorer"]
+    assert record["registered_consumers"] == ["demographics", "medicare_irmaa_holdout"]
+    assert record["unregistered_consumers"] == {}
 
 
 def test_a_held_out_report_whose_dry_run_fails_is_recorded(
