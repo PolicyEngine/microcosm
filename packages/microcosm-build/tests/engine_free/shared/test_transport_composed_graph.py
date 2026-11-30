@@ -1968,11 +1968,20 @@ def test_preflight_resolves_empty_knobs_only_once(tmp_path, monkeypatch):
     assert len(views) == 1
     assert selections == [None]
 
-    # Activation also resolves the target resource later, so only the walk above
-    # has an exact call count.
+    # Activation resolves the default view again for the target resource, so count
+    # its calls to the walk and check what every resolution selects.
+    walk = compose_module.reference_profile_views
+    walked = []
+
+    def recording_walk(spec):
+        walked.append(spec)
+        return walk(spec)
+
+    monkeypatch.setattr(compose_module, "reference_profile_views", recording_walk)
     selections.clear()
     with pytest.raises(ValueError, match="Transport spec is not activated"):
         validate_transport_activation(spec)
+    assert len(walked) == 1
     assert selections
     assert all(selection is None for selection in selections)
 
@@ -2126,7 +2135,7 @@ def _run_prepare(node, incomes):
 
 
 def _positive_payment_preparation(payments):
-    """Run the existing preparation kernel on invented comparator payments."""
+    """Run the preparation kernel on invented payments; ids differ from positions."""
     bindings = {
         "schema_version": 1,
         "required_inputs": {"family": ["weekly_payment"]},
@@ -2159,7 +2168,10 @@ def _positive_payment_preparation(payments):
             node=node,
             tables={
                 "family": pd.DataFrame(
-                    {"family_id": range(len(payments)), "weekly_payment": payments}
+                    {
+                        "family_id": range(100, 100 + len(payments)),
+                        "weekly_payment": payments,
+                    }
                 )
             },
             weights={},
@@ -2183,7 +2195,7 @@ def test_h1_positive_payment_producer_counts_recipients_and_h2_annualises_dollar
     receipt = json.loads(result.artifacts["preparation"])
     assert receipt["bindings"]["columns"][0]["predicates"][0]["operator"] == "gt"
     # Check the producer's ids, then assign by position whatever the table index.
-    assert indicator.index.tolist() == family["family_id"].tolist()
+    assert indicator.index.tolist() == list(range(100, 100 + len(family)))
     family["positive_payment"] = indicator.to_numpy()
 
     references = reference_document(
@@ -2955,14 +2967,18 @@ def test_packaged_holdout_references_are_disjoint_from_calibration_references(
 ):
     spec = load_transport_spec("nz")
 
-    def names(resource):
+    def values(resource, key):
         rows = spec["resources"][resource]["target_references"]
-        return {row["name"] for row in rows}
+        return {row[key] for row in rows}
 
-    calibration = names("target_references") | names("precal_references")
-    holdout = names("holdout_references")
-    assert calibration and holdout
-    assert holdout.isdisjoint(calibration)
+    # A calibration row could hold a holdout measure under another name.
+    for key in ("name", "measure"):
+        calibration = values("target_references", key) | values(
+            "precal_references", key
+        )
+        holdout = values("holdout_references", key)
+        assert calibration and holdout
+        assert holdout.isdisjoint(calibration | values("mass_references", key))
     _precalibration_guard_variant(spec, guard, monkeypatch)
     assert _precalibration_outcome(_precalibration_reference_guard, spec) is None
     compose_module.validate_transport_calibration_ancestry(spec)
