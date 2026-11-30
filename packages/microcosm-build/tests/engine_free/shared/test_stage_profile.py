@@ -479,6 +479,7 @@ def test__given_failing_stage__then_failure_is_recorded_and_reraised(
     # When
     with pytest.raises(ValueError, match="stage exploded"):
         with profile_stage("b", tmp_path, sample_interval_seconds=0.001):
+            assert len(_profiler_threads_alive("b")) == 1
             raise ValueError("stage exploded")
 
     # Then
@@ -675,7 +676,7 @@ def test__given_exit_rss_failure__then_sampler_thread_is_still_cleaned_up(
     # When
     with pytest.raises(RuntimeError, match="exit RSS unavailable"):
         with profile_stage("c", tmp_path, sample_interval_seconds=0.001):
-            pass
+            assert len(_profiler_threads_alive("c")) == 1
 
     # Then
     assert _profiler_threads_alive("c") == []

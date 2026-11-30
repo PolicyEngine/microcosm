@@ -465,11 +465,37 @@ def test_a_module_created_after_a_failed_lookup_is_found(tmp_path, monkeypatch) 
         _forget("g5b_rel")
 
 
-def test_the_closure_never_resolves_an_imported_name_by_case() -> None:
+def test_the_closure_never_resolves_an_imported_name_by_case(
+    tmp_path, monkeypatch
+) -> None:
     """``from microcosm.fit import QRF`` must not resolve to ``qrf.py``."""
 
     from microcosm.build.gate_battery import DEFAULT_REGISTRY
 
+    assert DEFAULT_REGISTRY
     for binding in DEFAULT_REGISTRY.values():
         _, sources = describe(binding)
+        assert type(binding).__module__ in sources
         assert not [name for name in sources if name.split(".")[-1][:1].isupper()]
+
+    # No statement imports qrf.py: only a lookup that ignores case reaches it.
+    files = {
+        "g5b_rel/__init__.py": "from .helper import QRF\n",
+        "g5b_rel/helper.py": "class QRF:\n    pass\n",
+        "g5b_rel/qrf.py": "VALUE = 9\n",
+        "g5b_rel/gates_mod.py": (
+            "from g5b_rel import QRF\n\n\n"
+            "def gate(*, frame, min_persons):  # pragma: no cover\n"
+            "    return QRF\n"
+        ),
+    }
+    # Python itself ignores case on macOS and Windows when this is set.
+    monkeypatch.delenv("PYTHONCASEOK", raising=False)
+    importlib, _ = _probe_package(tmp_path, monkeypatch, files)
+    try:
+        module = importlib.import_module("g5b_rel.gates_mod")
+        _, sources = describe(FunctionBinding(name="support", gate=module.gate))
+        names = {name for name in sources if name.startswith("g5b_rel")}
+        assert names == {"g5b_rel", "g5b_rel.gates_mod", "g5b_rel.helper"}
+    finally:
+        _forget("g5b_rel")
