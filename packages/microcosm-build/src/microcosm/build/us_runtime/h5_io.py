@@ -665,15 +665,17 @@ def require_declared_location_clones(
     consumer: str,
     expected_sha256: str | None = None,
 ) -> None:
-    """Refuse a location-cloned base without every copy its H5 declares.
+    """Refuse a location-cloned base whose largest index differs from its H5's K - 1.
 
     ``block_location.clone_frame_for_location`` numbers the location copies
     ``0..K-1`` on every entity table, and ``build_us_puf_support_base.py``
     writes ``K`` to the H5 root attribute ``populace_location_clones``. The
     warm-start and capital-gains-tail checks take ``K`` from the largest index,
     so they read a base in which no unit has its highest copy as ``K - 1``
-    copies of every unit. Call this on a base before those checks. A file that
-    a selection wrote can lack copies, so the generic loaders do not call it.
+    copies of every unit. Call this on a base before those checks. It compares
+    the largest index on each non-empty entity table with ``K - 1`` and does not
+    count a unit's copies. A file that a selection wrote can lack copies, so the
+    generic loaders do not call it.
 
     A frame with no location column returns before the file is opened.
     ``expected_sha256`` is the digest of the bytes the caller read the tables

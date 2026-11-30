@@ -583,9 +583,9 @@ def assert_puf_capital_gains_tail_survives_selection(
             "calibration."
         )
     if located and len(base_tail):
-        # K comes from the largest index. The release build and its preflight
-        # first compare that index with the K the base H5 declares
-        # (h5_io.require_declared_location_clones).
+        # K comes from the largest index. For a base H5 that is not a stacked
+        # pool, the release build and its preflight first compare that index
+        # with the K the H5 declares (h5_io.require_declared_location_clones).
         clones = 1 + int(
             location_clone_index_series(base_tax_unit, entity="tax_unit").max()
         )

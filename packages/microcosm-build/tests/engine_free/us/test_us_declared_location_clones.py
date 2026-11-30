@@ -1,12 +1,14 @@
-"""A located base must hold every location copy its H5 declares (#1814)."""
+"""A located base's largest location clone index must match its H5's K (#1814)."""
 
 from __future__ import annotations
 
 import ast
 import hashlib
+import os
 from pathlib import Path
 
 import h5py
+import numpy as np
 import pytest
 
 import microcosm.build.us_runtime.l0_refit_export as l0_refit_export
@@ -47,8 +49,8 @@ def _without_copy(frame: Frame, index: int) -> Frame:
     return frame.select(household_person_mask(frame, (copies != index).to_numpy()))
 
 
-def _write_h5(tmp_path: Path, declared: object) -> Path:
-    path = tmp_path / "base.h5"
+def _write_h5(tmp_path: Path, declared: object, name: str = "base.h5") -> Path:
+    path = tmp_path / name
     with h5py.File(path, mode="w") as h5:
         if declared is not None:
             h5.attrs[POPULACE_LOCATION_CLONES_ATTR] = declared
@@ -70,11 +72,13 @@ def test_a_k1_base_is_not_opened(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("clones", [2, 3])
-@pytest.mark.parametrize("encode", [str, lambda clones: str(clones).encode()])
+@pytest.mark.parametrize("stored_as", [str, np.bytes_])
 def test_a_base_with_every_declared_copy_passes(
-    tmp_path: Path, clones: int, encode
+    tmp_path: Path, clones: int, stored_as: type
 ) -> None:
-    path = _write_h5(tmp_path, encode(clones))
+    path = _write_h5(tmp_path, stored_as(str(clones)))
+    with h5py.File(path, mode="r") as h5:
+        assert type(h5.attrs[POPULACE_LOCATION_CLONES_ATTR]) is stored_as
 
     require_declared_location_clones(
         _base(clones), path, consumer=_CONSUMER, expected_sha256=_sha256(path)
@@ -145,12 +149,21 @@ def test_partial_location_columns_are_refused_before_the_file_is_opened(
         )
 
 
-def test_a_base_replaced_after_its_tables_were_read_is_refused(
-    tmp_path: Path,
+def test_a_base_replaced_as_its_count_is_read_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The replacement declares the tables' K, so only its digest can refuse it."""
+
     path = _write_h5(tmp_path, "3")
     read_as = _sha256(path)
-    _write_h5(tmp_path, "2")
+    replacement = _write_h5(tmp_path, "2", name="replacement.h5")
+    open_h5 = h5py.File
+
+    def replace_then_open(name, *args, **kwargs):
+        os.replace(replacement, path)
+        return open_h5(name, *args, **kwargs)
+
+    monkeypatch.setattr(h5py, "File", replace_then_open)
 
     with pytest.raises(ValueError, match="changed while being read"):
         require_declared_location_clones(
@@ -182,16 +195,22 @@ def test_the_preflight_base_load_refuses_a_base_without_its_highest_copy(
 
 
 def test_the_release_build_checks_its_base_before_the_tail_check() -> None:
-    """The call follows the base load and binds the digest of the bytes read."""
+    """The call binds the digest of the bytes read and precedes the tail check."""
 
     path = _TEST_PATHS.repository / "tools/build_us_fiscal_refresh_release.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    (branch,) = [
+    (main,) = [
         node
-        for node in ast.walk(tree)
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    ]
+    (index,) = [
+        index
+        for index, node in enumerate(main.body)
         if isinstance(node, ast.If)
         and ast.unparse(node.body[0]).startswith("base_frame = _load_frame(")
     ]
+    branch, tail_check = main.body[index : index + 2]
 
     assert ast.unparse(branch.test) == "pool_frame is None"
     assert [ast.unparse(statement) for statement in branch.body] == [
@@ -200,3 +219,7 @@ def test_the_release_build_checks_its_base_before_the_tail_check() -> None:
         "consumer='US fiscal refresh release builder base H5', "
         "expected_sha256=base_dataset_sha256)",
     ]
+    assert ast.unparse(tail_check) == (
+        "capital_gains_tail_presence = _shadow_tail_survival("
+        "'us_national_capital_gains_tail_presence', base_frame, base_frame)"
+    )
