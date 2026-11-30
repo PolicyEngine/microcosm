@@ -487,7 +487,25 @@ def _evidence(manifest: RunManifest, store: ContentStore, out: Path) -> dict:
     return inventory
 
 
-def _run(graph: Graph, registry, sources, store, resume) -> RunManifest:
+def _run(
+    graph: Graph,
+    registry,
+    sources,
+    store,
+    resume,
+    *,
+    retain_populations: Sequence[str] | None = None,
+) -> RunManifest:
+    """Run one pass of the graph.
+
+    ``retain_populations`` names the population versions the caller may read
+    from the returned manifest, as ``run_graph`` takes them: the run frees
+    every other version once its last reader has run. ``None`` keeps them all.
+    It changes no node's input, key, receipt content or cache record, and
+    manifest JSON carries no population. Wall times can still differ, as they
+    do between any two runs.
+    """
+
     used = {name for node in graph.nodes for name in node.sources}
     compiled = compile_graph(graph)
     return run_graph(
@@ -496,6 +514,7 @@ def _run(graph: Graph, registry, sources, store, resume) -> RunManifest:
         store=store,
         kernels=registry.kernels,
         resume=resume,
+        retain_populations=retain_populations,
         _population_observer=_mass_log_unchanged(compiled),
         # The observer keeps only record reprs and changes nothing.
         _population_observer_detach=False,
@@ -663,14 +682,34 @@ def execute_transport_graph(
     materialize_bytes(
         graph_to_json(graph).encode("utf-8"), _destination(output, "graph.json")
     )
+    # Checkpoint and terminal passes write only their manifests' JSON, so they
+    # keep no population. The prepare pass keeps the one version the skeleton
+    # H5 is written from, and none under ``require``, which only validates the
+    # existing H5. The final pass keeps every version, because the explorer
+    # reads them and callers receive its manifest.
     for label, endpoint in checkpoints:
-        manifest = _run(through(graph, endpoint), registry, supplied, store, current)
+        manifest = _run(
+            through(graph, endpoint),
+            registry,
+            supplied,
+            store,
+            current,
+            retain_populations=(),
+        )
         materialize_bytes(
             manifest.to_json_bytes(), _destination(output, f"checkpoint-{label}.json")
         )
         current = later
 
-    prepared = _run(through(graph, prepare.id), registry, supplied, store, current)
+    version = compiled.versions[prepare.id]
+    prepared = _run(
+        through(graph, prepare.id),
+        registry,
+        supplied,
+        store,
+        current,
+        retain_populations=() if resume == "require" else (version,),
+    )
     descriptor_bytes = store.load_bytes(
         prepared.nodes[prepare.id].opaque_artifacts["export_descriptor"]
     )
@@ -687,7 +726,6 @@ def execute_transport_graph(
             "--resume require needs the skeleton H5 of the stored run."
         )
     else:
-        version = compiled.versions[prepare.id]
         _materialize_deterministic_export(
             prepared.populations[version], json.loads(descriptor_bytes), exported
         )
@@ -696,8 +734,17 @@ def execute_transport_graph(
         prepared.to_json_bytes(),
         _destination(output, "checkpoint-export-prepared.json"),
     )
+    # Drop the prepared population before the next pass starts.
+    del prepared
     for index, (label, endpoint) in enumerate(terminals):
-        manifest = _run(through(graph, endpoint), registry, supplied, store, later)
+        manifest = _run(
+            through(graph, endpoint),
+            registry,
+            supplied,
+            store,
+            later,
+            retain_populations=(),
+        )
         materialize_bytes(
             manifest.to_json_bytes(),
             _destination(output, f"checkpoint-{label}-{index}.json"),
