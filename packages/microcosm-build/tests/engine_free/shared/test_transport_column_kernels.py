@@ -1234,6 +1234,10 @@ def test_take_up_refuses_undetermined_even_when_rate_zero_and_keeps_existing_exc
     for row in contract["programs"]:
         row["exclude_columns"] = ["existing_receipt"]
     out, _ = assign_receipts(person, contract)
+    assert list(out.columns) == [
+        "person_id",
+        *(program["output"] for program in contract["programs"]),
+    ]
     assert out["person_id"].tolist() == [7]
     for program in contract["programs"]:
         assert out[program["output"]].tolist() == [False]
