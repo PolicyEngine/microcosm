@@ -994,9 +994,7 @@ reads nor writes one (microcosm#1794).
   under `releases/` outside a build folder, and every dataset file (`.h5`,
   `.hdf5`, `.npz`) at the repository's root. It kept `releases.json`, every
   build folder the record lists, the other root files and every directory
-  outside `releases/`, and it refused a repository without `releases.json`,
-  one that still had a `latest*.json` pointer file, and a build folder the
-  record did not list. Each tagged build stays readable at its tag, and each
+  outside `releases/`. Each tagged build stays readable at its tag, and each
   deleted file stays in `main`'s history. The tool was removed once BE had
   moved.
 - **The pointer files.** Nothing reads or writes a pointer file. The tagged
@@ -1009,9 +1007,9 @@ reads nor writes one (microcosm#1794).
   loader's fallback to them, the readers `latest_release`,
   `latest_line_release` and `latest_evidence_release`, and the payload
   builders `latest_pointer_payload`, `line_pointer_payload` and
-  `latest_evidence_pointer_payload`. The switch tool read each repository's
-  pointer files once, to set each release's current build and the record's
-  `default`.
+  `latest_evidence_pointer_payload`. Before it was removed, the one-time
+  switch tool read each repository's pointer files once, to set each
+  release's current build and the record's `default`.
 - **The registry.** `microcosm.data.registry.REGISTRY` maps `(country, year,
   variant)` to a `DatasetSpec`. Each names the Hub repository, the dataset
   file, the engine class, and the `release` the loader reads through
@@ -1141,7 +1139,8 @@ work.
   - *The default.* The loader takes each country's default release from the
     registry. `releases.json` also names a `default`: the one-time switch
     tool set it once in each of the US, UK and BE repositories, nothing in
-    this repository sets it now, and no loader reads it. The gap: no check at
+    this repository sets it in a live record now (the fixture generator sets
+    it only in the C5 golden records), and no loader reads it. The gap: no check at
     publication confirms that the record's `default` agrees with the registry,
     and nothing here sets it for a new repository, such as AM's or NZ's.
   - *The evidence release.* Its builds answer to
