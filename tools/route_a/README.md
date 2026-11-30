@@ -252,16 +252,16 @@ their reform passes in a pool of worker processes sized from the machine;
 18.7 GiB, certification refuses to start without it. The stage's 110 GiB RSS
 cap counts the workers too, and the worker count is not sized to it: the
 plan's peak is 6 GiB plus 8 GiB per worker (94 GiB for 11 workers on the 128
-GiB build Mac), so on a machine where the formula gives more than 13 workers
-(about 158 GiB and 15 usable cores or more), set
-`MICROCOSM_POST_EXPORT_WORKERS` to 13 or fewer. The 6 GiB is a plan, not a
-full-size measurement (a 12% subsample at certification's batch size gave
-4.05 GiB): the certifying process runs every
+GiB build Mac). 13 workers would plan exactly 110 GiB, so on a machine where
+the formula gives more than 12 (about 147 GiB and 14 usable cores or more),
+set `MICROCOSM_POST_EXPORT_WORKERS` to 12 or fewer (102 GiB planned). The
+6 GiB is a plan, not a full-size measurement (a 12% subsample at
+certification's batch size gave 4.05 GiB): the certifying process runs every
 baseline pass before the workers start, and nothing has yet measured what
-those passes leave resident at full size (after a failed shared baseline
-pass it also holds every stage's own baseline values). Each run's
-manifests record it: the `post_export_scoring` `execution` record holds the
-process's footprint when the workers started.
+those passes leave resident at full size (after a failed shared baseline pass
+it also holds every stage's own baseline values). Each run's manifests record
+it: the `post_export_scoring` `execution` record holds the process's
+footprint when the workers started.
 
 The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for admission and
 retries a supervisor admission race every five minutes. Every config includes

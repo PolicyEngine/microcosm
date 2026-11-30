@@ -560,8 +560,8 @@ one Microsimulation over the whole file.
     open no reform starts no pool.
   - Why: the worker cap is sized for reform passes. In the pooled export
     probe on a 5% sample of a published file (27 November), a baseline pass
-    over one batch of 2,000 households went over the 5.25 GiB cap on every
-    attempt, the shared pass at 5.37 and 5.38 GiB and the smoke's own pass
+    over one batch of 2,000 households went over the 5.25 GiB cap that
+    machine then had on every attempt, the shared pass at 5.37 and 5.38 GiB and the smoke's own pass
     at 5.43 and 5.34 GiB, while the reform passes peaked at 1.35 to 2.00
     GiB. Certification's batches are up to 5,000 households.
   - A worker reads each batch from the scorer's batch file, refusing one that
