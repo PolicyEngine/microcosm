@@ -874,7 +874,7 @@ def test_certification_plans_each_worker_for_the_build_s_batch_size(
     for payload in ({"post_export_scoring_plan": failed}, {}):
         assert builder._recorded_maximum_batch_size(record(payload)) is None
     pooling = builder._post_export_pooling_from_environment(
-        {}, total_memory_bytes=128 * GIB, usable_cores=18, max_batch_households=2000
+        {}, total_memory_bytes=128 * GIB, usable_cores=18, maximum_batch_size=2000
     )
     assert pooling.settings.workers == 15
     assert pooling.settings.memory_cap_bytes == 6 * GIB
@@ -906,7 +906,7 @@ def test_certification_chooses_its_workers_before_it_places_the_build(
     ]
     assert ast.unparse(assignment.value) == (
         "_post_export_pooling_from_environment("
-        "max_batch_households=_recorded_maximum_batch_size(record))"
+        "maximum_batch_size=_recorded_maximum_batch_size(record))"
     )
     calls = [
         node
@@ -938,7 +938,7 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
         and [ast.unparse(target) for target in node.targets] == ["post_export_pooling"]
     ]
     assert ast.unparse(assignment.value) == (
-        "post_export_pooling_for(stages, max_batch_households=args.batch_size)"
+        "post_export_pooling_for(stages, maximum_batch_size=args.batch_size)"
     )
     (report,) = [
         node
@@ -965,9 +965,9 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
     )
     assert calls == []
     assert probe_tool.post_export_pooling_for(
-        ("demographics",), Recording(), max_batch_households=2_000
+        ("demographics",), Recording(), maximum_batch_size=2_000
     ) == ("pooling")
-    assert calls == [{"max_batch_households": 2_000}]
+    assert calls == [{"maximum_batch_size": 2_000}]
     (call,) = [
         node
         for node in ast.walk(ast.parse(source))
