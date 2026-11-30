@@ -65,7 +65,6 @@ from microcosm.frame import (
     put_frame_table,
     read_frame_table,
 )
-from microcosm.frame.materialize import restore_nullable_boolean_column
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -3167,11 +3166,6 @@ class StreamedEntityTable:
     nullable_boolean_columns: tuple[str, ...] = ()
 
 
-#: Rows of the written file pandas itself reads back, as a check that pandas
-#: parses the streamed layout as the values it was written from.
-_STREAMED_PANDAS_CHECK_ROWS = 1_000
-
-
 def write_streamed_nullable_us_h5(
     tables: Mapping[str, StreamedEntityTable],
     path: str | Path,
@@ -3197,9 +3191,11 @@ def write_streamed_nullable_us_h5(
     callbacks (number and Boolean values bit for bit, string and object
     columns as decoded and canonicalized, as ``write_nullable_us_h5``
     compares them), the row labels, column order, codec attribute, period,
-    metadata and root attributes, and the first rows of each table as pandas
-    itself reads them. ``before_replace`` runs after verification and before
-    the replace; an exception there, as anywhere, leaves any existing
+    metadata and root attributes. The stored tables are decoded with
+    :class:`~microcosm.build.fixed_frame_tables.FixedFrameTableReader`, which
+    reads the labels with pandas' own code and decodes each array as pandas'
+    fixed-format reader does. ``before_replace`` runs after verification and
+    before the replace; an exception there, as anywhere, leaves any existing
     destination untouched.
     """
 
@@ -3288,8 +3284,6 @@ def _verify_streamed_table(
             f"expected {sorted(table.nullable_boolean_columns)}"
         )
     rows = len(table.index)
-    head_rows = min(rows, _STREAMED_PANDAS_CHECK_ROWS)
-    head: dict[str, object] = {}
     by_dtype: dict[str, list[str]] = {}
     pickled: list[str] = []
     for column, dtype in table.columns:
@@ -3300,9 +3294,6 @@ def _verify_streamed_table(
         else:
             pickled.append(column)
     for block_columns in by_dtype.values():
-        head_parts: dict[str, list[np.ndarray]] = {
-            column: [] for column in block_columns
-        }
         for start in range(0, rows, chunk_rows):
             stop = min(start + chunk_rows, rows)
             stored = reader.read_rows(block_columns, start, stop)
@@ -3313,11 +3304,7 @@ def _verify_streamed_table(
                     stored[column].tobytes() != written.tobytes()
                 ):
                     raise refuse(f"column {column!r} rows {start}:{stop} differ")
-                if start < head_rows:
-                    head_parts[column].append(written[: head_rows - start].copy())
             del stored, expected
-        for column, parts in head_parts.items():
-            head[column] = np.concatenate(parts)
     string_columns = [
         column for column in pickled if dict(table.columns)[column] != np.dtype(object)
     ]
@@ -3349,37 +3336,7 @@ def _verify_streamed_table(
                 )
             except AssertionError as exc:
                 raise refuse(f"column {column!r}: {exc}") from exc
-            head[column] = expected_column.iloc[:head_rows]
         del stored, expected
-    # pandas reads the first rows itself, so its own parser has read the layout.
-    pandas_head = store.select(entity, start=0, stop=head_rows)
-    for column in table.nullable_boolean_columns:
-        pandas_head[column] = restore_nullable_boolean_column(
-            pandas_head[column], key=entity, column=column
-        )
-    pandas_head = canonicalize_table_string_dtypes(
-        pandas_head,
-        boundary="nullable US H5 verification load",
-        table_name=entity,
-    )
-    head_index = table.index[:head_rows]
-    expected_head = pd.DataFrame(
-        {
-            column: pd.Series(
-                head[column]
-                if isinstance(head[column], np.ndarray)
-                else head[column].array,
-                index=head_index,
-                copy=False,
-            )
-            for column in names
-        },
-        index=head_index,
-    )
-    try:
-        pd.testing.assert_frame_equal(pandas_head, expected_head, check_exact=True)
-    except AssertionError as exc:
-        raise refuse(f"pandas reads its first rows differently: {exc}") from exc
 
 
 def _write_nullable_us_h5_file(

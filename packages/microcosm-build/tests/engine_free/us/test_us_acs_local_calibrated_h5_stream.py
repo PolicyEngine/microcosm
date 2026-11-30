@@ -674,12 +674,9 @@ def test_calibrated_write_peak_memory_does_not_grow_with_the_person_table(
     share of them: it holds row ranges, the listed person columns and the
     other tables, not the person table."""
 
-    import microcosm.build.us_runtime.h5_io as h5_io
-
     module = _load_tool_module()
     _install_stand_ins(module, monkeypatch)
     monkeypatch.setattr(module, "_CALIBRATED_EXPORT_RANGE_BYTES", 256 * 1024)
-    monkeypatch.setattr(h5_io, "_STREAMED_PANDAS_CHECK_ROWS", 100)
     narrow = _traced_peaks(
         module, monkeypatch, tmp_path / "narrow", extra_float_columns=50
     )

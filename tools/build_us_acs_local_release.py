@@ -207,6 +207,7 @@ from microcosm.build.us_runtime.acs_local_take_up import (
     with_acs_local_take_up_inputs,
 )
 from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
+    US_HEAD_START_TAKE_UP_COLUMN,
     US_VEHICLES_OWNED_COLUMN,
     US_VEHICLES_VALUE_COLUMN,
 )
@@ -219,6 +220,9 @@ from microcosm.build.us_runtime.acs_local_work_disability import (
     acs_local_work_disability_signal_gate,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
+from microcosm.build.us_runtime.acs_transfer import (
+    ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+)
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.battery_bindings import (
     us_flag_overrides,
@@ -241,13 +245,27 @@ from microcosm.build.us_runtime.gate_shadow import (
     shadow_value,
     tool_gate_shadows_enabled,
 )
+from microcosm.build.us_runtime.hours_worked import (
+    US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.household_batches import (
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
 )
+from microcosm.build.us_runtime.medicare_take_up import (
+    US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.org_wages import (
     US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS,
     require_us_occupation_and_work_experience_inputs,
+)
+from microcosm.build.us_runtime.retired_stored_inputs import (
+    LIVE_WIC_INPUT,
+    RETIRED_PART_B_INPUT,
+    RETIRED_WIC_INPUT,
+)
+from microcosm.build.us_runtime.snap_discretionary_exemption import (
+    US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
 )
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
@@ -3875,10 +3893,13 @@ def _with_live_stored_inputs(frame):
 #: Person columns the calibrated write loads from the staging H5; it copies
 #: every other person column to the calibrated H5 in row ranges without
 #: holding the person table whole (microcosm 1.7 · 3). These are the person
-#: columns the steps between the staging read and the write read; a staging
-#: file without one of them loads without it, as a whole-table read would.
-#: A step that starts reading another person column raises (see
-#: :class:`_PersonTableWithUnloadedColumns`) until it is added here.
+#: columns the steps between the staging read and the write read, taken from
+#: the constants those steps use where they export one; a staging file without
+#: one of them loads without it, as a whole-table read would. Checking for or
+#: reading an unlisted staging column with ``in``, ``[]`` or ``.get`` raises
+#: (see :class:`_PersonTableWithUnloadedColumns`); a check through
+#: ``table.columns`` does not, so a step that checks a column that way must
+#: have it listed here.
 CALIBRATED_EXPORT_PERSON_COLUMNS: tuple[str, ...] = (
     # Frame membership.
     "person_id",
@@ -3888,26 +3909,23 @@ CALIBRATED_EXPORT_PERSON_COLUMNS: tuple[str, ...] = (
     "person_family_id",
     "person_marital_unit_id",
     # Origin tag: every step below, and the per-tag null counts.
-    "person_spine",
+    spine_column("person"),
     # _require_local_hours.
-    "weekly_hours_worked_before_lsr",
-    "hours_worked_last_week",
+    *US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
     # _require_acs_self_employment_identity (age is optional there).
     "SEMP",
     "ADJINC",
     "self_employment_income_before_lsr",
-    "farm_operations_income",
-    "partnership_self_employment_net_earnings",
-    "sstb_self_employment_income_before_lsr",
+    *ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
     "partnership_income",
     "s_corp_income",
     "passive_partnership_s_corp_income",
     "tax_unit_role_input",
     "age",
     # with_acs_local_take_up_inputs (the source identity is optional there).
-    "is_snap_abawd_discretionary_exempt",
-    "takes_up_medicare_if_eligible",
-    "takes_up_head_start_if_eligible",
+    US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
+    *US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
+    US_HEAD_START_TAKE_UP_COLUMN,
     "HINS3",
     "SPORDER",
     "source_year",
@@ -3918,9 +3936,9 @@ CALIBRATED_EXPORT_PERSON_COLUMNS: tuple[str, ...] = (
     # refuse_unassigned_us_esi_premiums.
     *US_ESI_PREMIUMS_OUTPUT_COLUMNS,
     # with_live_stored_inputs.
-    "would_claim_wic",
-    "takes_up_wic_if_eligible",
-    "medicare_part_b_premiums",
+    RETIRED_WIC_INPUT,
+    LIVE_WIC_INPUT,
+    RETIRED_PART_B_INPUT,
 )
 
 #: The most bytes of one row range the calibrated write reads from a staging
@@ -3936,10 +3954,12 @@ _EXPORT_BOUNDARY = "nullable US H5 export"
 class _PersonTableWithUnloadedColumns(pd.DataFrame):
     """The calibrated write's person table, holding some staging columns only.
 
-    Checking for, or reading, a staging person column the table does not hold
-    raises ``KeyError``, so a step that starts reading another person column
-    fails instead of treating the column as absent. Such a column belongs in
-    :data:`CALIBRATED_EXPORT_PERSON_COLUMNS`.
+    ``name in table``, ``table[name]`` (or a list of names) and
+    ``table.get(name)`` raise ``KeyError`` for a staging person column the
+    table does not hold, so a step that starts reading another person column
+    that way fails instead of treating the column as absent. Such a column
+    belongs in :data:`CALIBRATED_EXPORT_PERSON_COLUMNS`. A check through
+    ``table.columns``, ``set(table.columns)`` or ``reindex`` is not caught.
     """
 
     _metadata = ["_unloaded_columns"]
@@ -4035,8 +4055,12 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
     Every other table is read whole. The frame is built as
     ``load_legacy_calibrated_us_h5`` builds it (household weights as typed
     calibrated weights, the denied-content refusal, the string dtype
-    canonicalization), and the whole tables' column names are held to the
-    frame's column-name rules.
+    canonicalization). Its refusals also cover what the narrow person table
+    leaves out: the whole tables' column names are held to the frame's
+    column-name rules first, and every unloaded person string column and
+    object block is decoded and checked as the whole-frame load checked it (a
+    non-Boolean value in a nullable-Boolean column, an object column mixing
+    strings and other values), then dropped.
     """
 
     from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
@@ -4045,6 +4069,11 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
     from microcosm.frame.bundle import validate_entity_column_names
     from microcosm.frame.units import US_SCHEMA
 
+    validate_entity_column_names(
+        US_SCHEMA,
+        {entity: staging.columns(entity) for entity in US_SCHEMA.entities},
+        ("household",),
+    )
     listed = set(CALIBRATED_EXPORT_PERSON_COLUMNS)
     tables = {}
     for entity in US_SCHEMA.entities:
@@ -4069,12 +4098,33 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
     canonicalize_frame_string_dtypes(
         frame, boundary=_STAGING_LOAD_BOUNDARY, in_place=True
     )
-    validate_entity_column_names(
-        US_SCHEMA,
-        {entity: staging.columns(entity) for entity in US_SCHEMA.entities},
-        ("household",),
-    )
+    _check_unloaded_person_objects(staging.readers["person"], listed)
     return frame
+
+
+def _check_unloaded_person_objects(reader, listed: set[str]) -> None:
+    """Decode and check the unloaded person columns pandas stores pickled.
+
+    The whole-frame load refused a nullable-Boolean column holding a
+    non-Boolean value, and an object column mixing strings and other values,
+    in every column, including those the projection then drops. Number and
+    Boolean arrays cannot hold either, so only pickled blocks are read, one at
+    a time.
+    """
+
+    from microcosm.build.serialization_dtypes import canonical_string_series
+
+    for block in reader.pickled_blocks():
+        unloaded = [column for column in block if column not in listed]
+        if not unloaded:
+            continue
+        for column, series in reader.read_columns(unloaded).items():
+            canonical_string_series(
+                series,
+                boundary=_STAGING_LOAD_BOUNDARY,
+                table_name="person",
+                column=column,
+            )
 
 
 def _staged_rows(reader, columns, start: int, stop: int, positions, window: int):
@@ -4386,6 +4436,10 @@ def _streamed_calibrated_tables(
                 )
             del series
 
+    # Everything the fill manifest records has been read: the whole-frame
+    # load refused a changed staging file before writing any record.
+    staging.require_unchanged()
+
     # fill_reviewed_nulls, in its order, on the whole tables.
     _refuse_denied_default_fills(
         {
@@ -4481,12 +4535,20 @@ def _streamed_calibrated_tables(
                 continue
             elif column not in plan.fills:
                 plan.dtypes[column] = plan.reader.dtype(column)
-            else:
+            elif plan.fills[column][1] in (bool, int, float):
+                # The fill casts to the variable's type whatever the values.
                 fill_value, value_type = plan.fills[column]
                 probe = pd.Series([np.nan], dtype=plan.reader.dtype(column))
                 plan.dtypes[column] = _filled_values(
                     probe, fill_value, value_type
                 ).dtype
+            else:
+                # A fill without a cast (an Enum or text default) leaves the
+                # dtype to the values and the export's string conversion; the
+                # column is then stored whole, so read it whole once here.
+                plan.dtypes[column] = plan.finished_staged_series([column])[
+                    column
+                ].dtype
         plan.nullable_boolean_columns = [
             column for column in plan.columns if column in plan.nullable_boolean_columns
         ]
