@@ -81,11 +81,19 @@ def test_support_band(count, expected) -> None:
     assert support_band(count) == expected
 
 
+#: Tools that keep a "<10" label of their own: they read no UK Data Service
+#: records, so the UK floor does not bind them. An entry that no longer writes
+#: the label fails too.
+_US_TOOLS_WITH_THEIR_OWN_LABEL = ("tools/diagnose_us_child_support_gate.py",)
+
+
 def test_no_uk_output_still_withholds_at_ten() -> None:
     """Every UK receipt, gate note and tool withholds through
     ``UK_DISCLOSURE_FLOOR``. One that still writes the old "<10" label stays on
     the floor of ten without anyone noticing, as the SPI pay-floor receipt of
-    microcosm#1426 would if it landed second (the review of microcosm#1422)."""
+    microcosm#1426 would if it landed second (the review of microcosm#1422).
+    The scan covers every tool, so a US tool that keeps its own label is named
+    in ``_US_TOOLS_WITH_THEIR_OWN_LABEL``."""
 
     root = paths_for("microcosm-build").repository
     build = paths_for("microcosm-build").package / "src" / "microcosm" / "build"
@@ -102,7 +110,7 @@ def test_no_uk_output_still_withholds_at_ten() -> None:
         )
         if label.search(path.read_text(encoding="utf-8"))
     )
-    assert writers == []
+    assert writers == sorted(_US_TOOLS_WITH_THEIR_OWN_LABEL)
 
 
 #: Every ten the guard finds that is not a floor of ten on survey records:
