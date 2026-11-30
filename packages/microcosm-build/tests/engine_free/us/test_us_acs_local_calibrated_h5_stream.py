@@ -1142,3 +1142,30 @@ def test_a_codec_listed_number_column_is_refused_at_load(tmp_path, monkeypatch) 
             args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
         )
     assert not Path(args.out_h5).exists()
+
+
+def test_the_column_labels_name_is_kept(tmp_path, monkeypatch) -> None:
+    """The whole-frame load and write kept a table's column-label name; so
+    does the streamed write (review round 3)."""
+
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    frame = _staging_frame()
+    tables = {}
+    for entity in frame.entities:
+        table = frame.table(entity).copy()
+        table.columns.name = "variable"
+        tables[entity] = table
+    frame = Frame(tables, frame.schema, {"household": frame.weights_for("household")})
+    _install_stand_ins(module, monkeypatch)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    _whole_frame_reference(
+        module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
+    )
+    module._write_calibrated_artifact(
+        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+    )
+    with pd.HDFStore(tmp_path / "reference.h5", mode="r") as reference:
+        assert reference["person"].columns.name == "variable"
+    _assert_tables_match_the_reference(args, tmp_path / "reference.h5")

@@ -107,6 +107,7 @@ def _streamed_write(path: Path, table: pd.DataFrame, *, chunk_rows: int) -> list
             "person",
             [(column, exported[column].dtype) for column in exported.columns],
             index=exported.index,
+            columns_name=exported.columns.name,
             row_values=row_values,
             whole_columns=whole_columns,
             nullable_boolean_columns=materialized.missing_columns,
@@ -438,3 +439,15 @@ def test_reader_refuses_an_array_with_more_rows_than_labels(tmp_path) -> None:
         with pytest.raises(ValueError, match="rows"):
             reader = FixedFrameTableReader(store, "person")
             reader.read_columns(list(reader.columns))
+
+
+def test_column_labels_name_round_trips(tmp_path) -> None:
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    table = _mixed_table()
+    table.columns.name = "variable"
+    path = _pandas_table_file(tmp_path, table)
+    with pd.HDFStore(path, mode="r") as store:
+        assert FixedFrameTableReader(store, "person").columns_name == "variable"
+    _streamed_write(tmp_path / "streamed.h5", table, chunk_rows=10)
+    assert _hdf_nodes(tmp_path / "streamed.h5") == _hdf_nodes(path)
