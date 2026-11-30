@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import functools
 import importlib.util
-import json
 import os
 import signal
 from collections.abc import Callable
@@ -30,6 +29,10 @@ from microcosm.build.telemetry_emitter import (
     TelemetryRequiredError,
 )
 from test_support.microcosm_build.telemetry import ADAPTER_START
+from test_support.microcosm_build.us_base_step_processes import (
+    replace_step_processes,
+    report_steps,
+)
 from test_support.paths import paths_for
 
 _TOOLS = paths_for("microcosm-build").repository / "tools"
@@ -343,11 +346,7 @@ def _arrange_staged_parent(
         def __init__(self, command, *, env, pass_fds):
             stage = command[-1]
             children.append((stage, env))
-            report_fd = json.loads(env[module.STEP_REPORT_VARIABLE])["fd"]
-            assert tuple(pass_fds) == (report_fd,)
-            first = module.ONE_PROCESS_STEPS.index(stage)
-            for step in module.ONE_PROCESS_STEPS[first:]:
-                os.write(report_fd, f"{step}\n".encode())
+            report_steps(module, stage, env, pass_fds)
             self.returncode = 3 if stage == failing_stage else 0
 
         def __enter__(self):
@@ -362,8 +361,9 @@ def _arrange_staged_parent(
         def kill(self) -> None:
             raise AssertionError("the parent stopped its child")
 
-    monkeypatch.setattr(module.subprocess, "run", run_child)
-    monkeypatch.setattr(module.subprocess, "Popen", ChildForSeveralSteps)
+    replace_step_processes(
+        module, monkeypatch, run=run_child, popen=ChildForSeveralSteps
+    )
     return module, children
 
 

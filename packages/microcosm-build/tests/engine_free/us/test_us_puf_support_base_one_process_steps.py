@@ -58,6 +58,10 @@ from microcosm.build.outer_stage_runtime import (
 )
 from microcosm.build.stage_profile import STAGE_PROFILE_FILENAME
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_base_step_processes import (
+    replace_step_processes,
+    report_steps,
+)
 from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
 from test_support.paths import paths_for
 
@@ -1207,18 +1211,8 @@ class _ChildProcesses:
             def __init__(self, command, *, env, pass_fds):
                 first = _first_step(command)
                 processes.started.append((first, dict(env), True))
-                payload = json.loads(env[_REPORT_VARIABLE])
-                assert payload["parent_pid"] == os.getpid()
-                assert tuple(pass_fds) == (payload["fd"],)
-                reports = processes.reports
-                if reports is None:
-                    reports = list(
-                        _ONE_PROCESS_STEPS[_ONE_PROCESS_STEPS.index(first) :]
-                    )
-                # The parent closes its copy of the write end once Popen
-                # returns, which ends the reports.
-                for name in reports:
-                    os.write(payload["fd"], f"{name}\n".encode())
+                assert json.loads(env[_REPORT_VARIABLE])["parent_pid"] == os.getpid()
+                report_steps(builder, first, env, pass_fds, steps=processes.reports)
                 self.returncode: int | None = None
 
             def __enter__(self):
@@ -1236,8 +1230,7 @@ class _ChildProcesses:
                 processes.events.append(("kill", None))
                 processes.killed = True
 
-        monkeypatch.setattr(builder.subprocess, "run", run)
-        monkeypatch.setattr(builder.subprocess, "Popen", Popen)
+        replace_step_processes(builder, monkeypatch, run=run, popen=Popen)
 
     def first_steps(self) -> list[str]:
         return [first for first, _environment, _popen in self.started]
@@ -1319,6 +1312,32 @@ def test_the_parent_starts_one_child_for_the_16_and_records_each_step(
         assert environment["PYTHONHASHSEED"] == "0"
     # One stage change per step, under the step's own name.
     assert telemetry.stages == list(remaining)
+
+
+def test_other_code_keeps_the_real_popen_while_the_parent_runs(
+    builder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The stand-ins replace run and Popen for the builder module alone. On
+    # Linux, ctypes and threadpoolctl start processes with stdin=... while the
+    # run config is computed; a Popen stand-in on the subprocess module itself
+    # received those calls (engine-free CI on 0d51fcc32).
+    _stand_in_parent(builder, monkeypatch, ())
+    processes = _ChildProcesses(builder, monkeypatch)
+    ran_elsewhere: list[int] = []
+
+    def run_config_starting_a_process(_args) -> dict[str, object]:
+        finished = subprocess.run(
+            [sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL, check=True
+        )
+        ran_elsewhere.append(finished.returncode)
+        return {}
+
+    monkeypatch.setattr(builder, "_stage_run_config", run_config_starting_a_process)
+
+    builder._run_staged_all(SimpleNamespace(checkpoint_dir=tmp_path), _Telemetry())
+
+    assert ran_elsewhere == [0]
+    assert len(processes.started) == len(builder.PIPELINE_STEPS) - 15
 
 
 def test_a_report_variable_the_parent_inherited_reaches_no_child(

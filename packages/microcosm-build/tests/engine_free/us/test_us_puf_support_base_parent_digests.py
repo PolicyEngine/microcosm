@@ -38,6 +38,10 @@ import pytest
 
 from microcosm.build import code_identity
 from microcosm.build.outer_stage_runtime import OUTER_STAGE_CONTEXT_FILENAME
+from test_support.microcosm_build.us_base_step_processes import (
+    replace_step_processes,
+    report_steps,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -124,11 +128,7 @@ class _StepProcesses:
         class RecordedPopen:
             def __init__(self, command, *, env, pass_fds):
                 processes.started.append((list(command), dict(env)))
-                report_fd = json.loads(env[_REPORT_VARIABLE])["fd"]
-                assert tuple(pass_fds) == (report_fd,)
-                first = builder.ONE_PROCESS_STEPS.index(_step_name(command))
-                for step in builder.ONE_PROCESS_STEPS[first:]:
-                    os.write(report_fd, f"{step}\n".encode())
+                report_steps(builder, _step_name(command), env, pass_fds)
 
             def __enter__(self):
                 return self
@@ -136,14 +136,15 @@ class _StepProcesses:
             def __exit__(self, *_exc_info) -> bool:
                 return False
 
-            def wait(self) -> int:
+            def wait(self, timeout: float | None = None) -> int:
                 return 0
 
             def kill(self) -> None:
                 raise AssertionError("the parent stopped a step process")
 
-        monkeypatch.setattr(builder.subprocess, "run", record_step)
-        monkeypatch.setattr(builder.subprocess, "Popen", RecordedPopen)
+        replace_step_processes(
+            builder, monkeypatch, run=record_step, popen=RecordedPopen
+        )
 
 
 def _first_steps_of_step_processes(
@@ -471,7 +472,27 @@ def test_a_real_step_process_finds_its_parent_and_reuses_the_digests(
             )
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(builder.subprocess, "run", probe_the_first_step)
+    class ChildForSeveralSteps:
+        # Only the first step's process is real; the child for the 16 steps
+        # reports them and exits cleanly.
+        def __init__(self, command, *, env, pass_fds):
+            report_steps(builder, _step_name(command), env, pass_fds)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc_info) -> bool:
+            return False
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def kill(self) -> None:
+            raise AssertionError("the parent stopped a step process")
+
+    replace_step_processes(
+        builder, monkeypatch, run=probe_the_first_step, popen=ChildForSeveralSteps
+    )
     parent = builder._parse_args(_parent_argv(tmp_path, inputs))
 
     builder._run_staged_all(parent)
