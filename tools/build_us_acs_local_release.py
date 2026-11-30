@@ -7515,10 +7515,9 @@ def do_package(args) -> dict:
     donor_release = (staging_summary.get("base") or {}).get("donor_release")
     refresh_recipe = {
         "note": (
-            "When the next certified default publishes (e.g. the microcosm#508 "
-            "SSI fix -> O-2), refresh this artifact by re-running the chain "
-            "against the new certified release H5; everything else is "
-            "unchanged."
+            "When the next certified national release publishes, refresh this "
+            "artifact by re-running the chain against its H5; everything else "
+            "is unchanged."
         ),
         "staging": staging_refresh_recipe(staging_summary),
         "release": release_refresh_recipe(

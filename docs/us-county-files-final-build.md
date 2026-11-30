@@ -36,6 +36,7 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 
 ```bash
 export RUN=/abs/path/county-files-final                    # outside the checkout
+export ACS_INPUTS=/abs/path/acs-pums-archives              # outside the checkout
 export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build's H5
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
@@ -58,8 +59,12 @@ export PYTHONUNBUFFERED=1
   `3e9d3a0694e8ca7e31ed5319c3ceb1bde92b12e0` (about 8 minutes), or copy them
   from the staging dataset's `inputs/`. Either way the loader checks the
   digest.
-- R1 fetches the pinned ACS PUMS archives into `--inputs-dir` and the pinned
-  SIPP 2023 file (3.73 GB) into its cache on first use.
+- R1 fetches the pinned ACS PUMS archives into `$ACS_INPUTS` (its
+  `--inputs-dir`) and the pinned SIPP 2023 file (3.73 GB) into its cache
+  under `~/.cache/microcosm` on first use. Keep `$ACS_INPUTS` outside the
+  checkout, as `$RUN` is: a file anywhere in the checkout but its
+  git-ignored `inputs/` folder makes the tree dirty, and R2's clean-tree
+  checks and package then refuse.
 
 ## 3. Before you start
 
@@ -115,7 +120,7 @@ uv run --no-sync python tools/build_us_acs_multispine_base.py \
   --base-h5 "$DONOR_H5" --donor-release-manifest "$DONOR_MANIFEST" \
   --out-h5 "$RUN/acs_multispine_staging.h5" \
   --summary "$RUN/acs_multispine_staging.summary.json" \
-  --inputs-dir <ACS archive cache> --puma-ladder "$LADDER" \
+  --inputs-dir "$ACS_INPUTS" --puma-ladder "$LADDER" \
   --period 2024 --seed 0 --geography-seed 0 --acs-share 0.5 \
   --n-estimators 32 --max-targets-per-fit 8 --chunksize 100000 \
   --donor-channel auto --location-rule legacy \
@@ -160,19 +165,24 @@ uv run --no-sync python tools/check_us_acs_county_agi_support.py \
 ### Step 3: R2, the 2024 county release (about 5 hours or more)
 
 ```bash
-R2="uv run --no-sync python tools/build_us_acs_local_release.py"
-C="--staging-h5 $RUN/acs_multispine_staging.h5 --staging-summary $RUN/acs_multispine_staging.summary.json \
-   --checkpoint-dir $RUN/checkpoints --ladder $LADDER --out-h5 $RUN/populace_us_2024_acs_local.h5 \
-   --families snap,medicaid,soi --geographies state,cd,county --soi-mode state_county \
-   --county-column county_fips_2023 --county-holdout-fraction 0.1 --county-holdout-salt acs-local-county-v1 \
-   --county-min-support 3 --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0"
+r2() {
+  uv run --no-sync python tools/build_us_acs_local_release.py "$@" \
+    --staging-h5 "$RUN/acs_multispine_staging.h5" \
+    --staging-summary "$RUN/acs_multispine_staging.summary.json" \
+    --checkpoint-dir "$RUN/checkpoints" --ladder "$LADDER" \
+    --out-h5 "$RUN/populace_us_2024_acs_local.h5" \
+    --families snap,medicaid,soi --geographies state,cd,county --soi-mode state_county \
+    --county-column county_fips_2023 --county-holdout-fraction 0.1 \
+    --county-holdout-salt acs-local-county-v1 --county-min-support 3 \
+    --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0
+}
 clean() { test -z "$(git status --porcelain)" || { git status --porcelain; echo "dirty tree"; return 1; }; }
-clean && $R2 --stage materialize $C --feed "$FEED" --feed-sha256 "$FEED_SHA256" \
+clean && r2 --stage materialize --feed "$FEED" --feed-sha256 "$FEED_SHA256" \
   --county-facts "$COUNTY_FACTS" --county-facts-sha256 "$COUNTY_FACTS_SHA256" --sample-fraction 1.0
-clean && $R2 --stage calibrate $C
-$R2 --stage qa $C
-$R2 --stage finalize $C
-clean && $R2 --stage package $C --out "$RUN/release"
+clean && r2 --stage calibrate
+r2 --stage qa
+r2 --stage finalize
+clean && r2 --stage package --out "$RUN/release"
 ```
 
 - Materialize refuses a staging made on another engine in its first
@@ -184,6 +194,8 @@ clean && $R2 --stage package $C --out "$RUN/release"
   check before calibrate then holds, and calibrate refuses a donor without
   its entry before it solves.
 - One stage per process, so a stop resumes at its stage.
+- `r2` and `clean` are shell functions, so the block runs the same in bash
+  and zsh, the macOS default shell.
 
 ### Step 4: the publisher's preflight (seconds; publishes nothing)
 
