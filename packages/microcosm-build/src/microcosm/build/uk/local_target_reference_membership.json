@@ -3,12 +3,12 @@
   "target_period": 2025,
   "candidate_count": 31347,
   "contract_target_count": 62,
-  "active_reference_count": 27157,
+  "active_reference_count": 27151,
   "status_counts": {
-    "active": 27157,
+    "active": 27151,
     "no_fact_for_area": 1247,
     "signed_deferral_compile_error": 1,
-    "signed_deferred": 2942
+    "signed_deferred": 2948
   },
   "areas_by_geography_level": {
     "constituency": [
@@ -12518,6 +12518,66 @@
       "rationale": "The dense pool on the spine of microcosm#1535's merge leaves Carmarthenshire (W06000010) with no band-I household at the ruled K=15: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Welsh band-I cell above the dwelling floor draws at least one band-I clone and binds. The cell bound on the spine of microcosm#1491's pair (Mar\u00eda's ruling of 2026-11-07, microcosm#1095).",
       "area_ids": [
         "W06000010"
+      ],
+      "defer_if_compiles": true
+    },
+    {
+      "target_id": "dwp.uc.households_by_area_children_2",
+      "geography_level": "constituency",
+      "reason_id": "uc_children_constituency_spine_support_absent",
+      "rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Wokingham (E14001593) with no Universal Credit household with two children: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Great Britain constituency cell of the bucket draws at least one household and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-24).",
+      "area_ids": [
+        "E14001593"
+      ],
+      "defer_if_compiles": true
+    },
+    {
+      "target_id": "dwp.uc.households_by_area_children_3plus",
+      "geography_level": "constituency",
+      "reason_id": "uc_children_constituency_spine_support_absent",
+      "rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Stratford-on-Avon (E14001526) with no Universal Credit household with three or more children: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Great Britain constituency cell of the bucket draws at least one household and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-24).",
+      "area_ids": [
+        "E14001526"
+      ],
+      "defer_if_compiles": true
+    },
+    {
+      "target_id": "dwp.uc.households_by_area_children_3plus",
+      "geography_level": "constituency",
+      "reason_id": "uc_children_constituency_spine_support_absent",
+      "rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Bromsgrove (E14001138) with no Universal Credit household with three or more children: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Great Britain constituency cell of the bucket draws at least one household and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-28).",
+      "area_ids": [
+        "E14001138"
+      ],
+      "defer_if_compiles": true
+    },
+    {
+      "target_id": "dwp.uc.households_by_area_children_3plus",
+      "geography_level": "constituency",
+      "reason_id": "uc_children_constituency_spine_support_absent",
+      "rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Stone, Great Wyrley and Penkridge (E14001523) with no Universal Credit household with three or more children: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Great Britain constituency cell of the bucket draws at least one household and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-28).",
+      "area_ids": [
+        "E14001523"
+      ],
+      "defer_if_compiles": true
+    },
+    {
+      "target_id": "mhclg.council_tax_stock.by_area.band_g",
+      "geography_level": "local_authority",
+      "reason_id": "council_tax_band_g_spine_support_absent",
+      "rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Sandwell (E08000028) with no band-G household: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other English band-G cell on the local line draws at least one household. The spine's SPI copies draw their area by their band's weight, as FRS rows do, and none lands in the cell. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-28).",
+      "area_ids": [
+        "E08000028"
+      ],
+      "defer_if_compiles": true
+    },
+    {
+      "target_id": "welshgov.council_tax_stock.by_area.band_i",
+      "geography_level": "local_authority",
+      "reason_id": "council_tax_band_i_spine_support_absent",
+      "rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Rhondda Cynon Taf (W06000016) with no band-I household: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Welsh band-I cell above the dwelling floor draws at least one band-I clone and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-28).",
+      "area_ids": [
+        "W06000016"
       ],
       "defer_if_compiles": true
     },
@@ -144377,14 +144437,6 @@
       "to": "2025"
     },
     {
-      "name": "mhclg.council_tax_stock.by_area.band_g@E08000028",
-      "target_id": "mhclg.council_tax_stock.by_area.band_g",
-      "geography_level": "local_authority",
-      "geography_id": "E08000028",
-      "from": "2025-10",
-      "to": "2025"
-    },
-    {
       "name": "mhclg.council_tax_stock.by_area.band_g@E08000029",
       "target_id": "mhclg.council_tax_stock.by_area.band_g",
       "geography_level": "local_authority",
@@ -208884,7 +208936,7 @@
     "mhclg.council_tax_stock.by_area.band_d": 294,
     "mhclg.council_tax_stock.by_area.band_e": 294,
     "mhclg.council_tax_stock.by_area.band_f": 294,
-    "mhclg.council_tax_stock.by_area.band_g": 293,
+    "mhclg.council_tax_stock.by_area.band_g": 292,
     "mhclg.council_tax_stock.by_area.single_adult_discount": 294,
     "ons.age.0_10": 650,
     "ons.age.10_20": 650,
@@ -403719,13 +403771,12 @@
               "target_id": "dwp.uc.households_by_area_children_2",
               "geography_level": "constituency",
               "geography_id": "E14001593",
-              "status": "active",
+              "status": "signed_deferred",
               "matched_fact_count_overall": 12,
               "matched_fact_count_at_or_before_period": 12,
-              "resolved_period": 2025,
-              "resolved_value": 814.4166666666666,
-              "resolved_fact_period": "2025-12",
-              "resolved_fact_key": "ledger_aggregate_fact_v2_6443eb5d7ba7410600a34528"
+              "signed_reason_id": "uc_children_constituency_spine_support_absent",
+              "signed_rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Wokingham (E14001593) with no Universal Credit household with two children: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Great Britain constituency cell of the bucket draws at least one household and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-24).",
+              "deferred_value": 814.4166666666666
             },
             {
               "name": "dwp.uc.households_by_area_children_2@E14001594",
@@ -406247,13 +406298,12 @@
               "target_id": "dwp.uc.households_by_area_children_3plus",
               "geography_level": "constituency",
               "geography_id": "E14001138",
-              "status": "active",
+              "status": "signed_deferred",
               "matched_fact_count_overall": 36,
               "matched_fact_count_at_or_before_period": 36,
-              "resolved_period": 2025,
-              "resolved_value": 618.75,
-              "resolved_fact_period": "2025-12",
-              "resolved_fact_key": "ledger_aggregate_fact_v2_918461a0109436b52ccb0605"
+              "signed_reason_id": "uc_children_constituency_spine_support_absent",
+              "signed_rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Bromsgrove (E14001138) with no Universal Credit household with three or more children: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Great Britain constituency cell of the bucket draws at least one household and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-28).",
+              "deferred_value": 618.75
             },
             {
               "name": "dwp.uc.households_by_area_children_3plus@E14001139",
@@ -411252,13 +411302,12 @@
               "target_id": "dwp.uc.households_by_area_children_3plus",
               "geography_level": "constituency",
               "geography_id": "E14001523",
-              "status": "active",
+              "status": "signed_deferred",
               "matched_fact_count_overall": 36,
               "matched_fact_count_at_or_before_period": 36,
-              "resolved_period": 2025,
-              "resolved_value": 657.1666666666666,
-              "resolved_fact_period": "2025-12",
-              "resolved_fact_key": "ledger_aggregate_fact_v2_9e400192d3cd84efee693cbe"
+              "signed_reason_id": "uc_children_constituency_spine_support_absent",
+              "signed_rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Stone, Great Wyrley and Penkridge (E14001523) with no Universal Credit household with three or more children: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Great Britain constituency cell of the bucket draws at least one household and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-28).",
+              "deferred_value": 657.1666666666666
             },
             {
               "name": "dwp.uc.households_by_area_children_3plus@E14001524",
@@ -411291,13 +411340,12 @@
               "target_id": "dwp.uc.households_by_area_children_3plus",
               "geography_level": "constituency",
               "geography_id": "E14001526",
-              "status": "active",
+              "status": "signed_deferred",
               "matched_fact_count_overall": 36,
               "matched_fact_count_at_or_before_period": 36,
-              "resolved_period": 2025,
-              "resolved_value": 628.9166666666666,
-              "resolved_fact_period": "2025-12",
-              "resolved_fact_key": "ledger_aggregate_fact_v2_06ae4f1ea3aa788edb3cba29"
+              "signed_reason_id": "uc_children_constituency_spine_support_absent",
+              "signed_rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Stratford-on-Avon (E14001526) with no Universal Credit household with three or more children: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Great Britain constituency cell of the bucket draws at least one household and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-24).",
+              "deferred_value": 628.9166666666666
             },
             {
               "name": "dwp.uc.households_by_area_children_3plus@E14001527",
@@ -490046,13 +490094,12 @@
               "target_id": "mhclg.council_tax_stock.by_area.band_g",
               "geography_level": "local_authority",
               "geography_id": "E08000028",
-              "status": "active",
+              "status": "signed_deferred",
               "matched_fact_count_overall": 84,
               "matched_fact_count_at_or_before_period": 84,
-              "resolved_period": 2025,
-              "resolved_value": 75.0,
-              "resolved_fact_period": "2025-10",
-              "resolved_fact_key": "ledger_aggregate_fact_v2_9fe14af8706e839f5937876b"
+              "signed_reason_id": "council_tax_band_g_spine_support_absent",
+              "signed_rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Sandwell (E08000028) with no band-G household: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other English band-G cell on the local line draws at least one household. The spine's SPI copies draw their area by their band's weight, as FRS rows do, and none lands in the cell. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-28).",
+              "deferred_value": 75.0
             },
             {
               "name": "mhclg.council_tax_stock.by_area.band_g@E08000029",
@@ -496729,13 +496776,12 @@
               "target_id": "welshgov.council_tax_stock.by_area.band_i",
               "geography_level": "local_authority",
               "geography_id": "W06000016",
-              "status": "active",
+              "status": "signed_deferred",
               "matched_fact_count_overall": 120,
               "matched_fact_count_at_or_before_period": 90,
-              "resolved_period": 2025,
-              "resolved_value": 64.0,
-              "resolved_fact_period": "2025",
-              "resolved_fact_key": "ledger_aggregate_fact_v2_ec0e39cdd45d5a850b23e2b0"
+              "signed_reason_id": "council_tax_band_i_spine_support_absent",
+              "signed_rationale": "The dense pool on the geography-first K=15 spine of microcosm#1538 leaves Rhondda Cynon Taf (W06000016) with no band-I household: the rowwise driver's support check refuses the cell (nonzero target, zero household support) while every other Welsh band-I cell above the dwelling floor draws at least one band-I clone and binds. The dense pool on main's route carried the cell. Deferred so the spine can be calibrated and compared with main's route; the assignment's support for the cell stays open under microcosm#931 (Mar\u00eda's ruling of 2026-11-28).",
+              "deferred_value": 64.0
             },
             {
               "name": "welshgov.council_tax_stock.by_area.band_i@W06000018",
