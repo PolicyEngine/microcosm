@@ -335,6 +335,66 @@
         }
       ]
     },
+    "deferred_district_measures": {
+      "description": [
+        "Measures of an IRS SOI congressional-district file whose district facts",
+        "compile to no target yet, at every vintage and in every mode. Each was",
+        "bound by no district target before the feed re-pin to Chronicle",
+        "13294b93; the re-pin would add them as new targets."
+      ],
+      "key": "measure_id",
+      "value": "reason",
+      "entries": [
+        {
+          "measure_id": "ctc_amount",
+          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "ctc_claims",
+          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "limited_state_local_taxes_amount",
+          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "limited_state_local_taxes_returns",
+          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "premium_tax_credit_amount",
+          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "premium_tax_credit_returns",
+          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "real_estate_taxes_amount",
+          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "real_estate_taxes_claims",
+          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "taxable_income_amount",
+          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "taxable_income_returns",
+          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "wages_salaries_amount",
+          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "wages_salaries_returns",
+          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        }
+      ]
+    },
     "soi_amount_measure_variables": {
       "description": [
         "The model variable each IRS SOI amount measure (source_measure_id) maps to.",
@@ -388,8 +448,15 @@
           "variable": "income_tax"
         },
         {
-          "measure_id": "interest_paid_deduction_amount",
-          "variable": "interest_deduction"
+          "measure_id": "mortgage_interest_paid_amount",
+          "variable": "interest_deduction",
+          "note": [
+            "IRS column A19300/N19300, home mortgage interest paid. Chronicle named it",
+            "interest_paid_deduction_* in the congressional-district file before",
+            "PolicyEngine/chronicle#451; it is mortgage_interest_paid_* there and in the",
+            "Historic Table 2 state file now. The variable stays the one the district",
+            "rows used (microcosm#1760)."
+          ]
         },
         {
           "measure_id": "itemized_deductions_amount",
@@ -422,6 +489,16 @@
         {
           "measure_id": "qualified_business_income_deduction_amount",
           "variable": "qualified_business_income_deduction"
+        },
+        {
+          "measure_id": "qbi_amount",
+          "variable": "qualified_business_income_deduction",
+          "note": [
+            "Historic Table 2's id for IRS column A04475/N04475, which the",
+            "congressional-district file names qualified_business_income_deduction_*.",
+            "Both map to one variable, so a district row and its Historic Table 2 state",
+            "parent materialize the same quantity (microcosm#1760)."
+          ]
         },
         {
           "measure_id": "qualified_dividends_amount",
@@ -643,8 +720,15 @@
           "variable": "income_tax"
         },
         {
-          "measure_id": "interest_paid_deduction_returns",
-          "variable": "interest_deduction"
+          "measure_id": "mortgage_interest_paid_returns",
+          "variable": "interest_deduction",
+          "note": [
+            "IRS column A19300/N19300, home mortgage interest paid. Chronicle named it",
+            "interest_paid_deduction_* in the congressional-district file before",
+            "PolicyEngine/chronicle#451; it is mortgage_interest_paid_* there and in the",
+            "Historic Table 2 state file now. The variable stays the one the district",
+            "rows used (microcosm#1760)."
+          ]
         },
         {
           "measure_id": "limited_state_local_taxes_returns",
@@ -673,6 +757,16 @@
         {
           "measure_id": "qualified_business_income_deduction_returns",
           "variable": "qualified_business_income_deduction"
+        },
+        {
+          "measure_id": "qbi_claims",
+          "variable": "qualified_business_income_deduction",
+          "note": [
+            "Historic Table 2's id for IRS column A04475/N04475, which the",
+            "congressional-district file names qualified_business_income_deduction_*.",
+            "Both map to one variable, so a district row and its Historic Table 2 state",
+            "parent materialize the same quantity (microcosm#1760)."
+          ]
         },
         {
           "measure_id": "qualified_dividends_returns",
@@ -1482,7 +1576,12 @@
         "Reviewed against consumer_facts_us_c5e5bf8.jsonl (Chronicle c5e5bf8, sha256",
         "b8543739...): these are the 26,893 facts both rules detect. Each data year",
         "was confirmed from the file itself (title cell or content match), not from",
-        "Chronicle labels. \"Newest\" claims were checked on irs.gov on 2026-09-25."
+        "Chronicle labels. \"Newest\" claims were checked on irs.gov on 2026-09-25.",
+        "Empty since the feed re-pin to Chronicle 13294b93 (microcosm#1760): every",
+        "package there stamps its own tax year (PolicyEngine/chronicle#117), and no fact",
+        "of the feed is detected as restamped. The five entries reviewed against",
+        "c5e5bf8 (soi-w2-statistics-2020, soi-congressional-district-2022, soi-state-2022",
+        "and the two IRA tables of 2022) went with it; git history keeps them."
       ],
       "key": "package_id",
       "value": [
@@ -1492,58 +1591,7 @@
         "source_sha256",
         "reason"
       ],
-      "entries": [
-        {
-          "package_id": "soi-w2-statistics-2020",
-          "data_year": 2020,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "20in04w2all.xlsx",
-          "source_sha256": "1178d77618cc1d2f873506909eeec660f36e3599854f31337f9dcaec6cfc442f",
-          "reason": "IRS SOI Form W-2 statistics Table 4.B, titled 'Tax Year 2020'. The ty2023 tips return_count, taxpayer_count and amount share their source cells, bytes and values with the ty2020 twins; the ty2023 401(k) and designated Roth 401(k) amounts are cells D22 and D41 of the same table. As of 2026-09-25 TY2020 is the newest W-2 table on irs.gov."
-        },
-        {
-          "package_id": "soi-congressional-district-2022",
-          "data_year": 2022,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "22incd.csv",
-          "source_sha256": "137522878af78d624cfddc0e17cd36ae76a21b7bed166c7bb96ad3243a18a668",
-          "reason": "IRS SOI congressional district data for tax year 2022 (the newest CD release as of 2026-09-25). The single-district states match the TY2022 county file (for example WY N1 280,740), and the US taxable interest is 92.7% of TY2022 Table 1.4 against 39.4% of TY2023 (PolicyEngine/chronicle#117)."
-        },
-        {
-          "package_id": "soi-state-2022",
-          "data_year": 2022,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "22in54us.xlsx",
-          "source_sha256": "5e58050449c07c2e941f280c60d597784047f02ee1fa93dc1aed64fc1ea493f6",
-          "reason": "IRS SOI Historic Table 2 US totals, titled 'Tax Year 2022'."
-        },
-        {
-          "package_id": "soi-ira-roth-contributions-2022",
-          "data_year": 2022,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "22in06ira.xlsx",
-          "source_sha256": "c1fb0894cb09d2486be4510b7e6ce0b8597787725b928ab8813f577d9fb13183",
-          "reason": "IRS SOI IRA Table 6 (Roth contributions), titled 'Tax Year 2022'."
-        },
-        {
-          "package_id": "soi-ira-traditional-contributions-2022",
-          "data_year": 2022,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "22in05ira.xlsx",
-          "source_sha256": "31ce9dd2fe631b336170af339bd7e9de86901cd20dbfd4cb8fb1c9a1d55cd90f",
-          "reason": "IRS SOI IRA Table 5 (traditional contributions), titled 'Tax Year 2022'."
-        }
-      ]
+      "entries": []
     },
     "later_period_observation_exemptions": {
       "description": [

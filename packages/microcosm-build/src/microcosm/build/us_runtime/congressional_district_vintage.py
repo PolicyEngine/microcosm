@@ -125,6 +125,14 @@ _BOTH_VINTAGE_AT_LARGE_STATE_FIPS = frozenset(
 )
 _PACKAGED_CROSSWALK_DISTRICT_COUNT = 436
 
+#: The Census Bureau numbers a non-voting delegate seat 98: the District of
+#: Columbia's district is ``1198``. The packaged crosswalk, like every district
+#: id in Microcosm, numbers each at-large seat ``00``. Chronicle's district
+#: packages use the Census number since PolicyEngine/chronicle#451, so a
+#: source fact at seat 98 is read at the seat 00 of its state (microcosm#1760).
+CENSUS_DELEGATE_DISTRICT = "98"
+AT_LARGE_DISTRICT = "00"
+
 
 def _district_roster_by_state(geoids: pd.Series) -> dict[str, list[str]]:
     frame = pd.DataFrame(
@@ -270,7 +278,9 @@ def translate_congressional_district_facts_to_current_vintage(
                 "Unsupported congressional-district geography id "
                 f"{geography_id!r}; expected {source_prefix!r} or {target_prefix!r}."
             )
-        source_rows = rows_by_source.get(geography_id)
+        source_rows = rows_by_source.get(
+            crosswalk_source_geography_id(geography_id, source_prefix=source_prefix)
+        )
         if source_rows is None:
             raise ValueError(
                 f"CD vintage crosswalk is missing source geography {geography_id!r}."
@@ -305,6 +315,23 @@ def translate_congressional_district_facts_to_current_vintage(
                 crosswalk_basis=crosswalk_basis,
             )
     return tuple([*passthrough, *(translated[key] for key in contribution_order)])
+
+
+def crosswalk_source_geography_id(geography_id: str, *, source_prefix: str) -> str:
+    """The crosswalk's id of a source district: seat 98 is read at seat 00.
+
+    Any other id is returned as it is. The translated fact keeps the source
+    id in its lineage.
+    """
+
+    geoid = geography_id.removeprefix(source_prefix)
+    if (
+        geography_id.startswith(source_prefix)
+        and len(geoid) == 4
+        and geoid[2:] == CENSUS_DELEGATE_DISTRICT
+    ):
+        return f"{source_prefix}{geoid[:2]}{AT_LARGE_DISTRICT}"
+    return geography_id
 
 
 def _with_state_total_proxy_source_districts(

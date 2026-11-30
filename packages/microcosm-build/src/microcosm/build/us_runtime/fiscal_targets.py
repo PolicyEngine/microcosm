@@ -75,6 +75,7 @@ __all__ = [
     "US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS",
     "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
+    "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
     "US_FISCAL_LEDGER_PARITY_REGISTRY",
     "US_FISCAL_LEDGER_PARITY_REPORT",
     "US_JCT_TAX_EXPENDITURE_REFORMS",
@@ -234,6 +235,11 @@ US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES: dict[str, str] = us_fiscal_target_r
 #: Declared in ``us/fiscal_target_registers.json`` (``source_column_exclusions``); its description gives the IRS column definitions (microcosm#1038).
 US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS: dict[tuple[str, str], str] = (
     us_fiscal_target_register("source_column_exclusions")
+)
+
+#: Declared in ``us/fiscal_target_registers.json`` (``deferred_district_measures``): the measures of an IRS SOI congressional-district file whose district facts compile to no target yet, each with its reason (microcosm#1760, microcosm#1731).
+US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES: dict[str, str] = us_fiscal_target_register(
+    "deferred_district_measures"
 )
 
 
@@ -540,6 +546,7 @@ def us_fiscal_target_exclusion_receipt(
     reviewed: set[str] = set()
     all_vintage: set[str] = set()
     m_chip: set[str] = set()
+    deferred: set[str] = set()
     for fact in materialized_facts:
         source_record_id = _source_record_id(fact)
         if not source_record_id:
@@ -548,6 +555,12 @@ def us_fiscal_target_exclusion_receipt(
             all_vintage.add(source_record_id)
         elif source_record_id in US_FISCAL_TARGET_SUPPORT_EXCLUSIONS:
             reviewed.add(source_record_id)
+        elif (
+            _source_name(fact) == "irs_soi"
+            and _measure_id(fact) in US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
+            and _is_soi_congressional_district_record_set(fact)
+        ):
+            deferred.add(source_record_id)
         elif _source_name(fact) == "cms_medicaid":
             reference = _reference_from_ledger_fact(fact, target_period=target_period)
             if reference is not None and _is_m_chip_state_chip_enrollment(
@@ -590,6 +603,14 @@ def us_fiscal_target_exclusion_receipt(
                     )
                 ],
                 "source_record_ids": sorted(source_column),
+            },
+            "deferred_district_measure": {
+                "action": "dropped",
+                "scope": "district-file facts of a listed measure, every vintage",
+                "entries": dict(
+                    sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
+                ),
+                "source_record_ids": sorted(deferred),
             },
             "m_chip_state_chip_enrollment": {
                 "action": "dropped",
@@ -1153,7 +1174,61 @@ def _soi_capital_gains_share_national_totals(
             )
         if current is None or candidate.source_record_id < current.source_record_id:
             totals[total_key] = candidate
+    # A district file with no US row of its own (PolicyEngine/chronicle#451
+    # removed it, microcosm#1760): its US total is the sum of its district rows
+    # of the same key. The IRS file covers every district, and the
+    # state-to-district nesting refuses a state whose districts are not all
+    # there. A US row, where the file has one, stays the denominator.
+    for total_key, total in _soi_capital_gains_district_sums(facts).items():
+        totals.setdefault(total_key, total)
     return totals
+
+
+def _soi_capital_gains_district_sums(
+    facts: tuple[object, ...],
+) -> dict[tuple[str, str, str, str, str], _SoiShareTotal]:
+    """The sum of a district file's district rows, keyed as a national total.
+
+    Only full-AGI-range capital-gains rows of the ``congressional_district``
+    share family count. The named record is the sum and its record set, so a
+    reader sees that no source row is the denominator.
+    """
+
+    rows: dict[tuple[str, str, str, str, str], list[float]] = {}
+    record_sets: dict[tuple[str, str, str, str, str], str] = {}
+    for fact in facts:
+        if _source_name(fact) != "irs_soi" or _geography_level(fact) != (
+            "congressional_district"
+        ):
+            continue
+        record_set_id = _str_at(fact, "layout", "record_set_id")
+        family = _soi_capital_gains_share_family(record_set_id)
+        if family != "congressional_district":
+            continue
+        measure_id = _measure_id(fact)
+        if _soi_capital_gains_kind_from_measure(measure_id) is None:
+            continue
+        if not _is_all_agi_range_fact(fact):
+            continue
+        status = _filing_status_label(_dimensions(fact).get("filing_status"))
+        if status is None:
+            continue
+        key = (
+            family,
+            measure_id,
+            status,
+            _soi_return_universe_from_fact(fact),
+            str(_period_value(fact)),
+        )
+        rows.setdefault(key, []).append(_numeric_value(fact))
+        record_sets.setdefault(key, _normalized_record_set_id(record_set_id))
+    return {
+        key: _SoiShareTotal(
+            math.fsum(values),
+            f"sum_of_{len(values)}_district_rows:{record_sets[key]}.{key[1]}",
+        )
+        for key, values in rows.items()
+    }
 
 
 def _soi_capital_gains_kind(spec: TargetSpec) -> str | None:
@@ -1461,6 +1536,34 @@ def _soi_taxable_interest_stale_national_totals(
             )
         ] = _numeric_value(fact)
     return totals
+
+
+def _is_unanchored_stale_interest_slice(
+    fact: object,
+    stale_national_totals: Mapping[tuple[str, str, str, str], float],
+) -> bool:
+    """Whether the stale-interest rebase would drop this fact's target.
+
+    The test that :func:`_rebase_stale_soi_taxable_interest_distributions`
+    makes on a compiled spec, made on the fact: a stale Historic Table 2
+    taxable-interest slice (not the full AGI range) whose family has no
+    nonzero national total at the fact's own period.
+    """
+
+    if not _is_stale_soi_historic_taxable_interest_fact(fact):
+        return False
+    if _agi_bounds(fact) == ("-inf", "inf"):
+        return False
+    status = _filing_status_label(_dimensions(fact).get("filing_status"))
+    total = stale_national_totals.get(
+        (
+            _measure_id(fact),
+            status or "",
+            _soi_return_universe_from_fact(fact),
+            str(_period_value(fact)),
+        )
+    )
+    return total in (None, 0)
 
 
 def _soi_taxable_interest_kind(spec: TargetSpec) -> str | None:
@@ -2273,6 +2376,14 @@ def _latest_dynamic_target_references(
     """
 
     facts = tuple(facts)
+    # Eligibility is part of selection. A stale Historic Table 2
+    # taxable-interest slice binds only as a share of its own family's
+    # national total at its own period, and the rebase drops it without one
+    # (_rebase_stale_soi_taxable_interest_distributions). Such a slice must
+    # not displace an older vintage that binds: the TY2023 state AGI-band
+    # package carries taxable interest, and no TY2023 national Historic
+    # Table 2 row is in the scope (microcosm#1760).
+    stale_interest_totals = _soi_taxable_interest_stale_national_totals(facts)
     band_vintages: dict[str, tuple[str, str]] = {}
     candidates: list[
         tuple[
@@ -2288,6 +2399,10 @@ def _latest_dynamic_target_references(
             fact,
             target_period=target_period,
         )
+        if reference is not None and _is_unanchored_stale_interest_slice(
+            fact, stale_interest_totals
+        ):
+            reference = None
         if reference is not None:
             key = _dynamic_target_key(fact)
             if reference.metadata.get(_SOI_STATE_AGI_BAND_REBASE_FLAG) == "true":
@@ -2810,6 +2925,11 @@ def _soi_reference_from_fact(
     if (
         measure_id == "tax_filer_individual_count"
         and geography_level != "congressional_district"
+    ):
+        return None
+    if (
+        measure_id in US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
+        and _is_soi_congressional_district_record_set(fact)
     ):
         return None
     variable = SOI_AMOUNT_MEASURE_VARIABLES.get(measure_id)
@@ -3610,7 +3730,7 @@ def _soi_target_role(fact: object, measure_id: str) -> str:
             "actc_amount": "refundable_ctc_total",
             "ctc_amount": "ctc_total",
             "charitable_amount": "charitable_deduction_total",
-            "interest_paid_deduction_amount": "interest_deduction_total",
+            "mortgage_interest_paid_amount": "interest_deduction_total",
             "itemized_deductions_amount": "itemized_deduction_total",
             "limited_state_local_taxes_amount": "salt_deduction_total",
             "medical_dental_expense_amount": "medical_expense_deduction_total",

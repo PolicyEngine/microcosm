@@ -73,36 +73,36 @@ def _fixture_geography_name(geography_id: str) -> str:
 
 
 REFERENCE_JCT_TAX_EXPENDITURE_TARGETS = {
-    "salt_deduction": "jct.tax_expenditures.cy2024.salt_deduction.revenue_loss",
+    "salt_deduction": "jct.tax_expenditures.fy2024.salt_deduction.revenue_loss",
     "medical_expense_deduction": (
-        "jct.tax_expenditures.cy2024.medical_expense_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.medical_expense_deduction.revenue_loss"
     ),
     "charitable_deduction": (
-        "jct.tax_expenditures.cy2024.charitable_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.charitable_deduction.revenue_loss"
     ),
     "deductible_mortgage_interest": (
-        "jct.tax_expenditures.cy2024.deductible_mortgage_interest.revenue_loss"
+        "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss"
     ),
     "qualified_business_income_deduction": (
-        "jct.tax_expenditures.cy2024.qualified_business_income_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.qualified_business_income_deduction.revenue_loss"
     ),
     "self_employed_health_insurance_ald": (
-        "jct.tax_expenditures.cy2024.self_employed_health_insurance_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.self_employed_health_insurance_deduction.revenue_loss"
     ),
     "health_savings_account_ald": (
-        "jct.tax_expenditures.cy2024.health_savings_account_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss"
     ),
     "student_loan_interest_ald": (
-        "jct.tax_expenditures.cy2024.student_loan_interest_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.student_loan_interest_deduction.revenue_loss"
     ),
     "self_employed_pension_contribution_ald": (
-        "jct.tax_expenditures.cy2024.self_employed_pension_contribution_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss"
     ),
     "traditional_ira_contributions": (
-        "jct.tax_expenditures.cy2024.traditional_ira_deduction.revenue_loss"
+        "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss"
     ),
     "cdcc": (
-        "jct.tax_expenditures.cy2024.cdcc_and_employer_child_care_exclusion.revenue_loss"
+        "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss"
     ),
 }
 

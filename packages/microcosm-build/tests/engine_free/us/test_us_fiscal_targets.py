@@ -1917,7 +1917,7 @@ def test_jct_tax_expenditure_references_are_simple_income_tax_reforms() -> None:
 
 def test_jct_mortgage_reform_neutralizes_only_the_mortgage_component() -> None:
     mortgage_target = (
-        "jct.tax_expenditures.cy2024.deductible_mortgage_interest.revenue_loss"
+        "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss"
     )
     reform = next(
         spec
