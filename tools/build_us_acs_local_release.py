@@ -4563,11 +4563,16 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
 #: populace-us-2024-spm-20260915 that erased 4,495 PUF-support records. The
 #: fix runs where a national base is built. The ACS staging takes its donor
 #: as a finished H5 and never re-runs it, so a release inherits whatever its
-#: donor carries. The register is empty: every published US national release
-#: predates #1186. Add a donor's build ID only after checking its
+#: donor carries. Add a donor's build ID only after checking its
 #: PUF-support CPS reporters keep their reported benefit; until then the
-#: release discloses the inherited erasure.
-DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset()
+#: release discloses the inherited erasure. The national built at 12693b9db
+#: (after #1186) was checked on 30 Nov 2026 by #1186's own measure, build-wide
+#: since its H5 marks no PUF-support rows: 83.2% of its weighted people aged 65
+#: and over receive Social Security, against 77.9% CPS-reported and 55.9%
+#: modelled on the erasing default.
+DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset(
+    {"populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"}
+)
 
 #: The inherited limitations ``finalize_reviewed_limitations`` writes about
 #: the donor. Each describes the Build O lineage (the certified Build O sparse
@@ -4581,10 +4586,40 @@ BUILD_O_LINEAGE_LIMITATIONS = (
     "donor_sparse_selection_training_set",
     "social_security_cps_reporters_erased_inherited",
 )
-#: Donor builds outside the Build O lineage, each with the
+#: Donor builds outside the Build O lineage, each mapping the
 #: :data:`BUILD_O_LINEAGE_LIMITATIONS` that a review of its own evidence found
-#: to hold for it; the others leave its releases' register (microcosm#1661).
-REVIEWED_DONOR_LINEAGES: Mapping[str, frozenset[str]] = MappingProxyType({})
+#: to hold for it to the reason that evidence gives; finalize writes that reason
+#: in place of the Build O text, and the other limitations leave its releases'
+#: register (microcosm#1661).
+#:
+#: The national built at 12693b9db, reviewed on 30 Nov 2026: its weighted SSI
+#: recipients aged 65 and over meet SSA's count (2,384,997 against 2,382,142),
+#: it is a dense full-row donor (345,942 households) and its Social Security
+#: is not erased (:data:`DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`), so those
+#: three limitations drop; the two below hold.
+REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z": MappingProxyType(
+            {
+                "miscellaneous_income_loss_side_donor_defect": (
+                    "The donor's miscellaneous_income loss side remains "
+                    "distorted (microcosm#393, open): 1.60M weighted tax units "
+                    "carry a net loss, 5.0 times SOI's 318,839 TY2023 loss "
+                    "returns before aging, and the column nets -$8.85B. The QRF "
+                    "transfer replicates the donor distribution onto the ACS "
+                    "spine."
+                ),
+                "tips_return_count_carrier_deficit_inherited": (
+                    "The donor under-carries tip-return counts: 1.38M weighted "
+                    "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
+                    "returns (-77.2%), while the tips amount is calibrated "
+                    "($28.29B against $28.28B). Tip columns transfer from the "
+                    "donor, so the deficit rides this artifact too."
+                ),
+            }
+        ),
+    }
+)
 #: A national build published into a build folder of these releases (since
 #: microcosm#1570 and #1585 item 11) is not of the Build O lineage, so a
 #: staging from one is refused until it has a :data:`REVIEWED_DONOR_LINEAGES`
@@ -5318,11 +5353,12 @@ def finalize_reviewed_limitations(
     if acs_wic is not None:
         limitations.append(acs_wic)
     # A donor outside the Build O lineage keeps only the inherited
-    # limitations its review found to hold (microcosm#1661).
+    # limitations its review found to hold, each with the reason its own
+    # evidence gives rather than the Build O text (microcosm#1661).
     reviewed = REVIEWED_DONOR_LINEAGES.get(_donor_build_id(donor_release))
     if reviewed is not None:
         limitations = [
-            item
+            {**item, "reason": reviewed[item["id"]]} if item["id"] in reviewed else item
             for item in limitations
             if item["id"] not in BUILD_O_LINEAGE_LIMITATIONS or item["id"] in reviewed
         ]

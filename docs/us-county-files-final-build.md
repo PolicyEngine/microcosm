@@ -58,7 +58,8 @@ export PYTHONUNBUFFERED=1
 
 Two data entries, both María's rulings, must be committed before R2's
 calibrate starts. Calibrate fixes the commit that package accepts, so commit
-them before calibrate, never while it runs:
+them before calibrate, never while it runs. Both are in for the published
+national `populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`:
 
 - the reviewed-fill register re-reviewed on 2.145.3 (microcosm#1675),
   with `reviewed_against` at the installed engine. Finalize refuses without
@@ -66,14 +67,18 @@ them before calibrate, never while it runs:
 - the national donor's entry in `REVIEWED_DONOR_LINEAGES`
   (`tools/build_us_acs_local_release.py`), from the review below. Calibrate
   refuses the staging without it, and finalize does again. R1 and
-  materialize do not need it, so they can run while the donor's evidence is
-  reviewed.
+  materialize do not need it, so for another national donor they can run
+  while its evidence is reviewed.
 
 ### The donor's lineage review
 
 R2's inherited limitations describe the Build O donor. For a new national
 build, each one is kept or dropped from that build's own evidence, one ruling
-per item. The entry lists the ones that hold; the release drops the others:
+per item. The entry maps each one that holds to the reason that evidence
+gives, which the release writes in place of the Build O text; the release
+drops the others. For the national built at `12693b9db` the
+miscellaneous-income loss side and the tip-return count hold, and the build
+is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 
 - `ssi_aged_band_collapse_inherited` (microcosm#507): the aged SSI
   baseline. Compare the build's weighted SSI recipients aged 65 and over with

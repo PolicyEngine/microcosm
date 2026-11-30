@@ -764,10 +764,13 @@ def test_a_donor_verified_free_of_the_social_security_erasure_drops_the_disclosu
     monkeypatch,
 ) -> None:
     """The disclosure is fail-safe: it leaves the register only for a donor
-    added to DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE after checking."""
+    added to DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE after checking, so far
+    only the national built at 12693b9db."""
 
     module = _load_tool_module()
-    assert module.DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE == frozenset()
+    assert module.DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE == frozenset(
+        {_PUBLISHED_NATIONAL_12693B9DB}
+    )
     staging_summary = {
         "base": {"donor_release": {"release_id": "populace-us-2024-after-1186"}},
         "reviewed_limitations": [],
@@ -858,23 +861,28 @@ def test_a_national_donor_outside_the_build_o_lineage_needs_its_review(
     monkeypatch.setattr(
         module,
         "REVIEWED_DONOR_LINEAGES",
-        {build: frozenset({"miscellaneous_income_loss_side_donor_defect"})},
+        {build: {"miscellaneous_income_loss_side_donor_defect": "Its own reason."}},
     )
     module._require_reviewed_donor_lineage(staging_summary)
-    ids = {
-        item["id"]
+    by_id = {
+        item["id"]: item
         for item in module.finalize_reviewed_limitations(
             staging_summary, diagnostics, {}
         )
     }
-    assert ids & set(module.BUILD_O_LINEAGE_LIMITATIONS) == {
+    assert set(by_id) & set(module.BUILD_O_LINEAGE_LIMITATIONS) == {
         "miscellaneous_income_loss_side_donor_defect"
     }
+    misc = by_id["miscellaneous_income_loss_side_donor_defect"]
+    assert misc["reason"] == "Its own reason."
+    assert misc["column"] == "miscellaneous_income"
 
 
 def test_a_build_o_lineage_donor_keeps_every_inherited_limitation() -> None:
     module = _load_tool_module()
-    assert module.REVIEWED_DONOR_LINEAGES == {}
+    assert "populace-us-2024-spm-receipts-20261201" not in (
+        module.REVIEWED_DONOR_LINEAGES
+    )
     staging_summary = {
         "base": {
             "donor_release": {
@@ -893,6 +901,48 @@ def test_a_build_o_lineage_donor_keeps_every_inherited_limitation() -> None:
         )
     }
     assert set(module.BUILD_O_LINEAGE_LIMITATIONS) <= ids
+
+
+#: The national built at 12693b9db, published in the national release's build
+#: folder: the County Files donor (microcosm#1661).
+_PUBLISHED_NATIONAL_12693B9DB = "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"
+
+
+def test_the_published_national_keeps_only_what_its_review_found_to_hold() -> None:
+    """Its review kept the miscellaneous-income loss side and the tip-return
+    count, each with this donor's own figures, and dropped the aged SSI band,
+    the sparse selection and the Social Security erasure (microcosm#1661)."""
+
+    module = _load_tool_module()
+    reviewed = module.REVIEWED_DONOR_LINEAGES[_PUBLISHED_NATIONAL_12693B9DB]
+    assert set(reviewed) == {
+        "miscellaneous_income_loss_side_donor_defect",
+        "tips_return_count_carrier_deficit_inherited",
+    }
+    for entry in module.REVIEWED_DONOR_LINEAGES.values():
+        assert set(entry) <= set(module.BUILD_O_LINEAGE_LIMITATIONS)
+        assert all(isinstance(reason, str) and reason for reason in entry.values())
+    staging_summary = {
+        "base": {
+            "donor_release": {
+                "repo_id": "policyengine/populace-us",
+                "release": "microcosm-us-2024-national",
+                "build": _PUBLISHED_NATIONAL_12693B9DB,
+            }
+        },
+        "reviewed_limitations": [],
+    }
+    module._require_reviewed_donor_lineage(staging_summary)
+    by_id = {
+        item["id"]: item
+        for item in module.finalize_reviewed_limitations(
+            staging_summary, {"effective_sample_size": 1.0, "ess_fraction": 0.5}, {}
+        )
+    }
+    assert set(by_id) & set(module.BUILD_O_LINEAGE_LIMITATIONS) == set(reviewed)
+    for limitation_id, reason in reviewed.items():
+        assert by_id[limitation_id]["reason"] == reason
+        assert "Build O" not in by_id[limitation_id]["reason"]
 
 
 def test_the_acs_wic_assumption_is_disclosed_exactly_when_it_was_applied() -> None:
