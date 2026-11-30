@@ -1,1 +1,1 @@
-Record in `docs/us-modal-stage-runbook.md` that later certified US builds may run their release, preflights and certification on Modal, with their PUF-derived files on its volumes, and list the work that comes first.
+Record in `docs/us-modal-stage-runbook.md` that later certified US builds may run `prefetch`, the release, its two release-gate preflights (`preflight-base`, `preflight-release`) and certification on Modal, with their PUF-derived files on its volumes, and list the work that comes first. Publishing, the publisher's preflight included, stays outside that ruling.

@@ -993,12 +993,13 @@ is this registration's, flag for flag.
 
 ### The historical base plan
 
-On 29 September 2026 Max ruled to run only Route A's base stage on Modal:
-non-preemptible, capped at 4 hours of wall, about $15. He kept the release,
-its preflight and certification on the build machine.
+On 29 September 2026 Max ruled to run only Route A's base stage on Modal,
+non-preemptible, and capped it at 4 hours of wall and about $15. He kept the
+release, its preflight and certification on the build machine.
 
-On 29 November 2026 Max answered "modal also fine", and we recorded that as
-a yes on d3307 for later certified US builds. Route A's `prefetch`,
+On 29 November 2026 Max answered "modal also fine". The d3307 ruling reads
+that answer, with an earlier remark of his that day, as a yes for later
+certified US builds. Route A's `prefetch`,
 `release`, `preflight-base`, `certify` and `preflight-release` stages may run
 in the `policyengine` workspace, and the files they make from the PUF may sit
 on its volumes (see "Data placement"). Each paid launch, its cost cap and its
@@ -1006,10 +1007,11 @@ placement class still need his go. The yes doesn't cover publishing, the
 `publisher-preflight` stage included. No registered tool runs those five
 stages yet; "What this does not cover yet" lists the work that comes first.
 
-**How this change reads the cap (not confirmed by Max).** The ruling caps
-the run at 4 hours of wall and about $15; it does not say whose wall, the
-tool's or the container's. This registration reads the 4 hours as the
-tool's wall: the plan's `max_wall_seconds` is 14,400. Each container may
+**How this registration reads the September cap (Max has not confirmed it).**
+The 29 September ruling caps the base run at 4 hours of wall and about $15;
+it does not say whose wall, the tool's or the container's. This
+registration reads the 4 hours as the tool's wall: the plan's
+`max_wall_seconds` is 14,400. Each container may
 then execute for up to the class timeout, 16,500 seconds (4 hours 35
 minutes): the tool's 4 hours, 5 minutes for staging and 30 minutes for
 stopping the tool, mirroring and the receipt. It holds the $15 at $14.90,
@@ -1965,13 +1967,14 @@ on the `policyengine` Modal volumes for Route A's base ("puf there is
 fine"): the processed PUF (`puf_2024.h5`, `--puf-h5`) and the restricted
 TY2015 IRS PUF CSV (`puf_2015.csv`, `--puf-source-year-csv`), both on
 `microcosm-us-stage-inputs` under `cas/sha256/`. On 29 November 2026 he
-answered "modal also fine", and we recorded that as a yes on two calls: the
-PUF files stay on the inputs volume (d3486), and licensed and PUF-derived
-files may sit on the workspace's volumes (d3307). The second covers the
-base's checkpoints and output on `microcosm-us-stage-runs` and, for later
-certified builds, the release's checkpoints, weights and artifacts, the
-national H5 and the certification files. Neither puts the PUF files anywhere
-else (the Hub, logs, receipts), and neither covers publishing. Logs hold only
+answered "modal also fine". The d3486 ruling keeps `puf_2015.csv` and
+`puf_2024.h5` there. The d3307 ruling reads his answer, with an earlier
+remark of his that day, as a yes for licensed and PUF-derived files on the
+workspace's volumes. That yes covers the base's checkpoints and
+output on `microcosm-us-stage-runs` and, for later certified builds, the
+release's checkpoints, weights and artifacts, the national H5 and the
+certification files. Neither ruling puts the PUF files anywhere else (the
+Hub, logs, receipts), and neither covers publishing. Logs hold only
 what the tool prints. Receipts hold digests, sizes and paths, never file
 contents.
 
@@ -2013,8 +2016,10 @@ contents.
 - **Certification.** A receipt proves which bytes a stage produced. It does
   not certify a release. Preflight (`tools/preflight_us_release_gates.py`)
   and certification still run on the output as before, on the build machine.
-- **The release, its preflights and certification on Modal.** They may run
-  there under d3307 (see "The historical base plan"), but no registered tool
+- **`prefetch`, the release, its two release-gate preflights
+  (`preflight-base`, `preflight-release`) and certification on Modal.** They
+  may run there under d3307 (see "The historical base plan"); publishing,
+  the publisher's preflight included, stays outside it. No registered tool
   runs `build_us_fiscal_refresh_release.py` or `certify_us_national_build.py`
   yet. Four pieces of work come first:
   - register the stages;
