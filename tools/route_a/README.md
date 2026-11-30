@@ -317,13 +317,19 @@ their reform passes in a pool of worker processes sized from the machine;
 `MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a number of workers, or
 `serial`) overrides it, and the driver exports it. On a machine under about
 18.7 GiB, certification refuses to start without it. The stage's 110 GiB RSS
-cap counts the workers too, and the worker count is not sized to it: the
+cap counts the workers too, and the worker plan is not sized to it. The
 plan's peak is 6 GiB plus 8 GiB per worker (94 GiB for 11 workers on the 128
-GiB build Mac). 13 workers would plan exactly 110 GiB, so on a machine where
-the formula gives more than 12 (about 147 GiB and 14 usable cores or more),
-set `MICROCOSM_POST_EXPORT_WORKERS` to 12 or fewer (102 GiB planned). The
-6 GiB is a plan, not a full-size measurement (a 12% subsample at
-certification's batch size gave 4.05 GiB): the certifying process runs every
+GiB build Mac; 12 workers plan 102 GiB, 13 exactly 110 GiB). Each worker's
+cap, though, is (0.75 × memory − 6 GiB) ÷ workers, at least 8 GiB, so the
+certifying process's 6 GiB and the workers' caps together come to 75% of the
+machine's memory whatever the worker count. On a machine over about 147 GiB
+that is more than 110 GiB (144 GiB on a 192 GiB machine): setting
+`MICROCOSM_POST_EXPORT_WORKERS` to 12 or fewer keeps the plan under the
+limit, but workers that grow toward their caps can still reach it, and the
+supervisor then stops the stage. Sizing the plan to the stage's limit is
+task 2.6 · 4. The 6 GiB is a plan, not a full-size measurement (a 12%
+subsample at 5,000-household batches gave 4.05 GiB; Route A's builds use
+2,000-household batches): the certifying process runs every
 baseline pass before the workers start, and nothing has yet measured what
 those passes leave resident at full size (after a failed shared baseline pass
 it also holds every stage's own baseline values). Each run's manifests record

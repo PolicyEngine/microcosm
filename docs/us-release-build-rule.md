@@ -588,7 +588,9 @@ one Microsimulation over the whole file.
     over one batch of 2,000 households went over the 5.25 GiB cap that
     machine then had on every attempt, the shared pass at 5.37 and 5.38 GiB and the smoke's own pass
     at 5.43 and 5.34 GiB, while the reform passes peaked at 1.35 to 2.00
-    GiB. Certification's batches are up to 5,000 households.
+    GiB. The release tool's default batches are up to 5,000 households;
+    Route A's builds set 2,000 (`--maximum-microsim-batch-size 2000`), and
+    certification scores at the size the build recorded.
   - A worker reads each batch from the scorer's batch file, refusing one that
     changed, and scores it with the serial scorer's own code
     (`_score_post_export_batches`): one engine per batch, keys in ascending
@@ -648,14 +650,17 @@ one Microsimulation over the whole file.
     metadata, outside every output comparison (decision 1.1 · 1).
   - Where the figures come from: 1.4 · 6 set 5 GiB per worker and 3 GiB
     for the certifying process from reform passes over 2,000-household
-    batches (about 3.5-4.7 GiB over two). In the export probe at
-    certification's 5,000-household batches (28 November, a 12% subsample of
-    a published file), one reform pass, the smoke's `state_income_tax@2024`
-    reform, reached 5.93 GiB in a worker, and the certifying process's
-    footprint was 4.05 GiB when the workers started; Anthony raised the
-    figures to 8 GiB and 6 GiB. That probe measured 24 of the 108 reform
-    units; reform validation's did not run, because its baseline pass
-    stopped on the file's `SPMInputError`.
+    batches (about 3.5-4.7 GiB over two). In the export probe at the release
+    tool's default of 5,000 households per batch (28 November, a 12%
+    subsample of a published file), one reform pass, the smoke's
+    `state_income_tax@2024` reform, reached 5.93 GiB in a worker, and the
+    certifying process's footprint was 4.05 GiB when the workers started;
+    Anthony raised the figures to 8 GiB and 6 GiB. That probe measured 24 of
+    the 108 reform units; reform validation's did not run, because its
+    baseline pass stopped on the file's `SPMInputError`. The figures do not
+    depend on the batch size, so at Route A's 2,000-household batches they
+    are above anything measured there: the 128 GiB build Mac gets 11
+    workers, where 1.4 · 6's figures gave 17.
   - The certifying process's 6 GiB applies while workers run, after its
     baseline engines are released; its peak during the baseline passes is
     the serial scorer's, with no worker running. Freed memory is not always

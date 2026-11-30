@@ -443,8 +443,8 @@ POST_EXPORT_WORKERS_VARIABLE = "MICROCOSM_POST_EXPORT_WORKERS"
 MEMORY_BUDGET_FRACTION = 0.75
 
 #: The certifying process's planned peak while workers score, after its
-#: baseline passes (Anthony, 30 November). In the export probe at
-#: certification's 5,000-household batches its memory footprint was 4.05 GiB
+#: baseline passes (Anthony, 30 November). In the export probe at the release
+#: tool's default 5,000-household batches its memory footprint was 4.05 GiB
 #: when the workers started, against 1.4 · 6's 3 GiB: the release tool's
 #: imports, the baseline arrays it holds, and what its baseline passes left
 #: resident (freed memory is not always returned to the system). After a
@@ -454,10 +454,11 @@ MEMORY_BUDGET_FRACTION = 0.75
 PARENT_PEAK_BYTES = 6 * _GIB
 
 #: One worker's planned peak over its replacement interval (Anthony, 30
-#: November). In the export probe at certification's 5,000-household batches
-#: one reform pass reached 5.93 GiB, over 1.4 · 6's 5 GiB (measured at 2,000
-#: households, about 3.5-4.7 GiB over two reform passes); 24 of 108 reform
-#: units were measured.
+#: November). In the export probe at the release tool's default
+#: 5,000-household batches one reform pass reached 5.93 GiB, over 1.4 · 6's
+#: 5 GiB (measured at 2,000 households, about 3.5-4.7 GiB over two reform
+#: passes); 24 of 108 reform units were measured. Route A's builds use
+#: 2,000-household batches; this figure does not depend on the batch size.
 WORKER_PEAK_BYTES = 8 * _GIB
 
 #: Units a worker runs before a fresh worker takes its place. A reform unit is
