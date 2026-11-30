@@ -2255,8 +2255,8 @@ def test_consumer_export_refuses_a_pre_ssi_disability_staging_before_loading_it(
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"SSI disability-criteria stage"):
         module._write_calibrated_artifact(
@@ -2432,8 +2432,8 @@ def test_consumer_export_refuses_a_pre_anchor_staging_before_loading_it(
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"SNAP receipt anchor \(microcosm#1022\)"):
         module._write_calibrated_artifact(
@@ -2649,8 +2649,8 @@ def test_consumer_export_refuses_a_checkpoint_without_the_ssi_medicaid_assignmen
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"SSI/Medicaid take-up assignment"):
         module._write_calibrated_artifact(
@@ -2976,8 +2976,8 @@ def test_consumer_export_refuses_a_pre_1021_staging_before_loading_it(
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"microcosm#1021.*Re-run staging"):
         module._write_calibrated_artifact(
@@ -7846,12 +7846,28 @@ def _write_calibrated(
         path.write_text(json.dumps(summary))
     with pd.HDFStore(args.checkpoint_dir / "target_frame_lean.h5", mode="w") as store:
         store.put("household", frame.table("household")[["household_id"]])
-    monkeypatch.setattr(module, "_load_staging_frame", lambda path: frame)
+    # The calibrated write reads the staging H5 in parts, so the frame is
+    # written as the staging file.
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
+    )
+
+    write_nullable_us_h5(
+        frame,
+        args.staging_h5,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
     monkeypatch.setattr(module, "_require_local_hours", lambda *a, **k: None)
     monkeypatch.setattr(
-        module, "project_input_only", lambda base, period=None: (base, {})
+        module, "_formula_owned_column_names", lambda columns_by_entity: set()
     )
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *a, **k: ([], None))
+    monkeypatch.setattr(
+        module,
+        "_reviewed_null_context",
+        lambda *a, **k: module._ReviewedNullContext({}, frozenset(), set(), None),
+    )
     # The local-input checks, take-up replays and stored-input contract main
     # gained since September pass through: these tests read the root
     # attributes the location rule writes, and the tests above cover those.

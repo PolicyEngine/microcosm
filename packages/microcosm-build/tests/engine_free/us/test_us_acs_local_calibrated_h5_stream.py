@@ -1,0 +1,776 @@
+"""The calibrated H5 written without holding the staging person table whole.
+
+microcosm 1.7 · 3: ``_write_calibrated_artifact`` loads the staging tables
+other than the person table whole, and only the listed person columns; it
+copies every other person column to the calibrated H5 in row ranges. These
+tests compare its output with a reference written the way the stage wrote it
+before: the whole staging frame loaded, the same steps applied, and
+``write_nullable_us_h5``. Both use the same stand-ins for the policyengine-us
+engine, so the tests run without it.
+"""
+
+from __future__ import annotations
+
+import enum
+import importlib.util
+import json
+import pickle
+import tracemalloc
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from test_support.paths import paths_for
+
+_TEST_PATHS = paths_for("microcosm-build")
+
+pytestmark = pytest.mark.skipif(
+    importlib.util.find_spec("tables") is None, reason="requires pytables"
+)
+
+
+def _load_tool_module():
+    path = _TEST_PATHS.repository / "tools" / "build_us_acs_local_release.py"
+    spec = importlib.util.spec_from_file_location("build_us_acs_local_release", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+class _MaritalStatus(enum.Enum):
+    SINGLE = "single"
+    MARRIED = "married"
+
+
+#: The engine inputs the stand-in engine declares: (default, value type).
+_INPUTS = {
+    "age": (0, int),
+    "employment_income": (0.0, float),
+    "rental_income": (0.0, float),
+    "own_children_in_household": (0, int),
+    "has_marketplace_health_coverage": (False, bool),
+    "marital_status_input": (_MaritalStatus.SINGLE, _MaritalStatus),
+    "is_disabled": (False, bool),
+    "takes_up_medicare_if_eligible": (True, bool),
+    "takes_up_wic_if_eligible": (True, bool),
+    "employer_sponsored_insurance_premiums": (0.0, float),
+    "state_fips": (0, int),
+    "household_vehicles_owned": (0, int),
+    "takes_up_snap_if_eligible": (True, bool),
+    "spm_unit_capped_housing_subsidy_reported": (0.0, float),
+    "tax_unit_childcare_expenses": (0.0, float),
+}
+#: Columns the stand-in classifier calls formula-owned.
+_FORMULA_OWNED = {"adjusted_gross_income", "household_net_income"}
+#: The registered nulls; one count differs from the data, so the manifest
+#: records a count-drift warning.
+_REGISTERED = (
+    ("person", "rental_income"),
+    ("person", "own_children_in_household"),
+    ("person", "has_marketplace_health_coverage"),
+    ("person", "marital_status_input"),
+    ("household", "household_vehicles_owned"),
+    ("spm_unit", "spm_unit_capped_housing_subsidy_reported"),
+    ("tax_unit", "tax_unit_childcare_expenses"),
+)
+
+_STRINGS = pd.StringDtype(storage="python", na_value=np.nan)
+
+
+def _staging_frame(
+    households: int = 60, *, extra_float_columns: int = 0, seed: int = 3
+):
+    """A staging frame with one column of each kind the calibrated write handles."""
+
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    generator = np.random.default_rng(seed)
+    household_ids = np.arange(1, households + 1)
+    members = generator.integers(1, 4, households)
+    person_household = np.repeat(household_ids, members)
+    persons = len(person_household)
+    acs_household = household_ids % 3 != 0
+    acs_person = np.repeat(acs_household, members)
+    spine = np.where(acs_person, "acs_2024_1yr", "asec_puf")
+
+    def with_nulls(values, rate):
+        values = np.asarray(values, dtype=np.float64).copy()
+        values[acs_person & (generator.random(persons) < rate)] = np.nan
+        return values
+
+    def nullable_flags(rate):
+        flags = generator.random(persons) < 0.5
+        return pd.array(
+            np.where(acs_person & (generator.random(persons) < rate), None, flags),
+            dtype="boolean",
+        )
+
+    person = {
+        "person_id": np.arange(1, persons + 1),
+        "person_household_id": person_household,
+        "person_tax_unit_id": person_household,
+        "person_spm_unit_id": person_household,
+        "person_family_id": person_household,
+        "person_marital_unit_id": np.arange(1, persons + 1),
+        "person_spine": pd.array(spine, dtype=_STRINGS),
+        "age": generator.integers(0, 90, persons),
+        "employment_income": generator.normal(30_000, 9_000, persons),
+        "rental_income": with_nulls(generator.normal(500, 100, persons), 0.4),
+        "own_children_in_household": with_nulls(generator.integers(0, 3, persons), 0.3),
+        "has_marketplace_health_coverage": nullable_flags(0.5),
+        "marital_status_input": pd.array(
+            np.where(
+                acs_person & (generator.random(persons) < 0.3),
+                None,
+                np.where(generator.random(persons) < 0.5, "SINGLE", "MARRIED"),
+            ),
+            dtype=_STRINGS,
+        ),
+        "is_disabled": generator.random(persons) < 0.1,
+        "takes_up_medicare_if_eligible": nullable_flags(0.6),
+        "takes_up_head_start_if_eligible": generator.random(persons) < 0.5,
+        "would_claim_wic": nullable_flags(1.0),
+        "medicare_part_b_premiums": generator.uniform(0, 2_000, persons),
+        "employer_sponsored_insurance_premiums": generator.uniform(0, 5_000, persons),
+        "adjusted_gross_income": generator.normal(40_000, 9_000, persons),
+        "ACS_RAW_INCOME": with_nulls(generator.normal(100, 9, persons), 0.5),
+        "raw_flag": nullable_flags(0.5),
+        "occupation_code": pd.array(
+            np.where(generator.random(persons) < 0.2, None, "4720"), dtype=_STRINGS
+        ),
+        "weeks_in_school": generator.integers(0, 52, persons).astype(np.int32),
+        "hourly_wage": generator.uniform(10, 60, persons).astype(np.float32),
+    }
+    for index in range(extra_float_columns):
+        person[f"input_float_{index}"] = generator.normal(0, 1, persons)
+    household = pd.DataFrame(
+        {
+            "household_id": household_ids,
+            "household_spine": pd.array(
+                np.where(acs_household, "acs_2024_1yr", "asec_puf"), dtype=_STRINGS
+            ),
+            "state_fips": generator.integers(1, 57, households),
+            "county_fips": pd.array(
+                [
+                    f"{value:05d}"
+                    for value in generator.integers(1000, 56000, households)
+                ],
+                dtype=_STRINGS,
+            ),
+            "household_vehicles_owned": np.where(
+                acs_household & (generator.random(households) < 0.5),
+                np.nan,
+                generator.integers(0, 3, households).astype(float),
+            ),
+            "household_net_income": generator.normal(60_000, 9_000, households),
+            "owns_home": generator.random(households) < 0.6,
+        }
+    )
+    spm_unit = pd.DataFrame(
+        {
+            "spm_unit_id": household_ids,
+            "spm_unit_spine": household["household_spine"].array,
+            "takes_up_snap_if_eligible": generator.random(households) < 0.7,
+            "spm_unit_capped_housing_subsidy_reported": np.where(
+                acs_household, np.nan, generator.uniform(0, 900, households)
+            ),
+        }
+    )
+    tax_unit = pd.DataFrame(
+        {
+            "tax_unit_id": household_ids,
+            "tax_unit_childcare_expenses": np.where(
+                acs_household & (household_ids % 2 == 0),
+                np.nan,
+                generator.uniform(0, 3_000, households),
+            ),
+        }
+    )
+    tables = {
+        "person": pd.DataFrame(person),
+        "household": household,
+        "tax_unit": tax_unit,
+        "spm_unit": spm_unit,
+        "family": pd.DataFrame({"family_id": household_ids}),
+        "marital_unit": pd.DataFrame({"marital_unit_id": np.arange(1, persons + 1)}),
+    }
+    return Frame(
+        tables,
+        US_SCHEMA,
+        {
+            "household": Weights(
+                generator.uniform(50, 400, households), WeightKind.IMPORTANCE
+            )
+        },
+    )
+
+
+def _register(frame) -> list[dict]:
+    entries = []
+    for entity, column in _REGISTERED:
+        missing = int(frame.table(entity)[column].isna().sum())
+        if (entity, column) == ("tax_unit", "tax_unit_childcare_expenses"):
+            missing += 1
+        entries.append({"entity": entity, "column": column, "missing_rows": missing})
+    return entries
+
+
+def _sample_households(frame):
+    keep = frame.table("person")["person_household_id"].to_numpy() % 4 != 1
+    return frame.select(keep)
+
+
+def _stand_in_take_up(frame, *, seed):
+    """Fill one loaded person column, and make a household column nullable
+    Booleans with missing values, as a step changes loaded columns in place."""
+
+    from microcosm.frame import Frame
+
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    person = tables["person"].copy()
+    person["takes_up_medicare_if_eligible"] = (
+        person["takes_up_medicare_if_eligible"].fillna(True).astype(bool)
+    )
+    tables["person"] = person
+    household = tables["household"].copy()
+    flags = household["owns_home"].to_numpy(dtype=bool)
+    household["owns_home"] = pd.array(
+        np.where(household["household_spine"].eq("acs_2024_1yr"), None, flags),
+        dtype="boolean",
+    )
+    tables["household"] = household
+    return (
+        Frame(
+            tables,
+            frame.schema,
+            {"household": frame.weights_for("household")},
+            frame.strata,
+            mass_log=frame.mass_log,
+        ),
+        {"assigned_sha256": "", "seed": seed},
+    )
+
+
+def _install_stand_ins(module, monkeypatch, *, sampled: bool = False, take_up=None):
+    from microcosm.data import stored_inputs
+
+    variables = {
+        name: SimpleNamespace(default_value=default, value_type=value_type)
+        for name, (default, value_type) in _INPUTS.items()
+    }
+    monkeypatch.setattr(
+        module,
+        "_default_reviewed_null_engine",
+        lambda: SimpleNamespace(variables=lambda: list(_INPUTS)),
+    )
+    monkeypatch.setattr(
+        module,
+        "_default_reviewed_null_system",
+        lambda: SimpleNamespace(variables=variables),
+    )
+    monkeypatch.setattr(
+        module,
+        "_formula_owned_column_names",
+        lambda columns_by_entity: (
+            _FORMULA_OWNED
+            & {column for columns in columns_by_entity.values() for column in columns}
+        ),
+    )
+    monkeypatch.setattr(
+        stored_inputs,
+        "installed_us_engine",
+        lambda: SimpleNamespace(variables=set(_INPUTS)),
+    )
+    for name in (
+        "_require_local_immigration",
+        "_require_local_work_disability",
+        "_require_local_income_transfer",
+        "_require_local_ssi_disability",
+        "_require_local_receipt_anchors",
+        "_require_local_hours",
+        "_require_acs_self_employment_identity",
+    ):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        module, "_recorded_take_up", lambda identity: {"seed": 7, "assigned_sha256": ""}
+    )
+    monkeypatch.setattr(module, "_with_local_take_up", take_up or _stand_in_take_up)
+    monkeypatch.setattr(
+        module,
+        "_recorded_ssi_medicaid_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(
+        module, "_with_recorded_ssi_medicaid_take_up", lambda frame, *a: frame
+    )
+    monkeypatch.setattr(
+        module,
+        "_resample_like_materialize",
+        (lambda frame, identity: _sample_households(frame))
+        if sampled
+        else (lambda frame, identity: frame),
+    )
+
+
+def _run_inputs(module, tmp_path: Path, frame, *, sampled: bool = False):
+    """Write the staging H5, its summary and the lean checkpoint; return the
+    stage's arguments and calibrated weights for its households."""
+
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
+    )
+
+    staging = tmp_path / "staging.h5"
+    write_nullable_us_h5(
+        frame,
+        staging,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(
+            {
+                "reviewed_limitations": [],
+                "reviewed_engine_input_nulls": _register(frame),
+                "orchestration": {"max_households": None},
+            }
+        )
+    )
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    kept = _sample_households(frame) if sampled else frame
+    household_ids = kept.table("household")["household_id"].to_numpy()
+    with pd.HDFStore(checkpoint / "target_frame_lean.h5", mode="w") as store:
+        store.put("household", pd.DataFrame({"household_id": household_ids}))
+    args = module._parse_args(
+        [
+            "--stage",
+            "calibrate",
+            "--staging-h5",
+            str(staging),
+            "--checkpoint-dir",
+            str(checkpoint),
+            "--out-h5",
+            str(tmp_path / "out.h5"),
+        ]
+    )
+    weights = np.random.default_rng(11).uniform(20, 900, len(household_ids))
+    return args, weights
+
+
+def _whole_frame_reference(module, args, weights, out_path: Path, manifest: Path):
+    """The calibrated H5 as the stage wrote it before 1.7 · 3: the whole
+    staging frame loaded, the same steps, then ``write_nullable_us_h5``."""
+
+    from microcosm.build.us_runtime.h5_io import (
+        load_legacy_calibrated_us_h5,
+        write_nullable_us_h5,
+    )
+    from microcosm.frame import Frame, WeightKind, Weights
+
+    identity: dict = {}
+    frame = load_legacy_calibrated_us_h5(args.staging_h5)
+    frame, take_up = module._with_local_take_up(frame, seed=7)
+    frame = module._resample_like_materialize(frame, identity)
+    frame = module._with_recorded_ssi_medicaid_take_up(frame, None, None)
+    frame = module.county_surface.apply_recorded_support(
+        frame, identity, args.checkpoint_dir
+    )
+    projected, dropped = module.project_input_only(frame, period=module.PERIOD)
+    fills, _ = module.fill_reviewed_nulls(
+        projected,
+        module._staging_summary_path(args),
+        manifest_path=manifest,
+        period=module.PERIOD,
+    )
+    live = module._with_live_stored_inputs(projected)
+    projected = live.frame
+    calibrated = Frame(
+        {entity: projected.table(entity) for entity in projected.entities},
+        projected.schema,
+        {"household": Weights(weights, WeightKind.CALIBRATED)},
+        projected.strata,
+        mass_log=projected.mass_log,
+    )
+    write_nullable_us_h5(
+        calibrated,
+        out_path,
+        period=module.PERIOD,
+        artifact_kind="calibrated_local_area_artifact",
+    )
+    return {
+        "dropped": dropped,
+        "fills": fills,
+        "take_up": take_up,
+        "live": live.provenance,
+    }
+
+
+def _hdf_nodes(path: Path) -> dict[str, tuple[str, dict[str, str], bytes | None]]:
+    import tables
+
+    nodes = {}
+    with tables.open_file(path, mode="r") as handle:
+        for node in handle.walk_nodes("/"):
+            attributes = {
+                name: repr(node._v_attrs[name])
+                for name in node._v_attrs._f_list("user")
+            }
+            data = pickle.dumps(node.read()) if isinstance(node, tables.Leaf) else None
+            nodes[node._v_pathname] = (type(node).__name__, attributes, data)
+    return nodes
+
+
+def _write_both(module, monkeypatch, tmp_path, *, sampled=False, range_bytes=None):
+    frame = _staging_frame()
+    _install_stand_ins(module, monkeypatch, sampled=sampled)
+    args, weights = _run_inputs(module, tmp_path, frame, sampled=sampled)
+    reference = _whole_frame_reference(
+        module,
+        args,
+        weights,
+        tmp_path / "reference.h5",
+        tmp_path / "reference_fills.json",
+    )
+    if range_bytes is not None:
+        monkeypatch.setattr(module, "_CALIBRATED_EXPORT_RANGE_BYTES", range_bytes)
+    code = module._repo_code_identity(allow_dirty=True)
+    module._write_calibrated_artifact(args, weights, {}, {}, code=code)
+    return args, weights, reference, code
+
+
+@pytest.mark.parametrize("sampled", [False, True], ids=["full", "development-rung"])
+@pytest.mark.parametrize(
+    "range_bytes", [64, 1 << 30], ids=["small-ranges", "one-range"]
+)
+def test_streamed_calibrated_h5_decodes_as_the_whole_frame_write(
+    tmp_path, monkeypatch, sampled, range_bytes
+) -> None:
+    from microcosm.build.us_runtime.h5_io import read_nullable_us_h5_metadata
+    from microcosm.frame.materialize import read_frame_table
+
+    module = _load_tool_module()
+    args, _, _, _ = _write_both(
+        module, monkeypatch, tmp_path, sampled=sampled, range_bytes=range_bytes
+    )
+    with (
+        pd.HDFStore(args.out_h5, mode="r") as streamed,
+        pd.HDFStore(tmp_path / "reference.h5", mode="r") as reference,
+    ):
+        assert sorted(streamed.keys()) == sorted(reference.keys())
+        for entity in (
+            "person",
+            "household",
+            "tax_unit",
+            "spm_unit",
+            "family",
+            "marital_unit",
+        ):
+            pd.testing.assert_frame_equal(
+                read_frame_table(streamed, entity),
+                read_frame_table(reference, entity),
+                check_exact=True,
+            )
+        assert streamed.get_node("/")._v_attrs._f_list("user") == reference.get_node(
+            "/"
+        )._v_attrs._f_list("user")
+    assert read_nullable_us_h5_metadata(args.out_h5) == read_nullable_us_h5_metadata(
+        tmp_path / "reference.h5"
+    )
+
+
+@pytest.mark.parametrize("sampled", [False, True], ids=["full", "development-rung"])
+def test_streamed_calibrated_h5_stores_each_column_as_the_whole_frame_write(
+    tmp_path, monkeypatch, sampled
+) -> None:
+    """Each column is stored the same way: the same storage kind and NumPy
+    dtype, the same nullable-Boolean codec. Only the order of a table's
+    arrays may differ: pandas keeps an unmerged table's arrays in the order
+    its edits left them, which the streamed write does not reproduce."""
+
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    module = _load_tool_module()
+    args, _, _, _ = _write_both(
+        module, monkeypatch, tmp_path, sampled=sampled, range_bytes=256
+    )
+    with (
+        pd.HDFStore(args.out_h5, mode="r") as streamed,
+        pd.HDFStore(tmp_path / "reference.h5", mode="r") as reference,
+    ):
+        for entity in (
+            "person",
+            "household",
+            "tax_unit",
+            "spm_unit",
+            "family",
+            "marital_unit",
+        ):
+            written = FixedFrameTableReader(streamed, entity)
+            expected = FixedFrameTableReader(reference, entity)
+            assert written.columns == expected.columns
+            assert written.nrows == expected.nrows
+            assert written.nullable_boolean_columns == expected.nullable_boolean_columns
+            for column in expected.columns:
+                assert written.is_row_readable(column) == expected.is_row_readable(
+                    column
+                )
+                assert written.dtype(column) == expected.dtype(column)
+            assert sorted(written.pickled_blocks()) == sorted(expected.pickled_blocks())
+
+
+@pytest.mark.parametrize("sampled", [False, True], ids=["full", "development-rung"])
+def test_streamed_calibrated_write_records_what_the_whole_frame_write_records(
+    tmp_path, monkeypatch, sampled
+) -> None:
+    module = _load_tool_module()
+    args, weights, reference, code = _write_both(
+        module, monkeypatch, tmp_path, sampled=sampled, range_bytes=4096
+    )
+    assert json.loads(
+        (args.checkpoint_dir / "consumer_reviewed_null_fills.json").read_text()
+    ) == json.loads((tmp_path / "reference_fills.json").read_text())
+    export = json.loads((args.checkpoint_dir / "consumer_export.json").read_text())
+    assert export["out_h5_sha256"] == module._sha256(args.out_h5)
+    assert export["code"] == code
+    assert export["held_back_formula_owned"] == reference["dropped"]
+    assert export["held_back_total"] == sum(
+        len(v) for v in reference["dropped"].values()
+    )
+    assert export["filled_columns"] == len(reference["fills"])
+    assert export["total_values_filled"] == sum(
+        fill["filled_rows"] for fill in reference["fills"]
+    )
+    assert export["acs_local_take_up"] == reference["take_up"]
+    assert export["live_stored_inputs"] == reference["live"]
+    assert export["weights_sha256"] == module._weights_digest(weights)
+    # The fixture exercises every kind of fill and the count-drift warning.
+    fills = json.loads((tmp_path / "reference_fills.json").read_text())
+    assert {(fill["entity"], fill["column"]) for fill in fills["fills"]} == set(
+        _REGISTERED
+    )
+    assert fills["count_mismatch_warnings"]
+
+
+def test_streamed_calibrated_h5_holds_every_kind_of_column(
+    tmp_path, monkeypatch
+) -> None:
+    """The fixture reaches each path of the streamed write: filled staged
+    number, Boolean and string columns, an unfilled object column, a
+    nullable Boolean column with its codec attribute, dropped formula-owned
+    and retired columns, and the moved WIC decision."""
+
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    module = _load_tool_module()
+    args, _, _, _ = _write_both(module, monkeypatch, tmp_path, range_bytes=256)
+    with pd.HDFStore(args.out_h5, mode="r") as store:
+        person = FixedFrameTableReader(store, "person")
+        assert person.dtype("own_children_in_household") == np.dtype(np.int64)
+        assert person.dtype("has_marketplace_health_coverage") == np.dtype(bool)
+        assert not person.is_row_readable("raw_flag")
+        assert FixedFrameTableReader(store, "household").nullable_boolean_columns == (
+            frozenset({"owns_home"})
+        )
+        assert person.columns[-1] == "takes_up_wic_if_eligible"
+        for absent in (
+            "would_claim_wic",
+            "medicare_part_b_premiums",
+            "adjusted_gross_income",
+        ):
+            assert absent not in person.columns
+        decoded = person.read_columns(["marital_status_input", "rental_income"])
+        assert decoded["marital_status_input"].notna().all()
+        assert decoded["rental_income"].notna().all()
+        assert (
+            "household_net_income"
+            not in FixedFrameTableReader(store, "household").columns
+        )
+
+
+def test_calibrated_write_never_loads_the_staging_frame_whole(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    frame = _staging_frame()
+    _install_stand_ins(module, monkeypatch)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    import microcosm.build.us_runtime.h5_io as h5_io
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the calibrated write loaded the staging frame whole")
+
+    monkeypatch.setattr(module, "_load_staging_frame", refuse)
+    monkeypatch.setattr(h5_io, "load_legacy_calibrated_us_h5", refuse)
+    loaded_person_columns = []
+    real_frame = module._staging_frame_for_calibrated_write
+
+    def recorded(staging):
+        loaded = real_frame(staging)
+        loaded_person_columns.extend(loaded.table("person").columns)
+        return loaded
+
+    monkeypatch.setattr(module, "_staging_frame_for_calibrated_write", recorded)
+    module._write_calibrated_artifact(
+        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+    )
+    assert Path(args.out_h5).exists()
+    assert set(loaded_person_columns) <= set(module.CALIBRATED_EXPORT_PERSON_COLUMNS)
+    assert "employment_income" not in loaded_person_columns
+
+
+def _person_table_bytes(frame) -> int:
+    return int(frame.table("person").memory_usage(deep=True).sum())
+
+
+def _traced_peaks(module, monkeypatch, tmp_path: Path, *, extra_float_columns: int):
+    """Traced peaks of the streamed and the whole-frame write of one staging
+    file, and the staging person table's size in memory."""
+
+    frame = _staging_frame(households=4_000, extra_float_columns=extra_float_columns)
+    person_bytes = _person_table_bytes(frame)
+    tmp_path.mkdir()
+    args, weights = _run_inputs(module, tmp_path, frame)
+    del frame
+    code = module._repo_code_identity(allow_dirty=True)
+    # One untraced run imports everything the write imports.
+    module._write_calibrated_artifact(args, weights, {}, {}, code=code)
+    tracemalloc.start()
+    try:
+        module._write_calibrated_artifact(args, weights, {}, {}, code=code)
+        _, streamed_peak = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        _whole_frame_reference(
+            module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
+        )
+        _, whole_frame_peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return streamed_peak, whole_frame_peak, person_bytes
+
+
+def test_calibrated_write_peak_memory_does_not_grow_with_the_person_table(
+    tmp_path, monkeypatch
+) -> None:
+    """Widening the staging person table raises the whole-frame write's traced
+    peak by several times the added bytes, and the streamed write's by a small
+    share of them: it holds row ranges, the listed person columns and the
+    other tables, not the person table."""
+
+    import microcosm.build.us_runtime.h5_io as h5_io
+
+    module = _load_tool_module()
+    _install_stand_ins(module, monkeypatch)
+    monkeypatch.setattr(module, "_CALIBRATED_EXPORT_RANGE_BYTES", 256 * 1024)
+    monkeypatch.setattr(h5_io, "_STREAMED_PANDAS_CHECK_ROWS", 100)
+    narrow = _traced_peaks(
+        module, monkeypatch, tmp_path / "narrow", extra_float_columns=50
+    )
+    wide = _traced_peaks(
+        module, monkeypatch, tmp_path / "wide", extra_float_columns=650
+    )
+    added_bytes = wide[2] - narrow[2]
+    assert wide[1] - narrow[1] > 2 * added_bytes
+    assert wide[0] - narrow[0] < 0.1 * added_bytes, (narrow, wide)
+
+
+def test_a_step_reading_an_unloaded_person_column_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+
+    def reads_more(frame, *, seed):
+        if "employment_income" in frame.table("person"):
+            pytest.fail("an unloaded column read as present")
+        return frame, {"assigned_sha256": ""}
+
+    frame = _staging_frame()
+    _install_stand_ins(module, monkeypatch, take_up=reads_more)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    with pytest.raises(KeyError, match="CALIBRATED_EXPORT_PERSON_COLUMNS"):
+        module._write_calibrated_artifact(
+            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        )
+    assert not Path(args.out_h5).exists()
+
+
+def test_a_step_adding_a_person_column_is_refused(tmp_path, monkeypatch) -> None:
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+
+    def adds_a_column(frame, *, seed):
+        tables = {entity: frame.table(entity) for entity in frame.entities}
+        tables["person"] = tables["person"].assign(new_flag=True)
+        return (
+            Frame(tables, frame.schema, {"household": frame.weights_for("household")}),
+            {"assigned_sha256": ""},
+        )
+
+    frame = _staging_frame()
+    _install_stand_ins(module, monkeypatch, take_up=adds_a_column)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    with pytest.raises(SystemExit, match="added, removed or reordered person"):
+        module._write_calibrated_artifact(
+            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        )
+    assert not Path(args.out_h5).exists()
+
+
+def test_a_staging_file_that_changes_during_the_write_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    frame = _staging_frame()
+    _install_stand_ins(module, monkeypatch)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    real_frame = module._staging_frame_for_calibrated_write
+
+    def then_change(staging):
+        loaded = real_frame(staging)
+        with open(args.staging_h5, "ab") as handle:
+            handle.write(b"appended")
+        return loaded
+
+    monkeypatch.setattr(module, "_staging_frame_for_calibrated_write", then_change)
+    (Path(args.out_h5)).write_bytes(b"previous artifact")
+    with pytest.raises(ValueError, match="changed while being read"):
+        module._write_calibrated_artifact(
+            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        )
+    assert Path(args.out_h5).read_bytes() == b"previous artifact"
+    assert not (args.checkpoint_dir / "consumer_export.json").exists()
+    assert not list(Path(args.out_h5).parent.glob(".out.h5.*.tmp"))
+
+
+def test_an_unregistered_null_in_a_streamed_column_is_refused_before_the_h5(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    frame = _staging_frame()
+    _install_stand_ins(module, monkeypatch)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    summary_path = module._staging_summary_path(args)
+    summary = json.loads(summary_path.read_text())
+    summary["reviewed_engine_input_nulls"] = [
+        entry
+        for entry in summary["reviewed_engine_input_nulls"]
+        if entry["column"] != "rental_income"
+    ]
+    summary_path.write_text(json.dumps(summary))
+    with pytest.raises(module.UnregisteredNullError, match=r"person\.rental_income"):
+        module._write_calibrated_artifact(
+            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        )
+    assert not Path(args.out_h5).exists()
+    manifest = json.loads(
+        (args.checkpoint_dir / "consumer_reviewed_null_fills.json").read_text()
+    )
+    assert [
+        violation["column"] for violation in manifest["unregistered_violations"]
+    ] == ["rental_income"]
