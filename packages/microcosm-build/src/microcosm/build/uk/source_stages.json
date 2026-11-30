@@ -4727,7 +4727,7 @@
      "salt": "high_value_home_support:value_tie",
      "seed": 0,
      "stratum_lower": 0.95,
-     "stratum_rule": "within each FRS region, owner households (tenure owned outright or with a mortgage, main_residence_value > 0, positive weight) ordered by main_residence_value ascending, households tied on it in ascending order of a uniform keyed on their own household_id under seed and salt, then household_id ascending; a household whose weighted mid-rank (cumulative weight before it plus half its own, over the region's owner weight) is at or above stratum_lower is selected",
+     "stratum_rule": "within each FRS region and geographic clone, owner households (tenure owned outright or with a mortgage, main_residence_value > 0, positive weight) ordered by main_residence_value ascending, households tied on it in ascending order of a uniform keyed on their own household_id under seed and salt, then household_id ascending; a household whose weighted mid-rank (cumulative weight before it plus half its own, over the owner weight of its region and clone) is at or above stratum_lower is selected",
      "values": "every column copied unchanged, then each copy placed and its council tax rescaled by assign_high_value_copy_areas; its value and every other column stay its parent's",
      "weight_kind_out": "importance"
     },

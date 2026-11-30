@@ -187,12 +187,14 @@ def test_distinct_values_rank_the_stratum_as_the_id_rank_did_bit_for_bit() -> No
     assert 0 < int(selected.sum()) < n
 
 
-def test_tied_clones_enter_the_stratum_at_their_share() -> None:
-    # Sixty regions, each of seventeen owners below one source household's
-    # three geographic clones, tied on value at the top: the stratum takes
-    # one clone a region. The rank by id took the last clone every time;
-    # keyed on each clone's own id, clone 0 enters at about a third of the
-    # regions, inside the four-sigma binomial band (microcosm#931).
+def test_tied_rows_of_one_pool_enter_the_stratum_at_their_share() -> None:
+    # Sixty regions, each of seventeen owners below three rows of one source
+    # household, tied on value at the top, ranked as one pool (no clone
+    # strata): the stratum takes one of the three a region. The rank by id
+    # took the last every time; keyed on each row's own id, the first enters
+    # at about a third of the regions, inside the four-sigma binomial band
+    # (microcosm#931). The stage ranks within each clone (the next test), so
+    # there a household's clones no longer compete.
     families, clone_count = 60, 3
     parts: list[dict[str, np.ndarray]] = []
     clone_index: list[np.ndarray] = []
@@ -230,6 +232,47 @@ def test_tied_clones_enter_the_stratum_at_their_share() -> None:
     assert float((clone[by_id] == clone_count - 1).mean()) == 1.0
 
 
+@pytest.mark.parametrize("clone_count", (2, 15))
+def test_each_clone_takes_its_own_stratum(clone_count: int) -> None:
+    """With the clone index the stratum is taken within each region and
+    clone, so clone 0 selects what a one-clone frame selects whatever the
+    other clones' values are, and every clone selects its own top twentieth
+    (microcosm#1815). Ranked over every clone at once, clone 0's selection
+    moves with them."""
+
+    rng = np.random.default_rng(23)
+    n = 400
+    base_ids = np.arange(1, n + 1, dtype=np.int64)
+    alone = _owners(rng.lognormal(12.0, 1.0, n), ids=base_ids, region="R")
+    once, once_rows = hv.select_high_value_support_households(**alone, **TIE)
+    assert 0 < int(once.sum()) < n
+
+    ids = [base_ids]
+    values = [alone["value"]]
+    for index in range(1, clone_count):
+        ids.append(copy_id_table.mint(base_ids, "geographic_support", index))
+        # A later clone reads its value in another place: other values.
+        values.append(alone["value"] * rng.lognormal(0.0, 0.6, n))
+    inputs = _owners(np.concatenate(values), ids=np.concatenate(ids), region="R")
+    inputs["weights"] = inputs["weights"] / clone_count
+    clone = np.repeat(np.arange(clone_count), n)
+
+    selected, rows = hv.select_high_value_support_households(
+        **inputs, **TIE, clone=clone
+    )
+    np.testing.assert_array_equal(selected[clone == 0], once)
+    for index in range(clone_count):
+        assert int(selected[clone == index].sum()) == int(once.sum())
+    # The region's row adds its clones up.
+    (row,), (once_row,) = rows, once_rows
+    assert row["owner_households"] == clone_count * once_row["owner_households"]
+    assert row["households_selected"] == clone_count * once_row["households_selected"]
+    assert row["owner_mass"] == pytest.approx(once_row["owner_mass"])
+
+    pooled, _ = hv.select_high_value_support_households(**inputs, **TIE)
+    assert not np.array_equal(pooled[clone == 0], once)
+
+
 def test_the_stage_ranks_on_the_declared_tie_break(monkeypatch) -> None:
     calls: list[dict[str, object]] = []
     select = hv.select_high_value_support_households
@@ -249,13 +292,14 @@ def test_the_stage_ranks_on_the_declared_tie_break(monkeypatch) -> None:
     (call,) = calls
     assert (call["seed"], call["salt"]) == hv.high_value_support_tie_break()
     assert payload["stratum_rule"] == (
-        "within each FRS region, owner households (tenure owned outright or with "
-        "a mortgage, main_residence_value > 0, positive weight) ordered by "
-        "main_residence_value ascending, households tied on it in ascending "
-        "order of a uniform keyed on their own household_id under seed and salt, "
-        "then household_id ascending; a household whose weighted mid-rank "
-        "(cumulative weight before it plus half its own, over the region's owner "
-        "weight) is at or above stratum_lower is selected"
+        "within each FRS region and geographic clone, owner households (tenure "
+        "owned outright or with a mortgage, main_residence_value > 0, positive "
+        "weight) ordered by main_residence_value ascending, households tied on "
+        "it in ascending order of a uniform keyed on their own household_id "
+        "under seed and salt, then household_id ascending; a household whose "
+        "weighted mid-rank (cumulative weight before it plus half its own, over "
+        "the owner weight of its region and clone) is at or above stratum_lower "
+        "is selected"
     )
     assert payload["values"] == (
         "every column copied unchanged, then each copy placed and its council "

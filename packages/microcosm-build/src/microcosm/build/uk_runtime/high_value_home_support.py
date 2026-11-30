@@ -264,14 +264,15 @@ def high_value_support_operation_parameters() -> tuple[
                 "stratum_lower": HIGH_VALUE_SUPPORT_STRATUM_LOWER,
                 "copies": HIGH_VALUE_SUPPORT_COPIES,
                 "stratum_rule": (
-                    "within each FRS region, owner households (tenure owned outright "
+                    "within each FRS region and geographic clone, owner households "
+                    "(tenure owned outright "
                     "or with a mortgage, main_residence_value > 0, positive weight) "
                     "ordered by main_residence_value ascending, households tied on "
                     "it in ascending order of a uniform keyed on their own "
                     "household_id under seed and salt, then household_id ascending; "
                     "a household whose weighted mid-rank (cumulative weight before "
-                    "it plus half its own, over the region's owner weight) is at or "
-                    "above stratum_lower is selected"
+                    "it plus half its own, over the owner weight of its region and "
+                    "clone) is at or above stratum_lower is selected"
                 ),
                 "seed": HIGH_VALUE_SUPPORT_TIE_SEED,
                 "salt": HIGH_VALUE_SUPPORT_TIE_SALT,
@@ -353,6 +354,7 @@ def select_high_value_support_households(
     stratum_lower: float = HIGH_VALUE_SUPPORT_STRATUM_LOWER,
     seed: int,
     salt: str,
+    clone: np.ndarray | None = None,
 ) -> tuple[np.ndarray, tuple[dict[str, object], ...]]:
     """The owner households in the top value stratum of each region.
 
@@ -365,6 +367,15 @@ def select_high_value_support_households(
     mass, households selected, selected mass and the value rank the stratum
     starts at). A region without owner households selects nothing and says
     so.
+
+    ``clone`` is each household's geographic clone. The stratum is then
+    taken within each region and clone, on that clone's owners alone, so
+    clone 0 selects what a one-clone spine selects whatever the other clones'
+    values are (microcosm#1815): since the area home values read each clone's
+    value in its own constituency, a household's clones no longer share one
+    value, and a rank over every clone's owners moved clone 0's selection. A
+    region's receipt row adds its clones up. Without ``clone`` the rows are
+    one clone.
     """
     ids = np.asarray(household_ids)
     weight = np.asarray(weights, dtype=float)
@@ -381,35 +392,40 @@ def select_high_value_support_households(
     if not np.isfinite(values).all():
         raise ValueError("High-value support selection values must be finite.")
     owner = owner_mask(tenure_type) & (values > 0) & (weight > 0)
+    if clone is None:
+        clones = np.zeros(len(ids), dtype=np.int64)
+    else:
+        clones = np.asarray(clone)
+        if clones.shape != ids.shape:
+            raise ValueError("High-value support selection inputs must align.")
     selected = np.zeros(len(ids), dtype=bool)
     rows: list[dict[str, object]] = []
     for code in sorted(set(region)):
-        pool = np.flatnonzero(owner & (region == code))
-        if pool.size == 0:
-            rows.append(
-                {
-                    "region": code,
-                    "owner_households": 0,
-                    "owner_mass": 0.0,
-                    "households_selected": 0,
-                    "selected_mass": 0.0,
-                }
-            )
-            continue
-        order = pool[keyed_tie_order(values[pool], ids[pool], seed=seed, salt=salt)]
-        pool_weight = weight[order]
-        total = float(pool_weight.sum())
-        cumulative = np.cumsum(pool_weight)
-        mid_rank = (cumulative - pool_weight / 2.0) / total
-        chosen = order[mid_rank >= stratum_lower]
-        selected[chosen] = True
+        in_region = owner & (region == code)
+        owners = 0
+        owner_mass = 0.0
+        chosen_count = 0
+        chosen_mass = 0.0
+        for index in np.unique(clones[in_region]).tolist():
+            pool = np.flatnonzero(in_region & (clones == index))
+            order = pool[keyed_tie_order(values[pool], ids[pool], seed=seed, salt=salt)]
+            pool_weight = weight[order]
+            total = float(pool_weight.sum())
+            cumulative = np.cumsum(pool_weight)
+            mid_rank = (cumulative - pool_weight / 2.0) / total
+            chosen = order[mid_rank >= stratum_lower]
+            selected[chosen] = True
+            owners += int(pool.size)
+            owner_mass += total
+            chosen_count += int(chosen.size)
+            chosen_mass += float(weight[chosen].sum())
         rows.append(
             {
                 "region": code,
-                "owner_households": int(pool.size),
-                "owner_mass": total,
-                "households_selected": int(chosen.size),
-                "selected_mass": float(weight[chosen].sum()),
+                "owner_households": owners,
+                "owner_mass": owner_mass,
+                "households_selected": chosen_count,
+                "selected_mass": chosen_mass,
             }
         )
     return selected, tuple(rows)
@@ -471,6 +487,11 @@ def split_high_value_support_households(
         stratum_lower=stratum_lower,
         seed=tie_seed,
         salt=tie_salt,
+        clone=(
+            household[ladder_clone_index_column("household")].to_numpy()
+            if ladder_clone_index_column("household") in household.columns
+            else None
+        ),
     )
     copy_counts = np.ones(len(household), dtype="int64")
     copy_counts[selected] = int(copies)

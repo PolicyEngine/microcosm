@@ -405,12 +405,12 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         ),
         value=(0.95, 0.95),
         counts="share",
-        treatment="invariant",
+        treatment="per clone",
         reason=(
-            "a weighted mid-rank over every clone's owners in each FRS region, "
-            "a share of their weight, which K clones at 1 / K of it leave as it "
-            "was; since G8 gives each clone its own value (17 Nov), clone 0's "
-            "selected rows are not K = 1's, though the share is (microcosm#931)"
+            "a weighted mid-rank over the owners of each FRS region and "
+            "geographic clone, a share of that clone's owner weight: G8 gives "
+            "each clone its own value (17 Nov), so each clone takes its own "
+            "stratum and clone 0 selects K = 1's rows (microcosm#1815)"
         ),
     ),
     KSensitiveConstant(
@@ -422,8 +422,8 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         treatment="invariant",
         reason=(
             "the copies each selected household row becomes, at an equal "
-            "share of its weight; the count does not move with K, though the "
-            "stratum ranks every clone's rows together (C-34)"
+            "share of its weight; the count does not move with K, and the "
+            "stratum is taken within each clone (C-34, microcosm#1815)"
         ),
     ),
     KSensitiveConstant(

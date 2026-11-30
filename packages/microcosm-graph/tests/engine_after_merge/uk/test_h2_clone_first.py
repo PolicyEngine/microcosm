@@ -441,12 +441,11 @@ def _nonzero(values: pd.Series) -> np.ndarray:
 #: a stage it does not exercise (private_rent re-draws no rent on it) is not
 #: listed, and is held by its own tests.
 _CLONE_ZERO_OPEN = (
-    "hmrc_spi_income_spine",
-    "high_value_home_support",
     "property_components",
     "property_purchases",
     "lcfs_consumption",
     "etb_services",
+    "spi_benefit_coherence",
     "hmrc_cgt_gains_spine",
     "cgt_residential_split",
     "hmrc_cgt_asset_type_spine",
@@ -496,9 +495,33 @@ def _clone_zero_differing(
         for column in dict.fromkeys((*reference.columns, *other.columns)):
             if column not in reference.columns or column not in other.columns:
                 differing.add(f"{entity}.{column}: at one K only")
-            elif not other[column].equals(reference[column]):
+            elif not _same_to_rounding(other[column], reference[column]):
                 differing.add(f"{entity}.{column}")
     return differing
+
+
+#: How far a float of clone 0 may sit from the one-clone frame's, relative to
+#: it. A stage's exact-total correction lands on one row of the whole frame,
+#: which it moves by about an ulp of the frame's total, so that row's weight,
+#: and the numbers later stages make from sums of weights, are one clone's to
+#: rounding, not bit for bit (microcosm#1815). A statistic taken over every
+#: clone moves a value by many orders more.
+_ROUNDING_RTOL = 1e-9
+
+
+def _same_to_rounding(left: pd.Series, right: pd.Series) -> bool:
+    """Whether two columns agree: a float column to :data:`_ROUNDING_RTOL`,
+    with its missing values in the same rows, every other column exactly."""
+
+    if left.dtype != right.dtype:
+        return False
+    if not pd.api.types.is_float_dtype(left.dtype):
+        return bool(left.equals(right))
+    ours = left.to_numpy(dtype=float)
+    theirs = right.to_numpy(dtype=float)
+    return bool(
+        np.isclose(ours, theirs, rtol=_ROUNDING_RTOL, atol=0.0, equal_nan=True).all()
+    )
 
 
 def _clone_zero_report(one: _Run, many: _Run) -> dict[str, tuple[str, ...]]:
@@ -956,9 +979,14 @@ def test_clone_zero_is_the_one_clone_frame_after_every_node_but_the_open_ones(
     runs,
 ) -> None:
     """After every node from geographic_expand on, clone 0 at four clones is
-    held to the one-clone frame: the same rows of every table, every column
-    bit for bit, and four times each row's household weight bit for bit
-    (four is a power of two, so the split scales exactly).
+    held to the one-clone frame: the same rows of every table, and every
+    column of them. A column that is not a float is held bit for bit: ids,
+    areas, flags and categories. A float, four times each row's household
+    weight among them, is held to a relative 1e-9: a stage's exact-total
+    correction moves one row of the whole frame by about an ulp of its total,
+    so weights, and numbers made from sums of weights, are one clone's to
+    rounding. test_the_band_donors_fund_clone_zero_as_one_clone holds the
+    weights bit for bit where no correction moved them.
 
     A node is open where something differs after it that did not differ after
     the node before: its own outputs, on its own pooling or on inputs an

@@ -3943,7 +3943,7 @@ stages:
   - kind: split_top_value_owner_households
     stratum_lower: 0.95
     copies: 6
-    stratum_rule: within each FRS region, owner households (tenure owned outright or with a mortgage, main_residence_value > 0, positive weight) ordered by main_residence_value ascending, households tied on it in ascending order of a uniform keyed on their own household_id under seed and salt, then household_id ascending; a household whose weighted mid-rank (cumulative weight before it plus half its own, over the region's owner weight) is at or above stratum_lower is selected
+    stratum_rule: within each FRS region and geographic clone, owner households (tenure owned outright or with a mortgage, main_residence_value > 0, positive weight) ordered by main_residence_value ascending, households tied on it in ascending order of a uniform keyed on their own household_id under seed and salt, then household_id ascending; a household whose weighted mid-rank (cumulative weight before it plus half its own, over the owner weight of its region and clone) is at or above stratum_lower is selected
     seed: 0
     salt: high_value_home_support:value_tie
     copy_rule: every selected household becomes copies rows at weight / copies, except where none of the 64 heaviest households left whole, tried heaviest first, tied weights in row order, can carry the exact-total correction, when the shared fallback can put it on a root or copy, off weight / copies by about one ulp of the total weight
