@@ -35,27 +35,31 @@ uv run ruff check .      # lint
 ```
 
 Each country keeps its own policyengine-core pin (#1086). The extras that
-install policyengine-us pin the core the certified US default was built with,
-and the extras that install policyengine-uk follow policyengine-uk's own core
-floor. So no environment can hold both engines: uv refuses any sync that asks
-for an extra that installs policyengine-us (`microcosm-build[us]`,
-`microcosm-data[us]` or `microcosm-frame[policyengine]`) together with one that
-installs policyengine-uk, such as `uv sync --all-packages --extra us --extra uk`
+install policyengine-us pin the engine and core the next certified US build is
+built with (policyengine-us 2.145.3 on core 3.36.1), and the extras that install
+policyengine-uk pin core 3.34.10, the core the UK builds run on; without that
+pin uv would lock both sides to the US side's core. No environment can hold both
+engines: uv refuses any sync that asks for an extra that installs
+policyengine-us (`microcosm-build[us]`, `microcosm-data[us]` or
+`microcosm-frame[policyengine]`) together with one that installs
+policyengine-uk, such as `uv sync --all-packages --extra us --extra uk`
 or `uv sync --all-packages --all-extras`. To keep both countries set up, point
 `UV_PROJECT_ENVIRONMENT` at a separate directory outside the checkout for each.
 
 PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 `engine-uk`, `integration-uk`, `wheels`, and `installed-emitter` jobs, plus the
-`select-countries` orchestration job and the `ci` job.
+`select-countries` orchestration job and the `ci` job. The same workflow's
+`engine-uk-after-merge` job runs on pushes to `main` only, after merge.
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
 unless every other job passed, or skipped because `select-countries` succeeded
-and reported `false` for its country. A skipped matrix job reports under its
-unexpanded name, so a ruleset cannot require `engine-us` or `engine-uk` by
-name. The ruleset also names each other check that runs on every pull
-request: `lint`, `wheels`, `select-countries`, `installed-emitter` and both
-`engine-free` legs. When `engine-free`'s matrix changes, change the ruleset
-too, because a leg's check name holds its Python version.
+and reported `false` for its country, or skipped because it runs after merge
+and the run's event (`GITHUB_EVENT_NAME`) is not a push. A skipped matrix job
+reports under its unexpanded name, so a ruleset cannot require `engine-us` or
+`engine-uk` by name. The ruleset also names each other check that runs on
+every pull request: `lint`, `wheels`, `select-countries`, `installed-emitter`
+and both `engine-free` legs. When `engine-free`'s matrix changes, change the
+ruleset too, because a leg's check name holds its Python version.
 
 The workflow runs on a pull request only when it targets `main`. Retargeting a
 pull request to `main` starts no run, because GitHub reports a base change as
@@ -64,7 +68,11 @@ request retargets, push a commit or close and reopen it, then merge once its
 checks pass.
 
 The plan names the jobs the selection may leave out: each job whose test
-groups all need the same country's engine. The lint job runs
+groups all need the same country's engine. It also names the jobs that run
+after merge: each job whose test groups are all marked `after_merge`. Such a
+job's `if` is `github.event_name == 'push'` and it needs no selection; `ci`
+needs it, so a push must run it, and `require-results` passes its skip on any
+other event. The lint job runs
 `tools/ci_test_plan.py verify-workflow`, which parses the workflow with PyYAML
 and refuses:
 
@@ -75,6 +83,7 @@ and refuses:
 - a job the selection may leave out that doesn't need `select-countries`, and
   a job that needs one the selection may leave out, unless both follow the
   same country's selection;
+- a job that needs an after-merge job, unless it runs after merge too;
 - a `ci` job that lacks `if: always()`, omits a job from `needs`, or does
   anything but check out the repository and run `require-results` on its
   `needs` context;
@@ -269,6 +278,9 @@ of these directories below its package's `tests/` directory:
   aging, fiscal refresh, release preparation, scoring, or another complete data
   workflow. Every module in this category runs in a fresh pytest process.
 - `engine/uk/`: imports or executes the UK engine.
+- `engine_after_merge/uk/`: imports or executes the UK engine but is too slow for
+  every pull request; runs through the `engine-uk-after-merge` job on pushes to
+  main only, after merge.
 - `integration/uk/`: runs serially through the `integration-uk` job with the
   explicit `--run-integration` option.
 - `installed_emitter/shared/`: starts the separately installed
@@ -391,15 +403,14 @@ package stage prints both commands itself.
 `tools/preflight_us_release_gates.py` runs the US national release checks that
 need no calibration on the base before a build, and again with the finished
 build's `--release-manifest`. The emitter changes
-no current build while any `latest*.json` pointer file exists; the UK and US
-repositories' switches to `releases.json` deleted them. The tagged publisher
-(`tools/publish_release.sh` → `microcosm-publish-release`) refuses every one of
-these releases and any repository that has `releases.json`, so no UK or US
-release publishes with tags. The UK repository's switch moved the June 2023 UK
-build into release `populace-uk-2023`, which takes no new builds, and
-`populace-uk-<year>-<tier>-k<N>` releases have no publication path there. This
-holds for the US from its repository's switch commit; Microcosm's US change
-(microcosm#1570) merges straight after it. Tests hand release changes to the
+no current build while any `latest*.json` pointer file exists; each
+repository's switch to `releases.json` deleted them, and Microcosm neither
+reads nor writes them. No release publishes with tags: the tagged publisher
+(`microcosm-publish-release`) has been removed, and
+`microcosm-publish-release-build` takes only the releases that
+`publishes_to_build_folder` names. The UK repository's switch moved the June
+2023 UK build into release `populace-uk-2023`, which takes no new builds, and
+`populace-uk-<year>-<tier>-k<N>` releases have no publication path. Tests hand release changes to the
 in-memory client (`client.release_requests`), which applies them to
 `hub_files` with the interface's shared `releases.json` checks. See README
 "Releasing & alerts". Before launching a US
@@ -409,15 +420,25 @@ grades every waiver register on the staged frame before the solve; see README
 "Dry-running the release's registers". Publication also refuses a
 release whose build recorded staging telemetry that never reached its repo
 (`--allow-missing-staging` overrides); a build that declared `--no-staging`
-publishes without the flag. A UK national cut runs end to end with
-`tools/run_uk_cut.py` ([uk-cut-anyone.md](uk-cut-anyone.md)): inputs fetched
-by pin, a signing key registered in `microcosm.data.gate_signing_keys`, and
-a `--publish` that publishes the build through the emitter
-(`microcosm-publish-release-build`) without making it current. Never publish or promote artifacts as a side
-effect of another task. A UK rowwise run's **staged** bundle
+publishes without the flag. `tools/run_uk_cut.py`
+([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
+order from one checkout, each skipped once its outputs exist and verify. It
+fetches each input by its pin; the three conditioned atomic-area supports
+come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
+`sources.yaml` pins. Its `dense-spine` command builds only the dense line's
+15-clone spine, with its memory profile, and prints the upload that hands the
+spine to a dense build elsewhere.
+It hands the signing key, which must be registered in
+`microcosm.data.gate_signing_keys`, only to the steps that sign or verify, and
+its `--publish` publishes the build through the emitter
+(`microcosm-publish-release-build`) without making it current. It does not
+complete a cut today: the national step refuses until the degenerate-surface
+register's `household.atomic_area_basis` exclusion applies on the national
+line. Never publish or promote artifacts as a side effect of another task. A
+UK rowwise run's **staged** bundle
 (`staged/<run_id>/` in the private repository, written by the build itself)
-is inspection evidence, not a release: it never moves `releases/` or
-`latest.json` and is not loadable through the certified loader. The build's
+is inspection evidence, not a release: it never changes `releases/` or
+`releases.json` and is not loadable through the certified loader. The build's
 default is to upload that bundle (hundreds of megabytes of licensed microdata)
 to the private repository; when you run `microcosm-build-uk`
 (`tools/build_uk_full.py`, or its stub `tools/build_uk_rowwise_candidate.py`)
@@ -452,13 +473,14 @@ base premium is defined for every eligible person. Part D is
 `income_adjusted_part_d_premium_surcharge`, which policyengine-us charges every
 Medicare enrollee above the thresholds until PolicyEngine/policyengine-us#10115
 gates it on Part D enrollment. IRMAA rests on income from two years before
-the period. The locked policyengine-us 2.2.1 reads that year's inputs, and a
-single-year release H5 has none, so a 2024 release on that engine reports
-`status: no_payers` (the batched scorer gives exactly that on the certified
-`populace-us-2024-spm-20260915` file) until the engine includes
-PolicyEngine/policyengine-us#10106. A Part with no weighted payer never reports
-a Trustees comparison. It is held out the same way: no calibration row, no
-release refusal.
+the period. policyengine-us 2.2.1 read that year's inputs, and a single-year
+release H5 has none, so a 2024 release on that engine reported
+`status: no_payers` (the batched scorer gave exactly that on the certified
+`populace-us-2024-spm-20260915` file). The locked policyengine-us 2.145.3
+includes PolicyEngine/policyengine-us#10106, which falls back to the earliest
+input year, so the holdout now reports payers. A Part with no weighted payer
+never reports a Trustees comparison. It is held out the same way: no
+calibration row, no release refusal.
 It also writes `us_population_structure_holdout.json` from the written H5
 alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
@@ -480,7 +502,9 @@ A US national build stops before its post-export checks; certify it with
 has no tier: certification chooses it, and `--evidence-release` with an owner
 for every failure certifies a build whose release gates failed. It may run at
 a later commit than the build's only when that commit changes nothing but
-tests, docs, changelog fragments and the standing evidence owners register
+tests and their helpers (the root `conftest.py` included), docs (`docs/`,
+`LICENSE`, and Markdown or reStructuredText outside the packages' sources),
+changelog fragments and the standing evidence owners register
 (`us_runtime/data/evidence_failure_owners.json`). To check
 the post-export stages on a written export without certifying it,
 subsample it and probe it as
@@ -633,12 +657,14 @@ and writes local annual H5 files without running the base graph or publishing.
 See [the annual candidate guide](us-annual-static-aging.md). Its completion
 manifest is build evidence, not release certification.
 Optional annual release metadata invokes additional artifact, identity, and
-acceptance checks alongside the normal release checks. Annual builds pin every file
-to one `<base_release>-annual-<YYYYMMDDTHHMMSSZ>-<hex8>` tag, and a build folder
-pins no revision, so an annual build has no publication path in the US
-repository since its switch to `releases.json`: the tagged publisher refuses
-that repository. Qualify source-enrichment bases before adding annual metadata,
-in the candidate guide's qualification order.
+acceptance checks alongside the normal release checks. An annual build of the
+tagged layout pins every file to one
+`<base_release>-annual-<YYYYMMDDTHHMMSSZ>-<hex8>` tag, so it has no publication
+path: a build folder pins no revision, and the tagged publisher, which took
+such builds, has been removed. A new annual build is a build of
+`microcosm-us-2024-annual` in its own folder, pins no revision and publishes
+with `microcosm-publish-release-build`. Qualify source-enrichment bases before
+adding annual metadata, in the candidate guide's qualification order.
 
 ## Concept schema and engine mappings
 

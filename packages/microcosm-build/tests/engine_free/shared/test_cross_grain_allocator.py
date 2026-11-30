@@ -6,7 +6,9 @@ divided among its lower rows. The UK declares none, and the UK graph hashes
 same values bit for bit, the same receipts and the same refusals.
 
 ``test_support/microcosm_build/cross_grain_reference.py`` is the module as it
-stood at ``e29843dc7``, before the hook; its sha256 is pinned here. The
+stands on ``main`` at ``dc77fa312``, without this branch; its sha256 is pinned
+here. (It was the file at ``e29843dc7`` until ``main`` changed the partitions
+for microcosm#931, and the copy moved with each merge of ``main``.) The
 differential test runs seeded random surfaces through both modules. A second
 test runs the operator's own tests (``test_cross_grain.py``) with every call
 of the operator compared with the reference copy: those tests hold the shapes
@@ -44,8 +46,8 @@ from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
 
-#: sha256 of ``cross_grain.py`` at ``e29843dc7``.
-REFERENCE_SHA256 = "f61f83dd4577f322cfbc5a1276c4454c36877b56b2d480480ac74155623cd7f3"
+#: sha256 of ``cross_grain.py`` on ``main`` at ``dc77fa312``.
+REFERENCE_SHA256 = "7a0d12ed08df8f9f30823ea4e6ba88ff2869c4da074ac98d187d6ebafa112779"
 
 #: What this branch changed or added in the module; everything else is the
 #: reference, source line for source line. The allocator is the first two of

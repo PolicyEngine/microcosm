@@ -7166,7 +7166,6 @@ def _run_green_register_release(
         _check_us_stored_input_evidence,
         stored_input_evidence_manifest_block,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     release_dir = out / "releases" / builder.US_NATIONAL_RELEASE_ID
     # The build's own directory: a build has no tier, so certification places
@@ -7690,7 +7689,9 @@ def _run_green_register_release(
         evidence_tier=False,
     )
     assert failures == []
-    assert set(bound.values()) <= set(_release_manifest_release_artifacts(release_dir))
+    assert set(bound.values()) <= set(
+        _declared_artifacts_in_build_directory(release_dir)
+    )
     assert not list(release_dir.glob("final_household_weight*"))
 
 
@@ -8098,6 +8099,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "_assert_cd_vintage_support_matches",
         lambda h5_path, crosswalk_metadata, **kwargs: None,
     )
+    # The stub base is not an HDF5 file, and it records no location rule.
+    monkeypatch.setattr(builder, "_read_base_location_attributes", lambda h5_path: {})
     if terminal_mode == "telemetry":
 
         class LiveTelemetry:
@@ -9235,10 +9238,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         *,
         simulation=None,
         maximum_microsim_batch_size=None,
+        refuse_population_aggregates=None,
     ):
+        captured.setdefault("ssi_uncapped_refusals", []).append(
+            refuse_population_aggregates
+        )
         captured["ssi_uncapped_stage_called"] = True
         captured["ssi_uncapped_batch_size"] = maximum_microsim_batch_size
-        return np.zeros(4, dtype=np.float64)
+        values = np.zeros(4, dtype=np.float64)
+        captured.setdefault("ssi_uncapped_calls", []).append((frame, values))
+        return values
 
     fake_band_targets = {
         "under_18": 1_001_922.0,
@@ -9318,6 +9327,74 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "_ssi_person_uncapped_amount",
         fake_ssi_uncapped_amount,
     )
+
+    # The post-calibration passes reuse the pre-calibration pass records. The
+    # stand-ins keep the frame and values each record was made from, and the
+    # reuse runs its recompute on the frame it was given, as a real reuse
+    # does for changed households, so the assertions below can check which
+    # frame, values and pass function main() wired to each variable.
+    def fake_household_pass_record(frame, values, *, variable, reuse_refused=None):
+        captured.setdefault("household_pass_records", []).append(
+            (variable, frame, values, reuse_refused)
+        )
+        return SimpleNamespace(variable=variable)
+
+    def fake_reuse_household_pass(
+        record,
+        frame,
+        *,
+        recompute,
+        maximum_microsim_batch_size,
+        description,
+        telemetry=None,
+        telemetry_stage="take_up_final_diagnostics",
+        reuse_refused=None,
+    ):
+        captured.setdefault("household_pass_reuses", []).append(
+            (
+                record.variable,
+                frame,
+                maximum_microsim_batch_size,
+                telemetry_stage,
+                reuse_refused,
+            )
+        )
+        values = recompute(frame)
+        # A real reuse also hands the pass a selection of some households.
+        recompute(rerun_selection)
+        captured.setdefault("household_pass_values", {})[record.variable] = values
+        return SimpleNamespace(values=values)
+
+    rerun_selection = SimpleNamespace(name="selection of rerun households")
+
+    def fake_medicaid_person_eligibility(
+        frame,
+        *,
+        simulation=None,
+        maximum_microsim_batch_size=None,
+        refuse_population_aggregates=None,
+    ):
+        values = np.zeros(4, dtype=bool)
+        captured.setdefault("medicaid_eligibility_calls", []).append(
+            (frame, maximum_microsim_batch_size, refuse_population_aggregates)
+        )
+        return values
+
+    monkeypatch.setattr(
+        builder, "_medicaid_person_eligibility", fake_medicaid_person_eligibility
+    )
+
+    # A reason per frame, so the assertions can check which frame's claiming
+    # links each Medicaid record and reuse was judged on.
+    def fake_medicaid_claim_crossing(frame):
+        return f"claim-crossing:{id(frame)}"
+
+    monkeypatch.setattr(
+        builder, "_medicaid_claim_crossing", fake_medicaid_claim_crossing
+    )
+
+    monkeypatch.setattr(builder, "_household_pass_record", fake_household_pass_record)
+    monkeypatch.setattr(builder, "_reuse_household_pass", fake_reuse_household_pass)
     monkeypatch.setattr(builder, "with_us_ssi_take_up", fake_with_ssi_take_up)
     monkeypatch.setattr(builder, "us_ssi_take_up_gate", fake_ssi_take_up_gate)
     # The digest reads the persisted flag column, which the stub above never
@@ -9471,8 +9548,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         seed,
         substitutions=(),
         maximum_microsim_batch_size=None,
+        eligibility_recorder=None,
     ):
         captured["health_stage_events"].append("medicaid")
+        captured["medicaid_first_pass_frame"] = frame
+        if eligibility_recorder is not None:
+            eligibility = np.zeros(4, dtype=bool)
+            captured["medicaid_first_pass_eligibility"] = eligibility
+            eligibility_recorder(frame, eligibility)
         return frame, {}
 
     def fake_medicaid_gate(diagnostics):
@@ -9772,6 +9855,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         reporter_source_ids,
     ):
         captured["final_ssi_diagnostics_called"] = True
+        captured["final_ssi_frame"] = frame
+        captured["ssi_final_uncapped"] = uncapped_ssi
         captured["final_ssi_diagnostics_targets"] = dict(targets)
         captured["final_ssi_diagnostics_assignment_priors"] = dict(assignment_priors)
         captured["final_ssi_diagnostics_prior_basis"] = prior_basis
@@ -9785,8 +9870,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         seed,
         substitutions,
         maximum_microsim_batch_size=None,
+        eligibility=None,
     ):
         captured["final_medicaid_diagnostics_called"] = True
+        captured["final_medicaid_frame"] = frame
+        captured["final_medicaid_eligibility"] = eligibility
         return {}
 
     monkeypatch.setattr(builder, "_with_l0_refit_weights", fake_l0_refit_weights)
@@ -10547,6 +10635,63 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert "final_medicaid_diagnostics_called" not in captured
     else:
         assert captured["final_medicaid_diagnostics_called"] is True
+    # Both pre-calibration passes leave a record of the frame they ran on and
+    # the values they returned; the post-calibration values come from reusing
+    # them on the export frame with the matching pass function; a quarantined
+    # Medicaid evaluation reuses nothing.
+    batch_size = builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
+    (first_ssi_frame, first_ssi_values), *later_ssi_calls = captured[
+        "ssi_uncapped_calls"
+    ]
+    (ssi_record, medicaid_record) = captured["household_pass_records"]
+    assert ssi_record[0] == "uncapped_ssi"
+    assert ssi_record[1] is first_ssi_frame
+    assert ssi_record[2] is first_ssi_values
+    assert ssi_record[3] is None
+    assert medicaid_record[0] == "is_medicaid_eligible"
+    assert medicaid_record[1] is captured["medicaid_first_pass_frame"]
+    assert medicaid_record[2] is captured["medicaid_first_pass_eligibility"]
+    assert medicaid_record[3] == (
+        f"claim-crossing:{id(captured['medicaid_first_pass_frame'])}"
+    )
+    export_frame = captured["final_ssi_frame"]
+    reuses = captured["household_pass_reuses"]
+    assert reuses[0][0] == "uncapped_ssi"
+    assert reuses[0][1] is export_frame
+    assert reuses[0][2:] == (batch_size, "take_up_final_diagnostics", None)
+    # The SSI recompute is the SSI pass, run on the export frame.
+    assert len(later_ssi_calls) == 2
+    assert later_ssi_calls[0][0] is export_frame
+    assert later_ssi_calls[1][0] is rerun_selection
+    # The whole export frame keeps the pass's own refusal rule; a selection
+    # of households holds part of the population and refuses aggregates.
+    assert captured["ssi_uncapped_refusals"] == [None, None, True]
+    assert (
+        captured["ssi_final_uncapped"]
+        is captured["household_pass_values"]["uncapped_ssi"]
+    )
+    if terminal_mode == "integrity":
+        assert len(reuses) == 1
+        assert "medicaid_eligibility_calls" not in captured
+    else:
+        assert captured["final_medicaid_frame"] is export_frame
+        assert reuses[1][0] == "is_medicaid_eligible"
+        assert reuses[1][1] is export_frame
+        assert reuses[1][2:] == (
+            batch_size,
+            "medicaid_final_diagnostics",
+            f"claim-crossing:{id(export_frame)}",
+        )
+        # The Medicaid recompute is the Medicaid pass, run on the export frame.
+        (export_call, selection_call) = captured["medicaid_eligibility_calls"]
+        assert export_call[0] is export_frame
+        assert export_call[1:] == (batch_size, None)
+        assert selection_call[0] is rerun_selection
+        assert selection_call[1:] == (batch_size, True)
+        assert (
+            captured["final_medicaid_eligibility"]
+            is captured["household_pass_values"]["is_medicaid_eligible"]
+        )
     assert captured["voluntary_filing_stage_called"] is True
     assert captured["voluntary_filing_seed"] == 0
     assert captured["voluntary_filing_gate_called"] is True
@@ -13930,7 +14075,6 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
         _check_local_artifact_hashes,
         _check_release_manifest,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     builder = _load_builder_module()
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
@@ -13972,7 +14116,7 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
         "revision": release_id,
         "sha256": hashlib.sha256(holdout_path.read_bytes()).hexdigest(),
     }
-    assert filename in _release_manifest_release_artifacts(release_dir)
+    assert filename in _declared_artifacts_in_build_directory(release_dir)
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
@@ -13992,7 +14136,6 @@ def test_build_manifests_selects_medicare_irmaa_holdout_for_publication(
         _check_local_artifact_hashes,
         _check_release_manifest,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     builder = _load_builder_module()
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
@@ -14035,7 +14178,7 @@ def test_build_manifests_selects_medicare_irmaa_holdout_for_publication(
         "revision": release_id,
         "sha256": hashlib.sha256(holdout_path.read_bytes()).hexdigest(),
     }
-    assert filename in _release_manifest_release_artifacts(release_dir)
+    assert filename in _declared_artifacts_in_build_directory(release_dir)
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
@@ -14052,6 +14195,29 @@ def _write_scf_education_debt_fits(builder, monkeypatch, release_dir, filenames)
         builder._write_us_scf_education_debt_fit(
             release_dir / filename, object(), weights="calibrated_household_weights"
         )
+
+
+def _declared_artifacts_in_build_directory(release_dir: Path) -> set[str]:
+    """The files a build's release manifest declares that are in the build's
+    own directory, from which build-folder publication reads them."""
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    return {
+        entry["path"]
+        for entry in manifest["artifacts"].values()
+        if (release_dir / entry["path"]).is_file()
+    }
+
+
+def _declared_artifacts_outside_build_directory(release_dir: Path) -> set[str]:
+    """The files a build's release manifest declares that are not in the
+    build's own directory, which build-folder publication reads from the
+    artifact root."""
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    return {
+        entry["path"]
+        for entry in manifest["artifacts"].values()
+        if not (release_dir / entry["path"]).is_file()
+    }
 
 
 SCF_EDUCATION_DEBT_FIT_ARTIFACT_PATHS = {
@@ -14071,10 +14237,6 @@ def test_build_manifests_lists_scf_education_debt_fits_only_with_the_flag(
     from microcosm.data.contract import (
         _check_local_artifact_hashes,
         _check_release_manifest,
-    )
-    from microcosm.data.release import (
-        _release_manifest_release_artifacts,
-        _release_manifest_root_artifacts,
     )
 
     builder = _load_builder_module()
@@ -14097,8 +14259,8 @@ def test_build_manifests_lists_scf_education_debt_fits_only_with_the_flag(
         for key, entry in manifest["artifacts"].items()
         if entry["path"] in filenames
     }
-    published = set(_release_manifest_release_artifacts(release_dir))
-    assert not filenames & set(_release_manifest_root_artifacts(release_dir))
+    published = set(_declared_artifacts_in_build_directory(release_dir))
+    assert not filenames & set(_declared_artifacts_outside_build_directory(release_dir))
     if not flag:
         assert listed == {}
         assert not filenames & published
@@ -14286,7 +14448,6 @@ def test_build_manifests_selects_population_structure_holdout_for_publication(
         _check_local_artifact_hashes,
         _check_release_manifest,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     builder = _load_builder_module()
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
@@ -14340,7 +14501,7 @@ def test_build_manifests_selects_population_structure_holdout_for_publication(
         "revision": release_id,
         "sha256": hashlib.sha256(holdout_path.read_bytes()).hexdigest(),
     }
-    assert filename in _release_manifest_release_artifacts(release_dir)
+    assert filename in _declared_artifacts_in_build_directory(release_dir)
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
@@ -14384,7 +14545,6 @@ def test_build_manifests_binds_gate_evidence_and_the_qrf_tail_register(
         _check_us_stored_input_evidence,
         stored_input_evidence_manifest_block,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     builder = _load_builder_module()
     receipt = {
@@ -14508,7 +14668,7 @@ def test_build_manifests_binds_gate_evidence_and_the_qrf_tail_register(
     )
     assert contract_failures == []
     assert set(builder.US_RELEASE_GATE_EVIDENCE_FILES.values()) <= set(
-        _release_manifest_release_artifacts(release_dir)
+        _declared_artifacts_in_build_directory(release_dir)
     )
     # ...and its local hash check covers each file: an edited verdict fails.
     for key, filename in builder.US_RELEASE_GATE_EVIDENCE_FILES.items():
@@ -15607,9 +15767,7 @@ def test_a_run_without_base_h5_reads_the_national_release_s_current_build(
     monkeypatch, tmp_path
 ) -> None:
     """Without --base-h5 a run starts from the US national release's current
-    build, SHA-verified by the loader: from releases.json once the repository
-    has one, from latest.json until then. The root file stops changing at the
-    switch, since builds in folders write no root files (microcosm#1570)."""
+    build in releases.json, SHA-verified by the loader (microcosm#1570)."""
     import microcosm.data
 
     builder = _load_builder_module()
@@ -18429,6 +18587,7 @@ def _record_qrf_tail(builder, tmp_path, frame, *, register, allow, failures):
     recorder = _RecordingTelemetry()
     register_failures = builder._record_qrf_tail_concentration_gate(
         frame,
+        base_frame=frame,
         exclusions_path=register,
         allow_concentration=allow,
         terminal_gate_failures=failures,
@@ -18436,6 +18595,62 @@ def _record_qrf_tail(builder, tmp_path, frame, *, register, allow, failures):
         telemetry=builder._TerminalBatchProgress(recorder, failures),
     )
     return register_failures, recorder
+
+
+def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
+    tmp_path,
+) -> None:
+    # Ruled 17 Nov 2026: calibration concentrating weight on few carriers is
+    # reported, not failed. The base frame is dispersed (top-100 share 20%);
+    # the export puts 1,000x weight on the first 100 carriers.
+    builder = _load_builder_module()
+    base = _qrf_export_frame(builder, _qrf_dispersed_values())
+    weights = np.ones(base.n("household"))
+    weights[:100] = 1_000.0
+    export = base.with_weights(
+        "household",
+        builder.Weights(weights, builder.WeightKind.CALIBRATED),
+        mass=builder.MassChange(
+            factor=weights.sum() / base.weights_for("household").total,
+            reason="test calibration",
+        ),
+    )
+    failures: list[str] = []
+    recorder = _RecordingTelemetry()
+
+    register_failures = builder._record_qrf_tail_concentration_gate(
+        export,
+        base_frame=base,
+        exclusions_path=None,
+        allow_concentration=False,
+        terminal_gate_failures=failures,
+        release_dir=tmp_path,
+        telemetry=builder._TerminalBatchProgress(recorder, failures),
+    )
+
+    assert register_failures == []
+    assert failures == []
+    payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
+    assert payload["schema_version"] == 2
+    assert payload["weight_basis"] == "base"
+    assert payload["tail_concentration"]["passed"] is True
+    assert payload["tail_concentration"]["details"]["top_share"][
+        "non_sch_d_capital_gains"
+    ] == pytest.approx(0.2)
+    report = payload["final_weight_report"]
+    assert report["weight_basis"] == "calibrated"
+    assert report["decides_verdict"] is False
+    assert report["above_threshold"] == ["non_sch_d_capital_gains"]
+    assert report["top_share"]["non_sch_d_capital_gains"] > 0.99
+
+
+def test_qrf_tail_final_weight_report_never_fails_the_run() -> None:
+    builder = _load_builder_module()
+
+    report = builder._qrf_tail_final_weight_report(object(), ["estate_income"])
+
+    assert report["weight_basis"] == "calibrated"
+    assert report["unmeasured"].startswith("AttributeError")
 
 
 def test_qrf_tail_register_mismatch_splits_stale_and_unused_entries() -> None:
@@ -21807,9 +22022,338 @@ def test_a_failed_build_may_start_a_later_build(
         "--no-staging",
         flag,
         str(file),
+        # As the base, beside the export reference the export gate then
+        # judges against (test_a_failed_build_is_a_base_only_beside_a_reference).
+        "--export-input-mass-reference-h5",
+        str(tmp_path / "certified" / "populace_us_2024.h5"),
     ]
 
     assert getattr(builder._parse_args(argv), flag[2:].replace("-", "_")) == file
+
+
+def test_a_failed_build_is_a_base_only_beside_a_reference(
+    tmp_path: Path, capsys
+) -> None:
+    """Without --export-input-mass-reference-h5, the export input-mass gate
+    judges the export against the base frame, so a failed build's H5 is
+    refused there as --base-h5, and starts the build beside a reference
+    (review of #1681)."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(
+        builder, tmp_path, terminal_gate_failures=["Input coverage failed: x"]
+    )
+    h5 = path.parent / payload["files"]["dataset"]["path"]
+    argv = [
+        "--ledger-facts",
+        str(tmp_path / "facts.jsonl"),
+        "--out",
+        str(tmp_path / "next"),
+        "--no-staging",
+        "--base-h5",
+        str(h5),
+    ]
+
+    with pytest.raises(SystemExit):
+        builder._parse_args(argv)
+    error = capsys.readouterr().err
+    assert f"--base-h5 {h5} belongs to build populace-us-2024-test-build" in error
+    assert "pass the reference too" in error
+    reference = tmp_path / "certified" / "populace_us_2024.h5"
+    args = builder._parse_args(
+        [*argv, "--export-input-mass-reference-h5", str(reference)]
+    )
+    assert (args.base_h5, args.export_input_mass_reference_h5) == (h5, reference)
+    # A green build's H5 is a base with or without one.
+    payload["terminal_gate_failures"] = []
+    builder._write_us_build_record(path.parent, payload)
+    assert builder._parse_args(argv).base_h5 == h5
+
+
+def test_a_build_that_failed_certification_is_no_reference(tmp_path: Path) -> None:
+    """A build that passed its own release gates and then failed
+    certification's (the smoke, source coverage, a stale count-calibrated
+    take-up column) is held as a failed build, at either tier, until a
+    certification ships it (review of #1681)."""
+    from types import SimpleNamespace
+
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    record = builder._read_us_build_record(path)
+    h5 = path.parent / payload["files"]["dataset"]["path"]
+    register = path.parent / builder.US_CERTIFICATION_FAILURES_FILENAME
+    certified_tier = SimpleNamespace(evidence_release=False, commit="c" * 40)
+    assert builder._failed_build_holding(h5) is None
+
+    written = builder._record_certification_failures(
+        record, certified_tier, ["Reform coverage smoke failed: ssi: $0"]
+    )
+    assert written == register
+    held = builder._failed_build_holding(h5)
+    assert held == (
+        f"build populace-us-2024-test-build ({path.resolve()}), which failed 1 "
+        f"gate(s) of its certification ({register.resolve()})"
+    )
+    for under_out in (path.parent, path.parent / "build"):
+        assert builder._failed_build_holding(under_out) == held
+    # Each certification adds its attempt; the record is left as it was.
+    record_bytes = path.read_bytes()
+    builder._record_certification_failures(
+        record,
+        SimpleNamespace(evidence_release=True, commit="d" * 40),
+        ["Source coverage failed: a", "Source coverage failed: b"],
+    )
+    attempts = json.loads(register.read_text())["attempts"]
+    assert [(a["tier"], a["commit"], len(a["failures"])) for a in attempts] == [
+        ("certified", "c" * 40, 1),
+        ("evidence", "d" * 40, 2),
+    ]
+    assert path.read_bytes() == record_bytes
+    assert "which failed 3 gate(s) of its certification" in (
+        builder._failed_build_holding(h5)
+    )
+    # A part-written certification ships nothing.
+    national = path.parent / "releases" / builder.US_NATIONAL_RELEASE_ID
+    national.mkdir(parents=True)
+    (national / "release_manifest.json").write_text("{}")
+    assert builder._failed_build_holding(h5) is not None
+    # A certification that finished, at either tier, ships the build.
+    _finished_release_manifest(national)
+    assert builder._failed_build_holding(h5) is None
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (national / name).unlink()
+    evidence = path.parent / "releases" / builder.US_EVIDENCE_RELEASE_ID
+    _finished_release_manifest(evidence, evidence=True)
+    assert builder._failed_build_holding(h5) is None
+    (evidence / "release_manifest.json").unlink()
+    # A register that does not read holds the build too.
+    register.write_text("{")
+    assert "which failed 1 gate(s) of its certification" in (
+        builder._failed_build_holding(h5)
+    )
+
+
+def test_a_later_build_in_the_same_out_inherits_no_certification_failures(
+    tmp_path: Path,
+) -> None:
+    """Each attempt names the build and its record's digest. A later build
+    into the same --out writes a new record, so the earlier build's attempts
+    no longer hold it, and its own first attempt drops them; an attempt that
+    names no record still counts (review of #1676)."""
+    from types import SimpleNamespace
+
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    record = builder._read_us_build_record(path)
+    h5 = path.parent / payload["files"]["dataset"]["path"]
+    register = path.parent / builder.US_CERTIFICATION_FAILURES_FILENAME
+    certified_tier = SimpleNamespace(evidence_release=False, commit="c" * 40)
+    builder._record_certification_failures(
+        record, certified_tier, ["Reform coverage smoke failed: ssi: $0"]
+    )
+    [attempt] = json.loads(register.read_text())["attempts"]
+    assert attempt["build"] == "populace-us-2024-test-build"
+    assert attempt["record_sha256"] == record.payload["record_sha256"]
+    assert builder._failed_build_holding(h5) is not None
+
+    # A later build into the same --out: a new record, so a new digest.
+    payload["built_at"] = "2026-11-20T00:00:00+00:00"
+    builder._write_us_build_record(path.parent, payload)
+    later = builder._read_us_build_record(path)
+    assert later.payload["record_sha256"] != attempt["record_sha256"]
+    assert builder._failed_build_holding(h5) is None
+    builder._record_certification_failures(
+        later, certified_tier, ["Source coverage failed: a"]
+    )
+    attempts = json.loads(register.read_text())["attempts"]
+    assert [entry["record_sha256"] for entry in attempts] == [
+        later.payload["record_sha256"]
+    ]
+    assert "which failed 1 gate(s) of its certification" in (
+        builder._failed_build_holding(h5)
+    )
+    # An attempt that names no record counts against any build, and the
+    # next attempt keeps it, as the readers count it (review of #1676).
+    register.write_text(
+        json.dumps({"attempts": [{"failures": ["Source coverage failed: b"]}]})
+    )
+    assert builder._failed_build_holding(h5) is not None
+    builder._record_certification_failures(
+        later, certified_tier, ["Source coverage failed: c"]
+    )
+    kept = json.loads(register.read_text())["attempts"]
+    assert [entry.get("record_sha256") for entry in kept] == [
+        None,
+        later.payload["record_sha256"],
+    ]
+
+
+def test_a_build_that_stopped_before_its_record_is_no_reference(
+    tmp_path: Path,
+) -> None:
+    """The build marks its --out just before its H5 and clears the mark once
+    its record is written, so an H5 no record pins is no reference; once the
+    record is written, it decides (review of #1681)."""
+    builder = _load_builder_module()
+    out = tmp_path / "out"
+    h5 = out / "artifacts" / "microcosm_us_2024.h5"
+    h5.parent.mkdir(parents=True)
+    h5.write_bytes(b"h5")
+    marker = builder._mark_build_incomplete(out, build="populace-us-2024-x")
+    assert marker == out / builder.US_BUILD_INCOMPLETE_FILENAME
+    payload = json.loads(marker.read_text())
+    assert (payload["kind"], payload["build"]) == (
+        builder.US_BUILD_INCOMPLETE_KIND,
+        "populace-us-2024-x",
+    )
+    held = (
+        f"the build in {out.resolve()}, which stopped before writing its record "
+        f"({marker.resolve()})"
+    )
+    for path in (h5, h5.parent, out):
+        assert builder._failed_build_holding(path) == held
+
+    path, _ = _build_record_fixture(builder, tmp_path / "recorded")
+    builder._mark_build_incomplete(path.parent, build="populace-us-2024-test-build")
+    assert builder._failed_build_holding(path.parent / "artifacts") is None
+
+
+def test_the_build_marks_its_out_incomplete_until_its_record_is_written() -> None:
+    """The mark goes down as the build creates its --out, before any file it
+    writes there (its diagnostics included), and comes off after the record
+    write, so no raise in between leaves files that read as a finished
+    build's. A dry run, which writes no --out, writes none (review of #1681
+    and of #1676)."""
+    import ast
+
+    builder = _load_builder_module()
+    source = Path(builder.__file__).read_text()
+    main_fn = _builder_function(builder, "_main")
+    [marked] = _calls_named(main_fn, "_mark_build_incomplete")
+    [record_write] = _calls_named(main_fn, "_write_us_build_record")
+    writes = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "write_dataset"
+    ]
+    assert len(writes) == 1
+    cleared = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "unlink"
+        and "US_BUILD_INCOMPLETE_FILENAME" in ast.unparse(node.func.value)
+    ]
+    assert len(cleared) == 1
+    assert marked.lineno < writes[0].lineno < record_write.lineno < cleared[0].lineno
+    # It sits in the block that creates the build's directories, right after
+    # them, and that block runs for a build only.
+    [creates] = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.If)
+        and ast.unparse(node.test) == "dry_run is None"
+        and "release_dir.mkdir" in ast.get_source_segment(source, node)
+    ]
+    statements = [ast.unparse(statement) for statement in creates.body]
+    made = statements.index("release_dir.mkdir(parents=True, exist_ok=True)")
+    assert statements[made + 1] == (
+        "_mark_build_incomplete(release_root, build=release_id)"
+    )
+    # Before the first diagnostics file the build writes.
+    first_writes = [
+        call.lineno
+        for name in (
+            "write_us_ssi_take_up_diagnostics",
+            "_write_release_calibration_diagnostics",
+        )
+        for call in _calls_named(main_fn, name)
+    ]
+    assert first_writes and marked.lineno < min(first_writes)
+
+
+def test_certification_records_each_gate_failure_before_its_tier_decides() -> None:
+    """Every failure certification finds is added to the build's register
+    before the certified tier refuses it or the evidence tier checks its
+    owner, and the certified tier refuses a failed source-coverage gate, as
+    it refuses a failed smoke, before either manifest is written (review of
+    #1681). Read by structure, not line numbers, so a refusal moved out of
+    its tier's branch fails here (review of #1676)."""
+    import ast
+
+    builder = _load_builder_module()
+    source = Path(builder.__file__).read_text()
+    certify_fn = _builder_function(builder, "_certify_us_build")
+
+    def refuses(node: ast.AST) -> bool:
+        return isinstance(node, ast.Raise) and "Release gates failed: " in (
+            ast.get_source_segment(source, node) or ""
+        )
+
+    branches = [
+        (block, index, statement)
+        for node in ast.walk(certify_fn)
+        for field in ("body", "orelse")
+        if isinstance(block := getattr(node, field, None), list)
+        for index, statement in enumerate(block)
+        if isinstance(statement, ast.If)
+        and ast.unparse(statement.test) == "not args.evidence_release"
+        and any(refuses(child) for child in statement.body)
+    ]
+    # The smoke, source coverage and a stale count-calibrated take-up column.
+    assert len(branches) == 3
+    assert len([node for node in ast.walk(certify_fn) if refuses(node)]) == 3
+    for block, index, branch in branches:
+        # The certified tier refuses at once: the refusal is the whole branch.
+        assert len(branch.body) == 1 and refuses(branch.body[0])
+        # The register is written by the statement just before the tier decides.
+        recorded = block[index - 1]
+        assert isinstance(recorded, ast.Expr) and isinstance(recorded.value, ast.Call)
+        assert getattr(recorded.value.func, "id", None) == (
+            "_record_certification_failures"
+        )
+        # The evidence tier's owner check follows in the same block.
+        assert any(
+            _calls_named(statement, "_evidence_known_failures")
+            for statement in block[index + 1 :]
+        )
+    coverage = next(
+        branch
+        for _block, _index, branch in branches
+        if "coverage_gate_failures" in ast.get_source_segment(source, branch)
+    )
+    [manifests] = _calls_named(certify_fn, "_build_manifests")
+    assert coverage.lineno < manifests.lineno
+
+
+def test_a_standing_owner_pattern_owns_a_line_only_from_its_start(
+    monkeypatch,
+) -> None:
+    """A standing pattern names one gate's failure prefix and owns a failure
+    line only when the line starts with it, so a pattern that ends a longer
+    prefix owns nothing; a per-run pattern still matches anywhere in the line
+    (review of #1681)."""
+    builder = _load_builder_module()
+    owner = "PolicyEngine/microcosm#1"
+    line = "Health input signal failed: medicaid_enrolled carries no signal"
+    standing = (("input signal failed:", owner),)
+    monkeypatch.setattr(builder, "US_EVIDENCE_FAILURE_OWNERS", standing)
+    assert builder._evidence_owner(line, standing) is None
+    per_run = (("signal failed: medicaid", owner),)
+    assert builder._evidence_owner(line, (*per_run, *standing)) == owner
+    full_prefix = (("Health input signal failed:", owner),)
+    monkeypatch.setattr(builder, "US_EVIDENCE_FAILURE_OWNERS", full_prefix)
+    assert builder._evidence_owner(line, full_prefix) == owner
+    assert builder._evidence_owner(f"Export audit failed: {line}", full_prefix) is None
+    # The packaged register's two patterns still own their gates' lines.
+    monkeypatch.undo()
+    for pattern, expected in builder.US_EVIDENCE_FAILURE_OWNERS:
+        assert (
+            builder._evidence_owner(f"{pattern} x", builder.US_EVIDENCE_FAILURE_OWNERS)
+            == expected
+        )
 
 
 def test_a_record_of_an_earlier_schema_names_the_code_that_built_it(

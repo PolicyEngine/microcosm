@@ -25,6 +25,8 @@ what those passes share:
   :func:`collect_pass_garbage` are the garbage-collection pattern of a batch
   loop: no automatic collection inside a batch, a youngest-generation
   collection after it, and one full collection when the pass ends.
+  :func:`one_pass_garbage_collection` runs several calls of a pass function
+  as one pass, with one full collection at the end.
 
 A population-aggregate variable is a policyengine-us formula that sums or ranks
 over every person or household in its engine
@@ -66,6 +68,7 @@ __all__ = [
     "group_to_household_positions",
     "household_batch_plan",
     "household_position_batches",
+    "one_pass_garbage_collection",
     "record_engine_branches",
     "refuse_batch_population_aggregates",
     "select_households_by_position",
@@ -237,21 +240,33 @@ def household_batch_plan(
 def record_engine_branches(simulation: Any) -> Iterator[None]:
     """Retain branches created through get_branch until the batch is checked.
 
-    Core's clone copies instance attributes, including a wrapped get_branch.
-    Rebind that method to each child before it can create its own branches.
-    Retained branches are released even if a formula detached them.
+    Core's clone copies instance attributes, including a wrapped get_branch:
+    policyengine-core 3.32 copies the parent's bound wrapper as is, and 3.36
+    rebinds it to the copy. Either way, rebind the parent's original method
+    to each child before it can create its own branches. Retained branches
+    are released even if a formula detached them.
     """
 
     retained: list[object] = []
     originals: dict[int, tuple[object, object, bool]] = {}
     seen: set[int] = set()
 
+    def recorded(current):
+        entry = originals.get(id(current))
+        if entry is None:
+            raise RuntimeError(
+                "A simulation carries the target-materialization get_branch "
+                "wrapper but was not recorded, so its branches cannot be "
+                "retained: it was copied outside get_branch."
+            )
+        return entry
+
     def get_branch(current, *args, **kwargs):
-        branch = originals[id(current)][1](*args, **kwargs)
-        retain(branch)
+        branch = recorded(current)[1](*args, **kwargs)
+        retain(branch, parent=current)
         return branch
 
-    def retain(current):
+    def retain(current, parent=None):
         if current is None or id(current) in seen:
             return
         seen.add(id(current))
@@ -260,19 +275,20 @@ def record_engine_branches(simulation: Any) -> Iterator[None]:
         if callable(original):
             had_instance_method = "get_branch" in vars(current)
             if getattr(original, "__func__", None) is get_branch:
-                # clone copied the parent's bound wrapper; recover the
+                # clone carried the wrapper over, bound to the parent (core
+                # 3.32) or to this child (core 3.36); recover the parent's
                 # underlying method and bind it to the child.
-                _, parent_original, had_instance_method = originals[
-                    id(original.__self__)
-                ]
+                owner = original.__self__
+                source = owner if id(owner) in originals else parent
+                _, parent_original, had_instance_method = recorded(source)
                 original = MethodType(parent_original.__func__, current)
             originals[id(current)] = (current, original, had_instance_method)
             current.get_branch = MethodType(get_branch, current)
         branches = getattr(current, "branches", None)
         if isinstance(branches, dict):
             for branch in tuple(branches.values()):
-                retain(branch)
-        retain(getattr(current, "baseline", None))
+                retain(branch, parent=current)
+        retain(getattr(current, "baseline", None), parent=current)
 
     retain(simulation)
     # engine_known_periods walks this attribute.
@@ -375,10 +391,40 @@ def collect_pass_garbage() -> None:
     CPython's own full collections are throttled against the build's multi-GB
     long-lived heap, so without an explicit sweep the skeletons accumulate
     for the run's lifetime. One full collection per pass (a target family,
-    an input stage) is cheap next to the pass's engine work.
+    an input stage) is cheap next to the pass's engine work. Inside
+    :func:`one_pass_garbage_collection` it leaves the collection to the end.
     """
 
+    if _PASS_GARBAGE_DEFERRED:
+        return
     gc.collect()
+
+
+#: While set, :func:`collect_pass_garbage` leaves the full collection to
+#: :func:`one_pass_garbage_collection`.
+_PASS_GARBAGE_DEFERRED = False
+
+
+@contextmanager
+def one_pass_garbage_collection() -> Iterator[None]:
+    """Run the pass calls inside as one pass: one full collection at the end.
+
+    A reuse of an earlier pass (``microcosm.build.household_pass_reuse``)
+    calls the pass function once per batch of households it reruns, and each
+    call ends with :func:`collect_pass_garbage`; a full pass collects once.
+    Nested uses collect once, when the outermost ends, also after an
+    exception.
+    """
+
+    global _PASS_GARBAGE_DEFERRED
+    already_deferred = _PASS_GARBAGE_DEFERRED
+    _PASS_GARBAGE_DEFERRED = True
+    try:
+        yield
+    finally:
+        _PASS_GARBAGE_DEFERRED = already_deferred
+        if not already_deferred:
+            gc.collect()
 
 
 @contextmanager
