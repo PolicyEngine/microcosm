@@ -587,9 +587,10 @@ for such a build and submits the schema (see
 
 ## Submitting a saved build's inputs
 
-The emitter's `microcosm-emitter backfill-orrery` command, from
-microcosm-emitter 0.19.0, submits the Orrery inputs of a UK build whose files
-exist only on the machine it runs on. It runs one of the two commands above
+The emitter's `microcosm-emitter backfill-orrery` command submits the Orrery
+inputs of a UK build whose files exist only on the machine it runs on.
+It is in the microcosm-emitter release that follows
+PolicyEngine/microcosm-emitter#103. It runs one of the two commands above
 and sends what that command wrote to the collector as one `orrery-inputs`
 submission:
 
@@ -599,16 +600,20 @@ microcosm-emitter backfill-orrery path/to/build \
 ```
 
 - **`--python`:** the Python interpreter of a Microcosm checkout's
-  environment, such as a clone's `.venv/bin/python` after `uv sync`. The
+  environment, such as a clone's `.venv/bin/python` after
+  `uv sync --all-packages` (a plain `uv sync` installs no workspace
+  package, so the command would fail). The
   emitter is installed on its own, without Microcosm; it runs Microcosm's
   command with this interpreter and installs or syncs nothing. Use a git
   checkout rather than an installed Microcosm: the reconstruction command
   records the code that rebuilt a schema from the checkout it runs from.
 - **One build per call:** the argument is one build's output directory. With
   `graph.schema.json` and `execution.evidence.json`, the emitter runs
-  `orrery_inputs` with the content store `<dir>/.graph-store`. With no
-  `graph.schema.json`, it runs `orrery_reconstruction`. A schema without
-  evidence, or without its content store, is refused before anything runs.
+  `orrery_inputs` with the content store `<dir>/.graph-store`. With neither
+  `graph.schema.json` nor `execution.evidence.json`, it runs
+  `orrery_reconstruction`. A schema without evidence, a schema without its
+  content store, and evidence without a schema beside it are refused before
+  anything runs.
   `--schema`, `--evidence` and `--store` name other paths, for an interrupted
   build, a spine checkpoint or a build given `--graph-store`, as
   [Writing inputs for a saved build](#writing-inputs-for-a-saved-build)
@@ -619,18 +624,25 @@ microcosm-emitter backfill-orrery path/to/build \
   reconstruction report and the build's evidence files are not. The country
   is `UK` and `licensed_data` is true, so the collector keeps the graph
   private. The machine still needs a Hugging Face login, which the emitter
-  exchanges for a collector credential.
+  exchanges for a collector credential; with a telemetry-only collector token
+  set (`MICROCOSM_COLLECTOR_TOKEN`), the login is not used and the command
+  stops.
 - **Identity:** the build ID is read from the build's `build.json` or
   `rowwise_candidate_manifest.json`, or given with `--build-id` for a build
-  that recorded none. The run ID is `--run-id`, by default the build ID.
+  that recorded none. With `--schema` or `--evidence`, those files are not
+  read and `--build-id` is required: an interrupted build records its build
+  and run IDs in its attempt directory's `request.json`, as
+  `attempt.build_id` and `attempt.run_id`. The run ID is `--run-id`, by
+  default the build ID.
 - **A build already on Hugging Face:** the command does not check whether the
   collector already has the build's document. Running it on a build that was
   staged adds a second document beside the first, and the new one becomes
   the current one.
 
 The command waits for the collector's final receipt and prints it as JSON.
-The emitter's README, under "Builds that exist only on one machine", lists
-every option and exit code.
+The emitter's README, under
+[Builds that exist only on one machine](https://github.com/PolicyEngine/microcosm-emitter#builds-that-exist-only-on-one-machine),
+lists every option and exit code.
 
 ## Evidence and limits
 
