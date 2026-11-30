@@ -460,6 +460,18 @@ def _replace_person(
     )
 
 
+def _replace_household_weights(frame: Frame, values: np.ndarray) -> Frame:
+    weights = {entity: frame.weights_for(entity) for entity in frame.weighted_entities}
+    weights["household"] = Weights(values, weights["household"].kind)
+    return Frame(
+        {entity: frame.table(entity).copy() for entity in frame.entities},
+        frame.schema,
+        weights,
+        frame.strata,
+        mass_log=frame.mass_log,
+    )
+
+
 def _without_tax_units(frame: Frame, tax_unit_ids: Collection[int]) -> Frame:
     """Drop the persons (and so the groups) of ``tax_unit_ids``."""
 
@@ -653,6 +665,11 @@ def _location_scenario_frame(
     ``drop_native`` source household and the primary PUF-detail (clone 1) copy
     of each ``drop_primary`` source household are dropped, except that source
     household 1 always keeps its native copy so the frame is never empty.
+
+    Household ``i`` weighs ``48 * i``. The support and tail copies halve that,
+    and ``K <= 4`` location copies divide the result exactly, so every weighted
+    sum and share is the same float at any ``K`` and a gate that compares
+    shares with a threshold cannot flip on rounding.
     """
 
     base = _frame(n_households)
@@ -662,6 +679,9 @@ def _location_scenario_frame(
         base,
         np.ones(len(person), dtype=bool),
         employment_income_before_lsr=cycle * 1_000.0,
+    )
+    base = _replace_household_weights(
+        base, 48.0 * np.arange(1, n_households + 1, dtype=np.float64)
     )
     frame = clone_us_frame_for_puf_support(base)
     if tail_households:
