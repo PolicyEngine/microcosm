@@ -1059,8 +1059,8 @@ def test_an_emitter_that_stops_answering_ends_the_wait(tmp_path, capsys):
 
 @pytest.mark.parametrize(
     ("earlier_attempts", "later_attempts"),
-    [(None, 2), ("1", "2")],
-    ids=["missing", "text"],
+    [(None, None), (None, 2), ("1", "1"), ("1", "2")],
+    ids=["missing", "missing-then-counted", "text", "text-changed"],
 )
 def test_a_receipt_without_a_usable_attempt_count_waits_the_whole_time(
     tmp_path, earlier_attempts, later_attempts

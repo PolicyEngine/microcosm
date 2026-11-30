@@ -532,10 +532,10 @@ def test_remote_read_back_rejects_schema_valid_content_changes(
 def test_remote_producers_have_disjoint_run_scoped_upload_paths(tmp_path):
     emitter = FakeEmitterClient()
     first, _ = _remote_recorder(
-        tmp_path / "first", emitter, run_id="first", candidate_id="first"
+        tmp_path / "first", emitter, run_id="first", candidate_id="shared"
     )
     second, _ = _remote_recorder(
-        tmp_path / "second", emitter, run_id="second", candidate_id="second"
+        tmp_path / "second", emitter, run_id="second", candidate_id="shared"
     )
 
     first_paths = {remote for _, remote in first._upload_paths()}
@@ -759,6 +759,12 @@ def test_contract_fixture_checksums_are_pinned(version):
     fixture_dir = FIXTURE_ROOT / version
     lines = (fixture_dir / "SHA256SUMS").read_text().splitlines()
     assert lines, f"{version} SHA256SUMS has no entries"
+    on_disk = {
+        path.relative_to(fixture_dir).as_posix()
+        for path in fixture_dir.rglob("*")
+        if path.is_file() and path.name != "SHA256SUMS"
+    }
+    assert {line.split("  ", 1)[1] for line in lines} == on_disk
     for line in lines:
         expected, relative_path = line.split("  ", 1)
         assert hashlib.sha256(

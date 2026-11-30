@@ -27,11 +27,12 @@ def test_reported_anchor_forces_true_for_reporters() -> None:
     draws = np.random.default_rng(1).random(1000)
     anchor = np.zeros(1000, dtype=bool)
     anchor[:100] = True
+    reported = anchor.copy()
 
     result = assign_binary_with_anchored_residual(draws, 0.3, anchor)
 
     assert result.shape == draws.shape
-    assert result[anchor].all()
+    assert result[reported].all()
 
 
 def test_reported_anchor_hits_target_rate() -> None:
@@ -48,10 +49,11 @@ def test_reported_anchor_when_reporters_exceed_target() -> None:
     draws = np.random.default_rng(3).random(1000)
     anchor = np.zeros(1000, dtype=bool)
     anchor[:500] = True
+    reported = anchor.copy()
 
     result = assign_binary_with_anchored_residual(draws, 0.3, anchor)
 
-    np.testing.assert_array_equal(result, anchor)
+    np.testing.assert_array_equal(result, reported)
 
 
 def test_reported_anchor_length_validation() -> None:
