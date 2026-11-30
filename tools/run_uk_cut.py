@@ -845,20 +845,27 @@ def spine_argv(
     spine_h5: Path | None = None,
     n_clones: int = 1,
     stage_profile_dir: Path | None = None,
+    frs_years: Sequence[str] | None = None,
 ) -> list[str]:
     """The spine command, every input taken from the verified inputs dir.
 
-    The national cut's spine takes the defaults: one geographic clone, at
-    ``paths.spine_h5``. ``dense_spine_argv`` asks for the dense line's.
+    The national cut's spine takes the defaults: one geographic clone and the
+    anchor FRS year alone, at ``paths.spine_h5``. ``dense_spine_argv`` asks
+    for the dense line's. ``frs_years`` beyond the anchor add ``--frs-years``
+    and each older year's tab directory (microcosm#1765).
     """
+
+    from microcosm.build.uk_runtime.frs_release import uk_frs_anchor_vintage
 
     def tab(directory: str, name: str) -> str:
         return str(paths.input_file(directory, name))
 
+    anchor = uk_frs_anchor_vintage()
+    years = [anchor] if frs_years is None else list(frs_years)
     argv = [
         python,
         str(REPO_ROOT / "tools/build_uk_frs_spine.py"),
-        "--frs-raw-dir", str(paths.inputs / "frs_2024_25"),
+        "--frs-raw-dir", str(paths.inputs / f"frs_{anchor}"),
         "--spi-tab", tab("spi_2022_23", "put2223uk.tab"),
         "--hmrc-ods", tab("hmrc", "Collated_Tables_3_1_to_3_11_2324.ods"),
         "--was-tab", tab("was_round_8", "was_round_8_hhold_eul_may_2025_230525.tab"),
@@ -886,6 +893,13 @@ def spine_argv(
         ]
     if n_clones != 1:
         argv += ["--n-clones", str(n_clones)]
+    if years != [anchor]:
+        argv += ["--frs-years", *years]
+        for vintage in years:
+            if vintage != anchor:
+                argv.append(
+                    f"--frs-raw-dir={vintage}={paths.inputs / f'frs_{vintage}'}"
+                )
     if stage_profile_dir is not None:
         argv += ["--stage-profile-dir", str(stage_profile_dir)]
     if staging_local_only:
@@ -895,11 +909,14 @@ def spine_argv(
 
 def dense_spine_argv(paths: CutPaths, *, python: str) -> list[str]:
     """The dense line's spine (microcosm#931): a release candidate at the
-    local doctrine's geographic clones, the only count other than one a
-    release-candidate spine takes, with the per-node memory profile the
-    plan's guard reads. Its telemetry stays local."""
+    local doctrine's geographic clones and FRS years (microcosm#1765), the
+    local recipe, with the per-node memory profile the plan's guard reads.
+    Its telemetry stays local."""
 
-    from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
+    from microcosm.build.uk_runtime.local_doctrine import (
+        UK_LOCAL_CLONE_COUNT,
+        UK_LOCAL_FRS_YEARS,
+    )
 
     return spine_argv(
         paths,
@@ -908,6 +925,7 @@ def dense_spine_argv(paths: CutPaths, *, python: str) -> list[str]:
         spine_h5=paths.dense_spine_h5,
         n_clones=UK_LOCAL_CLONE_COUNT,
         stage_profile_dir=paths.dense_spine_profile,
+        frs_years=UK_LOCAL_FRS_YEARS,
     )
 
 
