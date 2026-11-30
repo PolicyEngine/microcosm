@@ -3856,6 +3856,107 @@ def test_a_release_candidate_spine_takes_one_clone_or_the_dense_releases_k(
     assert str(refused.value) == refusal
 
 
+def test_the_spine_reads_frs_years_and_each_years_raw_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--frs-years`` names the pooled FRS vintages, the anchor alone by
+    default; ``--frs-raw-dir VINTAGE=PATH`` names each other year's tab
+    directory, and a plain path stays the anchor's (microcosm#1765)."""
+
+    tool = _load_tool()
+    base = _driver_arguments(
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+    )
+    assert tool._parse_args(base).frs_pool.vintages == ("2024_25",)
+    older = {"2022": tmp_path / "frs_2022_23", "2023_24": tmp_path / "frs_2023_24"}
+    pooled = tool._parse_args(
+        [
+            *base,
+            "--frs-years",
+            "2022",
+            "2023_24",
+            "2024",
+            *(f"--frs-raw-dir={name}={path}" for name, path in older.items()),
+        ]
+    )
+    assert pooled.frs_pool.vintages == ("2022_23", "2023_24", "2024_25")
+    assert pooled.frs_raw_dir == tmp_path
+    assert pooled.frs_raw_dirs == list(older.items())
+    with pytest.raises(SystemExit):
+        tool._parse_args([*base, "--frs-years", "2021", "2024"])
+    assert "'2021' is not a pinned FRS vintage" in capsys.readouterr().err
+    # A year without its directory is refused before any stage runs.
+    for path in older.values():
+        path.mkdir()
+    missing = tool._parse_args(
+        [
+            *base,
+            "--frs-years",
+            "2022",
+            "2023",
+            "2024",
+            f"--frs-raw-dir=2022={older['2022']}",
+        ]
+    )
+    with pytest.raises(ValueError, match=r"missing \['2023_24'\]"):
+        tool._validate_args(missing)
+
+
+def test_a_release_candidate_pools_only_a_release_lines_years(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A release candidate is a release line's recipe: years and K together.
+    While both lines read the anchor alone, a pooled release candidate is
+    refused, whatever its K, naming years and clone counts only
+    (microcosm#1765)."""
+
+    tool = _load_tool()
+    base = _driver_arguments(
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+    )
+    for clones in ("1", "4", "15"):
+        with pytest.raises(SystemExit):
+            tool._parse_args(
+                [
+                    *base,
+                    "--release-candidate",
+                    "--n-clones",
+                    clones,
+                    "--frs-years",
+                    "2022",
+                    "2023",
+                    "2024",
+                ]
+            )
+        message = capsys.readouterr().err
+        assert "a release line's recipe" in message
+        assert "['2022_23', '2023_24', '2024_25']" in message
+    assert tool._release_candidate_recipe_refusal(("2024_25",), 1) is None
+
+
+def test_the_logbook_digest_names_pooled_years_only_when_there_are_several(
+    tmp_path: Path,
+) -> None:
+    tool = _load_tool()
+    base = _driver_arguments(
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+    )
+
+    def config(argv):
+        return tool._logbook_run_config(
+            tool._parse_args(argv),
+            stage_names=["frs_spine"],
+            artifact_pins_digest="0" * 64,
+            synthetic_fixture=None,
+        )
+
+    assert "frs_years" not in config(base)
+    assert config([*base, "--frs-years", "2023", "2024"])["frs_years"] == [
+        "2023_24",
+        "2024_25",
+    ]
+
+
 def _geography_first_roster():
     """A roster that runs every geography-first stage and operation."""
     from microcosm.build.uk_runtime.geography_first_roster import (

@@ -1072,3 +1072,28 @@ def test_a_spine_requests_binding_carries_the_block_its_preparation_composes(
     assert bare["geography"] == {"geographic_clone_count": 15}
     with pytest.raises(ValueError, match="it records no geography binding"):
         cli._require_release_candidate_spine(bare, clone_count=15)
+    # The binding carries the spine's FRS years, the anchor alone unless the
+    # request pools more; a release holds them to the doctrine's
+    # (microcosm#1765).
+    assert binding["frs_vintages"] == ["2024_25"]
+    assert (
+        cli._require_release_candidate_spine(
+            binding, clone_count=15, frs_vintages=("2024_25",)
+        )
+        is None
+    )
+    pooled = cli._requested_spine_binding(
+        SimpleNamespace(**vars(raw), frs_years=["2022", "2023", "2024"]), block
+    )
+    assert pooled["frs_vintages"] == ["2022_23", "2023_24", "2024_25"]
+    with pytest.raises(ValueError, match=r"its FRS years are \['2022_23'"):
+        cli._require_release_candidate_spine(
+            pooled, clone_count=15, frs_vintages=("2024_25",)
+        )
+    # A bound spine's sidecar without the record pooled the anchor alone.
+    assert cli._bound_spine_binding({"geographic_clone_count": 15})["frs_vintages"] == [
+        "2024_25"
+    ]
+    assert cli._bound_spine_binding(
+        {"geographic_clone_count": 4, "frs_vintages": ["2023_24", "2024_25"]}
+    )["frs_vintages"] == ["2023_24", "2024_25"]

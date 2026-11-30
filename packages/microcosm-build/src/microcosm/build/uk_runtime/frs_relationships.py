@@ -43,6 +43,7 @@ import pandas as pd
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_spine import (
     frs_tab_artifacts,
+    mint_vintage_ids,
     normalize_ids,
     read_pinned_tab,
 )
@@ -354,15 +355,21 @@ class UKFRSRelationshipsStageTransform:
         *,
         stage: SourceStageSpec,
         vintage: str | None = None,
+        vintage_ordinal: int = 0,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
         self.vintage = vintage
+        self.vintage_ordinal = vintage_ordinal
         self.last_result: UKFRSRelationshipsResult | None = None
 
     def __call__(self, frame: Frame) -> Frame:
         result, new_frame = add_frs_relationships(
-            frame, self.raw_dir, stage=self.stage, vintage=self.vintage
+            frame,
+            self.raw_dir,
+            stage=self.stage,
+            vintage=self.vintage,
+            vintage_ordinal=self.vintage_ordinal,
         )
         self.last_result = result
         return new_frame
@@ -383,6 +390,7 @@ def add_frs_relationships(
     *,
     stage: SourceStageSpec,
     vintage: str | None = None,
+    vintage_ordinal: int = 0,
 ) -> tuple[UKFRSRelationshipsResult, Frame]:
     """Read the pinned FRS tabs and write the four relationship columns."""
 
@@ -391,10 +399,13 @@ def add_frs_relationships(
         stage, tables=FRS_RELATIONSHIPS_TABLES, vintage=vintage
     )
     tables = {
-        table: normalize_ids(
-            read_pinned_tab(
-                Path(raw_dir) / str(artifacts[table]["locator"]), artifacts[table]
-            )
+        table: mint_vintage_ids(
+            normalize_ids(
+                read_pinned_tab(
+                    Path(raw_dir) / str(artifacts[table]["locator"]), artifacts[table]
+                )
+            ),
+            vintage_ordinal,
         )
         for table in FRS_RELATIONSHIPS_TABLES
     }

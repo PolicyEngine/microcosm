@@ -131,6 +131,7 @@ from microcosm.build.uk_runtime.frs_spine import (
     WEEKS_IN_YEAR,
     frs_interview_dates,
     frs_tab_artifacts,
+    mint_vintage_ids,
     normalize_ids,
     read_pinned_tab,
 )
@@ -317,12 +318,17 @@ class UKFRSAnnualIncomeStageTransform:
     raw_dir: str | Path
     stage: SourceStageSpec
     vintage: str | None = None
+    vintage_ordinal: int = 0
     last_result: UKFRSAnnualIncomeResult | None = field(default=None, init=False)
 
     def __call__(self, frame: Frame) -> Frame:
         _assert_stage_parameters(self.stage)
         result = add_frs_annual_income_spells(
-            frame, self.raw_dir, stage=self.stage, vintage=self.vintage
+            frame,
+            self.raw_dir,
+            stage=self.stage,
+            vintage=self.vintage,
+            vintage_ordinal=self.vintage_ordinal,
         )
         object.__setattr__(self, "last_result", result)
         return result.frame
@@ -380,17 +386,21 @@ def add_frs_annual_income_spells(
     *,
     stage: SourceStageSpec,
     vintage: str | None = None,
+    vintage_ordinal: int = 0,
 ) -> UKFRSAnnualIncomeResult:
     """Add the annual income descriptors from the pinned FRS tabs."""
 
     artifacts = frs_tab_artifacts(stage, tables=_FRS_TABLES, vintage=vintage)
     tables = {
-        name: normalize_ids(
-            read_pinned_tab(
-                Path(raw_dir) / str(artifacts[name]["locator"]),
-                artifacts[name],
-                columns=columns,
-            )
+        name: mint_vintage_ids(
+            normalize_ids(
+                read_pinned_tab(
+                    Path(raw_dir) / str(artifacts[name]["locator"]),
+                    artifacts[name],
+                    columns=columns,
+                )
+            ),
+            vintage_ordinal,
         )
         for name, columns in (
             ("adult", _ADULT_COLUMNS),

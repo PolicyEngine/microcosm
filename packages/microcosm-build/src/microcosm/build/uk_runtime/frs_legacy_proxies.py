@@ -13,6 +13,7 @@ from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_spine import (
     WEEKS_IN_YEAR,
     frs_tab_artifacts,
+    mint_vintage_ids,
     normalize_ids,
     read_pinned_tab,
 )
@@ -54,12 +55,14 @@ class UKFRSLegacyProxiesStageTransform:
         engine: object,
         policy: UKLegacyJSAPolicy | None = None,
         vintage: str | None = None,
+        vintage_ordinal: int = 0,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
         self.engine = engine
         self.policy = policy
         self.vintage = vintage
+        self.vintage_ordinal = vintage_ordinal
 
     def __call__(self, frame: Frame) -> Frame:
         period = uk_time_period(frame)
@@ -74,6 +77,7 @@ class UKFRSLegacyProxiesStageTransform:
             state_pension_age=materialized["state_pension_age"],
             policy=self.policy or uk_legacy_jsa_policy(period),
             vintage=self.vintage,
+            vintage_ordinal=self.vintage_ordinal,
         )
 
     @staticmethod
@@ -111,12 +115,16 @@ def add_frs_legacy_proxies(
     state_pension_age: np.ndarray,
     policy: UKLegacyJSAPolicy,
     vintage: str | None = None,
+    vintage_ordinal: int = 0,
 ) -> Frame:
     artifacts = frs_tab_artifacts(stage, tables=("adult",), vintage=vintage)
-    adult = normalize_ids(
-        read_pinned_tab(
-            Path(raw_dir) / str(artifacts["adult"]["locator"]), artifacts["adult"]
-        )
+    adult = mint_vintage_ids(
+        normalize_ids(
+            read_pinned_tab(
+                Path(raw_dir) / str(artifacts["adult"]["locator"]), artifacts["adult"]
+            )
+        ),
+        vintage_ordinal,
     )
     person = frame.table("person").copy()
     raw = adult.set_index("person_id").reindex(person["person_id"])

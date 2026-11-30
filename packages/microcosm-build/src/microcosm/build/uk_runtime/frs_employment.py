@@ -11,6 +11,7 @@ import pandas as pd
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_spine import (
     frs_tab_artifacts,
+    mint_vintage_ids,
     normalize_ids,
     read_pinned_tab,
 )
@@ -69,14 +70,20 @@ class UKFRSEmploymentStageTransform:
         *,
         stage: SourceStageSpec,
         vintage: str | None = None,
+        vintage_ordinal: int = 0,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
         self.vintage = vintage
+        self.vintage_ordinal = vintage_ordinal
 
     def __call__(self, frame: Frame) -> Frame:
         return add_frs_employment(
-            frame, self.raw_dir, stage=self.stage, vintage=self.vintage
+            frame,
+            self.raw_dir,
+            stage=self.stage,
+            vintage=self.vintage,
+            vintage_ordinal=self.vintage_ordinal,
         )
 
     @staticmethod
@@ -90,14 +97,18 @@ def add_frs_employment(
     *,
     stage: SourceStageSpec,
     vintage: str | None = None,
+    vintage_ordinal: int = 0,
 ) -> Frame:
     """Add employment status, sector, SIC and SOC from pinned ``adult.tab``."""
 
     artifacts = frs_tab_artifacts(stage, tables=("adult",), vintage=vintage)
-    adult = normalize_ids(
-        read_pinned_tab(
-            Path(raw_dir) / str(artifacts["adult"]["locator"]), artifacts["adult"]
-        )
+    adult = mint_vintage_ids(
+        normalize_ids(
+            read_pinned_tab(
+                Path(raw_dir) / str(artifacts["adult"]["locator"]), artifacts["adult"]
+            )
+        ),
+        vintage_ordinal,
     )
     derived = derive_frs_employment(frame.table("person"), adult)
     person = frame.table("person").copy()

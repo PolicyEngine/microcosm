@@ -108,6 +108,7 @@ from . import (
     frs_disability,
     frs_education,
     frs_hmrc_source,
+    frs_pool,
     frs_release,
     frs_spine,
     frs_take_up,
@@ -307,6 +308,9 @@ _FEED_FACT_MODULES = (ledger_fact_vendoring, chronicle_feed, chronicle_epoch)
 # A pinned source tab is read through frs_spine's tab reader, which checks the
 # tab's digest through trace.
 _PINNED_TAB_MODULES = (frs_spine, trace)
+# A stage that reads raw FRS tabs reads each pooled FRS year through
+# frs_pool's per-year transforms (microcosm#1765).
+_FRS_YEAR_MODULES = (frs_pool,)
 # The QRF donor stages fit and draw through microcosm.fit's regime-gated QRF,
 # which resolves its fit columns and weights through fit.model. The
 # categorical fitters resolve theirs through fit.model too, and their held-out
@@ -339,22 +343,32 @@ _STAGE_HELPER_MODULES = {
         take_up_contract,
         stochastic_assignment,
     ),
-    # The FRS stages that read raw tabs and normalise their ids through
-    # frs_spine; the employment stage maps occupations to the shared codes, and
+    # The FRS stages that read raw tabs, normalise their ids through frs_spine
+    # and mint a pooled older year's ids in the copy-id table's vintage field
+    # (microcosm#1765); the employment stage maps occupations to the shared codes, and
     # the disability flags resolve the benefit year's rules from the FRS
     # release and annualise on frs_spine's week count (microcosm#931). The
     # council tax stage levels Scotland's bills on CTAS's Band D, which it
     # reads as vendored facts (microcosm#1095, S2(a)), and the disability
     # stage's carer link places its outside carers through Carer's
     # Allowance's balanced positions (microcosm#1095, A3).
-    "frs_relationships": (*_PINNED_TAB_MODULES, stochastic_assignment),
+    "frs_relationships": (
+        *_PINNED_TAB_MODULES,
+        *_FRS_YEAR_MODULES,
+        copy_id_table,
+        stochastic_assignment,
+    ),
     "frs_employment": (
         *_PINNED_TAB_MODULES,
+        *_FRS_YEAR_MODULES,
+        copy_id_table,
         occupation_constants,
         stochastic_assignment,
     ),
     "frs_council_tax": (
         *_PINNED_TAB_MODULES,
+        *_FRS_YEAR_MODULES,
+        copy_id_table,
         *_FEED_FACT_MODULES,
         stochastic_assignment,
     ),
@@ -364,7 +378,12 @@ _STAGE_HELPER_MODULES = {
         frs_spine,
         stochastic_assignment,
     ),
-    "frs_education": (*_PINNED_TAB_MODULES, stochastic_assignment),
+    "frs_education": (
+        *_PINNED_TAB_MODULES,
+        *_FRS_YEAR_MODULES,
+        copy_id_table,
+        stochastic_assignment,
+    ),
     # The leaves' employer pension contributions are drawn on keyed uniforms
     # through employer_pension_contributions, from the ASHE rates it reads as
     # vendored facts; the weekly leaves annualise on frs_spine's week count
@@ -375,6 +394,7 @@ _STAGE_HELPER_MODULES = {
     # engine_tables (microcosm#931).
     "frs_hmrc_spine_leaves": (
         frs_hmrc_source,
+        *_FRS_YEAR_MODULES,
         copy_id_table,
         employer_pension_contributions,
         *_FEED_FACT_MODULES,
@@ -388,6 +408,8 @@ _STAGE_HELPER_MODULES = {
     "frs_annual_income_spells": (
         receipt_counts,
         *_PINNED_TAB_MODULES,
+        *_FRS_YEAR_MODULES,
+        copy_id_table,
         stochastic_assignment,
     ),
     # The geographic clones are the shared clone expansion core's, under the
@@ -577,6 +599,7 @@ _STAGE_HELPER_MODULES = {
     # LCWRA proxy reads the reported disability benefits frs_disability lists
     # (microcosm#1095, Y1).
     "frs_spine": (
+        *_FRS_YEAR_MODULES,
         uc_relationships,
         annuity_trust_column,
         frs_area_draw_columns,
@@ -724,6 +747,8 @@ _STAGE_HELPER_MODULES = {
     "frs_legacy_proxies": (
         *_ENGINE_STAGE_MODULES,
         *_PINNED_TAB_MODULES,
+        *_FRS_YEAR_MODULES,
+        copy_id_table,
         stochastic_assignment,
     ),
     "frs_education_grant_split": (*_ENGINE_STAGE_MODULES, frs_release),

@@ -69,6 +69,7 @@ __all__ = [
     "FRS_TABLE_ROLE",
     "artifact_by_table",
     "frs_tab_artifacts",
+    "mint_vintage_ids",
     "benefits_by_recipient",
     "build_uk_frs_spine_frame",
     "frs_care_recipients",
@@ -928,6 +929,26 @@ def _read_pinned_tab(
     if table == "benefits" and "ucstart" in raw.columns:
         converted["ucstart_raw"] = raw["ucstart"].astype("string")
     return converted
+
+
+def mint_vintage_ids(table: pd.DataFrame, vintage_ordinal: int) -> pd.DataFrame:
+    """A normalised raw FRS table with its ids minted at ``vintage_ordinal``.
+
+    A pooled FRS year's ids are its raw ids plus its ordinal in the copy-id
+    table's ``vintage`` field (microcosm#1765), so a stage that joins a year's
+    tab to the pooled frame mints the tab's ids first. Ordinal 0, the anchor
+    year, returns the table unchanged.
+    """
+
+    if vintage_ordinal == 0:
+        return table
+    minted = table.copy()
+    for column in ("household_id", "benunit_id", "person_id"):
+        if column in minted.columns:
+            minted[column] = copy_id_table.mint(
+                minted[column].to_numpy(dtype=np.int64), "vintage", vintage_ordinal
+            )
+    return minted
 
 
 def _normalize_ids(table: pd.DataFrame) -> pd.DataFrame:

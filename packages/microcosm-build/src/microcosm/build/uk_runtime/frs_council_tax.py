@@ -15,6 +15,7 @@ from microcosm.build.uk_runtime.frs_spine import (
     SCOTTISH_WATER_CHARGES_REDUCTION_RECIPIENT_SHARE,
     WEEKS_IN_YEAR,
     frs_tab_artifacts,
+    mint_vintage_ids,
     normalize_ids,
     read_pinned_tab,
 )
@@ -503,12 +504,14 @@ class UKFRSCouncilTaxStageTransform:
         stage: SourceStageSpec,
         level: ScottishCouncilTaxLevel | None = None,
         vintage: str | None = None,
+        vintage_ordinal: int = 0,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
         #: The Scottish level; read from the vendored resource when not given.
         self.level = level
         self.vintage = vintage
+        self.vintage_ordinal = vintage_ordinal
         self.last_receipt: dict[str, Any] | None = None
         self.last_evidence: dict[str, Any] | None = None
 
@@ -519,6 +522,7 @@ class UKFRSCouncilTaxStageTransform:
             stage=self.stage,
             level=self.level,
             vintage=self.vintage,
+            vintage_ordinal=self.vintage_ordinal,
         )
         self.last_receipt = receipt
         self.last_evidence = council_tax_provenance_evidence(
@@ -549,6 +553,7 @@ def add_frs_council_tax(
     stage: SourceStageSpec,
     level: ScottishCouncilTaxLevel | None = None,
     vintage: str | None = None,
+    vintage_ordinal: int = 0,
 ) -> Frame:
     """Each household's bill and the branch the bill takes, on the frame.
 
@@ -560,7 +565,12 @@ def add_frs_council_tax(
     """
 
     return frs_council_tax_with_receipt(
-        frame, raw_dir, stage=stage, level=level, vintage=vintage
+        frame,
+        raw_dir,
+        stage=stage,
+        level=level,
+        vintage=vintage,
+        vintage_ordinal=vintage_ordinal,
     )[0]
 
 
@@ -571,6 +581,7 @@ def frs_council_tax_with_receipt(
     stage: SourceStageSpec,
     level: ScottishCouncilTaxLevel | None = None,
     vintage: str | None = None,
+    vintage_ordinal: int = 0,
 ) -> tuple[Frame, dict[str, Any]]:
     """The stage's frame and its Scottish level receipt."""
 
@@ -579,11 +590,14 @@ def frs_council_tax_with_receipt(
     # read (the declaration's require_before_source_read).
     level = level if level is not None else load_scottish_council_tax_level()
     artifacts = frs_tab_artifacts(stage, tables=("househol",), vintage=vintage)
-    household_raw = normalize_ids(
-        read_pinned_tab(
-            Path(raw_dir) / str(artifacts["househol"]["locator"]),
-            artifacts["househol"],
-        )
+    household_raw = mint_vintage_ids(
+        normalize_ids(
+            read_pinned_tab(
+                Path(raw_dir) / str(artifacts["househol"]["locator"]),
+                artifacts["househol"],
+            )
+        ),
+        vintage_ordinal,
     )
     household = frame.table("household").copy()
     bill, provenance = _council_tax_branches(household, household_raw)

@@ -32,6 +32,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 import numpy as np
+import pandas as pd
 
 from microcosm.build.source_pool import (
     PooledYear,
@@ -56,11 +57,14 @@ __all__ = [
     "UKFRSPool",
     "UK_FRS_POOL_ID_FIELD",
     "UK_FRS_POOL_ID_RULE",
+    "UKFRSPooledSpineTransform",
+    "UKFRSPooledStageTransform",
     "by_frs_year",
     "concat_frs_years",
     "frame_frs_years",
     "frs_row_years",
     "frs_year_scales",
+    "frs_weighted_persons",
     "mint_frs_frame_ids",
     "mint_frs_pool_ids",
     "newest_pinned_frs_vintages",
@@ -406,3 +410,132 @@ def scale_pooled_frs_weights(
         Weights(np.asarray(weights.values, dtype=np.float64) * factors, weights.kind),
         mass=MassChange(factor=None, reason=FRS_POOL_MASS_CHANGE_REASON),
     )
+
+
+def frs_weighted_persons(frame: Frame) -> float:
+    """The frame's persons weighted by their households' weights."""
+
+    household = frame.table("household")
+    weights = pd.Series(
+        np.asarray(frame.weights_for("household").values, dtype=np.float64),
+        index=household["household_id"].to_numpy(),
+    )
+    person_households = frame.table("person")["person_household_id"].to_numpy()
+    return float(weights.reindex(person_households).to_numpy().sum())
+
+
+def _year_evidence(stage: str, transform: object) -> object:
+    from microcosm.build.stage_evidence import snapshot_stage_evidence
+
+    return snapshot_stage_evidence(stage, transform)["evidence"]
+
+
+class UKFRSPooledSpineTransform:
+    """The root FRS stage over a pool of years (microcosm#1765).
+
+    Each pooled year is read from its own raw tab directory by the root
+    stage's own transform (``make(raw_dir, vintage)``), so each year passes
+    today's checks. An older year's ids are minted at its ordinal, the years
+    are joined in id order, and the households' weights are scaled so each
+    year holds its share of the anchor year's weighted persons. A one-year
+    pool is never wrapped: the build runs the root transform itself.
+    """
+
+    def __init__(
+        self,
+        make: Callable[[Path, str], object],
+        *,
+        pool: UKFRSPool,
+        raw_dirs: Mapping[str, Path],
+        stage: str = "frs_spine",
+    ) -> None:
+        self.make = make
+        self.pool = pool
+        self.raw_dirs = dict(raw_dirs)
+        self.stage = stage
+        self.by_year: dict[str, object] = {}
+        self.scales: dict[str, PooledYear] = {}
+
+    def __call__(self, frame: Frame) -> Frame:
+        frames: dict[str, Frame] = {}
+        raw_totals: dict[str, float] = {}
+        self.by_year = {}
+        for vintage in self.pool.vintages:
+            transform = self.make(self.raw_dirs[vintage], vintage)
+            year_frame = transform(frame)  # type: ignore[operator]
+            self.by_year[vintage] = transform
+            raw_totals[vintage] = frs_weighted_persons(year_frame)
+            frames[vintage] = mint_frs_frame_ids(
+                year_frame, pool=self.pool, vintage=vintage
+            )
+        self.scales = frs_year_scales(self.pool, raw_totals)
+        return scale_pooled_frs_weights(
+            concat_frs_years(frames, self.pool), self.pool, self.scales
+        )
+
+    def checkpoint_metadata(self) -> dict[str, object]:
+        if not self.by_year:
+            raise RuntimeError("checkpoint metadata requires a completed stage run.")
+        return {
+            "evidence": {
+                "frs_pool": {
+                    "anchor": self.pool.anchor,
+                    "vintages": list(self.pool.vintages),
+                    "shares": {v: year.share for v, year in self.scales.items()},
+                    "scales": {v: year.scale for v, year in self.scales.items()},
+                },
+                "frs_years": {
+                    vintage: _year_evidence(self.stage, transform)
+                    for vintage, transform in self.by_year.items()
+                },
+            }
+        }
+
+
+class UKFRSPooledStageTransform:
+    """One FRS stage that reads raw tabs, run on each pooled year's rows.
+
+    ``make(raw_dir, vintage, vintage_ordinal)`` builds the stage's own
+    transform for one year; it reads that year's tabs and mints their ids at
+    the year's ordinal, so they join the year's rows. The years' results are
+    joined in id order (:func:`by_frs_year`). Each year's evidence is kept
+    under its vintage. A one-year pool is never wrapped.
+    """
+
+    def __init__(
+        self,
+        stage: str,
+        make: Callable[[Path, str, int], object],
+        *,
+        pool: UKFRSPool,
+        raw_dirs: Mapping[str, Path],
+    ) -> None:
+        self.stage = stage
+        self.make = make
+        self.pool = pool
+        self.raw_dirs = dict(raw_dirs)
+        self.by_year: dict[str, object] = {}
+
+    def __call__(self, frame: Frame) -> Frame:
+        self.by_year = {}
+
+        def run(part: Frame, vintage: str) -> Frame:
+            transform = self.make(
+                self.raw_dirs[vintage], vintage, self.pool.ordinal(vintage)
+            )
+            self.by_year[vintage] = transform
+            return transform(part)  # type: ignore[operator]
+
+        return by_frs_year(frame, self.pool, run)
+
+    def checkpoint_metadata(self) -> dict[str, object]:
+        if not self.by_year:
+            raise RuntimeError("checkpoint metadata requires a completed stage run.")
+        return {
+            "evidence": {
+                "frs_years": {
+                    vintage: _year_evidence(self.stage, transform)
+                    for vintage, transform in self.by_year.items()
+                }
+            }
+        }

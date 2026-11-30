@@ -11,6 +11,7 @@ from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_spine import (
     WEEKS_IN_YEAR,
     frs_tab_artifacts,
+    mint_vintage_ids,
     normalize_ids,
     read_pinned_tab,
 )
@@ -164,14 +165,20 @@ class UKFRSEducationStageTransform:
         *,
         stage: SourceStageSpec,
         vintage: str | None = None,
+        vintage_ordinal: int = 0,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
         self.vintage = vintage
+        self.vintage_ordinal = vintage_ordinal
 
     def __call__(self, frame: Frame) -> Frame:
         return add_frs_education(
-            frame, self.raw_dir, stage=self.stage, vintage=self.vintage
+            frame,
+            self.raw_dir,
+            stage=self.stage,
+            vintage=self.vintage,
+            vintage_ordinal=self.vintage_ordinal,
         )
 
     @staticmethod
@@ -185,17 +192,24 @@ def add_frs_education(
     *,
     stage: SourceStageSpec,
     vintage: str | None = None,
+    vintage_ordinal: int = 0,
 ) -> Frame:
     artifacts = frs_tab_artifacts(stage, tables=("adult", "child"), vintage=vintage)
-    adult = normalize_ids(
-        read_pinned_tab(
-            Path(raw_dir) / str(artifacts["adult"]["locator"]), artifacts["adult"]
-        )
+    adult = mint_vintage_ids(
+        normalize_ids(
+            read_pinned_tab(
+                Path(raw_dir) / str(artifacts["adult"]["locator"]), artifacts["adult"]
+            )
+        ),
+        vintage_ordinal,
     )
-    child = normalize_ids(
-        read_pinned_tab(
-            Path(raw_dir) / str(artifacts["child"]["locator"]), artifacts["child"]
-        )
+    child = mint_vintage_ids(
+        normalize_ids(
+            read_pinned_tab(
+                Path(raw_dir) / str(artifacts["child"]["locator"]), artifacts["child"]
+            )
+        ),
+        vintage_ordinal,
     )
     for table, tab in (("adult", adult), ("child", child)):
         if FRS_TRAINEE_COLUMN not in tab.columns:

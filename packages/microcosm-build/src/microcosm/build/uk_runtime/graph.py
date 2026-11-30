@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import operator
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib import metadata
 
@@ -1930,13 +1930,49 @@ def _stage_contract_sha256(stage: object, spec: CountrySpec) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _source_names(stage_name: str, source_mode: str) -> tuple[str, ...]:
+#: The stages that read raw FRS tabs, each once per pooled FRS year
+#: (microcosm#1765), and the two that read each household's year off its ids.
+UK_FRS_RAW_TAB_STAGES = frozenset(
+    stage for stage, sources in _SPLIT_STAGE_SOURCES.items() if "frs" in sources
+)
+UK_FRS_YEAR_STAGES = UK_FRS_RAW_TAB_STAGES | {
+    "geographic_expand",
+    "geographic_identity",
+}
+
+
+def uk_frs_year_source(vintage: str, *, anchor: str) -> str:
+    """The graph source of one pooled FRS vintage's raw tab directory: the
+    anchor's is ``frs``, as before pooling; another's is ``frs_<vintage>``."""
+
+    return "frs" if vintage == anchor else f"frs_{vintage}"
+
+
+def _older_frs_sources(frs_years: Sequence[str], anchor: str) -> tuple[str, ...]:
+    return tuple(
+        uk_frs_year_source(vintage, anchor=anchor)
+        for vintage in frs_years
+        if vintage != anchor
+    )
+
+
+def _source_names(
+    stage_name: str,
+    source_mode: str,
+    *,
+    older_frs: tuple[str, ...] = (),
+) -> tuple[str, ...]:
     if source_mode == "bundle":
         return ("frs",)
-    return _SPLIT_STAGE_SOURCES.get(stage_name, ())
+    names = _SPLIT_STAGE_SOURCES.get(stage_name, ())
+    if stage_name in UK_FRS_RAW_TAB_STAGES:
+        names = (*names, *older_frs)
+    return names
 
 
-def _source_refs(source_mode: str) -> tuple[SourceRef, ...]:
+def _source_refs(
+    source_mode: str, *, older_frs: tuple[str, ...] = ()
+) -> tuple[SourceRef, ...]:
     if source_mode == "bundle":
         return (
             SourceRef(
@@ -1947,13 +1983,23 @@ def _source_refs(source_mode: str) -> tuple[SourceRef, ...]:
         )
     # The conditioned supports are one file each, read as raw bytes
     # (microcosm#931); every other split source is a table directory or file.
-    return tuple(
-        SourceRef(
-            name,
-            "raw-bytes-v1" if name in _RAW_BYTE_SOURCES else "csv-tables",
-            description,
-        )
-        for name, description in _SPLIT_SOURCE_DESCRIPTIONS.items()
+    # A pooled build adds one table directory per older FRS year
+    # (microcosm#1765).
+    return (
+        *(
+            SourceRef(
+                name,
+                "raw-bytes-v1" if name in _RAW_BYTE_SOURCES else "csv-tables",
+                description,
+            )
+            for name, description in _SPLIT_SOURCE_DESCRIPTIONS.items()
+        ),
+        *(
+            SourceRef(
+                name, "csv-tables", "Pinned local FRS table directory of a pooled year."
+            )
+            for name in older_frs
+        ),
     )
 
 
@@ -1993,6 +2039,7 @@ def uk_spine_graph(
     sample_fraction: float = 1.0,
     sample_seed: int = UK_SAMPLE_SEED_DEFAULT,
     geographic_clones: int = 1,
+    frs_years: Sequence[str] | None = None,
 ) -> Graph:
     """Return the source-bound graph for the packaged UK FRS spine.
 
@@ -2000,8 +2047,15 @@ def uk_spine_graph(
     ``geographic_support`` copy-id field's bound. The geographic_expand node
     carries it as a parameter, so it enters that node's key, and through the
     chain every later node's, but never a stage contract (microcosm#931).
+
+    ``frs_years`` are the pooled FRS vintages (microcosm#1765), the anchor
+    alone by default. The root, every stage that reads raw FRS tabs and the
+    two that read each household's year off its ids carry them as a
+    parameter, as the expansion carries K; in split mode each older year is a
+    source of its own (:func:`uk_frs_year_source`).
     """
 
+    from .frs_pool import uk_frs_pool
     from .frs_spine import UKFRSSpineStageTransform
     from .geographic_expand import (
         GEOGRAPHIC_CLONE_LIMIT,
@@ -2028,6 +2082,9 @@ def uk_spine_graph(
             f"{GEOGRAPHIC_CLONE_LIMIT}, the geographic_support copy-id field's "
             "bound."
         )
+    pool = uk_frs_pool(frs_years)
+    years = tuple(pool.vintages)
+    older_frs = _older_frs_sources(pool.vintages, pool.anchor)
     resolved = load_country_spec("uk") if spec is None else spec
     stages = _manifest_stages(resolved)
     if clones != 1 and not any(
@@ -2052,9 +2109,10 @@ def uk_spine_graph(
             outputs=tuple(cell.owned() for cell in root_cells),
             structural=StructuralDelta.CREATE,
             artifact_outputs=(ArtifactOutput("stage_evidence", STAGE_EVIDENCE_TYPE),),
-            sources=_source_names("frs_spine", source_mode),
+            sources=_source_names("frs_spine", source_mode, older_frs=older_frs),
             params={
                 "time_period": "2024",
+                "frs_years": years,
                 "stage_contract_sha256": _stage_contract_sha256(stages[0], resolved),
                 "sample_fraction": float(sample_fraction),
                 "sample_seed": int(sample_seed),
@@ -2127,13 +2185,19 @@ def uk_spine_graph(
                             if stage_name == GEOGRAPHIC_EXPAND_STAGE_NAME
                             else {}
                         ),
+                        # So are the pooled FRS years (microcosm#1765).
+                        **(
+                            {"frs_years": years}
+                            if stage_name in UK_FRS_YEAR_STAGES
+                            else {}
+                        ),
                     },
                     structural=StructuralDelta.EXPAND,
                     artifact_outputs=(
                         ArtifactOutput("stage_evidence", STAGE_EVIDENCE_TYPE),
                     ),
                     base=current_population,
-                    sources=_source_names(stage_name, source_mode),
+                    sources=_source_names(stage_name, source_mode, older_frs=older_frs),
                     mass=_STRUCTURAL_MASS[stage_name],
                     description=f"Run structural UK stage {stage_name}.",
                 )
@@ -2215,8 +2279,13 @@ def uk_spine_graph(
                         "stage_contract_sha256": _stage_contract_sha256(
                             manifest_stage, resolved
                         ),
+                        **(
+                            {"frs_years": years}
+                            if stage_name in UK_FRS_YEAR_STAGES
+                            else {}
+                        ),
                     },
-                    sources=_source_names(stage_name, source_mode),
+                    sources=_source_names(stage_name, source_mode, older_frs=older_frs),
                     description=f"Run UK spine stage {stage_name}.",
                 )
             )
@@ -2244,7 +2313,7 @@ def uk_spine_graph(
 
     return Graph(
         country="uk",
-        sources=_source_refs(source_mode),
+        sources=_source_refs(source_mode, older_frs=older_frs),
         nodes=tuple(nodes),
     )
 

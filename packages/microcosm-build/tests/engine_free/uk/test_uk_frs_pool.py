@@ -316,3 +316,83 @@ def test_pooled_weights_hold_the_anchor_years_persons_in_equal_shares() -> None:
     assert (
         scale_pooled_frs_weights(one, uk_frs_pool(), {"2024_25": None}) is one  # type: ignore[dict-item]
     )
+
+
+def test_the_pooled_stage_runs_each_years_transform_on_its_own_rows() -> None:
+    from microcosm.build.uk_runtime.frs_pool import UKFRSPooledStageTransform
+
+    pool = uk_frs_pool(_THREE)
+    frame = _pooled_frame(
+        pool,
+        {"2022_23": [3], "2023_24": [3, 8], "2024_25": [3]},
+        dict.fromkeys(pool.vintages, 10.0),
+    )
+    made: list[tuple[str, int]] = []
+
+    class _Stage:
+        def __init__(self, raw_dir, vintage, ordinal):
+            assert raw_dir == Path(vintage)
+            made.append((vintage, ordinal))
+            self.ordinal = ordinal
+            self.last_result = {"evidence": "per year"}
+
+        def __call__(self, part):
+            person = part.table("person").copy()
+            # The year's own tab ids, minted at its ordinal, join its rows.
+            assert set(copy_id_table.ordinal(person["person_id"], "vintage")) == {
+                self.ordinal
+            }
+            person["ordinal_seen"] = np.full(len(person), self.ordinal)
+            return part.replace_tables(person=person)
+
+    transform = UKFRSPooledStageTransform(
+        "frs_example",
+        _Stage,
+        pool=pool,
+        raw_dirs={vintage: Path(vintage) for vintage in pool.vintages},
+    )
+
+    result = transform(frame)
+
+    assert made == [("2024_25", 0), ("2023_24", 1), ("2022_23", 2)]
+    assert result.table("person")["ordinal_seen"].tolist() == [0, 0, 1, 1, 1, 1, 2, 2]
+    evidence = transform.checkpoint_metadata()["evidence"]["frs_years"]
+    assert set(evidence) == set(_THREE)
+
+
+def test_the_pooled_root_reads_each_year_and_scales_the_pool() -> None:
+    from microcosm.build.uk_runtime.frs_pool import (
+        UKFRSPooledSpineTransform,
+        frame_frs_years,
+        frs_weighted_persons,
+    )
+
+    pool = uk_frs_pool(_THREE)
+    sernums = {"2022_23": [3, 8, 9], "2023_24": [3, 8], "2024_25": [3, 8]}
+    weights = {"2022_23": 30.0, "2023_24": 20.0, "2024_25": 10.0}
+
+    class _Root:
+        def __init__(self, raw_dir, vintage):
+            self.vintage = vintage
+            self.last_result = {"evidence": vintage}
+
+        def __call__(self, _seed):
+            return _year_frame(sernums[self.vintage], weights[self.vintage])
+
+    transform = UKFRSPooledSpineTransform(
+        _Root,
+        pool=pool,
+        raw_dirs={vintage: Path(vintage) for vintage in pool.vintages},
+    )
+
+    pooled = transform(None)
+
+    assert (
+        frame_frs_years(pooled, pool).tolist() == [2024] * 4 + [2023] * 4 + [2022] * 6
+    )
+    anchor_persons = frs_weighted_persons(_year_frame(sernums["2024_25"], 10.0))
+    assert frs_weighted_persons(pooled) == pytest.approx(anchor_persons)
+    record = transform.checkpoint_metadata()["evidence"]
+    assert record["frs_pool"]["vintages"] == list(_THREE)
+    assert record["frs_pool"]["shares"] == pytest.approx(dict.fromkeys(_THREE, 1 / 3))
+    assert set(record["frs_years"]) == set(_THREE)

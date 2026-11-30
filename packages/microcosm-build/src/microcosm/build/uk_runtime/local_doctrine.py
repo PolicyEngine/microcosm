@@ -34,6 +34,8 @@ import numpy as np
 
 __all__ = [
     "UK_LOCAL_CLONE_COUNT",
+    "UK_LOCAL_FRS_YEARS",
+    "UK_NATIONAL_FRS_YEARS",
     "UK_LOCAL_DATASET_HOUSEHOLDS",
     "UK_LOCAL_L0_SEARCH_FLOOR",
     "UK_LOCAL_MAX_WEIGHT_RATIO",
@@ -167,6 +169,15 @@ UK_LOCAL_SOLVE_EPOCHS = 2000
 #: K. The K=15 / 150,000-household release build (microcosm#1301) re-measures
 #: it.
 UK_LOCAL_CLONE_COUNT = 15
+
+#: The FRS vintages each release line pools (microcosm#1765, decision 7: the
+#: recipes name their years, so a new pin moves a release only through a
+#: reviewed edit here). The national line reads the anchor alone. The local
+#: line reads the anchor alone until its pooled recipe lands with its new K.
+#: The spine's release-candidate guard and the dense build's binding hold a
+#: release to exactly these years at its K.
+UK_NATIONAL_FRS_YEARS: tuple[str, ...] = ("2024_25",)
+UK_LOCAL_FRS_YEARS: tuple[str, ...] = ("2024_25",)
 
 #: Target-weighting rules that read more row metadata than the grain
 #: (microcosm#1124): the row's target family, its geography and its value
