@@ -90,16 +90,16 @@ reviewed aggregate summaries are registered.
 ## Status
 
 From 2026-10-12 (microcosm#1151) until microcosm#1590, the UK full-build
-command (dense and national roles) queued an upload of the build's graph to
-the runs application in the emitter's local queue, with the upload's files in
-the attempt's preserved `orrery-publication/` directory. Its graph step queued
-the upload before staging began, so an attempt that failed or was
-interrupted after writing its schema queued one too. Until 2026-10-26 it did so unless the build was given
-`--no-staging`, `--staging-local-only`, `--no-staged-dataset` or
+command (dense and national roles) queued an upload of the build's graph to the
+runs application in the emitter's local queue, with the upload's files in the
+attempt's preserved `orrery-publication/` directory. Its graph step queued the
+upload before staging began, so an attempt that failed or was interrupted after
+writing its schema queued one too. Until 2026-10-26 it did so unless the build
+was given `--no-staging`, `--staging-local-only`, `--no-staged-dataset` or
 `--no-publish-orrery` (`--publish-orrery` queued one even with the first
-three); after that, only when the build was given `--publish-orrery`. The
-runs application accepts an upload only after the collector authorizes it,
-and the collector has no authorization endpoint
+three); after that, only when the build was given `--publish-orrery`. The runs
+application accepts an upload only after the collector authorizes it, and the
+collector has no authorization endpoint
 (PolicyEngine/calibration-diagnostics#208, which would have added one, was
 closed unmerged), so none of them succeeded.
 
