@@ -93,8 +93,8 @@ From 2026-10-12 (microcosm#1151) until microcosm#1590, the UK full-build
 command (dense and national roles) queued an upload of the build's graph to
 the runs application in the emitter's local queue, with the upload's files in
 the attempt's preserved `orrery-publication/` directory. Its graph step queued
-the upload before staging began, so failed and interrupted attempts queued
-one too. Until 2026-10-26 it did so unless the build was given
+the upload before staging began, so an attempt that failed or was
+interrupted after writing its schema queued one too. Until 2026-10-26 it did so unless the build was given
 `--no-staging`, `--staging-local-only`, `--no-staged-dataset` or
 `--no-publish-orrery` (`--publish-orrery` queued one even with the first
 three); after that, only when the build was given `--publish-orrery`. The
