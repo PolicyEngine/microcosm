@@ -10,6 +10,7 @@ import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime.frs_spine import FRS_UC_HOUSING_ELEMENT_COLUMN
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.uc_housing_costs_claim import (
     UC_HOUSING_COSTS_CLAIM,
@@ -55,34 +56,52 @@ _UNITS = [
 ]
 
 
-def _frame(units=_UNITS, *, carrier: bool = True, spi_column: bool = True):
+#: A unit's id at a later geographic clone: its own plus this per clone.
+_CLONE_ID_STRIDE = 1_000
+
+
+def _frame(
+    units=_UNITS, *, carrier: bool = True, spi_column: bool = True, clones: int = 1
+):
+    # At ``clones`` geographic clones each unit's household appears once per
+    # clone, under ids of its own, with its clone index and one true source,
+    # as the clone-first spine carries it (microcosm#931).
+    sources = [row[0] for row in units] * clones
+    index = np.repeat(np.arange(clones), len(units))
+    ids = [
+        source + _CLONE_ID_STRIDE * int(c)
+        for source, c in zip(sources, index, strict=True)
+    ]
+    units = list(units) * clones
     count = len(units)
     person = pd.DataFrame(
         {
-            "person_id": [100 + row[0] for row in units],
-            "person_benunit_id": [row[0] for row in units],
-            "person_household_id": [row[0] for row in units],
+            "person_id": [100 + unit for unit in ids],
+            "person_benunit_id": ids,
+            "person_household_id": ids,
         }
     )
     if carrier:
         person[FRS_UC_HOUSING_ELEMENT_COLUMN] = [row[1] for row in units]
     household = pd.DataFrame(
         {
-            "household_id": [row[0] for row in units],
+            "household_id": ids,
             "region": ["WALES"] * count,
             "tenure_type": [row[3] for row in units],
-            "household_source_id": [row[0] for row in units],
+            "household_source_id": ids,
             # The true source each floor counts (microcosm#931).
-            "source_household_id": [row[0] for row in units],
+            "source_household_id": sources,
         }
     )
+    if clones > 1:
+        household[ladder_clone_index_column("household")] = index
     if spi_column:
         household["household_is_spi_synthetic"] = [row[2] for row in units]
     return uk_national_frame(
         person=person,
-        benunit=pd.DataFrame({"benunit_id": [row[0] for row in units]}),
+        benunit=pd.DataFrame({"benunit_id": ids}),
         household=household,
-        household_weights=np.full(count, 1000.0),
+        household_weights=np.full(count, 1000.0 / clones),
         weight_kind=WeightKind.IMPORTANCE,
         time_period="2024",
     )
@@ -269,3 +288,21 @@ def test_the_committed_stage_binds_its_operations_closed_world() -> None:
             stage=replace(stage, operations=(operations[0], drifted, operations[2])),
             engine=_Engine(_answers()),
         )
+
+
+def test_at_two_clones_each_clone_takes_its_units_one_clone_flag() -> None:
+    """The stage draws nothing, so at two geographic clones (microcosm#931)
+    each clone of a unit takes the flag its unit takes at one clone, and the
+    weights and household mass pass through."""
+
+    once = _flags(assign_uc_housing_costs_claim(_frame(), engine_answers=_answers()))
+    result = assign_uc_housing_costs_claim(
+        _frame(clones=2), engine_answers=_answers(list(_UNITS) * 2)
+    )
+    flags = _flags(result)
+    for unit, flag in once.items():
+        for index in (0, 1):
+            assert bool(flags[unit + _CLONE_ID_STRIDE * index]) is bool(flag), unit
+    assert result.frame.weights_for("household").total == pytest.approx(
+        1000.0 * len(_UNITS)
+    )

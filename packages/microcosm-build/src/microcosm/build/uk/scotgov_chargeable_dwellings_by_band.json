@@ -3,9 +3,9 @@
   "country": "uk",
   "kind": "uk_vendored_ledger_facts",
   "resource": "scotgov_chargeable_dwellings_by_band.json",
-  "purpose": "The Scottish Government's chargeable dwellings by council-tax band, A to H, for each of the 32 council areas at September 2025 (CTAXBASE 2025). Consumed by the post-geography band node, which draws each Scottish owner clone's band from its council area's mix at the clone's rank among Scotland's owners (microcosm#1095 B12).",
+  "purpose": "The Scottish Government's chargeable dwellings by council-tax band, A to H, for each of the 32 council areas at September 2025 (CTAXBASE 2025). The stock-cell build (tools/build_uk_stock_cells.py) reads its all-band totals for Scotland, which uk_runtime.stock_cell_declarations names as the Scotland part of the UK dwelling split. No spine stage reads it.",
   "consumers": [
-    "uk_runtime.property_localisation"
+    "uk_runtime.stock_cell_declarations"
   ],
   "planned_consumers": [],
   "policy": "Rows are copied verbatim from the pinned Chronicle consumer feed named in source_fact_feed; every value is a publisher-stated fact. Consumers declare their own arithmetic on these rows and never edit this file by hand: regenerate it with tools/vendor_uk_ledger_facts.py.",
