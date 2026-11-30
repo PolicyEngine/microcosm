@@ -89,17 +89,40 @@ reviewed aggregate summaries are registered.
 
 ## Status
 
-Builds made before microcosm#1590 and run with `--publish-orrery` queued
-uploads to the runs application in the emitter's local queue. The runs
-application accepts an upload only after the collector authorizes it, and the
-collector has no authorization endpoint (PolicyEngine/calibration-diagnostics#208,
-which would have added one, was closed unmerged), so none of them can
-succeed. Each stays pending in its machine's queue, with its files in the
-attempt's preserved `orrery-publication/` directory, until a later emitter
-change removes the direct upload and handles them. That directory never holds
-an execution overlay: the overlay is in the build's staged bundle
-(`graph.execution.json`), where the collector's rebuild of past builds reads
-it.
+Builds made before microcosm#1590 that uploaded their graph (every build that
+staged to Hugging Face until 2026-10-26, and after that only builds run with
+`--publish-orrery`) queued uploads to the runs application in the emitter's
+local queue, with each upload's files in the attempt's preserved
+`orrery-publication/` directory. The runs application accepts an upload only
+after the collector authorizes it, and the collector has no authorization
+endpoint (PolicyEngine/calibration-diagnostics#208, which would have added
+one, was closed unmerged), so none of them succeeded.
+
+From microcosm-emitter 0.20.0 the emitter uploads nothing to the runs
+application: it has no Orrery module and no `microcosm-emitter-publish-graph`
+command. Instead, on a machine whose queue holds such uploads,
+
+```bash
+microcosm-emitter resubmit-queued-graphs --python <checkout>/.venv/bin/python
+```
+
+re-submits each one to the collector as an `orrery-inputs` submission with no
+Hugging Face location, where the preserved directory still holds the files
+the upload listed. That directory never holds an execution overlay (the
+overlay is in the build's staged bundle, `graph.execution.json`, where the
+collector's rebuild of past builds reads it), so the command computes one by
+running `python -m microcosm.build.uk_runtime.orrery_inputs` with `--python`,
+the interpreter of a Microcosm checkout's environment, on the preserved schema
+and evidence index and the build's content store. It records each upload in
+the queue as re-submitted, with the collector's submission ID, or as not
+re-submitted, with a reason such as missing or changed files or no recorded
+execution; it changes no file, and an upload whose failure may pass, such as
+an unreachable collector, stays pending for a later run. `--dry-run` shows
+what it would send. It does not check whether the collector already has a
+document for the build: a re-submitted build whose staged bundle the
+collector rebuilt gets a second document, which becomes the current one. The
+emitter's README, "Graph uploads queued before 0.20.0", lists the command's
+options, reasons and exit codes.
 
 Builds made before microcosm#1745 also wrote `graph.orrery.json`, the
 publication inventory `orrery.upload.json` and the receipt snapshot
@@ -264,10 +287,11 @@ later; a build does not start an older emitter, says how to upgrade it and
 continues without it). It keeps using the emitter's existing event queue
 file, `$XDG_CACHE_HOME/microcosm/telemetry/events.sqlite3`, at the same
 Alembic revision the pinned 0.2.1 release used, so queued telemetry events,
-and the graph uploads that builds before microcosm#1590 queued (see
-[Status](#status)), keep their IDs and eligibility; do not delete a queue to
-migrate. The Hugging Face module keeps its hand-overs in its own SQLite file
-beside it, `events.handovers.sqlite3`, so emitters of every release can share
+and the graph uploads that builds before microcosm#1590 queued, keep their
+IDs and eligibility, and `microcosm-emitter resubmit-queued-graphs` (0.20.0
+or later; see [Status](#status)) re-submits those uploads from the same
+file; do not delete a queue to migrate. The Hugging Face module keeps its
+hand-overs in its own SQLite file beside it, `events.handovers.sqlite3`, so emitters of every release can share
 the event queue file on one machine. The emitter rejects unversioned
 databases without modification. The emitter's README describes the repair
 for a machine that ran an earlier, unreleased build of the hand-over queue.
