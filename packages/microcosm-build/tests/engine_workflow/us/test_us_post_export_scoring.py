@@ -281,9 +281,11 @@ def test_shipped_baseline_plans_match_whole_file_policyengine_us(
     sweep = _load_sweep_module()
     path = _write_engine_h5(builder, tmp_path, _GUARD_HOUSEHOLDS)
     plans, _, counts = sweep._record_requests(builder)
-    # microcosm#1251's passive partnership/S-corp probe adds one smoke baseline key.
+    # microcosm#1251's passive partnership/S-corp probe adds one smoke baseline
+    # key. The SALT refund probe now scores income_tax (policyengine-us
+    # 2.145.3), so no probe needs the state_income_tax baseline.
     assert counts["baseline_keys"] == {
-        "reform_coverage_smoke": 20,
+        "reform_coverage_smoke": 19,
         "reform_validation": 75,
         "demographics": 1,
     }
@@ -308,14 +310,18 @@ def test_merged_baseline_and_shared_pre_obbba_pass_are_byte_identical(
     pass serves every planned consumer the same bytes (values, weights and
     dtypes) as that consumer's own pass, and the pre-OBBBA state scored once
     for both OBBBA groups gives each group's total the bytes of a pass of its
-    own (microcosm#1595). One person holds a taxable estate, so the estate
-    tax, which the shared pass computes after the income tax, is nonzero."""
+    own (microcosm#1595). One deceased person holds a taxable estate, so the
+    estate tax, which the shared pass computes after the income tax, is
+    nonzero: policyengine-us charges estate tax only to a deceased person."""
     people = sum(len(members) for _, _, members in _GUARD_HOUSEHOLDS)
     path = _write_engine_h5(
         builder,
         tmp_path,
         _GUARD_HOUSEHOLDS,
-        person_inputs={"taxable_estate_value": [30_000_000.0] + [0.0] * (people - 1)},
+        person_inputs={
+            "taxable_estate_value": [30_000_000.0] + [0.0] * (people - 1),
+            "is_deceased": [True] + [False] * (people - 1),
+        },
     )
     fit = _full_in_sample_fit(builder.PERIOD)
     plan = builder._record_post_export_scoring_plan(

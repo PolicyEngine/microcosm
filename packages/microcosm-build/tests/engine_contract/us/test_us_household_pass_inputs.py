@@ -62,32 +62,57 @@ def test_pass_inputs_are_every_engine_variable_in_the_graph(
 def test_pass_inputs_add_the_reads_the_static_graph_does_not_follow(
     metadata_index, system
 ) -> None:
-    def added(variable: str) -> set[str]:
-        closure = metadata_index.variable_dependency_closure(variable)
-        listed = {
+    def listed(variable: str) -> set[str]:
+        return {
             column.name
             for column in us_household_pass_inputs(
                 variable, metadata_index=metadata_index, system=system
             ).columns
         }
-        return listed - {*closure.input_leaves, *closure.formula_nodes}
 
-    assert added("uncapped_ssi") == set()
+    def added(variable: str) -> set[str]:
+        closure = metadata_index.variable_dependency_closure(variable)
+        return listed(variable) - {*closure.input_leaves, *closure.formula_nodes}
+
+    # In policyengine-us 2.145.3: ssi_countable_income_monthly reads
+    # ssi_countable_income by name; the state programs in the SSI graph are
+    # defined_for their state flags, and state_group names PR by string;
+    # _ssi_parent_supplement_rates, a helper of is_ssi_ineligible_parent, reads
+    # living_arrangements_allow_for_food_preparation.
+    ssi_added = added("uncapped_ssi")
+    for name in (
+        "ssi_countable_income",
+        "CA",
+        "PR",
+        "living_arrangements_allow_for_food_preparation",
+    ):
+        assert name in ssi_added, name
+    # Helpers that variable files define read these for the charitable
+    # deduction's ceilings, the capital gains tax, the self-employed health
+    # insurance limit and the CDCC's earned-income floor; state programs are
+    # defined_for a state flag.
     medicaid_added = added("is_medicaid_eligible")
-    # tax_liability_if_itemizing computes income_tax in a branch simulation;
-    # has_tin reads a stored has_itin through get_holder; is_adult_for_medicaid
-    # combines its _fc and _nfc variables with all_of_variables; state
-    # programs are defined_for a state flag.
+    for name in (
+        "resolved_charitable_cash_donations_non_50_pct",
+        "tax_on_taxable_income_at_main_rates",
+        "s_corp_shareholder_medicare_wages",
+        "cdcc_income_floor_eligible",
+        "CA",
+        "NY",
+    ):
+        assert name in medicaid_added, name
+    # The reads policyengine-us 2.2.1's graph did not follow (a branch
+    # simulation's income_tax, get_holder's has_itin, all_of_variables'
+    # is_adult_for_medicaid_fc) are in 2.145.3's graph, so they stay listed.
+    medicaid_listed = listed("is_medicaid_eligible")
     for name in (
         "income_tax",
         "has_itin",
         "is_adult_for_medicaid_fc",
         "is_military",
         "refundable_payroll_tax_credit",
-        "CA",
-        "NY",
     ):
-        assert name in medicaid_added, name
+        assert name in medicaid_listed, name
 
 
 def test_only_plain_inputs_with_neutral_defaults_read_as_absent(
@@ -160,15 +185,23 @@ def _code_strings_and_names(code):
 def test_helper_functions_read_no_unreviewed_variable_outside_the_list(
     variable, metadata_index, system
 ) -> None:
-    """The list does not follow module-level helpers; this pins what they read.
+    """The list follows the engine's helpers except the behavioral-response
+    reads; this pins what the helpers read outside the list.
 
     Walks every policyengine-us function a listed formula calls by global
     name, and the functions those call, and collects the strings in their
-    code that name engine variables.
+    code that name engine variables. A function counts when its code is in the
+    engine's source files: policyengine-core loads each variable file under a
+    generated module name, so the helpers a variable file defines have no
+    ``policyengine_us`` module name.
     """
 
     import types
+    from pathlib import Path
 
+    import policyengine_us
+
+    engine_root = Path(policyengine_us.__file__).resolve().parent
     listed = {
         column.name
         for column in us_household_pass_inputs(
@@ -185,8 +218,10 @@ def test_helper_functions_read_no_unreviewed_variable_outside_the_list(
                 helper = pending.pop()
                 if (
                     not isinstance(helper, types.FunctionType)
-                    or not helper.__module__.startswith("policyengine_us")
                     or helper in seen
+                    or not Path(helper.__code__.co_filename)
+                    .resolve()
+                    .is_relative_to(engine_root)
                 ):
                     continue
                 seen.add(helper)

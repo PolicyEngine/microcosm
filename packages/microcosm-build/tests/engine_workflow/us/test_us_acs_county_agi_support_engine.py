@@ -98,10 +98,20 @@ def _frame(*, with_nulls: bool) -> Frame:
     )
 
 
+def _stage_filled_columns(check, release) -> set[str]:
+    return {
+        column
+        for _entity, column in check.reviewed_fills.stage_filled_never_default(release)
+    }
+
+
 def test_no_column_an_r2_stage_fills_is_an_agi_input() -> None:
     """The check holds back a null stage-filled column on ACS rows because
-    the AGI does not read it; an engine release whose AGI read one would make
-    the check refuse a staging file R2 accepts (review of #1660)."""
+    the AGI does not read it in R2's year; an engine release whose AGI read
+    one would make the check refuse a staging file R2 accepts (review of
+    #1660). policyengine-us 2.145.3's static closure reaches four of them
+    through charitable_contributions_ald alone, which reads nothing in a year
+    whose above-the-line deductions leave it out."""
 
     from microcosm.frame.adapters.policyengine_us import (
         PolicyEngineUSVariableMetadataIndex,
@@ -109,12 +119,182 @@ def test_no_column_an_r2_stage_fills_is_an_agi_input() -> None:
 
     check = _check()
     release = check._release_tool()
-    inputs = check.agi_engine_inputs(PolicyEngineUSVariableMetadataIndex())
-    stage_filled = check.reviewed_fills.stage_filled_never_default(release)
+    inputs = check.agi_engine_inputs(
+        PolicyEngineUSVariableMetadataIndex(), release.PERIOD
+    )
+    stage_filled = _stage_filled_columns(check, release)
 
     assert "employment_income_before_lsr" in inputs
     assert stage_filled
-    assert inputs.isdisjoint(column for _entity, column in stage_filled)
+    assert inputs.isdisjoint(stage_filled)
+
+
+def test_the_years_a_formula_reads_in_come_from_the_engine() -> None:
+    """charitable_contributions_ald, the 2020 deduction for non-itemizers,
+    reads the itemization choice in exactly the years whose above-the-line
+    deductions list it, and in such a year AGI reads stage-filled take-up
+    columns through it."""
+
+    from policyengine_core.periods import period as engine_period
+    from policyengine_us import CountryTaxBenefitSystem
+
+    from microcosm.frame.adapters.policyengine_us import (
+        PolicyEngineUSVariableMetadataIndex,
+    )
+
+    check = _check()
+    release = check._release_tool()
+    system = CountryTaxBenefitSystem()
+    deduction = system.variables["charitable_contributions_ald"]
+    years = range(2015, int(release.PERIOD) + 1)
+    listed = [
+        year
+        for year in years
+        if "charitable_contributions_ald"
+        in system.parameters(f"{year}-01-01").gov.irs.ald.deductions
+    ]
+    reading = [
+        year
+        for year in years
+        if not check._reads_nothing(
+            deduction, engine_period(str(year)), system.parameters
+        )
+    ]
+
+    assert listed
+    assert reading == listed
+    index = PolicyEngineUSVariableMetadataIndex()
+    stage_filled = _stage_filled_columns(check, release)
+    assert check.agi_engine_inputs(index, listed[0], system=system) & stage_filled
+    assert check.agi_engine_inputs(index, release.PERIOD, system=system).isdisjoint(
+        stage_filled
+    )
+
+
+def test_agi_computes_no_stage_filled_column_in_r2_s_year() -> None:
+    """The engine's own trace of a household's AGI in R2's year, in a state
+    whose cash assistance reads housing assistance, computes none of the
+    columns the check holds back."""
+
+    from policyengine_us import Simulation
+
+    check = _check()
+    release = check._release_tool()
+    year = int(release.PERIOD)
+    members = ["head", "spouse", "child"]
+    simulation = Simulation(
+        situation={
+            "people": {
+                "head": {
+                    "age": {year: 70},
+                    "employment_income": {year: 30_000},
+                    "social_security": {year: 12_000},
+                    "charitable_cash_donations": {year: 500},
+                },
+                "spouse": {
+                    "age": {year: 66},
+                    "self_employment_income": {year: 8_000},
+                },
+                "child": {"age": {year: 10}},
+            },
+            "tax_units": {"tax_unit": {"members": members}},
+            "spm_units": {"spm_unit": {"members": members}},
+            "families": {"family": {"members": members}},
+            "marital_units": {
+                "couple": {"members": ["head", "spouse"]},
+                "child": {"members": ["child"]},
+            },
+            "households": {
+                "household": {"members": members, "state_name": {year: "CT"}}
+            },
+        }
+    )
+    simulation.trace = True
+    simulation.calculate(check.AGI_VARIABLE, year)
+    computed: set[str] = set()
+    nodes = list(simulation.tracer.trees)
+    while nodes:
+        node = nodes.pop()
+        computed.add(node.name)
+        nodes.extend(node.children)
+
+    assert check.AGI_VARIABLE in computed
+    assert computed.isdisjoint(_stage_filled_columns(check, release))
+
+
+def test_a_formula_that_returns_before_reading_passes_on_no_read() -> None:
+    """A probed formula runs on a population that refuses reads. One that
+    returns first passes on only its defined_for variable; one that reads,
+    hides the refusal or fails passes on all its reads."""
+
+    from types import SimpleNamespace
+
+    check = _check()
+
+    def gated(population, period, parameters):
+        if not parameters(period).active:
+            return 0
+        return population("flag", period)
+
+    def hiding(population, period, parameters):
+        try:
+            return population("hidden", period)
+        except Exception:
+            return 0
+
+    def failing(population, period, parameters):
+        raise ValueError("no such parameter")
+
+    def variable(formula, defined_for=None):
+        return SimpleNamespace(
+            get_formula=lambda period: formula,
+            adds=None,
+            subtracts=None,
+            definition_period="year",
+            defined_for=defined_for,
+        )
+
+    system = SimpleNamespace(
+        variables={
+            "adjusted_gross_income": variable(
+                lambda population, period, parameters: population("gated", period)
+            ),
+            "gated": variable(gated, defined_for="eligible"),
+            "hiding": variable(hiding),
+            "failing": variable(failing),
+        },
+        parameters=lambda period: SimpleNamespace(active=period.start.year == 2020),
+    )
+    closure = SimpleNamespace(
+        root="adjusted_gross_income",
+        formula_nodes=("adjusted_gross_income", "failing", "gated", "hiding"),
+        input_leaves=("eligible", "flag", "hidden", "other", "wages"),
+        edges=(
+            ("adjusted_gross_income", "failing"),
+            ("adjusted_gross_income", "gated"),
+            ("adjusted_gross_income", "hiding"),
+            ("adjusted_gross_income", "wages"),
+            ("failing", "other"),
+            ("gated", "eligible"),
+            ("gated", "flag"),
+            ("hiding", "hidden"),
+        ),
+    )
+    index = SimpleNamespace(variable_dependency_closure=lambda name: closure)
+
+    assert check.agi_engine_inputs(index, 2024, system=system) == {
+        "eligible",
+        "hidden",
+        "other",
+        "wages",
+    }
+    assert check.agi_engine_inputs(index, 2020, system=system) == {
+        "eligible",
+        "flag",
+        "hidden",
+        "other",
+        "wages",
+    }
 
 
 def test_household_agi_counts_only_heads_and_spouses_as_the_soi_row_does(

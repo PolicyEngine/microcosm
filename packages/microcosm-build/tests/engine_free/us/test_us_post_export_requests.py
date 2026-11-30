@@ -678,16 +678,19 @@ def test_the_reform_alias_names_the_three_descriptions() -> None:
 #: them too. Re-pin only when such an input or the fixture changed on purpose,
 #: in the same pull request, by copying the digests this test's failure
 #: prints. The manifests' ``post_export_scoring`` block, which holds the
-#: method label and the batching, is not pinned here.
+#: method label and the batching, is not pinned here. The policyengine-us
+#: 2.145.3 refresh (#1676) re-derives two shipped probes and the estate-tax
+#: row's description, which moved the plan, the smoke and the validation
+#: digests; with origin/main's two files they read origin/main's.
 _RECORDED_OUTPUT_SHA256 = {
     "calibration_diagnostics.build.post_export_scoring": (
-        "7ed2a0dd088cf2d5a65e27e00368819cdf357160a5bdc2e42f079233d1f2f7b1"
+        "0e105751c13b50655263584e9952597479428de8464219013fbd27ae560fc143"
     ),
     "reform_coverage_smoke": (
-        "c2e6cbf63b02fc5dbbc1ddd5507edd5e9cfb21a41143469cc737c69279da9842"
+        "ffae3964665f34ceed16698a4e17652f72c89bdd09a5d1546007fe9949b90c22"
     ),
     "reform_validation": (
-        "e84481d7051f60570f7ba7bfafd0c631c4de5f19fb27ec2d50e8d7802689910e"
+        "1eed294d1708d2f3d4fc2921f121efee0343335d0a65c68c7244597235c7e645"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"
