@@ -394,6 +394,8 @@ def test_do_qa_hands_the_engine_the_whole_frames_household_chunks(
             "_children": [1, 0, 2, 0, 0, 3, 0],
             "_earned": [0.0, 5.0, 0.0, 9.0, 0.0, 1.0, 0.0],
         },
+        # Households 1-3 (6 persons) are donor rows, 4-7 (8 persons) ACS rows.
+        person_spines=["asec_puf"] * 6 + ["acs_2024_1yr"] * 8,
     )
     shuffled_person = grouped.table("person").iloc[
         np.random.default_rng(3).permutation(grouped.n("person"))

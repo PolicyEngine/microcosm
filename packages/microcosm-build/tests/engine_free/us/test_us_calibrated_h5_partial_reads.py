@@ -81,7 +81,9 @@ def _calibrated_frame() -> Frame:
                     False,
                     None,
                     True,
-                    False,
+                    # Household 4's only person: a selection of household 4
+                    # holds no non-missing value of this column.
+                    None,
                     False,
                     None,
                     False,
@@ -286,6 +288,7 @@ def _whole_selection(whole: Frame, household_positions: np.ndarray) -> Frame:
         [3, 4, 5],
         [6, 7],
         [0, 2, 7],
+        [3],
         [4],
     ],
 )
@@ -394,6 +397,10 @@ def _file_with_a_non_boolean_codec_value(path: Path) -> Path:
         ],
         dtype=object,
     )
+    # Stored as put_frame_table stores a complete nullable Boolean column.
+    person["takes_up_snap_if_eligible_person"] = person[
+        "takes_up_snap_if_eligible_person"
+    ].to_numpy(dtype=bool)
     _write_tables(path, tables)
     with pd.HDFStore(path, mode="a") as store:
         store.put("person", person, format="fixed")
