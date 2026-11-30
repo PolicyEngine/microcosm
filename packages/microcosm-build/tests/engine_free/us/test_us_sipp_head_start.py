@@ -806,6 +806,37 @@ def test_location_clones_are_distinct_copies_that_inherit_the_source_decision(
     assert not any("provenance" in failure for failure in gate.failures)
 
 
+def test_support_rank_precedes_location_when_copies_are_pruned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Selection drops source 10's ASEC copy at location 0. Its copies left are
+    # (rank 0, location 1) and (rank 1, location 0), among others, so the rank
+    # decides which row supplies the predictors.
+    monkeypatch.setattr(module, "QRF", _FakeQRF)
+    monkeypatch.setattr(module, "us_sipp_head_start_stage_spec", lambda: None)
+    located = _located(_historical_tail_frame(), 2)
+    person = located.table("person")
+    dropped = (
+        person["person_source_id"].eq(10)
+        & person["person_support_clone_index"].eq(0)
+        & person[_LOCATION_COLUMN].eq(0)
+    )
+    assert int(dropped.sum()) == 1
+    pruned = located.select(~dropped.to_numpy())
+    person = pruned.table("person").copy()
+    person.loc[
+        person["person_source_id"].eq(10) & person["person_support_clone_index"].ne(0),
+        "is_female",
+    ] = False
+
+    impute_us_sipp_head_start(_replace_person(pruned, person), _donor(), seed=3)
+
+    receiver = _FakeQRF.instances[-1].receiver
+    assert receiver is not None
+    # Source 10 (female at rank 0) and source 20 (male) are the eligible sources.
+    assert receiver["is_female"].tolist() == [1.0, 0.0]
+
+
 def test_location_clone_zero_is_canonical_even_when_its_id_sorts_last(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

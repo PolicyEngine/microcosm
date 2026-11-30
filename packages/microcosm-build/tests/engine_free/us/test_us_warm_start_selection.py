@@ -512,6 +512,29 @@ def test__given_base_missing_a_location_copy__then_refuses() -> None:
     assert "[2024, 11, 'puf_tax_detail', 1]" in str(e.value)
 
 
+def test__given_base_without_the_highest_location_copy__then_refuses() -> None:
+    # Household row 5 is copy 2 of (2024, 11, puf_tax_detail, 1), the last of K=3.
+    base = located(frame_from_records(pool_records()), 3)
+    keep = np.ones(base.n("household"), dtype=bool)
+    keep[5] = False
+    incomplete = select_households(base, keep)
+
+    with pytest.raises(ValueError, match="do not carry all K=3 location copies") as e:
+        select_frozen_support(incomplete, _source([[2024, 11, "asec", 0, 0]]))
+    assert "[2024, 11, 'puf_tax_detail', 1]" in str(e.value)
+
+
+def test__given_base_without_a_middle_location_copy__then_refuses() -> None:
+    # Every identity keeps copies 0 and 2, so K is read from the largest index
+    # plus one, and no identity holds all three copies.
+    base = located(frame_from_records(pool_records()), 3)
+    keep = np.arange(base.n("household")) % 3 != 1
+    incomplete = select_households(base, keep)
+
+    with pytest.raises(ValueError, match="do not carry all K=3 location copies"):
+        select_frozen_support(incomplete, _source([[2024, 11, "asec", 0, 0]]))
+
+
 def test__given_key_naming_only_the_location_index__then_refuses() -> None:
     with pytest.raises(ValueError, match="cannot identify a record by itself"):
         _source([[0]], key=(LOCATION_COLUMN,))
