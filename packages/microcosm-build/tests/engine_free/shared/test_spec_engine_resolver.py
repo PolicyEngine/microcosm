@@ -13,7 +13,10 @@ from microcosm.build.spec_engine.resolver import (
     resolve_cross_references,
 )
 from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
-from microcosm.build.spec_engine.typed_closure import compile_producer_outputs
+from microcosm.build.spec_engine.typed_closure import (
+    compile_producer_outputs,
+    producer_scope_registry_wire,
+)
 
 Mutation = Callable[[dict[str, Any]], None]
 
@@ -390,9 +393,7 @@ def test_imputation_semantic_mutations_refuse_deterministically(
 def test_imputation_semantic_fixture_resolves() -> None:
     result = _resolve(_valid_resources())
     assert [
-        artifact.id
-        for artifact in result.artifacts
-        if artifact.kind == "producer_node"
+        artifact.id for artifact in result.artifacts if artifact.kind == "producer_node"
     ] == ["primary_puf_qrf", "transfer:person/late"]
 
 
@@ -596,6 +597,39 @@ def _resources_with_catalog() -> dict[str, Any]:
     return resources
 
 
+def _resources_with_structural_output() -> dict[str, Any]:
+    """Add one node-owned output that no family target declares."""
+
+    resources = _resources_with_catalog()
+    graph = _graph(resources)
+    primary, late = graph["nodes"]
+    late["outputs"] = [
+        {"entity": "person", "column": "person_id", "coverage_scope": "whole_pool"}
+    ]
+    # Authored outputs make the graph strict: every registry scope must be
+    # referenced and every virtual resource fully typed.
+    graph["scope_registry"] = producer_scope_registry_wire()
+    primary["inputs"] = [
+        {"producing_stage": "external_input", "required_scope": scope["id"]}
+        for scope in graph["scope_registry"]["scopes"]
+    ]
+    resource = primary["virtual_resources"][0]
+    resource.update(id="person.@source_stage", kind="config", resolution="static_exact")
+    resource["binding"]["resource_kind"] = "source_stage"
+    resources["catalogs"]["columns"].append(
+        {
+            "key": "person.person_id",
+            "contract": {
+                "entity": "person",
+                "dtype": "int64",
+                "period": "eternity",
+                "nullable": False,
+            },
+        }
+    )
+    return resources
+
+
 def test_catalog_contracts_resolve_against_typed_outputs() -> None:
     result = _resolve(_resources_with_catalog())
     assert [column.key for column in result.columns] == [
@@ -610,6 +644,15 @@ def test_catalog_contracts_resolve_against_typed_outputs() -> None:
         (column.entity.id, column.dtype, column.period, column.nullable)
         for column in result.columns
     } == {("person", "float64", "year", False)}
+
+    resources = _resources_with_structural_output()
+    assert "person.person_id" in {column.key for column in _resolve(resources).columns}
+    resources["catalogs"]["columns"].pop()
+    with pytest.raises(
+        SpecResolutionError,
+        match=r"missing compiled physical output contracts \['person\.person_id'\]",
+    ):
+        _resolve(resources)
 
 
 def test_duplicate_catalog_key_refuses() -> None:

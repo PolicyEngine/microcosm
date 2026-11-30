@@ -89,7 +89,9 @@ def test_loads_typed_domains_injects_defaults_and_emits_valid_lock(tmp_path) -> 
     assert spec.spec_binding.attestation == "mirror-attested"
     lock = bundle_lock_payload(spec)
     load_schema_registry().validate(lock, "locks.schema.json#/$defs/bundle_lock")
-    assert bundle_lock_bytes(spec) == canonical_json_bytes(lock)
+    emitted = bundle_lock_bytes(spec)
+    assert emitted == canonical_json_bytes(lock)
+    assert bundle_lock_bytes(spec) == emitted
     assert spec.seed_protocol is LEGACY_V1_PROTOCOL
     assert lock["seed_protocol"] == spec.seed_protocol.to_wire()
 

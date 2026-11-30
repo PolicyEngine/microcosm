@@ -1,7 +1,10 @@
 """Tests split from packages/microcosm-build/tests/test_spec_engine_engine_abi.py."""
 
 # ruff: noqa: F403, F405
+import shutil
+
 from microcosm.build.spec_engine.canonical import canonical_json_bytes
+from microcosm.build.spec_engine.loader import load_bundle
 from test_support.microcosm_build.spec_engine_engine_abi import *
 from test_support.paths import paths_for
 
@@ -238,13 +241,18 @@ def test_engine_absent_environment_validates_lock_structurally(
         cs._load_packaged_country_spec.cache_clear()
     assert spec.country == "us"
 
-    lock_path = tmp_path / engine_abi.ENGINE_ABI_LOCK_FILENAME
-    lock = json.loads((US_PACKAGE_ROOT / lock_path.name).read_bytes())
-    lock["undeclared"] = True
+    # The loader itself must refuse a canonical lock that breaks the schema.
+    package = shutil.copytree(US_PACKAGE_ROOT, tmp_path / "us")
+    lock_path = package / engine_abi.ENGINE_ABI_LOCK_FILENAME
+    lock = json.loads(lock_path.read_bytes())
+    lock["not_an_engine_abi_lock_field"] = True
     lock_path.write_bytes(canonical_json_bytes(lock) + b"\n")
-    with pytest.raises(SpecValidationError, match="undeclared"):
+    with pytest.raises(SpecValidationError, match="not_an_engine_abi_lock_field"):
+        load_bundle(package)
+    # country_spec calls the check directly, so it must also refuse on its own.
+    with pytest.raises(SpecValidationError, match="not_an_engine_abi_lock_field"):
         assert_engine_abi_lock_current(
-            tmp_path, _fake_domains(), schema_registry=load_schema_registry()
+            package, _fake_domains(), schema_registry=load_schema_registry()
         )
 
 
