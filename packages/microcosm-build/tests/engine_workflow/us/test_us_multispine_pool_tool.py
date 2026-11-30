@@ -106,7 +106,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 72,
+            "target_count": 71,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -376,7 +376,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Importing torch inside the solve functions that use it, and the
             # QRF chain passing its workers a lock-file check record, move it
             # again.
-            "spec_sha256": '7e282f7fd459c63a25f1ad8b57fc88cb118088c353e81dce26080ad87f266375',
+            # #931's additions to stochastic_assignment move it again through
+            # the seed protocol.
+            # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+            "spec_sha256": '74f608b7a0c70eddef10d706430c9797b913de9b5d933f03f49885ef1345b4c6',
         },
     }
 

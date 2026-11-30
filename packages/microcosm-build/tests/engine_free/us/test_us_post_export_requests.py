@@ -678,20 +678,23 @@ def test_the_reform_alias_names_the_three_descriptions() -> None:
 #: them too. Re-pin only when such an input or the fixture changed on purpose,
 #: in the same pull request, by copying the digests this test's failure
 #: prints. The manifests' ``post_export_scoring`` block, which holds the
-#: method label and the batching, is not pinned here. The plan's record holds
-#: the method label too: it was re-pinned when tracker task 1.4 · 7 raised
-#: the label to ``household_batched_written_h5_v2`` (decision 1.1 · 1), and
-#: with the earlier label it still hashes to the earlier pin
+#: method label and the batching, is not pinned here. The policyengine-us
+#: 2.145.3 refresh (#1676) re-derives two shipped probes and the estate-tax
+#: row's description, which moved the plan, the smoke and the validation
+#: digests; with origin/main's two files they read origin/main's. The plan's
+#: record holds the method label too: tracker task 1.4 · 7 raised it to
+#: ``household_batched_written_h5_v2`` (decision 1.1 · 1), and with the
+#: earlier label it still hashes to origin/main's pin
 #: (``_PLAN_SHA256_WITH_THE_FIRST_LABEL``).
 _RECORDED_OUTPUT_SHA256 = {
     "calibration_diagnostics.build.post_export_scoring": (
-        "95ac7870f660e5090bbe2f4237eb010ff3746c68dd53dc984df624a59378e045"
+        "d7fd707ad51ff8e691f8f61a0a5adbb7d5fb3deac4ff5b00c1fc046be0d6423c"
     ),
     "reform_coverage_smoke": (
-        "c2e6cbf63b02fc5dbbc1ddd5507edd5e9cfb21a41143469cc737c69279da9842"
+        "ffae3964665f34ceed16698a4e17652f72c89bdd09a5d1546007fe9949b90c22"
     ),
     "reform_validation": (
-        "e84481d7051f60570f7ba7bfafd0c631c4de5f19fb27ec2d50e8d7802689910e"
+        "1eed294d1708d2f3d4fc2921f121efee0343335d0a65c68c7244597235c7e645"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"
@@ -731,10 +734,11 @@ def _json_ready(value):
     return value
 
 
-#: The plan record's digest at origin/main fcabe4e65, with the first method
-#: label, ``household_batched_written_h5``.
+#: The plan record's digest at origin/main 0ba5e85ee (after the
+#: policyengine-us 2.145.3 refresh, #1676), with the first method label,
+#: ``household_batched_written_h5``.
 _PLAN_SHA256_WITH_THE_FIRST_LABEL = (
-    "7ed2a0dd088cf2d5a65e27e00368819cdf357160a5bdc2e42f079233d1f2f7b1"
+    "0e105751c13b50655263584e9952597479428de8464219013fbd27ae560fc143"
 )
 
 

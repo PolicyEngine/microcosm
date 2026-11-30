@@ -69,9 +69,10 @@ import tomllib
 import traceback
 import uuid
 import weakref
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
+from functools import partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
 from types import SimpleNamespace
@@ -99,11 +100,24 @@ from microcosm.build.gates import (
     target_fit_gate,
     target_profile_coverage_gate,
 )
+from microcosm.build.household_pass_reuse import (
+    HouseholdPassRecord,
+    HouseholdPassReuse,
+    record_household_pass,
+    reuse_household_pass,
+)
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
-from microcosm.build.staging import DEFAULT_STAGING_PREFIX, StagingRunBundleWriter
 from microcosm.build.staging_storage import confirm_and_report_final_commit
+from microcosm.build.staging_v2 import (
+    EMITTER_MAX_FILE_BYTES,
+    MAX_MESSAGE_CHARACTERS,
+    EventStatus,
+    StagingContentPolicy,
+    StagingRunBundleWriterV2,
+    disabled_staging_delivery,
+)
 from microcosm.build.telemetry_emitter import (
     LocalTelemetryEmitter,
     start_local_telemetry_emitter_service,
@@ -273,6 +287,13 @@ from microcosm.build.us_runtime.battery_bindings import (
     us_gate_registry,
     us_gate_specs,
 )
+from microcosm.build.us_runtime.block_location import (
+    POPULACE_BLOCK_LADDER_SHA256_ATTR,
+    POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
+    POPULACE_LOCATION_CLONES_ATTR,
+    POPULACE_LOCATION_RULE_ATTR,
+    POPULACE_LOCATION_SEED_ATTR,
+)
 from microcosm.build.us_runtime.chronicle_feed import (
     USChronicleFeed,
     load_us_chronicle_feed,
@@ -349,9 +370,13 @@ from microcosm.build.us_runtime.household_batches import (
     group_to_household_positions,
     household_batch_plan,
     household_position_batches,
+    one_pass_garbage_collection,
     record_engine_branches,
     refuse_batch_population_aggregates,
     select_households_by_position,
+)
+from microcosm.build.us_runtime.household_pass_inputs import (
+    us_household_pass_inputs,
 )
 from microcosm.build.us_runtime.input_mass import (
     us_input_mass_parity_gate,
@@ -438,6 +463,7 @@ from microcosm.build.us_runtime.release_gate_preflight import (  # noqa: TC001
 )
 from microcosm.build.us_runtime.release_input_coverage import (
     REFERENCE_ECPS_LAYER_RENAMES,
+    REFERENCE_ECPS_RETIRED_LAYERS,
     clear_installed_list_parameter_baseline_cache,
     project_ecps_parity_known_gap_names,
     us_release_input_coverage_signal_counts,
@@ -1039,10 +1065,6 @@ US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS = {
         "Second-home mortgage decomposition not imputed; constant at the"
         " engine default (PolicyEngine/microcosm#38)."
     ),
-    "second_home_mortgage_interest": (
-        "Second-home mortgage decomposition not imputed; constant at the"
-        " engine default (PolicyEngine/microcosm#38)."
-    ),
     "second_home_mortgage_origination_year": (
         "Second-home mortgage decomposition not imputed; constant at the"
         " engine default (PolicyEngine/microcosm#38)."
@@ -1342,7 +1364,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional JSON object of export column -> reason for sparse "
             "QRF-imputed columns allowed past the tail-concentration "
-            "top-share threshold (microcosm#464 gate). Stale entries fail the "
+            "top-share threshold (microcosm#464 gate), measured at base "
+            "(pre-calibration) weights. Stale entries fail the "
             "gate; the file path, sha256, entries and any mismatch are "
             "recorded in qrf_tail_concentration.json and bound into both "
             "manifests as qrf_tail_register, with that file a release "
@@ -2004,8 +2027,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--staging-dir",
         type=Path,
         help=(
-            "Optional local directory for staging run files. Defaults "
-            "to <out>/staging/runs/<run_id> when --staging-repo-id is set."
+            "Local root for the build's version 2 staging run files, which go "
+            "to <dir>/runs/<run_id>/. Defaults to <out>/staging when "
+            "--staging-repo-id is set; without a repository, it makes a "
+            "local-only run."
         ),
     )
     parser.add_argument(
@@ -2044,14 +2069,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Disable staging run files and their uploads for this build; hosted "
             "telemetry remains active."
-        ),
-    )
-    parser.add_argument(
-        "--staging-prefix",
-        default=_env_default("POPULACE_STAGING_PREFIX", DEFAULT_STAGING_PREFIX),
-        help=(
-            "Repo prefix for staging run artifacts. Defaults to "
-            "POPULACE_STAGING_PREFIX or runs."
         ),
     )
     parser.add_argument(
@@ -2200,10 +2217,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 "ExactKExplicitSeedError: --exact-k requires an explicit "
                 "non-negative --seed."
             )
-        if not args.no_staging:
-            parser.error(
-                "ExactKPointerSuppressionError: --exact-k requires --no-staging."
-            )
         if not math.isfinite(args.exact_k_pi_hi) or not (
             0.0 <= args.exact_k_pi_hi <= 1.0
         ):
@@ -2276,6 +2289,19 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error(
                 f"{flag} {path} belongs to {failed}. A failed build is never "
                 "the reference a gate judges this build against."
+            )
+    # Without an export input-mass reference, the export input-mass gate
+    # judges the export against the base frame (_export_input_mass_gate), so
+    # a failed build's H5 starts a build only beside one (review of #1681).
+    if args.base_h5 is not None and args.export_input_mass_reference_h5 is None:
+        failed = _failed_build_holding(args.base_h5)
+        if failed is not None:
+            parser.error(
+                f"--base-h5 {args.base_h5} belongs to {failed}. Without "
+                "--export-input-mass-reference-h5 the export input-mass gate "
+                "judges this build against its base, and a failed build is "
+                "never the reference a gate judges a build against: pass the "
+                "reference too."
             )
     return args
 
@@ -2796,11 +2822,103 @@ US_FAILED_BUILD_WEIGHT_EVIDENCE = (
 #: As a starting point (--base-h5, --selection-source-h5,
 #: --warm-start-calibration-npz) they are allowed: they can cut a rerun's
 #: time while its data is fixed, and the build's own gates judge its result.
+#: A failed build's H5 starts a build as --base-h5 only beside an
+#: --export-input-mass-reference-h5, since without one the export input-mass
+#: gate judges the export against its base (review of #1681).
 _REFERENCE_OPTIONS = (
     ("input_mass_reference_h5", "--input-mass-reference-h5"),
     ("export_input_mass_reference_h5", "--export-input-mass-reference-h5"),
     ("incumbent_diagnostics", "--incumbent-diagnostics"),
 )
+
+#: Written in a build's --out as the build creates it, before any file the
+#: build writes there, and removed once its record is written. A build that
+#: stopped between the two, at a full disk during the calibration NPZ write
+#: or the base copy for example, leaves diagnostics or an H5 no record pins,
+#: and this file marks them as no reference (:func:`_failed_build_holding`,
+#: review of #1681).
+US_BUILD_INCOMPLETE_FILENAME = "build_incomplete.json"
+US_BUILD_INCOMPLETE_KIND = "microcosm_us_national_build_incomplete"
+
+#: Where certification adds the gate failures it finds (the reform-coverage
+#: smoke, source coverage, a stale count-calibrated take-up column), beside
+#: the build's record, at either tier. A build that passed its own release
+#: gates and then failed certification's is no reference either
+#: (:func:`_failed_build_holding`, review of #1681).
+US_CERTIFICATION_FAILURES_FILENAME = "certification_failures.json"
+US_CERTIFICATION_FAILURES_KIND = "microcosm_us_certification_failures"
+
+
+def _recorded_certification_failures(
+    release_root: Path, record_sha256: object
+) -> list[str] | None:
+    """The gate failures certifications of this build in ``release_root`` found.
+
+    Only the attempts on the build whose record has ``record_sha256`` count:
+    a build into the same --out writes a new record, and an earlier build's
+    attempts are not its own (review of #1681). An attempt that names no
+    record counts. None when no attempt on this build recorded a failure. A
+    register that does not read counts as one failure, as a record that
+    does not read counts its build as failed.
+    """
+
+    path = Path(release_root) / US_CERTIFICATION_FAILURES_FILENAME
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        failures = [
+            str(failure)
+            for attempt in payload["attempts"]
+            if attempt.get("record_sha256") in (None, record_sha256)
+            for failure in attempt["failures"]
+        ]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return [f"{path} does not read"]
+    return failures or None
+
+
+def _mark_build_incomplete(release_root: Path, *, build: str) -> Path:
+    """Write :data:`US_BUILD_INCOMPLETE_FILENAME` in the build's --out.
+
+    The build writes it as it creates its --out, before any file there, and
+    removes it once its record is written, so neither its diagnostics nor
+    its H5 is taken for a finished build's before the record pins them.
+    """
+
+    path = Path(release_root) / US_BUILD_INCOMPLETE_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_name(f".{path.name}.tmp")
+    staged.write_text(
+        json.dumps(
+            {
+                "kind": US_BUILD_INCOMPLETE_KIND,
+                "build": build,
+                "writing_since": datetime.now(UTC).isoformat(),
+                "note": (
+                    "The build writes this before any file under its --out "
+                    f"and removes it once its {US_BUILD_RECORD_FILENAME} is "
+                    "written. Left here, the build stopped in between: its "
+                    "files are no build's, and no gate takes them as a "
+                    "reference."
+                ),
+            },
+            indent=1,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    staged.replace(path)
+    return path
+
+
+def _build_certified_at_the_certified_tier(release_root: Path) -> bool:
+    """Whether a certification finished the build into the national release."""
+
+    manifest = _finished_release_manifest(
+        _certification_release_dir(release_root, evidence_release=False)
+    )
+    return manifest is not None and manifest.get("tier") != "evidence"
 
 
 def _failed_build_holding(path: Path) -> str | None:
@@ -2810,24 +2928,34 @@ def _failed_build_holding(path: Path) -> str | None:
     weights and its record, so it can be evaluated (microcosm#1585 item 11,
     PR 4a), and its files may start a later build. No gate judges against
     it: a later build refuses its files as an input-mass reference or as the
-    incumbent diagnostics (:data:`_REFERENCE_OPTIONS`), the release-gate
+    incumbent diagnostics (:data:`_REFERENCE_OPTIONS`), and its H5 as its
+    --base-h5 without an export input-mass reference, the release-gate
     preflight refuses them as its export input-mass reference, and the
     post-export probe refuses its directories as the reference. A path
     belongs to the build whose record sits in the nearest directory above
     it. That build failed if its record carries release-gate failures
-    (:func:`_build_failed`), or if its own directory holds the #568 weight
-    evidence, unless an evidence-tier certification has made it an evidence
-    release. A record that does not read cannot be certified, so its build
-    counts as failed, as the --out refusal counts it
-    (:func:`_refuse_overwriting_a_build_awaiting_certification`). Like the
-    record's digest, this stops a mistake, not an edit, until certification
-    signs (PR 4b).
+    (:func:`_build_failed`), if a certification of it found gates failing
+    (:data:`US_CERTIFICATION_FAILURES_FILENAME`) and none has certified it,
+    or if its own directory holds the #568 weight evidence, unless an
+    evidence-tier certification has made it an evidence release. A record
+    that does not read cannot be certified, so its build counts as failed,
+    as the --out refusal counts it
+    (:func:`_refuse_overwriting_a_build_awaiting_certification`), and so
+    does a build that wrote its H5 and stopped before its record
+    (:data:`US_BUILD_INCOMPLETE_FILENAME`). Like the record's digest, this
+    stops a mistake, not an edit, until certification signs (PR 4b).
     """
 
     target = Path(path).resolve()
     for release_root in (target, *target.parents):
         record_path = release_root / US_BUILD_RECORD_FILENAME
         if not record_path.is_file():
+            incomplete = release_root / US_BUILD_INCOMPLETE_FILENAME
+            if incomplete.is_file():
+                return (
+                    f"the build in {release_root}, which stopped before writing "
+                    f"its record ({incomplete})"
+                )
             continue
         try:
             payload = json.loads(record_path.read_text(encoding="utf-8"))
@@ -2843,6 +2971,17 @@ def _failed_build_holding(path: Path) -> str | None:
             return (
                 f"{build}, which failed {len(failures)} release gate(s) when it "
                 "was built"
+            )
+        certification_failures = _recorded_certification_failures(
+            release_root, payload.get("record_sha256")
+        )
+        if certification_failures is not None and not (
+            _build_certified_at_the_certified_tier(release_root)
+        ):
+            return (
+                f"{build}, which failed {len(certification_failures)} gate(s) "
+                "of its certification "
+                f"({release_root / US_CERTIFICATION_FAILURES_FILENAME})"
             )
         try:
             layout = payload["layout"]
@@ -3934,6 +4073,63 @@ def _h5_attr_text(attrs: object, key: str) -> str | None:
     return str(value)
 
 
+#: The base's household-location root attributes the release carries onto its
+#: own H5 (microcosm#1047, #1647). A base built under ``block_v1`` records all
+#: five; a legacy base records none, and the release then writes none.
+US_RELEASE_CARRIED_LOCATION_ATTRS = (
+    POPULACE_LOCATION_RULE_ATTR,
+    POPULACE_LOCATION_SEED_ATTR,
+    POPULACE_LOCATION_CLONES_ATTR,
+    POPULACE_BLOCK_LADDER_SHA256_ATTR,
+    POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
+)
+
+
+def _read_base_location_attributes(h5_path: Path) -> dict[str, str]:
+    """The base H5's household-location root attributes, as text.
+
+    The release writes its H5 through the engine adapter, which sets no root
+    attributes, so without this carry a ``block_v1`` national file reads as
+    ``legacy`` to every consumer (ACS staging refuses such a donor). A base
+    records either all of :data:`US_RELEASE_CARRIED_LOCATION_ATTRS` or none.
+    """
+
+    with pd.HDFStore(h5_path, mode="r") as store:
+        attributes = store.get_node("/")._v_attrs
+        names = set(attributes._v_attrnames)
+        recorded = {
+            key: str(_h5_attr_text(attributes, key))
+            for key in US_RELEASE_CARRIED_LOCATION_ATTRS
+            if key in names
+        }
+    if recorded and set(recorded) != set(US_RELEASE_CARRIED_LOCATION_ATTRS):
+        missing = sorted(set(US_RELEASE_CARRIED_LOCATION_ATTRS) - set(recorded))
+        raise ValueError(
+            f"Base H5 {h5_path} records a household-location rule without "
+            f"{missing}; a located base records all of them."
+        )
+    return recorded
+
+
+def _write_release_location_attributes(
+    dataset_path: Path, attributes: Mapping[str, str]
+) -> None:
+    """Carry the base's household-location attributes onto the release H5."""
+
+    if not attributes:
+        return
+    with pd.HDFStore(dataset_path, mode="a") as store:
+        root = store.get_node("/")._v_attrs
+        for key in US_RELEASE_CARRIED_LOCATION_ATTRS:
+            root[key] = str(attributes[key])
+    written = _read_base_location_attributes(dataset_path)
+    if written != dict(attributes):
+        raise RuntimeError(
+            f"Release H5 {dataset_path} household-location attributes "
+            f"{written!r} differ from the base's {dict(attributes)!r}."
+        )
+
+
 def _load_incumbent_diagnostics_payload(path: Path | None) -> dict[str, object]:
     if path is None:
         return {}
@@ -4702,6 +4898,7 @@ def _with_medicaid_take_up_outputs(
     substitutions: Sequence[dict[str, object]] = (),
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    eligibility_recorder: Callable[[Frame, np.ndarray], None] | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign Medicaid take-up (microcosm #331) and return frame + diagnostics.
 
@@ -4710,6 +4907,8 @@ def _with_medicaid_take_up_outputs(
     they ride the take-up diagnostics so the gate can rot-check a backfilled
     substitution and the ``us_medicaid_take_up.json`` release artifact records
     exactly which states shipped a substituted point-in-time count.
+    ``eligibility_recorder``, when given, receives the frame and the
+    eligibility array computed on it, before the take-up assignment.
     """
     target_table = _medicaid_source_target_table(target_specs)
     if target_table.empty:
@@ -4723,6 +4922,8 @@ def _with_medicaid_take_up_outputs(
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
     )
+    if eligibility_recorder is not None:
+        eligibility_recorder(frame, eligibility)
     return with_us_medicaid_take_up(
         frame,
         is_medicaid_eligible=eligibility,
@@ -4733,6 +4934,150 @@ def _with_medicaid_take_up_outputs(
     )
 
 
+def _medicaid_claim_crossing(frame: Frame) -> str | None:
+    """Why ``frame``'s households are not independent for Medicaid, if they are not.
+
+    ``is_medicaid_eligible`` reads each person's claiming tax unit through
+    joins over every person in the simulation. A positive
+    ``medicaid_claiming_tax_unit_id`` that does not resolve within the
+    person's own household links two households, so neither can reuse a
+    value computed without the other.
+    """
+
+    try:
+        assert_medicaid_claiming_tax_units_local(frame, work="Medicaid eligibility")
+    except ValueError:
+        return (
+            "a positive medicaid_claiming_tax_unit_id does not resolve within "
+            "the person's own household"
+        )
+    return None
+
+
+def _household_pass_record(
+    frame: Frame,
+    values: np.ndarray,
+    *,
+    variable: str,
+    reuse_refused: str | None = None,
+) -> HouseholdPassRecord:
+    """Keep one pre-calibration pass of ``variable`` for reuse after calibration.
+
+    The record holds the values, the person IDs and a digest of each
+    household's rows over every column the installed policyengine-us can
+    read for ``variable`` (``us_household_pass_inputs``: its static
+    dependency graph plus the reads that graph does not follow); it holds no
+    frame.
+    """
+
+    from policyengine_us.system import system
+
+    inputs = us_household_pass_inputs(
+        variable,
+        metadata_index=_formula_owned_gate_adapter(),
+        system=system,
+    )
+    return record_household_pass(frame, values, inputs, reuse_refused=reuse_refused)
+
+
+def _reuse_household_pass(
+    record: HouseholdPassRecord,
+    frame: Frame,
+    *,
+    recompute: Callable[[Frame], np.ndarray],
+    maximum_microsim_batch_size: int | None,
+    description: str,
+    telemetry: _BuildProgress | None = None,
+    telemetry_stage: str = "take_up_final_diagnostics",
+    reuse_refused: str | None = None,
+) -> HouseholdPassReuse:
+    """The pass's values on ``frame``, running policyengine-us only where needed.
+
+    Households whose digest matches the record take their recorded values.
+    ``recompute`` runs the pass on the others, together with one batch of
+    unchanged households spread over the frame as a check, in selections of
+    one batch at most; if that check disagrees with the record, ``recompute``
+    runs on the whole frame (see
+    :func:`microcosm.build.household_pass_reuse.reuse_household_pass`). The
+    passes inside share one full garbage collection, as a full pass has.
+    With ``telemetry``, ``telemetry_stage`` is reported running before the
+    reuse and again with the counts after it; the counts are also printed.
+    No release file records them. ``reuse_refused`` (a reason) runs the whole
+    frame, as does a record made with one. Without a positive batch size the
+    reruns take one selection, as the unbatched pass does.
+    """
+
+    def report(message: str, **details: object) -> None:
+        if telemetry is None:
+            return
+        # Reporting only: a telemetry failure must not stop the build here
+        # or mask an earlier failure (microcosm#547).
+        try:
+            telemetry.stage(telemetry_stage, message=message, **details)
+        except Exception as error:
+            print(
+                f"WARNING: the {description} reuse report did not reach "
+                f"telemetry: {error}",
+                flush=True,
+            )
+
+    batched = (
+        maximum_microsim_batch_size is not None and maximum_microsim_batch_size > 0
+    )
+    checked_households = (
+        maximum_microsim_batch_size if batched else DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
+    )
+    batch_households = maximum_microsim_batch_size if batched else frame.n("household")
+    report(
+        f"Reusing pre-calibration {description} for households whose inputs "
+        "are unchanged."
+    )
+    with one_pass_garbage_collection():
+        reuse = reuse_household_pass(
+            record,
+            frame,
+            recompute=recompute,
+            checked_household_count=checked_households,
+            batch_household_count=batch_households,
+            reuse_refused=reuse_refused,
+        )
+    total = reuse.reused_households + reuse.recomputed_households
+    if reuse.reuse_refused is not None:
+        message = (
+            f"{description} recomputed for all {total:,} households without "
+            f"reuse: {reuse.reuse_refused}."
+        )
+    elif reuse.check_failed:
+        message = (
+            f"WARNING: {description} recomputed for all {total:,} households. "
+            f"On {reuse.checked_households:,} households whose inputs did not "
+            "change, policyengine-us gave at least one person a value that "
+            "differs from the pre-calibration pass, so the input list misses "
+            f"something the engine reads ({record.inputs.description})."
+        )
+    else:
+        message = (
+            f"Reused pre-calibration {description} for "
+            f"{reuse.reused_households:,} of {total:,} households; ran "
+            f"policyengine-us on {reuse.recomputed_households:,} households "
+            f"whose inputs changed and on {reuse.checked_households:,} "
+            "unchanged households as a check."
+        )
+    print(message, flush=True)
+    report(
+        message,
+        household_pass_reuse={
+            "variable": record.inputs.variable,
+            "reused_households": reuse.reused_households,
+            "recomputed_households": reuse.recomputed_households,
+            "checked_households": reuse.checked_households,
+            "check_failed": reuse.check_failed,
+            "reuse_refused": reuse.reuse_refused,
+        },
+    )
+    return reuse
+
+
 def _medicaid_diagnostics_for_existing_output(
     frame: Frame,
     target_specs: tuple,
@@ -4740,18 +5085,30 @@ def _medicaid_diagnostics_for_existing_output(
     seed: int,
     substitutions: Sequence[dict[str, object]] = (),
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    eligibility: np.ndarray | None = None,
 ) -> dict[str, object]:
-    """Diagnose persisted Medicaid flags on actual release weights."""
+    """Diagnose persisted Medicaid flags on actual release weights.
+
+    ``eligibility`` is the person-aligned ``is_medicaid_eligible`` of
+    ``frame`` when the caller already has it (the post-calibration reuse of
+    the first pass); otherwise this runs the pass.
+    """
 
     target_table = _medicaid_source_target_table(target_specs)
     if target_table.empty:
         raise RuntimeError(
             "Final Medicaid take-up diagnostics require CMS state targets."
         )
-    eligibility = _medicaid_person_eligibility(
-        frame,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-    )
+    if eligibility is None:
+        eligibility = _medicaid_person_eligibility(
+            frame,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+        )
+    elif np.shape(eligibility) != (frame.n("person"),):
+        raise ValueError(
+            "Final Medicaid eligibility must hold one value per export person: "
+            f"{frame.n('person')} people, shape {np.shape(eligibility)}."
+        )
     assigned = us_medicaid_source_person_table(
         frame,
         is_medicaid_eligible=eligibility,
@@ -10176,6 +10533,37 @@ def _input_mass_reference_gate(
     )
 
 
+def _retire_ecps_reference_layers(
+    nonzero_shares: Mapping[str, float],
+    engine_inputs: Collection[str],
+) -> tuple[dict[str, float], dict[str, str]]:
+    """Drop the reference layers whose engine input the pinned engine removed.
+
+    Each retired layer (``REFERENCE_ECPS_RETIRED_LAYERS``) names the live
+    layer that carries its amount. The retirement applies only while the
+    engine defines the successor and not the retired input; anything else is
+    refused, because the register would then describe another engine.
+    Returns the kept layers and ``{retired: successor}`` for those dropped.
+    """
+
+    inputs = set(engine_inputs)
+    kept: dict[str, float] = {}
+    retired: dict[str, str] = {}
+    for name, share in nonzero_shares.items():
+        successor = REFERENCE_ECPS_RETIRED_LAYERS.get(str(name))
+        if successor is None:
+            kept[str(name)] = float(share)
+            continue
+        if str(name) in inputs or successor not in inputs:
+            raise ValueError(
+                f"eCPS parity reference layer {name!r} is registered as retired "
+                f"in favour of {successor!r}, but the installed engine "
+                f"{'still defines it' if str(name) in inputs else 'lacks the successor'}."
+            )
+        retired[str(name)] = successor
+    return kept, retired
+
+
 def _project_ecps_reference_layers(
     nonzero_shares: Mapping[str, float],
 ) -> tuple[dict[str, float], dict[str, str]]:
@@ -10264,9 +10652,10 @@ def _ecps_parity_gate(
     known_gaps = known_gaps if known_gaps is not None else load_ecps_parity_known_gaps()
     input_variables = _engine_input_variables()
     candidate_shares = us_nonzero_shares(base_frame, columns=input_variables)
-    reference_shares, applied_renames = _project_ecps_reference_layers(
-        reference.nonzero_shares
+    kept_shares, retired_layers = _retire_ecps_reference_layers(
+        reference.nonzero_shares, input_variables
     )
+    reference_shares, applied_renames = _project_ecps_reference_layers(kept_shares)
     # Exemptions resolve through the same register, so a historical-name entry
     # exempts (and goes stale or dormant on) the live layer it names.
     projected_gaps, applied_gap_renames = _project_ecps_known_gaps(known_gaps)
@@ -10279,6 +10668,7 @@ def _ecps_parity_gate(
     # The pinned reference predates engine input renames; its layers are graded
     # under the live names, and the projection is recorded, not hidden.
     details["reference_layer_renames"] = applied_renames
+    details["reference_layer_retirements"] = retired_layers
     details["known_gap_renames"] = applied_gap_renames
     details["reference"] = {
         "repo_id": reference.source.repo_id,
@@ -10364,8 +10754,6 @@ def _ecps_parity_gate(
 #                          itemizer-masked Table 2.1 target (~$186.3B aged)
 #                          pins the itemizer share and pulls the full column
 #                          down toward the band from $474-526B.
-#   first_home_mortgage_interest follows home_mortgage_interest (second-home
-#                          leg un-imputed / 0 per microcosm#38).
 #   taxable_interest_income ref $320.159B band [$160.079B, $480.238B]; the
 #                          microcosm#489 adjudication VINDICATED this
 #                          reference: SOI Pub 1304 Table 1.4 puts taxable
@@ -10682,7 +11070,9 @@ def _qrf_tail_concentration_gate(
     Runs :func:`microcosm.build.gates.tail_concentration_gate` on every
     QRF-imputed source-stage output the export persists that is sparse
     (nonzero share at most :data:`US_QRF_SPARSE_NONZERO_SHARE_MAX` of its
-    entity's records), at the export's calibrated weights. Returns the gate
+    entity's records), at ``export_frame``'s weights: the release passes its
+    pre-calibration base frame for the verdict and reports the calibrated
+    export beside it (:func:`_qrf_tail_final_weight_report`). Returns the gate
     result plus the surface metadata (which QRF outputs were checked, dense,
     absent, or non-numeric, and each numeric output's record nonzero share and
     finite nonzero record count, the numbers behind the dense/sparse split) for
@@ -10933,9 +11323,67 @@ def _qrf_tail_gate_lines(
     return gate_lines, _qrf_tail_register_failures(mismatch)
 
 
+#: Schema of ``qrf_tail_concentration.json``. Version 2 (17 Nov 2026) decides
+#: at base weights and adds ``weight_basis`` and ``final_weight_report``.
+US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 2
+
+
+def _qrf_tail_final_weight_report(
+    export_frame: Frame, checked_columns: Sequence[str]
+) -> dict[str, object]:
+    """The checked columns' tail shares at the export's weights, reported only.
+
+    Calibration moves weight onto few carriers by design, so the share at
+    final weights is a diagnostic: it decides no verdict and joins no register
+    (ruled 17 Nov 2026; root fix #481). It measures the columns the base-weight
+    gate checked, with the gate's own parameters. Any ``Exception`` becomes an
+    ``unmeasured`` entry, so the report can never fail a run.
+    """
+
+    try:
+        values: dict[str, np.ndarray] = {}
+        weights: dict[str, np.ndarray] = {}
+        entity_weights: dict[str, np.ndarray] = {}
+        for column in checked_columns:
+            entity = export_frame.column_entity(column)
+            series = export_frame.table(entity)[column]
+            values[column] = (
+                pd.to_numeric(series, errors="coerce")
+                .fillna(0.0)
+                .to_numpy(dtype=np.float64)
+            )
+            if entity not in entity_weights:
+                entity_weights[entity] = np.asarray(
+                    export_frame.resolve_weights(entity).values, dtype=np.float64
+                )
+            weights[column] = entity_weights[entity]
+        gate = tail_concentration_gate(
+            values,
+            weights,
+            top_k=US_QRF_TAIL_CONCENTRATION_TOP_K,
+            max_top_share=US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE,
+            min_nonzero_records=US_QRF_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS,
+        )
+    except Exception as error:
+        return {"weight_basis": "calibrated", "unmeasured": _unmeasured_reason(error)}
+    top_share = dict(gate.details.get("top_share", {}))
+    threshold = US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE
+    return {
+        "weight_basis": "calibrated",
+        "decides_verdict": False,
+        "max_top_share": threshold,
+        "top_share": top_share,
+        "carrier_counts": dict(gate.details.get("carrier_counts", {})),
+        "above_threshold": sorted(
+            column for column, share in top_share.items() if share > threshold
+        ),
+    }
+
+
 def _record_qrf_tail_concentration_gate(
     export_frame: Frame,
     *,
+    base_frame: Frame,
     exclusions_path: Path | None,
     allow_concentration: bool,
     terminal_gate_failures: list[str],
@@ -10943,6 +11391,12 @@ def _record_qrf_tail_concentration_gate(
     telemetry: _TerminalBatchProgress,
 ) -> list[str]:
     """Evaluate the terminal QRF tail gate and record everything it measured.
+
+    The verdict and the per-run register are measured on ``base_frame``, the
+    released columns at their pre-calibration weights: the QRF draw artifact
+    the gate exists for (microcosm#462) lives there, while calibration's own
+    weight concentration is reported at final weights in
+    ``final_weight_report`` and decides nothing (ruled 17 Nov 2026).
 
     Appends the gate's failures (unless ``allow_concentration``) and any
     register-mismatch line (always — the register must match whatever the
@@ -10963,11 +11417,11 @@ def _record_qrf_tail_concentration_gate(
         gate, surface = shadow_value(
             "us_national_qrf_tail_concentration",
             lambda: _qrf_tail_concentration_gate(
-                export_frame,
+                base_frame,
                 reviewed_exclusions=register,
             ),
             lambda: EvidenceContext(
-                frame=export_frame,
+                frame=base_frame,
                 artifacts={"qrf_tail_reviewed_exclusions": register},
             ),
             verdict=lambda value: LegacyVerdict.from_result(value[0]),
@@ -11016,8 +11470,12 @@ def _record_qrf_tail_concentration_gate(
     qrf_tail_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION,
                 "enforced": not allow_concentration,
+                "weight_basis": "base",
+                "final_weight_report": _qrf_tail_final_weight_report(
+                    export_frame, surface.get("checked_sparse_columns", ())
+                ),
                 "surface": surface,
                 "tail_concentration": {
                     "passed": gate.passed,
@@ -14240,7 +14698,9 @@ def _read_standing_evidence_failure_owners(text: str) -> tuple[tuple[str, str], 
         # A register-only commit can certify (microcosm#1585 item 11), so a
         # standing pattern must name one gate's failure lines, as its prefix
         # "<gate words> failed:" does; a short pattern would own every
-        # ownable failure (review of #1681).
+        # ownable failure (review of #1681). It matches only at the start
+        # of a failure line (_evidence_owner), so a pattern that ends a
+        # longer prefix, such as "input signal failed:", owns nothing.
         if isinstance(pattern, str) and pattern.strip():
             gate_words = pattern.removesuffix(" failed:").split()
             names_a_gate = pattern.endswith(" failed:") and len(gate_words) >= 2
@@ -14305,10 +14765,26 @@ def _evidence_owner(
     failure: str,
     owner_patterns: Sequence[tuple[str, str]],
 ) -> str | None:
-    """The owner of one recorded failure line: the first pattern it contains."""
+    """The owner of one recorded failure line: the first pattern it matches.
 
+    A per-run pattern matches anywhere in the line. A pattern the standing
+    register holds names one gate's failure prefix, and a gate's failure
+    lines start with it, so it matches only there: anywhere in the line,
+    ``input signal failed:`` would own every gate whose prefix ends in those
+    words (review of #1681).
+    """
+
+    standing = {pattern for pattern, _owner in US_EVIDENCE_FAILURE_OWNERS}
     return next(
-        (owner for pattern, owner in owner_patterns if pattern in failure),
+        (
+            owner
+            for pattern, owner in owner_patterns
+            if (
+                failure.startswith(pattern)
+                if pattern in standing
+                else pattern in failure
+            )
+        ),
         None,
     )
 
@@ -14319,9 +14795,11 @@ def _evidence_known_failures(
 ) -> list[dict[str, str]]:
     """Recorded gate failures -> owned known_failures entries, verbatim.
 
-    Every failure string must match an owner pattern (substring, first match
-    wins); an unowned failure refuses the evidence export — the tier ships
-    failures only when somewhere is accountable for fixing them.
+    Every failure string must match an owner pattern (a per-run pattern
+    anywhere in it, a standing one at its start; first match wins,
+    :func:`_evidence_owner`); an unowned failure refuses the evidence
+    export — the tier ships failures only when somewhere is accountable for
+    fixing them.
     """
     entries: list[dict[str, str]] = []
     unowned: list[str] = []
@@ -14714,12 +15192,158 @@ def _calibration_epoch_every(args: argparse.Namespace) -> int:
     return calibration_epoch_stride(int(args.epochs) * solves)
 
 
+#: The pipeline a US staging run names, as the build's hosted telemetry does.
+US_STAGING_PIPELINE = "us_fiscal_refresh"
+#: The operation of a build's staging run, and of its certification's.
+US_BUILD_STAGING_OPERATION = "us_fiscal_refresh_build"
+US_CERTIFICATION_STAGING_OPERATION = "us_fiscal_refresh_certification"
+#: The version 2 event status for each status a US build reports for a stage.
+#: Any other status (``skipped``, or a check's own verdict such as ``PASS``)
+#: becomes a completed event whose details keep it as ``stage_status``.
+_STAGING_EVENT_STATUSES: Mapping[str, EventStatus] = {
+    "running": "started",
+    "failed": "failed",
+}
+#: The size limit of a US result file reviewed to hold rows of aggregates
+#: (lists of objects, one per state, age band, program, reform or target),
+#: as version 2 allows a file of no rows.
+_US_AGGREGATE_ROWS_BYTES = 5 * 1024 * 1024
+
+
+class _StagedResultFile:
+    """How a US staging run carries one result file: its version 2 fields.
+
+    ``aggregate_rows_bytes`` is set for a file reviewed to hold rows of
+    aggregates, and is then its size limit; a file without it may hold no
+    lists of objects and keeps version 2's 5 MiB limit. (A plain class, for
+    the reason :class:`_RecordedCalibrationResult` gives.)
+    """
+
+    __slots__ = ("aggregate_rows_bytes", "artifact_kind", "classification")
+
+    def __init__(
+        self,
+        artifact_kind: str,
+        classification: str = "aggregate",
+        aggregate_rows_bytes: int | None = None,
+    ) -> None:
+        self.artifact_kind = artifact_kind
+        self.classification = classification
+        self.aggregate_rows_bytes = aggregate_rows_bytes
+
+
+_AGGREGATE_ROWS = _US_AGGREGATE_ROWS_BYTES
+#: The result files a US staging run carries, by logical name (microcosm#1135).
+#: Each was checked against version 2's content rules on real US runs: none
+#: holds a sensitive or row-level field, an individual record or a row
+#: collection, and those that hold rows hold aggregates. A file attached under
+#: any other name stays out of the run, with a warning, as does one the
+#: content checks refuse.
+US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
+    "build_manifest": _StagedResultFile(
+        "build_metadata", "non_row_level", _AGGREGATE_ROWS
+    ),
+    "build_record": _StagedResultFile(
+        "build_metadata", "non_row_level", _AGGREGATE_ROWS
+    ),
+    # Per-target rows, which the dashboard's calibration view reads: 33.4 MB
+    # for the national build in October 2026, up to the emitter's own limit.
+    "calibration_diagnostics": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=EMITTER_MAX_FILE_BYTES
+    ),
+    "demographics": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "esi_premiums": _StagedResultFile("validation_summary"),
+    "input_coverage": _StagedResultFile("validation_summary"),
+    "input_mass_parity": _StagedResultFile("validation_summary"),
+    "qrf_tail_concentration": _StagedResultFile("validation_summary"),
+    "reform_coverage_smoke": _StagedResultFile(
+        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "reform_validation": _StagedResultFile(
+        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "release_manifest": _StagedResultFile(
+        "build_metadata", "non_row_level", _AGGREGATE_ROWS
+    ),
+    US_STORED_INPUTS_EVIDENCE_KEY: _StagedResultFile("validation_summary"),
+    "us_medicaid_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_medicare_irmaa_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_population_structure_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_snap_state_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_source_coverage": _StagedResultFile(
+        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_ssi_social_security_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_ssi_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_take_up_participation": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+}
+#: Version 2's content checks with the US files reviewed to hold rows.
+US_STAGING_CONTENT_POLICY = StagingContentPolicy(
+    aggregate_tables={
+        name: result_file.aggregate_rows_bytes
+        for name, result_file in US_STAGING_RESULT_FILES.items()
+        if result_file.aggregate_rows_bytes is not None
+    }
+)
+
+
+def _close_run(error: BaseException, bundle: StagingRunBundleWriterV2) -> None:
+    """Close a staging run the build did not finish.
+
+    A build whose release checks failed once its record was written
+    (:class:`_BuildFailedReleaseGatesError`, exit 3) reached a decision and
+    the checks refused it, so its run is ``blocked``; any other ending is a
+    failure, classified as the hosted telemetry classifies it.
+    """
+    if isinstance(error, _BuildFailedReleaseGatesError):
+        bundle.block(
+            phase="release_gates",
+            blocking_gate_ids=[],
+            blocking_failure_count=max(1, len(error.failures)),
+        )
+        return
+    classified = classify_failure(error)
+    bundle.fail(
+        error,
+        error_code=classified.error_code or "BUILD_FAILED",
+        failure_class=classified.failure_class,
+    )
+
+
+def _staging_message(message: str | None) -> str | None:
+    if message is None:
+        return None
+    return message[:MAX_MESSAGE_CHARACTERS]
+
+
 class _BuildProgress:
     """Report progress to an emitter and, independently, a staging bundle.
 
     Both receive the same calibration epochs: each solve's first and last and
     every ``epoch_every``-th epoch, the rule the UK build follows too
-    (microcosm#1292).
+    (microcosm#1292). The staging run is best-effort: once it is open, an
+    error in it (a local write, the version 2 checks refusing a document or
+    a result file) prints a warning and never stops the build or its hosted
+    telemetry, which hears of every stage before the staging run does.
+    Opening the run (``_build_progress``) checks its identity and writes its
+    first documents, so a refused ``--staging-run-id`` or an unwritable
+    staging directory stops the build at its start.
     """
 
     def __init__(
@@ -14727,7 +15351,7 @@ class _BuildProgress:
         *,
         run_id: str,
         emitter: LocalTelemetryEmitter,
-        staging_bundle: StagingRunBundleWriter | None,
+        staging_bundle: StagingRunBundleWriterV2 | None,
         staging_opt_out_reason: str | None = None,
         epoch_every: int = CALIBRATION_EPOCH_EVERY,
     ) -> None:
@@ -14743,11 +15367,21 @@ class _BuildProgress:
             return None
         return self.staging_bundle.repo_id
 
-    @property
-    def uploads_succeeded(self) -> int:
+    def _staged(
+        self, action: str, call: Callable[[StagingRunBundleWriterV2], object]
+    ) -> None:
+        """Make one call on the staging run; an error in it only warns."""
         if self.staging_bundle is None:
-            return 0
-        return self.staging_bundle.uploads_succeeded
+            return
+        try:
+            call(self.staging_bundle)
+        except Exception as error:
+            print(
+                f"warning: the staging run could not {action} "
+                f"({type(error).__name__}: {error}); the build and its hosted "
+                "telemetry go on.",
+                file=sys.stderr,
+            )
 
     def stage(
         self,
@@ -14763,46 +15397,111 @@ class _BuildProgress:
             message=message,
             **details,
         )
-        if self.staging_bundle is not None:
-            self.staging_bundle.stage(
+        event_status = _STAGING_EVENT_STATUSES.get(status)
+        staged_details = (
+            details if event_status is not None else {**details, "stage_status": status}
+        )
+        self._staged(
+            f"record the stage {stage}",
+            lambda bundle: bundle.stage(
                 stage,
-                message=message,
-                status=status,
-                **details,
-            )
+                event_status=event_status or "completed",
+                message=_staging_message(message),
+                **staged_details,
+            ),
+        )
 
     def calibration_progress(self, event: dict[str, object]) -> None:
         if not forwards_calibration_epoch(event, every=self.epoch_every):
             return
         self.emitter.transition_calibration_progress(event)
-        if self.staging_bundle is not None:
-            self.staging_bundle.calibration_progress(event)
+        self._staged(
+            "record calibration progress",
+            lambda bundle: bundle.calibration_progress(event),
+        )
 
-    def attach_artifact(
-        self,
-        name: str,
-        path: Path | str,
-        **details: Any,
-    ) -> None:
-        if self.staging_bundle is not None:
-            self.staging_bundle.attach_artifact(name, path, **details)
+    def attach_artifact(self, name: str, path: Path | str) -> None:
+        if self.staging_bundle is None:
+            return
+        result_file = US_STAGING_RESULT_FILES.get(name)
+        if result_file is None:
+            print(
+                f"warning: the staging run does not carry the result file {name}, "
+                "which is not one it was reviewed for; the build goes on.",
+                file=sys.stderr,
+            )
+            return
+        self._staged(
+            f"carry the result file {name}",
+            lambda bundle: bundle.add_artifact(
+                name,
+                path,
+                artifact_kind=result_file.artifact_kind,
+                classification=result_file.classification,
+            ),
+        )
 
     def fail(self, error: BaseException) -> None:
         # The staging run's failed state is handed to the emitter, and its
         # final commit confirmed, before the telemetry outcome shuts the
         # emitter down (it drops a run's events after its outcome).
         try:
-            if self.staging_bundle is not None:
-                self.staging_bundle.fail(error)
-                confirm_and_report_final_commit(
-                    self.staging_bundle, self.emitter, error=error
-                )
+            # A run whose closing finished keeps its state: an error after it
+            # completed is the build's, for the hosted telemetry alone.
+            bundle = self.staging_bundle
+            if bundle is not None and not bundle.closing_finished:
+                ended_by: BaseException = error
+                try:
+                    self._close_staging_run(bundle, error)
+                except KeyboardInterrupt as interrupt:
+                    # A SIGTERM or Ctrl-C ends the close only, as one during
+                    # the final commit check does (microcosm#1749): the
+                    # close-out goes on, so the build keeps its own outcome
+                    # and exit status, the run's state as it stands is handed
+                    # over once more and its final commit is checked by
+                    # receipt.
+                    print(
+                        "warning: closing the staging run was interrupted; its "
+                        "state is handed over once more and the build keeps "
+                        "its own outcome.",
+                        file=sys.stderr,
+                    )
+                    ended_by = interrupt
+                    try:
+                        self._close_staging_run(bundle, error)
+                    except KeyboardInterrupt:
+                        print(
+                            "warning: the staging run's second hand-over was "
+                            "interrupted too.",
+                            file=sys.stderr,
+                        )
+                confirm_and_report_final_commit(bundle, self.emitter, error=ended_by)
         finally:
             _fail_emitter(self.emitter, error)
 
+    def _close_staging_run(
+        self, bundle: StagingRunBundleWriterV2, error: BaseException
+    ) -> None:
+        """Close a running run, or finish closing one an interrupt stopped.
+
+        A run whose state changed but whose final state an interrupt kept from
+        the emitter (during completion, say) keeps that state and is handed
+        over again.
+        """
+        if bundle.status == "running":
+            self._staged("record how the build ended", partial(_close_run, error))
+        elif not bundle.closing_finished:
+            self._staged(
+                "hand over its final state", lambda run: run.hand_over_final_state()
+            )
+
     def complete(self) -> None:
+        # An interrupt here is not contained: the build's failure path then
+        # records it, so the emitter never hears of a completion first.
         if self.staging_bundle is not None:
-            self.staging_bundle.complete()
+            self._staged(
+                "record the build's completion", lambda bundle: bundle.complete()
+            )
             confirm_and_report_final_commit(self.staging_bundle, self.emitter)
         self.emitter.complete()
 
@@ -15252,14 +15951,20 @@ def _release_dry_run_checks(
                 f"{US_QRF_TAIL_CONCENTRATION_TOP_K} weighted records carry"
             )
 
+        # The release decides this gate on its base frame at pre-calibration
+        # weights (17 Nov 2026), which is the frame graded here, on both
+        # calibration paths: neither the solve nor an L0 selection can move
+        # its verdict, so no tail-share shift applies.
         return qrf_tail_register_check(
             qrf_outputs=sorted(_qrf_imputed_source_outputs()),
             register=register,
             surface=surface,
             gate_details=gate.details,
             release_lines_at_base_weights=[*gate_lines, *register_lines],
-            support_fixed=support_fixed,
-            margins=margins,
+            support_fixed=True,
+            margins=dataclasses.replace(
+                margins, tail_share_rise=0.0, tail_share_fall=0.0
+            ),
             allow_concentration=args.allow_qrf_tail_concentration,
             register_source=_dry_run_register_source(path),
             evidence_owner=tail_owner if args.evidence_release else None,
@@ -15506,13 +16211,8 @@ def _staging_manifest_block(telemetry: _BuildProgress | None) -> dict[str, objec
             if telemetry is None
             else telemetry.staging_opt_out_reason or "--no-staging"
         )
-        return {"enabled": False, "reason": reason}
-    return {
-        "enabled": True,
-        "run_id": telemetry.run_id,
-        "repo_id": telemetry.repo_id,
-        "uploads_succeeded": telemetry.uploads_succeeded,
-    }
+        return disabled_staging_delivery(reason)
+    return telemetry.staging_bundle.delivery_summary
 
 
 def _build_progress(
@@ -15523,7 +16223,19 @@ def _build_progress(
     run_id: str | None = None,
     emitter: LocalTelemetryEmitter,
     epoch_every: int | None = None,
+    candidate_id: str | None = None,
+    operation_id: str = US_BUILD_STAGING_OPERATION,
+    run_kind: str = "release",
 ) -> _BuildProgress:
+    """The build's progress, with its version 2 staging run unless opted out.
+
+    The run carries the identity the build's hosted telemetry has: its
+    candidate (``candidate_id``, the build itself by default), the release
+    build it is to become (``release_id``) and its kind of run. Its files are
+    written below ``--staging-dir`` (``<out>/staging`` by default), at
+    ``runs/<run_id>/``, and committed through the build's emitter when a
+    staging repository is set.
+    """
     global _ACTIVE_PROGRESS
     # Each call establishes the current run, so a handle from a previous one
     # can never be marked failed in place of this build's.
@@ -15549,16 +16261,24 @@ def _build_progress(
             "empty and staging_dir is unset. Set no_staging to skip staging, "
             "or give a staging_dir for a local-only run."
         )
-    run_dir = args.staging_dir or release_root / "staging" / "runs" / run_id
-    staging_bundle = StagingRunBundleWriter(
+    remote = bool(args.staging_repo_id)
+    staging_bundle = StagingRunBundleWriterV2(
         run_id=run_id,
-        candidate_release_id=release_id,
-        run_dir=run_dir,
-        repo_id=args.staging_repo_id,
-        path_prefix=args.staging_prefix,
+        country_code="US",
+        operation_id=operation_id,
+        pipeline_id=US_STAGING_PIPELINE,
+        pipeline_version=importlib.metadata.version("microcosm-build"),
+        candidate_id=candidate_id or release_id,
+        release_id=release_id,
+        local_dir=args.staging_dir or release_root / "staging",
+        run_kind=run_kind,
+        delivery_mode="local_and_remote" if remote else "local_only",
+        repo_id=args.staging_repo_id if remote else None,
         # The build's emitter commits the run files with its own credential.
-        emitter_client=emitter.client,
+        emitter_client=emitter.client if remote else None,
+        content_policy=US_STAGING_CONTENT_POLICY,
     )
+    staging_bundle.set_sample({"mode": "full"})
     _ACTIVE_PROGRESS = _BuildProgress(
         run_id=run_id,
         emitter=emitter,
@@ -15608,13 +16328,8 @@ class _TerminalBatchProgress:
     def stage(self, stage: str, **details: Any) -> None:
         self._call("stage", stage, **details)
 
-    def attach_artifact(
-        self,
-        name: str,
-        path: Path | str,
-        **details: Any,
-    ) -> None:
-        self._call("attach_artifact", name, path, **details)
+    def attach_artifact(self, name: str, path: Path | str) -> None:
+        self._call("attach_artifact", name, path)
 
 
 def _print_build_result(
@@ -15676,8 +16391,12 @@ class _BuildFailedReleaseGatesError(RuntimeError):
 
     Raised once the H5, the calibration weights and the record are written;
     run as a script, the build then exits
-    :data:`US_BUILD_FAILED_RELEASE_GATES_EXIT`.
+    :data:`US_BUILD_FAILED_RELEASE_GATES_EXIT`. ``failures`` are the record's.
     """
+
+    def __init__(self, failures: Sequence[str]) -> None:
+        self.failures = tuple(failures)
+        super().__init__("Release gates failed: " + "; ".join(self.failures))
 
 
 #: The build record a build leaves beside ``artifacts/`` and ``build/``
@@ -16308,8 +17027,8 @@ def _certify_parser() -> argparse.ArgumentParser:
         "--staging-dir",
         type=Path,
         help=(
-            "Local directory for the certification's staging run files. "
-            "Defaults to <build_dir>/staging/runs/<run id>."
+            "Local root for the certification's version 2 staging run files, "
+            "which go to <dir>/runs/<run id>/. Defaults to <build_dir>/staging."
         ),
     )
     return parser
@@ -16327,10 +17046,11 @@ def _certify_progress(
 
     The post-export verdicts and the manifests reach the staging dashboard,
     as they did when a build certified itself (microcosm#1585 item 11, PR
-    4a). Certification stages where its build did, to the build's repository
-    and prefix, in a run of its own, since a staging run's files start afresh
-    when it opens. A build that did not stage (``--no-staging``, which
-    ``--exact-k`` requires) is certified without staging. ``--no-staging``
+    4a). Certification stages where its build did, to the build's repository,
+    in a version 2 run of its own, since a staging run's files start afresh
+    when it opens; the run names the build as its candidate and the build
+    certification publishes as its release. A build that did not stage
+    (``--no-staging``) is certified without staging. ``--no-staging``
     opts certification out where the build staged too, as a build may opt
     out: the publisher accepts a stated opt-out, and the reason says the
     build staged, so the manifest shows that its certification did not.
@@ -16355,20 +17075,22 @@ def _certify_progress(
     staging_dir = args.staging_dir
     if staging_dir is None and not settings["repo_id"]:
         # A build that staged only locally is certified into the same layout.
-        staging_dir = record.release_root / "staging" / "runs" / run_id
+        staging_dir = record.release_root / "staging"
     return _build_progress(
         SimpleNamespace(
             no_staging=False,
             staging_run_id=run_id,
             staging_dir=staging_dir,
             staging_repo_id=settings["repo_id"],
-            staging_prefix=settings["prefix"],
         ),
         release_root=record.release_root,
         release_id=build,
         run_id=run_id,
         emitter=emitter,
         epoch_every=CALIBRATION_EPOCH_EVERY,
+        candidate_id=record.build,
+        operation_id=US_CERTIFICATION_STAGING_OPERATION,
+        run_kind="certification",
     )
 
 
@@ -16664,7 +17386,8 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
     Certification opens its own staging run where the build staged
     (:func:`_certify_progress`) and marks it failed if it does not finish.
     A SIGTERM is recorded as a termination, as in :func:`main`, and the
-    command then exits 143.
+    command then exits 143, unless it arrives while a failing certification
+    closes its staging run, as in :func:`main`.
     """
 
     with raise_on_sigterm():
@@ -17073,7 +17796,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     closes the ordinary exception and termination half of the gap. A SIGTERM
     raises ``BuildTerminatedError`` (``microcosm.build.termination``), which
     closes the staging run as failed and records a termination with the
-    emitter, and the program then exits 143.
+    emitter, and the program then exits 143. One that arrives once the build
+    is already closing its staging run after a failure, or during the final
+    commit check, ends only that step (``_BuildProgress.fail``), and the
+    program keeps the failure's exit status.
 
     A build returns ``None``. ``--dry-run-gates-report`` leaves through
     ``SystemExit`` with the report's exit code: 1 on any certain failure, 2 on
@@ -17556,6 +18282,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         congressional_district_vintage_crosswalk_metadata,
         authenticated_pool_h5=authenticated_pool_h5,
     )
+    # microcosm#1047/#1647: the release H5 carries the base's location rule.
+    if authenticated_pool_h5 is not None:
+        authenticated_pool_h5.verified_digest(
+            consumer="household-location attributes before H5 read"
+        )
+    base_location_attributes = _read_base_location_attributes(base_h5)
     # Preflight (before the expensive calibration): every provision-critical
     # input leaf the reform-validation configs depend on must be produced by a
     # source stage or be an allowlisted known gap. This catches the
@@ -17789,6 +18521,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             checkpoint_root.mkdir(parents=True, exist_ok=True)
         artifact_root.mkdir(parents=True, exist_ok=True)
         release_dir.mkdir(parents=True, exist_ok=True)
+        # Every file the build writes under --out, its diagnostics before
+        # its H5, stays no build's reference until the record below pins
+        # the build: one that stops in between leaves this mark beside them
+        # (review of #1681).
+        _mark_build_incomplete(release_root, build=release_id)
     # A dry run writes only its report under --out and creates no staging
     # artifacts. Hosted telemetry identifies it separately from a release.
     if dry_run is None:
@@ -19078,6 +19815,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
     )
+    # The post-calibration measurement reuses these values for every
+    # household whose December SSI inputs are unchanged on the export frame.
+    # A dry run stops before calibration and needs no record.
+    ssi_pass_record = (
+        _household_pass_record(base_frame, ssi_uncapped_amount, variable="uncapped_ssi")
+        if dry_run is None
+        else None
+    )
     base_frame, ssi_take_up_stage_diagnostics = with_us_ssi_take_up(
         base_frame,
         uncapped_ssi=ssi_uncapped_amount,
@@ -19390,13 +20135,32 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "state enrollment snapshots."
             ),
         )
+    # As for SSI, the post-calibration Medicaid diagnostics reuse this pass for
+    # households whose eligibility inputs are unchanged on the export frame.
+    medicaid_pass_records: list[HouseholdPassRecord] = []
     base_frame, medicaid_take_up_diagnostics = _with_medicaid_take_up_outputs(
         base_frame,
         target_specs,
         seed=args.seed,
         substitutions=medicaid_enrollment_substitutions,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        eligibility_recorder=(
+            None
+            if dry_run is not None
+            else lambda frame, eligibility, records=medicaid_pass_records: (
+                records.append(
+                    _household_pass_record(
+                        frame,
+                        eligibility,
+                        variable="is_medicaid_eligible",
+                        reuse_refused=_medicaid_claim_crossing(frame),
+                    )
+                )
+            )
+        ),
     )
+    medicaid_pass_record = medicaid_pass_records[0] if medicaid_pass_records else None
+    del medicaid_pass_records
     medicaid_take_up_gate = shadow_gate(
         "us_national_medicaid_take_up",
         lambda: us_medicaid_take_up_gate(medicaid_take_up_diagnostics),
@@ -20159,10 +20923,21 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             weights="calibrated_household_weights",
         )
     compilation = dict(compilation)
-    final_uncapped_ssi = _ssi_person_uncapped_amount(
+    final_uncapped_ssi = _reuse_household_pass(
+        ssi_pass_record,
         export_frame,
+        # A rerun of only some households holds part of the population, so
+        # the population-aggregate refusal is on whatever its batch count.
+        recompute=lambda frame: _ssi_person_uncapped_amount(
+            frame,
+            maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+            refuse_population_aggregates=None if frame is export_frame else True,
+        ),
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-    )
+        description="December SSI candidate amounts",
+        telemetry=telemetry,
+    ).values
+    del ssi_pass_record
     ssi_take_up_diagnostics = dict(
         us_ssi_take_up_diagnostics(
             export_frame,
@@ -20245,17 +21020,38 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         _final_medicaid_diagnostics_or_quarantine(
             ssi_law_degraded=ssi_law_degraded,
             degraded=bool(early_terminal_gate_failures),
-            evaluate=lambda: dict(
+            evaluate=lambda record=medicaid_pass_record: dict(
                 _medicaid_diagnostics_for_existing_output(
                     export_frame,
                     target_specs,
                     seed=args.seed,
                     substitutions=medicaid_enrollment_substitutions,
                     maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+                    eligibility=_reuse_household_pass(
+                        record,
+                        export_frame,
+                        recompute=lambda frame: _medicaid_person_eligibility(
+                            frame,
+                            maximum_microsim_batch_size=(
+                                args.maximum_microsim_batch_size
+                            ),
+                            refuse_population_aggregates=(
+                                None if frame is export_frame else True
+                            ),
+                        ),
+                        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+                        description="Medicaid eligibility",
+                        telemetry=telemetry,
+                        # A failed SSI delivery check closes the running
+                        # stage; the Medicaid measurement opens its own.
+                        telemetry_stage="medicaid_final_diagnostics",
+                        reuse_refused=_medicaid_claim_crossing(export_frame),
+                    ).values,
                 )
             ),
         )
     )
+    del medicaid_pass_record
     early_terminal_gate_failures.extend(medicaid_guard_failures)
     # Signal gates re-check the exported support: sparse selection can drop
     # rows, and a column nonconstant on the candidate base can flatten on the
@@ -20942,12 +21738,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         minimum_reference_total=args.input_mass_minimum_reference_total,
         terminal_gate_failures=terminal_gate_failures,
     )
-    # The check above is base_frame's last reader; the export frame and the
-    # written H5 carry everything later stages read. Rebinding the name frees
-    # the frame. A ``del`` would do the same, but ruff would then report the
-    # shadow-gate lambdas above, which read the name while they run, as reading
-    # an undefined name.
-    base_frame = None
     # A reference the gate never evaluated is still named, but marked so no
     # reader takes its bytes as what the parity verdict saw.
     export_input_mass_reference["evaluated"] = export_input_mass_gate is not None
@@ -20998,7 +21788,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 failures=list(export_input_mass_gate.failures),
             )
     # microcosm#462: tail-concentration gate over the sparse QRF-imputed dollar
-    # columns at the export's calibrated weights. The Build M defect — 89% of
+    # columns at base (pre-calibration) weights, with the calibrated-weight
+    # shares reported beside it (ruled 17 Nov 2026). The Build M defect — 89% of
     # the shipped non_sch_d_capital_gains mass in 100 records via a repeated
     # $594,484 donor-ceiling value — is invisible to support clipping (every
     # draw inside donor range), count targets (carrier count exact), and mass
@@ -21010,12 +21801,19 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # evidence-tier certification refuses to own it (microcosm#1585 item 11).
     _record_qrf_tail_concentration_gate(
         export_frame,
+        base_frame=base_frame,
         exclusions_path=args.qrf_tail_concentration_exclusions,
         allow_concentration=args.allow_qrf_tail_concentration,
         terminal_gate_failures=terminal_gate_failures,
         release_dir=release_dir,
         telemetry=terminal_batch_telemetry,
     )
+    # The tail gate above is base_frame's last reader; the export frame and the
+    # written H5 carry everything later stages read. Rebinding the name frees
+    # the frame. A ``del`` would do the same, but ruff would then report the
+    # shadow-gate lambdas above, which read the name while they run, as reading
+    # an undefined name.
+    base_frame = None
     # Batched pre-export raise: the calibration battery, SPM measurement
     # composition, stored model inputs, input coverage,
     # export-mass parity, and QRF tail concentration have ALL been evaluated
@@ -21047,9 +21845,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             message="Release gates failed (batched pre-export report).",
             failures=terminal_gate_failures,
         )
-        build_refusal = _BuildFailedReleaseGatesError(
-            "Release gates failed: " + "; ".join(terminal_gate_failures)
-        )
+        build_refusal = _BuildFailedReleaseGatesError(terminal_gate_failures)
     # A green run must not inherit a prior failed attempt's weight evidence
     # (microcosm#568 round 2): with --out/--release-id reuse, stale evidence
     # files would coexist with a green build whose record knows nothing about
@@ -21109,6 +21905,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # module-level system only. Rebound rather than deleted, as base_frame is
     # above.
     release_engine = None
+    # microcosm#1047/#1647: before anything binds the file's sha256, carry the
+    # base's household-location rule onto it (root attributes only; no
+    # column moves, so the stored-input verdict above still holds).
+    _write_release_location_attributes(dataset_path, base_location_attributes)
     # The build ends here (microcosm#1585 item 11, PR 4a). The optional export
     # audit and the calibration NPZ read the calibration result, which only
     # this process holds, so they run first. Every later stage scores the
@@ -21148,13 +21948,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # own checks exits as a refusal (exit 1), not with
         # US_BUILD_FAILED_RELEASE_GATES_EXIT: no tier certifies it, so a
         # driver must not keep it for certification.
-        refusal = (
-            RuntimeError
+        build_refusal = (
+            RuntimeError("Release gates failed: " + "; ".join(terminal_gate_failures))
             if artifact_integrity_failures
-            else _BuildFailedReleaseGatesError
-        )
-        build_refusal = refusal(
-            "Release gates failed: " + "; ".join(terminal_gate_failures)
+            else _BuildFailedReleaseGatesError(terminal_gate_failures)
         )
     timing["build_seconds"] = time.perf_counter() - build_started
     build_record_path = _write_us_build_record(
@@ -21225,10 +22022,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             staging_settings={
                 "no_staging": bool(args.no_staging),
                 "repo_id": args.staging_repo_id or None,
-                "prefix": args.staging_prefix,
             },
         ),
     )
+    # The record pins the H5 now, so the build is complete.
+    (release_root / US_BUILD_INCOMPLETE_FILENAME).unlink(missing_ok=True)
     if telemetry is not None:
         telemetry.attach_artifact("build_record", build_record_path)
         if build_refusal is None:
@@ -21243,6 +22041,67 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     )
     if build_refusal is not None:
         raise build_refusal
+
+
+def _record_certification_failures(
+    record: _USBuildRecord,
+    certification: _Certification,
+    failures: Sequence[str],
+) -> Path:
+    """Add the gate failures one certification found to the build's register.
+
+    :data:`US_CERTIFICATION_FAILURES_FILENAME` sits beside the build record,
+    which never changes once written, and gains one attempt per
+    certification that finds gates failing, at either tier. Each attempt
+    names the build and its record's digest. An earlier build's attempts in
+    the same --out are dropped, so a later build there inherits none (review
+    of #1681), and the register keeps what its readers count: this record's
+    attempts and any that name no record (review of #1676). Written before
+    the certified tier refuses, or the evidence tier checks owners, so the
+    build is no reference while no certification has shipped it
+    (:func:`_failed_build_holding`).
+    """
+
+    path = Path(record.release_root) / US_CERTIFICATION_FAILURES_FILENAME
+    record_sha256 = record.payload.get("record_sha256")
+    attempts: list[object] = []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict) and isinstance(payload.get("attempts"), list):
+            attempts = [
+                attempt
+                for attempt in payload["attempts"]
+                if isinstance(attempt, dict)
+                and attempt.get("record_sha256") in (None, record_sha256)
+            ]
+    except (OSError, ValueError):
+        pass
+    attempts.append(
+        {
+            "build": record.build,
+            "record_sha256": record_sha256,
+            "tier": "evidence" if certification.evidence_release else "certified",
+            "commit": certification.commit,
+            "recorded_at": datetime.now(UTC).isoformat(),
+            "failures": [str(failure) for failure in failures],
+        }
+    )
+    staged = path.with_name(f".{path.name}.tmp")
+    staged.write_text(
+        json.dumps(
+            {
+                "kind": US_CERTIFICATION_FAILURES_KIND,
+                "schema_version": 1,
+                "build": record.build,
+                "attempts": attempts,
+            },
+            indent=1,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    staged.replace(path)
+    return path
 
 
 def _certify_us_build(
@@ -21417,6 +22276,9 @@ def _certify_us_build(
                 f"Reform coverage smoke failed: {failure}"
                 for failure in reform_coverage_smoke_gate.failures
             ]
+            # At either tier, so the build is no reference unless a
+            # certification ships it (review of #1681).
+            _record_certification_failures(record, certification, smoke_failures)
             if not args.evidence_release:
                 raise RuntimeError("Release gates failed: " + "; ".join(smoke_failures))
             # Evidence tier: the smoke verdict joins the recorded terminal
@@ -21543,6 +22405,11 @@ def _certify_us_build(
         coverage["congressional_district_vintage_crosswalk"] = (
             congressional_district_vintage_crosswalk_metadata
         )
+    # microcosm#1047/#1647: the build carried the base's household-location
+    # rule onto the written H5 before the record bound its sha256.
+    coverage["household_location_attributes"] = _read_base_location_attributes(
+        dataset_path
+    )
     coverage["fiscal_target_support_exclusions"] = [
         {"source_record_id": source_record_id, "reason": reason}
         for source_record_id, reason in sorted(
@@ -21565,27 +22432,43 @@ def _certify_us_build(
     write_us_source_coverage_diagnostics(
         coverage, release_dir / "us_source_coverage.json"
     )
-    if args.evidence_release:
-        # The certified path surfaces a failed source-coverage gate at publish
-        # (the contract requires gate.passed); the evidence contract relaxes
-        # that verdict but BINDS gate.failures into known_failures — so an
-        # evidence build must record them here, owner-checked immediately, or
-        # its manifest would be unpublishable by construction.
-        coverage_gate = coverage.get("gate") or {}
-        coverage_gate_failures = [
-            f"Source coverage failed: {failure}"
-            for failure in (coverage_gate.get("failures") or ())
-        ]
-        if coverage_gate_failures:
-            terminal_gate_failures.extend(coverage_gate_failures)
-            _evidence_known_failures(
-                terminal_gate_failures, evidence_failure_owner_patterns
-            )
     if telemetry is not None:
         telemetry.attach_artifact(
             "us_source_coverage",
             release_dir / "us_source_coverage.json",
         )
+    # The publisher's certified contract requires gate.passed, so the
+    # certified tier refuses a failed gate here, as it refuses a failed
+    # smoke, before either manifest is written: manifests the contract
+    # refuses later would leave the build certified, unpublishable and unable
+    # to change tier (review of #1681). The evidence contract relaxes that
+    # verdict but binds gate.failures into known_failures, so the evidence
+    # tier records them, owner-checked immediately, or its manifest would be
+    # unpublishable by construction.
+    coverage_gate = coverage.get("gate") or {}
+    coverage_gate_failures = [
+        f"Source coverage failed: {failure}"
+        for failure in (coverage_gate.get("failures") or ())
+    ]
+    if coverage_gate_failures:
+        if telemetry is not None:
+            telemetry.stage(
+                "source_coverage",
+                status="failed",
+                message="Source coverage gate failed.",
+                failures=coverage_gate_failures,
+                force_upload=True,
+            )
+        _record_certification_failures(record, certification, coverage_gate_failures)
+        if not args.evidence_release:
+            raise RuntimeError(
+                "Release gates failed: " + "; ".join(coverage_gate_failures)
+            )
+        terminal_gate_failures.extend(coverage_gate_failures)
+        _evidence_known_failures(
+            terminal_gate_failures, evidence_failure_owner_patterns
+        )
+    if telemetry is not None:
         telemetry.stage(
             "take_up_participation",
             message="Writing take-up participation diagnostics.",
@@ -21621,6 +22504,9 @@ def _certify_us_build(
             "count-calibrated take-up column(s) "
             f"{stale_count_calibrated} ship at the engine default on the "
             "export frame despite the stage having run."
+        )
+        _record_certification_failures(
+            record, certification, [stale_count_calibrated_failure]
         )
         if not args.evidence_release:
             raise RuntimeError(
