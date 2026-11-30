@@ -20279,12 +20279,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         minimum_reference_total=args.input_mass_minimum_reference_total,
         terminal_gate_failures=terminal_gate_failures,
     )
-    # The check above is base_frame's last reader; the export frame and the
-    # written H5 carry everything later stages read. Rebinding the name frees
-    # the frame. A ``del`` would do the same, but ruff would then report the
-    # shadow-gate lambdas above, which read the name while they run, as reading
-    # an undefined name.
-    base_frame = None
     # A reference the gate never evaluated is still named, but marked so no
     # reader takes its bytes as what the parity verdict saw.
     export_input_mass_reference["evaluated"] = export_input_mass_gate is not None
@@ -20355,6 +20349,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         release_dir=release_dir,
         telemetry=terminal_batch_telemetry,
     )
+    # The tail gate above is base_frame's last reader; the export frame and the
+    # written H5 carry everything later stages read. Rebinding the name frees
+    # the frame. A ``del`` would do the same, but ruff would then report the
+    # shadow-gate lambdas above, which read the name while they run, as reading
+    # an undefined name.
+    base_frame = None
     # Batched pre-export raise: the calibration battery, SPM measurement
     # composition, stored model inputs, input coverage,
     # export-mass parity, and QRF tail concentration have ALL been evaluated
@@ -20440,16 +20440,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     if stored_input_premise_failure is not None:
         artifact_integrity_failures.append(stored_input_premise_failure)
         terminal_gate_failures.append(stored_input_premise_failure)
-    # microcosm#1047/#1647: before anything binds the file's sha256, carry the
-    # base's household-location rule onto it (root attributes only; no
-    # column moves, so the stored-input verdict above still holds).
-    _write_release_location_attributes(dataset_path, base_location_attributes)
     # The writer was the engine's last use; post-export scoring builds its own.
     # It is released here, not between the write and the written file's check,
     # which stays right after the write; that check reads column names and the
     # module-level system only. Rebound rather than deleted, as base_frame is
     # above.
     release_engine = None
+    # microcosm#1047/#1647: before anything binds the file's sha256, carry the
+    # base's household-location rule onto it (root attributes only; no
+    # column moves, so the stored-input verdict above still holds).
+    _write_release_location_attributes(dataset_path, base_location_attributes)
     # The build ends here (microcosm#1585 item 11, PR 4a). The optional export
     # audit and the calibration NPZ read the calibration result, which only
     # this process holds, so they run first. Every later stage scores the
