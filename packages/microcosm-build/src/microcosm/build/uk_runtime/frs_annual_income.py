@@ -121,7 +121,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib import resources as importlib_resources
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -131,6 +130,7 @@ from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.uk_runtime.frs_spine import (
     WEEKS_IN_YEAR,
     frs_interview_dates,
+    frs_tab_artifacts,
     normalize_ids,
     read_pinned_tab,
 )
@@ -316,11 +316,14 @@ class UKFRSAnnualIncomeStageTransform:
 
     raw_dir: str | Path
     stage: SourceStageSpec
+    vintage: str | None = None
     last_result: UKFRSAnnualIncomeResult | None = field(default=None, init=False)
 
     def __call__(self, frame: Frame) -> Frame:
         _assert_stage_parameters(self.stage)
-        result = add_frs_annual_income_spells(frame, self.raw_dir, stage=self.stage)
+        result = add_frs_annual_income_spells(
+            frame, self.raw_dir, stage=self.stage, vintage=self.vintage
+        )
         object.__setattr__(self, "last_result", result)
         return result.frame
 
@@ -372,11 +375,15 @@ def frs_annual_income_operation_parameters() -> tuple[
 
 
 def add_frs_annual_income_spells(
-    frame: Frame, raw_dir: str | Path, *, stage: SourceStageSpec
+    frame: Frame,
+    raw_dir: str | Path,
+    *,
+    stage: SourceStageSpec,
+    vintage: str | None = None,
 ) -> UKFRSAnnualIncomeResult:
     """Add the annual income descriptors from the pinned FRS tabs."""
 
-    artifacts = _artifact_by_table(stage)
+    artifacts = frs_tab_artifacts(stage, tables=_FRS_TABLES, vintage=vintage)
     tables = {
         name: normalize_ids(
             read_pinned_tab(
@@ -1026,21 +1033,6 @@ def _receipt(
             )
         ),
     }
-
-
-def _artifact_by_table(stage: SourceStageSpec) -> dict[str, Mapping[str, Any]]:
-    by_table = {
-        str(artifact.get("table")): artifact
-        for artifact in stage.artifacts
-        if artifact.get("table")
-    }
-    missing = [name for name in _FRS_TABLES if name not in by_table]
-    if missing:
-        raise ValueError(
-            f"{FRS_ANNUAL_INCOME_STAGE_NAME} manifest is missing the FRS tables "
-            f"{missing}."
-        )
-    return by_table
 
 
 def _assert_stage_parameters(stage: SourceStageSpec) -> None:

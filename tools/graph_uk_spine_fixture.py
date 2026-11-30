@@ -100,8 +100,10 @@ from microcosm.build.uk_runtime.frs_person_draws import UKFRSPersonDrawsStageTra
 from microcosm.build.uk_runtime.frs_relationships import (
     UKFRSRelationshipsStageTransform,
 )
+from microcosm.build.uk_runtime.frs_release import uk_frs_anchor_vintage
 from microcosm.build.uk_runtime.frs_spine import (
     FRS_SPINE_TABLES,
+    FRS_TABLE_ROLE,
     UKFRSSpineStageTransform,
     uk_frs_spine_seed_frame,
 )
@@ -2225,6 +2227,10 @@ def _fixture_stages(
 ) -> tuple[SourceStageSpec, ...]:
     spec = load_country_spec("uk")
     assert spec.sources is not None
+    # The fixture is one FRS year: its synthetic tabs stand for the anchor
+    # vintage's, and the other pinned vintages' tabs are left out
+    # (microcosm#1765).
+    anchor = uk_frs_anchor_vintage()
     stages: list[SourceStageSpec] = []
     for committed in spec.sources.stages:
         artifacts = [
@@ -2232,6 +2238,8 @@ def _fixture_stages(
             if artifact.get("table") in frs_artifacts
             else dict(artifact)
             for artifact in committed.artifacts
+            if artifact.get("role") != FRS_TABLE_ROLE
+            or artifact.get("vintage") == anchor
         ]
         stage = SourceStageSpec.from_mapping(
             {**_stage_payload(committed), "artifacts": artifacts}

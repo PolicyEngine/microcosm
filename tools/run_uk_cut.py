@@ -111,6 +111,8 @@ BUILD_INPUTS_REPO = "policyengine/microcosm-uk-build-inputs"
 #: artifact, which only the national and dense calibrations read.
 SPINE_INPUT_KEYS = frozenset(
     {
+        "frs_2022_23",
+        "frs_2023_24",
         "frs_2024_25",
         "spi_2022_23",
         "was_round_8",
@@ -218,8 +220,10 @@ def committed_source_pins(uk_dir: Path = UK_DIR) -> dict[str, dict[str, Any]]:
     """Every file pin in ``source_stages.json``, by file name.
 
     Tabs are named by ``filename`` or ``locator``; the HMRC workbook by its
-    URL, whose last segment is its file name. A name pinned twice must carry
-    the same digest.
+    URL, whose last segment is its file name. A raw FRS tab is named by its
+    vintage and file name, ``<vintage>/<file>``, since every pinned FRS
+    vintage has an ``adult.tab`` or ``adult_v2.tab`` of its own
+    (microcosm#1765). A name pinned twice must carry the same digest.
     """
 
     stages = json.loads((uk_dir / "source_stages.json").read_text())
@@ -227,6 +231,8 @@ def committed_source_pins(uk_dir: Path = UK_DIR) -> dict[str, dict[str, Any]]:
     for artifact in _walk_artifacts(stages):
         raw = str(artifact.get("filename") or artifact.get("locator"))
         name = raw.rsplit("/", 1)[-1]
+        if artifact.get("role") == "frs_table":
+            name = f"{artifact['vintage']}/{name}"
         pin = {
             "sha256": str(artifact["sha256"]),
             "size_bytes": artifact.get("size_bytes"),
@@ -312,6 +318,30 @@ def _check_pin_selectors(raw: Mapping[str, Any]) -> None:
             raise CutError(f"{raw['key']}: unknown pin selector {name}={value!r}.")
 
 
+def _stage_pin_name(raw: Mapping[str, Any], member: str) -> str:
+    """The name ``committed_source_pins`` gives a source's member: an FRS
+    source's tabs are named under the source's vintage."""
+
+    vintage = raw.get("vintage")
+    return f"{vintage}/{member}" if vintage else member
+
+
+def _frs_release_entry(
+    frs_release: Mapping[str, Any], raw: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """The ``frs_release.json`` entry of the vintage a source names."""
+
+    vintage = raw.get("vintage")
+    entries = [
+        entry for entry in frs_release["releases"] if entry["vintage"] == vintage
+    ]
+    if len(entries) != 1:
+        raise CutError(
+            f"{raw['key']}: uk/frs_release.json pins no vintage {vintage!r}."
+        )
+    return entries[0]
+
+
 def load_input_sources(
     manifest_path: Path = CUT_INPUTS, uk_dir: Path = UK_DIR
 ) -> list[InputSource]:
@@ -361,8 +391,8 @@ def load_input_sources(
                 files.append(PinnedFile(member, digest))
             elif member in extra:
                 files.append(PinnedFile(member, extra[member]["sha256"]))
-            elif member in stage_pins:
-                pin = stage_pins[member]
+            elif _stage_pin_name(raw, member) in stage_pins:
+                pin = stage_pins[_stage_pin_name(raw, member)]
                 files.append(PinnedFile(member, pin["sha256"], pin["size_bytes"]))
                 url = url or pin["url"]
             else:
@@ -371,12 +401,12 @@ def load_input_sources(
                     "pinned in source_stages.json, chronicle_feed.json or gates.json."
                 )
         if raw.get("archive_sha256_pin") == "frs_release":
-            acquisition = frs_release["acquisition"]
+            acquisition = _frs_release_entry(frs_release, raw)["acquisition"]
             archive_sha256 = acquisition["zip_sha256"]
             if acquisition["huggingface_revision"] != revision:
-                raise CutError(
-                    "frs_2024_25 revision disagrees with uk/frs_release.json."
-                )
+                raise CutError(f"{key} revision disagrees with uk/frs_release.json.")
+            if acquisition["zip_filename"] != raw.get("filename"):
+                raise CutError(f"{key} zip name disagrees with uk/frs_release.json.")
         if raw["kind"] == "url" and not url:
             raise CutError(f"{key}: the pin carries no https URL.")
         sources.append(

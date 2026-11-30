@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_spine import (
+    frs_tab_artifacts,
     normalize_ids,
     read_pinned_tab,
 )
@@ -64,12 +63,21 @@ FRS_EMPLOYMENT_OUTPUT_COLUMNS = (
 class UKFRSEmploymentStageTransform:
     """Whole-stage callable for FRS employment derivations."""
 
-    def __init__(self, raw_dir: str | Path, *, stage: SourceStageSpec) -> None:
+    def __init__(
+        self,
+        raw_dir: str | Path,
+        *,
+        stage: SourceStageSpec,
+        vintage: str | None = None,
+    ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
+        self.vintage = vintage
 
     def __call__(self, frame: Frame) -> Frame:
-        return add_frs_employment(frame, self.raw_dir, stage=self.stage)
+        return add_frs_employment(
+            frame, self.raw_dir, stage=self.stage, vintage=self.vintage
+        )
 
     @staticmethod
     def output_columns() -> tuple[str, ...]:
@@ -77,11 +85,15 @@ class UKFRSEmploymentStageTransform:
 
 
 def add_frs_employment(
-    frame: Frame, raw_dir: str | Path, *, stage: SourceStageSpec
+    frame: Frame,
+    raw_dir: str | Path,
+    *,
+    stage: SourceStageSpec,
+    vintage: str | None = None,
 ) -> Frame:
     """Add employment status, sector, SIC and SOC from pinned ``adult.tab``."""
 
-    artifacts = _artifact_by_table(stage)
+    artifacts = frs_tab_artifacts(stage, tables=("adult",), vintage=vintage)
     adult = normalize_ids(
         read_pinned_tab(
             Path(raw_dir) / str(artifacts["adult"]["locator"]), artifacts["adult"]
@@ -209,10 +221,3 @@ def derive_soc2020_major_group_from_frs(soc2020, is_adult_record) -> np.ndarray:
 
 def _code_label(code: float) -> str:
     return str(int(code)) if float(code).is_integer() else str(code)
-
-
-def _artifact_by_table(stage: SourceStageSpec) -> dict[str, Mapping[str, Any]]:
-    by_table = {str(artifact.get("table")): artifact for artifact in stage.artifacts}
-    if "adult" not in by_table:
-        raise ValueError("frs_employment manifest is missing adult.tab.")
-    return by_table

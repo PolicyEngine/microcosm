@@ -66,7 +66,9 @@ __all__ = [
     "UC_CAPITAL_UNAVAILABLE",
     "WEEKS_IN_YEAR",
     "UKFRSSpineStageTransform",
+    "FRS_TABLE_ROLE",
     "artifact_by_table",
+    "frs_tab_artifacts",
     "benefits_by_recipient",
     "build_uk_frs_spine_frame",
     "frs_care_recipients",
@@ -113,6 +115,8 @@ FRS_SPINE_TABLES = (
 #: rule reads them back.
 WEEKS_IN_YEAR = 52
 TIME_PERIOD = "2024"
+#: The artifact role of a pinned raw FRS tab in a stage declaration.
+FRS_TABLE_ROLE = "frs_table"
 
 # Raw TOTCAPB4 blanks, nonnumeric values, and negative codes mean that the
 # benefit-unit capital observation is unavailable. They map to this engine
@@ -663,9 +667,16 @@ OUTPUT_COLUMNS = (
 class UKFRSSpineStageTransform:
     """Whole-stage callable for the root FRS spine ingest."""
 
-    def __init__(self, raw_dir: str | Path, *, stage: SourceStageSpec) -> None:
+    def __init__(
+        self,
+        raw_dir: str | Path,
+        *,
+        stage: SourceStageSpec,
+        vintage: str | None = None,
+    ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
+        self.vintage = vintage
         self._sentinel_mapped_rows: int | None = None
         self._access_fund: dict[str, object] | None = None
         self._net_pay: dict[str, object] | None = None
@@ -676,7 +687,7 @@ class UKFRSSpineStageTransform:
     def __call__(self, frame: Frame) -> Frame:
         evidence: dict[str, object] = {}
         result = build_uk_frs_spine_frame(
-            self.raw_dir, stage=self.stage, evidence=evidence
+            self.raw_dir, stage=self.stage, evidence=evidence, vintage=self.vintage
         )
         capital = result.table("benunit")["frs_benunit_capital"]
         self._sentinel_mapped_rows = int((capital == UC_CAPITAL_UNAVAILABLE).sum())
@@ -746,15 +757,17 @@ def build_uk_frs_spine_frame(
     *,
     stage: SourceStageSpec,
     evidence: dict[str, object] | None = None,
+    vintage: str | None = None,
 ) -> Frame:
     """Build the direct raw FRS spine Frame from pinned local tab files.
 
     ``evidence``, when given, receives the access-fund repair's record under
-    ``"access_fund"`` (see :func:`access_fund_annual`).
+    ``"access_fund"`` (see :func:`access_fund_annual`). ``vintage`` names
+    the FRS vintage whose tabs ``raw_dir`` holds (:func:`frs_tab_artifacts`).
     """
 
     raw_root = Path(raw_dir)
-    artifacts = _artifact_by_table(stage)
+    artifacts = _artifact_by_table(stage, vintage=vintage)
     tables = {
         table: _read_pinned_tab(
             raw_root / str(artifacts[table]["locator"]), artifacts[table]
@@ -790,21 +803,64 @@ def _require_raw_ids_below_copy_fields(frame: Frame) -> None:
         )
 
 
-def _artifact_by_table(stage: SourceStageSpec) -> dict[str, Mapping[str, Any]]:
+def frs_tab_artifacts(
+    stage: SourceStageSpec,
+    *,
+    tables: Collection[str],
+    vintage: str | None = None,
+) -> dict[str, Mapping[str, Any]]:
+    """The stage's pinned FRS tabs of one vintage, by table (microcosm#1765).
+
+    A stage declares its FRS tabs (role ``frs_table``) once per pinned
+    vintage. ``vintage`` names the one to read; with none, the stage must
+    declare a single vintage (a fixture's synthetic tabs, say), so no caller
+    reads a vintage it did not choose. Each of ``tables`` must be declared
+    exactly once for that vintage, and no other table. Refusals name stages,
+    tables and vintages only.
+    """
+
+    name = getattr(stage, "stage", "the stage")
+    # A tab artifact without a role is an FRS tab, as every reader took one
+    # before roles were read.
+    frs = [
+        artifact
+        for artifact in stage.artifacts
+        if artifact.get("table") is not None
+        and artifact.get("role", FRS_TABLE_ROLE) == FRS_TABLE_ROLE
+    ]
+    if vintage is None:
+        declared = sorted({str(artifact.get("vintage")) for artifact in frs})
+        if len(declared) > 1:
+            raise ValueError(
+                f"Stage {name!r} declares FRS tabs of {len(declared)} "
+                f"vintages {declared}; name the vintage to read."
+            )
+        vintage = declared[0] if declared else "None"
     by_table: dict[str, Mapping[str, Any]] = {}
-    for artifact in stage.artifacts:
-        table = artifact.get("table")
+    for artifact in frs:
+        if str(artifact.get("vintage")) != vintage:
+            continue
+        table = str(artifact.get("table"))
         if table in by_table:
-            raise ValueError(f"Duplicate FRS spine artifact for table {table!r}.")
-        if isinstance(table, str):
-            by_table[table] = artifact
-    missing = sorted(set(FRS_SPINE_TABLES) - set(by_table))
+            raise ValueError(
+                f"Stage {name!r} declares the {vintage} FRS tab {table!r} twice."
+            )
+        by_table[table] = artifact
+    missing = sorted(set(tables) - set(by_table))
     if missing:
-        raise ValueError(f"FRS spine manifest is missing tab artifact(s): {missing}.")
-    unknown = sorted(set(by_table) - set(FRS_SPINE_TABLES))
+        raise ValueError(f"Stage {name!r} declares no {vintage} FRS tab for {missing}.")
+    unknown = sorted(set(by_table) - set(tables))
     if unknown:
-        raise ValueError(f"FRS spine manifest declares unknown tab(s): {unknown}.")
+        raise ValueError(
+            f"Stage {name!r} declares unknown {vintage} FRS tab(s) {unknown}."
+        )
     return by_table
+
+
+def _artifact_by_table(
+    stage: SourceStageSpec, *, vintage: str | None = None
+) -> dict[str, Mapping[str, Any]]:
+    return frs_tab_artifacts(stage, tables=FRS_SPINE_TABLES, vintage=vintage)
 
 
 def _read_pinned_tab(
@@ -863,10 +919,13 @@ def _read_pinned_tab(
         if missing:
             raise ValueError(f"{path.name} is missing required column(s): {missing}.")
     converted = raw.apply(pd.to_numeric, errors="coerce")
-    if path.stem == "job" and "salsac" in raw.columns:
+    # The table, not the file name: an older vintage's administrative-data
+    # tabs are named job_v2.tab and benefits_v2.tab (microcosm#1765).
+    table = str(artifact.get("table") or path.stem)
+    if table == "job" and "salsac" in raw.columns:
         converted["salsac_raw"] = raw["salsac"].astype(str)
     # UCSTART is a month/day/year date, which numeric conversion would blank.
-    if path.stem == "benefits" and "ucstart" in raw.columns:
+    if table == "benefits" and "ucstart" in raw.columns:
         converted["ucstart_raw"] = raw["ucstart"].astype("string")
     return converted
 

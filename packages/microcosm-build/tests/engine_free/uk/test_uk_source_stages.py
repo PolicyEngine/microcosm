@@ -847,7 +847,7 @@ class TestE3ManifestLockstep:
         spec = load_country_spec("uk")
         stages = {stage.stage: stage for stage in spec.sources.stages}
         spine_pins = {
-            artifact["table"]: (
+            (artifact["table"], artifact["vintage"]): (
                 artifact["locator"],
                 artifact["sha256"],
                 artifact["size_bytes"],
@@ -865,7 +865,7 @@ class TestE3ManifestLockstep:
                     artifact["locator"],
                     artifact["sha256"],
                     artifact["size_bytes"],
-                ) == spine_pins[artifact["table"]]
+                ) == spine_pins[artifact["table"], artifact["vintage"]]
 
     def test_e3_operation_kinds_are_declared_in_order(self) -> None:
         spec = load_country_spec("uk")

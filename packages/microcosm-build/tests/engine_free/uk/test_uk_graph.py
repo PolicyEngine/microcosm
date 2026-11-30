@@ -522,6 +522,7 @@ _COPY_ID_TABLE_FREE_HELPER_FUNCTIONS = frozenset(
     {
         "fill_support_channel_from_source",
         "frs_interview_dates",
+        "frs_tab_artifacts",
         "latent_attribute_tolerance",
         "normalize_ids",
         "read_pinned_tab",

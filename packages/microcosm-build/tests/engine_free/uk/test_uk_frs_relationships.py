@@ -734,7 +734,7 @@ def test_raw_tab_pins_match_the_spine_artifacts() -> None:
     )
     stages = {stage.stage: stage for stage in manifest.stages}
     spine = {
-        artifact["table"]: (
+        (artifact["table"], artifact["vintage"]): (
             artifact["locator"],
             artifact["sha256"],
             artifact["size_bytes"],
@@ -742,7 +742,7 @@ def test_raw_tab_pins_match_the_spine_artifacts() -> None:
         for artifact in stages["frs_spine"].artifacts
     }
     for artifact in stages["frs_relationships"].artifacts:
-        assert spine[artifact["table"]] == (
+        assert spine[artifact["table"], artifact["vintage"]] == (
             artifact["locator"],
             artifact["sha256"],
             artifact["size_bytes"],
@@ -947,7 +947,11 @@ def test_transform_writes_the_four_columns_and_receipts(tmp_path: Path) -> None:
         person=person, benunit=benunit, household=household, time_period="2024"
     )
 
-    transform = UKFRSRelationshipsStageTransform(tmp_path, stage=stage)
+    # The committed stage pins every FRS vintage's tabs; the synthetic tabs
+    # stand for the anchor's (microcosm#1765).
+    transform = UKFRSRelationshipsStageTransform(
+        tmp_path, stage=stage, vintage="2024_25"
+    )
     assert transform.output_columns() == FRS_RELATIONSHIPS_OUTPUT_COLUMNS
     returned = transform(frame)
     assert returned.table("person")["relationship_to_head"].tolist() == [

@@ -913,7 +913,11 @@ def test_the_stage_writes_the_bill_and_the_flag_and_receipts_the_flag(
     level = ScottishCouncilTaxLevel(
         total=2.0 * stored, receipt={"level_gbp": 2.0 * stored}
     )
-    transform = UKFRSCouncilTaxStageTransform(tmp_path, stage=stage, level=level)
+    # The committed stage pins every FRS vintage's tab; the synthetic tab
+    # stands for the anchor's (microcosm#1765).
+    transform = UKFRSCouncilTaxStageTransform(
+        tmp_path, stage=stage, level=level, vintage="2024_25"
+    )
     assert transform.output_columns() == FRS_COUNCIL_TAX_OUTPUT_COLUMNS
     with pytest.raises(RuntimeError, match="completed stage run"):
         transform.checkpoint_metadata()

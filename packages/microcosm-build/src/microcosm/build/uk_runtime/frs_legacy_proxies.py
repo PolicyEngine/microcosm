@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -14,6 +12,7 @@ import pandas as pd
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_spine import (
     WEEKS_IN_YEAR,
+    frs_tab_artifacts,
     normalize_ids,
     read_pinned_tab,
 )
@@ -54,11 +53,13 @@ class UKFRSLegacyProxiesStageTransform:
         stage: SourceStageSpec,
         engine: object,
         policy: UKLegacyJSAPolicy | None = None,
+        vintage: str | None = None,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
         self.engine = engine
         self.policy = policy
+        self.vintage = vintage
 
     def __call__(self, frame: Frame) -> Frame:
         period = uk_time_period(frame)
@@ -72,6 +73,7 @@ class UKFRSLegacyProxiesStageTransform:
             stage=self.stage,
             state_pension_age=materialized["state_pension_age"],
             policy=self.policy or uk_legacy_jsa_policy(period),
+            vintage=self.vintage,
         )
 
     @staticmethod
@@ -108,8 +110,9 @@ def add_frs_legacy_proxies(
     stage: SourceStageSpec,
     state_pension_age: np.ndarray,
     policy: UKLegacyJSAPolicy,
+    vintage: str | None = None,
 ) -> Frame:
-    artifacts = _artifact_by_table(stage)
+    artifacts = frs_tab_artifacts(stage, tables=("adult",), vintage=vintage)
     adult = normalize_ids(
         read_pinned_tab(
             Path(raw_dir) / str(artifacts["adult"]["locator"]), artifacts["adult"]
@@ -172,10 +175,3 @@ def derive_frs_legacy_proxies(
         reported & health & (status == "LONG_TERM_DISABLED") & (hours <= 0)
     )
     return values
-
-
-def _artifact_by_table(stage: SourceStageSpec) -> dict[str, Mapping[str, Any]]:
-    by_table = {str(artifact.get("table")): artifact for artifact in stage.artifacts}
-    if "adult" not in by_table:
-        raise ValueError("frs_legacy_proxies manifest is missing adult.tab.")
-    return by_table

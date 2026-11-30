@@ -41,7 +41,11 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.source_manifest import SourceStageSpec
-from microcosm.build.uk_runtime.frs_spine import normalize_ids, read_pinned_tab
+from microcosm.build.uk_runtime.frs_spine import (
+    frs_tab_artifacts,
+    normalize_ids,
+    read_pinned_tab,
+)
 from microcosm.build.uk_runtime.national_frame import (
     uk_household_weight_kind,
     uk_national_frame,
@@ -344,13 +348,22 @@ class UKFRSRelationshipsResult:
 class UKFRSRelationshipsStageTransform:
     """Whole-stage callable for the FRS relationship and composition derivation."""
 
-    def __init__(self, raw_dir: str | Path, *, stage: SourceStageSpec) -> None:
+    def __init__(
+        self,
+        raw_dir: str | Path,
+        *,
+        stage: SourceStageSpec,
+        vintage: str | None = None,
+    ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
+        self.vintage = vintage
         self.last_result: UKFRSRelationshipsResult | None = None
 
     def __call__(self, frame: Frame) -> Frame:
-        result, new_frame = add_frs_relationships(frame, self.raw_dir, stage=self.stage)
+        result, new_frame = add_frs_relationships(
+            frame, self.raw_dir, stage=self.stage, vintage=self.vintage
+        )
         self.last_result = result
         return new_frame
 
@@ -365,12 +378,18 @@ class UKFRSRelationshipsStageTransform:
 
 
 def add_frs_relationships(
-    frame: Frame, raw_dir: str | Path, *, stage: SourceStageSpec
+    frame: Frame,
+    raw_dir: str | Path,
+    *,
+    stage: SourceStageSpec,
+    vintage: str | None = None,
 ) -> tuple[UKFRSRelationshipsResult, Frame]:
     """Read the pinned FRS tabs and write the four relationship columns."""
 
     assert_frs_relationships_stage_parameters(stage)
-    artifacts = _artifact_by_table(stage)
+    artifacts = frs_tab_artifacts(
+        stage, tables=FRS_RELATIONSHIPS_TABLES, vintage=vintage
+    )
     tables = {
         table: normalize_ids(
             read_pinned_tab(
@@ -405,16 +424,6 @@ def add_frs_relationships(
     )
     validate_uk_national_frame(new_frame)
     return result, new_frame
-
-
-def _artifact_by_table(stage: SourceStageSpec) -> dict[str, Mapping[str, Any]]:
-    by_table = {str(artifact.get("table")): artifact for artifact in stage.artifacts}
-    missing = sorted(set(FRS_RELATIONSHIPS_TABLES) - set(by_table))
-    if missing:
-        raise ValueError(
-            f"frs_relationships manifest is missing tab artifact(s): {missing}."
-        )
-    return by_table
 
 
 class FRSRelationshipsError(ValueError):

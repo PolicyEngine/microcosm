@@ -10,11 +10,12 @@ import shutil
 import sys
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 from microcosm.build.artifact_files import file_artifact
 from microcosm.build.country_spec import (
@@ -133,9 +134,13 @@ from microcosm.build.uk_runtime.frs_person_draws import UKFRSPersonDrawsStageTra
 from microcosm.build.uk_runtime.frs_relationships import (
     UKFRSRelationshipsStageTransform,
 )
-from microcosm.build.uk_runtime.frs_release import load_uk_frs_release
+from microcosm.build.uk_runtime.frs_release import (
+    load_uk_frs_release,
+    uk_frs_anchor_vintage,
+)
 from microcosm.build.uk_runtime.frs_spine import (
     FRS_AREA_CONDITIONING_COLUMNS,
+    FRS_TABLE_ROLE,
     UKFRSSpineStageTransform,
     uk_frs_spine_seed_frame,
 )
@@ -930,14 +935,66 @@ def _synthetic_fixture_input(source: Path, name: str) -> Path:
     return path
 
 
-def _artifact_pins(stages) -> dict[str, dict[str, object]]:
+def _artifacts_read(
+    stage, frs_vintages: Collection[str] | None = None
+) -> list[Mapping[str, Any]]:
+    """The stage's artifacts a build reads (microcosm#1765).
+
+    A stage declares its raw FRS tabs once per pinned vintage; a build reads
+    those of its own vintages, the anchor's by default. A stage that declares
+    a single vintage (a fixture's synthetic tabs) is read whole.
+    """
+
+    frs = [a for a in stage.artifacts if a.get("role") == FRS_TABLE_ROLE]
+    if len({str(a.get("vintage")) for a in frs}) <= 1:
+        return list(stage.artifacts)
+    vintages = {uk_frs_anchor_vintage()} if frs_vintages is None else set(frs_vintages)
+    return [
+        artifact
+        for artifact in stage.artifacts
+        if artifact.get("role") != FRS_TABLE_ROLE
+        or str(artifact.get("vintage")) in vintages
+    ]
+
+
+def _artifact_key(artifact: Mapping[str, Any], *, by_vintage: bool) -> str | None:
+    """A pinned artifact's name in the build's records: its table or file,
+    an FRS tab's under its vintage when the build reads several vintages."""
+
+    key = artifact.get("table", artifact.get("filename"))
+    if key is None:
+        return None
+    if by_vintage and artifact.get("role") == FRS_TABLE_ROLE:
+        return f"{artifact['vintage']}/{key}"
+    return str(key)
+
+
+def _reads_several_vintages(artifacts: Iterable[Mapping[str, Any]]) -> bool:
+    return (
+        len(
+            {
+                str(artifact.get("vintage"))
+                for artifact in artifacts
+                if artifact.get("role") == FRS_TABLE_ROLE
+            }
+        )
+        > 1
+    )
+
+
+def _artifact_pins(
+    stages, frs_vintages: Collection[str] | None = None
+) -> dict[str, dict[str, object]]:
+    read = {stage.stage: _artifacts_read(stage, frs_vintages) for stage in stages}
+    by_vintage = _reads_several_vintages(
+        artifact for artifacts in read.values() for artifact in artifacts
+    )
     pins = {}
     for stage in stages:
-        for artifact in stage.artifacts:
-            key = artifact.get("table", artifact.get("filename"))
+        for artifact in read[stage.stage]:
+            key = _artifact_key(artifact, by_vintage=by_vintage)
             if key is None:
                 continue
-            key = str(key)
             pin = {
                 "locator": str(artifact["locator"]),
                 "sha256": str(artifact["sha256"]),
@@ -951,14 +1008,18 @@ def _artifact_pins(stages) -> dict[str, dict[str, object]]:
     return dict(sorted(pins.items()))
 
 
-def _stage_artifact_pins(stage) -> dict[str, dict[str, object]]:
+def _stage_artifact_pins(
+    stage, frs_vintages: Collection[str] | None = None
+) -> dict[str, dict[str, object]]:
+    read = _artifacts_read(stage, frs_vintages)
+    by_vintage = _reads_several_vintages(read)
     return {
-        str(artifact.get("table", artifact.get("filename"))): {
+        str(_artifact_key(artifact, by_vintage=by_vintage)): {
             "locator": str(artifact["locator"]),
             "sha256": str(artifact["sha256"]),
             "size_bytes": int(artifact["size_bytes"]),
         }
-        for artifact in stage.artifacts
+        for artifact in read
         if "table" in artifact or "filename" in artifact
     }
 
@@ -2347,18 +2408,21 @@ def prepare_uk_spine_execution(
             lambda sources: UKFRSSpineStageTransform(
                 sources["frs"],
                 stage=stages_by_name["frs_spine"],
+                vintage=frs_release.vintage,
             )
         ),
         "frs_employment": _GraphSourceTransform(
             lambda sources: UKFRSEmploymentStageTransform(
                 sources["frs"],
                 stage=stages_by_name["frs_employment"],
+                vintage=frs_release.vintage,
             )
         ),
         "frs_council_tax": _GraphSourceTransform(
             lambda sources: UKFRSCouncilTaxStageTransform(
                 sources["frs"],
                 stage=stages_by_name["frs_council_tax"],
+                vintage=frs_release.vintage,
             )
         ),
         "frs_disability": UKFRSDisabilityStageTransform(
@@ -2368,12 +2432,14 @@ def prepare_uk_spine_execution(
             lambda sources: UKFRSRelationshipsStageTransform(
                 sources["frs"],
                 stage=stages_by_name["frs_relationships"],
+                vintage=frs_release.vintage,
             )
         ),
         "frs_education": _GraphSourceTransform(
             lambda sources: UKFRSEducationStageTransform(
                 sources["frs"],
                 stage=stages_by_name["frs_education"],
+                vintage=frs_release.vintage,
             )
         ),
         "frs_legacy_proxies": _GraphSourceTransform(
@@ -2381,6 +2447,7 @@ def prepare_uk_spine_execution(
                 sources["frs"],
                 stage=stages_by_name["frs_legacy_proxies"],
                 engine=engine,
+                vintage=frs_release.vintage,
             )
         ),
         "frs_education_grant_split": (
@@ -2503,6 +2570,7 @@ def prepare_uk_spine_execution(
             sources["frs"],
             stage=stages_by_name["frs_hmrc_spine_leaves"],
             sampled_rung=_is_sampled(args),
+            vintage=frs_release.vintage,
         )
     )
     if "frs_annual_income_spells" in stage_names:
@@ -2510,6 +2578,7 @@ def prepare_uk_spine_execution(
             lambda sources: UKFRSAnnualIncomeStageTransform(
                 sources["frs"],
                 stage=stages_by_name["frs_annual_income_spells"],
+                vintage=frs_release.vintage,
             )
         )
     if "geographic_expand" in stage_names:

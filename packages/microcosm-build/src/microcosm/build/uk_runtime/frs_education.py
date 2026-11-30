@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -12,6 +10,7 @@ import pandas as pd
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_spine import (
     WEEKS_IN_YEAR,
+    frs_tab_artifacts,
     normalize_ids,
     read_pinned_tab,
 )
@@ -159,12 +158,21 @@ FRS_EDUCATION_OUTPUT_COLUMNS = (
 class UKFRSEducationStageTransform:
     """Whole-stage callable for FRS education derivations."""
 
-    def __init__(self, raw_dir: str | Path, *, stage: SourceStageSpec) -> None:
+    def __init__(
+        self,
+        raw_dir: str | Path,
+        *,
+        stage: SourceStageSpec,
+        vintage: str | None = None,
+    ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
+        self.vintage = vintage
 
     def __call__(self, frame: Frame) -> Frame:
-        return add_frs_education(frame, self.raw_dir, stage=self.stage)
+        return add_frs_education(
+            frame, self.raw_dir, stage=self.stage, vintage=self.vintage
+        )
 
     @staticmethod
     def output_columns() -> tuple[str, ...]:
@@ -172,9 +180,13 @@ class UKFRSEducationStageTransform:
 
 
 def add_frs_education(
-    frame: Frame, raw_dir: str | Path, *, stage: SourceStageSpec
+    frame: Frame,
+    raw_dir: str | Path,
+    *,
+    stage: SourceStageSpec,
+    vintage: str | None = None,
 ) -> Frame:
-    artifacts = _artifact_by_table(stage)
+    artifacts = frs_tab_artifacts(stage, tables=("adult", "child"), vintage=vintage)
     adult = normalize_ids(
         read_pinned_tab(
             Path(raw_dir) / str(artifacts["adult"]["locator"]), artifacts["adult"]
@@ -408,13 +420,3 @@ def _num(frame: pd.DataFrame, column: str) -> pd.Series:
     if column not in frame.columns:
         return pd.Series(0.0, index=frame.index)
     return pd.to_numeric(frame[column], errors="coerce").fillna(0)
-
-
-def _artifact_by_table(stage: SourceStageSpec) -> dict[str, Mapping[str, Any]]:
-    by_table = {str(artifact.get("table")): artifact for artifact in stage.artifacts}
-    missing = sorted({"adult", "child"} - set(by_table))
-    if missing:
-        raise ValueError(
-            f"frs_education manifest is missing tab artifact(s): {missing}."
-        )
-    return by_table

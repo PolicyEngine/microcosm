@@ -38,6 +38,8 @@ def _sha(data: bytes) -> str:
 def test_every_declared_input_resolves_to_a_committed_pin():
     sources = {source.key: source for source in cut.load_input_sources()}
     assert set(sources) == {
+        "frs_2022_23",
+        "frs_2023_24",
         "frs_2024_25",
         "spi_2022_23",
         "was_round_8",
@@ -78,13 +80,19 @@ def test_the_runner_pins_are_the_build_pins():
     assert (
         sources["chronicle_uk"].path_in_repo == f"chronicle-uk/{feed['source_commit']}"
     )
-    frs = json.loads((cut.UK_DIR / "frs_release.json").read_text())["acquisition"]
-    assert sources["frs_2024_25"].revision == frs["huggingface_revision"]
-    assert sources["frs_2024_25"].archive_sha256 == frs["zip_sha256"]
-    assert sources["frs_2024_25"].filename == frs["zip_filename"]
+    releases = json.loads((cut.UK_DIR / "frs_release.json").read_text())["releases"]
+    frs_keys = []
+    for release in releases:
+        key = f"frs_{release['vintage']}"
+        frs_keys.append(key)
+        frs = release["acquisition"]
+        assert sources[key].revision == frs["huggingface_revision"]
+        assert sources[key].archive_sha256 == frs["zip_sha256"]
+        assert sources[key].filename == frs["zip_filename"]
+    assert frs_keys == ["frs_2022_23", "frs_2023_24", "frs_2024_25"]
     stage_pins = cut.committed_source_pins()
     for key in (
-        "frs_2024_25",
+        *frs_keys,
         "spi_2022_23",
         "was_round_8",
         "etb_1977_2024",
@@ -92,9 +100,12 @@ def test_the_runner_pins_are_the_build_pins():
         "lcfs_2024_25",
         "aps_2024_25",
     ):
+        # An FRS tab's pin is named under its vintage (microcosm#1765).
+        vintage = key.removeprefix("frs_") if key in frs_keys else None
         for pin in sources[key].files:
-            assert pin.sha256 == stage_pins[pin.name]["sha256"]
-            assert pin.size_bytes == stage_pins[pin.name]["size_bytes"]
+            name = f"{vintage}/{pin.name}" if vintage else pin.name
+            assert pin.sha256 == stage_pins[name]["sha256"]
+            assert pin.size_bytes == stage_pins[name]["size_bytes"]
 
 
 def test_the_conditioned_supports_are_pinned_to_the_register_the_spine_reads():

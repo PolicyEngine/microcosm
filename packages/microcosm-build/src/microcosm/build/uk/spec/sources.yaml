@@ -108,6 +108,224 @@ sources:
   loader: kernel:build_uk_frs_spine
   vintages:
   - vintage:uk_frs_2024_25
+- id: frs_2022_23_accounts
+  role: frs_raw_table
+  sha256: 2e43182bc49c545906426708369f629572f0440b416c445a346169a65eaff87b
+  byte_size: 2692352
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_adult
+  role: frs_raw_table
+  sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+  byte_size: 51634252
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+  vintage_authorities:
+  - id: uk_frs_2022_23
+    kind: survey_period
+    value: 2022
+- id: frs_2022_23_benefits
+  role: frs_raw_table
+  sha256: 5131b0b93889d5b2cd6671c0316944d4a4fe00822c75c286ec5c7ec347c194bc
+  byte_size: 6756324
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_benunit
+  role: frs_raw_table
+  sha256: 1939203399d69cba4d8273863e08e97c9bb28eabae6dc2e044f5f0bdabcd47be
+  byte_size: 16640220
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_care
+  role: frs_raw_table
+  sha256: 98a96ab8ade0fb77d5b72b2f690fdb7dc1e47bc3dbaeb435477e0b8152815397
+  byte_size: 598556
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_child
+  role: frs_raw_table
+  sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+  byte_size: 4066162
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_chldcare
+  role: frs_raw_table
+  sha256: ec942021aff2e5d74d0a8684798cc4a23924ec08ba847ff3a8eb243d31d4ba17
+  byte_size: 392652
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_extchild
+  role: frs_raw_table
+  sha256: 092204e3d8b48d0d57e59d7db8a1418ed43a123702c80e3cd4428a1ec751bc2b
+  byte_size: 27556
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_househol
+  role: frs_raw_table
+  sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+  byte_size: 18030691
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_job
+  role: frs_raw_table
+  sha256: fadd8b6736875eeca7991e2f72e53579ee6eac17d063e025c0bef344f56dc2fc
+  byte_size: 16125356
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_maint
+  role: frs_raw_table
+  sha256: 517e3ff20c36e2dd0f1c71c57ee4e4fb34da291d9524478e7c66aee0e70c3aa0
+  byte_size: 22166
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_mortgage
+  role: frs_raw_table
+  sha256: ce5a5ae778095605e8ca05b0467f4a90ffddb16dff41b148572350f6c3b6f6e3
+  byte_size: 946641
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_oddjob
+  role: frs_raw_table
+  sha256: 7244a0553717485918d57d419d903a59bf7920fbd5c557a3b7d8a52ee2715d83
+  byte_size: 8102
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_penprov
+  role: frs_raw_table
+  sha256: 05129610162ff08c0d4de4194951a3d2f18ba5c4bd99e81db5d150debbe91394
+  byte_size: 768810
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_pension
+  role: frs_raw_table
+  sha256: 010d211a2efef91bfd13a9be5fa6952d730cf285e9f59228a3b4f939544f5d70
+  byte_size: 1899915
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2023_24_accounts
+  role: frs_raw_table
+  sha256: fcbbbf4635113362a8da9ea66beb772405cd05329eed42b9179747e3d2bdc20f
+  byte_size: 1807868
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_adult
+  role: frs_raw_table
+  sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+  byte_size: 35333455
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+  vintage_authorities:
+  - id: uk_frs_2023_24
+    kind: survey_period
+    value: 2023
+- id: frs_2023_24_benefits
+  role: frs_raw_table
+  sha256: 6e9bc1f8d527f427508fa38252cab89b5f77718ea1a461a1b9651755ce5e3946
+  byte_size: 4836121
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_benunit
+  role: frs_raw_table
+  sha256: 521519052d246063a2419885938afe726173a3d52378f153b6da170eb893ecf3
+  byte_size: 21225182
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_care
+  role: frs_raw_table
+  sha256: 32511da3d0c656407f51552252e61908897ba38101c893799865430c50f4574f
+  byte_size: 412707
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_child
+  role: frs_raw_table
+  sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+  byte_size: 2922828
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_chldcare
+  role: frs_raw_table
+  sha256: bc58d92c59998b0b41ea29e796037cb114700ea17cebce92feee74e92162997f
+  byte_size: 273834
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_extchild
+  role: frs_raw_table
+  sha256: f26d9e9eb0540e30272200c45563f5018f0f8b83a4b093e6b2cd28077171e636
+  byte_size: 18674
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_househol
+  role: frs_raw_table
+  sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+  byte_size: 12402689
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_job
+  role: frs_raw_table
+  sha256: 57dc55ba4bbcfa7a7f76ec7e7c6ab1ad1a794a3ff9935311825d817bf4a36ce5
+  byte_size: 10865897
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_maint
+  role: frs_raw_table
+  sha256: c70fffb8cd48bab0baf061919e39d6b1846c913461d719266c29f64e98762ea4
+  byte_size: 15437
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_mortgage
+  role: frs_raw_table
+  sha256: 52ba952607df08be37186b0df67e4f16fdbd8cacd1cd54e82c412771b86e44b0
+  byte_size: 631780
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_oddjob
+  role: frs_raw_table
+  sha256: f9016a554fccbc751c1a1b49ebca19a70005271ab027181bd89396f5579123bd
+  byte_size: 5162
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_penprov
+  role: frs_raw_table
+  sha256: 90db3f8d857e26ac01b189a45581c5027fd014fc238df28867c535746adbece4
+  byte_size: 517620
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_pension
+  role: frs_raw_table
+  sha256: 2fa4db2132f6eaa9b3cce11ee08239644b4b2f59f07ecce2ba250932b39790db
+  byte_size: 1225847
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
 - id: uk_ew_output_area_2021_support
   role: uk_atomic_area_support
   sha256: 1b0dec268be0141f03ec05dc3b55c13733cc2bb20be5e403d76d73c8e27dc797
@@ -428,6 +646,366 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: accounts
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: accounts_v2.tab
+    sha256: 2e43182bc49c545906426708369f629572f0440b416c445a346169a65eaff87b
+    size_bytes: 2692352
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: benefits
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: benefits_v2.tab
+    sha256: 5131b0b93889d5b2cd6671c0316944d4a4fe00822c75c286ec5c7ec347c194bc
+    size_bytes: 6756324
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: benunit
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: benunit_v2.tab
+    sha256: 1939203399d69cba4d8273863e08e97c9bb28eabae6dc2e044f5f0bdabcd47be
+    size_bytes: 16640220
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: care
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: care_v2.tab
+    sha256: 98a96ab8ade0fb77d5b72b2f690fdb7dc1e47bc3dbaeb435477e0b8152815397
+    size_bytes: 598556
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: child_v2.tab
+    sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+    size_bytes: 4066162
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: chldcare
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: chldcare_v2.tab
+    sha256: ec942021aff2e5d74d0a8684798cc4a23924ec08ba847ff3a8eb243d31d4ba17
+    size_bytes: 392652
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: extchild
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: extchild_v2.tab
+    sha256: 092204e3d8b48d0d57e59d7db8a1418ed43a123702c80e3cd4428a1ec751bc2b
+    size_bytes: 27556
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: househol_v2.tab
+    sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+    size_bytes: 18030691
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: job_v2.tab
+    sha256: fadd8b6736875eeca7991e2f72e53579ee6eac17d063e025c0bef344f56dc2fc
+    size_bytes: 16125356
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: maint
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: maint_v2.tab
+    sha256: 517e3ff20c36e2dd0f1c71c57ee4e4fb34da291d9524478e7c66aee0e70c3aa0
+    size_bytes: 22166
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: mortgage
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: mortgage_v2.tab
+    sha256: ce5a5ae778095605e8ca05b0467f4a90ffddb16dff41b148572350f6c3b6f6e3
+    size_bytes: 946641
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: oddjob
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: oddjob_v2.tab
+    sha256: 7244a0553717485918d57d419d903a59bf7920fbd5c557a3b7d8a52ee2715d83
+    size_bytes: 8102
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: penprov
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: penprov_v2.tab
+    sha256: 05129610162ff08c0d4de4194951a3d2f18ba5c4bd99e81db5d150debbe91394
+    size_bytes: 768810
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: pension
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: pension_v2.tab
+    sha256: 010d211a2efef91bfd13a9be5fa6952d730cf285e9f59228a3b4f939544f5d70
+    size_bytes: 1899915
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: accounts
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: accounts_v2.tab
+    sha256: fcbbbf4635113362a8da9ea66beb772405cd05329eed42b9179747e3d2bdc20f
+    size_bytes: 1807868
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: benefits
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: benefits_v2.tab
+    sha256: 6e9bc1f8d527f427508fa38252cab89b5f77718ea1a461a1b9651755ce5e3946
+    size_bytes: 4836121
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: benunit
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: benunit_v2.tab
+    sha256: 521519052d246063a2419885938afe726173a3d52378f153b6da170eb893ecf3
+    size_bytes: 21225182
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: care
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: care_v2.tab
+    sha256: 32511da3d0c656407f51552252e61908897ba38101c893799865430c50f4574f
+    size_bytes: 412707
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: child_v2.tab
+    sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+    size_bytes: 2922828
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: chldcare
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: chldcare_v2.tab
+    sha256: bc58d92c59998b0b41ea29e796037cb114700ea17cebce92feee74e92162997f
+    size_bytes: 273834
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: extchild
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: extchild_v2.tab
+    sha256: f26d9e9eb0540e30272200c45563f5018f0f8b83a4b093e6b2cd28077171e636
+    size_bytes: 18674
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: househol_v2.tab
+    sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+    size_bytes: 12402689
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: job_v2.tab
+    sha256: 57dc55ba4bbcfa7a7f76ec7e7c6ab1ad1a794a3ff9935311825d817bf4a36ce5
+    size_bytes: 10865897
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: maint
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: maint_v2.tab
+    sha256: c70fffb8cd48bab0baf061919e39d6b1846c913461d719266c29f64e98762ea4
+    size_bytes: 15437
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: mortgage
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: mortgage_v2.tab
+    sha256: 52ba952607df08be37186b0df67e4f16fdbd8cacd1cd54e82c412771b86e44b0
+    size_bytes: 631780
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: oddjob
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: oddjob_v2.tab
+    sha256: f9016a554fccbc751c1a1b49ebca19a70005271ab027181bd89396f5579123bd
+    size_bytes: 5162
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: penprov
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: penprov_v2.tab
+    sha256: 90db3f8d857e26ac01b189a45581c5027fd014fc238df28867c535746adbece4
+    size_bytes: 517620
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: pension
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: pension_v2.tab
+    sha256: 2fa4db2132f6eaa9b3cce11ee08239644b4b2f59f07ecce2ba250932b39790db
+    size_bytes: 1225847
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -705,6 +1283,78 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: child_v2.tab
+    sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+    size_bytes: 4066162
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: househol_v2.tab
+    sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+    size_bytes: 18030691
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: child_v2.tab
+    sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+    size_bytes: 2922828
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: househol_v2.tab
+    sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+    size_bytes: 12402689
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -818,6 +1468,30 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -852,6 +1526,30 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: househol_v2.tab
+    sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+    size_bytes: 18030691
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: househol_v2.tab
+    sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+    size_bytes: 12402689
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   - role: scotgov_band_d_liability_facts
     kind: public_aggregate_reference
     resource: scotgov_band_d_liability_facts.json
@@ -958,6 +1656,54 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: child_v2.tab
+    sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+    size_bytes: 4066162
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: child_v2.tab
+    sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+    size_bytes: 2922828
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -1009,6 +1755,30 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -1123,6 +1893,126 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: child_v2.tab
+    sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+    size_bytes: 4066162
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: benefits
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: benefits_v2.tab
+    sha256: 5131b0b93889d5b2cd6671c0316944d4a4fe00822c75c286ec5c7ec347c194bc
+    size_bytes: 6756324
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: job_v2.tab
+    sha256: fadd8b6736875eeca7991e2f72e53579ee6eac17d063e025c0bef344f56dc2fc
+    size_bytes: 16125356
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: penprov
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: penprov_v2.tab
+    sha256: 05129610162ff08c0d4de4194951a3d2f18ba5c4bd99e81db5d150debbe91394
+    size_bytes: 768810
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: child_v2.tab
+    sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+    size_bytes: 2922828
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: benefits
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: benefits_v2.tab
+    sha256: 6e9bc1f8d527f427508fa38252cab89b5f77718ea1a461a1b9651755ce5e3946
+    size_bytes: 4836121
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: job_v2.tab
+    sha256: 57dc55ba4bbcfa7a7f76ec7e7c6ab1ad1a794a3ff9935311825d817bf4a36ce5
+    size_bytes: 10865897
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: penprov
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: penprov_v2.tab
+    sha256: 90db3f8d857e26ac01b189a45581c5027fd014fc238df28867c535746adbece4
+    size_bytes: 517620
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   - role: employer_rate_bands
     kind: public_aggregate_reference
     resource: ashe_employer_pension_contribution_rates.json
@@ -1259,6 +2149,78 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: job_v2.tab
+    sha256: fadd8b6736875eeca7991e2f72e53579ee6eac17d063e025c0bef344f56dc2fc
+    size_bytes: 16125356
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: househol_v2.tab
+    sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+    size_bytes: 18030691
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: job_v2.tab
+    sha256: 57dc55ba4bbcfa7a7f76ec7e7c6ab1ad1a794a3ff9935311825d817bf4a36ce5
+    size_bytes: 10865897
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: househol_v2.tab
+    sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+    size_bytes: 12402689
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   - role: earnings_index
     kind: public_aggregate_reference
     resource: hmrc_uprating_engine_pins.json

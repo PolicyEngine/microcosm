@@ -14,6 +14,7 @@ from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_spine import (
     SCOTTISH_WATER_CHARGES_REDUCTION_RECIPIENT_SHARE,
     WEEKS_IN_YEAR,
+    frs_tab_artifacts,
     normalize_ids,
     read_pinned_tab,
 )
@@ -501,17 +502,23 @@ class UKFRSCouncilTaxStageTransform:
         *,
         stage: SourceStageSpec,
         level: ScottishCouncilTaxLevel | None = None,
+        vintage: str | None = None,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
         #: The Scottish level; read from the vendored resource when not given.
         self.level = level
+        self.vintage = vintage
         self.last_receipt: dict[str, Any] | None = None
         self.last_evidence: dict[str, Any] | None = None
 
     def __call__(self, frame: Frame) -> Frame:
         result, receipt = frs_council_tax_with_receipt(
-            frame, self.raw_dir, stage=self.stage, level=self.level
+            frame,
+            self.raw_dir,
+            stage=self.stage,
+            level=self.level,
+            vintage=self.vintage,
         )
         self.last_receipt = receipt
         self.last_evidence = council_tax_provenance_evidence(
@@ -541,6 +548,7 @@ def add_frs_council_tax(
     *,
     stage: SourceStageSpec,
     level: ScottishCouncilTaxLevel | None = None,
+    vintage: str | None = None,
 ) -> Frame:
     """Each household's bill and the branch the bill takes, on the frame.
 
@@ -551,7 +559,9 @@ def add_frs_council_tax(
     the flag is in the graph's string dtype (``StringDtype("python")``).
     """
 
-    return frs_council_tax_with_receipt(frame, raw_dir, stage=stage, level=level)[0]
+    return frs_council_tax_with_receipt(
+        frame, raw_dir, stage=stage, level=level, vintage=vintage
+    )[0]
 
 
 def frs_council_tax_with_receipt(
@@ -560,6 +570,7 @@ def frs_council_tax_with_receipt(
     *,
     stage: SourceStageSpec,
     level: ScottishCouncilTaxLevel | None = None,
+    vintage: str | None = None,
 ) -> tuple[Frame, dict[str, Any]]:
     """The stage's frame and its Scottish level receipt."""
 
@@ -567,7 +578,7 @@ def frs_council_tax_with_receipt(
     # The vendored facts are checked against the feed pin before the raw tab is
     # read (the declaration's require_before_source_read).
     level = level if level is not None else load_scottish_council_tax_level()
-    artifacts = _artifact_by_table(stage)
+    artifacts = frs_tab_artifacts(stage, tables=("househol",), vintage=vintage)
     household_raw = normalize_ids(
         read_pinned_tab(
             Path(raw_dir) / str(artifacts["househol"]["locator"]),
@@ -793,10 +804,3 @@ def council_tax_provenance_evidence(
             for value in FRS_COUNCIL_TAX_BILL_PROVENANCE_VALUES
         },
     }
-
-
-def _artifact_by_table(stage: SourceStageSpec) -> dict[str, Mapping[str, Any]]:
-    by_table = {str(artifact.get("table")): artifact for artifact in stage.artifacts}
-    if "househol" not in by_table:
-        raise ValueError("frs_council_tax manifest is missing househol.tab.")
-    return by_table

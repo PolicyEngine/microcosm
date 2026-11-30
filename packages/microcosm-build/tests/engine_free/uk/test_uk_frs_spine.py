@@ -1239,10 +1239,16 @@ def _fake_rules_engine(*, clones: int | None = None) -> _FakeUKEngine:
 def test_manifest_stage_and_runtime_agree_on_artifacts_and_operations() -> None:
     stage = _manifest_stage()
 
-    assert len(stage.artifacts) == 15
-    assert [artifact["table"] for artifact in stage.artifacts] == sorted(
-        FRS_SPINE_TABLES
-    )
+    # Every pinned FRS vintage declares the same 15 tables (microcosm#1765).
+    vintages = sorted({artifact["vintage"] for artifact in stage.artifacts})
+    assert vintages == ["2022_23", "2023_24", "2024_25"]
+    assert len(stage.artifacts) == 15 * len(vintages)
+    for vintage in vintages:
+        assert [
+            artifact["table"]
+            for artifact in stage.artifacts
+            if artifact["vintage"] == vintage
+        ] == sorted(FRS_SPINE_TABLES)
     assert {operation.kind for operation in stage.operations} == {
         "read_tables",
         "replace_sentinels",
