@@ -20,6 +20,7 @@ any country's data.
 from __future__ import annotations
 
 import json
+import re
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -159,6 +160,7 @@ def _problem_node() -> Node:
 
 
 def test_kernels_declare_honest_country_neutral_contracts() -> None:
+    hashes = set()
     for kernel in (
         CALIBRATION_PREPARE,
         TARGETS_COMPILE,
@@ -168,18 +170,10 @@ def test_kernels_declare_honest_country_neutral_contracts() -> None:
         assert isinstance(kernel, Kernel)
         assert "nz" not in kernel.ref
         assert kernel.capabilities.consumes_se is False
-        assert kernel.implementation_hash() == kernel.implementation_hash()
-    assert (
-        len(
-            {
-                TARGETS_COMPILE.implementation_hash(),
-                CALIBRATION_PREPARE.implementation_hash(),
-                TARGETS_PROBLEM.implementation_hash(),
-                TAKEUP_COMPARE.implementation_hash(),
-            }
-        )
-        == 4
-    )
+        digest = kernel.implementation_hash()
+        assert re.fullmatch(r"[0-9a-f]{64}", digest)
+        hashes.add(digest)
+    assert len(hashes) == 4
 
 
 @pytest.mark.parametrize(
@@ -518,8 +512,9 @@ def test_calibration_preparation_attests_the_framework_roster_source(
 def test_compile_values_are_the_fact_values(tmp_path) -> None:
     surface = decode_target_surface(_surface(tmp_path))
     facts = {fact["label"]: fact["value"] for fact in toy_facts(CALIBRATION_TARGETS)}
-    for spec in surface.registry.specs:
-        assert spec.value == facts[f"Toy fact {spec.name}"]
+    assert [(spec.name, spec.value) for spec in surface.registry.specs] == [
+        (name, facts[f"Toy fact {name}"]) for name, *_ in CALIBRATION_TARGETS
+    ]
 
 
 def _profile_document(choice="central", intervals=None):
