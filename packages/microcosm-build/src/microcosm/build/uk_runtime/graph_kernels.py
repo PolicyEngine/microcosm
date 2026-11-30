@@ -73,6 +73,7 @@ from . import (
     spi_income,
     spi_rank_transport,
     spi_support,
+    state_pension_split,
     uc_capital_coherence,
     uc_deduction_attributes,
     uc_relationships,
@@ -152,6 +153,7 @@ _STAGE_MODULES = {
     "pip_points": "pip_points",
     "trading_allowance_receipts": "trading_allowance_receipts",
     "uc_new_claimant_draw": "uc_new_claimant_draw",
+    "state_pension_split": "state_pension_split_stage",
     "company_cars": "company_cars",
     "childcare_copy_take_up": "childcare_copy_take_up",
     "age_tail": "age_tail",
@@ -299,6 +301,13 @@ _STAGE_HELPER_MODULES = {
     # price the cars twice through the engine adapter; their draws are keyed on
     # identity, and their receipts' support is rounded
     # (PolicyEngine/uk-autumn-budget-dashboard-2026#316).
+    "state_pension_split": (
+        uk_engine_adapter,
+        receipt_counts,
+        stochastic_assignment,
+        state_pension_split,
+        spi_support,
+    ),
     "company_cars": (
         frs_spine,
         hmrc_company_car_statistics,
@@ -380,6 +389,7 @@ _COUNTING_STAGES = frozenset(
         "spi_employment_shell",
         "aps_occupation",
         "uc_limited_capability",
+        "state_pension_split",
         "uc_housing_costs_claim",
         "pip_points",
     }
@@ -683,7 +693,7 @@ def _fixture_descriptor(
         missing = sorted(set(_STAGE_MODULES) - set(stages))
         extra = sorted(set(stages) - set(_STAGE_MODULES))
         raise ValueError(
-            "UK parity fixture must describe the current 39-stage spine "
+            "UK parity fixture must describe the current spine "
             f"(missing={missing}, extra={extra})."
         )
     return descriptor, stages
@@ -747,6 +757,7 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
         UKSPIIncomeSpineStageTransform,
         UKSPISupportChannelStageTransform,
     )
+    from .state_pension_split_stage import UKStatePensionSplitStageTransform
     from .student_loans import UKStudentLoansStageTransform
     from .take_up_contract import load_uk_take_up_contract
     from .trading_allowance_receipts import UKTradingAllowanceReceiptsStageTransform
@@ -1046,6 +1057,9 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
             ),
             "uc_new_claimant_draw": UKUCNewClaimantDrawStageTransform(
                 stage=stages["uc_new_claimant_draw"], engine=engine
+            ),
+            "state_pension_split": UKStatePensionSplitStageTransform(
+                stage=stages["state_pension_split"], engine=engine
             ),
             "company_cars": UKCompanyCarsStageTransform(
                 stage=stages["company_cars"],

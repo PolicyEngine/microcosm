@@ -7139,6 +7139,37 @@
     {
      "type": "object",
      "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "split_reported_state_pension"
+      },
+      "reported_column": {
+       "const": "state_pension_reported"
+      },
+      "outputs": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "seed": {
+       "type": "integer"
+      },
+      "salt": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind",
+      "reported_column",
+      "outputs",
+      "seed",
+      "salt"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
      "required": [
       "kind",
       "outputs",

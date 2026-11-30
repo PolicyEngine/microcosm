@@ -65,6 +65,7 @@ from microcosm.build.uk_runtime.national_frame import (
 from microcosm.build.uk_runtime.receipt_counts import (
     UK_DISCLOSURE_FLOOR,
     UK_WITHHELD,
+    complementary_suppression,
     distinct_count,
     rounded_count,
     small_cell_share,
@@ -494,18 +495,8 @@ def _shares_receipt(
                 mask &= points <= high
             masks.append(mask)
         supports = [distinct_count(sources, mask, weights) for mask in masks]
-        thin = {i for i, n in enumerate(supports) if 0 < n < 3}
-        withheld = set(thin)
-        if thin:
-            together = np.zeros(len(points), dtype=bool)
-            for i in thin:
-                together |= masks[i]
-            if distinct_count(sources, together, weights) < 3:
-                rest = [i for i, n in enumerate(supports) if n >= 3]
-                if rest:
-                    withheld.add(
-                        min(rest, key=lambda i: float(weights[masks[i]].sum()))
-                    )
+        masses = [float(weights[mask].sum()) for mask in masks]
+        withheld = complementary_suppression(sources, masks, weights, supports, masses)
         rows: list[dict[str, object]] = []
         for i, (cell, _, _) in enumerate(cells):
             dwp = (
@@ -521,7 +512,7 @@ def _shares_receipt(
             if i in withheld:
                 entry["share"] = "withheld"
             else:
-                share = float(weights[masks[i]].sum()) / total if total > 0.0 else 0.0
+                share = masses[i] / total if total > 0.0 else 0.0
                 entry["share"] = small_cell_share(share, supports[i])
             rows.append(entry)
         out.append(

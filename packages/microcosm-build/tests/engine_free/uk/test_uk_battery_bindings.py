@@ -176,6 +176,14 @@ def _tables(*, n: int = 4, weights=None):
     person = pd.DataFrame(
         {
             "person_id": np.arange(101, 101 + n, dtype=np.int64),
+            "person_source_id": np.arange(101, 101 + n, dtype=np.int64),
+            "person_support_channel": np.where(household_ids % 2, "frs", "spi"),
+            "person_support_clone_index": (household_ids + 1) % 2,
+            "gender": np.where(household_ids % 2, "FEMALE", "MALE"),
+            "months_since_last_birthday": 3.0 + household_ids % 2,
+            "state_pension_reported": np.where(household_ids % 2, 0.0, 10_400.0),
+            "state_pension_flat_share": np.where(household_ids % 2, 0.0, 1.0),
+            "state_pension_addon_weekly_base": np.where(household_ids % 2, 0.0, 30.5),
             "person_household_id": household_ids,
             "person_benunit_id": np.arange(201, 201 + n, dtype=np.int64),
             "employment_income": np.arange(1, n + 1, dtype=float),
@@ -343,8 +351,10 @@ def _run_battery(
     # A dependant in the first household, so is_household_head varies as it
     # does in a real frame: the degenerate-surface gate refuses a constant
     # column. The dependant adds no income, receipt or taxable gain.
+    dependant_id = int(person["person_id"].max()) + 1
     dependant = person.iloc[[0]].assign(
-        person_id=int(person["person_id"].max()) + 1,
+        person_id=dependant_id,
+        person_source_id=dependant_id,
         employment_income=0.0,
         universal_credit_reported=0.0,
         capital_gains=250.0,
@@ -1106,7 +1116,8 @@ class TestBatteryRegressions:
         # Plus uk_local_brma_enum_domain, the terminal recheck of the area-BRMA
         # rewrite (microcosm#1262; its enum_domain binding is stubbed here), and
         # the SOC 2020 major and sub-major groups' enum checks (microcosm#1490).
-        assert len(passed) == 24
+        assert len(passed) == 25
+        assert "uk_state_pension_copy_lineage" in passed
         assert "uk_local_brma_enum_domain" in passed
         assert "uk_soc2020_major_group_enum_domain" in passed
         assert "uk_soc2020_sub_major_group_enum_domain" in passed

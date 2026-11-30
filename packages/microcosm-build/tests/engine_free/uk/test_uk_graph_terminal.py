@@ -1000,6 +1000,17 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
 
     original = _frame()
     tables = {entity: original.table(entity).copy() for entity in original.entities}
+    tables["person"] = tables["person"].assign(
+        person_source_id=[1, 2],
+        person_support_channel="frs",
+        person_support_clone_index=0,
+        state_pension_reported=0.0,
+        state_pension_flat_share=0.0,
+        state_pension_addon_weekly_base=0.0,
+        age=66,
+        gender="MALE",
+        months_since_last_birthday=3.0,
+    )
     tables["household"]["source_household_id"] = [1, 2]
     tables["household"]["household_is_spi_synthetic"] = False
     tables["household"]["household_is_capital_gains_clone"] = False
@@ -1266,6 +1277,13 @@ def test_final_gate_kernel_owns_complete_diagnostics_and_reuses_decoded_result(
     stored = _run_final_gate_kernel(monkeypatch)
     phase, _ = decode_full_gate_report(stored.artifacts["gate_report"])
     assert phase.phase == "terminal"
+    gate = next(
+        outcome
+        for outcome in phase.outcomes
+        if outcome.entry.id == "uk_state_pension_copy_lineage"
+    )
+    assert gate.status.value == "passed"
+    assert gate.result.details["lineage_keys"] == 2
     document = json.loads(stored.artifacts["calibration_diagnostics"])
     assert document["uk_diagnostics"]["rotated_holdout"]["method"] == "rotated_folds"
     assert document["uk_diagnostics"]["rotated_holdout"]["worst_holdout_loss"] == 0.15

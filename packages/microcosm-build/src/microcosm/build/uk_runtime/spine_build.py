@@ -213,6 +213,9 @@ from microcosm.build.uk_runtime.spi_spine import (
     UKSPISupportChannelStageTransform,
 )
 from microcosm.build.uk_runtime.staging import UK_STAGING_REPOSITORY
+from microcosm.build.uk_runtime.state_pension_split_stage import (
+    UKStatePensionSplitStageTransform,
+)
 from microcosm.build.uk_runtime.student_loans import UKStudentLoansStageTransform
 from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.build.uk_runtime.trading_allowance_receipts import (
@@ -869,6 +872,7 @@ def _declared_seeds(stages) -> dict[str, dict[str, int]]:
                 elif operation.kind == "draw_capital_gains_prior_from_banded_quantiles":
                     stage_seeds[str(operation.parameters["salt"])] = seed
                 elif operation.kind in (
+                    "split_reported_state_pension",
                     "stack_income_band_donor_households",
                     "resample_band_donor_leaves",
                 ):
@@ -1808,6 +1812,10 @@ def prepare_uk_spine_execution(
                 was_tab_path=sources["was"],
                 was_person_tab_path=sources["was_person"],
             )
+        )
+    if "state_pension_split" in stage_names:
+        implementations["state_pension_split"] = UKStatePensionSplitStageTransform(
+            stage=stages_by_name["state_pension_split"], engine=engine
         )
     if "company_cars" in stage_names:
         implementations["company_cars"] = _GraphSourceTransform(

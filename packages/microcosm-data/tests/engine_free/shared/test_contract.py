@@ -213,13 +213,13 @@ def _trusted_terminal_gate_signing_key(monkeypatch) -> None:
 UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 UK_GATE_BATTERY_SIGNING_KEY_ENV = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "763db010a4f44a1fec0437ad37a47a6e4b1c7c8e61f8021689c879dae51de631"
+    "6f7286b617241122eb214c6208fb7ab5128ed3629983992426b870f16de6bb27"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "5a9bb7ba492a2ca320769b4122d6fb71efddcc3d2c5c281ca43eafdc9cec604d"
+    "74c998096e5543f12b994754d11c950d1439deb6e6dc11fc5cd6f3e3b6524c35"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "5554179e4f7dfc5c13ca90b3a3e0ab09db3bc73af496f574cc3507d22f07ae7c"
+    "3dd4928d1cfacf4650295ad32d81e4b881878dfc962f372ed55bd06d767eed4e"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "7906286f9ca7eacea56276d2f63f37746031866c6edd8e5c29adbd3749e90e52"
@@ -432,6 +432,11 @@ UK_GATE_BATTERY_ENTRIES = {
         "nonnegative_columns",
         "terminal",
         "nonnegative_columns",
+    ),
+    "uk_state_pension_copy_lineage": (
+        "state_pension_copy_lineage",
+        "terminal",
+        "state_pension_copy_lineage",
     ),
     "uk_uc_capital_coherence": (
         "column_implication",
@@ -1071,6 +1076,22 @@ def _terminal_weight_summary() -> dict:
 
 
 def _terminal_gate_details(name: str) -> dict:
+    if name == "state_pension_copy_lineage":
+        return {
+            "person_rows": UK_RECORD_COUNT,
+            "lineage_keys": UK_RECORD_COUNT,
+            "changed_lineage_keys_by_column": dict.fromkeys(
+                (
+                    "state_pension_flat_share",
+                    "state_pension_addon_weekly_base",
+                    "state_pension_reported",
+                    "age",
+                    "gender",
+                    "months_since_last_birthday",
+                ),
+                0,
+            ),
+        }
     if name == "uk_release_input_coverage":
         return {
             "required_columns": 1,

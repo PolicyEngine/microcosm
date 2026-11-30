@@ -1551,6 +1551,7 @@ def prepare_full_build(
                 "gate_report",
                 FULL_GATE_REPORT_TYPE,
             ),
+            *((provenance,) if provenance is not None else ()),
         ),
     )
     if getattr(args, "inspection_export", False):

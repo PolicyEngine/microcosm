@@ -133,6 +133,32 @@ def distinct_count(
     return distinct_carriers(ids, np.asarray(weights, dtype=float)[selected])
 
 
+def complementary_suppression(
+    sources: np.ndarray,
+    masks: list[np.ndarray],
+    weights: np.ndarray,
+    supports: list[int],
+    masses: list[float],
+) -> set[int]:
+    """Withhold small cells and the lowest-weight complement when required.
+
+    The masks belong to one group whose shares sum to one. Leave empty cells
+    visible. When the small cells together still fall below the floor, hide
+    one publishable cell so its group's remaining shares cannot recover them.
+    """
+    thin = {i for i, count in enumerate(supports) if 0 < count < UK_DISCLOSURE_FLOOR}
+    if not thin:
+        return thin
+    union = np.logical_or.reduce([masks[i] for i in thin])
+    if distinct_count(sources, union, weights) < UK_DISCLOSURE_FLOOR:
+        remaining = [
+            i for i, count in enumerate(supports) if count >= UK_DISCLOSURE_FLOOR
+        ]
+        if remaining:
+            thin.add(min(remaining, key=masses.__getitem__))
+    return thin
+
+
 def rounded_count(count: int) -> int | str:
     """A count of donor records, rounded.
 

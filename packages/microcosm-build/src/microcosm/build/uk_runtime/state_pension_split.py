@@ -8,11 +8,17 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.stochastic_assignment import (
+    integer_record_keys,
+    stable_identity_uniforms,
+)
 from microcosm.build.uk_runtime import receipt_counts
 from microcosm.build.uk_runtime.frs_spine import WEEKS_IN_YEAR
 
 __all__ = ["SharePrior", "split_state_pension"]
+
+STATE_PENSION_SPLIT_SEED = 0
+STATE_PENSION_SPLIT_SALT = "state_pension_flat_share"
 
 # With uniforms at most the float below 1, every exponential draw is at
 # least 2**-53. This scale saturates every draw, including zero-weight rows.
@@ -103,6 +109,8 @@ def split_state_pension(
     source_household_id: np.ndarray,
     targets: Mapping[Hashable, float] | None = None,
     upper_bounds: Mapping[Hashable, float] | None = None,
+    seed: int = STATE_PENSION_SPLIT_SEED,
+    salt: str = STATE_PENSION_SPLIT_SALT,
     prior: SharePrior = _DEFAULT_PRIOR,
 ) -> tuple[np.ndarray, np.ndarray, dict[Hashable, dict[str, object]]]:
     """Return flat-rate shares, weekly CPI-linked pounds and a cell receipt.
@@ -171,7 +179,8 @@ def split_state_pension(
                 "State Pension targets must be finite nonnegative totals for observed cells."
             )
 
-    uniforms = stable_identity_uniforms(ids, seed=0, salt="state_pension_flat_share")
+    keys = integer_record_keys(ids, label="state_pension_split person_id")
+    uniforms = stable_identity_uniforms(keys, seed=seed, salt=salt)
     # Keep the shared hash's floating-point endpoints inside (0, 1) for log.
     draws = -np.log(np.clip(uniforms, np.finfo(float).tiny, np.nextafter(1.0, 0.0)))
     flat = np.zeros_like(annual)

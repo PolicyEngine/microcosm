@@ -163,8 +163,9 @@ _READER_ISOLATION_BOUNDARIES = frozenset(
         "frs_education_grant_split",
         # The company cars carve their benefits out of the tape rows' pay, and
         # take their UC gainful self-employment again on it, right after the
-        # open-surface SPI income stage, which would otherwise bind the cells
-        # they rewrite (PolicyEngine/uk-autumn-budget-dashboard-2026#316).
+        # open-surface SPI income and State Pension split stages. Those stages
+        # would otherwise bind the cells company cars rewrites
+        # (PolicyEngine/uk-autumn-budget-dashboard-2026#316).
         "company_cars",
         # The student-loan stage moves each household's balance to its
         # borrowers, rewriting was_wealth's ``student_loan_balance``, which the
@@ -697,6 +698,8 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # One engine materialization of private-school attendance over the whole
     # frame at its weights: an open surface (microcosm#1095).
     "private_school_attendance": None,
+    # The State Pension reader materialises its inputs on the whole frame.
+    "state_pension_split": None,
     # Two engine materializations of the company car and car fuel benefits
     # over the whole frame: one the stage carves out of the tape rows' pay, and
     # one on its output to check the carve-out. An open surface
@@ -1431,6 +1434,10 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
     ),
     "uc_new_claimant_draw": (
         _Cell("benunit", "uc_new_claimant_health_element_draw", "float64"),
+    ),
+    "state_pension_split": (
+        _Cell("person", "state_pension_flat_share", "float64"),
+        _Cell("person", "state_pension_addon_weekly_base", "float64"),
     ),
     "company_cars": (
         _Cell("person", "company_car_list_price", "float64"),

@@ -183,6 +183,9 @@ from microcosm.build.uk_runtime.spi_spine import (
     UKSPIIncomeSpineStageTransform,
     UKSPISupportChannelStageTransform,
 )
+from microcosm.build.uk_runtime.state_pension_split_stage import (
+    UKStatePensionSplitStageTransform,
+)
 from microcosm.build.uk_runtime.student_loans import UKStudentLoansStageTransform
 from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.build.uk_runtime.trading_allowance_receipts import (
@@ -229,7 +232,7 @@ _SPI_SAMPLE_FRACTION = _ROOT_HOUSEHOLDS / 10_000
 _SPI_DONOR_SAMPLE_SIZE = 64
 #: The packaged FRS spine roster the fixture exercises (manifest minus the
 #: certified-pair exclusions); moves whenever a spine stage is added.
-UK_FIXTURE_STAGE_COUNT = 58
+UK_FIXTURE_STAGE_COUNT = 59
 _QRF_ESTIMATORS = 4
 
 # These are the complete object-string surface observed in the unchanged
@@ -2403,6 +2406,9 @@ def _build_implementations(
         "pip_points": UKPIPPointsStageTransform(stage=stages["pip_points"]),
         "trading_allowance_receipts": UKTradingAllowanceReceiptsStageTransform(
             stage=stages["trading_allowance_receipts"]
+        ),
+        "state_pension_split": UKStatePensionSplitStageTransform(
+            stage=stages["state_pension_split"], engine=engine
         ),
         "company_cars": UKCompanyCarsStageTransform(
             stage=stages["company_cars"],

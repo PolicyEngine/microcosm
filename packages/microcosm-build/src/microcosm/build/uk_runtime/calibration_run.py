@@ -191,6 +191,7 @@ UK_NATIONAL_GATE_SCOPE = (
     "uk_target_surface_local_default_2025",
     "uk_release_input_coverage",
     "uk_degenerate_release_surface",
+    "uk_state_pension_copy_lineage",
     "uk_nonnegative_columns",
     "uk_uc_capital_coherence",
     "uk_uc_deduction_combination_enum_domain",

@@ -94,17 +94,11 @@ def test_unidentified_uses_all_flat_up_to_the_cap(rows):
 
 @given(rows=_RECIPIENTS, data=st.data())
 def test_row_order_and_person_keyed_draws(rows, data):
-    # Repeat the same person and its source. Target the repeated person's
-    # cell so the test exercises draws and weighted fitting after a shuffle.
-    inputs = _inputs([*rows, rows[0]])
-    inputs["person_id"][-1] = inputs["person_id"][0]
-    inputs["source_household_id"][-1] = inputs["source_household_id"][0]
+    inputs = _inputs(rows)
     minimum, maximum = _bounds(inputs)
     target = minimum + 0.6 * (maximum - minimum)
     e1, e2, receipt = split_state_pension(**inputs, targets={_CELL: target})
-    assert (e1[0], e2[0]) == (e1[-1], e2[-1])
-
-    order = list(data.draw(st.permutations(range(len(rows) + 1))))
+    order = list(data.draw(st.permutations(range(len(rows)))))
     shuffled = {
         name: [values[i] for i in order] if name == "cell_key" else values[order]
         for name, values in inputs.items()

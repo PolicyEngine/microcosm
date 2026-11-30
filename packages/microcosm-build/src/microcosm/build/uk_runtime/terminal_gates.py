@@ -166,6 +166,24 @@ UK_DEFAULT_ZERO_WEIGHT_STRATA: tuple[UKZeroWeightStratumDeclaration, ...] = (
 )
 
 
+STATE_PENSION_SPLIT_COLUMNS = (
+    "state_pension_flat_share",
+    "state_pension_addon_weekly_base",
+)
+STATE_PENSION_COPY_KEY = (
+    "person_source_id",
+    "person_support_channel",
+    "person_support_clone_index",
+)
+_STATE_PENSION_COPY_COLUMNS = (
+    *STATE_PENSION_SPLIT_COLUMNS,
+    "state_pension_reported",
+    "age",
+    "gender",
+    "months_since_last_birthday",
+)
+
+
 # Reviewed columns a candidate may export beyond the reference's surface.
 # Since microcosm#1095 the reference is the current build of the cut's own
 # line, so this lists only what the current national build does not export:
@@ -227,6 +245,8 @@ UK_ALLOWED_EXTRA_EXPORT_COLUMNS: tuple[str, ...] = (
     # housing costs element, policyengine-uk's input (2.180.0, pe-uk#2951),
     # which the uc_housing_costs_claim stage sets from DWP's award statement.
     "benunit.would_claim_uc_housing_costs_element",
+    # policyengine-uk reads these two data-year inputs as the State Pension split.
+    *(f"person.{column}" for column in STATE_PENSION_SPLIT_COLUMNS),
     # microcosm#1095 (PolicyEngine/microcosm#1687): the UK totals of the
     # components of policyengine-uk's two share keys (2.178.0,
     # pe-uk#2901), which the release boundary writes at the file's weights
@@ -833,6 +853,49 @@ def _reviewed_export_exclusions(
             f"reference columns: {hard}."
         )
     return exclusions
+
+
+def uk_state_pension_copy_lineage_gate(person: pd.DataFrame) -> GateResult:
+    """Check that each SPI slot's pension inputs survive subsequent copying."""
+    missing = sorted(
+        set((*STATE_PENSION_COPY_KEY, *_STATE_PENSION_COPY_COLUMNS)) - set(person)
+    )
+    name = "state_pension_copy_lineage"
+    if missing:
+        return GateResult(
+            name=name,
+            passed=False,
+            failures=(f"State Pension copy lineage is missing columns {missing}.",),
+            details={"missing_columns": missing},
+        )
+    columns = [*STATE_PENSION_COPY_KEY, *_STATE_PENSION_COPY_COLUMNS]
+    if person.empty or person[columns].isna().any().any():
+        return GateResult(
+            name=name,
+            passed=False,
+            failures=("State Pension copy lineage requires complete person rows.",),
+            details={"missing_columns": []},
+        )
+    distinct = person.groupby(list(STATE_PENSION_COPY_KEY), sort=False, observed=True)[
+        list(_STATE_PENSION_COPY_COLUMNS)
+    ].nunique()
+    changed = distinct.gt(1)
+    failures = tuple(
+        f"State Pension copy lineage changes {column} within a slot-18 key."
+        for column in changed.columns[changed.any()]
+    )
+    return GateResult(
+        name=name,
+        passed=not failures,
+        failures=failures,
+        details={
+            "person_rows": len(person),
+            "lineage_keys": len(distinct),
+            "changed_lineage_keys_by_column": {
+                column: int(changed[column].sum()) for column in changed
+            },
+        },
+    )
 
 
 def uk_export_surface_gate(

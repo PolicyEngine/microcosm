@@ -7597,6 +7597,52 @@
       "stage": "spi_support_channel",
       "survey": "Family Resources Survey 2024-25"
     },
+    "state_pension_split": {
+      "artifacts": [],
+      "grain": "person",
+      "nonnegative_outputs": [
+        "state_pension_flat_share",
+        "state_pension_addon_weekly_base"
+      ],
+      "notes": "Stores the engine's own cap split excluding the age addition, with s = 1 in every fit group. The two inputs belong to the survey year, the first year of the release dataset.",
+      "operations": [
+        {
+          "kind": "materialize_rules_engine_predictors",
+          "predictors": [
+            "state_pension_type",
+            "state_pension_reported_excluding_age_addition",
+            "state_pension_flat_share",
+            "state_pension_addon_weekly_base"
+          ],
+          "year_rule": "survey_year"
+        },
+        {
+          "kind": "split_reported_state_pension",
+          "outputs": [
+            "state_pension_flat_share",
+            "state_pension_addon_weekly_base"
+          ],
+          "reported_column": "state_pension_reported",
+          "salt": "state_pension_flat_share",
+          "seed": 0
+        },
+        {
+          "declared_factor": 1,
+          "entity": "household",
+          "gate_coupling": "The terminal family gate requires a valid mass-conserving MassChangeRecord carrying exactly this stage-specific reason.",
+          "kind": "record_mass_conservation_receipt",
+          "reason": "State Pension split stored on the source spine: household weights pass through unchanged and total household mass is conserved."
+        }
+      ],
+      "outputs": [
+        "state_pension_flat_share",
+        "state_pension_addon_weekly_base"
+      ],
+      "rewrites": [],
+      "source": "Stored state_pension_reported after the SPI income spine, evaluated by policyengine-uk on the survey-year frame.",
+      "stage": "state_pension_split",
+      "survey": "Family Resources Survey 2024-25"
+    },
     "student_loans": {
       "artifacts": [
         {

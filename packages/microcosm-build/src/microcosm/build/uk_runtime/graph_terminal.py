@@ -374,8 +374,27 @@ class UKExportPrepareKernel(KernelBase):
         bindings["artifacts"] = {
             name: value.key for name, value in context.artifacts.items()
         }
+        frame = context_frame(context)
+        stage = None
+        if "state_pension_split" in context.artifacts:
+            from ..stage_evidence import decode_stage_evidence
+
+            stage = decode_stage_evidence(
+                context.artifacts["state_pension_split"].payload,
+                stage="state_pension_split",
+            )
+        elif "spine_provenance" in context.artifacts:
+            provenance = json.loads(context.artifacts["spine_provenance"].payload)
+            stage = provenance.get("stage_evidence", {}).get("state_pension_split")
+        if stage is not None:
+            data_year = stage["checkpoint_metadata"]["data_year"]
+            if int(uk_time_period(frame)) != data_year:
+                raise ValueError(
+                    f"UK export period {uk_time_period(frame)} differs from the "
+                    f"State Pension split data year {data_year}."
+                )
         descriptor = describe_uk_export(
-            context_frame(context),
+            frame,
             bindings=bindings,
             solve_year=int(context.params["solve_year"]),
         )
@@ -469,6 +488,17 @@ def add_uk_export_preparation(
     solve_year: int,
     artifact_inputs: tuple[ArtifactInput, ...] = (),
 ) -> Graph:
+    from ..stage_evidence import STAGE_EVIDENCE_TYPE
+
+    if any(node.id == "state_pension_split" for node in graph.nodes):
+        artifact_inputs += (
+            ArtifactInput(
+                "state_pension_split",
+                "state_pension_split",
+                "stage_evidence",
+                STAGE_EVIDENCE_TYPE,
+            ),
+        )
     node = Node(
         id="uk.full.export.prepare",
         kernel=UKExportPrepareKernel.ref,

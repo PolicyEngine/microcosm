@@ -105,6 +105,7 @@ from microcosm.build.uk_runtime.terminal_gates import (
     uk_default_target_fit_reviewed_exclusions,
     uk_degenerate_release_surface_gate,
     uk_export_surface_gate,
+    uk_state_pension_copy_lineage_gate,
     uk_target_fit_gate,
     uk_target_surface_gate,
     uk_weight_ess_gate,
@@ -284,6 +285,12 @@ def _stage_health_evidence(
     if not isinstance(evidence_by_stage, Mapping):
         raise TypeError("stage_evidence must map stage names to receipt payloads.")
     return {stage: evidence_by_stage.get(stage)}
+
+
+def _evaluate_state_pension_copy_lineage(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return uk_state_pension_copy_lineage_gate(context.frame.table("person"))
 
 
 def _evaluate_nonnegative_columns(
@@ -2213,6 +2220,10 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
         artifact_keys=frozenset({"stage_evidence"}),
         needs_frame=False,
         evidence=_stage_health_evidence,
+    ),
+    "state_pension_copy_lineage": UKGateBinding(
+        name="state_pension_copy_lineage",
+        evaluator=_evaluate_state_pension_copy_lineage,
     ),
     "nonnegative_columns": UKGateBinding(
         name="nonnegative_columns",

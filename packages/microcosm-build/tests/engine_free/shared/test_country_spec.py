@@ -1259,7 +1259,7 @@ class TestUKCountryPackage:
         # microcosm#1095 uc_new_claimant_draw last, after
         # trading_allowance_receipts; B1 of microcosm#1710 uc_housing_costs_claim
         # after uc_limited_capability.
-        assert len(spec.sources.stages) == 58
+        assert len(spec.sources.stages) == 59
         assert not {"frs_hmrc_retained_leaves", "hmrc_spi_income"}.intersection(
             stage.stage for stage in spec.sources.stages
         )
@@ -1730,6 +1730,7 @@ class TestUKGatesManifest:
             "uk_weight_ratio",
             "uk_weights_audit",
             "uk_nonnegative_columns",
+            "uk_state_pension_copy_lineage",
             "uk_uc_capital_coherence",
             "uk_support",
             "uk_aggregate_admin",

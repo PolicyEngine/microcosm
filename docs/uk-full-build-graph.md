@@ -69,11 +69,32 @@ For smaller outputs, add `--dataset-households 150000` to use the common informe
 
 ## Graph owners and shared contracts
 
-The spine graph is the 58-stage source roster declared by the UK spec, built by `uk_runtime.spine_build` (the spine tool moved into the package; `tools/build_uk_frs_spine.py` is a six-line shim over it). The superseded `frs_hmrc_retained_leaves` and `hmrc_spi_income` stages and the `UK_SPINE_EXCLUSIONS` list that hid them are removed; the active HMRC path is `frs_hmrc_spine_leaves`, `spi_support_channel`, `spi_income_band_donors` and `hmrc_spi_income_spine`, and the FRS HMRC leaf columns come from `uk_runtime.frs_hmrc_source`. The spine's assembled and transferred gate batteries are graph nodes (`uk_runtime.graph_evidence`); stage evidence and fit-weight records are read back from the content store through the shared `stage_evidence` artifact rather than from in-memory collectors; the HMRC replay sidecar is rebuilt from the SPI stage's checkpoint metadata; the spine sidecar records the operation inventory and the graph manifest, and the graph manifest is saved as `spine.graph.json` under the checkpoint root.
+The spine graph is the 59-stage source roster declared by the UK spec, built by `uk_runtime.spine_build` (the spine tool moved into the package; `tools/build_uk_frs_spine.py` is a six-line shim over it). The superseded `frs_hmrc_retained_leaves` and `hmrc_spi_income` stages and the `UK_SPINE_EXCLUSIONS` list that hid them are removed; the active HMRC path is `frs_hmrc_spine_leaves`, `spi_support_channel`, `spi_income_band_donors` and `hmrc_spi_income_spine`, and the FRS HMRC leaf columns come from `uk_runtime.frs_hmrc_source`. The spine's assembled and transferred gate batteries are graph nodes (`uk_runtime.graph_evidence`); stage evidence and fit-weight records are read back from the content store through the shared `stage_evidence` artifact rather than from in-memory collectors; the HMRC replay sidecar is rebuilt from the SPI stage's checkpoint metadata; the spine sidecar records the operation inventory and the graph manifest, and the graph manifest is saved as `spine.graph.json` under the checkpoint root.
+
+At stage 18, `state_pension_split` stores policyengine-uk's data-year cap split
+after the SPI income redraw. It reads the report excluding the age addition,
+type and both default inputs from the engine. With s = 1, State Pension is
+exact at the data year, every component is exact below the cap in every tested
+year, and other differences are within float32 rounding. The terminal
+copy-lineage gate checks the split, report, age, gender and months since last
+birthday within each SPI lineage key, including on the dense graph's geographic
+copies.
+
+At policyengine-uk commit `d93236f5e1893ae4f9e17255138fb5c9afd1a684`, a reform
+that changes the data-year State Pension age or type rules switches off the
+supplied split for everyone in the reformed simulation. Its current-law
+baseline keeps the split. The reform effect therefore includes the gap between
+the supplied split and the cap split. At s = 1 that gap is zero for State
+Pension in the data year and for every component below the cap in every year,
+and elsewhere it is within float32 rounding. It becomes a monetary difference
+once the method fits s below 1. A change to those age or type rules that starts
+after the data year keeps the supplied split at the data year. Storing or
+redefining a component also switches the split off for the year in which the
+component is supplied or redefined.
 
 | Operation | Graph owner |
 | --- | --- |
-| Raw FRS and donor preparation, enrichment, support channels | The 58 UK spine stage nodes and their declared composite operations |
+| Raw FRS and donor preparation, enrichment, support channels | The 59 UK spine stage nodes and their declared composite operations |
 | Assembled and transferred spine gates | `spine.gates.assembled`, `spine.gates.transferred` |
 | Bound checkpoint admission | `uk.full.spine_checkpoint`, when resuming a saved spine |
 | Pool sample and mass normalization | `uk.full.sample`, `uk.full.normalize` |

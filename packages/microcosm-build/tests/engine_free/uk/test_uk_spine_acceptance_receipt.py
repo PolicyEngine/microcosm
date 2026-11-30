@@ -189,6 +189,9 @@ def _apply_pending_roster_transformations(
     # company cars follow the SPI income stage, whose pay they carve.
     assert "company_cars" not in roster
     roster.insert(roster.index("hmrc_spi_income_spine") + 1, "company_cars")
+    # Stage 1 re-mint pending: store the pension split after the SPI redraw.
+    assert "state_pension_split" not in roster
+    roster.insert(roster.index("company_cars"), "state_pension_split")
     # microcosm#1490 re-mint pending: the employment shell redraws the drawn
     # rows' occupation from the pay the company cars carve.
     assert "spi_employment_shell" not in roster

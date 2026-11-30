@@ -64,6 +64,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         # microcosm#1428: the self-employed's gross receipts.
         "assign_trading_allowance_receipts",
         # B1 of microcosm#1710: DWP's admin-linked UC housing element status.
+        "split_reported_state_pension",
         "assign_uc_housing_claim_from_admin_status",
         # microcosm#1095 (Y1): DWP's admin-linked UC limited capability status.
         "assign_uc_limited_capability_from_admin_status",

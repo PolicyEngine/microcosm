@@ -66,7 +66,7 @@ def test_uk_spine_graph_contains_every_manifest_stage() -> None:
     # microcosm#1095 uc_new_claimant_draw last, after
     # trading_allowance_receipts; and B1 of microcosm#1710
     # uc_housing_costs_claim after uc_limited_capability.
-    assert len(expected) == 58
+    assert len(expected) == 59
     assert {"frs_hmrc_retained_leaves", "hmrc_spi_income"}.isdisjoint(expected)
     assert set(expected) <= ids
     assert {"frs_hmrc_retained_leaves", "hmrc_spi_income"}.isdisjoint(ids)
@@ -112,6 +112,14 @@ def test_uk_spine_compile_order_is_derived_from_declared_inputs() -> None:
     assert "property_components" in compiled.predecessors["lcfs_consumption"]
     assert "spi_support_channel" in compiled.predecessors["spi_income_band_donors"]
     assert "spi_income_band_donors" in compiled.predecessors["hmrc_spi_income_spine"]
+    assert expected[17:20] == (
+        "hmrc_spi_income_spine",
+        "state_pension_split",
+        "company_cars",
+    )
+    assert "hmrc_spi_income_spine" in compiled.predecessors["state_pension_split"]
+    assert "state_pension_split" in compiled.predecessors["company_cars.boundary"]
+    assert "company_cars.boundary" in compiled.predecessors["company_cars"]
 
 
 def test_uk_production_graph_binds_split_donor_sources_and_runtime_config() -> None:
