@@ -442,9 +442,9 @@ def _synthetic_frame(
 # --- K = 1 golden (byte-identical to the pre-location-clone code) ---
 #
 # Computed by running exactly these helpers (_golden_digest, _table_payload,
-# _scenario_payload, _duplicate_message) against the ORIGINAL ssi_take_up.py
-# at the parent of this change (PR #1047 head 4324432e5), on the fixtures
-# above, with seed 17 and _TARGETS. A K = 1 frame carries no
+# _scenario_payload, _duplicate_message) against the ssi_take_up.py at commit
+# 4324432e5, which has no location clones, on the fixtures above, with seed 17
+# and _TARGETS. A K = 1 frame carries no
 # person_location_clone_index column, so the new code must reproduce the
 # assignment flags, both diagnostics payloads, the row/source tables and the
 # duplicate-identity error text exactly.

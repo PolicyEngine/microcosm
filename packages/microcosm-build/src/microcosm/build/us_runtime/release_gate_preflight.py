@@ -483,12 +483,13 @@ def check_capital_gains_tail_presence(base_frame: Frame) -> CheckResult:
             ),
             failures=(str(exc),),
         )
+    # A located base carries one record per location copy of each donor.
+    donors = int(receipt.get("tail_donor_count", receipt["base_tail_record_count"]))
     return CheckResult(
         name="capital_gains_tail_presence",
         status="PASS",
         summary=(
-            f"{int(receipt['base_tail_record_count']):,} materialized PUF "
-            "capital-gains own-tail donor(s) in the base"
+            f"{donors:,} materialized PUF capital-gains own-tail donor(s) in the base"
         ),
         details=dict(receipt),
     )

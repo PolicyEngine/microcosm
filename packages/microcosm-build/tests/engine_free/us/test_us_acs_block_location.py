@@ -772,8 +772,13 @@ def _run_block_v1_main(
     seed: int = 5,
     puma_ladder=None,
     base_rule: str = "block_v1",
+    base_clones: str | None = None,
 ):
     builder = _load_legacy_builder()
+    base_attributes = {"populace_location_rule": base_rule}
+    if base_clones is not None:
+        base_attributes["populace_location_clones"] = base_clones
+    refused = base_rule != US_LOCATION_RULE_BLOCK_V1 or base_clones not in (None, "1")
     ladder_path = write_location_ladder(
         tmp_path / "blocks.npz", synthetic_blocks(3, states=STATES)
     )
@@ -895,14 +900,14 @@ def _run_block_v1_main(
         lambda path: {
             "location_rule": base_rule,
             "recorded": True,
-            "attributes": {"populace_location_rule": base_rule},
+            "attributes": base_attributes,
         },
     )
 
     def must_not_load(*_args, **_kwargs):
         raise AssertionError("a refused donor base must stop before loading")
 
-    if base_rule != US_LOCATION_RULE_BLOCK_V1:
+    if refused:
         monkeypatch.setattr(builder, "_load_base_frame", must_not_load)
     monkeypatch.setattr(builder, "_require_dense_donor_coverage", lambda *a, **k: None)
     monkeypatch.setattr(
@@ -922,7 +927,7 @@ def _run_block_v1_main(
                 cache / "h.zip", cache / "p.zip"
             )
         )
-        if base_rule == US_LOCATION_RULE_BLOCK_V1
+        if not refused
         else must_not_load,
     )
     monkeypatch.setattr(builder, "_source_provenance", lambda *a, **k: {})
@@ -1066,6 +1071,21 @@ def test__legacy_tool__block_v1_refuses_a_base_its_rule_did_not_locate(
     message = str(caught.value)
     assert f"records location rule {base_rule!r}" in message
     assert ACS_POOL_DONOR_LOCATION_REFUSAL in message
+    assert not (tmp_path / "combined.h5").exists()
+    assert not (tmp_path / "combined.summary.json").exists()
+
+
+def test__legacy_tool__block_v1_refuses_a_location_cloned_base(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Staging reads the base H5's recorded clone count and stops before loading
+    the base or fetching ACS, since pooling keeps each donor's block."""
+
+    with pytest.raises(SystemExit) as caught:
+        _run_block_v1_main(monkeypatch, tmp_path, base_clones="2")
+    message = str(caught.value)
+    assert "records '2' location clones" in message
+    assert ACS_POOL_LOCATION_CLONES_REFUSAL in message
     assert not (tmp_path / "combined.h5").exists()
     assert not (tmp_path / "combined.summary.json").exists()
 

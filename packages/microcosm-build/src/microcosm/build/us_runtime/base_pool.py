@@ -107,9 +107,9 @@ ACS_POOL_LOCATION_CLONES_REFUSAL = (
     "base_pool._assign_pooled_block_location preserves each ASEC-by-PUF "
     "donor's already-assigned block rather than redrawing it, so K copies of "
     "a preserved donor would be K identical locations, not K draws; no rule "
-    "for redrawing preserved donor blocks per clone exists. The location "
-    "design also keeps this line at K = 1, since it already carries about "
-    "3,600 households per congressional district. "
+    "for redrawing preserved donor blocks per clone exists. "
+    "docs/us-support-mix-bakeoff.md recommends no CPS location clones for the "
+    "congressional-district and county file, so this line stays at K = 1. "
     "Use location_clones=1."
 )
 

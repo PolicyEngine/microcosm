@@ -991,10 +991,9 @@ def test_imputer_fails_closed_on_invalid_donor(
 
 #: sha256 of ``_k1_golden_payload()`` (receiver rows, fan-out keys, positional
 #: fake-QRF draws, summary, gate and refusal texts over every
-#: ``_K1_GOLDEN_FIXTURES`` fixture) as computed by the pre-location-clone
-#: ``voluntary_filing.py`` (commit 4324432e5, the base of this change): the
-#: same payload code was executed against that checkout's module and
-#: fixtures. Every value is exact (integral fixture predictors; float sums
+#: ``_K1_GOLDEN_FIXTURES`` fixture) as computed by the ``voluntary_filing.py``
+#: at commit 4324432e5, which has no location clones: the same payload code
+#: ran against that checkout's module and fixtures. Every value is exact (integral fixture predictors; float sums
 #: in a fixed order), so it is platform independent. K = 1 must reproduce it.
 _K1_GOLDEN_SHA256 = (
     "6c46ebc05b1a39af036d98032d5436f26c0f591c31c4fa3c2274244c3ba18116"
