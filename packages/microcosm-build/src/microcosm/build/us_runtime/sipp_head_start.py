@@ -25,8 +25,9 @@ copy of that source person.  A location clone
 only in location: it keeps its source ID and support clone index, so a copy is
 identified by (source ID, support copy rank, location clone index), with a
 never-located table read as location clone 0.  The canonical predictor row is
-the lowest support copy rank, then location clone 0.  Existing output is used
-only for an exact idempotence check; a stale or default surface is healed.
+the lowest surviving location clone of the lowest surviving support copy rank.
+Existing output is used only for an exact idempotence check; a stale or default
+surface is healed.
 """
 
 from __future__ import annotations
@@ -579,10 +580,10 @@ def _recipient_predictors(frame: Frame) -> tuple[pd.DataFrame, pd.Series, np.nda
             f"invalid {label}: {list(bad)[:5]}."
         )
     order["person_key"] = person["person_id"].astype(str)
-    # The canonical predictor row is the lowest support copy rank, then
-    # location clone 0. The copy key is unique by now, so the person-id
-    # string never decides; location clone 0 wins even where id * K + k
-    # would sort another clone first as a string ("100" < "99").
+    # The canonical predictor row is the lowest surviving location clone of
+    # the lowest surviving support copy rank. The copy key is unique by now,
+    # so the person-id string never decides, even where id * K + k would sort
+    # a higher clone first as a string ("100" < "99").
     canonical_index = (
         order.sort_values(
             ["source_id", "copy_rank", "location_rank", "person_key"],

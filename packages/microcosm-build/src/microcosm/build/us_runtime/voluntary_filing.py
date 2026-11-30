@@ -25,11 +25,11 @@ the ASEC member of each ``tax_unit_source_id`` supplies predictors, the model
 draws once, and the result fans out to every clone.  A location clone
 (``tax_unit_location_clone_index``, written by
 ``block_location.clone_frame_for_location``) differs from its source copy only
-in location, so it is one more copy of the source unit: location clone 0 of the
-lowest surviving support copy supplies predictors, and the one decision fans
-out to every support and location copy.  Re-running with the same donor and
-build seed recomputes the same surface rather than trusting an arbitrary
-pre-existing nonconstant column.
+in location, so it is one more copy of the source unit: the lowest surviving
+location clone of the lowest surviving support copy supplies predictors, and
+the one decision fans out to every support and location copy.  Re-running with
+the same donor and build seed recomputes the same surface rather than trusting
+an arbitrary pre-existing nonconstant column.
 """
 
 from __future__ import annotations
@@ -708,11 +708,12 @@ def _source_receiver_rows(
 
     Location cloning repeats every support copy ``K`` times, keeping its
     source ID and copy rank, so a location-cloned copy is identified by
-    ``(source, copy rank, location clone)`` and the canonical row is location
-    clone 0 of the lowest surviving copy rank. That row carries the same
-    predictors as the unit's ``K = 1`` row, so the receiver, and with it every
-    positional QRF draw, is the ``K = 1`` receiver. A table that was never
-    location-cloned takes exactly the historical keys and messages.
+    ``(source, copy rank, location clone)`` and the canonical row is the lowest
+    surviving location clone of the lowest surviving copy rank. When every
+    unit's row is location clone 0, the rows carry the same predictors as the
+    ``K = 1`` rows, so the receiver, and with it every positional QRF draw, is
+    the ``K = 1`` receiver. A table that was never location-cloned takes
+    exactly the historical keys and messages.
     """
 
     tax_unit = frame.table("tax_unit")

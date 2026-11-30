@@ -2802,9 +2802,10 @@ def _refuse_location_clones(frame: Frame) -> None:
     )
     if located:
         raise ValueError(
-            "PUF support expansion must run before location cloning: it copies "
-            "each row's current ID into its source ID, so every location copy "
-            f"would become its own source unit. Found {located}."
+            "PUF support expansion must run before location cloning. It adds a "
+            "PUF-detail copy of every row, so each location copy would get its "
+            "own, and a later stage could impute different values for the copies "
+            f"of one source unit. Found {located}."
         )
 
 

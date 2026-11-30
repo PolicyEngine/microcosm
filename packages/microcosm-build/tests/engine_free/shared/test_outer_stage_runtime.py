@@ -329,10 +329,12 @@ def _with_location_index(frame: Frame, values: dict[str, list[int]]) -> Frame:
     )
 
 
-def test_identity_binds_the_location_clone_index() -> None:
+@pytest.mark.parametrize("entity", ["person", "household"])
+def test_identity_binds_the_location_clone_index(entity: str) -> None:
     original = _source_frame()
-    zeros = _with_location_index(original, {"person": [0, 0, 0], "household": [0, 0]})
-    located = _with_location_index(original, {"person": [0, 0, 1], "household": [0, 1]})
+    others = [0] * (len(original.table(entity)) - 1)
+    zeros = _with_location_index(original, {entity: [*others, 0]})
+    located = _with_location_index(original, {entity: [*others, 1]})
 
     assert frame_identity(zeros) != frame_identity(original)
     assert frame_identity(located) != frame_identity(zeros)
