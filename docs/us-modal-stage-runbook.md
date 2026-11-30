@@ -994,8 +994,8 @@ is this registration's, flag for flag.
 ### The historical base plan
 
 On 29 September 2026 Max ruled to run only Route A's base stage on Modal,
-non-preemptible, and capped it at 4 hours of wall and about $15. He kept the
-release, its preflight and certification on the build machine.
+non-preemptible, and capped it at four hours of elapsed time and about $15.
+He kept the release, its preflight and certification on the build machine.
 
 On 29 November 2026 Max answered "modal also fine". The d3307 ruling reads
 that answer, with an earlier remark of his that day, as a yes for later
@@ -1007,14 +1007,14 @@ placement class still need his go. The yes doesn't cover publishing, the
 `publisher-preflight` stage included. No registered tool runs those five
 stages yet; "What this does not cover yet" lists the work that comes first.
 
-**How this registration reads the September cap (Max has not confirmed it).**
-The 29 September ruling caps the base run at 4 hours of wall and about $15;
-it does not say whose wall, the tool's or the container's. This
-registration reads the 4 hours as the tool's wall: the plan's
-`max_wall_seconds` is 14,400. Each container may
-then execute for up to the class timeout, 16,500 seconds (4 hours 35
-minutes): the tool's 4 hours, 5 minutes for staging and 30 minutes for
-stopping the tool, mirroring and the receipt. It holds the $15 at $14.90,
+**The September cap's four hours: this registration's reading, which Max
+has not confirmed.** The 29 September ruling caps the base run at four hours
+of elapsed time and about $15; it does not say whose clock, the tool's or
+the container's. This registration reads the four hours as the tool's: the
+plan sets `max_wall_seconds` to 14,400. Each container may then execute for
+up to the class timeout, 16,500 seconds (4 hours 35 minutes): the tool's
+4 hours, 5 minutes for staging and 30 minutes for stopping the tool,
+mirroring and the receipt. It holds the $15 at $14.90,
 the class's request for the whole timeout at the non-preemptible list
 price. If Max means the container's execution time, the other reading is a
 14,400-second class timeout with `max_wall_seconds` cut to 12,300 (the same
