@@ -59,7 +59,9 @@ build's evidence bundle. For a build whose files exist only on one machine,
 into a new directory and uploads nothing (see
 [Writing inputs for a saved build](orrery-adapter.md#writing-inputs-for-a-saved-build));
 the emitter's `microcosm-emitter backfill-orrery <dir>` command runs it on
-that machine, or the reconstruction command for a build made before #1144,
+that machine, or `python -m microcosm.build.uk_runtime.orrery_reconstruction`
+for a build made before #1144
+([Reconstructed declarations](orrery-adapter.md#reconstructed-declarations)),
 and submits the result to the collector with no Hugging Face location (see
 [Submitting a saved build's inputs](orrery-adapter.md#submitting-a-saved-builds-inputs)).
 

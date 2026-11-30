@@ -637,9 +637,9 @@ microcosm-emitter backfill-orrery path/to/build \
   `attempt.build_id` and `attempt.run_id`. The run ID is `--run-id`, by
   default the build ID.
 - **A build already on Hugging Face:** the command does not check whether the
-  collector already has the build's document. Running it on a build that was
-  staged adds a second document beside the first, and the new one becomes
-  the current one.
+  collector already has the build's document. Running it on a build the
+  collector already has from Hugging Face adds a second document beside the
+  first, and the new one becomes the current one.
 
 The command waits for the collector's final receipt, up to `--timeout`
 seconds (an hour by default), and prints it as JSON; `--dry-run` prints the
