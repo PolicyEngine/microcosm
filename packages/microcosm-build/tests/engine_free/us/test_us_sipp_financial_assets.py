@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from microcosm.build.us_runtime.sipp_december_person_rows import (
     read_sipp_december_person_rows,
@@ -24,10 +25,12 @@ from microcosm.build.us_runtime.sipp_financial_assets import (
     SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
     SIPP_FINANCIAL_ASSET_TARGET_ALLOCATION_COLUMNS,
     SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS,
+    SIPP_SNAP_RECEIPT_COLUMN,
     _target_balanced_cap,
     build_sipp_2023_financial_asset_donor,
     fetch_sipp_2023_financial_asset_donor,
     impute_us_sipp_financial_assets,
+    recipient_household_snap_reported,
 )
 
 
@@ -60,6 +63,8 @@ def _raw_sipp() -> pd.DataFrame:
                     "TINC_STMF": 2.0 + position,
                     "TINC_BOND": 3.0 + position,
                     "TINC_RENT": 4.0 + position,
+                    # Only the four-year-old in household 001 received SNAP.
+                    "RSNAP_YRYN": 1.0 if (ssuid, pnum) == ("001", 102) else 2.0,
                 }
             )
             for job_number in range(1, 8):
@@ -95,6 +100,7 @@ def _sipp_donor(n: int = 300) -> pd.DataFrame:
     donor["count_under_18"] = rng.integers(0, 4, n)
     donor["count_under_6"] = rng.integers(0, 2, n)
     donor["household_size"] = rng.integers(1, 6, n)
+    donor["snap_reported"] = rng.integers(0, 2, n).astype(float)
     donor["employment_income"] = rng.gamma(1.5, 10_000.0, n)
     donor["social_security"] = rng.gamma(0.8, 4_000.0, n)
     donor["retirement_income"] = rng.gamma(0.8, 5_000.0, n)
@@ -126,6 +132,8 @@ def _recipient(n_households: int = 50) -> pd.DataFrame:
             rows.append(
                 {
                     "person_household_id": household_id,
+                    "person_spm_unit_id": household_id,
+                    "SPM_SNAPSUB": 1_200.0 if household_id % 3 == 0 else 0.0,
                     "A_LINENO": line_number,
                     "age": float(
                         rng.integers(25, 85)
@@ -177,7 +185,10 @@ def test_pinned_sipp_source_and_final_archived_predictor_contract() -> None:
         "count_under_18",
         "count_under_6",
         "household_size",
+        "snap_reported",
     )
+    assert SIPP_SNAP_RECEIPT_COLUMN == "RSNAP_YRYN"
+    assert SIPP_SNAP_RECEIPT_COLUMN in SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS
     assert SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS == {
         "bank_account_assets": "TVAL_BANK",
         "stock_assets": "TVAL_STMF",
@@ -210,6 +221,10 @@ def test_donor_keeps_december_rows_and_matches_archived_transforms(tmp_path) -> 
     assert age_42["count_under_18"] == 1.0
     assert age_42["count_under_6"] == 1.0
     assert age_42["household_size"] == 2.0
+    # Receipt is a household flag: the parent of the covered child carries it.
+    assert age_42["snap_reported"] == 1.0
+    assert donor.loc[donor["age"].eq(4), "snap_reported"].iloc[0] == 1.0
+    assert (donor.loc[donor["age"].isin([67, 17]), "snap_reported"] == 0.0).all()
     assert not bool(age_42["bank_account_assets_is_observed"])
     assert bool(age_42["stock_assets_is_observed"])
     assert bool(
@@ -414,3 +429,43 @@ def test_sipp_imputation_is_deterministic_and_head_carried() -> None:
         np.testing.assert_array_equal(first[column], second[column])
         assert (first.loc[~head, column] == 0.0).all()
     assert first.loc[head, "bank_account_assets"].sum() > 0.0
+
+
+def test_recipient_snap_flag_is_any_reporting_spm_unit_in_the_household() -> None:
+    person = pd.DataFrame(
+        {
+            "person_household_id": [1, 1, 1, 2, 2, 3],
+            "person_spm_unit_id": [10, 10, 11, 20, 20, 30],
+            # Household 1 holds a reporting unit (11) and a non-reporting one;
+            # household 3's subsidy is unparseable, which reads as no receipt.
+            "SPM_SNAPSUB": [0.0, 0.0, 900.0, 0.0, np.nan, "n/a"],
+        }
+    )
+
+    flags = recipient_household_snap_reported(person)
+
+    np.testing.assert_array_equal(flags, [1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+
+
+def test_recipient_snap_flag_requires_the_reported_subsidy() -> None:
+    person = pd.DataFrame(
+        {"person_household_id": [1], "person_spm_unit_id": [10], "age": [40.0]}
+    )
+
+    with pytest.raises(ValueError, match="SPM_SNAPSUB"):
+        recipient_household_snap_reported(person)
+
+
+def test_reported_snap_receipt_moves_the_asset_draw() -> None:
+    donor = _sipp_donor(n=600)
+    receipt = donor["snap_reported"].eq(1.0)
+    donor["bank_account_assets"] = np.where(receipt, 0.0, 6_000.0)
+    person = _recipient(n_households=60)
+
+    drawn = impute_us_sipp_financial_assets(person, donor, seed=23, n_estimators=20)
+
+    head = person["A_LINENO"].eq(1).to_numpy()
+    reports = recipient_household_snap_reported(person).astype(bool)
+    head_bank = drawn["bank_account_assets"].to_numpy()
+    assert np.median(head_bank[head & reports]) == 0.0
+    assert np.median(head_bank[head & ~reports]) == 6_000.0

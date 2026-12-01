@@ -175,7 +175,10 @@ def test_seeded_household_source_share_is_50_50_within_tolerance(
     assert audit["scf_probability"] == FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY
     assert audit["scf_household_count"] > 0
     assert audit["sipp_household_count"] > 0
-    assert 0.4 <= audit["scf_household_share"] <= 0.6
+    # SNAP-reporting households always take SIPP, so the fair draw shows
+    # among the others.
+    assert audit["snap_reported_household_count"] > 0
+    assert 0.4 <= audit["scf_share_among_households_not_reporting_snap"] <= 0.6
 
     household_ids = np.arange(1, 401)
     selected = financial_asset_source_is_scf(
@@ -214,11 +217,17 @@ def test_blend_uses_one_complete_source_vector_and_reference_person_carry(
     assert isinstance(scf, pd.DataFrame)
     assert isinstance(sipp, pd.DataFrame)
     head_mask = _household_head_mask(person)
+    head_reports_snap = recipient_household_snap_reported(person)[head_mask].astype(
+        bool
+    )
     selected_scf = financial_asset_source_is_scf(
         person.loc[head_mask, "person_household_id"],
         seed=int(sipp_scf_blend_case["seed"]),
         time_period=TIME_PERIOD,
+        sipp_required=head_reports_snap,
     )
+    assert head_reports_snap.any()
+    assert not selected_scf[head_reports_snap].any()
     source_mask = np.zeros(len(person), dtype=bool)
     source_mask[np.flatnonzero(head_mask)] = selected_scf
     expected = sipp.copy()
@@ -403,7 +412,7 @@ def test_with_inputs_sipp_donor_heals_scf_only_surface_and_preserves_audit(
             index=recipient.index,
         )
         result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
-            "schema_version": 1,
+            "schema_version": 2,
             "seed": seed,
             "time_period": time_period,
             "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
@@ -686,3 +695,110 @@ def test_read_converts_only_the_republished_extract(
             "other": "unpinned_file_read_as_is",
         }[case],
     }
+
+
+def test_snap_reporters_take_sipp_and_other_households_keep_their_draw() -> None:
+    household_ids = np.arange(1, 401)
+    reports_snap = household_ids % 5 == 0
+
+    unforced = financial_asset_source_is_scf(
+        household_ids, seed=23, time_period=TIME_PERIOD
+    )
+    forced = financial_asset_source_is_scf(
+        household_ids,
+        seed=23,
+        time_period=TIME_PERIOD,
+        sipp_required=reports_snap,
+    )
+
+    assert not forced[reports_snap].any()
+    np.testing.assert_array_equal(forced[~reports_snap], unforced[~reports_snap])
+    with pytest.raises(ValueError, match="sipp_required must align"):
+        financial_asset_source_is_scf(
+            household_ids,
+            seed=23,
+            time_period=TIME_PERIOD,
+            sipp_required=reports_snap[:-1],
+        )
+
+
+def test_signal_gate_refuses_a_blend_that_gave_a_snap_reporter_scf(
+    sipp_scf_blend_case: dict[str, object],
+) -> None:
+    person = sipp_scf_blend_case["person"]
+    blended = sipp_scf_blend_case["blended"]
+    assert isinstance(person, pd.DataFrame)
+    assert isinstance(blended, pd.DataFrame)
+    audit = dict(blended.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY])
+    # A checkpoint drawn before #1712 counted SNAP reporters among SCF draws.
+    audit["scf_household_count"] += 1
+    audit["sipp_household_count"] -= 1
+    base = _us_frame(person)
+    tables = {entity: base.table(entity).copy() for entity in base.entities}
+    for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS:
+        tables["person"][column] = blended[column].to_numpy(dtype=np.float64)
+    tables["person"].attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = audit
+    net_worth = np.linspace(10_000.0, 250_000.0, len(tables["household"]))
+    net_worth[:24] *= -1.0
+    tables["household"]["net_worth"] = net_worth
+    frame = Frame(
+        tables,
+        base.schema,
+        {entity: base.weights_for(entity) for entity in base.weighted_entities},
+    )
+
+    gate = us_scf_wealth_signal_gate(frame, require_sipp_blend=True)
+
+    assert not gate.passed
+    assert any("source counts do not match" in failure for failure in gate.failures)
+
+
+def test_with_inputs_redraws_a_blend_audited_before_snap_conditioning(
+    monkeypatch,
+) -> None:
+    person = _person_rows(60)
+    head_mask = _household_head_mask(person)
+    for offset, column in enumerate(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS, start=1):
+        person[column] = np.where(head_mask, np.arange(len(person)) + offset, 0.0)
+    person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
+        "schema_version": 1,
+        "seed": 23,
+        "time_period": TIME_PERIOD,
+        "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+    }
+    net_worth = np.linspace(10_000.0, 100_000.0, 60)
+    net_worth[:6] *= -1.0
+    frame = _us_frame(person, household_extra={"net_worth": net_worth})
+    calls: list[int] = []
+
+    def fake_blend(recipient, scf_donor, sipp_donor, *, seed, time_period, **_):
+        del scf_donor, sipp_donor
+        calls.append(seed)
+        result = pd.DataFrame(
+            {
+                column: np.where(head_mask, 7.0, 0.0)
+                for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS
+            },
+            index=recipient.index,
+        )
+        result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
+            "schema_version": 2,
+            "seed": seed,
+            "time_period": time_period,
+            "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+        }
+        return result
+
+    monkeypatch.setattr(
+        scf_wealth_runtime, "impute_us_sipp_scf_financial_assets", fake_blend
+    )
+    out = with_us_scf_wealth_inputs(
+        frame,
+        seed=23,
+        time_period=TIME_PERIOD,
+        scf_donor=pd.DataFrame(),
+        sipp_donor=pd.DataFrame(),
+    )
+
+    assert calls == [23]
+    assert (out.table("person").loc[head_mask, "bank_account_assets"] == 7.0).all()
