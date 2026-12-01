@@ -8213,7 +8213,7 @@ def test_finalize_refuses_a_block_v1_run_whose_targets_ladder_is_not_the_staged_
     module.require_block_v1_targets_ladder(legacy, "e" * 64)
 
 
-# --- finalize and package read only the columns their checks read (1.7 · 2) ---
+# --- finalize and package read only the columns their checks read ---
 
 #: Columns some check reads only when the file stores them; the comparison
 #: below runs with and without them.

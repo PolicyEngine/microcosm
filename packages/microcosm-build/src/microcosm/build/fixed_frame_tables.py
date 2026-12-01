@@ -22,9 +22,9 @@ pickled block can only be read whole.
 table's columns, so that asking it for a stored column the read left out
 raises instead of finding the column absent.
 
-The reader came from PolicyEngine/microcosm#1822 (task 1.7 · 3); the
-scattered-row reads and the unloaded-column table are task 1.7 · 2's. This
-module is the one fixed-format reader the US build tools share.
+The reader came from PolicyEngine/microcosm#1822, which reads the staging
+H5 in parts to write the calibrated one; the ACS local-area release's qa,
+finalize and package stages read the calibrated H5 through it too.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ __all__ = [
     "FixedFrameLayoutError",
     "FixedFrameTableReader",
     "TableWithUnloadedColumns",
+    "checked_row_positions",
     "with_unloaded_columns",
 ]
 
@@ -289,28 +290,9 @@ class FixedFrameTableReader:
         return {column: values[column] for column in columns}
 
     def _checked_positions(self, positions) -> np.ndarray:
-        requested = np.asarray(positions)
-        refusal = ValueError(
-            f"{self._key!r} row positions must be a nonempty, strictly "
-            f"increasing set of its {self.nrows} rows."
+        return checked_row_positions(
+            positions, self.nrows, what=f"{self._key!r} row positions"
         )
-        if (
-            requested.ndim != 1
-            or not len(requested)
-            or not np.issubdtype(requested.dtype, np.integer)
-        ):
-            raise refusal
-        # Signed before any difference: np.diff wraps around for unsigned
-        # integers, and a value past the int64 range turns negative here.
-        wanted = requested.astype(np.int64)
-        if (
-            not np.array_equal(wanted, requested)
-            or int(wanted[0]) < 0
-            or int(wanted[-1]) >= self.nrows
-            or bool((np.diff(wanted) <= 0).any())
-        ):
-            raise refusal
-        return wanted
 
     def index_at(self, positions) -> pd.Index:
         """The row labels, as pandas reads them, of the rows at ``positions``.
@@ -326,9 +308,12 @@ class FixedFrameTableReader:
         """The rows at ``positions`` of row-readable ``columns``.
 
         ``positions`` is a strictly increasing integer array of row numbers.
-        Each block is read in row ranges of at most ``range_bytes`` that start
-        at a wanted row, so rows between two distant wanted rows are skipped.
-        The arrays are new and contiguous.
+        Each block is read in row ranges of at most ``range_bytes``, each
+        starting at a wanted row and ending at the last wanted row at the
+        latest, so rows between two distant wanted rows are skipped. Rows
+        between nearby wanted rows are read and dropped: a selection whose rows
+        are spread over the whole table reads most of it. The arrays are new
+        and contiguous.
         """
 
         wanted = self._checked_positions(positions)
@@ -351,10 +336,11 @@ class FixedFrameTableReader:
             window = max(1, self._range_bytes // row_bytes)
             for column, _ in block_columns:
                 values[column] = np.empty(len(wanted), dtype=block.dtype)
+            last_wanted = int(wanted[-1])
             first_index = 0
             while first_index < len(wanted):
                 window_start = int(wanted[first_index])
-                window_stop = min(window_start + window, self.nrows)
+                window_stop = min(window_start + window, last_wanted + 1)
                 stop_index = int(np.searchsorted(wanted, window_stop, side="left"))
                 rows = node[window_start:window_stop]
                 inside = wanted[first_index:stop_index] - window_start
@@ -458,6 +444,33 @@ def _refuse_repeats(key: str, columns: Sequence[str]) -> None:
     repeated = sorted({column for column in columns if list(columns).count(column) > 1})
     if repeated:
         raise ValueError(f"{key!r} columns asked for more than once: {repeated}.")
+
+
+def checked_row_positions(positions, count: int, *, what: str) -> np.ndarray:
+    """``positions`` as int64, if they are a nonempty, strictly increasing set
+    of integers in ``range(count)``; otherwise ``ValueError`` naming ``what``."""
+
+    requested = np.asarray(positions)
+    refusal = ValueError(
+        f"{what} must be a nonempty, strictly increasing set of the {count} rows."
+    )
+    if (
+        requested.ndim != 1
+        or not len(requested)
+        or not np.issubdtype(requested.dtype, np.integer)
+    ):
+        raise refusal
+    # Signed before any difference: np.diff wraps around for unsigned integers,
+    # and a value past the int64 range turns negative here.
+    wanted = requested.astype(np.int64)
+    if (
+        not np.array_equal(wanted, requested)
+        or int(wanted[0]) < 0
+        or int(wanted[-1]) >= count
+        or bool((np.diff(wanted) <= 0).any())
+    ):
+        raise refusal
+    return wanted
 
 
 class TableWithUnloadedColumns(pd.DataFrame):

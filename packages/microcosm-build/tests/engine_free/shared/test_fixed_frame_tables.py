@@ -4,8 +4,8 @@
 scattered rows of the number and Boolean arrays, from a table that
 ``put_frame_table`` wrote. These tests compare it with pandas itself, through
 ``read_frame_table``. The reader and most of these tests come from
-PolicyEngine/microcosm#1822 (task 1.7 · 3); the scattered-row reads and the
-unloaded-column table are task 1.7 · 2's.
+PolicyEngine/microcosm#1822; the scattered-row reads and the unloaded-column
+table were added for the ACS local-area qa, finalize and package stages.
 """
 
 from __future__ import annotations
@@ -360,7 +360,7 @@ def test_column_labels_name_is_read(tmp_path) -> None:
         assert FixedFrameTableReader(store, "person").columns_name == "variable"
 
 
-# --- Scattered rows (1.7 · 2) ------------------------------------------------
+# --- Scattered rows ------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -511,7 +511,7 @@ def test_reader_refuses_scattered_rows_of_a_pickled_column(tmp_path) -> None:
             reader.read_rows_at(["would_claim_wic"], np.array([0, 1]))
 
 
-# --- Tables that hold some of the stored columns (1.7 · 2) -------------------
+# --- Tables that hold some of the stored columns -------------------
 
 
 def test_unloaded_columns_raise_instead_of_reading_as_absent() -> None:

@@ -26,6 +26,7 @@ import pandas as pd
 from microcosm.build.fixed_frame_tables import (
     FixedFrameLayoutError,
     FixedFrameTableReader,
+    checked_row_positions,
     with_unloaded_columns,
 )
 from microcosm.build.serialization_dtypes import (
@@ -1318,7 +1319,10 @@ class LegacyCalibratedUSH5Households:
     string column in pandas' pyarrow-backed form, about 20 bytes a value, and
     each selection converts only its own rows to the whole load's Python-backed
     strings. Number and Boolean columns are read from the file for each
-    selection, only the selected rows.
+    selection, in row ranges from its first to its last selected row (at most
+    64 MiB of an array at a time), keeping only the selected rows; with persons
+    stored next to their household's other persons, that is about the
+    selection's own rows.
 
     A file with a table the fixed-format reader cannot read in parts is loaded
     whole, as before, and each selection is ``Frame.select`` on it.
@@ -1447,25 +1451,9 @@ class LegacyCalibratedUSH5Households:
         household row numbers.
         """
 
-        requested = np.asarray(household_positions)
-        refusal = ValueError(
-            "household positions must be a nonempty, strictly increasing "
-            f"set of the file's {self.n_households} household rows."
+        positions = checked_row_positions(
+            household_positions, self.n_households, what="household positions"
         )
-        if (
-            requested.ndim != 1
-            or not len(requested)
-            or not np.issubdtype(requested.dtype, np.integer)
-        ):
-            raise refusal
-        positions = requested.astype(np.int64)
-        if (
-            not np.array_equal(positions, requested)
-            or int(positions[0]) < 0
-            or int(positions[-1]) >= self.n_households
-            or bool((np.diff(positions) <= 0).any())
-        ):
-            raise refusal
         chosen = np.zeros(self.n_households, dtype=bool)
         chosen[positions] = True
         person_chosen = chosen[self._person_household_positions]
