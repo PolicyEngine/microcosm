@@ -23,6 +23,7 @@ from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.voluntary_filing import (
     SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256,
     SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES,
+    SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
     impute_us_voluntary_filing,
     impute_us_voluntary_filing_from_tables,
 )
@@ -222,21 +223,33 @@ def test_origin_tags_and_the_donor_column_are_required() -> None:
 
 
 def test_the_loader_verifies_the_pinned_file_it_is_given(monkeypatch, tmp_path) -> None:
-    calls: dict[str, object] = {}
+    """The shared December read verifies the file; the donor's own builder
+    turns its rows into filing tax units."""
 
-    def fake_load(path, **kwargs):
+    calls: dict[str, object] = {}
+    rows = object()
+
+    def fake_read(path, **kwargs):
         calls["path"] = path
         calls.update(kwargs)
+        return rows
+
+    def fake_build(person_rows):
+        assert person_rows is rows
         return _donor(4)
 
     monkeypatch.setattr(
-        acs_local_voluntary_filing, "load_sipp_2023_voluntary_filing_donor", fake_load
+        acs_local_voluntary_filing, "read_sipp_december_person_rows", fake_read
+    )
+    monkeypatch.setattr(
+        acs_local_voluntary_filing, "build_sipp_2023_voluntary_filing_donor", fake_build
     )
     source = tmp_path / "pu2023.csv"
     donor, identity = load_acs_local_voluntary_filing_donor(source)
     assert len(donor) == 4
     assert calls == {
         "path": Path(source),
+        "columns": SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
         "expected_sha256": SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256,
         "expected_size_bytes": SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES,
     }

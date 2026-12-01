@@ -788,6 +788,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "referencing" },
     { name = "scipy" },
+    { name = "threadpoolctl" },
 ]
 
 [package.optional-dependencies]
@@ -795,6 +796,7 @@ uk = [
     { name = "h5py" },
     { name = "microcosm-data", marker = "extra == 'extra-14-microcosm-data-uk'" },
     { name = "openpyxl" },
+    { name = "policyengine-core", version = "3.34.10", source = { registry = "https://pypi.org/simple" } },
     { name = "policyengine-uk" },
     { name = "tables" },
 ]
@@ -802,7 +804,7 @@ us = [
     { name = "h5py" },
     { name = "microcosm-data" },
     { name = "microunit" },
-    { name = "policyengine-core" },
+    { name = "policyengine-core", version = "3.36.1", source = { registry = "https://pypi.org/simple" } },
     { name = "policyengine-us" },
     { name = "tables" },
 ]
@@ -822,7 +824,7 @@ requires-dist = [
     { name = "microcosm-data", marker = "extra == 'uk'", editable = "packages/microcosm-data" },
     { name = "microcosm-data", marker = "extra == 'us'", editable = "packages/microcosm-data" },
     { name = "microcosm-diagnostics", editable = "packages/microcosm-diagnostics" },
-    { name = "microcosm-emitter-interface", specifier = ">=0.16.0,<1" },
+    { name = "microcosm-emitter-interface", specifier = ">=0.18.0,<1" },
     { name = "microcosm-fit", editable = "packages/microcosm-fit" },
     { name = "microcosm-frame", editable = "packages/microcosm-frame" },
     { name = "microcosm-graph", editable = "packages/microcosm-graph" },
@@ -830,8 +832,9 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "openpyxl", marker = "extra == 'uk'", specifier = ">=3.1" },
     { name = "pandas", specifier = ">=2" },
+    { name = "policyengine-core", marker = "extra == 'uk'", specifier = "==3.34.10" },
     { name = "policyengine-core", marker = "extra == 'us'", specifier = "==3.36.1" },
-    { name = "policyengine-uk", marker = "extra == 'uk'", specifier = ">=2.177.7" },
+    { name = "policyengine-uk", marker = "extra == 'uk'", specifier = ">=2.180.0" },
     { name = "policyengine-us", marker = "extra == 'us'", specifier = ">=2.145.3,<3" },
     { name = "pyarrow", specifier = ">=15" },
     { name = "pyyaml", specifier = ">=6" },
@@ -839,6 +842,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.13" },
     { name = "tables", marker = "extra == 'uk'", specifier = ">=3" },
     { name = "tables", marker = "extra == 'us'", specifier = ">=3" },
+    { name = "threadpoolctl", specifier = ">=3.6" },
 ]
 provides-extras = ["us", "uk"]
 
@@ -891,10 +895,11 @@ dependencies = [
 
 [package.optional-dependencies]
 uk = [
+    { name = "policyengine-core", version = "3.34.10", source = { registry = "https://pypi.org/simple" } },
     { name = "policyengine-uk" },
 ]
 us = [
-    { name = "policyengine-core" },
+    { name = "policyengine-core", version = "3.36.1", source = { registry = "https://pypi.org/simple" } },
     { name = "policyengine-us" },
 ]
 
@@ -909,8 +914,9 @@ requires-dist = [
     { name = "huggingface-hub", specifier = ">=0.20" },
     { name = "microcosm-diagnostics", editable = "packages/microcosm-diagnostics" },
     { name = "packaging", specifier = ">=24" },
+    { name = "policyengine-core", marker = "extra == 'uk'", specifier = "==3.34.10" },
     { name = "policyengine-core", marker = "extra == 'us'", specifier = "==3.36.1" },
-    { name = "policyengine-uk", marker = "extra == 'uk'", specifier = ">=2.177.7" },
+    { name = "policyengine-uk", marker = "extra == 'uk'", specifier = ">=2.180.0" },
     { name = "policyengine-us", marker = "extra == 'us'", specifier = ">=2.145.3,<3" },
 ]
 provides-extras = ["us", "uk"]
@@ -943,11 +949,11 @@ dev = [
 
 [[package]]
 name = "microcosm-emitter-interface"
-version = "0.16.0"
+version = "0.18.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/cc/ca/6f49fcf6a5f45dd229259a383db124b599e589bf280131aa10b0d925ff12/microcosm_emitter_interface-0.16.0.tar.gz", hash = "sha256:bee086a4cbf79652123829ebdb5904cd9d56504464c616a7836c9072f771fc88", size = 45455, upload-time = "2026-11-13T19:20:55.166Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/73/f0/f5ede1ef0654a96ccfbd7f73f68ad12c2bdc6553e441818089cbdd239c2f/microcosm_emitter_interface-0.18.0.tar.gz", hash = "sha256:7a14a21c23505683117caf757d0c3479166d89ffb9de905bfe91c889c85880c1", size = 53260, upload-time = "2026-11-26T17:54:40.936Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b5/21/c5302878edc48c1d81a8c6f299f77b4fd19bf2bd86d6b7d0efc419120ab1/microcosm_emitter_interface-0.16.0-py3-none-any.whl", hash = "sha256:3f187c72dd3f9412a7576040f1fed4029b404b34f750fbf0d4ec8e3292223b99", size = 72267, upload-time = "2026-11-13T19:20:53.867Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/aa/cd2b212c9d23a6cc614e4b80db398d75972a829345e46578388d9851776b/microcosm_emitter_interface-0.18.0-py3-none-any.whl", hash = "sha256:3bdccf340cbd6e72da3fc844fc97ac8586f571d32dc515bb0a9632c96eac4a91", size = 81824, upload-time = "2026-11-26T17:54:39.603Z" },
 ]
 
 [[package]]
@@ -997,10 +1003,11 @@ axiom = [
 ]
 policyengine = [
     { name = "microunit" },
-    { name = "policyengine-core" },
+    { name = "policyengine-core", version = "3.36.1", source = { registry = "https://pypi.org/simple" } },
     { name = "policyengine-us" },
 ]
 uk = [
+    { name = "policyengine-core", version = "3.34.10", source = { registry = "https://pypi.org/simple" } },
     { name = "policyengine-uk" },
 ]
 us = [
@@ -1022,7 +1029,8 @@ requires-dist = [
     { name = "numpy", specifier = ">=2" },
     { name = "pandas", specifier = ">=2.3" },
     { name = "policyengine-core", marker = "extra == 'policyengine'", specifier = "==3.36.1" },
-    { name = "policyengine-uk", marker = "extra == 'uk'", specifier = ">=2.177.7" },
+    { name = "policyengine-core", marker = "extra == 'uk'", specifier = "==3.34.10" },
+    { name = "policyengine-uk", marker = "extra == 'uk'", specifier = ">=2.180.0" },
     { name = "policyengine-us", marker = "extra == 'policyengine'", specifier = ">=2.145.3,<3" },
     { name = "tables", marker = "extra == 'axiom'", specifier = ">=3" },
 ]
@@ -1572,8 +1580,51 @@ wheels = [
 
 [[package]]
 name = "policyengine-core"
+version = "3.34.10"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+]
+dependencies = [
+    { name = "dpath" },
+    { name = "h5py" },
+    { name = "huggingface-hub" },
+    { name = "ipython" },
+    { name = "microdf-python" },
+    { name = "numexpr" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "plotly" },
+    { name = "psutil" },
+    { name = "pytest" },
+    { name = "pyvis" },
+    { name = "requests" },
+    { name = "sortedcontainers" },
+    { name = "standard-imghdr" },
+    { name = "wheel" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/39/15/8526adf38be5c96324f458886a2622704daec39b7e487899a7e922e299eb/policyengine_core-3.34.10.tar.gz", hash = "sha256:d232ddc415c3fa65bad31c0be25ff0f2c5826a5ae4cae10a47e6cd0a2102931d", size = 779988, upload-time = "2026-11-08T01:59:34.917Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ef/2e/b92cc4271bd5d02cc7830201316514cef91128861074cc5e06d6ac3c3dd2/policyengine_core-3.34.10-py3-none-any.whl", hash = "sha256:5045ed5e4d157eefab22bd285c8ba09e107f5c3a5a61e380fc2a85163259982a", size = 311145, upload-time = "2026-11-08T01:59:32.984Z" },
+]
+
+[[package]]
+name = "policyengine-core"
 version = "3.36.1"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+]
 dependencies = [
     { name = "dpath" },
     { name = "h5py" },
@@ -1599,17 +1650,17 @@ wheels = [
 
 [[package]]
 name = "policyengine-uk"
-version = "2.177.7"
+version = "2.180.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "microdf-python" },
-    { name = "policyengine-core" },
+    { name = "policyengine-core", version = "3.34.10", source = { registry = "https://pypi.org/simple" } },
     { name = "pydantic" },
     { name = "tables" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/52/43/1838e81e296fcaa5b817ebeafb21d1ef0867e265f70e13cd293fc8fa250a/policyengine_uk-2.177.7.tar.gz", hash = "sha256:f5ac7f95142f0bbf382459813d9899339ba69883421d24332274ef5537820964", size = 5026546, upload-time = "2026-11-10T16:33:19.136Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a5/7e/4edcee65996d4c88d70a15ee02908a726aa1141ee8239a1719e2d506c434/policyengine_uk-2.180.0.tar.gz", hash = "sha256:395fd5c03b61a4c051fcb4711acbfe212131657327c4bb66d01fd5bfaa2dd269", size = 5305116, upload-time = "2026-11-24T19:49:20.049Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/38/d3/29440b5fd3bb08d2844b5d41a1c90c204c2fd8f03b6825c5577438ea54d1/policyengine_uk-2.177.7-py3-none-any.whl", hash = "sha256:8a8693095e909be36a622ac00b3212215a3577daf413d004321f3f07ec6c1347", size = 7063207, upload-time = "2026-11-10T16:33:16.375Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/9e/a8ab950e772e48e0f480e7b18b1d320012ae593870f2d2377edf9f247d98/policyengine_uk-2.180.0-py3-none-any.whl", hash = "sha256:35a204eb5b30640136e43ef6065364e52c1c8496779cd8e04c96cef889c568f9", size = 7427562, upload-time = "2026-11-24T19:49:17.425Z" },
 ]
 
 [[package]]
@@ -1619,7 +1670,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "microdf-python" },
     { name = "pandas" },
-    { name = "policyengine-core" },
+    { name = "policyengine-core", version = "3.36.1", source = { registry = "https://pypi.org/simple" } },
     { name = "spm-calculator" },
     { name = "tables" },
     { name = "tqdm" },

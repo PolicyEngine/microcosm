@@ -479,6 +479,8 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
         block_ladder=None,
         # microcosm#454: the ESI premium is enforced by default.
         allow_esi_premium_gaps=False,
+        # The parser's default: no default-valued donor column is allowed (#922).
+        allow_default_donor_column=None,
     )
     base = SimpleNamespace(weights_for=lambda unit: SimpleNamespace(total=1.0))
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)

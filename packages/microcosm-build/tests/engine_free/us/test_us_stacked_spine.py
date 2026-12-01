@@ -3256,43 +3256,39 @@ def test_primary_qrf_worker_identity_memo_reuses_graph_and_clear_recomputes(
 @pytest.mark.parametrize(
     "name", ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS")
 )
-def test_primary_qrf_worker_identity_memo_binds_environment(
+def test_primary_qrf_worker_identity_memo_ignores_thread_controls(
     _worker_identity_memo_inputs,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
 ) -> None:
+    """Thread counts are recorded per binding, outside the cached identity."""
     _source, calls = _worker_identity_memo_inputs
     monkeypatch.setenv(name, "1")
-    first = worker_identity_module.primary_qrf_worker_semantic_identity()
+    first = worker_identity_module.primary_qrf_worker_execution_binding()
     monkeypatch.setenv(name, "3")
-    second = worker_identity_module.primary_qrf_worker_semantic_identity()
-    assert second is not first
-    assert first["environment"]["semantic_controls"][name]["resolved"] == 1
-    assert second["environment"]["semantic_controls"][name]["resolved"] == 3
-    assert worker_identity_module._canonical_sha256(
-        first
-    ) != worker_identity_module._canonical_sha256(second)
-    assert len(calls) == 2
-    monkeypatch.setenv(name, "1")
-    assert worker_identity_module.primary_qrf_worker_semantic_identity() is first
-    assert len(calls) == 2
+    second = worker_identity_module.primary_qrf_worker_execution_binding()
+    assert first["audit_thread_controls"][name]["resolved"] == 1
+    assert second["audit_thread_controls"][name]["resolved"] == 3
+    assert first["semantic_identity"] == second["semantic_identity"]
+    assert first["semantic_identity_sha256"] == second["semantic_identity_sha256"]
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(
     "name", ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS")
 )
 @pytest.mark.parametrize("value", ("0", "01", "invalid"))
-def test_primary_qrf_worker_identity_memo_refuses_invalid_environment(
+def test_primary_qrf_worker_binding_refuses_invalid_environment_before_attesting(
     _worker_identity_memo_inputs,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
     value: str,
 ) -> None:
-    monkeypatch.setenv(name, "1")
-    worker_identity_module.primary_qrf_worker_semantic_identity()
+    _source, calls = _worker_identity_memo_inputs
     monkeypatch.setenv(name, value)
     with pytest.raises(ValueError, match=name):
-        worker_identity_module.primary_qrf_worker_semantic_identity()
+        worker_identity_module.primary_qrf_worker_execution_binding()
+    assert calls == []
 
 
 def test_primary_qrf_worker_identity_memo_binds_lock(
@@ -3316,6 +3312,17 @@ def test_primary_qrf_worker_identity_memo_binds_lock(
             )
 
 
+def test_the_approved_uv_lock_digest_is_the_repository_lock_s() -> None:
+    """A worker started from this checkout refuses any other lock digest."""
+
+    repository_lock = Path(__file__).resolve().parents[5] / "uv.lock"
+    repository_lock_sha256 = hashlib.sha256(repository_lock.read_bytes()).hexdigest()
+    assert repository_lock_sha256 == worker_identity_module.APPROVED_UV_LOCK_SHA256, (
+        "uv.lock changed: set APPROVED_UV_LOCK_SHA256 in "
+        "microcosm.build.us_runtime.worker_identity to its new digest"
+    )
+
+
 def test_primary_qrf_worker_execution_binding_isolates_semantic_memo(
     _worker_identity_memo_inputs,
 ) -> None:
@@ -3336,11 +3343,7 @@ def test_primary_qrf_worker_execution_binding_isolates_semantic_memo(
 def test_worker_identity_session_prime_matches_pipeline_binding(
     _session_primary_qrf_worker_identities,
 ) -> None:
-    key = (
-        None,
-        worker_identity_module.os.environ.get("POPULACE_FIT_N_JOBS"),
-        worker_identity_module.os.environ.get("POPULACE_FIT_PREDICT_WORKERS"),
-    )
+    key = None
     memo = worker_identity_module._PRIMARY_QRF_WORKER_IDENTITY_CACHE
     assert key in memo
     first = memo[key]
@@ -3820,8 +3823,6 @@ def test_worker_transitive_source_identity_binds_actual_imported_package_resourc
         "uv_lock",
         "distribution_record",
         "environment_code",
-        "fit_jobs",
-        "predict_workers",
         "torch_backend_autoload",
         "python_dont_write_bytecode",
         "python_pycache_prefix",
@@ -3878,15 +3879,6 @@ def test_late_primary_worker_authentication_rejects_semantic_matrix(
         refresh_environment_code = True
     elif semantic_change == "environment_code":
         semantic["transitive_environment_code_sha256"] = "0" * 64
-    elif semantic_change == "fit_jobs":
-        semantic["environment"]["semantic_controls"]["POPULACE_FIT_N_JOBS"][
-            "resolved"
-        ] = 1
-    elif semantic_change == "predict_workers":
-        predict = semantic["environment"]["semantic_controls"][
-            "POPULACE_FIT_PREDICT_WORKERS"
-        ]
-        predict["resolved"] = int(predict["resolved"]) + 1
     elif semantic_change == "python_dont_write_bytecode":
         semantic["environment"]["overrides"]["PYTHONDONTWRITEBYTECODE"] = "0"
     elif semantic_change == "python_pycache_prefix":
@@ -4174,8 +4166,9 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "semantic_identity",
         "semantic_identity_sha256",
         "audit_aliases",
+        "audit_thread_controls",
     }
-    assert worker["schema_version"] == 1
+    assert worker["schema_version"] == 2
     semantic = worker["semantic_identity"]
     assert semantic["worker_module"]["name"] == (
         "microcosm.build.us_runtime.puf_qrf_worker"
@@ -4230,7 +4223,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "PYTHONDONTWRITEBYTECODE",
         "PYTHONPYCACHEPREFIX",
     ]
-    assert environment["semantic_controls"] == {
+    assert "semantic_controls" not in environment
+    assert worker["audit_thread_controls"] == {
         "POPULACE_FIT_N_JOBS": {"configured": None, "resolved": -1},
         "POPULACE_FIT_PREDICT_WORKERS": {
             "configured": "2",
@@ -4492,7 +4486,14 @@ def test_stacked_worker_first_torch_import_forces_autoload_off(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Exercise the stacked launch in a child with no preloaded parent packages."""
+    """Exercise the stacked launch in a child with no preloaded parent packages.
+
+    Loading the worker no longer imports torch (``microcosm.calibrate.solve``
+    imports it inside the functions that use it), so the child loads the worker
+    module, checks that torch is still absent, and then makes the process's
+    first torch import itself. The launcher's forced controls must be in effect
+    before the worker module sets its own device-backend override.
+    """
 
     import subprocess
 
@@ -4536,7 +4537,7 @@ def test_stacked_worker_first_torch_import_forces_autoload_off(
         ),
     )
     # Keep the real chain's subprocess argv/environment assembly; replace only
-    # the model/checkpoint work, which the first-import probe never reaches.
+    # the model/checkpoint work, which the probe never runs.
     monkeypatch.setattr(
         chain_module,
         "_load_manifest",
@@ -4552,18 +4553,20 @@ def test_stacked_worker_first_torch_import_forces_autoload_off(
     launch_prefixes: list[Path] = []
     script = r"""
 import builtins
+import importlib
 import json
 import os
-import runpy
 import sys
 
 assert "torch" not in sys.modules
 assert "microcosm.build" not in sys.modules
+launcher_autoload = os.environ.get("TORCH_DEVICE_BACKEND_AUTOLOAD")
 original_import = builtins.__import__
 
 def record_first_torch_import(name, *args, **kwargs):
     if name == "torch" or name.startswith("torch."):
         print("FIRST_TORCH_IMPORT=" + json.dumps({
+            "launcher_autoload": launcher_autoload,
             "autoload": os.environ.get("TORCH_DEVICE_BACKEND_AUTOLOAD"),
             "worker_loaded": "microcosm.build.us_runtime.puf_qrf_worker" in sys.modules,
             "pycache_prefix": sys.pycache_prefix,
@@ -4574,8 +4577,11 @@ def record_first_torch_import(name, *args, **kwargs):
 
 builtins.__import__ = record_first_torch_import
 sys.argv = [sys.argv[1], *sys.argv[2:]]
-runpy.run_module("microcosm.build.us_runtime.puf_qrf_worker", run_name="__main__")
-raise AssertionError("worker never imported torch")
+importlib.import_module("microcosm.build.us_runtime.puf_qrf_worker")
+if "torch" in sys.modules:
+    raise AssertionError("loading the worker imported torch")
+import torch  # noqa: E402,F401 - the process's first torch import, recorded above
+raise AssertionError("the first torch import was not recorded")
 """
 
     def launch_probe(argv: list[str], **kwargs):
@@ -4627,8 +4633,9 @@ raise AssertionError("worker never imported torch")
     assert len(launch_prefixes) == 1
     assert observed == [
         {
+            "launcher_autoload": "0",
             "autoload": "0",
-            "worker_loaded": False,
+            "worker_loaded": True,
             "pycache_prefix": str(launch_prefixes[0]),
             "dont_write_bytecode": 1,
         }

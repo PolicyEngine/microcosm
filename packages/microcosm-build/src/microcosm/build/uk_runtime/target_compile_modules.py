@@ -20,11 +20,22 @@ hierarchy classes the compiled surface is built from (with
 ``microcosm.calibrate.target``, which the registry imports). The transport
 compile modules already hashed those three.
 
-The exclusions cover only the listed modules' own imports. A second test
-walks every module each target and problem kernel hashes, its own module and
-the modules hashed beside this tuple included, and records the imports no
-review has classified yet (microcosm#1497). This module is not hashed, so an
-edit to a reason re-keys nothing; an edit to the tuple re-keys the kernels.
+The exclusions cover only the listed modules' own imports, and keep a module
+off the list, not out of a kernel's hash. Each target and problem kernel also
+hashes, beside this tuple, every first-party module its own code computes
+through, some of the excluded ones among them: the derived binding rule in
+test_uk_graph holds each kernel's hash to that, in place of the per-kernel
+import record microcosm#1497 kept (microcosm#931). This module is not hashed,
+so an edit to a reason re-keys nothing; an edit to the tuple re-keys the
+kernels.
+
+``UK_FULL_PROBLEM_LOSS_WEIGHT_MODULE_NAMES`` is a second tuple of the same
+kind: the modules whose source decides the loss weights and loss scales that
+``uk.full.problem@1`` binds. That kernel alone hashes them, beside the target
+modules. They are named here, not imported by ``graph_targets`` at module
+level, because the target and selection kernels share that module and run
+none of this code (microcosm#1729); the measures kernel hashes the one of them
+it computes through, ``local_rowwise``, by its own import (microcosm#931).
 """
 
 from __future__ import annotations
@@ -40,6 +51,7 @@ UK_TARGET_COMPILE_MODULE_NAMES: tuple[str, ...] = (
     "microcosm.build.target_materialization",
     "microcosm.build.target_reference_authoring",
     "microcosm.build.uk_runtime.bus_fare_pricing",
+    "microcosm.build.uk_runtime.centax_childcare_parents",
     "microcosm.build.uk_runtime.cgt_calibration",
     "microcosm.build.uk_runtime.chronicle_feed",
     "microcosm.build.uk_runtime.council_tax_constants",
@@ -70,6 +82,11 @@ UK_TARGET_COMPILE_MODULE_NAMES: tuple[str, ...] = (
     "microcosm.calibrate.hierarchy",
     "microcosm.calibrate.registry",
     "microcosm.calibrate.target",
+    # The dense measure step corrects each per-clone engine block to the
+    # pool's share denominator and judges the whole-population formulas it
+    # runs with these, against the UK declaration (microcosm#931).
+    "microcosm.frame.adapters.engine_population",
+    "microcosm.frame.adapters.policyengine_uk_population",
 )
 
 EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
@@ -148,6 +165,40 @@ EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
         ),
     }
 )
+
+
+#: The modules whose source decides the loss weights and scales of the full
+#: problem, in the order ``uk.full.problem@1`` hashes them:
+#:
+#: - ``local_rowwise.prepare_uk_full_solve`` builds the weights from the rules
+#:   in ``target_weights`` and ``national_doctrine`` (microcosm#1124);
+#: - ``target_weights`` reads the UK-wide geography codes from
+#:   ``geography_constants``;
+#: - the loss scales the problem stores come from
+#:   ``calibrate.solve.default_target_loss_scales`` (microcosm#1492). All of
+#:   ``calibrate.solve`` is hashed: ``calibrate.adam@1``, whose hash every UK
+#:   solve kernel embeds, already hashes it, so an edit there re-solves anyway
+#:   and re-keys only the problem besides;
+#: - the arithmetic of every rule is the shared
+#:   ``calibrate.target_loss_rules`` (microcosm#1729), which ``target_weights``
+#:   and ``national_doctrine`` call.
+UK_FULL_PROBLEM_LOSS_WEIGHT_MODULE_NAMES: tuple[str, ...] = (
+    "microcosm.build.uk_runtime.local_rowwise",
+    "microcosm.build.uk_runtime.national_doctrine",
+    "microcosm.build.uk_runtime.target_weights",
+    "microcosm.calibrate.geography_constants",
+    "microcosm.calibrate.solve",
+    "microcosm.calibrate.target_loss_rules",
+)
+
+
+def uk_full_problem_loss_weight_modules() -> tuple[ModuleType, ...]:
+    """The modules of :data:`UK_FULL_PROBLEM_LOSS_WEIGHT_MODULE_NAMES`, imported."""
+
+    return tuple(
+        importlib.import_module(name)
+        for name in UK_FULL_PROBLEM_LOSS_WEIGHT_MODULE_NAMES
+    )
 
 
 def uk_target_compile_modules() -> tuple[ModuleType, ...]:

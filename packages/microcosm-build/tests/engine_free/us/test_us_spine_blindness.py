@@ -413,7 +413,15 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "gate_shadow.py",
         "geography_ladder.py",
         "hours_worked.py",
+        # Lists the engine columns a household pass reads, from the installed
+        # policyengine-us; reads no frame and treats no population.
+        "household_pass_inputs.py",
         "h5_io.py",  # US artifact I/O; no population treatment.
+        # Household batches for the release's policyengine-us passes: the
+        # partition, the frame checks, the population-aggregate refusal and
+        # engine release; reads no spine or support-channel column and applies
+        # no population treatment.
+        "household_batches.py",
         "immigration.py",
         "input_mass.py",
         "l0_refit_export.py",
@@ -429,6 +437,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reviewed held-out population-structure diagnostic over the written
         # H5; no population treatment.
         "population_structure_holdout.py",
+        # Picklable descriptions of the release's post-export scoring requests
+        # and the reforms they carry; reads no frame and treats no population.
+        "post_export_requests.py",
         "pregnancy.py",
         # Pinned-archive sidecar restore (PAW_TYP); no population treatment.
         "public_assistance_type_source.py",
@@ -469,6 +480,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # stage shaped like scf_auto_loans.
         "scf_education_debt.py",
         "scf_wealth.py",
+        # Reads the December rows of the SIPP person file once for the five
+        # SIPP donor builders; reads no frame and treats no population.
+        "sipp_december_person_rows.py",
         "sipp_financial_assets.py",
         "sipp_tips.py",
         "sipp_vehicles.py",
@@ -477,6 +491,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "snap_take_up.py",
         "source_coverage.py",
         "source_runtime.py",
+        # Restamped-fact period correction over compiled target specs
+        # (chronicle#117); reads Ledger facts only, no population treatment.
+        "source_vintage.py",
         "sources.py",
         "spine_agreement.py",
         "spine_assembly.py",
@@ -3992,8 +4009,10 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # --location-rule block_v1 household location reaches (#696). 86 adds
         # battery_bindings.py, gate_scopes.py and gate_shadow.py, the gate
         # battery the pool runs in shadow beside its gates (#1585 item 11).
-        assert len(runtime_graph) == 86, (
-            f"{tool.name} must reach the pinned 86-module runtime graph; "
+        # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
+        # read that sipp_financial_assets.py now builds its donor from.
+        assert len(runtime_graph) == 87, (
+            f"{tool.name} must reach the pinned 87-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

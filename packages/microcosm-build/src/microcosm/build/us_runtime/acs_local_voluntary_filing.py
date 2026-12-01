@@ -12,7 +12,9 @@ tax units and fills only missing cells:
 
 - **Model.** The weighted QRF on the pinned full SIPP 2023 file's December
   filing answers at source-tax-unit grain
-  (:func:`~microcosm.build.us_runtime.voluntary_filing.load_sipp_2023_voluntary_filing_donor`),
+  (:func:`~microcosm.build.us_runtime.voluntary_filing.build_sipp_2023_voluntary_filing_donor`
+  on the shared December read,
+  :func:`~microcosm.build.us_runtime.sipp_december_person_rows.read_sipp_december_person_rows`),
   with its five predictors, forest size and the build seed, through
   :func:`~microcosm.build.us_runtime.voluntary_filing.impute_us_voluntary_filing_from_tables`.
   It reads the same file the staging already verifies for the SSI disability
@@ -44,6 +46,9 @@ import pandas as pd
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
+from microcosm.build.us_runtime.sipp_december_person_rows import (
+    read_sipp_december_person_rows,
+)
 from microcosm.build.us_runtime.voluntary_filing import (
     SIPP_2023_VOLUNTARY_FILING_DONOR_REVISION,
     SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256,
@@ -51,11 +56,12 @@ from microcosm.build.us_runtime.voluntary_filing import (
     SIPP_2023_VOLUNTARY_FILING_DONOR_URL,
     SIPP_VOLUNTARY_FILING_MODEL_PREDICTORS,
     SIPP_VOLUNTARY_FILING_N_ESTIMATORS,
+    SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
     US_VOLUNTARY_FILING_OUTPUT_COLUMNS,
     US_VOLUNTARY_FILING_STAGE_NAME,
     VOLUNTARY_FILING_ARCHIVED_DERIVATION_URL,
+    build_sipp_2023_voluntary_filing_donor,
     impute_us_voluntary_filing_from_tables,
-    load_sipp_2023_voluntary_filing_donor,
     us_voluntary_filing_stage_spec,
 )
 from microcosm.frame import Frame
@@ -104,11 +110,14 @@ def load_acs_local_voluntary_filing_donor(
     """
 
     source = Path(path)
-    donor = load_sipp_2023_voluntary_filing_donor(
+    person_rows = read_sipp_december_person_rows(
         source,
+        columns=SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
         expected_sha256=SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256,
         expected_size_bytes=SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES,
     )
+    donor = build_sipp_2023_voluntary_filing_donor(person_rows)
+    del person_rows
     return donor, {
         "path": str(source.resolve()),
         "url": SIPP_2023_VOLUNTARY_FILING_DONOR_URL,

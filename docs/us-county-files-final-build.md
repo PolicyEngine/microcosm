@@ -16,9 +16,16 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 - Memory: 128 GiB. Peaks on the 17 November proof of concept: R1 48.0 GiB,
   the AGI check 40.7 GiB, R2 materialize 59.7 GiB, calibrate 47.7 GiB. Earlier
   full materialize runs peaked at 75.6 to 93.9 GB ([the rung doc](us-acs-local-county-rung.md)).
-  Run nothing heavy beside it.
-- Disk: keep 60 GB free. The staging H5 is about 11.5 GB and the calibrated
-  file about 10.6 GB.
+  Run nothing heavy beside it. The proof of concept's donor had 57,240
+  households; the national built at `12693b9db` is dense, with 345,942, so
+  the pooled file has about 18% more households and every stage runs longer
+  and peaks higher. R1 most of all: its QRF fits train on about six times as
+  many donor households, and the QRF keeps full leaves for continuous
+  targets, so the proof of concept's 48 GiB and about 4 hours do not bound
+  it.
+- Disk: keep about 100 GB free. On the proof of concept the staging H5 was
+  about 11.5 GB and the calibrated file about 10.6 GB; with this donor each is
+  larger, and package writes a copy of the release.
 - Checkout: a clean worktree at the commit María names, outside which `$RUN`
   and every log live. R2 records the commit, and package refuses a dirty tree
   (an untracked file counts). Run `uv sync --python 3.14 --all-packages
@@ -29,6 +36,7 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 
 ```bash
 export RUN=/abs/path/county-files-final                    # outside the checkout
+export ACS_INPUTS=/abs/path/acs-pums-archives              # outside the checkout
 export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build's H5
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
@@ -51,14 +59,19 @@ export PYTHONUNBUFFERED=1
   `3e9d3a0694e8ca7e31ed5319c3ceb1bde92b12e0` (about 8 minutes), or copy them
   from the staging dataset's `inputs/`. Either way the loader checks the
   digest.
-- R1 fetches the pinned ACS PUMS archives into `--inputs-dir` and the pinned
-  SIPP 2023 file (3.73 GB) into its cache on first use.
+- R1 fetches the pinned ACS PUMS archives into `$ACS_INPUTS` (its
+  `--inputs-dir`) and the pinned SIPP 2023 file (3.73 GB) into its cache
+  under `~/.cache/microcosm` on first use. Keep `$ACS_INPUTS` outside the
+  checkout, as `$RUN` is: a file anywhere in the checkout but its
+  git-ignored `inputs/` folder makes the tree dirty, and R2's clean-tree
+  checks and package then refuse.
 
 ## 3. Before you start
 
 Two data entries, both María's rulings, must be committed before R2's
 calibrate starts. Calibrate fixes the commit that package accepts, so commit
-them before calibrate, never while it runs:
+them before calibrate, never while it runs. Both are in for the published
+national `populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`:
 
 - the reviewed-fill register re-reviewed on 2.145.3 (microcosm#1675),
   with `reviewed_against` at the installed engine. Finalize refuses without
@@ -66,14 +79,18 @@ them before calibrate, never while it runs:
 - the national donor's entry in `REVIEWED_DONOR_LINEAGES`
   (`tools/build_us_acs_local_release.py`), from the review below. Calibrate
   refuses the staging without it, and finalize does again. R1 and
-  materialize do not need it, so they can run while the donor's evidence is
-  reviewed.
+  materialize do not need it, so for another national donor they can run
+  while its evidence is reviewed.
 
 ### The donor's lineage review
 
 R2's inherited limitations describe the Build O donor. For a new national
 build, each one is kept or dropped from that build's own evidence, one ruling
-per item. The entry lists the ones that hold; the release drops the others:
+per item. The entry maps each one that holds to the reason that evidence
+gives, which the release writes in place of the Build O text; the release
+drops the others. For the national built at `12693b9db` the
+miscellaneous-income loss side and the tip-return count hold, and the build
+is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 
 - `ssi_aged_band_collapse_inherited` (microcosm#507): the aged SSI
   baseline. Compare the build's weighted SSI recipients aged 65 and over with
@@ -94,7 +111,7 @@ per item. The entry lists the ones that hold; the release drops the others:
 
 ## 4. Steps
 
-### Step 1: R1, the staging (about 4 hours)
+### Step 1: R1, the staging (4 hours or more)
 
 ```bash
 POPULACE_ACS_POOL_PEAK_LIMIT_BYTES=100000000000 \
@@ -103,7 +120,7 @@ uv run --no-sync python tools/build_us_acs_multispine_base.py \
   --base-h5 "$DONOR_H5" --donor-release-manifest "$DONOR_MANIFEST" \
   --out-h5 "$RUN/acs_multispine_staging.h5" \
   --summary "$RUN/acs_multispine_staging.summary.json" \
-  --inputs-dir <ACS archive cache> --puma-ladder "$LADDER" \
+  --inputs-dir "$ACS_INPUTS" --puma-ladder "$LADDER" \
   --period 2024 --seed 0 --geography-seed 0 --acs-share 0.5 \
   --n-estimators 32 --max-targets-per-fit 8 --chunksize 100000 \
   --donor-channel auto --location-rule legacy \
@@ -145,22 +162,27 @@ uv run --no-sync python tools/check_us_acs_county_agi_support.py \
   moves, its SOI support included. Exit 2 or 3 names the counties R2 would
   refuse. Stop and send both reports.
 
-### Step 3: R2, the 2024 county release (about 4.5 hours)
+### Step 3: R2, the 2024 county release (about 5 hours or more)
 
 ```bash
-R2="uv run --no-sync python tools/build_us_acs_local_release.py"
-C="--staging-h5 $RUN/acs_multispine_staging.h5 --staging-summary $RUN/acs_multispine_staging.summary.json \
-   --checkpoint-dir $RUN/checkpoints --ladder $LADDER --out-h5 $RUN/populace_us_2024_acs_local.h5 \
-   --families snap,medicaid,soi --geographies state,cd,county --soi-mode state_county \
-   --county-column county_fips_2023 --county-holdout-fraction 0.1 --county-holdout-salt acs-local-county-v1 \
-   --county-min-support 3 --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0"
+r2() {
+  uv run --no-sync python tools/build_us_acs_local_release.py "$@" \
+    --staging-h5 "$RUN/acs_multispine_staging.h5" \
+    --staging-summary "$RUN/acs_multispine_staging.summary.json" \
+    --checkpoint-dir "$RUN/checkpoints" --ladder "$LADDER" \
+    --out-h5 "$RUN/populace_us_2024_acs_local.h5" \
+    --families snap,medicaid,soi --geographies state,cd,county --soi-mode state_county \
+    --county-column county_fips_2023 --county-holdout-fraction 0.1 \
+    --county-holdout-salt acs-local-county-v1 --county-min-support 3 \
+    --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0
+}
 clean() { test -z "$(git status --porcelain)" || { git status --porcelain; echo "dirty tree"; return 1; }; }
-clean && $R2 --stage materialize $C --feed "$FEED" --feed-sha256 "$FEED_SHA256" \
+clean && r2 --stage materialize --feed "$FEED" --feed-sha256 "$FEED_SHA256" \
   --county-facts "$COUNTY_FACTS" --county-facts-sha256 "$COUNTY_FACTS_SHA256" --sample-fraction 1.0
-clean && $R2 --stage calibrate $C
-$R2 --stage qa $C
-$R2 --stage finalize $C
-clean && $R2 --stage package $C --out "$RUN/release"
+clean && r2 --stage calibrate
+r2 --stage qa
+r2 --stage finalize
+clean && r2 --stage package --out "$RUN/release"
 ```
 
 - Materialize refuses a staging made on another engine in its first
@@ -179,6 +201,8 @@ clean && $R2 --stage package $C --out "$RUN/release"
   check before calibrate then holds, and calibrate refuses a donor without
   its entry before it solves.
 - One stage per process, so a stop resumes at its stage.
+- `r2` and `clean` are shell functions, so the block runs the same in bash
+  and zsh, the macOS default shell.
 
 ### Step 4: the publisher's preflight (seconds; publishes nothing)
 

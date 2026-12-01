@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_spec_engine_loader.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from test_support.microcosm_build.spec_engine_loader import *
 
 
@@ -32,8 +33,21 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # kernels' bytes too.
     # microcosm#1641's docstring and comment wording in solve and ssi_take_up
     # moves it again.
+    # The in-place QRF leaf array moves the fit kernels' bytes again.
+    # The ACS transfer fitting and drawing one QRF target at a time moves it
+    # again (acs_transfer's attested bytes; no draw changes).
+    # The QRF draw's default thread count, joblib.cpu_count() in
+    # microcosm.fit.qrf, moves the fit kernels' bytes again.
+    # calibrate's return_frame option in solve moves it again.
+    # microcosm#1686's shared SIPP person-file read moves it again.
+    # The SIPP 2023 donor download tag and the financial-asset cache lookup
+    # move it again.
+    # Importing torch inside the solve functions that use it, and the QRF chain
+    # passing its workers a lock-file check record, move it again.
+    # #931's additions to stochastic_assignment move it again.
+    # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
     assert first.spec_sha256 == (
-        "18d8a98e67b84f2f35eab47288bd3ee01bedab57164d56ec762d1f90fb42be92"
+        "ce55624f362317e6063fdac9e267e223ce7a340d60d5da815e50eedbd159ac60"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
@@ -77,7 +91,9 @@ def test_loads_typed_domains_injects_defaults_and_emits_valid_lock(tmp_path) -> 
     assert spec.spec_binding.attestation == "mirror-attested"
     lock = bundle_lock_payload(spec)
     load_schema_registry().validate(lock, "locks.schema.json#/$defs/bundle_lock")
-    assert bundle_lock_bytes(spec) == bundle_lock_bytes(spec)
+    emitted = bundle_lock_bytes(spec)
+    assert emitted == canonical_json_bytes(lock)
+    assert bundle_lock_bytes(spec) == emitted
     assert spec.seed_protocol is LEGACY_V1_PROTOCOL
     assert lock["seed_protocol"] == spec.seed_protocol.to_wire()
 

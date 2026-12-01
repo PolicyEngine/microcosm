@@ -98,15 +98,23 @@ def _frame(*, with_nulls: bool) -> Frame:
     )
 
 
+def _stage_filled_columns(check, release) -> set[str]:
+    return {
+        column
+        for _entity, column in check.reviewed_fills.stage_filled_never_default(release)
+    }
+
+
 def test_no_column_an_r2_stage_fills_is_an_agi_input() -> None:
     """The check holds back a null stage-filled column on ACS rows because
     the AGI does not read it in R2's year; an engine release whose AGI read
     one would make the check refuse a staging file R2 accepts (review of
     #1660). The closure follows reads inside the engine's helper functions:
     the self-employed health insurance deduction reads its two Form 7206
-    inputs only in the module-level ``form_7206_line_13`` (microcosm#1675)."""
-
-    from policyengine_us import CountryTaxBenefitSystem
+    inputs only in the module-level ``form_7206_line_13`` (microcosm#1675).
+    policyengine-us 2.145.3's closure reaches stage-filled columns only
+    through formulas that read nothing in R2's year: the 2020 charitable
+    deduction, and the behavioral responses in a pass without a reform."""
 
     from microcosm.frame.adapters.policyengine_us import (
         PolicyEngineUSVariableMetadataIndex,
@@ -114,14 +122,13 @@ def test_no_column_an_r2_stage_fills_is_an_agi_input() -> None:
 
     check = _check()
     release = check._release_tool()
-    unread = check.unread_variables(release.PERIOD, system=CountryTaxBenefitSystem())
     inputs = check.agi_engine_inputs(
-        PolicyEngineUSVariableMetadataIndex(follow_helpers=True), unread=unread
+        PolicyEngineUSVariableMetadataIndex(follow_helpers=True), release.PERIOD
     )
     gapped = check.agi_engine_inputs(
-        PolicyEngineUSVariableMetadataIndex(), unread=unread
+        PolicyEngineUSVariableMetadataIndex(), release.PERIOD
     )
-    stage_filled = check.reviewed_fills.stage_filled_never_default(release)
+    stage_filled = _stage_filled_columns(check, release)
 
     assert "employment_income_before_lsr" in inputs
     form_7206 = {
@@ -130,18 +137,187 @@ def test_no_column_an_r2_stage_fills_is_an_agi_input() -> None:
     }
     assert form_7206 <= inputs - gapped
     assert stage_filled
-    assert inputs.isdisjoint(column for _entity, column in stage_filled)
+    assert inputs.isdisjoint(stage_filled)
 
 
-def test_the_closure_stops_at_the_behavioral_responses_a_pass_without_a_reform_skips() -> (
-    None
-):
+def test_the_years_a_formula_reads_in_come_from_the_engine() -> None:
+    """charitable_contributions_ald, the 2020 deduction for non-itemizers,
+    reads the itemization choice in exactly the years whose above-the-line
+    deductions list it, and in such a year AGI reads stage-filled take-up
+    columns through it."""
+
+    from policyengine_core.periods import period as engine_period
+    from policyengine_us import CountryTaxBenefitSystem
+
+    from microcosm.frame.adapters.policyengine_us import (
+        PolicyEngineUSVariableMetadataIndex,
+    )
+
+    check = _check()
+    release = check._release_tool()
+    system = CountryTaxBenefitSystem()
+    deduction = system.variables["charitable_contributions_ald"]
+    years = range(2015, int(release.PERIOD) + 1)
+    listed = [
+        year
+        for year in years
+        if "charitable_contributions_ald"
+        in system.parameters(f"{year}-01-01").gov.irs.ald.deductions
+    ]
+    reading = [
+        year
+        for year in years
+        if not check._reads_nothing(
+            deduction, engine_period(str(year)), system.parameters
+        )
+    ]
+
+    assert listed
+    assert reading == listed
+    index = PolicyEngineUSVariableMetadataIndex()
+    stage_filled = _stage_filled_columns(check, release)
+    assert check.agi_engine_inputs(index, listed[0], system=system) & stage_filled
+    assert check.agi_engine_inputs(index, release.PERIOD, system=system).isdisjoint(
+        stage_filled
+    )
+
+
+def test_agi_computes_no_stage_filled_column_in_r2_s_year() -> None:
+    """The engine's own trace of a household's AGI in R2's year, in a state
+    whose cash assistance reads housing assistance, computes none of the
+    columns the check holds back."""
+
+    from policyengine_us import Simulation
+
+    check = _check()
+    release = check._release_tool()
+    year = int(release.PERIOD)
+    members = ["head", "spouse", "child"]
+    simulation = Simulation(
+        situation={
+            "people": {
+                "head": {
+                    "age": {year: 70},
+                    "employment_income": {year: 30_000},
+                    "social_security": {year: 12_000},
+                    "charitable_cash_donations": {year: 500},
+                },
+                "spouse": {
+                    "age": {year: 66},
+                    "self_employment_income": {year: 8_000},
+                },
+                "child": {"age": {year: 10}},
+            },
+            "tax_units": {"tax_unit": {"members": members}},
+            "spm_units": {"spm_unit": {"members": members}},
+            "families": {"family": {"members": members}},
+            "marital_units": {
+                "couple": {"members": ["head", "spouse"]},
+                "child": {"members": ["child"]},
+            },
+            "households": {
+                "household": {"members": members, "state_name": {year: "CT"}}
+            },
+        }
+    )
+    simulation.trace = True
+    simulation.calculate(check.AGI_VARIABLE, year)
+    computed: set[str] = set()
+    nodes = list(simulation.tracer.trees)
+    while nodes:
+        node = nodes.pop()
+        computed.add(node.name)
+        nodes.extend(node.children)
+
+    assert check.AGI_VARIABLE in computed
+    assert computed.isdisjoint(_stage_filled_columns(check, release))
+
+
+def test_a_formula_that_returns_before_reading_passes_on_no_read() -> None:
+    """A probed formula runs on a population that refuses reads. One that
+    returns first passes on only its defined_for variable; one that reads,
+    hides the refusal or fails passes on all its reads."""
+
+    from types import SimpleNamespace
+
+    check = _check()
+
+    def gated(population, period, parameters):
+        if not parameters(period).active:
+            return 0
+        return population("flag", period)
+
+    def hiding(population, period, parameters):
+        try:
+            return population("hidden", period)
+        except Exception:
+            return 0
+
+    def failing(population, period, parameters):
+        raise ValueError("no such parameter")
+
+    def variable(formula, defined_for=None):
+        return SimpleNamespace(
+            get_formula=lambda period: formula,
+            adds=None,
+            subtracts=None,
+            definition_period="year",
+            defined_for=defined_for,
+        )
+
+    system = SimpleNamespace(
+        variables={
+            "adjusted_gross_income": variable(
+                lambda population, period, parameters: population("gated", period)
+            ),
+            "gated": variable(gated, defined_for="eligible"),
+            "hiding": variable(hiding),
+            "failing": variable(failing),
+        },
+        parameters=lambda period: SimpleNamespace(active=period.start.year == 2020),
+    )
+    closure = SimpleNamespace(
+        root="adjusted_gross_income",
+        formula_nodes=("adjusted_gross_income", "failing", "gated", "hiding"),
+        input_leaves=("eligible", "flag", "hidden", "other", "wages"),
+        edges=(
+            ("adjusted_gross_income", "failing"),
+            ("adjusted_gross_income", "gated"),
+            ("adjusted_gross_income", "hiding"),
+            ("adjusted_gross_income", "wages"),
+            ("failing", "other"),
+            ("gated", "eligible"),
+            ("gated", "flag"),
+            ("hiding", "hidden"),
+        ),
+    )
+    index = SimpleNamespace(variable_dependency_closure=lambda name: closure)
+
+    assert check.agi_engine_inputs(index, 2024, system=system) == {
+        "eligible",
+        "hidden",
+        "other",
+        "wages",
+    }
+    assert check.agi_engine_inputs(index, 2020, system=system) == {
+        "eligible",
+        "flag",
+        "hidden",
+        "other",
+        "wages",
+    }
+
+
+def test_the_behavioral_responses_read_nothing_in_a_pass_without_a_reform() -> None:
     """Through the engine's ``get_behavioral_response_measurements`` helper,
     the behavioral responses read ``household_net_income``, and through it
     the take-up flags R2's stages fill. An engine pass without a reform has no
     baseline, so the responses return 0 before reading anything and the labor
-    supply elasticity effects are never computed (microcosm#1675)."""
+    supply elasticity effects are never computed (microcosm#1675). The check's
+    probe runs them as such a pass does, so their reads drop out of the AGI's
+    inputs in R2's year."""
 
+    from policyengine_core.periods import period as engine_period
     from policyengine_us import CountryTaxBenefitSystem, Simulation
 
     from microcosm.frame.adapters.policyengine_us import (
@@ -152,21 +328,18 @@ def test_the_closure_stops_at_the_behavioral_responses_a_pass_without_a_reform_s
     release = check._release_tool()
     system = CountryTaxBenefitSystem()
     index = PolicyEngineUSVariableMetadataIndex(follow_helpers=True)
-    stage_filled = {
-        column
-        for _entity, column in check.reviewed_fills.stage_filled_never_default(release)
-    }
-    deductions = check.unread_deductions(release.PERIOD, system=system)
-    through_responses = check.agi_engine_inputs(index, unread=deductions)
-    assert not through_responses.isdisjoint(stage_filled)
-    assert check.unread_variables(release.PERIOD, system=system) == (
-        *deductions,
-        *check.NO_REFORM_UNREAD,
+    stage_filled = _stage_filled_columns(check, release)
+    assert not check.agi_engine_inputs(index).isdisjoint(stage_filled)
+    assert check.agi_engine_inputs(index, release.PERIOD, system=system).isdisjoint(
+        stage_filled
     )
-    stopped = check.agi_engine_inputs(
-        index, unread=check.unread_variables(release.PERIOD, system=system)
-    )
-    assert stopped.isdisjoint(stage_filled)
+    year = engine_period(str(release.PERIOD))
+    for name in (
+        "labor_supply_behavioral_response",
+        "capital_gains_behavioral_response",
+    ):
+        variable = system.variables[name]
+        assert check._reads_nothing(variable, year, system.parameters), name
 
     y = str(release.PERIOD)
     members = {"members": ["filer"]}
@@ -200,28 +373,15 @@ def test_the_closure_stops_at_the_behavioral_responses_a_pass_without_a_reform_s
         assert simulation.get_holder(name).get_known_periods() == [], name
 
 
-def test_the_closure_stops_only_at_a_deduction_whose_year_does_not_list_it() -> None:
+def test_the_charitable_deduction_counts_only_in_a_year_that_lists_it() -> None:
     """policyengine-us 2.145.3's 2020 charitable deduction for non-itemizers
-    reads the itemization choice in 2020 alone: 2020 lists it and it lowers
-    AGI there, while in R2's year it is not listed and is 0, so the walk may
-    stop at it."""
+    lowers AGI in 2020, which lists it, and is 0 in R2's year, which does not:
+    the year the check's probe finds it reading in."""
 
-    from policyengine_us import CountryTaxBenefitSystem, Simulation
-
-    from microcosm.frame.adapters.policyengine_us import (
-        PolicyEngineUSVariableMetadataIndex,
-    )
+    from policyengine_us import Simulation
 
     check = _check()
     release = check._release_tool()
-    system = CountryTaxBenefitSystem()
-    assert check.unread_deductions(2020, system=system) == ()
-    unread = check.unread_deductions(release.PERIOD, system=system)
-    assert unread == ("charitable_contributions_ald",)
-
-    index = PolicyEngineUSVariableMetadataIndex(follow_helpers=True)
-    static = check.agi_engine_inputs(index)
-    assert check.agi_engine_inputs(index, unread=unread) <= static
 
     for year, deduction in ((2020, 300.0), (release.PERIOD, 0.0)):
         y = str(year)
