@@ -1186,10 +1186,10 @@ def _run_one_process_steps(
     child reports it, so a failure is recorded against the step that failed.
     With ``step_profiles``, a step's stage ends with its profile record's
     figures when the child reports the next step's start (the child writes
-    the record before that report), and the last step reported ends when the
-    child exits: as completed, also before the refusal of a child that
-    exited cleanly before its last step, or as failed when the child exits
-    nonzero.
+    the record before that report), and the last step reported, or the first
+    step when none was, ends when the child exits: as failed when the child
+    exits nonzero, otherwise as completed, also before the refusal of a
+    child that exited cleanly before its last step.
     A report that is not the next step stops the child and raises
     ``RuntimeError``; so does a child that exits cleanly before its last
     step started. As with ``subprocess.run``, an exception raised here while
@@ -1245,6 +1245,10 @@ def _run_one_process_steps(
             f"Checkpointed stage {steps[max(reported - 1, 0)]!r} failed with "
             f"exit code {returncode}."
         )
+    if reported < len(steps) and step_profiles is not None:
+        # A child that exited cleanly early ran the last step it reported, or
+        # the first step alone when it reported none.
+        step_profiles.end_step(steps[max(reported - 1, 0)], failed=False)
     if reported == 0:
         raise RuntimeError(
             f"The step process for {steps[0]!r} through {steps[-1]!r} exited "
@@ -1253,8 +1257,6 @@ def _run_one_process_steps(
             "nothing."
         )
     if reported < len(steps):
-        if step_profiles is not None:
-            step_profiles.end_step(steps[reported - 1], failed=False)
         raise RuntimeError(
             f"The step process for {steps[0]!r} through {steps[-1]!r} exited "
             f"cleanly before step {steps[reported]!r} started."
