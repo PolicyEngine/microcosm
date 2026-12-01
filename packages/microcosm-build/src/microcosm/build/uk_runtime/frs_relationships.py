@@ -35,6 +35,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -62,6 +63,9 @@ __all__ = [
     "FRS_RELATIONSHIPS_DOCUMENTATION",
     "FRS_RELATIONSHIPS_OUTPUT_COLUMNS",
     "FRS_RELATIONSHIPS_RECIPROCITY_MISMATCH_TOLERANCE",
+    "FRS_GRID_BLANK_CELL_RULE",
+    "FRS_GRID_REVERSE_CODES",
+    "FRS_GRID_TRUNCATED_REVERSE_RULE",
     "FRS_RELATIONSHIPS_SOURCE_COLUMNS",
     "FRS_RELATIONSHIPS_STAGE_NAME",
     "FRS_RELATIONSHIPS_TABLES",
@@ -139,6 +143,57 @@ FRS_HOUSEHOLD_GRID_RELATIONSHIP_CODES: Mapping[int, str] = {
     18: "OTHER_NON_RELATIVE",
     20: "CIVIL_PARTNER",
 }
+#: Each grid code's reverse: the code the pair's other person records toward
+#: the first (a CHILD's parent records PARENT, a GRANDCHILD's grandparent
+#: GRANDPARENT; a symmetric code is its own reverse).
+FRS_GRID_REVERSE_CODES: Mapping[int, int] = MappingProxyType(
+    {
+        1: 1,
+        2: 2,
+        3: 7,
+        4: 8,
+        5: 9,
+        6: 10,
+        7: 3,
+        8: 4,
+        9: 5,
+        10: 6,
+        11: 11,
+        12: 12,
+        13: 13,
+        14: 14,
+        15: 16,
+        16: 15,
+        17: 17,
+        18: 18,
+        20: 20,
+    }
+)
+#: FRS 2022-23 (UKDS SN 9252, 3rd edition) keeps, in a cell of a pair whose
+#: later person is numbered 6 or above, only the first digit of a two-digit
+#: code (11 SIBLING reads as 1 SPOUSE, 17 OTHER_RELATIVE as 1, and so on),
+#: which pairs several people with one spouse (microcosm#1765). A cell that
+#: holds the first digit of the two-digit reverse of its pair's other code
+#: takes that reverse. Where both people are numbered 6 or above and both
+#: cells read SPOUSE, both may be cut; they stay a couple only where both are
+#: adults of one benefit unit, as an FRS couple is, and are otherwise blanked,
+#: since the grid keeps no trace of their codes. The pattern is absent below
+#: person 6 and in every other pinned vintage.
+FRS_GRID_TRUNCATED_REVERSE_RULE: Mapping[str, Any] = MappingProxyType(
+    {
+        "vintages": ("2022_23",),
+        "from_person": 6,
+        "doubly_cut_pairs": (
+            "a pair numbered from_person or above whose cells both read SPOUSE "
+            "stays a couple only where both are adults of one benefit unit; "
+            "otherwise both cells are blanked"
+        ),
+    }
+)
+#: A cell a household's grid leaves blank between two of its people takes the
+#: reverse of the pair's other code, the one answer the grid allows (FRS
+#: 2023-24 leaves such cells; microcosm#1765).
+FRS_GRID_BLANK_CELL_RULE = "take the reverse of the pair's other code"
 RELATIONSHIP_TO_HEAD_HEAD_LABEL = "HEAD"
 RELATIONSHIP_TO_HEAD_VALUES: tuple[str, ...] = (
     RELATIONSHIP_TO_HEAD_HEAD_LABEL,
@@ -279,6 +334,16 @@ def frs_relationships_operation_parameters() -> dict[str, Any]:
         "reciprocity_mismatch_tolerance": (
             FRS_RELATIONSHIPS_RECIPROCITY_MISMATCH_TOLERANCE
         ),
+        "grid_reverse_codes": [
+            {"code": code, "reverse": reverse}
+            for code, reverse in FRS_GRID_REVERSE_CODES.items()
+        ],
+        "truncated_reverse_rule": {
+            "vintages": list(FRS_GRID_TRUNCATED_REVERSE_RULE["vintages"]),
+            "from_person": FRS_GRID_TRUNCATED_REVERSE_RULE["from_person"],
+            "doubly_cut_pairs": FRS_GRID_TRUNCATED_REVERSE_RULE["doubly_cut_pairs"],
+        },
+        "blank_cells": FRS_GRID_BLANK_CELL_RULE,
         "documentation": dict(FRS_RELATIONSHIPS_DOCUMENTATION),
     }
 
@@ -419,6 +484,7 @@ def add_frs_relationships(
         raw_child=tables["child"],
         raw_household=tables["househol"],
         household_weights=weights,
+        vintage=vintage,
     )
     for column in FRS_RELATIONSHIPS_PERSON_OUTPUT_COLUMNS:
         person[column] = result.person_values[column].to_numpy()
@@ -452,6 +518,7 @@ def derive_frs_relationships(
     reciprocity_mismatch_tolerance: int = (
         FRS_RELATIONSHIPS_RECIPROCITY_MISMATCH_TOLERANCE
     ),
+    vintage: str | None = None,
 ) -> UKFRSRelationshipsResult:
     """Derive the relationship, family and household-type columns.
 
@@ -459,6 +526,11 @@ def derive_frs_relationships(
     ``person_benunit_id``, ``person_household_id``, ``age``,
     ``is_household_head``; ``household_id``). ``raw_adult`` / ``raw_child`` / ``raw_household`` are
     the id-normalised FRS tabs. Pure pandas/numpy; no engine.
+
+    Each household's grid is repaired before it is read: a blank cell takes
+    the reverse of its pair's code (:data:`FRS_GRID_BLANK_CELL_RULE`), and in
+    a ``vintage`` :data:`FRS_GRID_TRUNCATED_REVERSE_RULE` names, a truncated
+    reverse code is restored. The evidence counts both repairs.
     """
 
     raw = _aligned_raw_person(person, raw_adult, raw_child)
@@ -522,10 +594,18 @@ def derive_frs_relationships(
     non_parental_care = np.zeros(len(person), dtype=bool)
     household_type: dict[int, str] = {}
 
+    restore_from = (
+        int(FRS_GRID_TRUNCATED_REVERSE_RULE["from_person"])
+        if vintage in FRS_GRID_TRUNCATED_REVERSE_RULE["vintages"]
+        else None
+    )
     counters = {
         "head_invariant_violations": 0,
         "hrpnum_mismatches": 0,
         "person_index_gaps": 0,
+        "grid_truncated_reverses_restored": 0,
+        "grid_doubly_cut_pairs_blanked": 0,
+        "grid_blank_cells_filled": 0,
         "grid_reciprocity_mismatches": 0,
         "multi_partner_persons": 0,
         "parent_tie_breaks": 0,
@@ -554,6 +634,17 @@ def derive_frs_relationships(
         # M[i, j] = person i's relationship code toward person j.
         matrix = grid[rows][:, np.minimum(p, FRS_HOUSEHOLD_GRID_MAX_PERSONS) - 1]
         np.fill_diagonal(matrix, 0)
+        if restore_from is not None:
+            restored, blanked = _restore_truncated_reverses(
+                matrix,
+                p,
+                restore_from,
+                adult=~from_child_tab[rows],
+                benunit=benunit_ids[rows],
+            )
+            counters["grid_truncated_reverses_restored"] += restored
+            counters["grid_doubly_cut_pairs_blanked"] += blanked
+        counters["grid_blank_cells_filled"] += _fill_blank_cells(matrix)
         partner = np.isin(matrix, partner_codes)
         child_of = np.isin(matrix, child_of_codes)
         parent_of = np.isin(matrix, parent_of_codes)
@@ -762,6 +853,69 @@ def derive_frs_relationships(
         household_values=household_values,
         evidence=evidence,
     )
+
+
+def _restore_truncated_reverses(
+    matrix: np.ndarray,
+    person_numbers: np.ndarray,
+    from_person: int,
+    *,
+    adult: np.ndarray,
+    benunit: np.ndarray,
+) -> tuple[int, int]:
+    """Repair one household's cut grid codes (:data:`FRS_GRID_TRUNCATED_REVERSE_RULE`).
+
+    ``matrix`` is the household's grid in person-number order, and ``adult``
+    and ``benunit`` mark each person's adult record and benefit unit. Returns
+    the cells restored and the doubly cut pairs blanked.
+    """
+
+    spouse = 1
+    restored = 0
+    blanked = 0
+    for later in range(len(person_numbers)):
+        if person_numbers[later] < from_person:
+            continue
+        for earlier in range(later):
+            for cell, other in (
+                ((earlier, later), (later, earlier)),
+                ((later, earlier), (earlier, later)),
+            ):
+                reverse = FRS_GRID_REVERSE_CODES.get(int(matrix[other]))
+                if reverse is not None and reverse >= 10:
+                    if matrix[cell] == reverse // 10:
+                        matrix[cell] = reverse
+                        restored += 1
+                        break
+            couple = bool(
+                adult[earlier] and adult[later] and benunit[earlier] == benunit[later]
+            )
+            if (
+                person_numbers[earlier] >= from_person
+                and matrix[earlier, later] == spouse
+                and matrix[later, earlier] == spouse
+                and not couple
+            ):
+                matrix[earlier, later] = matrix[later, earlier] = 0
+                blanked += 1
+    return restored, blanked
+
+
+def _fill_blank_cells(matrix: np.ndarray) -> int:
+    """Fill each blank off-diagonal cell with the reverse of its pair's code.
+
+    A pair whose two cells are both blank stays blank. Returns the number of
+    cells filled.
+    """
+
+    filled = 0
+    blank = np.argwhere((matrix == 0) & ~np.eye(len(matrix), dtype=bool))
+    for first, second in blank:
+        reverse = FRS_GRID_REVERSE_CODES.get(int(matrix[second, first]))
+        if reverse is not None:
+            matrix[first, second] = reverse
+            filled += 1
+    return filled
 
 
 def _refuse_defects(evidence: Mapping[str, Any], tolerance: int) -> None:

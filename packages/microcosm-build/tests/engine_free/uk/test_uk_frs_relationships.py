@@ -980,3 +980,85 @@ def test_transform_writes_the_four_columns_and_receipts(tmp_path: Path) -> None:
         "couple_no_children_households": 5.0,
     }
     assert metadata["evidence"]["full_time_education_source"] == "educft"
+
+
+def test_a_blank_grid_cell_takes_the_reverse_of_its_pairs_code() -> None:
+    # One spouse's cell toward the other is blank (FRS 2023-24 leaves such
+    # cells): it reads as the reverse of the other's, so they are a couple
+    # (microcosm#1765).
+    result = _derive(
+        [
+            _person(1, age=40, hrp=True, rel={2: SPOUSE}),
+            _person(2, age=41, rel={}),
+        ]
+    )
+
+    assert result.evidence["grid_blank_cells_filled"] == 1
+    assert result.evidence["grid_reciprocity_mismatches"] == 0
+    assert _types(result) == ["couple_no_children_households"]
+
+
+def _large_2022_23_household() -> list[dict]:
+    """A couple and five children, as FRS 2022-23's grid holds them: each
+    earlier child's cell toward children 6 and 7 keeps only SIBLING's first
+    digit (1, SPOUSE), and children 6 and 7 hold it toward each other too."""
+
+    children = range(3, 8)
+    persons = [
+        _person(
+            1, age=50, hrp=True, rel={2: SPOUSE, **dict.fromkeys(children, PARENT)}
+        ),
+        _person(2, age=48, rel={1: SPOUSE, **dict.fromkeys(children, PARENT)}),
+    ]
+    for child in children:
+        rel = {1: CHILD, 2: CHILD}
+        for other in children:
+            if other != child:
+                cut = max(child, other) >= 6 and (
+                    child < other or min(child, other) >= 6
+                )
+                rel[other] = SPOUSE if cut else SIBLING
+        persons.append(_person(child, age=20 - child, table="child", rel=rel))
+    return persons
+
+
+def test_fs_2022_23s_cut_codes_are_restored_and_doubly_cut_pairs_blanked() -> None:
+    result = _derive(_large_2022_23_household(), vintage="2022_23")
+
+    evidence = result.evidence
+    assert evidence["grid_truncated_reverses_restored"] == 6
+    assert evidence["grid_doubly_cut_pairs_blanked"] == 1
+    assert evidence["multi_partner_persons"] == 0
+    assert evidence["grid_reciprocity_mismatches"] == 0
+    assert _types(result) == ["couple_3_plus_children_households"]
+    # The rule is 2022-23's alone: another vintage's grid is read as it is.
+    with pytest.raises(FRSRelationshipsError, match="multi_partner_persons"):
+        _derive(_large_2022_23_household())
+
+
+def test_a_doubly_cut_pair_of_adults_in_one_benefit_unit_stays_a_couple() -> None:
+    def unrelated(number: int) -> dict[int, int]:
+        return {other: NON_RELATIVE for other in range(1, 6) if other != number}
+
+    persons = [
+        _person(
+            number,
+            age=30 + number,
+            hrp=number == 1,
+            rel=unrelated(number),
+            benunit=number,
+        )
+        for number in range(1, 6)
+    ]
+    persons += [
+        _person(6, age=36, rel={**unrelated(6), 7: SPOUSE}, benunit=6),
+        _person(7, age=37, rel={**unrelated(7), 6: SPOUSE}, benunit=6),
+    ]
+    for person in persons[:5]:
+        person["rel"].update({6: NON_RELATIVE, 7: NON_RELATIVE})
+
+    result = _derive(persons, vintage="2022_23")
+
+    assert result.evidence["grid_doubly_cut_pairs_blanked"] == 0
+    assert result.evidence["grid_truncated_reverses_restored"] == 0
+    assert result.evidence["multi_partner_persons"] == 0

@@ -5918,6 +5918,34 @@ class TestScottishWaterAndSewerage:
         with pytest.raises(ValueError, match="cannot be assembled on one basis"):
             scottish_water_and_sewerage_weekly(frame)
 
+    def test_the_older_vintages_pay_their_final_charges_without_a_gross_water_bill(
+        self,
+    ) -> None:
+        # FRS 2022-23 and 2023-24 leave a few households with gross sewerage
+        # and no gross water bill, and still carry the final charges after
+        # discount, which those households pay (microcosm#1765, María's
+        # ruling of 1 December 2026).
+        from microcosm.build.uk_runtime.frs_spine import (
+            FRS_SCOTTISH_WATER_FINAL_CHARGE_VINTAGES,
+        )
+
+        frame = self._frame(CWATAMTD=3.0, CSEWAMT1=5.0, CWATAMT=2.0, CSEWAMT=4.0)
+        assert scottish_water_and_sewerage_weekly(
+            frame, final_charge_where_unbilled=True
+        ).iloc[0] == pytest.approx(6.0)
+        # The anchor's rule still refuses them, and so does the older rule
+        # where the final charges are empty too.
+        with pytest.raises(ValueError, match="cannot be assembled on one basis"):
+            scottish_water_and_sewerage_weekly(frame)
+        with pytest.raises(ValueError, match="cannot be assembled on one basis"):
+            scottish_water_and_sewerage_weekly(
+                self._frame(CWATAMTD=3.0, CSEWAMT1=5.0),
+                final_charge_where_unbilled=True,
+            )
+        assert FRS_SCOTTISH_WATER_FINAL_CHARGE_VINTAGES == frozenset(
+            {"2022_23", "2023_24"}
+        )
+
     def test_household_without_council_tax_cells_is_zero(self) -> None:
         # 21 Scottish households carry no council-tax cells at all.
         frame = self._frame(CWATAMTD="", CWATAMT1="", CSEWAMT1="", CTDISC="", CTREB="")
@@ -7302,6 +7330,31 @@ def test_the_limiting_condition_carrier_reads_health1_and_condit() -> None:
         frs_condition_limits_activities(person.assign(condit=[1, 2, 3, 1, 0]), adult)
     with pytest.raises(ValueError, match="align"):
         frs_condition_limits_activities(person, adult[:-1])
+
+
+def test_the_2023_24_rule_reads_a_blank_condit_as_not_asked() -> None:
+    """FRS 2023-24 leaves CONDIT blank for a few adults with a long-standing
+    illness, who read as NOT_ASKED; every other vintage refuses them
+    (microcosm#1765, María's ruling of 1 December 2026)."""
+
+    from microcosm.build.uk_runtime.frs_spine import (
+        FRS_BLANK_CONDIT_NOT_ASKED_VINTAGES,
+    )
+
+    person = pd.DataFrame({"health1": [1, 1], "condit": [1, None]})
+    adult = np.array([True, True])
+
+    assert frs_condition_limits_activities(
+        person, adult, blank_reads_not_asked=True
+    ).tolist() == ["A_LOT", "NOT_ASKED"]
+    with pytest.raises(ValueError, match="codes 1 to 3"):
+        frs_condition_limits_activities(person, adult)
+    # A code outside the listing still refuses under the rule.
+    with pytest.raises(ValueError, match="codes 1 to 3"):
+        frs_condition_limits_activities(
+            person.assign(condit=[1, 9]), adult, blank_reads_not_asked=True
+        )
+    assert FRS_BLANK_CONDIT_NOT_ASKED_VINTAGES == frozenset({"2023_24"})
 
 
 def test_the_spine_carries_the_limiting_condition() -> None:

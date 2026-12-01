@@ -53,6 +53,8 @@ from microcosm.frame import Frame, WeightKind
 
 __all__ = [
     "FRS_AREA_CONDITIONING_COLUMNS",
+    "FRS_BLANK_CONDIT_NOT_ASKED_VINTAGES",
+    "FRS_SCOTTISH_WATER_FINAL_CHARGE_VINTAGES",
     "FRS_CARE_HELPER_BIT",
     "FRS_CARE_LINE_HOURS",
     "FRS_CARE_RECIPIENTS_COLUMN",
@@ -437,6 +439,10 @@ FRS_CONDITION_LIMITS_COLUMN = "frs_condition_limits_activities"
 FRS_CONDITION_LIMITS_CODES = {1: "A_LOT", 2: "A_LITTLE", 3: "NOT_AT_ALL"}
 FRS_CONDITION_NONE = "NO_CONDITION"
 FRS_CONDITION_NOT_ASKED = "NOT_ASKED"
+#: The FRS vintages whose tape leaves CONDIT blank for a few adults with a
+#: long-standing illness, who read as NOT_ASKED (microcosm#1765, María's
+#: ruling of 1 December 2026). Every other vintage refuses such a blank.
+FRS_BLANK_CONDIT_NOT_ASKED_VINTAGES = frozenset({"2023_24"})
 
 #: How recent a benefit unit's linked Universal Credit claim is: the completed
 #: calendar months from DWP's claim start (BENEFITS.UCSTART on the claim's UC
@@ -790,7 +796,9 @@ def build_uk_frs_spine_frame(
         for table in FRS_SPINE_TABLES
     }
     normalized = {name: _normalize_ids(table) for name, table in tables.items()}
-    frame = _assemble_frame(normalized, evidence=evidence, survey_year=survey_year)
+    frame = _assemble_frame(
+        normalized, evidence=evidence, survey_year=survey_year, vintage=vintage
+    )
     validate_uk_national_frame(frame)
     _require_raw_ids_below_copy_fields(frame)
     return frame
@@ -1099,6 +1107,7 @@ def _assemble_frame(
     *,
     evidence: dict[str, object] | None = None,
     survey_year: int | None = None,
+    vintage: str | None = None,
 ) -> Frame:
     person = (
         pd.concat([frs["adult"], frs["child"]], ignore_index=True, sort=False)
@@ -1301,7 +1310,9 @@ def _assemble_frame(
     )
     pe_person[FRS_UC_LCW_STATUS_COLUMN] = frs_uc_lcw_status(frs["benefits"], pe_person)
     pe_person[FRS_CONDITION_LIMITS_COLUMN] = frs_condition_limits_activities(
-        person, adult_record
+        person,
+        adult_record,
+        blank_reads_not_asked=vintage in FRS_BLANK_CONDIT_NOT_ASKED_VINTAGES,
     )
     pe_person[FRS_UC_CARER_ELEMENT_COLUMN] = frs_uc_carer_element(
         frs["benefits"], pe_person
@@ -1322,7 +1333,7 @@ def _assemble_frame(
         pe_person["employment_income"],
     )
 
-    _add_household_columns(pe_household, household, frs)
+    _add_household_columns(pe_household, household, frs, vintage=vintage)
 
     _reject_nan(pe_person, "person")
     _reject_nan(pe_benunit, "benunit")
@@ -2196,6 +2207,8 @@ def _add_household_columns(
     pe_household: pd.DataFrame,
     household: pd.DataFrame,
     frs: Mapping[str, pd.DataFrame],
+    *,
+    vintage: str | None = None,
 ) -> None:
     pe_household["region"] = _map_dictionary_codes(
         household, "gvtregno", REGION_MAP, blank="UNKNOWN"
@@ -2223,7 +2236,12 @@ def _add_household_columns(
     pe_household["water_and_sewerage_charges"] = (
         np.where(
             scotland,
-            scottish_water_and_sewerage_weekly(household),
+            scottish_water_and_sewerage_weekly(
+                household,
+                final_charge_where_unbilled=(
+                    vintage in FRS_SCOTTISH_WATER_FINAL_CHARGE_VINTAGES
+                ),
+            ),
             _number(household, "watsewrt"),
         )
         * WEEKS_IN_YEAR
@@ -3043,7 +3061,7 @@ def frs_uc_lcw_status(benefits: pd.DataFrame, pe_person: pd.DataFrame) -> np.nda
 
 
 def frs_condition_limits_activities(
-    person: pd.DataFrame, adult_record: object
+    person: pd.DataFrame, adult_record: object, *, blank_reads_not_asked: bool = False
 ) -> np.ndarray:
     """Each person's :data:`FRS_CONDITION_LIMITS_COLUMN` from ADULT.HEALTH1 and CONDIT.
 
@@ -3054,6 +3072,11 @@ def frs_condition_limits_activities(
     2, a CONDIT outside the listing's codes where HEALTH1 is 1, or a CONDIT
     where HEALTH1 isn't, is refused rather than guessed (PolicyEngine/
     microcosm#1663). The refusals count the rows, never naming one.
+
+    ``blank_reads_not_asked`` is the rule of the vintages in
+    :data:`FRS_BLANK_CONDIT_NOT_ASKED_VINTAGES` (microcosm#1765): an adult
+    with a long-standing illness and a blank CONDIT reads as NOT_ASKED, and
+    any other CONDIT outside the listing's codes still refuses.
     """
 
     missing = [column for column in ("health1", "condit") if column not in person]
@@ -3074,7 +3097,10 @@ def frs_condition_limits_activities(
             f"{bad_health} adult row(s) carry a HEALTH1 outside 1 (yes) and 2 (no)."
         )
     ill = adult & (health == 1)
-    bad_condit = int((ill & ~np.isin(condit, tuple(FRS_CONDITION_LIMITS_CODES))).sum())
+    not_asked = ill & (condit == 0) if blank_reads_not_asked else np.zeros_like(ill)
+    bad_condit = int(
+        (ill & ~not_asked & ~np.isin(condit, tuple(FRS_CONDITION_LIMITS_CODES))).sum()
+    )
     if bad_condit:
         raise ValueError(
             f"{bad_condit} adult row(s) with a long-standing illness carry a "
@@ -3482,6 +3508,11 @@ SCOTTISH_WATER_CHARGES_REDUCTION_RECIPIENT_SHARE = (
 #: FRS 2024-25 CT25D50D codes to the status discount they record, for
 #: households with CTDISC 1 (SN 9563 variable listing).
 FRS_STATUS_DISCOUNT_BY_CODE = {1: 0.25, 2: 0.5}
+#: The FRS vintages whose tape leaves a few Scottish households with a gross
+#: sewerage charge and no gross water bill, and still carries the final
+#: charges after discount (CWATAMT, CSEWAMT), which those households pay
+#: (microcosm#1765, María's ruling of 1 December 2026).
+FRS_SCOTTISH_WATER_FINAL_CHARGE_VINTAGES = frozenset({"2022_23", "2023_24"})
 SCOTTISH_WATER_AND_SEWERAGE_RAW_COLUMNS = (
     "cwatamt1",
     "csewamt1",
@@ -3492,7 +3523,9 @@ SCOTTISH_WATER_AND_SEWERAGE_RAW_COLUMNS = (
 )
 
 
-def scottish_water_and_sewerage_weekly(household: pd.DataFrame) -> pd.Series:
+def scottish_water_and_sewerage_weekly(
+    household: pd.DataFrame, *, final_charge_where_unbilled: bool = False
+) -> pd.Series:
     """Weekly Scottish water + sewerage charge the household pays.
 
     Scotland is not asked ``WATSEWRT`` — its water and sewerage charges ride on
@@ -3531,6 +3564,13 @@ def scottish_water_and_sewerage_weekly(household: pd.DataFrame) -> pd.Series:
     Every value is weeklyised (all the amount cells sit in the FRS "weekly
     variables" listing), so callers apply ``WEEKS_IN_YEAR`` themselves.
 
+    ``final_charge_where_unbilled`` is the rule of the vintages in
+    :data:`FRS_SCOTTISH_WATER_FINAL_CHARGE_VINTAGES` (microcosm#1765): a
+    household with a gross sewerage charge and no gross water bill pays its
+    final water and sewerage charges after discount, ``CWATAMT`` plus
+    ``CSEWAMT`` (weekly variables, empty on the 2024-25 tab). One whose final
+    charges are empty too still refuses.
+
     On the 2024-25 tab the domain splits cleanly: 1,641 Scottish households
     carry a positive gross water charge; 22 carry a recorded ``CWATAMTD``
     with no gross bill cell, and their ``CSEWAMT1`` is zero, so they pay the
@@ -3549,6 +3589,12 @@ def scottish_water_and_sewerage_weekly(household: pd.DataFrame) -> pd.Series:
     # of the vintage, not of the code — so it is asserted, and a vintage that
     # breaks it refuses at build time instead of mixing the two bases.
     unbilled_sewerage = ~billed & (sewerage_gross > 0)
+    unbilled_charge = _positive(household, "cwatamtd")
+    if final_charge_where_unbilled:
+        final = _positive(household, "cwatamt") + _positive(household, "csewamt")
+        pays_final = unbilled_sewerage & (final > 0)
+        unbilled_charge = unbilled_charge.where(~pays_final, final)
+        unbilled_sewerage = unbilled_sewerage & ~pays_final
     if bool(unbilled_sewerage.any()):
         raise ValueError(
             "Scottish water assembly: "
@@ -3569,9 +3615,7 @@ def scottish_water_and_sewerage_weekly(household: pd.DataFrame) -> pd.Series:
         discount,
     )
     paid = (water_gross + sewerage_gross) * (1.0 - reduction)
-    return pd.Series(
-        np.where(billed, paid, _positive(household, "cwatamtd")), index=household.index
-    )
+    return pd.Series(np.where(billed, paid, unbilled_charge), index=household.index)
 
 
 def _reject_nan(frame: pd.DataFrame, entity: str) -> None:

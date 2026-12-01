@@ -86,7 +86,10 @@ UK_FRS_AGING_ENTITIES: Mapping[str, str] = MappingProxyType(
 _DOCUMENT_KEYS = frozenset(
     {"version", "stage", "basis", "pins", "series", "columns", "exempt"}
 )
-_SERIES_KEYS = frozenset({"parameter", "frozen", "follows", "default_pending_ruling"})
+_SERIES_KEYS = frozenset(
+    {"parameter", "published", "frozen", "follows", "default_pending_ruling"}
+)
+_PUBLISHED_KEYS = frozenset({"levels", "source", "url"})
 
 
 def _resource_text(name: str) -> str:
@@ -118,10 +121,24 @@ def uk_frs_aging_document() -> Mapping[str, Any]:
                 f"{UK_FRS_AGING_RESOURCE} series {name!r} may carry only "
                 f"{sorted(_SERIES_KEYS)}."
             )
-        if "parameter" not in series and series.get("frozen") is not True:
+        sources = [key for key in ("parameter", "published") if key in series]
+        if len(sources) > 1:
+            raise ValueError(
+                f"{UK_FRS_AGING_RESOURCE} series {name!r} names both an engine "
+                "parameter and published levels; declare one."
+            )
+        if not sources and series.get("frozen") is not True:
             raise ValueError(
                 f"{UK_FRS_AGING_RESOURCE} series {name!r} names no engine "
-                "parameter, so it must be declared frozen."
+                "parameter or published levels, so it must be declared frozen."
+            )
+        published = series.get("published")
+        if published is not None and (
+            not isinstance(published, Mapping) or set(published) != _PUBLISHED_KEYS
+        ):
+            raise ValueError(
+                f"{UK_FRS_AGING_RESOURCE} series {name!r}: published levels "
+                f"carry exactly {sorted(_PUBLISHED_KEYS)}."
             )
     for key in ("columns", "exempt"):
         if tuple(document[key]) != tuple(UK_FRS_AGING_ENTITIES):
@@ -183,8 +200,9 @@ def uk_frs_aging_pins() -> Mapping[str, Any]:
 def uk_frs_aging_series() -> SeriesProjection:
     """Each declared series' level at each pinned FRS survey year.
 
-    An engine series reads its pinned levels; a frozen series with no engine
-    parameter is 1 in every year, so its factor is 1.
+    An engine series reads its pinned levels; a published series, the
+    official levels the declaration gives with their source; a frozen series
+    with neither is 1 in every year, so its factor is 1.
     """
 
     return _series_from_pins(uk_frs_aging_pins())
@@ -196,6 +214,16 @@ def _series_from_pins(pins: Mapping[str, Any]) -> SeriesProjection:
     indices: dict[str, dict[int, float]] = {}
     for name, series in uk_frs_aging_document()["series"].items():
         parameter = series.get("parameter")
+        if "published" in series:
+            levels = series["published"]["levels"]
+            missing = [year for year in years if str(year) not in levels]
+            if missing:
+                raise ValueError(
+                    f"{UK_FRS_AGING_RESOURCE} series {name!r} publishes no level "
+                    f"for survey year(s) {missing}."
+                )
+            indices[str(name)] = {year: float(levels[str(year)]) for year in years}
+            continue
         if parameter is None:
             indices[str(name)] = dict.fromkeys(years, 1.0)
             continue

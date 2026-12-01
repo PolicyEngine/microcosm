@@ -90,6 +90,28 @@ def test_the_keyed_series_map_every_tenure_and_region() -> None:
     assert set(household["water_and_sewerage_charges"].series_by_key) == set(
         REGION_MAP.values()
     )
+    for column in ("council_tax_reported", "council_tax_rebate", "council_tax"):
+        assert set(household[column].series_by_key) == set(REGION_MAP.values())
+
+
+def test_council_tax_ages_by_each_nations_official_band_d() -> None:
+    """María's ruling of 1 December 2026: each nation's published average
+    Band D, not CPI (microcosm#1765)."""
+
+    series = frs_aging.uk_frs_aging_series()
+    published = {
+        "council_tax_band_d_england": (1966, 2065, 2171),
+        "council_tax_band_d_wales": (1777, 1879, 2024),
+        "council_tax_band_d_scotland": (1347, 1417, 1418),
+    }
+    for name, levels in published.items():
+        assert [series.value(name, year) for year in (2022, 2023, 2024)] == list(
+            levels
+        ), name
+    rule = frs_aging.uk_frs_aging_declaration("household").column_series["council_tax"]
+    assert rule.series_by_key["LONDON"] == "council_tax_band_d_england"
+    assert rule.series_by_key["WALES"] == "council_tax_band_d_wales"
+    assert rule.series_by_key["SCOTLAND"] == "council_tax_band_d_scotland"
 
 
 def _year_frame():
@@ -101,6 +123,7 @@ def _year_frame():
             "region": ["SCOTLAND", "LONDON"],
             "rent": [100.0, 200.0],
             "water_and_sewerage_charges": [300.0, 400.0],
+            "council_tax": [1000.0, 1500.0],
         }
     )
     benunit = pd.DataFrame(
@@ -199,6 +222,16 @@ def test_each_older_record_moves_by_its_series_and_the_anchor_stays_bit_identica
             400.0 * _factor("water_bills_england_and_wales", 2023),
             300.0 * _factor("water_bills_scotland", 2022),
             400.0 * _factor("water_bills_england_and_wales", 2022),
+        ]
+    )
+    assert household["council_tax"].tolist() == pytest.approx(
+        [
+            1000.0,
+            1500.0,
+            1000.0 * _factor("council_tax_band_d_scotland", 2023),
+            1500.0 * _factor("council_tax_band_d_england", 2023),
+            1000.0 * _factor("council_tax_band_d_scotland", 2022),
+            1500.0 * _factor("council_tax_band_d_england", 2022),
         ]
     )
     assert np.array_equal(

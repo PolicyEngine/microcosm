@@ -1213,6 +1213,92 @@
       "multi_family_households"
      ],
      "reciprocity_mismatch_tolerance": 3,
+     "grid_reverse_codes": [
+      {
+       "code": 1,
+       "reverse": 1
+      },
+      {
+       "code": 2,
+       "reverse": 2
+      },
+      {
+       "code": 3,
+       "reverse": 7
+      },
+      {
+       "code": 4,
+       "reverse": 8
+      },
+      {
+       "code": 5,
+       "reverse": 9
+      },
+      {
+       "code": 6,
+       "reverse": 10
+      },
+      {
+       "code": 7,
+       "reverse": 3
+      },
+      {
+       "code": 8,
+       "reverse": 4
+      },
+      {
+       "code": 9,
+       "reverse": 5
+      },
+      {
+       "code": 10,
+       "reverse": 6
+      },
+      {
+       "code": 11,
+       "reverse": 11
+      },
+      {
+       "code": 12,
+       "reverse": 12
+      },
+      {
+       "code": 13,
+       "reverse": 13
+      },
+      {
+       "code": 14,
+       "reverse": 14
+      },
+      {
+       "code": 15,
+       "reverse": 16
+      },
+      {
+       "code": 16,
+       "reverse": 15
+      },
+      {
+       "code": 17,
+       "reverse": 17
+      },
+      {
+       "code": 18,
+       "reverse": 18
+      },
+      {
+       "code": 20,
+       "reverse": 20
+      }
+     ],
+     "truncated_reverse_rule": {
+      "vintages": [
+       "2022_23"
+      ],
+      "from_person": 6,
+      "doubly_cut_pairs": "a pair numbered from_person or above whose cells both read SPOUSE stays a couple only where both are adults of one benefit unit; otherwise both cells are blanked"
+     },
+     "blank_cells": "take the reverse of the pair's other code",
      "documentation": {
       "frs_codes": "UK Data Service SN 9563 (DOI 10.5255/UKDA-SN-9563-1), FRS 2024-25 question instructions, Household Grid: Relationship; HRP definition in the FRS background information and methodology",
       "ons_definitions": "ONS Families and households in the UK: 2025, Measuring the data and Glossary (family, dependent and non-dependent children, one-family, two or more unrelated adults, multi-family households)",
@@ -9126,7 +9212,7 @@
    "outputs": [
     "would_claim_uc_at_legacy_closure"
    ],
-   "notes": "Ports uk-data#534 (a draft, at c67077a66; uk-data#492) at the spine's design weights (microcosm#1095). policyengine-uk 2.128.0 (pe-uk#2119) moves a family off a legacy benefit DWP has closed (tax credits from 2025-26) and takes its other legacy awards away; the family then claims Universal Credit if would_claim_uc or would_claim_uc_at_legacy_closure is true, and the engine's default for the second, true, put every such family on Universal Credit. The stage runs after uc_take_up, the last writer of would_claim_uc (uc_capital_coherence is the last writer of universal_credit_reported), and before pension_credit_take_up and CGT cloning, so every SPI benefit unit draws on its own final receipts and every clone carries its source's draw. A benefit unit whose claimant or partner reports Universal Credit, a unit whose would_claim_uc is true, and a unit whose claimant and partner report none of the six legacy means-tested benefits (child_tax_credit, working_tax_credit, housing_benefit, esa_income, income_support and jsa_income, each read as the claimant's or partner's <benefit>_reported above 0, is_claimant_or_partner) is true, the engine's default. Only the claimant's and partner's reports count, since policyengine-uk 2.146.0 (pe-uk#2549) closes an award through its owners, so an award another member claims in their own right closes on its own and does not move the family. Every other unit is drawn at (r - p) / (1 - p), clipped to [0, 1], where r is DWP's claimed / (claimed + did not claim) for the unit's combination of legacy benefits (the all-households rate where DWP reports none; households still in progress are left out) and p is the combination's share of Great Britain's such units whose would_claim_uc is true, at the stage's household weights mapped to benefit units (uk-data#534's p is unweighted, as its draw precedes calibration; María's rulings of 2026-10-16 and 2026-10-17); the probability applies to the combination's units in Northern Ireland too, since DWP's rates cover Great Britain. So, in expectation, the weighted share of Great Britain's drawn units claiming at the closure in each combination is DWP's rate wherever p is at most r; where p exceeds it the probability is 0 and the receipt flags the combination (rate_unreachable), never p itself. Two limits carry over from uk-data#534. The drawn cohort includes units on the Pension Credit route, whose legacy benefits policyengine-uk does not close, and DWP's rates count every household sent a notice, entitled to Universal Credit or not. The uniform reads an identity-keyed stream on benunit_id."
+   "notes": "Ports uk-data#534 (a draft, at c67077a66; uk-data#492) at the spine's design weights (microcosm#1095). policyengine-uk 2.128.0 (pe-uk#2119) moves a family off a legacy benefit DWP has closed (tax credits from 2025-26) and takes its other legacy awards away; the family then claims Universal Credit if would_claim_uc or would_claim_uc_at_legacy_closure is true, and the engine's default for the second, true, put every such family on Universal Credit. The stage runs after uc_take_up, the last writer of would_claim_uc (uc_capital_coherence is the last writer of universal_credit_reported), and before pension_credit_take_up and CGT cloning, so every SPI benefit unit draws on its own final receipts and every clone carries its source's draw. A benefit unit whose claimant or partner reports Universal Credit, a unit whose would_claim_uc is true, and a unit whose claimant and partner report none of the six legacy means-tested benefits (child_tax_credit, working_tax_credit, housing_benefit, esa_income, income_support and jsa_income, each read as the claimant's or partner's <benefit>_reported above 0, is_claimant_or_partner) is true, the engine's default. Only the claimant's and partner's reports count, since policyengine-uk 2.146.0 (pe-uk#2549) closes an award through its owners, so an award another member claims in their own right closes on its own and does not move the family. Every other unit is drawn at (r - p) / (1 - p), clipped to [0, 1], where r is DWP's claimed / (claimed + did not claim) for the unit's combination of legacy benefits (the all-households rate where DWP reports none; households still in progress are left out) and p is the combination's share of Great Britain's such units whose would_claim_uc is true, at the stage's household weights mapped to benefit units (uk-data#534's p is unweighted, as its draw precedes calibration; María's rulings of 2026-10-16 and 2026-10-17); the probability applies to the combination's units in Northern Ireland too, since DWP's rates cover Great Britain. So, in expectation, the weighted share of Great Britain's drawn units claiming at the closure in each combination is DWP's rate wherever p is at most r; where p exceeds it the probability is 0 and the receipt flags the combination (rate_unreachable), never p itself. Two limits carry over from uk-data#534. The drawn cohort includes units on the Pension Credit route, whose legacy benefits policyengine-uk does not close, and DWP's rates count every household sent a notice, entitled to Universal Credit or not. The uniform reads an identity-keyed stream on benunit_id. In a pooled spine every FRS year's units take the same rates: the extract is cumulative and has no point for each survey year, so an older year's legacy receipt is read as the anchor year's is (María's ruling of 1 December 2026, microcosm#1765)."
   },
   {
    "stage": "pension_credit_take_up",

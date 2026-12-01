@@ -35,7 +35,7 @@
   },
   "cpi": {
    "parameter": "gov.economic_assumptions.indices.obr.consumer_price_index",
-   "follows": "spending, grants and amounts with no pinned rate of their own; council tax amounts by default, since the engine's OBR council tax indices are flat before 2024 (María rules, microcosm#1765)"
+   "follows": "spending, grants and amounts with no pinned rate of their own, and the council tax benefit reported on person rows, which carry no region"
   },
   "september_cpi_uprating": {
    "parameter": "gov.economic_assumptions.indices.september_cpi_uprating",
@@ -72,7 +72,7 @@
   "winter_fuel_payment_rate": {
    "parameter": "gov.dwp.winter_fuel_payment.amount.lower",
    "frozen": true,
-   "follows": "Winter Fuel Payment, whose rates have not changed in these years; older years' receipt is kept as reported (default; María rules, microcosm#1765)"
+   "follows": "Winter Fuel Payment, whose rates did not change over these years; older years' receipt is kept as reported (María's ruling of 1 December 2026, microcosm#1765)"
   },
   "sure_start_maternity_grant_rate": {
    "parameter": "gov.dwp.ssmg.rate",
@@ -82,6 +82,42 @@
   "bereavement_support_payment_rate": {
    "frozen": true,
    "follows": "Bereavement Support Payment, whose rates have not changed since it began in April 2017: frs_spine.BSP_MONTHLY_RATES declares one set for every year, and policyengine-uk holds none"
+  },
+  "council_tax_band_d_england": {
+   "published": {
+    "levels": {
+     "2022": 1966,
+     "2023": 2065,
+     "2024": 2171
+    },
+    "source": "MHCLG, Council Tax levels set by local authorities in England 2024 to 2025: average Band D council tax, including adult social care and parish precepts (2022-23 from Table 3)",
+    "url": "https://www.gov.uk/government/statistics/council-tax-levels-set-by-local-authorities-in-england-2024-to-2025"
+   },
+   "follows": "council tax amounts in England (María's ruling of 1 December 2026: each nation's official Band D growth)"
+  },
+  "council_tax_band_d_wales": {
+   "published": {
+    "levels": {
+     "2022": 1777,
+     "2023": 1879,
+     "2024": 2024
+    },
+    "source": "Welsh Government, Council Tax levels: April 2022 to March 2023, April 2023 to March 2024 and April 2024 to March 2025: average Band D council tax, including police and community councils",
+    "url": "https://www.gov.wales/council-tax-levels-april-2024-march-2025"
+   },
+   "follows": "council tax amounts in Wales (María's ruling of 1 December 2026: each nation's official Band D growth)"
+  },
+  "council_tax_band_d_scotland": {
+   "published": {
+    "levels": {
+     "2022": 1347,
+     "2023": 1417,
+     "2024": 1418
+    },
+    "source": "Scottish Government, Scottish Local Government Finance Statistics 2023-24 and 2024-25: Scotland average Band D council tax rate",
+    "url": "https://www.gov.scot/publications/scottish-local-government-finance-statistics-2024-25/pages/2--revenue-expenditure-and-income/"
+   },
+   "follows": "council tax amounts in Scotland (María's ruling of 1 December 2026: each nation's official Band D growth)"
   }
  },
  "columns": {
@@ -168,8 +204,40 @@
    "frs_benunit_capital": "gdp_per_head"
   },
   "household": {
-   "council_tax_reported": "cpi",
-   "council_tax_rebate": "cpi",
+   "council_tax_reported": {
+    "key_column": "region",
+    "series_by_key": {
+     "NORTH_EAST": "council_tax_band_d_england",
+     "NORTH_WEST": "council_tax_band_d_england",
+     "YORKSHIRE": "council_tax_band_d_england",
+     "EAST_MIDLANDS": "council_tax_band_d_england",
+     "WEST_MIDLANDS": "council_tax_band_d_england",
+     "EAST_OF_ENGLAND": "council_tax_band_d_england",
+     "LONDON": "council_tax_band_d_england",
+     "SOUTH_EAST": "council_tax_band_d_england",
+     "SOUTH_WEST": "council_tax_band_d_england",
+     "WALES": "council_tax_band_d_wales",
+     "SCOTLAND": "council_tax_band_d_scotland",
+     "NORTHERN_IRELAND": "cpi"
+    }
+   },
+   "council_tax_rebate": {
+    "key_column": "region",
+    "series_by_key": {
+     "NORTH_EAST": "council_tax_band_d_england",
+     "NORTH_WEST": "council_tax_band_d_england",
+     "YORKSHIRE": "council_tax_band_d_england",
+     "EAST_MIDLANDS": "council_tax_band_d_england",
+     "WEST_MIDLANDS": "council_tax_band_d_england",
+     "EAST_OF_ENGLAND": "council_tax_band_d_england",
+     "LONDON": "council_tax_band_d_england",
+     "SOUTH_EAST": "council_tax_band_d_england",
+     "SOUTH_WEST": "council_tax_band_d_england",
+     "WALES": "council_tax_band_d_wales",
+     "SCOTLAND": "council_tax_band_d_scotland",
+     "NORTHERN_IRELAND": "cpi"
+    }
+   },
    "water_and_sewerage_charges": {
     "key_column": "region",
     "series_by_key": {
@@ -204,7 +272,23 @@
    "structural_insurance_payments": "cpi",
    "housing_service_charges": "lagged_average_earnings",
    "external_child_payments": "cpi",
-   "council_tax": "cpi"
+   "council_tax": {
+    "key_column": "region",
+    "series_by_key": {
+     "NORTH_EAST": "council_tax_band_d_england",
+     "NORTH_WEST": "council_tax_band_d_england",
+     "YORKSHIRE": "council_tax_band_d_england",
+     "EAST_MIDLANDS": "council_tax_band_d_england",
+     "WEST_MIDLANDS": "council_tax_band_d_england",
+     "EAST_OF_ENGLAND": "council_tax_band_d_england",
+     "LONDON": "council_tax_band_d_england",
+     "SOUTH_EAST": "council_tax_band_d_england",
+     "SOUTH_WEST": "council_tax_band_d_england",
+     "WALES": "council_tax_band_d_wales",
+     "SCOTLAND": "council_tax_band_d_scotland",
+     "NORTHERN_IRELAND": "cpi"
+    }
+   }
   }
  },
  "exempt": {
