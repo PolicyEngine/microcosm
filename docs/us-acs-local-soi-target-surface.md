@@ -462,8 +462,9 @@ f001, f004, f010 or f025 (`tools/build_us_multispine_pool.py`; DESIGN.md
   read, for every row, so those run on every household as at full size; then
   every column of the drawn households only. Part of its memory does not
   shrink with the rung: those columns for every row, and, during the second
-  read, every string, object and nullable-Boolean column for every row (they
-  can only be decoded whole). The rest grows with the rung. A full-size run
+  read, every string column, object column and nullable-Boolean column
+  holding a missing value, for every row (they can only be decoded whole).
+  The rest grows with the rung; read time does not. A full-size run
   loads the whole staging frame. The calibrate stage still loads the whole
   staging frame to re-draw the rung and write the calibrated H5.
 

@@ -2117,15 +2117,22 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
     of every row, on which the refusals, ACS take-up and the draw run exactly
     as on the whole frame; then every column of the drawn households' rows
     only (:func:`_with_drawn_households`). Each read refuses every file the
-    whole load refuses; a file replaced between the two reads, or since
-    ``staging_sha256`` was taken for the run identity, is refused here.
+    whole load refuses, including one that changes while that read runs.
+    After the second read, a file whose bytes are not the ones hashed for the
+    run identity (``staging_sha256``) is refused. That does not catch a file
+    replaced before one read and restored before the next, since each read
+    compares the file only with itself.
 
     Memory: the listed columns are held for every row while the steps before
-    the draw run, and during the second read the household reader keeps every
-    string, object and nullable-Boolean column of every row (it can only
-    decode those whole); the drawn households' other columns grow with the
-    fraction. A file with a table the reader cannot read in parts is loaded
-    whole by both reads.
+    the draw run, and during the second read the household reader keeps
+    every string column, every object column and every nullable-Boolean
+    column holding a missing value, for every row (it can only decode those
+    whole); the drawn households' other columns grow with the fraction. Read
+    time does not shrink with the fraction: each read passes over the stored
+    arrays it needs and hashes the whole file when it opens and when it
+    closes it, and the file is hashed once more here.
+    A file with a table the reader cannot read in parts is loaded whole by
+    both reads.
     """
 
     if cd_surface.rung_token(args.sample_fraction) == "f100":
@@ -2150,8 +2157,11 @@ def _with_drawn_households(path: Path, drawn):
     ``drawn`` is the development rung drawn from the column subset. The
     result keeps its rows, row labels, weights, strata, mass log and
     metadata, and its columns' values (ACS take-up's filled cells among
-    them); every other stored column is read from ``path`` for those rows
-    only, in stored column order, exactly as the whole load holds it.
+    them); every other stored column comes from ``path``, in stored column
+    order and exactly as the whole load holds it. Number and Boolean columns
+    are read for the drawn rows; string, object and nullable-Boolean columns
+    are decoded whole by the household reader, which keeps only the drawn
+    rows.
     """
 
     from microcosm.frame import Frame
