@@ -71,8 +71,8 @@ E7_SOURCE_ROW_STAGE_NAMES = [
 ]
 #: microcosm#1765: the FRS year ager, after the last stage that reads a year's
 #: own rules and before the clones, moves a pooled frame's older years to the
-#: anchor year's money.
-FRS_YEAR_AGING_STAGE_NAMES = ["frs_year_aging"]
+#: anchor year's money, and Scotland's bills are then levelled once.
+FRS_YEAR_AGING_STAGE_NAMES = ["frs_year_aging", "scottish_council_tax_level"]
 #: microcosm#931: the geographic clones and their keys, after every stage that
 #: reads the raw tabs and before the E4 draws, which run on every clone.
 GEOGRAPHIC_CLONE_STAGE_NAMES = [
@@ -494,6 +494,7 @@ class TestUKSourceStagesManifest:
                     "frs_hmrc_spine_leaves": _identity,
                     "frs_annual_income_spells": _identity,
                     "frs_year_aging": _identity,
+                    "scottish_council_tax_level": _identity,
                     "geographic_expand": _identity,
                     "geographic_identity": _identity,
                     "spi_support_channel": _identity,
@@ -883,13 +884,16 @@ class TestE3ManifestLockstep:
             "read_tables",
             "map_coded_amounts",
         ]
-        # The bill, then its provenance (microcosm#931).
+        # The bill, then its provenance (microcosm#931); Scotland's level runs
+        # in its own stage, after the years are aged (microcosm#1765).
         assert [op.kind for op in stages["frs_council_tax"].operations] == [
             "read_tables",
             "impute_cell_means",
+            "derive",
+        ]
+        assert [op.kind for op in stages["scottish_council_tax_level"].operations] == [
             "verify_vendored_fact_resource",
             "level_scottish_council_tax",
-            "derive",
         ]
         assert [op.kind for op in stages["frs_disability"].operations] == [
             "derive",

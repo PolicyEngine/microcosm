@@ -1396,7 +1396,7 @@
   {
    "stage": "frs_council_tax",
    "survey": "Family Resources Survey 2024-25",
-   "source": "Department for Work and Pensions Family Resources Survey 2024-25, UK Data Service SN 9563, DOI 10.5255/UKDA-SN-9563-1; local licensed 2024_25 tabs.; the Scottish Government's CTAXBASE 2025 Band D equivalents and CTAS 2026 average Band D council tax by council area, and Scotland's CTAXBASE 2024 chargeable dwellings and its second homes and empty properties at September 2024 (Second homes and empty properties in September 2025), via the vendored facts (scotgov_band_d_liability_facts.json)",
+   "source": "Department for Work and Pensions Family Resources Survey 2024-25, UK Data Service SN 9563, DOI 10.5255/UKDA-SN-9563-1; local licensed 2024_25 tabs.",
    "grain": "household",
    "artifacts": [
     {
@@ -1440,13 +1440,6 @@
      "tax_year_start": 2023,
      "ukds_study_number": 9367,
      "doi": "10.5255/UKDA-SN-9367-2"
-    },
-    {
-     "role": "scotgov_band_d_liability_facts",
-     "kind": "public_aggregate_reference",
-     "resource": "scotgov_band_d_liability_facts.json",
-     "format": "json",
-     "runtime_sha256_required": true
     }
    ],
    "operations": [
@@ -1470,34 +1463,6 @@
      "value": "council tax before council tax reduction: CTANNUAL net of the Scottish water and sewerage charges ((CWATAMT1 + CSEWAMT1) x 52, at 0.65 where CTREB is 1; CWATAMTD where CWATAMT1 is not positive), plus CTREBAMT x 52 where CTREB is 1 and CTREBAMT > 0; a CTREB 1 household without a positive CTREBAMT takes the larger of its netted CTANNUAL and its cell mean"
     },
     {
-     "kind": "verify_vendored_fact_resource",
-     "artifact_role": "scotgov_band_d_liability_facts",
-     "resource": "scotgov_band_d_liability_facts.json",
-     "feed_pin": "chronicle_feed.json",
-     "record_sets": [
-      "scotgov.ctaxbase2025.band_d_equivalents.y2024",
-      "scotgov.ctas2026.band_d.fy2024",
-      "scotgov.ctaxbase2024.chargeable_dwellings.scotland",
-      "scotgov.second_homes_empty_properties_2025.second_homes.y2024",
-      "scotgov.second_homes_empty_properties_2025.empty_properties.y2024"
-     ],
-     "source_vintage": "CTAXBASE 2025 Band D equivalents at September 2024; CTAS 2026 average Band D for 2024-25; CTAXBASE 2024 chargeable dwellings, and second homes and empty properties (6 months +) from Second homes and empty properties in September 2025, in Scotland at September 2024",
-     "mapped_build_period": 2024,
-     "period_mapping": "september_base_within_and_band_d_of_the_build_tax_year",
-     "require_before_source_read": true,
-     "runtime_sha256_required": true,
-     "fail_on_mismatch": true
-    },
-    {
-     "kind": "level_scottish_council_tax",
-     "output": "council_tax",
-     "households": "raw gvtregno == 12 (Scotland)",
-     "level": "the sum over Scotland's 32 council areas of CTAXBASE 2025's Band D equivalent dwellings before council tax reduction at September 2024 times CTAS 2026's average Band D council tax for 2024-25, times Scotland's main-residence share at September 2024: one less its second homes and its empty homes liable for council tax (empty more than 6 months) over its CTAXBASE 2024 chargeable dwellings, in dwellings, since no published table splits Band D equivalents by class",
-     "stored": "the Scottish households' council_tax after impute_cell_means, at the spine design weights",
-     "factor": "level / stored, one factor on every Scottish household's council_tax; a frame with no Scottish bill to level keeps its bills as derived; a build that pools FRS years keeps each year's bills as derived here and levels Scotland's bills once on the pooled frame after the years are aged (microcosm#1765)",
-     "weights": "spine_design_weights"
-    },
-    {
      "formula": "first match: not_levied where raw gvtregno == 13 (Northern Ireland, which pays domestic rates), whatever branch its bill takes; else the branch derive_council_tax takes: missing where the bill is missing (raw ctannual < 0 or NaN, or ctannual == 0 with ctpaid == 1 and ctreb != 1); observed_gross where ctreb == 1 and ctrebamt > 0 (the reported reduction added back); unknown_reduction where ctreb == 1 (the larger of the netted ctannual and the cell mean); else observed_gross (the netted ctannual, kept at zero where ctannual == 0 and ctpaid != 1, as with ctpaid 2 and 3)",
      "kind": "derive",
      "output": "council_tax_bill_provenance"
@@ -1510,7 +1475,7 @@
    "nonnegative_outputs": [
     "council_tax"
    ],
-   "notes": "Re-reads raw househol.tab because spine council_tax_reported clips missing values. FRS 2024-25 CTANNUAL is the bill after discounts and council tax reduction, and the engine reads council_tax before the reduction, so a household reporting a reduction gets its CTREBAMT added back and the cells pool non-recipients only (uk-data#496/#499, microcosm#1095). Scottish water and sewerage charges are netted before cell means at the shares DWP's CTANNUAL carries (the gross charges in full for non-recipients, 65% for reduction recipients); no-donor cells impute zero. A household where someone pays council tax (CTPAID 1) with no reported reduction and a zero CTANNUAL owes a bill, so it takes its cell mean as a missing bill does (microcosm#1278). The dead ct_mean.replace(-1, ...) branch is intentionally dropped. It also derives council_tax_bill_provenance, the branch each bill takes (not_levied in Northern Ireland, whatever its branch); it is dropped at the release boundary, and council_tax_localise alone reads it. Last, the Scottish bills are levelled with one factor to the Scottish Government's own measure of the 2024-25 liability before council tax reduction (S2(a) of the November event-data plan, microcosm#1095; María's signature of 2026-11-09): the sum over the 32 council areas of CTAXBASE 2025's Band D equivalent dwellings before council tax reduction at September 2024, the middle of 2024-25, times CTAS 2026's average Band D council tax for 2024-25, over the Scottish households' bills at the spine design weights. Band D equivalents count dwellings after discounts and exemptions, as the bills do. The bound Scottish band stock (scotgov.council_tax_stock) already gives the household mix, so the level moves the bills' amounts and no weight; obr.council_tax_scotland stays a held-out diagnostic. A frame with no Scottish bill to level keeps its bills as derived, and the stage receipt says so. The liability counts every chargeable dwelling, including about 21,600 second homes and 43,500 empty homes liable for council tax (empty more than 6 months) in September 2024, which no FRS household occupies (Scottish Government, Second Homes and Empty Properties in September 2025, from the councils' CTAXBASE returns). So the level is the liability times Scotland's main-residence share at September 2024: one less those dwellings over CTAXBASE 2024's 2.60 million chargeable dwellings, about 97.5% (B11 of the November event-data plan's PR3; Vahid's second review of microcosm#1550; María's signature of 2026-11-11). The share is taken in dwellings, since no published table splits Band D equivalents by class, and the stage receipt records the counts and the share. It nets out less than these dwellings' whole liability: councils can charge second homes and long-term empty homes a premium of up to double the rate, and homes empty 6 months or less, also liable, are not counted."
+   "notes": "Re-reads raw househol.tab because spine council_tax_reported clips missing values. FRS 2024-25 CTANNUAL is the bill after discounts and council tax reduction, and the engine reads council_tax before the reduction, so a household reporting a reduction gets its CTREBAMT added back and the cells pool non-recipients only (uk-data#496/#499, microcosm#1095). Scottish water and sewerage charges are netted before cell means at the shares DWP's CTANNUAL carries (the gross charges in full for non-recipients, 65% for reduction recipients); no-donor cells impute zero. A household where someone pays council tax (CTPAID 1) with no reported reduction and a zero CTANNUAL owes a bill, so it takes its cell mean as a missing bill does (microcosm#1278). The dead ct_mean.replace(-1, ...) branch is intentionally dropped. It also derives council_tax_bill_provenance, the branch each bill takes (not_levied in Northern Ireland, whatever its branch); it is dropped at the release boundary, and council_tax_localise alone reads it. Scotland's bills are levelled to the Scottish Government's measure of the 2024-25 liability later, once, by stage scottish_council_tax_level, after the FRS years are aged (microcosm#1765)."
   },
   {
    "stage": "frs_disability",
@@ -2472,6 +2437,56 @@
     "council_tax"
    ],
    "notes": "Moves each pooled FRS year's money to the anchor year's prices and rates, record by record (microcosm#1765), after the last FRS stage that reads a year's own rules and before the geographic clones, so every later stage sees one frame in the anchor year's money. Each row reads its survey year off the vintage field of its id. Each declared money column is multiplied by its series' level at 1 January of the anchor's survey year over its level at 1 January of the row's survey year: private income by the OBR series policyengine-uk projects it with, each benefit by its own uprating (the September CPI uprating, the triple lock, Universal Credit's standard allowance, or a rate frozen over the pinned years), rent by social or private rents by tenure, water by nation, and amounts with no pinned rate of their own by CPI. frs_record_aging.json declares every column the FRS stages write before it, per table, as aged or exempt (ids, codes, flags, counts, hours and shares), and the ager refuses any other column; its series' levels are policyengine-uk parameters pinned per survey year in frs_record_aging_engine_pins.json. A frame of one FRS year is returned unchanged, so a one-year build's values do not move. The evidence gives the years, each table's column series and each (series, year) factor; no row count."
+  },
+  {
+   "stage": "scottish_council_tax_level",
+   "survey": "Family Resources Survey, each pooled survey year",
+   "source": "the Scottish Government's CTAXBASE 2025 Band D equivalents and CTAS 2026 average Band D council tax by council area, and Scotland's CTAXBASE 2024 chargeable dwellings and its second homes and empty properties at September 2024 (Second homes and empty properties in September 2025), via the vendored facts (scotgov_band_d_liability_facts.json)",
+   "grain": "household",
+   "artifacts": [
+    {
+     "role": "scotgov_band_d_liability_facts",
+     "kind": "public_aggregate_reference",
+     "resource": "scotgov_band_d_liability_facts.json",
+     "format": "json",
+     "runtime_sha256_required": true
+    }
+   ],
+   "operations": [
+    {
+     "kind": "verify_vendored_fact_resource",
+     "artifact_role": "scotgov_band_d_liability_facts",
+     "resource": "scotgov_band_d_liability_facts.json",
+     "feed_pin": "chronicle_feed.json",
+     "record_sets": [
+      "scotgov.ctaxbase2025.band_d_equivalents.y2024",
+      "scotgov.ctas2026.band_d.fy2024",
+      "scotgov.ctaxbase2024.chargeable_dwellings.scotland",
+      "scotgov.second_homes_empty_properties_2025.second_homes.y2024",
+      "scotgov.second_homes_empty_properties_2025.empty_properties.y2024"
+     ],
+     "source_vintage": "CTAXBASE 2025 Band D equivalents at September 2024; CTAS 2026 average Band D for 2024-25; CTAXBASE 2024 chargeable dwellings, and second homes and empty properties (6 months +) from Second homes and empty properties in September 2025, in Scotland at September 2024",
+     "mapped_build_period": 2024,
+     "period_mapping": "september_base_within_and_band_d_of_the_build_tax_year",
+     "require_before_source_read": true,
+     "runtime_sha256_required": true,
+     "fail_on_mismatch": true
+    },
+    {
+     "kind": "level_scottish_council_tax",
+     "output": "council_tax",
+     "households": "region == SCOTLAND",
+     "level": "the sum over Scotland's 32 council areas of CTAXBASE 2025's Band D equivalent dwellings before council tax reduction at September 2024 times CTAS 2026's average Band D council tax for 2024-25, times Scotland's main-residence share at September 2024: one less its second homes and its empty homes liable for council tax (empty more than 6 months) over its CTAXBASE 2024 chargeable dwellings, in dwellings, since no published table splits Band D equivalents by class",
+     "stored": "the Scottish households' council_tax as frs_council_tax derives it and frs_year_aging ages it, at the spine design weights",
+     "factor": "level / stored, one factor on every Scottish household's council_tax; a frame with no Scottish bill to level keeps its bills as derived; it runs once, after the FRS years are aged, so a build that pools FRS years levels every year's bills together (microcosm#1765)",
+     "weights": "spine_design_weights"
+    }
+   ],
+   "outputs": [],
+   "rewrites": [
+    "council_tax"
+   ],
+   "notes": "Levels Scotland's council tax bills once, right after frs_year_aging, so a build that pools FRS years levels every year's bills together in the anchor year's money; a one-year build levels the bills frs_council_tax derives, as that stage did before (microcosm#1765). The Scottish bills are levelled with one factor to the Scottish Government's own measure of the 2024-25 liability before council tax reduction (S2(a) of the November event-data plan, microcosm#1095; María's signature of 2026-11-09): the sum over the 32 council areas of CTAXBASE 2025's Band D equivalent dwellings before council tax reduction at September 2024, the middle of 2024-25, times CTAS 2026's average Band D council tax for 2024-25, over the Scottish households' bills at the spine design weights. Band D equivalents count dwellings after discounts and exemptions, as the bills do. The bound Scottish band stock (scotgov.council_tax_stock) already gives the household mix, so the level moves the bills' amounts and no weight; obr.council_tax_scotland stays a held-out diagnostic. A frame with no Scottish bill to level keeps its bills as derived, and the stage receipt says so. The liability counts every chargeable dwelling, including about 21,600 second homes and 43,500 empty homes liable for council tax (empty more than 6 months) in September 2024, which no FRS household occupies (Scottish Government, Second Homes and Empty Properties in September 2025, from the councils' CTAXBASE returns). So the level is the liability times Scotland's main-residence share at September 2024: one less those dwellings over CTAXBASE 2024's 2.60 million chargeable dwellings, about 97.5% (B11 of the November event-data plan's PR3; Vahid's second review of microcosm#1550; María's signature of 2026-11-11). The share is taken in dwellings, since no published table splits Band D equivalents by class, and the stage receipt records the counts and the share. It nets out less than these dwellings' whole liability: councils can charge second homes and long-term empty homes a premium of up to double the rate, and homes empty 6 months or less, also liable, are not counted."
   },
   {
    "artifacts": [],

@@ -478,6 +478,11 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # The FRS year ager reads every column the FRS stages write, so that it
     # can refuse one its declaration neither ages nor exempts (microcosm#1765).
     "frs_year_aging": None,
+    # Scotland's bills are levelled to the Scottish liability once, after the
+    # years are aged, at the spine design weights (microcosm#1765).
+    "scottish_council_tax_level": frozenset(
+        {("household", "council_tax"), ("household", "region")}
+    ),
     # The geographic clones copy whole households, so their surface is open
     # (microcosm#931).
     "geographic_expand": None,
@@ -1824,6 +1829,7 @@ def _frs_year_aging_cells() -> tuple[_Cell, ...]:
 _STAGE_CELLS = {
     **_STAGE_CELLS,
     "frs_year_aging": _frs_year_aging_cells(),
+    "scottish_council_tax_level": (_Cell("household", "council_tax", "float64"),),
     "hmrc_spi_income_spine": (
         *_cells("person", _HMRC_SPI_FLOAT_COLUMNS),
         *_cells("person", _HMRC_SPI_HIDDEN_STRING, "string"),

@@ -221,6 +221,7 @@ _STAGE_MODULES = {
     "frs_hmrc_spine_leaves": "spi_spine",
     "frs_annual_income_spells": "frs_annual_income",
     "frs_year_aging": "frs_aging",
+    "scottish_council_tax_level": "frs_council_tax",
     "geographic_expand": "geographic_expand",
     "geographic_identity": "geographic_identity",
     "spi_support_channel": "spi_spine",
@@ -428,6 +429,9 @@ _STAGE_HELPER_MODULES = {
         record_aging,
         static_aging,
     ),
+    # The Scottish level reads CTAS's Band D as vendored facts, as the council
+    # tax stage did before it moved here (microcosm#1095, microcosm#1765).
+    "scottish_council_tax_level": (*_FEED_FACT_MODULES,),
     # The geographic clones are the shared clone expansion core's, under the
     # UK's declaration, whose ids are minted in the copy-id table's
     # geographic_support field (microcosm#931).
@@ -1225,8 +1229,10 @@ _COUNTING_STAGES = frozenset(
         "frs_person_draws",
         "frs_household_draws",
         # The council-tax stage's module counts its bill provenance's receipt
-        # in true source households (microcosm#931).
+        # in true source households (microcosm#931), and the Scottish level,
+        # in the same module, bands its households (microcosm#1765).
         "frs_council_tax",
+        "scottish_council_tax_level",
         # spi_spine, frs_hmrc_spine_leaves' module, rounds the support
         # channel's receipt (microcosm#931).
         "frs_hmrc_spine_leaves",
@@ -1634,7 +1640,10 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
     from .etb_vat import UKETBVATStageTransform
     from .frs_aging import UKFRSYearAgingStageTransform
     from .frs_annual_income import UKFRSAnnualIncomeStageTransform
-    from .frs_council_tax import UKFRSCouncilTaxStageTransform
+    from .frs_council_tax import (
+        UKFRSCouncilTaxStageTransform,
+        UKScottishCouncilTaxLevelStageTransform,
+    )
     from .frs_disability import UKFRSDisabilityStageTransform
     from .frs_education import UKFRSEducationStageTransform
     from .frs_education_grants import UKFRSEducationGrantSplitStageTransform
@@ -1894,6 +1903,9 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
             ),
             "frs_year_aging": UKFRSYearAgingStageTransform(
                 stage=stages["frs_year_aging"]
+            ),
+            "scottish_council_tax_level": UKScottishCouncilTaxLevelStageTransform(
+                stage=stages["scottish_council_tax_level"]
             ),
             "geographic_expand": UKGeographicExpandStageTransform(
                 stage=stages["geographic_expand"], clones=geographic_clones

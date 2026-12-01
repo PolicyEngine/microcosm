@@ -39,7 +39,6 @@ from microcosm.build.uk_runtime.content_identity import uk_frame_content_identit
 from microcosm.build.uk_runtime.frs_council_tax import (
     FRS_COUNCIL_TAX_OUTPUT_COLUMNS,
     frs_council_tax_operations,
-    frs_council_tax_resource_artifact,
 )
 from microcosm.build.uk_runtime.frs_disability import CARER_LINK_PARAMETERS
 from microcosm.build.uk_runtime.frs_relationships import (
@@ -820,8 +819,6 @@ def _synthetic_spec(
                     ],
                     outputs=FRS_COUNCIL_TAX_OUTPUT_COLUMNS,
                     nonnegative_outputs=("council_tax",),
-                    # S2(a) levels the Scottish bills to the vendored Band D facts.
-                    extra_artifacts=(frs_council_tax_resource_artifact(),),
                 ),
                 source_stage(
                     "frs_disability",
@@ -1208,7 +1205,8 @@ def _synthetic_spec(
             "frs_release.json": packaged.resource_hashes["frs_release.json"],
             # The BRMA layer, which the packaged area_brma stage declares.
             "brma_area_layer.json": packaged.resource_hashes["brma_area_layer.json"],
-            # S2(a): frs_council_tax levels the Scottish bills to these facts.
+            # S2(a): scottish_council_tax_level levels the Scottish bills to
+            # these facts (microcosm#1765).
             "scotgov_band_d_liability_facts.json": "f" * 64,
         },
     )
@@ -3504,10 +3502,11 @@ def test_driver_writes_spine_h5_sidecars_and_logbook(
     }
     assert len(sidecar["stochastic_contract_sha256"]) == 64
     # The geography keys' stage declares the FRS release (microcosm#931).
+    # The council tax stage reads no Scottish facts: its level moved to its own
+    # stage, which this manifest leaves out (microcosm#1765).
     assert sidecar["resource_pins"] == {
         "brma_private_rented_households.json": "f" * 64,
         "frs_release.json": load_country_spec("uk").resource_hashes["frs_release.json"],
-        "scotgov_band_d_liability_facts.json": "f" * 64,
     }
     # Resolve the expected version the way the driver does, so the assertion
     # holds in the engine-hermetic lane too: the real version where

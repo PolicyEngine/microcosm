@@ -36,10 +36,12 @@ def test_the_declaration_ages_or_exempts_each_column_written_before_it() -> None
 
     assert len(declared) == len(set(declared))
     assert set(declared) == set(written)
-    # The stage runs right before the clones, after the last FRS stage.
-    assert names[names.index(frs_aging.FRS_YEAR_AGING_STAGE) + 1] == (
-        "geographic_expand"
-    )
+    # The stage runs after the last FRS stage, then Scotland's bills are
+    # levelled once, before the clones.
+    assert names[names.index(frs_aging.FRS_YEAR_AGING_STAGE) + 1 :][:2] == [
+        "scottish_council_tax_level",
+        "geographic_expand",
+    ]
     assert names[names.index(frs_aging.FRS_YEAR_AGING_STAGE) - 1] == (
         "frs_annual_income_spells"
     )

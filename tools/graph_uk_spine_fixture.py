@@ -84,7 +84,10 @@ from microcosm.build.uk_runtime.frs_aging import UKFRSYearAgingStageTransform
 from microcosm.build.uk_runtime.frs_annual_income import (
     UKFRSAnnualIncomeStageTransform,
 )
-from microcosm.build.uk_runtime.frs_council_tax import UKFRSCouncilTaxStageTransform
+from microcosm.build.uk_runtime.frs_council_tax import (
+    UKFRSCouncilTaxStageTransform,
+    UKScottishCouncilTaxLevelStageTransform,
+)
 from microcosm.build.uk_runtime.frs_disability import UKFRSDisabilityStageTransform
 from microcosm.build.uk_runtime.frs_education import UKFRSEducationStageTransform
 from microcosm.build.uk_runtime.frs_education_grants import (
@@ -267,9 +270,10 @@ _SPI_DONOR_SAMPLE_SIZE = 64
 #: just before the WAS chain, makes it 63 again (microcosm#931). Main's
 #: uc_new_claimant_draw (microcosm#1687) makes it 64, and its
 #: uc_housing_costs_claim (B1 of microcosm#1710) 65. frs_year_aging, which
-#: ages a pooled frame's older FRS years before the clones, makes it 66
-#: (microcosm#1765).
-UK_FIXTURE_STAGE_COUNT = 66
+#: ages a pooled frame's older FRS years before the clones, makes it 66, and
+#: scottish_council_tax_level, which levels Scotland's bills once after it,
+#: 67 (microcosm#1765).
+UK_FIXTURE_STAGE_COUNT = 67
 _QRF_ESTIMATORS = 4
 #: The fixture spine's geographic clone count K (microcosm#931). The config
 #: records it, the oracle builds geographic_expand and its engine with it, as
@@ -2602,6 +2606,9 @@ def _build_implementations(
         # The fixture is one FRS year, so the year ager returns its frame
         # unchanged (microcosm#1765).
         "frs_year_aging": UKFRSYearAgingStageTransform(stage=stages["frs_year_aging"]),
+        "scottish_council_tax_level": UKScottishCouncilTaxLevelStageTransform(
+            stage=stages["scottish_council_tax_level"]
+        ),
         # Every stage that reads the raw FRS tabs runs before the clones
         # exist: geographic_expand gives every household geographic_clones
         # clones, and geographic_identity keys each one (microcosm#931).

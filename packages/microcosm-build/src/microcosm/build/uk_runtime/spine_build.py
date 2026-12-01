@@ -119,6 +119,7 @@ from microcosm.build.uk_runtime.frs_annual_income import (
 from microcosm.build.uk_runtime.frs_council_tax import (
     FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN,
     UKFRSCouncilTaxStageTransform,
+    UKScottishCouncilTaxLevelStageTransform,
 )
 from microcosm.build.uk_runtime.frs_disability import UKFRSDisabilityStageTransform
 from microcosm.build.uk_runtime.frs_education import UKFRSEducationStageTransform
@@ -2618,9 +2619,6 @@ def prepare_uk_spine_execution(
                 stage=stages_by_name["frs_council_tax"],
                 vintage=vintage,
                 vintage_ordinal=ordinal,
-                # A pooled build levels Scotland's bills once, after the
-                # years are aged, not in each year's run (microcosm#1765).
-                level_scotland=pool.is_single_year,
             ),
             stage="frs_council_tax",
             pool=pool,
@@ -2811,6 +2809,14 @@ def prepare_uk_spine_execution(
     if "frs_year_aging" in stage_names:
         implementations["frs_year_aging"] = UKFRSYearAgingStageTransform(
             stage=stages_by_name["frs_year_aging"], pool=pool
+        )
+    # Scotland's bills, levelled once to the Scottish liability after the
+    # years are aged (microcosm#1765).
+    if "scottish_council_tax_level" in stage_names:
+        implementations["scottish_council_tax_level"] = (
+            UKScottishCouncilTaxLevelStageTransform(
+                stage=stages_by_name["scottish_council_tax_level"]
+            )
         )
     if "geographic_expand" in stage_names:
         implementations["geographic_expand"] = UKGeographicExpandStageTransform(

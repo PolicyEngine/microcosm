@@ -237,8 +237,8 @@ publisher relation (`exact`, `best_fit`, `official_tabulation`) and vintage.
 The draw reads their conditioned forms (below). These spine stages run in this
 order:
 
-1. The source stages, from `frs_spine` to `frs_year_aging`, run on the survey
-   households, before any clone exists. `frs_spine` writes two
+1. The source stages, from `frs_spine` to `scottish_council_tax_level`, run on
+   the survey households, before any clone exists. `frs_spine` writes two
    inputs of the draw. `imd_decile` is the address's IMD decile within its own
    nation, or 0 where the survey gives none. `council_tax_band_observed` says
    whether the household's council-tax band is one the survey gives and its

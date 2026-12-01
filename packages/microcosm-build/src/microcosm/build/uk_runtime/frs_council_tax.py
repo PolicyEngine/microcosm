@@ -1,4 +1,11 @@
-"""FRS council-tax cell-mean imputation, with Scotland's bills levelled to its published liability."""
+"""FRS council-tax cell-mean imputation, and Scotland's bills levelled to its published liability.
+
+Stage ``frs_council_tax`` derives each household's bill from the FRS
+household tab. Stage ``scottish_council_tax_level`` levels Scotland's bills
+to the Scottish Government's measure of the 2024-25 liability once, after the
+FRS years are aged, so a build that pools FRS years levels every year's bills
+together in the anchor year's money (microcosm#1765).
+"""
 
 from __future__ import annotations
 
@@ -61,6 +68,10 @@ FRS_CTPAID_PAYS = 1
 #: 0.75 to 0.76 of undiscounted ones in the same band, the 25% discount.
 SCOTTISH_CHARGES_IN_RECIPIENT_BILL = SCOTTISH_WATER_CHARGES_REDUCTION_RECIPIENT_SHARE
 FRS_COUNCIL_TAX_STAGE_NAME = "frs_council_tax"
+#: The stage that levels Scotland's bills, after the FRS years are aged.
+SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME = "scottish_council_tax_level"
+#: The household region that marks a Scottish household on the frame.
+SCOTLAND_REGION = "SCOTLAND"
 FRS_COUNCIL_TAX_IMPUTATION_KIND = "impute_cell_means"
 #: The household column naming the branch each stage-5 bill takes, or
 #: ``not_levied`` in Northern Ireland (``derive_council_tax_provenance``):
@@ -216,7 +227,7 @@ def frs_council_tax_levelling_operation_parameters() -> dict[str, Any]:
     return {
         "kind": FRS_COUNCIL_TAX_LEVELLING_KIND,
         "output": "council_tax",
-        "households": "raw gvtregno == 12 (Scotland)",
+        "households": "region == SCOTLAND",
         "level": (
             "the sum over Scotland's 32 council areas of CTAXBASE 2025's Band D "
             "equivalent dwellings before council tax reduction at September 2024 "
@@ -228,15 +239,14 @@ def frs_council_tax_levelling_operation_parameters() -> dict[str, Any]:
             "class"
         ),
         "stored": (
-            "the Scottish households' council_tax after impute_cell_means, at the "
-            "spine design weights"
+            "the Scottish households' council_tax as frs_council_tax derives it "
+            "and frs_year_aging ages it, at the spine design weights"
         ),
         "factor": (
             "level / stored, one factor on every Scottish household's council_tax; "
-            "a frame with no Scottish bill to level keeps its bills as derived; a "
-            "build that pools FRS years keeps each year's bills as derived here and "
-            "levels Scotland's bills once on the pooled frame after the years are "
-            "aged (microcosm#1765)"
+            "a frame with no Scottish bill to level keeps its bills as derived; it "
+            "runs once, after the FRS years are aged, so a build that pools FRS "
+            "years levels every year's bills together (microcosm#1765)"
         ),
         "weights": "spine_design_weights",
     }
@@ -247,14 +257,21 @@ def frs_council_tax_operations() -> tuple[dict[str, Any], ...]:
 
     return (
         frs_council_tax_operation_parameters(),
-        frs_council_tax_resource_operation_parameters(),
-        frs_council_tax_levelling_operation_parameters(),
         frs_council_tax_provenance_operation_parameters(),
     )
 
 
+def scottish_council_tax_level_operations() -> tuple[dict[str, Any], ...]:
+    """The levelling stage's declarations, in the order it runs them."""
+
+    return (
+        frs_council_tax_resource_operation_parameters(),
+        frs_council_tax_levelling_operation_parameters(),
+    )
+
+
 def frs_council_tax_resource_artifact() -> dict[str, Any]:
-    """The stage's artifact for the vendored Scottish Band D facts."""
+    """The levelling stage's artifact for the vendored Scottish Band D facts."""
 
     return {
         "role": SCOTTISH_BAND_D_LIABILITY_ROLE,
@@ -269,14 +286,12 @@ def assert_frs_council_tax_stage_parameters(stage: SourceStageSpec) -> None:
     """Closed-world drift assert: the manifest declares the implemented rules.
 
     The stage reads its table, imputes the bill
-    (:func:`frs_council_tax_operation_parameters`), checks the vendored
-    Scottish Band D facts and levels Scotland's bills to them
-    (:func:`frs_council_tax_resource_operation_parameters`,
-    :func:`frs_council_tax_levelling_operation_parameters`) and derives the
-    bill's provenance (:func:`frs_council_tax_provenance_operation_parameters`),
-    in that order (:func:`frs_council_tax_operations`), each declaration
-    exactly as those functions state it, and declares the Band D facts'
-    artifact once (:func:`frs_council_tax_resource_artifact`).
+    (:func:`frs_council_tax_operation_parameters`) and derives the bill's
+    provenance (:func:`frs_council_tax_provenance_operation_parameters`), in
+    that order (:func:`frs_council_tax_operations`), each declaration exactly
+    as those functions state it. Scotland's bills are levelled by stage
+    ``scottish_council_tax_level``
+    (:func:`assert_scottish_council_tax_level_stage_parameters`).
     """
 
     if stage.stage != FRS_COUNCIL_TAX_STAGE_NAME:
@@ -303,6 +318,44 @@ def assert_frs_council_tax_stage_parameters(stage: SourceStageSpec) -> None:
                 f"rule the runtime implements on parameter(s) {drifted} "
                 "(uk-data#496/#499, microcosm#1095, microcosm#931)."
             )
+
+
+def assert_scottish_council_tax_level_stage_parameters(stage: SourceStageSpec) -> None:
+    """Closed-world drift assert for the levelling stage.
+
+    It checks the vendored Scottish Band D facts and levels Scotland's bills
+    to them (:func:`scottish_council_tax_level_operations`), each declaration
+    exactly as those functions state it, declares the facts' artifact once
+    (:func:`frs_council_tax_resource_artifact`), writes no new column and
+    rewrites ``council_tax`` alone.
+    """
+
+    if stage.stage != SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME:
+        raise ValueError(
+            f"The Scottish council tax level received stage {stage.stage!r}."
+        )
+    operations = list(stage.operations)
+    expected_operations = scottish_council_tax_level_operations()
+    kinds = [operation.kind for operation in operations]
+    expected_kinds = [str(op["kind"]) for op in expected_operations]
+    if kinds != expected_kinds:
+        raise ValueError(
+            f"{SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME} must declare "
+            f"{', '.join(expected_kinds)}, in that order, got {kinds}."
+        )
+    for operation, expected in zip(operations, expected_operations, strict=True):
+        declared = {"kind": operation.kind, **dict(operation.parameters)}
+        drifted = sorted(
+            key
+            for key in {*declared, *expected}
+            if _plain(declared.get(key)) != _plain(expected.get(key))
+        )
+        if drifted:
+            raise ValueError(
+                f"{SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME} {operation.kind} "
+                "declaration drifted from the rule the runtime implements on "
+                f"parameter(s) {drifted} (microcosm#1095, microcosm#1765)."
+            )
     expected_artifact = frs_council_tax_resource_artifact()
     resources = [
         {key: artifact.get(key) for key in expected_artifact}
@@ -311,9 +364,15 @@ def assert_frs_council_tax_stage_parameters(stage: SourceStageSpec) -> None:
     ]
     if resources != [expected_artifact]:
         raise ValueError(
-            "frs_council_tax must declare exactly one "
+            f"{SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME} must declare exactly one "
             f"{SCOTTISH_BAND_D_LIABILITY_ROLE} artifact, {expected_artifact}; "
             f"got {resources}."
+        )
+    if tuple(stage.outputs) or tuple(stage.rewrites) != ("council_tax",):
+        raise ValueError(
+            f"{SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME} rewrites council_tax alone "
+            f"and writes no new column; the manifest declares outputs "
+            f"{list(stage.outputs)} and rewrites {list(stage.rewrites)}."
         )
 
 
@@ -499,11 +558,11 @@ def level_scottish_council_tax(
 class UKFRSCouncilTaxStageTransform:
     """Whole-stage callable for FRS council-tax imputation.
 
-    Running it writes each household's bill, levelled in Scotland, and the
-    bill's provenance (:func:`frs_council_tax_with_receipt`), then keeps the
-    stage's two receipts for :meth:`checkpoint_metadata`: the Scottish
-    level's, and the provenance's (:func:`council_tax_provenance_evidence`),
-    counted on the frame it wrote.
+    Running it writes each household's bill and the bill's provenance
+    (:func:`add_frs_council_tax`), then keeps the provenance's receipt
+    (:func:`council_tax_provenance_evidence`), counted on the frame it wrote,
+    for :meth:`checkpoint_metadata`. Scotland's bills are levelled later, by
+    :class:`UKScottishCouncilTaxLevelStageTransform`.
     """
 
     def __init__(
@@ -511,33 +570,23 @@ class UKFRSCouncilTaxStageTransform:
         raw_dir: str | Path,
         *,
         stage: SourceStageSpec,
-        level: ScottishCouncilTaxLevel | None = None,
         vintage: str | None = None,
         vintage_ordinal: int = 0,
-        level_scotland: bool = True,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
-        #: The Scottish level; read from the vendored resource when not given.
-        self.level = level
-        #: False in a pooled build's per-year runs (microcosm#1765).
-        self.level_scotland = level_scotland
         self.vintage = vintage
         self.vintage_ordinal = vintage_ordinal
-        self.last_receipt: dict[str, Any] | None = None
         self.last_evidence: dict[str, Any] | None = None
 
     def __call__(self, frame: Frame) -> Frame:
-        result, receipt = frs_council_tax_with_receipt(
+        result = add_frs_council_tax(
             frame,
             self.raw_dir,
             stage=self.stage,
-            level=self.level,
             vintage=self.vintage,
             vintage_ordinal=self.vintage_ordinal,
-            level_scotland=self.level_scotland,
         )
-        self.last_receipt = receipt
         self.last_evidence = council_tax_provenance_evidence(
             result,
             result.table("household")[FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN],
@@ -549,11 +598,65 @@ class UKFRSCouncilTaxStageTransform:
         return FRS_COUNCIL_TAX_OUTPUT_COLUMNS
 
     def checkpoint_metadata(self) -> dict[str, object]:
-        if self.last_receipt is None or self.last_evidence is None:
+        if self.last_evidence is None:
+            raise RuntimeError("checkpoint metadata requires a completed stage run.")
+        return {"evidence": dict(self.last_evidence)}
+
+
+class UKScottishCouncilTaxLevelStageTransform:
+    """Stage ``scottish_council_tax_level``: levels Scotland's bills once.
+
+    It runs after ``frs_year_aging``, so every pooled FRS year's bills are in
+    the anchor year's money (microcosm#1765). The Scottish households
+    (``region`` SCOTLAND) take one factor, the Scottish Government's measure
+    of the 2024-25 liability over their bills at the spine design weights
+    (:func:`level_scottish_council_tax`); every other bill and every weight
+    is unchanged. Its evidence is the level's receipt.
+    """
+
+    def __init__(
+        self,
+        *,
+        stage: SourceStageSpec,
+        level: ScottishCouncilTaxLevel | None = None,
+    ) -> None:
+        self.stage = stage
+        #: The Scottish level; read from the vendored resource when not given.
+        self.level = level
+        self.last_receipt: dict[str, Any] | None = None
+
+    def __call__(self, frame: Frame) -> Frame:
+        assert_scottish_council_tax_level_stage_parameters(self.stage)
+        level = (
+            self.level if self.level is not None else load_scottish_council_tax_level()
+        )
+        household = frame.table("household").copy()
+        levelled, receipt = level_scottish_council_tax(
+            household["council_tax"].to_numpy(dtype=float),
+            scottish=(household["region"].astype(str) == SCOTLAND_REGION).to_numpy(),
+            weights=frame.weights_for("household").values,
+            level=level,
+        )
+        household["council_tax"] = levelled
+        result = uk_national_frame(
+            person=frame.table("person"),
+            benunit=frame.table("benunit"),
+            household=household,
+            time_period=uk_time_period(frame),
+            weight_kind=uk_household_weight_kind(frame),
+            household_weights=frame.weights_for("household").values,
+            mass_log=frame.mass_log,
+        )
+        validate_uk_national_frame(result)
+        self.last_receipt = receipt
+        return result
+
+    def checkpoint_metadata(self) -> dict[str, object]:
+        if self.last_receipt is None:
             raise RuntimeError("checkpoint metadata requires a completed stage run.")
         return {
             "evidence": {
-                **self.last_evidence,
+                "stage": SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME,
                 "scottish_level": dict(self.last_receipt),
             }
         }
@@ -564,53 +667,20 @@ def add_frs_council_tax(
     raw_dir: str | Path,
     *,
     stage: SourceStageSpec,
-    level: ScottishCouncilTaxLevel | None = None,
     vintage: str | None = None,
     vintage_ordinal: int = 0,
 ) -> Frame:
     """Each household's bill and the branch the bill takes, on the frame.
 
-    ``council_tax`` is :func:`derive_council_tax`'s bill, with Scotland's
-    bills levelled (:func:`level_scottish_council_tax`), and
+    ``council_tax`` is :func:`derive_council_tax`'s bill, and
     ``FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN`` is
     :func:`derive_council_tax_provenance`'s flag, both from one set of masks;
     the flag is in the graph's string dtype (``StringDtype("python")``).
-    """
-
-    return frs_council_tax_with_receipt(
-        frame,
-        raw_dir,
-        stage=stage,
-        level=level,
-        vintage=vintage,
-        vintage_ordinal=vintage_ordinal,
-    )[0]
-
-
-def frs_council_tax_with_receipt(
-    frame: Frame,
-    raw_dir: str | Path,
-    *,
-    stage: SourceStageSpec,
-    level: ScottishCouncilTaxLevel | None = None,
-    vintage: str | None = None,
-    vintage_ordinal: int = 0,
-    level_scotland: bool = True,
-) -> tuple[Frame, dict[str, Any]]:
-    """The stage's frame and its Scottish level receipt.
-
-    ``level_scotland`` False leaves Scotland's bills as derived: a pooled
-    build runs this stage once per FRS year, on that year's rows at the pool's
-    weights and in that year's money, where the one Scottish liability the
-    level measures is not that year's share, so Scotland's bills are levelled
-    once on the pooled frame after the years are aged (microcosm#1765). A
-    one-year build levels them here, as before.
+    Scotland's bills are levelled later, by stage
+    ``scottish_council_tax_level``.
     """
 
     assert_frs_council_tax_stage_parameters(stage)
-    # The vendored facts are checked against the feed pin before the raw tab is
-    # read (the declaration's require_before_source_read).
-    level = level if level is not None else load_scottish_council_tax_level()
     artifacts = frs_tab_artifacts(stage, tables=("househol",), vintage=vintage)
     household_raw = mint_vintage_ids(
         normalize_ids(
@@ -623,32 +693,9 @@ def frs_council_tax_with_receipt(
     )
     household = frame.table("household").copy()
     bill, provenance = _council_tax_branches(household, household_raw)
-    bills = bill.reindex(household["household_id"]).to_numpy(dtype=float)
-    gvtregno = pd.to_numeric(
-        household_raw.set_index("household_id")["gvtregno"].reindex(
-            household["household_id"]
-        ),
-        errors="coerce",
+    household["council_tax"] = bill.reindex(household["household_id"]).to_numpy(
+        dtype=float
     )
-    if level_scotland:
-        levelled, receipt = level_scottish_council_tax(
-            bills,
-            scottish=(gvtregno == SCOTLAND_GVTREGNO).to_numpy(),
-            weights=frame.weights_for("household").values,
-            level=level,
-        )
-    else:
-        levelled = bills.copy()
-        receipt = {
-            **dict(level.receipt),
-            "levelled": False,
-            "factor": None,
-            "deferred": (
-                "a pooled build levels Scotland's bills once, on the pooled "
-                "frame after the years are aged (microcosm#1765)"
-            ),
-        }
-    household["council_tax"] = levelled
     household[FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN] = pd.Series(
         provenance.reindex(household["household_id"]).to_numpy(dtype=object),
         index=household.index,
@@ -664,7 +711,7 @@ def frs_council_tax_with_receipt(
         mass_log=frame.mass_log,
     )
     validate_uk_national_frame(result)
-    return result, receipt
+    return result
 
 
 def derive_council_tax(

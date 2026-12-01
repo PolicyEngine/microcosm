@@ -1294,8 +1294,8 @@ class TestUKCountryPackage:
         # microcosm#1095 uc_new_claimant_draw last, after
         # trading_allowance_receipts; B1 of microcosm#1710 uc_housing_costs_claim
         # after uc_limited_capability; microcosm#1765 frs_year_aging after
-        # frs_annual_income_spells.
-        assert len(spec.sources.stages) == 66
+        # frs_annual_income_spells, and scottish_council_tax_level after it.
+        assert len(spec.sources.stages) == 67
         assert not {
             "frs_hmrc_retained_leaves",
             "hmrc_spi_income",
