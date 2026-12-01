@@ -1423,9 +1423,21 @@ def test__load_ledger_target_specs__compiles_the_pinned_feed() -> None:
             default_congressional_district_vintage_crosswalk_path()
         ),
     )
-    assert any("wv_total.net_capital_gains_returns" in spec.name for spec in specs), (
-        "the WV state parent of the CD hierarchy must compile"
+    # The district file lists West Virginia's three districts of the 117th
+    # plan, and the crosswalk gives the two of the current plan. Since
+    # Chronicle 13294b93 the district file has no state row of its own (the
+    # ``wv_total`` row of the feeds before), so the state row is Historic
+    # Table 2's.
+    measure = "net_capital_gains_returns"
+    districts = {
+        spec.name.split(".current_cd.")[1].split(".")[0]
+        for spec in specs
+        if ".current_cd.54" in spec.name and f".{measure}." in spec.name
+    }
+    assert districts == {"5401", "5402"}, (
+        "West Virginia's district rows must compile on the current plan"
     )
+    assert any(spec.name.endswith(f".state_broad.wv.all.{measure}") for spec in specs)
 
 
 # ---------------------------------------------------------------------------
