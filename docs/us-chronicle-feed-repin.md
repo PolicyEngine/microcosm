@@ -194,6 +194,12 @@ The US feed and the county facts moved there together, on 30 November 2026.
   than its own US row. SNAP, BEA and Z.1 values move with chronicle#449's
   source revisions. The parity resources keep 32 compiled families and 64
   reviewed exclusions.
+- **After the re-pin.** The national-to-state pass of microcosm#1760
+  (decision 2, 1 December 2026) is not a part of the re-pin, and it moves
+  these counts again: 28,116 to 28,101 and 6,316 to 6,301. Fifteen national
+  SOI rows stop binding beside a newer Publication 1304 row, and the state
+  rows of those quantities take the level of the newer row
+  ([US target nesting](us-target-nesting.md), "National to state").
 
 ## The 2026-11-03 re-pin: Federal Student Aid loan portfolio tables (microcosm#1074)
 

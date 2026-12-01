@@ -19,9 +19,10 @@ Chronicle 13294b93 (30 Nov 2026) the ruled changes of the targets apply.
   format. Since the feed re-pin, the ruled target changes too: the Historic
   Table 2 state row is the parent of every district row, on `state_cd` and on
   `full`; the operator's own rule divides every control; row 4 is retired.
-- **Not in the code yet.** Decision 2 (a derived control for the national
-  level of the state SOI rows), the four passes on one joint surface, and
-  decisions 4 and 7 (their own PRs). See "Not done yet" below.
+  Decision 2 is in the code too: the state rows of fourteen SOI quantities
+  take the level of the newer national row (see "National to state" below).
+- **Not in the code yet.** The passes on one joint surface, and decisions 4
+  and 7 (their own PRs). See "Not done yet" below.
 
 ## One operator, one declaration
 
@@ -55,7 +56,7 @@ receipt); no build acts on it.
 |---|---|---|
 | Measurement | Two targets with the same measurement at two levels are one quantity. Nothing else is declared | `same_measurement`: the ladder population of a state and of its counties |
 | Bridge | Two targets with different measurements that measure one quantity. A bridge names its sides by id, or by a selector that makes one bridge for each pair of targets | `bridge_selectors`: Historic Table 2 state rows over district-file rows; state SOI rows over county-file rows |
-| Derived control | A control that no source publishes as one row | `derived_controls`: a state's households are the sum of its county estimates |
+| Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of fourteen SOI quantities (`scaled`) |
 | Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | Both selectors: +0.25 and -0.20 around the median, `unbind` |
 | Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ladder, with one combined cell |
 | Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (eight `subset` pairs) and `local_routes` (three families with no higher control) |
@@ -75,7 +76,10 @@ district or county rows leave the surface, the receipt names the leg, and its
 state row stays. On the pinned inputs that is five district legs and no
 county leg.
 
-## The four passes
+## The passes
+
+Four passes run in the local tools. A fifth runs in the compile, so every
+build has it: see "National to state" below.
 
 | Row of the issue | Declared pass | Tool function | The control | The rows |
 |---|---|---|---|---|
@@ -88,9 +92,10 @@ Each tool function keeps its name and signature. Each one calls the adapter,
 and the adapter calls one function, `run_pass`, which builds the rule from
 the declaration and runs the row-level pass.
 
-Every pass divides a control by the operator's own rule. The four passes do
-not yet run on one joint surface: the county rows are made at a later stage
-than the district rows.
+Every pass divides a control by the operator's own rule. The passes do not
+yet run on one joint surface: the national pass runs in the compile before
+aging, the district pass when the local tool selects its surface, and the
+county passes at a later stage.
 
 ### What the operator checks
 
@@ -177,9 +182,111 @@ every concept that the district file's bound rows measure.
 - **What stays in the compile** is declared under `compile_rules`: rows 1 and 2
   (capital gains, taxable interest: each row multiplied by one factor,
   `control / published national total`) and row 3 (state AGI bands, a
-  partition inside one area). The known gaps (`known_gaps`) are the SOI
-  families with two national rows (microcosm#1243) and the state age rows
-  against state totals (microcosm#1528, #1526, #1531).
+  partition inside one area). The known gap (`known_gaps`) is the state age
+  rows against state totals (microcosm#1528, #1526, #1531).
+
+## National to state: the fourteen quantities of microcosm#1243
+
+Decision 2 of the design page, ruled 27 Nov 2026 and built on 1 Dec 2026.
+
+**The defect.** For fourteen SOI quantities the national surface bound two
+national rows of two tax years: the Historic Table 2 US row (tax year 2022),
+which is the total of the state rows' own file, and a newer row of
+Publication 1304 (Table 1.1, 1.2 or 1.4, tax year 2023). No weight vector
+meets both. For two of them the state rows summed to more than the smaller
+national row.
+
+**The rule.** The newer row is the national control. Each state row takes
+one factor, the newer national value over the Historic Table 2 US total. So a
+state row keeps its share of the total of its own file. The state rows are
+not scaled to sum to the national row: the Historic Table 2 US total also
+counts returns of other areas, so the states sum to 99.2% to 99.8% of the
+control. The Historic Table 2 US row stops binding. The return count has a
+second copy of that total (`state_2022`), which stops binding too.
+
+**In the model.** The pass is a derived control of the kind `scaled`
+(`newer_national_soi_control_vs_historic_table_2_states`): the newer national
+value times the state rows' share of their own file's total. The shared
+`cross_grain_controls.scaled_control` holds the arithmetic, and the operator
+divides the control among the state rows. A state is a control level too (it
+controls its districts), so each state is a leg of its own and the country
+covers them all.
+
+**Where it runs.** In the compile
+(`fiscal_targets._nest_soi_state_rows_in_newer_national_controls`), after rows
+1 and 2 and before the state AGI bands, so that every build has it and the
+rows that depend on a state total follow it:
+
+- a state AGI band is a share of the state total that binds, so it follows;
+- a state row lands at the control's period, and aging completes the
+  remaining links from there, as for rows 1 and 2. A state row and its
+  control then age by one factor;
+- the district pass and the county passes read the compiled state rows, so
+  district and county rows follow. The county pass pairs a state row with the
+  county file by the tax year of the row's own data
+  (`uprating_from_period`), not by the period its value sits at;
+- a district-file row of a paired measure takes the same factor in the
+  compile. Its relation to its Historic Table 2 state row stays as it was,
+  so the factors and the bound of the district bridge do not move, and the
+  district file stays a part of the national row on a surface that holds raw
+  district rows (the national tool's `full` mode). It names no parent there:
+  its parent is its state row, which the district pass gives it.
+
+**The keys.** A state row of a paired quantity carries the operator's keys:
+`cross_grain_parent` is the newer national row, `cross_grain_control` is
+`<pass id>:<measure>`, and `cross_grain_factor` and
+`cross_grain_value_before` are those of the pass, before aging. So a parent
+key is not only on district and county rows. A reader that wants the rows
+under a state parent must also read the level, and the readers in the tree
+do (the hold-out rules, the loss weights, the closure check).
+
+**The guard.** A pair is on the declared list only after its concept match
+is checked, and the compile holds each pair to it: the newer row, the US
+total and the state rows must bind one quantity and carry the declared
+publisher concept (`ledger_source_concept`), or the compile refuses. The pass
+has no bound on its factor: the factor is the change of the quantity between
+two tax years, which can be large in a real year. A pair with no newer row,
+no US total of its own file, or a US total of another tax year than its state
+rows is left as it is.
+
+| Quantity (Historic Table 2 measure) | Control | Factor | Historic Table 2 US over the control's table, tax year 2022 | States over the control, after |
+|---|---|---:|---:|---:|
+| `adjusted_gross_income` | Table 1.1 | 1.0341 | 0.9965 | 0.9928 |
+| `return_count` | Table 1.1 | 1.0060 | 0.9896 | 0.9941 |
+| `wages_salaries_amount` | Table 1.4 | 1.0510 | 0.9969 | 0.9921 |
+| `wages_salaries_returns` | Table 1.4 | 1.0069 | 0.9947 | 0.9947 |
+| `taxable_ira_distributions_amount` | Table 1.4 | 1.0080 | 0.9929 | 0.9967 |
+| `taxable_ira_distributions_returns` | Table 1.4 | 1.0161 | 1.0091 | 0.9973 |
+| `taxable_pension_income_amount` | Table 1.4 | 1.0373 | 0.9857 | 0.9950 |
+| `taxable_pension_income_returns` | Table 1.4 | 0.9863 | 0.9977 | 0.9956 |
+| `taxable_social_security_amount` | Table 1.4 | 1.1561 | 0.9943 | 0.9977 |
+| `taxable_social_security_returns` | Table 1.4 | 1.0507 | 0.9922 | 0.9968 |
+| `unemployment_compensation_amount` | Table 1.4 | 1.0334 | 0.9898 | 0.9966 |
+| `unemployment_compensation_returns` | Table 1.4 | 1.0107 | 0.9829 | 0.9979 |
+| `itemized_deductions_amount` | Table 1.2 | 1.0620 | 0.9738 | 0.9967 |
+| `taxable_income_amount` | Table 1.2 | 1.0227 | 0.9970 | 0.9919 |
+
+The factor is on the published values (tax year 2023 over tax year 2022). At
+the build year an amount moves by less, because the old rows were aged one
+year more: the state rows of an amount move by 0.978 to 1.122, and a count
+moves by its factor.
+
+**The concept check of each pair** (the fourth column is its second half):
+
+- on the pinned feed, the Historic Table 2 US row and the newer row of each
+  pair carry the same publisher concept and the same return universe, with
+  no other filter;
+- in the same tax year (2022) the two tables agree within 2.7% for every
+  pair. Twelve come from the feed (Table 1.1 and Table 1.4 of tax year 2022).
+  The two Table 1.2 pairs come from the IRS file `22in12ms.xls` as Chronicle
+  pins it at `13294b93` (sha256 `ffc483e1…`), which the feed's scope does not
+  hold. This is the range that microcosm#1243 gives (0.974 to 1.009).
+
+**On the pinned feed:** 714 state rows take a factor (14 quantities, 51
+states), 15 national rows stop binding, 408 state AGI band rows follow, and
+4,796 district-file rows (11 measures, 436 districts) take the factor of
+their quantity. The compile goes from 28,116 to 28,101 targets and
+`national_state` from 6,316 to 6,301.
 
 ## Metadata keys and receipts
 
@@ -345,12 +452,13 @@ it compiles the registry and checks these things:
   control, a same-measurement entry, a relation, a local route, a compile
   rule or a known gap;
 - each role that the top level and a lower level both hold is named: by a
-  relation of its own, or by a compile rule or a known gap that lists the
-  role. A family is covered as a whole, so without this a new role in a
-  covered family would pass unseen. On the pinned feed ten roles are at two
-  levels: eight have a relation (SNAP, Medicaid, CHIP, TANF and the two
-  premium tax credit roles of Historic Table 2), and two are listed by a
-  known gap (the general SOI role and the Census age rows);
+  relation of its own, or by a derived control, a compile rule or a known gap
+  that lists the role. A family is covered as a whole, so without this a new
+  role in a covered family would pass unseen. On the pinned feed ten roles
+  are at two levels: eight have a relation (SNAP, Medicaid, CHIP, TANF and
+  the two premium tax credit roles of Historic Table 2), the national-to-state
+  pass lists one (the general SOI role), and a known gap lists one (the
+  Census age rows);
 - no declaration names rows that are gone;
 - each compile rule's marker is on a row of its family and levels;
 - no `subset` part is larger than its whole beyond the declared
@@ -371,15 +479,30 @@ target nodes, and every node after them, compute again on the next UK run.
 The outputs are the same: `test_cross_grain_reference.py` compares the
 operator with the file on main, bit for bit, on 400 seeded surfaces and on
 every call of the operator's own tests, and it pins the list of definitions
-that the branch changed or added. The UK declares none of the new options. The UK graph does not hash
-`cross_grain_controls`.
+that the branch changed or added. The UK declares none of the new options. No UK kernel
+reads `cross_grain_controls`.
+
+One UK node is keyed more widely: the gate battery. Its implementation hash
+covers every module that its bindings reach by an import statement, and that
+closure already holds the US compile (`us_runtime.fiscal_targets`) through the
+package's imports. Since decision 2 the US compile imports the operator, its
+row-level pass, the US declaration reader and the US adapter, so the closure
+holds those four modules too (243 to 247 modules). An edit of one of them makes
+the gate battery compute again on the next UK run, as an edit of the US compile
+already does. Its outputs do not change.
+`test_the_batterys_binding_identity_adds_only_the_leaf_and_its_imports` lists
+the four.
 
 ## Not done yet
 
-- the four passes on one joint surface;
-- the derived control of the kind `scaled`, for the national controls of the
-  state rows (decision 2), after the concept match of each of the 14 families
-  of microcosm#1243 is checked;
+- the passes on one joint surface. The operator can already do it: it
+  rescales a middle level to its control first, and that row then controls
+  the levels below it. The obstacle is in the US tools: the national pass
+  runs in the compile, the district pass when the local tool selects its
+  surface, and the county passes after the engine pass. The clean form moves
+  the district pass into the compile too. That changes the registry on which
+  the national release runs its gates (its district rows would be nested, and
+  about 900 would leave), so it needs a ruling first;
 - the district mortgage interest rows: which variable column A19300 binds;
 - the ACS district rows (decision 7) and the ladder under the state estimate
   (decision 4), each in its own PR.

@@ -7,8 +7,9 @@ that follows from it. This page is the design step of Stage B of
 microcosm#1760. Stage A changed no target
 ([US target nesting](us-target-nesting.md)). Step 3, the feed re-pin to
 Chronicle `13294b93` (PolicyEngine/chronicle#451) and the target changes
-ruled for it, is on the branch too. The `scaled` control (decision 2) and one
-pass on one joint surface are not built yet (see the status under 5.5).
+ruled for it, is on the branch too, and so is the `scaled` control of
+decision 2 (1 Dec 2026). One pass on one joint surface is not built yet (see
+the status under 5.5).
 
 Each number is one of two kinds:
 
@@ -398,6 +399,18 @@ needs an exact sum: every closure check has a tolerance). The two parts above
 are still not built. The district mortgage interest rows are held out of the
 compile, because which variable column A19300 binds is a decision of its own.
 
+**Status, 1 Dec 2026.** Decision 2 is built: the derived control of the kind
+`scaled`, and the pass that gives the state rows of the 14 quantities of
+microcosm#1243 the level of the newer national row. The concept match of each
+of the 14 is checked on the pinned data, and the compile holds each pair to
+its publisher concept. [US target nesting](us-target-nesting.md) ("National
+to state") has the table. Two choices were made in the build and are open to
+a ruling: the pass runs in the compile, before the state AGI bands and before
+aging; and a district-file row of a paired measure takes the same factor
+there, so that it keeps its relation to its state row. One pass on one joint
+surface is still not built: it needs the district pass in the compile, which
+changes the registry that the national release runs its gates on.
+
 Two points to settle when the code is written:
 
 - **Medicaid.** The state rows sum to 1.0038 of the national row, so a
@@ -429,5 +442,8 @@ Two points to settle when the code is written:
 
 ## 8. Not measured
 
-- Anything on a feed after Chronicle PR #451.
-- The concept match of each of the 14 families of microcosm#1243.
+- Anything on a feed after Chronicle PR #451. *(Measured since, at the
+  re-pin to Chronicle `13294b93`.)*
+- The concept match of each of the 14 families of microcosm#1243. *(Checked
+  on 1 Dec 2026: [US target nesting](us-target-nesting.md), "National to
+  state".)*

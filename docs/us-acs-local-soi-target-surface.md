@@ -227,6 +227,13 @@ Why Historic Table 2:
 - **Two vintages of one concept are contradictory constraints**; the solve can
   only split the difference.
 
+Since 1 December 2026 the Historic Table 2 state rows of fourteen quantities
+are at the level of a newer national row (decision 2 of microcosm#1760: one
+factor for each quantity, [US target nesting](us-target-nesting.md),
+"National to state"). The district rows are shares of those state rows, so
+they move with them. The district-file rows take the same factor in the
+compile, so the factors below are as measured at the re-pin.
+
 The factor of a (state, concept) block is the Historic Table 2 state row over
 the sum of the state's district rows. On the pinned feed, by measure across
 the 43 states with district rows, the factors are mostly 1.00 to 1.05.
