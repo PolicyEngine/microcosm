@@ -496,14 +496,31 @@ def test_signal_gate_fails_on_missing_or_invalid_surface() -> None:
     assert any("exceeds auto_loan_interest" in failure for failure in gate.failures)
 
 
-def _cache_tree(root) -> dict[str, bytes]:
-    """Every file under a cache root, by its path relative to the root."""
+def _cache_tree(root) -> dict[str, object]:
+    """Every entry under a cache root, by its path relative to the root.
 
-    return {
-        str(p.relative_to(root)): p.read_bytes()
-        for p in sorted(root.rglob("*"))
-        if p.is_file()
-    }
+    A file maps to its bytes, a folder to ``"<folder>"``, a symbolic link to
+    ``("<link>", its target)`` and anything else to ``"<other>"``. Links are
+    listed, not followed, so an added empty folder or dangling link shows.
+    """
+
+    import os
+
+    tree: dict[str, object] = {}
+    for top, folders, files in os.walk(root):
+        for name in folders + files:
+            path = os.path.join(top, name)
+            key = os.path.relpath(path, root)
+            if os.path.islink(path):
+                tree[key] = ("<link>", os.readlink(path))
+            elif os.path.isdir(path):
+                tree[key] = "<folder>"
+            elif os.path.isfile(path):
+                with open(path, "rb") as stream:
+                    tree[key] = stream.read()
+            else:
+                tree[key] = "<other>"
+    return tree
 
 
 def _refuse_network(monkeypatch) -> None:
@@ -572,6 +589,7 @@ def test_fetch_copies_a_matching_full_extract_from_the_earlier_layout(
     assert result == tmp_path / digest / SCF_2022_FULL_EXTRACT_MEMBER
     assert _cache_tree(tmp_path) == {
         SCF_2022_FULL_EXTRACT_MEMBER: b"pinned-full-scf",
+        digest: "<folder>",
         f"{digest}/{SCF_2022_FULL_EXTRACT_MEMBER}": b"pinned-full-scf",
     }
 
@@ -595,6 +613,7 @@ def test_fetch_downloads_the_pinned_full_extract_into_its_own_folder(
     assert result == tmp_path / digest / SCF_2022_FULL_EXTRACT_MEMBER
     assert _cache_tree(tmp_path) == {
         SCF_2022_FULL_EXTRACT_MEMBER: b"an unpinned extract",
+        digest: "<folder>",
         f"{digest}/{SCF_2022_FULL_EXTRACT_MEMBER}": b"pinned",
     }
 
@@ -662,3 +681,30 @@ def test_full_extract_fetch_creates_no_cache_folder_when_a_download_fails(
         )
 
     assert not root.exists()
+
+
+@pytest.mark.parametrize("member_pin", ["pinned", "none"])
+def test_full_extract_fetch_refuses_a_cache_root_that_is_a_symbolic_link(
+    tmp_path, monkeypatch, member_pin: str
+) -> None:
+    # The fetch refuses a linked cache root before it downloads, with or
+    # without a member pin.
+    import os
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    root = tmp_path / "cache"
+    os.symlink(elsewhere, root, target_is_directory=True)
+    before = _cache_tree(tmp_path)
+    _refuse_network(monkeypatch)
+
+    with pytest.raises(OSError, match="not a plain folder"):
+        fetch_scf_2022_full_extract(
+            cache_dir=root,
+            expected_member_sha256=(
+                _sha256_hexdigest(b"pinned") if member_pin == "pinned" else None
+            ),
+            expected_zip_sha256=None,
+        )
+
+    assert _cache_tree(tmp_path) == before

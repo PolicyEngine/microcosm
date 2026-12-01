@@ -552,8 +552,14 @@ def fetch_scf_2022_summary_extract(
     Federal Reserve reissues therefore lands in a folder of its own, beside
     the copy of the one before it.
 
-    - A cached copy whose digest matches ``expected_member_sha256`` is
-      returned without a network call (:func:`_cached_scf_member`).
+    - A cache folder that is a symbolic link, a file or anything else but a
+      folder is refused before any download (:func:`_check_cache_root`).
+      Symbolic links in the folders above it are followed.
+    - A cached copy is returned without a network call when its digest
+      matches ``expected_member_sha256`` and the lookup can open it as a
+      regular file, reaching it from the cache folder down without following
+      a symbolic link (:func:`_cached_scf_member`). Any other copy counts as
+      missing.
     - Otherwise the zip is downloaded, and both it and its member are checked
       against their pins. A download that fails either check raises before
       the fetch creates any folder or file in the cache. A verified member is
@@ -566,8 +572,9 @@ def fetch_scf_2022_summary_extract(
     unit tests inject a donor table directly and never hit the network.
 
     Args:
-        cache_dir: The cache's root folder. Defaults to
-            ``~/.cache/microcosm/scf``.
+        cache_dir: The cache's root folder: missing, or a folder this process
+            can read (a cache hit needs only that; a download also writes in
+            it). Defaults to ``~/.cache/microcosm/scf``.
         expected_member_sha256: Pinned SHA-256 of ``rscfp2022.dta``, checked
             on a cache hit and on a download. ``None`` skips the member check:
             no cached copy can then be matched, so the zip is always
@@ -580,6 +587,8 @@ def fetch_scf_2022_summary_extract(
 
     Raises:
         ValueError: If a freshly downloaded payload does not match its pin.
+        OSError: If the cache folder is not a folder (before any download),
+            or if reading the cache or writing to it fails.
     """
 
     import io
@@ -591,6 +600,7 @@ def fetch_scf_2022_summary_extract(
         if cache_dir is not None
         else Path.home() / ".cache" / "microcosm" / "scf"
     )
+    _check_cache_root(root)
     if expected_member_sha256 is not None:
         cached = _cached_scf_member(
             root, SCF_2022_SUMMARY_EXTRACT_MEMBER, expected_member_sha256
@@ -625,53 +635,178 @@ def fetch_scf_2022_summary_extract(
     return _install_scf_member(root, SCF_2022_SUMMARY_EXTRACT_MEMBER, member_bytes)
 
 
+def _check_cache_root(root: Path) -> None:
+    """Refuse a cache root that is there but is not a folder.
+
+    The fetches call this before they look up or download, so a cache folder
+    that is a symbolic link, a dangling link or a file fails at once rather
+    than after a download. It decides on ``os.lstat``: a missing ``root``
+    passes, and so does a folder; a symbolic link in the folders above
+    ``root`` is followed. This check is only an earlier error. The install
+    opens ``root`` without following a link whatever this check found
+    (:func:`_install_scf_member`), and that open is what keeps a write out
+    of a link's target. A missing ``root`` that cannot be created, such as
+    one under a dangling link or under a folder this process cannot write,
+    passes here and fails at the install, after a download.
+
+    Raises:
+        OSError: If ``root`` is there and is not a folder (the install's
+            "not a plain folder" message), or the error ``os.lstat`` gives
+            for any reason other than a missing ``root``, such as a file or
+            an unsearchable folder above it.
+    """
+
+    import errno
+    import os
+    import stat
+
+    try:
+        mode = os.lstat(root).st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(mode):
+        raise _not_a_plain_folder(errno.ENOTDIR, root)
+
+
 def _cached_scf_member(root: Path, member: str, digest: str) -> Path | None:
     """The cache's copy of ``member`` whose SHA-256 is ``digest``, if it has one.
 
-    Each place is read and hashed again rather than trusted by its name:
+    Symbolic links in the folders above ``root`` are followed. From ``root``
+    down, the lookup follows no link: it opens ``root``, then each folder and
+    file below it, without following a symbolic link at that name, and reads
+    each file through the handle it opened, so a link put in place after a
+    check cannot redirect the read. Each place is read and hashed again
+    rather than trusted by its name:
 
     1. ``<root>/<digest>/<member>``, where :func:`_install_scf_member` writes.
-       If ``<root>/<digest>`` is a plain folder and the member's bytes match,
-       that path is returned. A symbolic link at ``<root>/<digest>`` is not
-       followed.
-    2. ``<root>/<member>``, where earlier versions of this module cached the
-       member. If its bytes match, they are written to the folder of step 1
-       and that path is returned, so a fetch that finds the member returns
-       the same path whichever place held it. This file itself is read, not
-       written.
+       If that folder is a plain folder, the member a regular file, and its
+       bytes match, that path is returned.
+    2. ``<root>/<member>``, where earlier versions of the SCF 2022 fetches
+       cached the member. If it is a regular file whose bytes match, the
+       bytes are installed in the folder of step 1 by
+       :func:`_install_scf_member` and that path is returned, so a fetch that
+       finds the member returns the same path whichever place held it. This
+       file itself is read, not written.
+
+    A ``root`` that is missing, a symbolic link or a file holds no copy, and
+    so does a place the lookup cannot open. The returned path was checked
+    when it was read and can name other bytes later; a caller that parses it
+    checks its bytes again, as the release builder does.
 
     Returns:
-        The path in ``<root>/<digest>/``, or ``None`` if neither place holds
-        a regular file with these bytes.
+        The path in ``<root>/<digest>/``, or ``None`` if the lookup can open
+        no regular file with these bytes in either place.
+
+    Raises:
+        OSError: If a file opens but cannot be checked or read
+            (:func:`_read_cache_file`), or if step 2 finds a match but cannot
+            install it (:func:`_install_scf_member` raises), for example
+            because of a symbolic link or a file at ``<root>/<digest>``, a
+            folder at the member's path, or a folder it must create or write
+            that does not allow it.
     """
 
-    folder = root / digest
-    folder_copy = folder / member
-    if not folder.is_symlink() and folder_copy.is_file():
-        if _sha256_hexdigest(folder_copy.read_bytes()) == digest:
-            return folder_copy
-    earlier = root / member
-    if earlier.is_file():
-        payload = earlier.read_bytes()
-        if _sha256_hexdigest(payload) == digest:
-            return _install_scf_member(root, member, payload)
+    import os
+
+    try:
+        root_handle = _open_cache_folder(root)
+    except OSError:
+        return None
+    try:
+        try:
+            folder_handle = _open_cache_folder(digest, root_handle)
+        except OSError:
+            folder_handle = None
+        if folder_handle is not None:
+            try:
+                folder_bytes = _read_cache_file(member, folder_handle)
+            finally:
+                os.close(folder_handle)
+            if folder_bytes is not None and _sha256_hexdigest(folder_bytes) == digest:
+                return root / digest / member
+        earlier_bytes = _read_cache_file(member, root_handle)
+    finally:
+        os.close(root_handle)
+    if earlier_bytes is not None and _sha256_hexdigest(earlier_bytes) == digest:
+        return _install_scf_member(root, member, earlier_bytes)
     return None
+
+
+def _open_cache_folder(name: str | Path, parent_handle: int | None = None) -> int:
+    """Open a cache folder without following a symbolic link at ``name``.
+
+    ``name`` is opened relative to ``parent_handle`` when one is given.
+    Links in the folders above ``name`` are followed. The folder is opened
+    for reading, so a cache folder must be readable, not only searchable: a
+    folder this process may search but not read is one it cannot open.
+
+    Returns:
+        A read-only handle on the folder; the caller closes it.
+
+    Raises:
+        OSError: If ``name`` is missing, a symbolic link or not a folder, or
+            cannot be opened.
+    """
+
+    import os
+
+    return os.open(
+        name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_handle
+    )
+
+
+def _read_cache_file(name: str, folder_handle: int) -> bytes | None:
+    """The bytes of ``name`` in an open cache folder, if it is a regular file.
+
+    The file is opened relative to the folder, without following a symbolic
+    link and without waiting on a named pipe, checked to be a regular file,
+    and read through that handle.
+
+    Returns:
+        The file's bytes, or ``None`` if ``name`` is missing, a symbolic
+        link, anything other than a regular file, or cannot be opened.
+
+    Raises:
+        OSError: If the file opens but cannot be checked or read (for
+            example an I/O error); such a copy is not treated as missing.
+    """
+
+    import os
+    import stat
+
+    try:
+        handle = os.open(
+            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_handle
+        )
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            return None
+        with os.fdopen(handle, "rb", closefd=False) as stream:
+            return stream.read()
+    finally:
+        os.close(handle)
 
 
 def _install_scf_member(root: Path, member: str, member_bytes: bytes) -> Path:
     """Write member bytes to ``<root>/<their SHA-256>/<member>``.
 
-    The folder is created if needed and then opened without following a
-    symbolic link, so a link at ``<root>/<SHA-256>`` (to ``root`` itself or to
-    any other folder) makes the install fail before it writes. The bytes go
-    to a new temporary file created in that opened folder
+    Symbolic links in the folders above ``root`` are followed, and those
+    folders are created if missing. From ``root`` down, the install follows
+    no link. ``root`` and then ``<root>/<SHA-256>`` are each
+    created if missing and opened without following a symbolic link, the
+    second relative to the first, so a link or a file at either name makes
+    the install fail before it writes a file. The bytes go to a new
+    temporary file created in the opened folder
     (``.<member>.<random>.partial``), are flushed to disk, and then take the
     member's name in one ``os.replace``, so a reader of that path sees a
     complete file. The create, the replace and the clean-up all name paths
     relative to the opened folder, so none of them can be redirected by a
-    link put there later. The path names its bytes, so an earlier file
+    link put in place later. The path names its bytes, so an earlier file
     there, whole or not, is replaced by a correct one; a folder there makes
-    the replace fail. No other path in ``root`` is written. If the write or
+    the replace fail. Apart from ``<root>/<SHA-256>``, the temporary file and
+    the member, nothing in ``root`` is created or written. If the write or
     the replace fails, the temporary file is removed and the error
     propagates.
 
@@ -679,24 +814,24 @@ def _install_scf_member(root: Path, member: str, member_bytes: bytes) -> Path:
         The member's path, ``<root>/<SHA-256>/<member>``.
 
     Raises:
-        OSError: If ``<root>/<SHA-256>`` is a symbolic link or a file, or the
-            write or the replace fails.
+        OSError: If ``root`` or ``<root>/<SHA-256>`` is a symbolic link or a
+            file (the message says so), if creating or opening either fails
+            for another reason (that error, unchanged), if creating a
+            missing folder above ``root`` fails (a dangling link there gives
+            :class:`FileExistsError`), or if the write or the replace fails.
     """
 
     import os
     import secrets
 
-    folder = root / _sha256_hexdigest(member_bytes)
-    folder.mkdir(parents=True, exist_ok=True)
+    digest = _sha256_hexdigest(member_bytes)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    root_handle = _make_cache_folder(root, None, root)
     try:
-        folder_handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError as error:
-        raise OSError(
-            error.errno,
-            f"SCF cache folder {str(folder)!r} is not a plain folder (a symbolic "
-            "link or a file is in its place); nothing was written",
-        ) from error
-    target = folder / member
+        folder_handle = _make_cache_folder(digest, root_handle, root / digest)
+    finally:
+        os.close(root_handle)
+    target = root / digest / member
     temporary = f".{member}.{secrets.token_hex(8)}.partial"
     try:
         handle = os.open(
@@ -725,6 +860,49 @@ def _install_scf_member(root: Path, member: str, member_bytes: bytes) -> Path:
     finally:
         os.close(folder_handle)
     return target
+
+
+def _make_cache_folder(name: str | Path, parent_handle: int | None, shown: Path) -> int:
+    """Create a cache folder if it is missing, then open it without following a link.
+
+    ``name`` is created and opened relative to ``parent_handle`` when one is
+    given (:func:`_open_cache_folder`). A symbolic link at ``name`` is not
+    followed.
+
+    Returns:
+        A read-only handle on the folder; the caller closes it.
+
+    Raises:
+        OSError: If a symbolic link or a file is at ``name`` (a message that
+            names ``shown`` and says so), or the original error if creating
+            or opening the folder fails for any other reason.
+    """
+
+    import errno
+    import os
+
+    try:
+        os.mkdir(name, dir_fd=parent_handle)
+    except FileExistsError:
+        pass
+    try:
+        return _open_cache_folder(name, parent_handle)
+    except OSError as error:
+        # macOS and current Linux give ENOTDIR for a link at ``name`` under
+        # O_DIRECTORY | O_NOFOLLOW; older Linux kernels give ELOOP.
+        if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+            raise
+        raise _not_a_plain_folder(error.errno, shown) from error
+
+
+def _not_a_plain_folder(error_number: int, shown: Path) -> OSError:
+    """The error for a cache folder whose place holds a link or a file."""
+
+    return OSError(
+        error_number,
+        f"SCF cache folder {str(shown)!r} is not a plain folder (a symbolic "
+        "link or a file is in its place); no file was written",
+    )
 
 
 def _read_stata_payload(

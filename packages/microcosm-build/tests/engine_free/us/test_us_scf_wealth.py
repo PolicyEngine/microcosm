@@ -588,14 +588,31 @@ def _digest(payload: bytes) -> str:
     return _sha256_hexdigest(payload)
 
 
-def _cache_tree(root) -> dict[str, bytes]:
-    """Every file under a cache root, by its path relative to the root."""
+def _cache_tree(root) -> dict[str, object]:
+    """Every entry under a cache root, by its path relative to the root.
 
-    return {
-        str(p.relative_to(root)): p.read_bytes()
-        for p in sorted(root.rglob("*"))
-        if p.is_file()
-    }
+    A file maps to its bytes, a folder to ``"<folder>"``, a symbolic link to
+    ``("<link>", its target)`` and anything else to ``"<other>"``. Links are
+    listed, not followed, so an added empty folder or dangling link shows.
+    """
+
+    import os
+
+    tree: dict[str, object] = {}
+    for top, folders, files in os.walk(root):
+        for name in folders + files:
+            path = os.path.join(top, name)
+            key = os.path.relpath(path, root)
+            if os.path.islink(path):
+                tree[key] = ("<link>", os.readlink(path))
+            elif os.path.isdir(path):
+                tree[key] = "<folder>"
+            elif os.path.isfile(path):
+                with open(path, "rb") as stream:
+                    tree[key] = stream.read()
+            else:
+                tree[key] = "<other>"
+    return tree
 
 
 def _refuse_network(monkeypatch) -> None:
@@ -646,7 +663,8 @@ def test_fetch_returns_a_matching_copy_in_its_folder_without_network(
 
     assert result == folder_copy
     assert _cache_tree(tmp_path) == {
-        f"{_digest(b'pinned member')}/rscfp2022.dta": b"pinned member"
+        _digest(b"pinned member"): "<folder>",
+        f"{_digest(b'pinned member')}/rscfp2022.dta": b"pinned member",
     }
 
 
@@ -670,6 +688,7 @@ def test_fetch_copies_a_matching_member_from_the_earlier_layout(
     assert result == tmp_path / _digest(b"pinned member") / "rscfp2022.dta"
     assert _cache_tree(tmp_path) == {
         "rscfp2022.dta": b"pinned member",
+        _digest(b"pinned member"): "<folder>",
         f"{_digest(b'pinned member')}/rscfp2022.dta": b"pinned member",
     }
     after = earlier.stat()
@@ -694,9 +713,11 @@ def test_fetch_downloads_a_reissue_into_its_own_folder(tmp_path, monkeypatch) ->
     assert result == tmp_path / _digest(b"the reissue") / "rscfp2022.dta"
     assert _cache_tree(tmp_path) == {
         "rscfp2022.dta": b"the member before the reissue",
+        _digest(b"the member before the reissue"): "<folder>",
         f"{_digest(b'the member before the reissue')}/rscfp2022.dta": (
             b"the member before the reissue"
         ),
+        _digest(b"the reissue"): "<folder>",
         f"{_digest(b'the reissue')}/rscfp2022.dta": b"the reissue",
     }
 
@@ -719,7 +740,8 @@ def test_fetch_replaces_a_damaged_copy_in_the_member_s_folder(
 
     assert result == folder_copy
     assert _cache_tree(tmp_path) == {
-        f"{_digest(b'the reissue')}/rscfp2022.dta": b"the reissue"
+        _digest(b"the reissue"): "<folder>",
+        f"{_digest(b'the reissue')}/rscfp2022.dta": b"the reissue",
     }
 
 
@@ -738,6 +760,7 @@ def test_fetch_without_a_member_pin_downloads_and_caches_by_the_member_s_digest(
     assert result == (tmp_path / _digest(b"whatever the Fed serves") / "rscfp2022.dta")
     assert _cache_tree(tmp_path) == {
         "rscfp2022.dta": b"some cached member",
+        _digest(b"whatever the Fed serves"): "<folder>",
         f"{_digest(b'whatever the Fed serves')}/rscfp2022.dta": (
             b"whatever the Fed serves"
         ),
@@ -816,7 +839,8 @@ def test_install_failure_leaves_the_earlier_copy_and_no_temporary_file(
         _install_scf_member(tmp_path, "rscfp2022.dta", b"new member")
 
     assert _cache_tree(tmp_path) == {
-        f"{_digest(b'new member')}/rscfp2022.dta": b"new mem"
+        _digest(b"new member"): "<folder>",
+        f"{_digest(b'new member')}/rscfp2022.dta": b"new mem",
     }
 
 
@@ -831,7 +855,9 @@ def test_install_fails_on_a_folder_at_the_member_s_path(tmp_path) -> None:
         _install_scf_member(tmp_path, "rscfp2022.dta", b"new member")
 
     assert _cache_tree(tmp_path) == {
-        f"{_digest(b'new member')}/rscfp2022.dta/something": b"kept"
+        _digest(b"new member"): "<folder>",
+        f"{_digest(b'new member')}/rscfp2022.dta": "<folder>",
+        f"{_digest(b'new member')}/rscfp2022.dta/something": b"kept",
     }
 
 
@@ -929,6 +955,451 @@ def test_lookup_does_not_follow_a_digest_folder_that_is_a_symbolic_link(
     os.symlink(elsewhere, root / _digest(b"pinned member"), target_is_directory=True)
 
     assert _cached_scf_member(root, "rscfp2022.dta", _digest(b"pinned member")) is None
+
+
+def test_lookup_raises_when_a_matching_earlier_copy_cannot_be_installed(
+    tmp_path,
+) -> None:
+    # Step 2 of the lookup installs a matching earlier-layout copy. A link at
+    # <root>/<digest> makes that install refuse, and the lookup passes the
+    # error on rather than reporting no copy.
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import _cached_scf_member
+
+    root = tmp_path / "cache"
+    root.mkdir()
+    (root / "rscfp2022.dta").write_bytes(b"pinned member")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, root / _digest(b"pinned member"), target_is_directory=True)
+    before = _cache_tree(tmp_path)
+
+    with pytest.raises(OSError, match="not a plain folder"):
+        _cached_scf_member(root, "rscfp2022.dta", _digest(b"pinned member"))
+
+    assert _cache_tree(tmp_path) == before
+
+
+_NOT_A_FOLDER = ["a link to another folder", "a dangling link", "a file"]
+
+
+def _cache_root_holding(tmp_path, in_place: str):
+    """``tmp_path / "cache"`` made into ``in_place``, beside a folder it may name."""
+
+    import os
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "rscfp2022.dta").write_bytes(b"another folder's file")
+    root = tmp_path / "cache"
+    if in_place == "a link to another folder":
+        os.symlink(elsewhere, root, target_is_directory=True)
+    elif in_place == "a dangling link":
+        os.symlink(tmp_path / "nowhere", root, target_is_directory=True)
+    else:
+        root.write_bytes(b"a file where the cache root goes")
+    return root
+
+
+@pytest.mark.parametrize("member_pin", ["pinned", "none"])
+@pytest.mark.parametrize("in_place", _NOT_A_FOLDER)
+def test_fetch_refuses_a_cache_root_that_is_not_a_plain_folder(
+    tmp_path, monkeypatch, in_place: str, member_pin: str
+) -> None:
+    # Round 2: a link at the cache root itself redirected the install into the
+    # link's target. The fetch now refuses such a root before it downloads,
+    # with or without a member pin. The install's own refusal, which is what
+    # keeps a write out of the link's target, is tested on its own below.
+    root = _cache_root_holding(tmp_path, in_place)
+    before = _cache_tree(tmp_path)
+    _refuse_network(monkeypatch)
+
+    with pytest.raises(OSError, match="not a plain folder"):
+        fetch_scf_2022_summary_extract(
+            cache_dir=root,
+            expected_member_sha256=(
+                _digest(b"the reissue") if member_pin == "pinned" else None
+            ),
+            expected_zip_sha256=None,
+        )
+
+    assert _cache_tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("in_place", _NOT_A_FOLDER)
+def test_install_refuses_a_cache_root_that_is_not_a_plain_folder(
+    tmp_path, in_place: str
+) -> None:
+    from microcosm.build.us_runtime.scf_wealth import _install_scf_member
+
+    root = _cache_root_holding(tmp_path, in_place)
+    before = _cache_tree(tmp_path)
+
+    with pytest.raises(OSError, match="not a plain folder"):
+        _install_scf_member(root, "rscfp2022.dta", b"the reissue")
+
+    assert _cache_tree(tmp_path) == before
+
+
+def test_fetch_keeps_the_error_for_a_file_above_the_cache_root(
+    tmp_path, monkeypatch
+) -> None:
+    # The early check refuses only a root that is there and not a folder. A
+    # file above the root makes lstat fail, and that error passes through
+    # unchanged, before any download.
+    (tmp_path / "a-file").write_bytes(b"a file where a folder goes")
+    before = _cache_tree(tmp_path)
+    _refuse_network(monkeypatch)
+
+    with pytest.raises(NotADirectoryError) as raised:
+        fetch_scf_2022_summary_extract(
+            cache_dir=tmp_path / "a-file" / "cache",
+            expected_member_sha256=_digest(b"the reissue"),
+            expected_zip_sha256=None,
+        )
+
+    assert "not a plain folder" not in str(raised.value)
+    assert _cache_tree(tmp_path) == before
+
+
+def test_fetch_creates_a_missing_cache_folder_and_the_folders_above_it(
+    tmp_path, monkeypatch
+) -> None:
+    root = tmp_path / "a" / "b" / "cache"
+    digest = _digest(b"the reissue")
+    payload = _serve_zip(monkeypatch, "rscfp2022.dta", b"the reissue")
+
+    result = fetch_scf_2022_summary_extract(
+        cache_dir=root,
+        expected_member_sha256=digest,
+        expected_zip_sha256=_digest(payload),
+    )
+
+    assert result == root / digest / "rscfp2022.dta"
+    assert _cache_tree(tmp_path) == {
+        "a": "<folder>",
+        "a/b": "<folder>",
+        "a/b/cache": "<folder>",
+        f"a/b/cache/{digest}": "<folder>",
+        f"a/b/cache/{digest}/rscfp2022.dta": b"the reissue",
+    }
+
+
+def test_fetch_follows_links_in_the_folders_above_the_cache_root(
+    tmp_path, monkeypatch
+) -> None:
+    # The docstrings say links above the cache folder are followed. pytest's
+    # tmp_path has none, so no other test passes through one.
+    import os
+
+    (tmp_path / "real").mkdir()
+    os.symlink(tmp_path / "real", tmp_path / "via", target_is_directory=True)
+    root = tmp_path / "via" / "cache"
+    digest = _digest(b"the reissue")
+    payload = _serve_zip(monkeypatch, "rscfp2022.dta", b"the reissue")
+
+    installed = fetch_scf_2022_summary_extract(
+        cache_dir=root,
+        expected_member_sha256=digest,
+        expected_zip_sha256=_digest(payload),
+    )
+    _refuse_network(monkeypatch)
+    found = fetch_scf_2022_summary_extract(
+        cache_dir=root,
+        expected_member_sha256=digest,
+        expected_zip_sha256=None,
+    )
+
+    assert installed == found == root / digest / "rscfp2022.dta"
+    assert (tmp_path / "real" / "cache" / digest / "rscfp2022.dta").read_bytes() == (
+        b"the reissue"
+    )
+
+
+def test_fetch_replaces_an_unreadable_copy_in_the_member_s_folder(
+    tmp_path, monkeypatch
+) -> None:
+    # A copy the lookup cannot open counts as missing: the fetch downloads
+    # the member again and replaces it.
+    import os
+
+    digest = _digest(b"the reissue")
+    copy = tmp_path / digest / "rscfp2022.dta"
+    copy.parent.mkdir()
+    copy.write_bytes(b"the reissue")
+    copy.chmod(0)
+    try:
+        os.close(os.open(copy, os.O_RDONLY))
+    except PermissionError:
+        pass
+    else:
+        pytest.skip("this process can open a file that has no permissions")
+    payload = _serve_zip(monkeypatch, "rscfp2022.dta", b"the reissue")
+
+    result = fetch_scf_2022_summary_extract(
+        cache_dir=tmp_path,
+        expected_member_sha256=digest,
+        expected_zip_sha256=_digest(payload),
+    )
+
+    assert result == copy
+    assert copy.read_bytes() == b"the reissue"
+
+
+def test_cache_folder_that_can_be_searched_but_not_read_is_not_used(
+    tmp_path,
+) -> None:
+    # The lookup and the install open the cache folder for reading, so a
+    # folder this process may search but not read holds no copy, and the
+    # install into it fails. The fetch docstrings say a cache folder must
+    # be readable.
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import (
+        _cached_scf_member,
+        _install_scf_member,
+    )
+
+    digest = _digest(b"pinned member")
+    root = tmp_path / "cache"
+    (root / digest).mkdir(parents=True)
+    (root / digest / "rscfp2022.dta").write_bytes(b"pinned member")
+    root.chmod(0o300)
+    try:
+        try:
+            os.close(os.open(root, os.O_RDONLY | os.O_DIRECTORY))
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this process can read a folder that has no read bit")
+        assert _cached_scf_member(root, "rscfp2022.dta", digest) is None
+        with pytest.raises(PermissionError):
+            _install_scf_member(root, "rscfp2022.dta", b"another member")
+    finally:
+        root.chmod(0o700)
+
+
+def test_lookup_finds_no_copy_under_a_cache_root_that_is_a_symbolic_link(
+    tmp_path,
+) -> None:
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import _cached_scf_member
+
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / _digest(b"pinned member")).mkdir(parents=True)
+    (elsewhere / _digest(b"pinned member") / "rscfp2022.dta").write_bytes(
+        b"pinned member"
+    )
+    (elsewhere / "rscfp2022.dta").write_bytes(b"pinned member")
+    root = tmp_path / "cache"
+    os.symlink(elsewhere, root, target_is_directory=True)
+    before = _cache_tree(tmp_path)
+
+    assert _cached_scf_member(root, "rscfp2022.dta", _digest(b"pinned member")) is None
+    assert _cache_tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("where", ["its folder", "the earlier layout"])
+def test_lookup_does_not_follow_a_member_that_is_a_symbolic_link(
+    tmp_path, where: str
+) -> None:
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import _cached_scf_member
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "rscfp2022.dta").write_bytes(b"pinned member")
+    root = tmp_path / "cache"
+    root.mkdir()
+    if where == "its folder":
+        folder = root / _digest(b"pinned member")
+        folder.mkdir()
+        os.symlink(elsewhere / "rscfp2022.dta", folder / "rscfp2022.dta")
+    else:
+        os.symlink(elsewhere / "rscfp2022.dta", root / "rscfp2022.dta")
+    before = _cache_tree(tmp_path)
+
+    assert _cached_scf_member(root, "rscfp2022.dta", _digest(b"pinned member")) is None
+    assert _cache_tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("what", ["a folder", "a named pipe"])
+def test_lookup_skips_a_member_that_is_not_a_regular_file(tmp_path, what: str) -> None:
+    # Neither may raise, and a named pipe with no writer must not make the
+    # lookup wait for one.
+    import os
+    import threading
+
+    from microcosm.build.us_runtime.scf_wealth import _cached_scf_member
+
+    root = tmp_path / "cache"
+    member = root / _digest(b"pinned member") / "rscfp2022.dta"
+    member.parent.mkdir(parents=True)
+    if what == "a folder":
+        member.mkdir()
+    else:
+        os.mkfifo(member)
+    found = []
+
+    def look() -> None:
+        found.append(
+            _cached_scf_member(root, "rscfp2022.dta", _digest(b"pinned member"))
+        )
+
+    lookup = threading.Thread(target=look, daemon=True)
+    lookup.start()
+    lookup.join(timeout=10)
+    if lookup.is_alive():
+        # Hold a writer open while the thread finishes, so a late open is
+        # released too, then fail.
+        keep = (
+            os.open(member, os.O_RDWR | os.O_NONBLOCK) if what != "a folder" else None
+        )
+        lookup.join(timeout=10)
+        if keep is not None:
+            os.close(keep)
+        pytest.fail(
+            "the lookup had not returned after 10 s (a named pipe with no "
+            "writer may have blocked it)"
+        )
+    assert found == [None]
+
+
+def test_lookup_reads_the_folder_it_opened(tmp_path, monkeypatch) -> None:
+    # Round 2 found that the lookup checked <root>/<digest> for a link and
+    # then read the member by path. This test pins the fix: right after the
+    # lookup opens the folder by name, the folder is swapped for a link to a
+    # matching copy. The lookup must read through the handle it opened, whose
+    # copy is damaged. The swap keys on that open, so a lookup that never
+    # opens the folder by name fails on the `swapped` check, not on the read.
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import _cached_scf_member
+
+    digest = _digest(b"pinned member")
+    root = tmp_path / "cache"
+    (root / digest).mkdir(parents=True)
+    (root / digest / "rscfp2022.dta").write_bytes(b"a damaged copy")
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    (decoy / "rscfp2022.dta").write_bytes(b"pinned member")
+    real_open = os.open
+    swapped = []
+
+    def open_then_swap(path, flags, *args, **kwargs):
+        handle = real_open(path, flags, *args, **kwargs)
+        named = os.path.basename(os.fspath(path))
+        if named == digest and flags & os.O_DIRECTORY and not swapped:
+            os.rename(root / digest, root / "opened")
+            os.symlink(decoy, root / digest, target_is_directory=True)
+            swapped.append(True)
+        return handle
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", open_then_swap)
+        result = _cached_scf_member(root, "rscfp2022.dta", digest)
+
+    assert swapped == [True]
+    assert result is None
+
+
+@pytest.mark.parametrize("injected", ["EMFILE", "ELOOP", "ENOTDIR"])
+def test_install_keeps_the_error_unless_a_link_or_a_file_is_in_the_folder_s_place(
+    tmp_path, monkeypatch, injected: str
+) -> None:
+    # Only a link or a file in the folder's place gets the "not a plain
+    # folder" message; any other failure keeps its own error. A real link
+    # gives ENOTDIR on macOS and current Linux, so ELOOP, which older Linux
+    # kernels give, is injected here.
+    import errno
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import _install_scf_member
+
+    digest = _digest(b"new member")
+    error_number = getattr(errno, injected)
+    real_open = os.open
+
+    def fail_on_the_digest_folder(path, flags, *args, **kwargs):
+        named = os.path.basename(os.fspath(path))
+        if named == digest and flags & os.O_DIRECTORY:
+            raise OSError(error_number, f"injected: {injected}")
+        return real_open(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", fail_on_the_digest_folder)
+        with pytest.raises(OSError) as raised:
+            _install_scf_member(tmp_path / "cache", "rscfp2022.dta", b"new member")
+
+    assert raised.value.errno == error_number
+    assert ("not a plain folder" in str(raised.value)) == (injected != "EMFILE")
+
+
+@pytest.mark.parametrize(
+    "case", ["the install", "the lookup's member folder", "the lookup's earlier layout"]
+)
+def test_cache_works_in_the_root_folder_it_opened(
+    tmp_path, monkeypatch, case: str
+) -> None:
+    # Right after the cache root is opened by name, it is moved aside and a
+    # link to a decoy is put in its place. Everything below the root is then
+    # reached through the handle that was opened: the install writes into
+    # the moved folder, and the lookup reads the moved folder's damaged copy,
+    # not the decoy's matching one.
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import (
+        _cached_scf_member,
+        _install_scf_member,
+    )
+
+    digest = _digest(b"pinned member")
+    root = tmp_path / "cache"
+    root.mkdir()
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    if case == "the lookup's member folder":
+        (root / digest).mkdir()
+        (root / digest / "rscfp2022.dta").write_bytes(b"a damaged copy")
+        (decoy / digest).mkdir()
+        (decoy / digest / "rscfp2022.dta").write_bytes(b"pinned member")
+    elif case == "the lookup's earlier layout":
+        (root / "rscfp2022.dta").write_bytes(b"a damaged copy")
+        (decoy / "rscfp2022.dta").write_bytes(b"pinned member")
+    decoy_before = _cache_tree(decoy)
+    real_open = os.open
+    swapped = []
+
+    def open_then_swap(path, flags, *args, **kwargs):
+        handle = real_open(path, flags, *args, **kwargs)
+        opens_the_root = (
+            os.fspath(path) == os.fspath(root)
+            and kwargs.get("dir_fd") is None
+            and flags & os.O_DIRECTORY
+        )
+        if opens_the_root and not swapped:
+            os.rename(root, tmp_path / "opened")
+            os.symlink(decoy, root, target_is_directory=True)
+            swapped.append(True)
+        return handle
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", open_then_swap)
+        if case == "the install":
+            _install_scf_member(root, "rscfp2022.dta", b"pinned member")
+        else:
+            result = _cached_scf_member(root, "rscfp2022.dta", digest)
+
+    assert swapped == [True]
+    assert _cache_tree(decoy) == decoy_before
+    if case == "the install":
+        opened = tmp_path / "opened" / digest / "rscfp2022.dta"
+        assert opened.read_bytes() == b"pinned member"
+    else:
+        assert result is None
 
 
 def test_summary_extract_pins_factor_and_manifest_artifact() -> None:

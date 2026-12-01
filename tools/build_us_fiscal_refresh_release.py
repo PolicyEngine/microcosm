@@ -19251,8 +19251,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     )
     # The wealth and auto-loan stages both read this file. The reader would
     # take an unpinned file as it stands, so refuse one before either stage
-    # runs, and hand each stage the accepted digest: each read is refused if
-    # the file changed after this check.
+    # runs, and hand each stage the accepted digest: each loader refuses a
+    # buffer whose digest differs from it, and parses the buffer it checked.
     # A fetched file must be the current reissue the fetch verified; an
     # explicit --scf-summary-extract may name any pinned member.
     scf_summary_extract_sha256 = require_pinned_scf_2022_summary_extract(

@@ -87,13 +87,22 @@ its SHA-256:
 the example settings' default.
 
 - If that folder, or `~/.cache/microcosm/scf/rscfp2022.dta` from before the
-  folders, already holds the reissue, it prints the folder's path without
-  downloading. A match at the older path is copied into the folder.
+  folders, already holds the reissue as a regular file this process can read,
+  it prints the member's path in that folder without downloading. A match at
+  the older path is copied into the folder. Below `~/.cache/microcosm/scf`
+  nothing is read through a symbolic link: a copy that is a link, or a digest
+  folder that is one, counts as missing.
 - Otherwise it downloads the current zip, checks the zip and member pins, and
   writes the member into that folder. Older members stay where they are.
 
 Route A's prefetch calls the same fetch on that default cache, even when `SCF`
 points elsewhere, and caches the full extract's `p22i6.dta` the same way.
+
+`~/.cache/microcosm/scf` must be missing or a folder you can read and write:
+the fetch refuses a symbolic link there before it downloads. To keep the cache
+on another disk, link a folder above it, such as `~/.cache/microcosm`. That
+link must resolve: if it dangles, as on an unmounted disk, the fetch downloads
+and then fails with "File exists".
 
 ```bash
 .venv/bin/python -c "from microcosm.build.us_runtime.scf_wealth import fetch_scf_2022_summary_extract as f; print(f())"

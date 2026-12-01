@@ -38,6 +38,7 @@ from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_house
 from microcosm.build.us_runtime.scf_wealth import (
     SCF_WEALTH_PREDICTORS,
     _cached_scf_member,
+    _check_cache_root,
     _install_scf_member,
     _read_stata_payload,
     _recipient_cps_race,
@@ -179,10 +180,17 @@ def fetch_scf_2022_full_extract(
     Only the member is cached, not the zip, at
     ``<cache_dir>/<its SHA-256>/p22i6.dta``, as
     :func:`~microcosm.build.us_runtime.scf_wealth.fetch_scf_2022_summary_extract`
-    caches the summary extract. A cached copy whose digest matches
-    ``expected_member_sha256`` is returned without a network call, including
-    a matching ``<cache_dir>/p22i6.dta`` from before this layout, which is
-    copied into its folder
+    caches the summary extract. A ``cache_dir`` that is a symbolic link, a
+    file or anything else but a folder raises :class:`OSError` before any
+    download (:func:`~microcosm.build.us_runtime.scf_wealth._check_cache_root`);
+    symbolic links in the folders above it are followed. ``cache_dir`` must
+    otherwise be missing or a folder this process can read. A cached copy is
+    returned without a network call when its digest matches
+    ``expected_member_sha256`` and the lookup can open it as a regular file,
+    reaching it from the cache folder down without following a symbolic
+    link; any other copy counts as missing. That includes a matching
+    ``<cache_dir>/p22i6.dta`` from before this layout, which is copied into
+    its folder
     (:func:`~microcosm.build.us_runtime.scf_wealth._cached_scf_member`).
     Otherwise the zip is downloaded, and both it and its member are checked;
     a download that fails either check raises before the fetch creates any
@@ -201,6 +209,7 @@ def fetch_scf_2022_full_extract(
         if cache_dir is not None
         else Path.home() / ".cache" / "microcosm" / "scf"
     )
+    _check_cache_root(root)
     if expected_member_sha256 is not None:
         cached = _cached_scf_member(
             root, SCF_2022_FULL_EXTRACT_MEMBER, expected_member_sha256
