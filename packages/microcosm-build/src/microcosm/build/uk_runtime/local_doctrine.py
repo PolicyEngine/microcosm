@@ -169,8 +169,8 @@ UK_LOCAL_SOLVE_EPOCHS = 2000
 #: K. The K=15 / 150,000-household release build (microcosm#1301) re-measures
 #: it.
 #:
-#: microcosm#1765 (plan decision 5; the plan's recommendation, used as the
-#: default until María rules): 4. The local line now pools three FRS years
+#: microcosm#1765 (plan decision 5; the plan's recommendation, which María
+#: kept as the default for now on 1 December 2026): 4. The local line now pools three FRS years
 #: (:data:`UK_LOCAL_FRS_YEARS`), whose end-user files hold 58,087 households
 #: against 16,288 in 2024-25 alone, so K = round(15 x 16,288 / 58,087) = 4
 #: keeps the candidate count near the one K=15 gave on one year (232,348
