@@ -2676,7 +2676,7 @@
           "runtime_sha256_required": true
         },
         {
-          "blank_cells": "take the reverse of the pair's other code",
+          "blank_cells": "after the parent-child rule, which settles a blank facing CHILD or PARENT by age, take the reverse of the pair's other code",
           "dependent_child": {
             "full_time_education_through_age": 18,
             "unconditional_below_age": 16
