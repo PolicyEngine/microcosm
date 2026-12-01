@@ -1971,6 +1971,242 @@ def _open_calibrated_households(path: Path):
     return LegacyCalibratedUSH5Households(Path(path))
 
 
+def _load_staging_columns(path: Path, columns: dict[str, tuple[str, ...]]):
+    """The staging H5 with only ``columns`` of each table, every row.
+
+    Ids, memberships and household weights are always loaded; a listed column
+    the file does not store is absent, as in the whole load. Asking the frame
+    for a stored column that is not listed raises ``KeyError``. The file is
+    refused exactly as the whole load refuses it.
+    """
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5_columns
+
+    return load_legacy_calibrated_us_h5_columns(Path(path), columns)
+
+
+def _open_staging_households(path: Path):
+    """The staging H5, opened to read some households' rows of every column."""
+
+    from microcosm.build.us_runtime.h5_io import LegacyCalibratedUSH5Households
+
+    return LegacyCalibratedUSH5Households(Path(path))
+
+
+def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
+    """The staging H5 columns materialize's steps before the draw read.
+
+    A reduced-size run (``--sample-fraction`` below 1) loads these columns of
+    every row, runs the hours and self-employment refusals, ACS take-up and
+    the development-rung draw on them, and only then reads the drawn
+    households' other columns (:func:`_staging_rung`). The second evaluation
+    of the two refusals through the check registry calls the same functions
+    on the same frame. Take-up keys its draws on the source-identity columns
+    and the SPM unit's source id, and cross-tabulates ``receives_tanf``, only
+    when the file stores them: they are loaded when stored and absent
+    otherwise, as in the whole load. Ids, memberships and the household
+    weights are always loaded.
+    """
+
+    from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
+        ACS_VEHICLES_AVAILABLE,
+    )
+    from microcosm.build.us_runtime.acs_transfer import (
+        ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+    )
+    from microcosm.build.us_runtime.hours_worked import (
+        US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+    )
+    from microcosm.build.us_runtime.support_provenance import (
+        support_source_id_column,
+    )
+    from microcosm.build.us_runtime.take_up import _SOURCE_IDENTITY_COLUMNS
+
+    person = (
+        spine_column("person"),
+        # The hours refusal.
+        *US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+        # The self-employment refusal: SEMP and its leaves, the line-32
+        # leaves and the tax-unit role; age when stored.
+        "SEMP",
+        "ADJINC",
+        "self_employment_income_before_lsr",
+        *ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+        "partnership_income",
+        "s_corp_income",
+        "passive_partnership_s_corp_income",
+        "tax_unit_role_input",
+        "age",
+        # ACS take-up: the person fills, Medicare coverage, the draw keys
+        # (with household SERIALNO) and the draws' source identity.
+        *(
+            column
+            for entity, column in ACS_LOCAL_ENGINE_FREE_FILL_COLUMNS
+            if entity == "person"
+        ),
+        "HINS3",
+        "SPORDER",
+        *_SOURCE_IDENTITY_COLUMNS,
+    )
+    household = (
+        spine_column("household"),
+        # The draw's strata (with the source population).
+        "congressional_district_geoid",
+        # ACS take-up: the draw keys, vehicles available and household kind.
+        "SERIALNO",
+        ACS_VEHICLES_AVAILABLE,
+        "TYPEHUGQ",
+    )
+    spm_unit = (
+        spine_column("spm_unit"),
+        # ACS take-up: SNAP and TANF, the SNAP and TANF receipts, the housing
+        # fill and its transferred flag, and the units' source identity.
+        *ACS_LOCAL_TAKE_UP_COLUMNS,
+        "receives_snap",
+        "receives_tanf",
+        *(
+            column
+            for entity, column in ACS_LOCAL_ENGINE_FREE_FILL_COLUMNS
+            if entity == "spm_unit"
+        ),
+        "takes_up_housing_assistance_if_eligible",
+        support_source_id_column("spm_unit"),
+    )
+    return {
+        "person": tuple(dict.fromkeys(person)),
+        "household": tuple(dict.fromkeys(household)),
+        "spm_unit": tuple(dict.fromkeys(spm_unit)),
+    }
+
+
+def _checked_staging_rung(frame, args, staging_summary: dict):
+    """Materialize's steps before the draw on ``frame``, then the draw.
+
+    The hours and self-employment refusals (each also evaluated through the
+    check registry), ACS take-up and the development-rung draw, in that
+    order. Returns the drawn frame and the take-up and sampling receipts.
+    """
+
+    _shadow_local_refusal(
+        "us_local_hours_materialize",
+        lambda frame=frame: _require_local_hours(frame, staging_summary),
+        frame,
+        staging_summary=staging_summary,
+    )
+    _shadow_local_refusal(
+        "us_local_self_employment_identity_materialize",
+        lambda frame=frame: _require_acs_self_employment_identity(frame),
+        frame,
+    )
+    # microcosm#1019: seed ACS take-up on every staging row, before any
+    # development rung is drawn, so a rung keeps the flags the full build
+    # assigns and the export can re-derive them the same way.
+    frame, take_up = _with_local_take_up(frame, seed=args.seed)
+    frame, sampling = cd_surface.sample_staging_frame(
+        frame, fraction=args.sample_fraction, seed=args.sample_seed
+    )
+    return frame, take_up, sampling
+
+
+def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
+    """The staging frame materialize works on, and its take-up and sampling receipts.
+
+    A full-size run loads the whole staging frame. A reduced-size run reads
+    the staging H5 twice, so that it never holds the whole frame: first the
+    columns the steps before the draw read (:func:`_materialize_columns_before_draw`)
+    of every row, on which the refusals, ACS take-up and the draw run exactly
+    as on the whole frame; then every column of the drawn households' rows
+    only (:func:`_with_drawn_households`). Each read refuses every file the
+    whole load refuses; a file replaced between the two reads, or since
+    ``staging_sha256`` was taken for the run identity, is refused here.
+    """
+
+    if cd_surface.rung_token(args.sample_fraction) == "f100":
+        return _checked_staging_rung(
+            _load_staging_frame(args.staging_h5), args, staging_summary
+        )
+    drawn, take_up, sampling = _checked_staging_rung(
+        _load_staging_columns(args.staging_h5, _materialize_columns_before_draw()),
+        args,
+        staging_summary,
+    )
+    gc.collect()
+    frame = _with_drawn_households(args.staging_h5, drawn)
+    del drawn
+    _require_staging_unchanged(args.staging_h5, staging_sha256)
+    return frame, take_up, sampling
+
+
+def _with_drawn_households(path: Path, drawn):
+    """``drawn`` with every stored column of its households' rows.
+
+    ``drawn`` is the development rung drawn from the column subset. The
+    result keeps its rows, row labels, weights, strata, mass log and
+    metadata, and its columns' values (ACS take-up's filled cells among
+    them); every other stored column is read from ``path`` for those rows
+    only, in stored column order, exactly as the whole load holds it.
+    """
+
+    from microcosm.frame import Frame
+
+    household_ids = drawn.table("household")["household_id"].to_numpy()
+    with _open_staging_households(path) as staging:
+        positions = np.searchsorted(staging.household_ids, household_ids)
+        found = positions < staging.n_households
+        if not found.all() or not np.array_equal(
+            staging.household_ids[positions], household_ids
+        ):
+            raise SystemExit(
+                f"The staging H5 {path} does not hold every household the "
+                "development rung drew; refusing to read it again."
+            )
+        selected = staging.select(positions)
+    tables = {}
+    for entity in drawn.entities:
+        table = selected.table(entity)
+        drawn_table = drawn.table(entity)
+        id_column = drawn.schema.entity_id_column(entity)
+        if not table.index.equals(drawn_table.index) or not np.array_equal(
+            table[id_column].to_numpy(), drawn_table[id_column].to_numpy()
+        ):
+            raise SystemExit(
+                f"The staging H5 {path} read for the drawn households gives "
+                f"other {entity} rows than the development rung drew."
+            )
+        unknown = [
+            column for column in drawn_table.columns if column not in table.columns
+        ]
+        if unknown:
+            raise SystemExit(
+                f"The drawn {entity} table holds column(s) {unknown} the staging "
+                f"H5 {path} does not store."
+            )
+        table = table.copy(deep=False)
+        for column in drawn_table.columns:
+            table[column] = drawn_table[column]
+        tables[entity] = table
+    return Frame.adopt(
+        tables,
+        drawn.schema,
+        {entity: drawn.weights_for(entity) for entity in drawn.weighted_entities},
+        drawn.strata,
+        mass_log=drawn.mass_log,
+        metadata=drawn.metadata,
+    )
+
+
+def _require_staging_unchanged(path: Path, sha256: str) -> None:
+    """Refuse a staging H5 whose bytes are not the ones hashed for the run."""
+
+    from microcosm.build.us_runtime.h5_io import assert_h5_unchanged
+
+    assert_h5_unchanged(
+        Path(path),
+        sha256,
+        consumer="ACS local materialize (development rung read in two parts)",
+    )
+
+
 def _finalize_columns() -> dict[str, tuple[str, ...]]:
     """The calibrated H5 columns finalize's checks read, per entity table.
 
@@ -2546,24 +2782,8 @@ def do_materialize(args) -> None:
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
     ladder_sha = _sha256(args.ladder)
-    frame = _load_staging_frame(args.staging_h5)
-    _shadow_local_refusal(
-        "us_local_hours_materialize",
-        lambda frame=frame: _require_local_hours(frame, staging_summary),
-        frame,
-        staging_summary=staging_summary,
-    )
-    _shadow_local_refusal(
-        "us_local_self_employment_identity_materialize",
-        lambda frame=frame: _require_acs_self_employment_identity(frame),
-        frame,
-    )
-    # microcosm#1019: seed ACS take-up on the full staging frame, before
-    # any development rung is drawn, so a rung keeps the flags the full
-    # build assigns and the export can re-derive them the same way.
-    frame, take_up = _with_local_take_up(frame, seed=args.seed)
-    frame, sampling = cd_surface.sample_staging_frame(
-        frame, fraction=args.sample_fraction, seed=args.sample_seed
+    frame, take_up, sampling = _staging_rung(
+        args, staging_summary, staging_sha256=staging_sha
     )
     gc.collect()
     log(
