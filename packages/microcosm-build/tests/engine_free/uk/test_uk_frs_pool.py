@@ -1,4 +1,5 @@
-"""The UK's pooled FRS years: vintages, ids, years and weights (microcosm#1765)."""
+"""The UK's pooled FRS years: vintages, ids, years, weights and receipts
+(microcosm#1765)."""
 
 from __future__ import annotations
 
@@ -396,3 +397,139 @@ def test_the_pooled_root_reads_each_year_and_scales_the_pool() -> None:
     assert record["frs_pool"]["vintages"] == list(_THREE)
     assert record["frs_pool"]["shares"] == pytest.approx(dict.fromkeys(_THREE, 1 / 3))
     assert set(record["frs_years"]) == set(_THREE)
+
+
+_LEAVES = "frs_hmrc_spine_leaves"
+#: The source-signal check on the HMRC leaves, with a synthetic floor.
+_SIGNAL_CHECK = {
+    "stage": _LEAVES,
+    "check": "source_signal",
+    "minimum_signal_rows": 50,
+    "structural_zero_columns": [],
+}
+
+
+def _signal_receipt(rows: int) -> dict[str, object]:
+    return {
+        "stage": _LEAVES,
+        "source_signal_rows": {"example_income": rows},
+        "structural_zero_columns": [],
+    }
+
+
+def _signal_gate(receipt):
+    from microcosm.build.gate_battery import EvidenceContext
+    from microcosm.build.uk_runtime.battery_bindings import _evaluate_stage_health
+
+    return _evaluate_stage_health(
+        EvidenceContext(artifacts={"stage_evidence": {_LEAVES: receipt}}),
+        _SIGNAL_CHECK,
+    )
+
+
+def test_the_pool_keeps_each_years_receipt_where_the_gates_read_it() -> None:
+    from microcosm.build.uk_runtime import frs_pool, stage_health
+
+    assert frs_pool.FRS_YEARS_EVIDENCE == stage_health.FRS_YEAR_RECEIPTS
+
+
+def test_a_one_run_receipt_is_checked_as_it_was() -> None:
+    from microcosm.build.uk_runtime.stage_health import (
+        frs_year_receipts,
+        uk_stage_health_gate,
+    )
+
+    receipt = _signal_receipt(80)
+
+    assert frs_year_receipts(receipt) is None
+    assert _signal_gate(receipt) == uk_stage_health_gate(
+        evidence=receipt,
+        stage=_LEAVES,
+        check="source_signal",
+        parameters=_SIGNAL_CHECK,
+    )
+
+
+def test_a_pooled_stage_passes_its_check_only_when_each_year_does() -> None:
+    receipts = {
+        "2022_23": _signal_receipt(80),
+        "2023_24": _signal_receipt(90),
+        "2024_25": _signal_receipt(85),
+    }
+
+    passed = _signal_gate({"frs_years": receipts})
+
+    assert passed.passed and passed.failures == ()
+    assert passed.details["frs_years"]["2024_25"] == dict(
+        _signal_gate(receipts["2024_25"]).details
+    )
+
+    failed = _signal_gate({"frs_years": {**receipts, "2022_23": _signal_receipt(20)}})
+
+    assert not failed.passed
+    assert failed.failures == tuple(
+        f"2022_23: {line}" for line in _signal_gate(_signal_receipt(20)).failures
+    )
+    with pytest.raises(ValueError, match="names no FRS year"):
+        _signal_gate({"frs_years": {}})
+
+
+def test_the_gates_read_the_receipts_a_pooled_stage_keeps() -> None:
+    from microcosm.build.stage_evidence import snapshot_stage_evidence
+    from microcosm.build.uk_runtime.frs_pool import UKFRSPooledYearRuleTransform
+
+    pool = uk_frs_pool(_THREE)
+    frame = _pooled_frame(
+        pool,
+        dict.fromkeys(pool.vintages, [3, 8]),
+        dict.fromkeys(pool.vintages, 10.0),
+    )
+
+    class _Leaves:
+        def __init__(self, survey_year):
+            # Only the oldest year falls below the check's floor.
+            self.receipt = _signal_receipt(20 if survey_year == 2022 else 80)
+
+        def __call__(self, part):
+            return part
+
+        def checkpoint_metadata(self):
+            return {"evidence": self.receipt}
+
+    transform = UKFRSPooledYearRuleTransform(_LEAVES, _Leaves, pool=pool)
+    transform(frame)
+
+    result = _signal_gate(snapshot_stage_evidence(_LEAVES, transform)["evidence"])
+
+    assert not result.passed
+    assert result.failures
+    assert all(line.startswith("2022_23: ") for line in result.failures)
+    assert set(result.details["frs_years"]) == set(_THREE)
+
+
+def test_no_check_that_reads_the_frame_is_declared_on_a_pooled_stage() -> None:
+    """Each pooled year's receipt is checked against the phase's one frame,
+    which holds every year's rows, so a frame check cannot hold one year."""
+
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime.battery_bindings import (
+        _STAGE_HEALTH_FRAME_CHECKS,
+    )
+    from microcosm.build.uk_runtime.graph import UK_FRS_RAW_TAB_STAGES
+
+    # The root and the raw-tab stages, and the two stages the spine build
+    # runs once per year at that year's rules (spine_build._frs_year_rules).
+    pooled = UK_FRS_RAW_TAB_STAGES | {"frs_disability", "frs_education_grant_split"}
+    declared = {
+        (str(entry.parameters["stage"]), str(entry.parameters["check"]))
+        for entry in load_country_spec("uk").gates.gates
+        if entry.gate == "stage_health" and entry.parameters["stage"] in pooled
+    }
+
+    assert not {check for _, check in declared} & _STAGE_HEALTH_FRAME_CHECKS
+    # A new check on a pooled stage must hold each year's receipt on its own.
+    assert declared == {
+        ("frs_hmrc_spine_leaves", "source_signal"),
+        ("frs_annual_income_spells", "frs_annual_income_spells"),
+        ("frs_relationships", "household_composition"),
+    }

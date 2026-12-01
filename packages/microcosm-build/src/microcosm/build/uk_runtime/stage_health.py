@@ -202,6 +202,62 @@ def _fail(
     )
 
 
+#: Where a stage the build ran once per pooled FRS year keeps each year's
+#: receipt, by the year's vintage (``frs_pool.FRS_YEARS_EVIDENCE``,
+#: microcosm#1765). The key is written out here, not imported, so the stages
+#: that bind this module do not compute through ``frs_pool``.
+FRS_YEAR_RECEIPTS = "frs_years"
+
+
+def frs_year_receipts(
+    evidence: Mapping[str, object],
+) -> dict[str, Mapping[str, object]] | None:
+    """Each pooled FRS year's receipt by vintage, or None for one receipt.
+
+    A stage the build ran once per pooled FRS year keeps the receipt of each
+    year's run under :data:`FRS_YEAR_RECEIPTS` and names no stage itself
+    (microcosm#1765). Each is the receipt a one-year build of that year
+    gives, so a check holds each one on its own. A receipt that names its
+    stage is one run's, as every one-year build's is.
+    """
+
+    if "stage" in evidence or FRS_YEAR_RECEIPTS not in evidence:
+        return None
+    receipts = _mapping(evidence[FRS_YEAR_RECEIPTS], label=FRS_YEAR_RECEIPTS)
+    if not receipts:
+        raise ValueError(f"{FRS_YEAR_RECEIPTS} names no FRS year.")
+    return {
+        str(vintage): _mapping(receipt, label=f"{FRS_YEAR_RECEIPTS}.{vintage}")
+        for vintage, receipt in receipts.items()
+    }
+
+
+def frs_years_gate_result(
+    stage: str, check: str, results: Mapping[str, GateResult]
+) -> GateResult:
+    """One verdict over a pooled stage's years, which passes when each year's does.
+
+    Each failure names its year's vintage, and the details keep each year's
+    own details under it (microcosm#1765).
+    """
+
+    if not results:
+        raise ValueError(f"{stage}: a pooled {check} verdict needs an FRS year.")
+    details = {
+        FRS_YEAR_RECEIPTS: {
+            vintage: dict(result.details) for vintage, result in results.items()
+        }
+    }
+    if all(result.passed for result in results.values()):
+        return _pass(stage, check, details)
+    failures = [
+        f"{vintage}: {failure}"
+        for vintage, result in results.items()
+        for failure in result.failures
+    ]
+    return _fail(stage, check, failures, details)
+
+
 def _finite_number(value: object, *, label: str) -> float:
     if not isinstance(value, int | float) or not np.isfinite(float(value)):
         raise ValueError(f"{label} must be finite, got {value!r}.")

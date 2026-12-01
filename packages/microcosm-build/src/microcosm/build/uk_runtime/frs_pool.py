@@ -54,6 +54,7 @@ from microcosm.frame import Frame, MassChange, Weights
 __all__ = [
     "FRS_POOL_LABEL",
     "FRS_POOL_MASS_CHANGE_REASON",
+    "FRS_YEARS_EVIDENCE",
     "UKFRSPool",
     "UK_FRS_POOL_ID_FIELD",
     "UK_FRS_POOL_ID_RULE",
@@ -86,6 +87,10 @@ UK_FRS_POOL_ID_RULE = PoolIdRule.field(
     lambda ids, ordinal: copy_id_table.mint(ids, UK_FRS_POOL_ID_FIELD, ordinal),
     copy_id_table.ordinal_bound(UK_FRS_POOL_ID_FIELD),
 )
+#: Where a pooled stage's evidence keeps each year's own evidence, by the
+#: year's vintage. The spine gates read each year's receipt there
+#: (``stage_health.FRS_YEAR_RECEIPTS``, which writes the key out).
+FRS_YEARS_EVIDENCE = "frs_years"
 #: The reason of the pooled weights' mass record: it names no year or count.
 FRS_POOL_MASS_CHANGE_REASON = (
     "Pooled FRS survey years are scaled so that each holds an equal share of "
@@ -485,7 +490,7 @@ class UKFRSPooledSpineTransform:
                     "shares": {v: year.share for v, year in self.scales.items()},
                     "scales": {v: year.scale for v, year in self.scales.items()},
                 },
-                "frs_years": {
+                FRS_YEARS_EVIDENCE: {
                     vintage: _year_evidence(self.stage, transform)
                     for vintage, transform in self.by_year.items()
                 },
@@ -534,7 +539,7 @@ class UKFRSPooledStageTransform:
             raise RuntimeError("checkpoint metadata requires a completed stage run.")
         return {
             "evidence": {
-                "frs_years": {
+                FRS_YEARS_EVIDENCE: {
                     vintage: _year_evidence(self.stage, transform)
                     for vintage, transform in self.by_year.items()
                 }
@@ -574,7 +579,7 @@ class UKFRSPooledYearRuleTransform:
             raise RuntimeError("checkpoint metadata requires a completed stage run.")
         return {
             "evidence": {
-                "frs_years": {
+                FRS_YEARS_EVIDENCE: {
                     vintage: _year_evidence(self.stage, transform)
                     for vintage, transform in self.by_year.items()
                 }
