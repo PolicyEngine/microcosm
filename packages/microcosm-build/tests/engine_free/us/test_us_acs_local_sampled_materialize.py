@@ -346,6 +346,7 @@ def _run_materialize(
     seen: list | None = None,
     replacement: Frame | None = None,
     stop_after_draw=None,
+    observe_checks: bool = False,
 ):
     """Run ``do_materialize`` on the staging fixture with invented targets.
 
@@ -356,6 +357,8 @@ def _run_materialize(
     real code. ``seen`` collects the frame materialize hands to the SSI and
     Medicaid step; ``replacement`` replaces that frame for every later step;
     ``stop_after_draw`` is called with that frame and then stops the run.
+    ``observe_checks`` runs the stage as ``main`` does, with the check
+    registry's second evaluation recording what it observes.
     """
 
     directory = staging.parent
@@ -444,6 +447,9 @@ def _run_materialize(
     monkeypatch.setattr(module, "materialize_chunked", materialize_chunked)
     if stop_after_draw is not None:
         with pytest.raises(_StoppedAfterDrawError):
+            module.do_materialize(args)
+    elif observe_checks:
+        with module._local_gate_shadow_stage(args, "materialize"):
             module.do_materialize(args)
     else:
         module.do_materialize(args)
@@ -617,6 +623,59 @@ def test_sampled_materialize_never_loads_the_whole_staging_frame(
         module, monkeypatch, small_staging, tmp_path / "checkpoint", fraction
     )
     assert whole_loads == []
+
+
+#: The check registry entries that evaluate materialize's two refusals a
+#: second time.
+_SECOND_EVALUATIONS = (
+    "us_local_hours_materialize",
+    "us_local_self_employment_identity_materialize",
+)
+
+
+def test_sampled_materialize_second_evaluation_observes_what_full_size_does(
+    module, monkeypatch, tmp_path, small_staging
+) -> None:
+    """The second evaluation of the hours and self-employment refusals.
+
+    Real builds also evaluate both refusals through the check registry, on
+    the same frame. On the column subset a reduced-size run loads, it must
+    record what it records on the whole frame, with no evaluation error.
+    """
+
+    from test_support.microcosm_build.us_gate_shadow import (
+        arm_us_tool_gate_shadows,
+    )
+
+    arm_us_tool_gate_shadows(monkeypatch)
+    observed = {}
+    for fraction in (0.10, 1.0):
+        checkpoint_dir = tmp_path / f"checkpoint_{fraction}"
+        _run_materialize(
+            module,
+            monkeypatch,
+            small_staging,
+            checkpoint_dir,
+            fraction,
+            observe_checks=True,
+        )
+        saved = json.loads(
+            (
+                checkpoint_dir / "gate_battery_shadow" / "materialize.observations.json"
+            ).read_text()
+        )
+        assert not [
+            error
+            for error in saved["shadow_errors"]
+            if any(entry in error for entry in _SECOND_EVALUATIONS)
+        ], saved["shadow_errors"]
+        observed[fraction] = {
+            observation["id"]: observation
+            for observation in saved["observations"]
+            if observation["id"] in _SECOND_EVALUATIONS
+        }
+    assert set(observed[0.10]) == set(_SECOND_EVALUATIONS)
+    assert observed[0.10] == observed[1.0]
 
 
 @pytest.fixture(scope="module")
