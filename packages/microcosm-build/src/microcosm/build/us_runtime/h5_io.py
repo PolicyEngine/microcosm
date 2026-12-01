@@ -1414,6 +1414,13 @@ class LegacyCalibratedUSH5Households:
             self.household_ids, self.person_household_ids
         )
 
+    def columns(self, entity: str) -> list[object]:
+        """The columns a selection's ``entity`` table holds, in stored order."""
+
+        if self._whole_frame is not None:
+            return list(self._whole_frame.table(entity).columns)
+        return self._stored.stored_columns(entity)
+
     def __enter__(self) -> LegacyCalibratedUSH5Households:
         return self
 

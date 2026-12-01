@@ -4322,6 +4322,10 @@ def do_qa(args) -> None:
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
     with _open_calibrated_households(args.out_h5) as households:
+        # The whole load read these tags before the first engine pass; a file
+        # without them is refused at the same point.
+        if spine_column("person") not in households.columns("person"):
+            raise KeyError(spine_column("person"))
         n_households = households.n_households
         position_by_id = pd.Series(
             np.arange(n_households), index=households.household_ids
