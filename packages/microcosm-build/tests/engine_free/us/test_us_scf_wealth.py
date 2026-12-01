@@ -858,6 +858,79 @@ def test_fetch_leaves_the_cache_as_it_was_when_a_download_fails_its_pin(
     assert _cache_tree(tmp_path) == {"rscfp2022.dta": b"an older member"}
 
 
+@pytest.mark.parametrize("bad", ["zip", "member"])
+def test_fetch_creates_no_cache_folder_when_a_download_fails_its_pin(
+    tmp_path, monkeypatch, bad: str
+) -> None:
+    root = tmp_path / "cache"
+    payload = _serve_zip(monkeypatch, "rscfp2022.dta", b"a changed file")
+
+    with pytest.raises(ValueError, match="failed sha-256 verification"):
+        fetch_scf_2022_summary_extract(
+            cache_dir=root,
+            expected_member_sha256=(
+                _digest(b"a changed file")
+                if bad == "zip"
+                else _digest(b"the pinned member")
+            ),
+            expected_zip_sha256=(
+                _digest(b"another zip") if bad == "zip" else _digest(payload)
+            ),
+        )
+
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("link_to", ["the cache root", "another folder"])
+def test_fetch_refuses_a_digest_folder_that_is_a_symbolic_link(
+    tmp_path, monkeypatch, link_to: str
+) -> None:
+    # A link at <root>/<digest> must not redirect the install: pointed at the
+    # root, it would replace the earlier layout's <root>/rscfp2022.dta.
+    import os
+
+    root = tmp_path / "cache"
+    root.mkdir()
+    (root / "rscfp2022.dta").write_bytes(b"the member before the reissue")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "rscfp2022.dta").write_bytes(b"another folder's file")
+    target = root if link_to == "the cache root" else elsewhere
+    os.symlink(target, root / _digest(b"the reissue"), target_is_directory=True)
+    payload = _serve_zip(monkeypatch, "rscfp2022.dta", b"the reissue")
+
+    with pytest.raises(OSError, match="not a plain folder"):
+        fetch_scf_2022_summary_extract(
+            cache_dir=root,
+            expected_member_sha256=_digest(b"the reissue"),
+            expected_zip_sha256=_digest(payload),
+        )
+
+    assert sorted(os.listdir(root)) == sorted(
+        ["rscfp2022.dta", _digest(b"the reissue")]
+    )
+    assert (root / "rscfp2022.dta").read_bytes() == b"the member before the reissue"
+    assert os.listdir(elsewhere) == ["rscfp2022.dta"]
+    assert (elsewhere / "rscfp2022.dta").read_bytes() == b"another folder's file"
+
+
+def test_lookup_does_not_follow_a_digest_folder_that_is_a_symbolic_link(
+    tmp_path,
+) -> None:
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import _cached_scf_member
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "rscfp2022.dta").write_bytes(b"pinned member")
+    root = tmp_path / "cache"
+    root.mkdir()
+    os.symlink(elsewhere, root / _digest(b"pinned member"), target_is_directory=True)
+
+    assert _cached_scf_member(root, "rscfp2022.dta", _digest(b"pinned member")) is None
+
+
 def test_summary_extract_pins_factor_and_manifest_artifact() -> None:
     # microcosm#1368: the Fed replaced scfp2022s.zip on 2026-10-09 with a file
     # in 2025 dollars and reissued it on 2026-11-18; the member pinned before

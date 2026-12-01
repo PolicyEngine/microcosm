@@ -637,3 +637,28 @@ def test_fetch_leaves_the_full_extract_cache_as_it_was_when_a_download_fails(
     assert _cache_tree(tmp_path) == {
         SCF_2022_FULL_EXTRACT_MEMBER: b"an older full extract"
     }
+
+
+@pytest.mark.parametrize("bad", ["zip", "member"])
+def test_full_extract_fetch_creates_no_cache_folder_when_a_download_fails(
+    tmp_path, monkeypatch, bad: str
+) -> None:
+    root = tmp_path / "cache"
+    payload = _serve_zip(monkeypatch, SCF_2022_FULL_EXTRACT_MEMBER, b"changed")
+
+    with pytest.raises(ValueError, match="failed sha-256 verification"):
+        fetch_scf_2022_full_extract(
+            cache_dir=root,
+            expected_member_sha256=(
+                _sha256_hexdigest(b"changed")
+                if bad == "zip"
+                else _sha256_hexdigest(b"pinned")
+            ),
+            expected_zip_sha256=(
+                _sha256_hexdigest(b"another zip")
+                if bad == "zip"
+                else _sha256_hexdigest(payload)
+            ),
+        )
+
+    assert not root.exists()

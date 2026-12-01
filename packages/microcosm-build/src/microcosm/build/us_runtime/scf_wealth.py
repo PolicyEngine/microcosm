@@ -556,8 +556,8 @@ def fetch_scf_2022_summary_extract(
       returned without a network call (:func:`_cached_scf_member`).
     - Otherwise the zip is downloaded, and both it and its member are checked
       against their pins. A download that fails either check raises before
-      anything is written. A verified member is written by
-      :func:`_install_scf_member`.
+      the fetch creates any folder or file in the cache. A verified member is
+      written by :func:`_install_scf_member`.
 
     The cache is a convenience, not the build's protection: the release
     builder checks the file it is given with
@@ -591,7 +591,6 @@ def fetch_scf_2022_summary_extract(
         if cache_dir is not None
         else Path.home() / ".cache" / "microcosm" / "scf"
     )
-    root.mkdir(parents=True, exist_ok=True)
     if expected_member_sha256 is not None:
         cached = _cached_scf_member(
             root, SCF_2022_SUMMARY_EXTRACT_MEMBER, expected_member_sha256
@@ -632,7 +631,9 @@ def _cached_scf_member(root: Path, member: str, digest: str) -> Path | None:
     Each place is read and hashed again rather than trusted by its name:
 
     1. ``<root>/<digest>/<member>``, where :func:`_install_scf_member` writes.
-       If its bytes match, that path is returned.
+       If ``<root>/<digest>`` is a plain folder and the member's bytes match,
+       that path is returned. A symbolic link at ``<root>/<digest>`` is not
+       followed.
     2. ``<root>/<member>``, where earlier versions of this module cached the
        member. If its bytes match, they are written to the folder of step 1
        and that path is returned, so a fetch that finds the member returns
@@ -644,8 +645,9 @@ def _cached_scf_member(root: Path, member: str, digest: str) -> Path | None:
         a regular file with these bytes.
     """
 
-    folder_copy = root / digest / member
-    if folder_copy.is_file():
+    folder = root / digest
+    folder_copy = folder / member
+    if not folder.is_symlink() and folder_copy.is_file():
         if _sha256_hexdigest(folder_copy.read_bytes()) == digest:
             return folder_copy
     earlier = root / member
@@ -659,36 +661,69 @@ def _cached_scf_member(root: Path, member: str, digest: str) -> Path | None:
 def _install_scf_member(root: Path, member: str, member_bytes: bytes) -> Path:
     """Write member bytes to ``<root>/<their SHA-256>/<member>``.
 
-    The folder is created if needed. The bytes go to a new temporary file in
-    it (``.<member>.<random>.partial``), are flushed to disk, and then take
-    the member's name in one ``os.replace``, so a reader of that path sees a
-    complete file. The path names its bytes, so an earlier file there, whole
-    or not, is replaced by a correct one; a folder there makes the replace
-    fail. No other path in ``root`` is written. If the write or the replace
-    fails, the temporary file is removed and the error propagates.
+    The folder is created if needed and then opened without following a
+    symbolic link, so a link at ``<root>/<SHA-256>`` (to ``root`` itself or to
+    any other folder) makes the install fail before it writes. The bytes go
+    to a new temporary file created in that opened folder
+    (``.<member>.<random>.partial``), are flushed to disk, and then take the
+    member's name in one ``os.replace``, so a reader of that path sees a
+    complete file. The create, the replace and the clean-up all name paths
+    relative to the opened folder, so none of them can be redirected by a
+    link put there later. The path names its bytes, so an earlier file
+    there, whole or not, is replaced by a correct one; a folder there makes
+    the replace fail. No other path in ``root`` is written. If the write or
+    the replace fails, the temporary file is removed and the error
+    propagates.
 
     Returns:
         The member's path, ``<root>/<SHA-256>/<member>``.
+
+    Raises:
+        OSError: If ``<root>/<SHA-256>`` is a symbolic link or a file, or the
+            write or the replace fails.
     """
 
     import os
-    import tempfile
+    import secrets
 
     folder = root / _sha256_hexdigest(member_bytes)
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / member
-    handle, temporary = tempfile.mkstemp(
-        prefix=f".{member}.", suffix=".partial", dir=folder
-    )
     try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(member_bytes)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+        folder_handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        raise OSError(
+            error.errno,
+            f"SCF cache folder {str(folder)!r} is not a plain folder (a symbolic "
+            "link or a file is in its place); nothing was written",
+        ) from error
+    target = folder / member
+    temporary = f".{member}.{secrets.token_hex(8)}.partial"
+    try:
+        handle = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o644,
+            dir_fd=folder_handle,
+        )
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(member_bytes)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(
+                temporary,
+                member,
+                src_dir_fd=folder_handle,
+                dst_dir_fd=folder_handle,
+            )
+        except BaseException:
+            try:
+                os.unlink(temporary, dir_fd=folder_handle)
+            except FileNotFoundError:
+                pass
+            raise
+    finally:
+        os.close(folder_handle)
     return target
 
 
@@ -752,9 +787,10 @@ def read_scf_2022_summary_extract(
     file, such as a test fixture, are read as they are, so no file is converted
     twice. A release build refuses any other file first, with
     :func:`require_pinned_scf_2022_summary_extract`, and passes the digest it
-    accepted as ``expected_member_sha256``. The file is read once, and the
-    digest is taken from the same bytes that are parsed, so a file replaced
-    after the check is refused rather than read.
+    accepted as ``expected_member_sha256``. The file is read once, the digest
+    is taken from those bytes, and a buffer whose digest differs from
+    ``expected_member_sha256`` is refused, so the bytes parsed are always
+    bytes with the accepted digest.
     ``attrs[SCF_2022_SUMMARY_EXTRACT_READ_ATTR]`` records the digest and which
     case applied.
 

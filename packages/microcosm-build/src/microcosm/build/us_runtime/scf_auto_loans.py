@@ -185,7 +185,8 @@ def fetch_scf_2022_full_extract(
     copied into its folder
     (:func:`~microcosm.build.us_runtime.scf_wealth._cached_scf_member`).
     Otherwise the zip is downloaded, and both it and its member are checked;
-    a download that fails either check raises before anything is written.
+    a download that fails either check raises before the fetch creates any
+    folder or file in the cache.
     ``None`` for the zip digest skips the zip check. ``None`` for the member
     digest skips the member check: no cached copy can then be matched, so the
     zip is always downloaded, and its member is cached under its own SHA-256.
@@ -200,7 +201,6 @@ def fetch_scf_2022_full_extract(
         if cache_dir is not None
         else Path.home() / ".cache" / "microcosm" / "scf"
     )
-    root.mkdir(parents=True, exist_ok=True)
     if expected_member_sha256 is not None:
         cached = _cached_scf_member(
             root, SCF_2022_FULL_EXTRACT_MEMBER, expected_member_sha256
