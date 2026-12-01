@@ -310,6 +310,53 @@ def test_load_donor_reads_only_the_checked_bytes(tmp_path) -> None:
         )
 
 
+def test_load_donor_parses_the_bytes_it_hashed(tmp_path, monkeypatch) -> None:
+    # Each file changes after the loader hashes it and just before pandas
+    # parses it (the summary first, then the full extract): the donor still
+    # comes from the hashed bytes.
+    summary, full, summary_path, full_path = _write_scf_extracts(tmp_path)
+    expected = load_scf_2022_auto_loan_donor(summary_path, full_path)
+    digests = {
+        "expected_summary_member_sha256": _sha256_hexdigest(summary_path.read_bytes()),
+        "expected_full_member_sha256": _sha256_hexdigest(full_path.read_bytes()),
+    }
+    real_read_stata = pd.read_stata
+    swaps = [
+        lambda: summary.assign(wageinc=summary["wageinc"] + 1.0).to_stata(
+            summary_path, write_index=False
+        ),
+        lambda: full.assign(x2209=full["x2209"] + 1.0).to_stata(
+            full_path, write_index=False
+        ),
+    ]
+
+    def swap_then_parse(source, *args, **kwargs):
+        swaps.pop(0)()
+        return real_read_stata(source, *args, **kwargs)
+
+    monkeypatch.setattr(pd, "read_stata", swap_then_parse)
+    donor = load_scf_2022_auto_loan_donor(summary_path, full_path, **digests)
+
+    assert swaps == []
+    pd.testing.assert_frame_equal(donor, expected)
+
+
+def test_load_donor_reads_a_compressed_full_extract(tmp_path) -> None:
+    _, full, summary_path, full_path = _write_scf_extracts(tmp_path)
+    compressed = tmp_path / "p22i6.dta.gz"
+    full.to_stata(compressed, write_index=False)
+    assert compressed.read_bytes()[:2] == b"\x1f\x8b"
+
+    pd.testing.assert_frame_equal(
+        load_scf_2022_auto_loan_donor(
+            summary_path,
+            compressed,
+            expected_full_member_sha256=_sha256_hexdigest(compressed.read_bytes()),
+        ),
+        load_scf_2022_auto_loan_donor(summary_path, full_path),
+    )
+
+
 def test_reference_person_mask_matches_retired_scf_rules() -> None:
     # hh1 mixed-sex married couple -> male (row 1), even though female is older.
     # hh2 same-sex married couple -> older (row 2).
@@ -487,7 +534,17 @@ def _serve_zip(monkeypatch, member: str, member_bytes: bytes) -> bytes:
     return payload
 
 
-def test_fetch_moves_a_stale_full_extract_aside_and_installs_the_new_one(
+def _cache_files(directory) -> dict[str, bytes]:
+    """Every file in a cache directory but the install lock, with its bytes."""
+
+    return {
+        p.name: p.read_bytes()
+        for p in directory.iterdir()
+        if p.name != f".{SCF_2022_FULL_EXTRACT_MEMBER}.lock"
+    }
+
+
+def test_fetch_keeps_a_stale_full_extract_and_installs_the_new_one(
     tmp_path, monkeypatch
 ) -> None:
     cached = tmp_path / SCF_2022_FULL_EXTRACT_MEMBER
@@ -502,11 +559,21 @@ def test_fetch_moves_a_stale_full_extract_aside_and_installs_the_new_one(
     )
 
     assert result == cached
-    assert cached.read_bytes() == b"pinned"
-    aside = tmp_path / f"{SCF_2022_FULL_EXTRACT_MEMBER}.{old_digest[:12]}"
-    assert aside.read_bytes() == b"an unpinned full extract"
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
-        [SCF_2022_FULL_EXTRACT_MEMBER, aside.name]
+    assert _cache_files(tmp_path) == {
+        SCF_2022_FULL_EXTRACT_MEMBER: b"pinned",
+        f"{SCF_2022_FULL_EXTRACT_MEMBER}.{old_digest}": b"an unpinned full extract",
+    }
+
+
+def test_full_extract_fetch_defaults_to_the_module_pins() -> None:
+    import inspect
+
+    parameters = inspect.signature(fetch_scf_2022_full_extract).parameters
+    assert parameters["expected_member_sha256"].default == (
+        SCF_2022_FULL_EXTRACT_MEMBER_SHA256
+    )
+    assert parameters["expected_zip_sha256"].default == (
+        SCF_2022_FULL_EXTRACT_ZIP_SHA256
     )
 
 
@@ -533,5 +600,6 @@ def test_fetch_leaves_the_full_extract_cache_as_it_was_when_a_download_fails(
             ),
         )
 
-    assert cached.read_bytes() == b"an older full extract"
-    assert [p.name for p in tmp_path.iterdir()] == [SCF_2022_FULL_EXTRACT_MEMBER]
+    assert _cache_files(tmp_path) == {
+        SCF_2022_FULL_EXTRACT_MEMBER: b"an older full extract"
+    }

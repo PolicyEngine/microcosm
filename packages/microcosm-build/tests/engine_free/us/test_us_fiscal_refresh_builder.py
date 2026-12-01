@@ -9052,8 +9052,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     scf_summary_checked_sha256 = "5c" * 32
 
-    def fake_require_pinned_scf_2022_summary_extract(path):
+    def fake_require_pinned_scf_2022_summary_extract(path, *, require_current):
         captured["scf_summary_extract_checked"] = path
+        captured["scf_summary_require_current"] = require_current
         return scf_summary_checked_sha256
 
     def fake_load_scf_financial_asset_donor(path, *, expected_member_sha256=None):
@@ -10749,6 +10750,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     assert captured["org_donor_sha256"] == builder.ORG_2024_DONOR_CONTENT_SHA256
     assert captured["org_stage_called"] is True
     assert captured["scf_summary_extract_checked"] == Path("rscfp2022.dta")
+    # The fetched file must be the reissue the fetch verified.
+    assert captured["scf_summary_require_current"] is True
     assert captured["scf_wealth_expected_sha256"] == "5c" * 32
     assert captured["scf_auto_summary_path"] == Path("rscfp2022.dta")
     assert captured["scf_auto_full_path"] == Path("p22i6.dta")

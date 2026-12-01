@@ -184,20 +184,22 @@ SCF_2022_SUMMARY_EXTRACT_MEMBER = "rscfp2022.dta"
 #: on the 16 columns the wealth and auto-loan loaders read: the same 22,975
 #: rows in the same (y1, yy1) order; the weight and the five demographic
 #: columns equal; and the eight dollar columns, converted back to 2022
-#: dollars, within 3.5e-16 relative of the original, with weighted totals
-#: within 1.8e-16 relative and no sentinel codes in either file.
+#: dollars, within 3.5e-16 relative of the original wherever the original is
+#: nonzero, with weighted totals within 1.8e-16 relative. Neither file holds a
+#: sentinel code in those 16 columns.
 SCF_2022_SUMMARY_EXTRACT_ZIP_SHA256 = (
     "474753142e74a474a93a46de2a3ffa3c11ba716fef6467006fe2413f31d23e79"
 )
 SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256 = (
     "ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a"
 )
-#: The member this module pinned before that reissue (from the 3,715,841-byte
-#: zip ``d4e139c6…`` served on 2026-11-17). It also states dollars in 2025
-#: dollars, so a copy passed explicitly (``--scf-summary-extract``) is
-#: converted the same way. The default fetch no longer accepts it: it moves a
-#: cached copy aside and installs the reissue, and Route A's input check
-#: refuses it.
+#: The member this module pinned on 2026-11-17, before that reissue, from the
+#: 3,715,841-byte zip ``d4e139c6…`` (microcosm#1368 records that zip, served
+#: with Last-Modified 2026-10-09). It also states dollars in 2025 dollars, so
+#: a copy passed explicitly (``--scf-summary-extract``) is converted the same
+#: way. The default fetch no longer returns it: it keeps a cached copy as
+#: ``rscfp2022.dta.<its SHA-256>`` and installs the reissue. A release build
+#: that fetches refuses it, and so does Route A's input check.
 SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256 = (
     "6ff73d5206ed9344a955ba66f8edee2d9f74297188f03e823346413cfacfc4e0"
 )
@@ -545,22 +547,27 @@ def fetch_scf_2022_summary_extract(
 
     The extract is a fixed public artifact (a single Stata file in a zip), so
     the build pins its SHA-256 and refuses any payload that does not match: a
-    reproducible, sha-verified cache. A cached member whose digest matches is
-    reused without a network call; a cached member with another digest is
-    re-fetched, and once the download verifies, the old file moves aside to
-    ``rscfp2022.dta.<first 12 hex digits of its digest>`` and the new one is
-    installed in one rename. A failed download leaves the cache as it was.
-    The provisioning helper the release builder calls; unit tests
-    inject a donor table directly and never hit the network.
+    reproducible, sha-verified cache. Only the member is cached, not the zip.
+
+    - A cached member whose digest matches ``expected_member_sha256`` is
+      returned without a network call.
+    - Otherwise the zip is downloaded, and both it and its member are checked
+      against their pins. A download that fails either check raises and leaves
+      the cache untouched. A verified member is installed by
+      :func:`_install_verified_member`, which keeps a cached member with
+      another digest as ``rscfp2022.dta.<its SHA-256>``.
+
+    The provisioning helper the release builder calls; unit tests inject a
+    donor table directly and never hit the network.
 
     Args:
         cache_dir: Directory to cache the extracted ``.dta`` in. Defaults to
             ``~/.cache/microcosm/scf``.
-        expected_member_sha256: Pinned SHA-256 of ``rscfp2022.dta``. Verified
-            on both the cache-hit and the fresh-download paths. ``None`` skips
-            member verification (only the no-network cache-return path uses it).
-        expected_zip_sha256: Pinned SHA-256 of the downloaded zip. Verified on
-            the fresh-download path. ``None`` skips zip verification.
+        expected_member_sha256: Pinned SHA-256 of ``rscfp2022.dta``, checked
+            on a cache hit and on a download. ``None`` skips both checks and
+            returns any non-empty cached member as it stands.
+        expected_zip_sha256: Pinned SHA-256 of the downloaded zip. ``None``
+            skips the zip check.
 
     Returns:
         The path to the extracted, sha-verified ``rscfp2022.dta``.
@@ -580,12 +587,10 @@ def fetch_scf_2022_summary_extract(
     )
     root.mkdir(parents=True, exist_ok=True)
     target = root / SCF_2022_SUMMARY_EXTRACT_MEMBER
-    cached_digest = None
     if target.exists() and target.stat().st_size > 0:
         if expected_member_sha256 is None:
             return target
-        cached_digest = _sha256_hexdigest(target.read_bytes())
-        if cached_digest == expected_member_sha256:
+        if _sha256_hexdigest(target.read_bytes()) == expected_member_sha256:
             return target
         # A cached member that no longer matches the pin is re-fetched; the
         # install below keeps it beside the new one.
@@ -614,28 +619,130 @@ def fetch_scf_2022_summary_extract(
                 f"{SCF_2022_SUMMARY_EXTRACT_MEMBER!r} failed sha-256 "
                 f"verification: expected {expected_member_sha256}, got {digest}."
             )
-    _install_verified_member(target, member_bytes, cached_digest=cached_digest)
+    _install_verified_member(target, member_bytes)
     return target
 
 
-def _install_verified_member(
-    target: Path, member_bytes: bytes, *, cached_digest: str | None
-) -> None:
-    """Install a downloaded, verified member at ``target`` atomically.
+def _install_verified_member(target: Path, member_bytes: bytes) -> None:
+    """Install verified member bytes at ``target`` and keep what it held.
 
-    The new bytes are written to ``<name>.partial`` first, so an interrupted
-    write leaves ``target`` as it was. A cached file at ``target`` with another
-    digest (``cached_digest``) then moves aside to ``<name>.<first 12 hex
-    digits of its digest>``, so a fetch never destroys an older member that a
-    build may still name explicitly, and the new file replaces ``target`` in
-    one rename.
+    Installs into one cache directory take turns: each holds an exclusive
+    ``flock`` on ``.<name>.lock`` there. With the lock held:
+
+    1. Temporary files that an interrupted earlier install left
+       (``.<name>.*.partial``) are removed.
+    2. If ``target`` already holds these bytes, as when another run installed
+       them first, nothing changes.
+    3. If it holds other bytes, :func:`_keep_cached_member` keeps them as
+       ``<name>.<their SHA-256>``, hashed now rather than before the download,
+       while ``target`` stays in place.
+    4. The new bytes go to a unique temporary file in the same directory, are
+       flushed to disk, and replace ``target`` in one ``os.replace``. The
+       temporary file is removed if any step fails.
+
+    ``target`` therefore holds a complete member, old or new, at every step,
+    and an older member a build may still name explicitly survives.
     """
 
-    partial = target.with_name(f"{target.name}.partial")
-    partial.write_bytes(member_bytes)
-    if cached_digest is not None and target.exists():
-        target.replace(target.with_name(f"{target.name}.{cached_digest[:12]}"))
-    partial.replace(target)
+    import fcntl
+    import os
+    import tempfile
+
+    new_digest = _sha256_hexdigest(member_bytes)
+    directory = target.parent
+    with (directory / f".{target.name}.lock").open("a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            for stale in directory.glob(f".{target.name}.*.partial"):
+                stale.unlink(missing_ok=True)
+            if target.exists():
+                current_digest = _sha256_hexdigest(target.read_bytes())
+                if current_digest == new_digest:
+                    return
+                _keep_cached_member(target, current_digest)
+            handle, temporary = tempfile.mkstemp(
+                prefix=f".{target.name}.", suffix=".partial", dir=directory
+            )
+            try:
+                with os.fdopen(handle, "wb") as stream:
+                    stream.write(member_bytes)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, target)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def _keep_cached_member(target: Path, digest: str) -> None:
+    """Keep ``target``'s bytes, whose SHA-256 is ``digest``, beside it.
+
+    The copy is a hard link named ``<name>.<digest>``, so ``target`` itself is
+    never moved. A file already at that name that holds these bytes is the
+    copy. A file there that holds other bytes stays as it is, and the copy
+    takes the next free name, ``<name>.<digest>.1`` and so on. Where the file
+    system refuses hard links, the bytes are copied through a temporary file.
+    Call it only with the install lock held.
+
+    Raises:
+        ValueError: If 100 files of those names all hold other bytes.
+    """
+
+    import os
+    import tempfile
+
+    for attempt in range(100):
+        keep = target.with_name(
+            f"{target.name}.{digest}" + (f".{attempt}" if attempt else "")
+        )
+        if keep.exists():
+            if _sha256_hexdigest(keep.read_bytes()) == digest:
+                return
+            continue
+        try:
+            os.link(target, keep)
+        except FileExistsError:
+            continue
+        except OSError:
+            handle, temporary = tempfile.mkstemp(
+                prefix=f".{target.name}.", suffix=".partial", dir=target.parent
+            )
+            try:
+                with os.fdopen(handle, "wb") as stream:
+                    stream.write(target.read_bytes())
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, keep)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+        return
+    raise ValueError(
+        f"Cannot keep {str(target)!r} (SHA-256 {digest}): 100 files named "
+        f"{target.name}.{digest}* hold other bytes."
+    )
+
+
+def _read_stata_payload(
+    payload: bytes, path: str | Path, **kwargs: object
+) -> pd.DataFrame:
+    """Parse Stata bytes read from ``path``, decompressing as the name implies.
+
+    Parsing the bytes already hashed, rather than reopening ``path``, ties the
+    parse to the digest; the compression pandas would infer from ``path``
+    (``.dta.gz``, ``.zip`` and the like) is passed explicitly, because a
+    buffer has no name to infer it from.
+    """
+
+    import io
+
+    from pandas.io.common import infer_compression
+
+    return pd.read_stata(
+        io.BytesIO(payload),
+        compression=infer_compression(str(path), "infer"),
+        **kwargs,
+    )
 
 
 _SCF_2022_SUMMARY_EXTRACT_CONVERTED = "2025_dollars_converted_to_2022_dollars"
@@ -687,8 +794,6 @@ def read_scf_2022_summary_extract(
             have another digest.
     """
 
-    import io
-
     payload = Path(path).read_bytes()
     digest = _sha256_hexdigest(payload)
     if expected_member_sha256 is not None and digest != expected_member_sha256:
@@ -696,7 +801,7 @@ def read_scf_2022_summary_extract(
             f"SCF 2022 summary extract {str(path)!r} has SHA-256 {digest}, not "
             f"the {expected_member_sha256} checked before this read."
         )
-    raw = pd.read_stata(io.BytesIO(payload), convert_categoricals=False)
+    raw = _read_stata_payload(payload, path, convert_categoricals=False)
     dollars = _scf_2022_summary_extract_read_case(digest)
     if dollars == _SCF_2022_SUMMARY_EXTRACT_CONVERTED:
         for column in SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS:
@@ -714,7 +819,9 @@ def read_scf_2022_summary_extract(
     return raw
 
 
-def require_pinned_scf_2022_summary_extract(path: str | Path) -> str:
+def require_pinned_scf_2022_summary_extract(
+    path: str | Path, *, require_current: bool = False
+) -> str:
     """Refuse a summary-extract member whose SHA-256 no pin names.
 
     :func:`read_scf_2022_summary_extract` reads such a file as it stands, so
@@ -726,12 +833,17 @@ def require_pinned_scf_2022_summary_extract(path: str | Path) -> str:
 
     Args:
         path: The summary-extract member (``rscfp2022.dta``).
+        require_current: Accept only the current reissue
+            (:data:`SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256`). The builder sets
+            it when it fetched the file, since the fetch verified that member;
+            an explicit ``--scf-summary-extract`` may name any pinned member.
 
     Returns:
         The member's SHA-256, one of the pinned members.
 
     Raises:
-        ValueError: If the file is none of the pinned members.
+        ValueError: If the file is none of the pinned members, or
+            ``require_current`` is set and it is not the current reissue.
     """
 
     digest = _sha256_hexdigest(Path(path).read_bytes())
@@ -743,6 +855,12 @@ def require_pinned_scf_2022_summary_extract(path: str | Path) -> str:
             f"{SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256}, the member pinned "
             f"before it {SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256}, or "
             f"the original {SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256}."
+        )
+    if require_current and digest != SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256:
+        raise ValueError(
+            f"SCF 2022 summary extract {str(path)!r} has SHA-256 {digest}, not "
+            f"the reissue {SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256} the fetch "
+            "verified."
         )
     return digest
 

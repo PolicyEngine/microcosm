@@ -75,14 +75,20 @@ and converts its dollar columns back to 2022 dollars. Two older copies of
 `rscfp2022.dta` fail the driver's pin: the original 2022-dollar file
 (`6b8dd2d9…`) and the member cached before the reissue (`6ff73d52…`).
 
-The build commit must carry these pins (microcosm#1829). A commit that
-predates them pins the earlier zip, so its fetch refuses the zip the Fed
-serves now, and its driver names the earlier member. Run this from the build
-worktree at such a commit. It downloads the current zip, checks both pinned
-digests and prints the cached path to set as `SCF`. A cached `rscfp2022.dta`
-with another digest moves aside to `rscfp2022.dta.<first 12 hex digits of its
-digest>` before the new file goes in. Route A's prefetch calls the same fetch,
-so it does the same, and the full extract's `p22i6.dta` is handled alike:
+The build commit must carry these pins (microcosm#1829): section 3 sets
+`COMMIT` to such a commit. A commit that predates them pins the earlier zip,
+so its fetch refuses the zip the Fed serves now, and its driver names the
+earlier member. Run the command below from the build worktree at `COMMIT`,
+before `--resolve`, and set `SCF` to the path it prints:
+
+- if `~/.cache/microcosm/scf/rscfp2022.dta` already has the reissue's digest,
+  it prints that path without downloading;
+- otherwise it downloads the current zip, checks the zip and member pins, and
+  installs the member there. A cached `rscfp2022.dta` with another digest
+  stays beside it as `rscfp2022.dta.<its SHA-256>`.
+
+Route A's prefetch calls the same fetch on that default cache, even when `SCF`
+points elsewhere, and treats the full extract's `p22i6.dta` the same way.
 
 ```bash
 .venv/bin/python -c "from microcosm.build.us_runtime.scf_wealth import fetch_scf_2022_summary_extract as f; print(f())"
@@ -100,7 +106,7 @@ Copy `tools/route_a/route_a.env.example` to `tools/route_a/route_a.env`, set the
 machine paths, then set these:
 
 ```bash
-COMMIT=<the full SHA María names: #1676's head>
+COMMIT=<the full SHA María names: #1676's head, after it takes main with microcosm#1829>
 REQUIRE_ON_MAIN=0            # the build comes from #1676's own tree, before it merges
 LOCATION_RULE=block_v1
 LADDER=<path>/us_block_ladder_2020.npz
@@ -124,8 +130,10 @@ Why each one differs from the example:
 - `COMMIT` and `REQUIRE_ON_MAIN=0`: the release build rule asks a pull request
   that changes how the dataset is built for a from-scratch build and
   certification receipt from its own tree before it merges, so this build
-  runs at #1676's head, which is pushed but not yet on `main`. Set the full
-  SHA María names, so the branch moving on cannot change what is built;
+  runs at #1676's head, which is pushed but not yet on `main`. That head must
+  carry the SCF pins above, so #1676 takes `main` after microcosm#1829 merges.
+  Set the full SHA María names, so the branch moving on cannot change what is
+  built;
   certification runs at that commit too. A later fix to code means a new
   build at the new head (step 7), and #1676 then merges with a merge commit,
   so the built commit lands in `main`'s history.

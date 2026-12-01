@@ -38,6 +38,7 @@ from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_house
 from microcosm.build.us_runtime.scf_wealth import (
     SCF_WEALTH_PREDICTORS,
     _install_verified_member,
+    _read_stata_payload,
     _recipient_cps_race,
     _scf_summary_predictor_table,
     _sum_present,
@@ -172,7 +173,17 @@ def fetch_scf_2022_full_extract(
     expected_member_sha256: str | None = SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
     expected_zip_sha256: str | None = SCF_2022_FULL_EXTRACT_ZIP_SHA256,
 ) -> Path:
-    """Download, optionally verify, extract, and cache the full 2022 SCF."""
+    """Download, optionally verify, extract, and cache the full 2022 SCF.
+
+    Only the member ``p22i6.dta`` is cached, not the zip. A cached member
+    whose digest matches ``expected_member_sha256`` is returned without a
+    network call. Otherwise the zip is downloaded and both it and its member
+    are checked; a download that fails either check raises and leaves the
+    cache untouched. A verified member is installed by
+    :func:`~microcosm.build.us_runtime.scf_wealth._install_verified_member`,
+    which keeps a cached member with another digest as
+    ``p22i6.dta.<its SHA-256>``. ``None`` for a digest skips that check.
+    """
 
     import io
     import urllib.request
@@ -185,12 +196,10 @@ def fetch_scf_2022_full_extract(
     )
     root.mkdir(parents=True, exist_ok=True)
     target = root / SCF_2022_FULL_EXTRACT_MEMBER
-    cached_digest = None
     if target.exists() and target.stat().st_size > 0:
         if expected_member_sha256 is None:
             return target
-        cached_digest = _sha256_hexdigest(target.read_bytes())
-        if cached_digest == expected_member_sha256:
+        if _sha256_hexdigest(target.read_bytes()) == expected_member_sha256:
             return target
 
     request = urllib.request.Request(
@@ -220,7 +229,7 @@ def fetch_scf_2022_full_extract(
                 "SCF 2022 full-extract member failed sha-256 verification: "
                 f"expected {expected_member_sha256}, got {digest}."
             )
-    _install_verified_member(target, member_bytes, cached_digest=cached_digest)
+    _install_verified_member(target, member_bytes)
     return target
 
 
@@ -243,15 +252,18 @@ def load_scf_2022_auto_loan_donor(
             to one.
     """
 
-    import io
-
     join_columns = ["y1", "yy1"]
     # The summary extract's income predictors in 2022 dollars, like the full
     # file's loan amounts (microcosm#1368).
     summary = read_scf_2022_summary_extract(
         summary_extract_path, expected_member_sha256=expected_summary_member_sha256
     )
-    full_source: str | Path | io.BytesIO = full_extract_path
+    full_columns = [
+        *join_columns,
+        *SCF_AUTO_LOAN_AMOUNT_COLUMNS,
+        *SCF_AUTO_LOAN_RATE_COLUMNS,
+    ]
+    payload = None
     if expected_full_member_sha256 is not None:
         payload = Path(full_extract_path).read_bytes()
         digest = _sha256_hexdigest(payload)
@@ -260,17 +272,18 @@ def load_scf_2022_auto_loan_donor(
                 f"SCF 2022 full extract {str(full_extract_path)!r} has SHA-256 "
                 f"{digest}, not the pinned {expected_full_member_sha256}."
             )
-        full_source = io.BytesIO(payload)
     try:
-        full = pd.read_stata(
-            full_source,
-            convert_categoricals=False,
-            columns=[
-                *join_columns,
-                *SCF_AUTO_LOAN_AMOUNT_COLUMNS,
-                *SCF_AUTO_LOAN_RATE_COLUMNS,
-            ],
-        )
+        if payload is None:
+            full = pd.read_stata(
+                full_extract_path, convert_categoricals=False, columns=full_columns
+            )
+        else:
+            full = _read_stata_payload(
+                payload,
+                full_extract_path,
+                convert_categoricals=False,
+                columns=full_columns,
+            )
     except ValueError as error:
         if "not found in the Stata data set" not in str(error):
             raise

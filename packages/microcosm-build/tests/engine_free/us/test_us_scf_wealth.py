@@ -637,7 +637,17 @@ def _serve_zip(monkeypatch, member: str, member_bytes: bytes) -> bytes:
     return payload
 
 
-def test_fetch_moves_a_stale_member_aside_and_installs_the_new_one(
+def _cache_files(directory) -> dict[str, bytes]:
+    """Every file in a cache directory but the install lock, with its bytes."""
+
+    return {
+        p.name: p.read_bytes()
+        for p in directory.iterdir()
+        if p.name != ".rscfp2022.dta.lock"
+    }
+
+
+def test_fetch_keeps_a_stale_member_and_installs_the_new_one(
     tmp_path, monkeypatch
 ) -> None:
     from microcosm.build.us_runtime.scf_wealth import _sha256_hexdigest
@@ -654,12 +664,161 @@ def test_fetch_moves_a_stale_member_aside_and_installs_the_new_one(
     )
 
     assert result == cached
-    assert cached.read_bytes() == b"the reissue"
-    aside = tmp_path / f"rscfp2022.dta.{old_digest[:12]}"
-    assert aside.read_bytes() == b"the member pinned before the reissue"
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
-        ["rscfp2022.dta", aside.name]
+    assert _cache_files(tmp_path) == {
+        "rscfp2022.dta": b"the reissue",
+        f"rscfp2022.dta.{old_digest}": b"the member pinned before the reissue",
+    }
+
+
+def test_fetch_defaults_to_the_module_pins() -> None:
+    import inspect
+
+    from microcosm.build.us_runtime import scf_wealth
+
+    parameters = inspect.signature(fetch_scf_2022_summary_extract).parameters
+    assert parameters["expected_member_sha256"].default == (
+        scf_wealth.SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256
     )
+    assert parameters["expected_zip_sha256"].default == (
+        scf_wealth.SCF_2022_SUMMARY_EXTRACT_ZIP_SHA256
+    )
+
+
+def _cached_member(tmp_path, payload: bytes = b"old member"):
+    target = tmp_path / "rscfp2022.dta"
+    target.write_bytes(payload)
+    return target
+
+
+def test_install_twice_keeps_the_old_member_once(tmp_path) -> None:
+    # Two runs that both hashed the old member before either installed: the
+    # second finds the new bytes in place and changes nothing.
+    from microcosm.build.us_runtime.scf_wealth import (
+        _install_verified_member,
+        _sha256_hexdigest,
+    )
+
+    target = _cached_member(tmp_path)
+    _install_verified_member(target, b"new member")
+    _install_verified_member(target, b"new member")
+
+    assert _cache_files(tmp_path) == {
+        "rscfp2022.dta": b"new member",
+        f"rscfp2022.dta.{_sha256_hexdigest(b'old member')}": b"old member",
+    }
+
+
+@pytest.mark.parametrize("failing", ["write", "publish"])
+def test_install_failure_leaves_the_old_member_in_place(
+    tmp_path, monkeypatch, failing: str
+) -> None:
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import _install_verified_member
+
+    target = _cached_member(tmp_path)
+    real_replace = os.replace
+
+    def fail_fsync(fd):
+        raise OSError("injected: write interrupted")
+
+    def fail_publish(src, dst, *args, **kwargs):
+        if os.fspath(dst) == os.fspath(target):
+            raise OSError("injected: publish failed")
+        return real_replace(src, dst, *args, **kwargs)
+
+    if failing == "write":
+        monkeypatch.setattr(os, "fsync", fail_fsync)
+    else:
+        monkeypatch.setattr(os, "replace", fail_publish)
+
+    with pytest.raises(OSError, match="injected"):
+        _install_verified_member(target, b"new member")
+
+    files = _cache_files(tmp_path)
+    assert files.pop("rscfp2022.dta") == b"old member"
+    assert set(files.values()) <= {b"old member"}
+    assert not [name for name in files if name.endswith(".partial")]
+
+
+def test_install_removes_partials_an_interrupted_run_left(tmp_path) -> None:
+    from microcosm.build.us_runtime.scf_wealth import _install_verified_member
+
+    target = _cached_member(tmp_path, b"new member")
+    (tmp_path / ".rscfp2022.dta.k3x9.partial").write_bytes(b"new mem")
+
+    _install_verified_member(target, b"new member")
+
+    assert _cache_files(tmp_path) == {"rscfp2022.dta": b"new member"}
+
+
+def test_install_never_overwrites_a_file_under_the_keep_name(tmp_path) -> None:
+    from microcosm.build.us_runtime.scf_wealth import (
+        _install_verified_member,
+        _sha256_hexdigest,
+    )
+
+    target = _cached_member(tmp_path)
+    keep = f"rscfp2022.dta.{_sha256_hexdigest(b'old member')}"
+    (tmp_path / keep).write_bytes(b"something else")
+
+    _install_verified_member(target, b"new member")
+
+    assert _cache_files(tmp_path) == {
+        "rscfp2022.dta": b"new member",
+        keep: b"something else",
+        f"{keep}.1": b"old member",
+    }
+
+
+def test_install_copies_where_hard_links_are_refused(tmp_path, monkeypatch) -> None:
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import (
+        _install_verified_member,
+        _sha256_hexdigest,
+    )
+
+    def refuse_link(*args, **kwargs):
+        raise PermissionError("injected: no hard links here")
+
+    monkeypatch.setattr(os, "link", refuse_link)
+    target = _cached_member(tmp_path)
+
+    _install_verified_member(target, b"new member")
+
+    assert _cache_files(tmp_path) == {
+        "rscfp2022.dta": b"new member",
+        f"rscfp2022.dta.{_sha256_hexdigest(b'old member')}": b"old member",
+    }
+
+
+def test_install_holds_the_cache_lock_while_it_publishes(tmp_path, monkeypatch) -> None:
+    import fcntl
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import _install_verified_member
+
+    target = _cached_member(tmp_path)
+    real_replace = os.replace
+    observed = []
+
+    def replace_and_probe_lock(src, dst, *args, **kwargs):
+        if os.fspath(dst) == os.fspath(target):
+            with (tmp_path / ".rscfp2022.dta.lock").open("a+b") as other:
+                try:
+                    fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    observed.append("held")
+                else:
+                    observed.append("free")
+                    fcntl.flock(other.fileno(), fcntl.LOCK_UN)
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace_and_probe_lock)
+    _install_verified_member(target, b"new member")
+
+    assert observed == ["held"]
 
 
 @pytest.mark.parametrize("bad", ["zip", "member"])
@@ -687,8 +846,7 @@ def test_fetch_leaves_the_cache_as_it_was_when_a_download_fails_its_pin(
             ),
         )
 
-    assert cached.read_bytes() == b"an older member"
-    assert [p.name for p in tmp_path.iterdir()] == ["rscfp2022.dta"]
+    assert _cache_files(tmp_path) == {"rscfp2022.dta": b"an older member"}
 
 
 def test_summary_extract_pins_factor_and_manifest_artifact() -> None:
@@ -797,6 +955,18 @@ def test_require_pinned_accepts_each_pinned_member(
     monkeypatch.setattr(scf_wealth, _PIN_BY_READ_CASE[case], digest)
 
     assert scf_wealth.require_pinned_scf_2022_summary_extract(path) == digest
+    if case == "republished":
+        assert (
+            scf_wealth.require_pinned_scf_2022_summary_extract(
+                path, require_current=True
+            )
+            == digest
+        )
+    else:
+        with pytest.raises(ValueError, match="the fetch verified"):
+            scf_wealth.require_pinned_scf_2022_summary_extract(
+                path, require_current=True
+            )
 
 
 def test_require_pinned_refuses_an_unpinned_member(tmp_path) -> None:
@@ -833,3 +1003,43 @@ def test_read_with_an_expected_digest_reads_only_those_bytes(tmp_path) -> None:
         scf_wealth.load_scf_2022_financial_asset_donor(
             path, expected_member_sha256=checked
         )
+
+
+def test_read_parses_the_bytes_it_hashed(tmp_path, monkeypatch) -> None:
+    # The file changes after the reader hashes it and before pandas parses:
+    # the result still comes from the bytes that were hashed.
+    from microcosm.build.us_runtime import scf_wealth
+
+    path = tmp_path / "rscfp2022.dta"
+    original = _raw_scf_summary()
+    original.to_stata(path, write_index=False)
+    checked = scf_wealth._sha256_hexdigest(path.read_bytes())
+    real_read_stata = pd.read_stata
+
+    def swap_then_parse(source, *args, **kwargs):
+        original.assign(liq=original["liq"] + 1.0).to_stata(path, write_index=False)
+        return real_read_stata(source, *args, **kwargs)
+
+    monkeypatch.setattr(pd, "read_stata", swap_then_parse)
+    read = scf_wealth.read_scf_2022_summary_extract(
+        path, expected_member_sha256=checked
+    )
+
+    np.testing.assert_array_equal(read["liq"].to_numpy(), original["liq"].to_numpy())
+
+
+def test_read_infers_compression_from_the_file_name(tmp_path) -> None:
+    from microcosm.build.us_runtime import scf_wealth
+
+    raw = _raw_scf_summary()
+    plain = tmp_path / "rscfp2022.dta"
+    compressed = tmp_path / "rscfp2022.dta.gz"
+    raw.to_stata(plain, write_index=False)
+    raw.to_stata(compressed, write_index=False)
+    assert compressed.read_bytes()[:2] == b"\x1f\x8b"
+
+    from_compressed = scf_wealth.read_scf_2022_summary_extract(compressed)
+    from_plain = scf_wealth.read_scf_2022_summary_extract(plain)
+    # The digests differ, since the bytes on disk differ; the data do not.
+    from_compressed.attrs, from_plain.attrs = {}, {}
+    pd.testing.assert_frame_equal(from_compressed, from_plain)

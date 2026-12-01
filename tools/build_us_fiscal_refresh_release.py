@@ -1724,9 +1724,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional path to the Federal Reserve SCF 2022 full public Stata "
             "extract (p22i6.dta) used for household auto-loan balance and "
-            "interest. When omitted, scf2022s.zip is fetched and cached. The "
-            "file must match the member us_runtime/scf_auto_loans.py pins; any "
-            "other is refused."
+            "interest. When omitted, scf2022s.zip is downloaded and its member "
+            "p22i6.dta is cached. The file must match the member "
+            "us_runtime/scf_auto_loans.py pins; any other is refused."
         ),
     )
     parser.add_argument(
@@ -19253,8 +19253,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # take an unpinned file as it stands, so refuse one before either stage
     # runs, and hand each stage the accepted digest: each read is refused if
     # the file changed after this check.
+    # A fetched file must be the current reissue the fetch verified; an
+    # explicit --scf-summary-extract may name any pinned member.
     scf_summary_extract_sha256 = require_pinned_scf_2022_summary_extract(
-        scf_summary_extract_path
+        scf_summary_extract_path,
+        require_current=args.scf_summary_extract is None,
     )
     # The asset blend, SSI criterion, Head Start, vehicle, and filing families
     # share one immutable full SIPP artifact. Resolve it once and parse it once;
