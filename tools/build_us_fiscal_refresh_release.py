@@ -6973,29 +6973,45 @@ def _close_post_export_scorer_after_error(
 
     A pooled scorer kills the workers still running a unit and tells idle
     ones to exit (killing any that has not within 10 seconds); every scorer
-    removes its batch files. An ``Exception`` from closing is printed, not
-    raised (nor is one from printing it), so the error that stopped
-    certification is the one raised. An interrupt while closing (Ctrl-C, or
-    a first SIGTERM) is raised instead, with that error as its context;
-    batch files a failed close left are removed when the process exits.
+    removes its batch files. ``close()`` removes them last, so they are
+    removed again here: after a close that failed before that step, they are
+    still removed now rather than when the process exits (after one that
+    succeeded, this does nothing). An ``Exception`` from closing or from that
+    removal is printed, not raised (nor is one from printing it), so the
+    error that stopped certification is the one raised. An interrupt while
+    closing (Ctrl-C, or a first SIGTERM) is raised instead, with that error
+    as its context, once the batch files are removed.
     """
+    if scorer is None:
+        return
     try:
-        _close_post_export_scorer(scorer)
+        scorer.close()
     except Exception as close_error:
+        _print_post_export_scorer_warning(
+            "could not close the post-export scorer after an error", close_error
+        )
+    finally:
         try:
-            detail = f"{type(close_error).__name__}: {close_error}"
-        except Exception:
-            # Its text cannot be made; its class still names it.
-            detail = type(close_error).__name__
-        try:
-            print(
-                "warning: could not close the post-export scorer after an "
-                f"error: {detail}",
-                file=sys.stderr,
+            scorer._remove_batch_files()
+        except Exception as removal_error:
+            _print_post_export_scorer_warning(
+                "could not remove the post-export batch files after an error",
+                removal_error,
             )
-        except Exception:
-            # Standard error is gone too; the first error is still raised.
-            pass
+
+
+def _print_post_export_scorer_warning(message: str, error: Exception) -> None:
+    """Print ``message`` and ``error`` to standard error, raising nothing."""
+    try:
+        detail = f"{type(error).__name__}: {error}"
+    except Exception:
+        # Its text cannot be made; its class still names it.
+        detail = type(error).__name__
+    try:
+        print(f"warning: {message}: {detail}", file=sys.stderr)
+    except Exception:
+        # Standard error is gone too; the first error is still raised.
+        pass
 
 
 class _PostExportConsumer:
