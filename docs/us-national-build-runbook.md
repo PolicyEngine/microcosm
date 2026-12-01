@@ -113,10 +113,11 @@ Why each one differs from the example:
 
 - `COMMIT`: #1676 merged into `main` on 30 November 2026 as merge commit
   `0ba5e85ee9`, so this build runs from `main`, and `REQUIRE_ON_MAIN` keeps the
-  example's default of 1: step 1 refuses a commit that `origin/main` does not
-  contain. Set the full SHA María names, so `main` moving on cannot change what
-  is built; certification runs at that commit too. A later fix to code means a
-  new build at a later `main` commit (step 7).
+  example's default of 1: step 1 logs a `BLOCKER` for a commit that
+  `origin/main` does not contain, and the build refuses to start. Set the full
+  SHA María names, so `main` moving on cannot change what is built;
+  certification runs at that commit too. A later fix to code means a new build
+  at a later `main` commit (step 7).
 - `block_v1` and the F18 ladder: ruled for this build (#1047, #1559). The release
   copies the base's `populace_location_rule` onto the national H5, so the county
   line can use it as a `block_v1` donor.
@@ -143,8 +144,9 @@ Before step 1:
 git fetch origin && git checkout --detach <the COMMIT SHA>
 ```
 
-`route_a.env` is not tracked, so it stays as it is. Step 1 refuses a driver
-that differs from the build commit's `tools/route_a/`.
+`route_a.env` is not tracked, so it stays as it is. Step 1 logs a `BLOCKER`
+for a driver that differs from the build commit's `tools/route_a/`, and the
+build refuses to start.
 
 ### Step 1: resolve (minutes)
 
