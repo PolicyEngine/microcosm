@@ -71,7 +71,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -109,7 +109,8 @@ PUBLISHER_MODULE = "microcosm.build.release_publication"
 #: built elsewhere is handed over (``dense-spine``'s printed upload).
 BUILD_INPUTS_REPO = "policyengine/microcosm-uk-build-inputs"
 #: The inputs a spine reads: every declared source but the Chronicle
-#: artifact, which only the national and dense calibrations read.
+#: artifact, which only the national and dense calibrations read. A cut
+#: fetches only the FRS years its recipe pools (:func:`recipe_input_keys`).
 SPINE_INPUT_KEYS = frozenset(
     {
         "frs_2022_23",
@@ -196,6 +197,8 @@ class InputSource:
     archive_sha256: str | None = None
     url: str | None = None
     upload_note: str | None = None
+    #: The FRS vintage an FRS source holds; None for every other source.
+    frs_vintage: str | None = None
 
 
 def _sha256_file(path: Path) -> str:
@@ -424,9 +427,26 @@ def load_input_sources(
                 archive_sha256=archive_sha256,
                 url=url if raw["kind"] == "url" else None,
                 upload_note=raw.get("upload_note"),
+                frs_vintage=raw.get("vintage"),
             )
         )
     return sources
+
+
+def recipe_input_keys(
+    sources: Iterable[InputSource], frs_years: Sequence[str]
+) -> set[str]:
+    """The inputs a release line's cut reads: every declared source but the
+    FRS years its recipe does not pool (microcosm#1765). So the national cut
+    fetches the anchor year's zip alone, and an older year's zip cannot stop
+    it."""
+
+    years = set(frs_years)
+    return {
+        source.key
+        for source in sources
+        if source.frs_vintage is None or source.frs_vintage in years
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -2712,14 +2732,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print("Preflight failed; nothing was fetched or built.")
                 return 1
         if args.command in {"fetch", "all", "dense-spine"}:
+            from microcosm.build.uk_runtime.local_doctrine import (
+                UK_LOCAL_FRS_YEARS,
+                UK_NATIONAL_FRS_YEARS,
+            )
+
             print("inputs:")
             only = set(args.only) if args.only else None
             if args.command == "dense-spine":
                 only = (
-                    set(SPINE_INPUT_KEYS) if only is None else only & SPINE_INPUT_KEYS
+                    recipe_input_keys(sources.values(), UK_LOCAL_FRS_YEARS)
+                    & SPINE_INPUT_KEYS
+                    if only is None
+                    else only & SPINE_INPUT_KEYS
                 )
                 if not only:
                     raise CutError("--only names none of the spine's inputs.")
+            elif only is None:
+                # The national cut reads its recipe's FRS years alone
+                # (microcosm#1765); --only still fetches any named input.
+                only = recipe_input_keys(sources.values(), UK_NATIONAL_FRS_YEARS)
             results = fetch_inputs(
                 list(sources.values()),
                 work / "inputs",

@@ -2236,6 +2236,32 @@ def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeyp
     assert cut.main(["dense-spine", *work, "--only", "chronicle_uk"]) == 2
 
 
+def test_the_national_cut_fetches_its_recipes_frs_year_alone(tmp_path, monkeypatch):
+    """fetch and all read the national recipe, the anchor's FRS year alone, so
+    an older year's zip is never fetched and cannot stop a national cut; the
+    dense spine fetches its recipe's three years; --only still fetches any
+    input it names (microcosm#1765)."""
+    seen = {}
+
+    def fetch(sources, inputs_dir, *, downloader, reverify, only):
+        seen["only"] = only
+        return []
+
+    monkeypatch.setattr(cut, "fetch_inputs", fetch)
+    work = ["--work-dir", str(tmp_path)]
+    older = {"frs_2022_23", "frs_2023_24"}
+    assert cut.main(["fetch", *work]) == 0
+    assert "frs_2024_25" in seen["only"]
+    assert not older & seen["only"]
+    sources = {source.key: source for source in cut.load_input_sources()}
+    assert seen["only"] == set(sources) - older
+    assert cut.main(["fetch", *work, "--only", "frs_2022_23"]) == 0
+    assert seen["only"] == {"frs_2022_23"}
+    assert older | {"frs_2024_25"} <= cut.recipe_input_keys(
+        sources.values(), ("2022_23", "2023_24", "2024_25")
+    )
+
+
 def test_the_spine_command_names_pooled_years_and_each_years_directory():
     """The national cut's spine reads the anchor FRS year alone, as before;
     the dense spine reads the local recipe's three years at its K, each older

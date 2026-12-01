@@ -90,7 +90,9 @@ Nothing is overwritten:
 Other subcommands:
 
 - `status --label L`: where each step stands.
-- `fetch`: install and verify the inputs only.
+- `fetch`: install and verify the inputs only. Like `all`, it takes the national
+  recipe's FRS year alone (2024-25); `dense-spine` fetches its own three years,
+  and `--only` fetches any input it names (microcosm#1765).
 - `preflight --label L`: every check, with nothing built.
 - `inputs`: the resolved pins.
 
