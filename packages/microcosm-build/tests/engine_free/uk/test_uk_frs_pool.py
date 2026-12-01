@@ -291,6 +291,138 @@ def test_by_frs_year_on_one_year_is_one_call_on_the_whole_frame() -> None:
     assert calls == [(frame, "2024_25")]
 
 
+def _scaled_pool(pool, sernums_by_vintage, weights):
+    """A pooled frame as the root stage leaves it: each year's weights scaled
+    to an equal share of the anchor's weighted persons, with one mass
+    record."""
+    from microcosm.build.uk_runtime.frs_pool import (
+        frs_weighted_persons,
+        scale_pooled_frs_weights,
+    )
+
+    raw = {
+        vintage: frs_weighted_persons(
+            _year_frame(sernums_by_vintage[vintage], weights[vintage])
+        )
+        for vintage in pool.vintages
+    }
+    frame = _pooled_frame(pool, sernums_by_vintage, weights)
+    return scale_pooled_frs_weights(frame, pool, frs_year_scales(pool, raw))
+
+
+def test_each_years_rows_see_their_own_mass_and_the_join_keeps_the_pools_log() -> None:
+    """The FRS stages rebuild and check their frame, so a frame's last
+    household mass record must hold its weights' total. A pooled frame's last
+    record is the pool's scaling, over every year. So each year's rows run
+    with an empty log, and the joined frame takes the pool's log back, with
+    the scaling last, however many per-year stages run (microcosm#1765)."""
+    from microcosm.build.uk_runtime.frs_pool import (
+        FRS_POOL_MASS_CHANGE_REASON,
+        by_frs_year,
+    )
+    from microcosm.build.uk_runtime.national_frame import validate_uk_national_frame
+
+    pool = uk_frs_pool(_THREE)
+    frame = _scaled_pool(
+        pool,
+        {"2022_23": [3, 8], "2023_24": [3], "2024_25": [3, 8, 11]},
+        dict.fromkeys(pool.vintages, 10.0),
+    )
+    assert frame.mass_log[-1].reason == FRS_POOL_MASS_CHANGE_REASON
+    checked: list[str] = []
+
+    def stage(part, vintage):
+        validate_uk_national_frame(part)
+        checked.append(vintage)
+        return part
+
+    result = frame
+    for _ in range(3):
+        result = by_frs_year(result, pool, stage)
+
+    assert checked == ["2024_25", "2023_24", "2022_23"] * 3
+    assert result.mass_log == frame.mass_log
+    validate_uk_national_frame(result)
+    assert np.array_equal(
+        result.weights_for("household").values, frame.weights_for("household").values
+    )
+
+
+def test_a_per_year_stage_that_changes_weights_is_refused() -> None:
+    """The pool's scaling holds each year's mass, so a per-year stage may not
+    change weights (microcosm#1765)."""
+    from microcosm.build.uk_runtime.frs_pool import by_frs_year
+    from microcosm.frame import MassChange, Weights
+
+    pool = uk_frs_pool(_THREE)
+    frame = _scaled_pool(
+        pool,
+        {vintage: [3, 8] for vintage in pool.vintages},
+        dict.fromkeys(_THREE, 10.0),
+    )
+
+    def rescale(part, vintage):
+        weights = part.weights_for("household")
+        return part.with_weights(
+            "household",
+            Weights(np.asarray(weights.values, dtype=np.float64) * 2.0, weights.kind),
+            mass=MassChange(factor=None, reason="a stand-in rescale"),
+        )
+
+    with pytest.raises(
+        ValueError, match=r"changed FRS 2024_25's weights \(mass record 'a stand-in"
+    ):
+        by_frs_year(frame, pool, rescale)
+
+
+def test_a_year_rule_stage_core_runs_on_each_year_of_a_scaled_pool() -> None:
+    """The education grant split's own core, which rebuilds and checks its
+    frame, runs once per pooled year at that year's rules through the pooled
+    wrapper, on a pool the root has scaled (microcosm#1765)."""
+    from microcosm.build.uk_runtime import frs_education_grants as grants
+    from microcosm.build.uk_runtime.frs_pool import UKFRSPooledYearRuleTransform
+
+    pool = uk_frs_pool(_THREE)
+    frame = _scaled_pool(
+        pool,
+        {vintage: [3, 8] for vintage in pool.vintages},
+        dict.fromkeys(_THREE, 10.0),
+    )
+    person = frame.table("person").copy()
+    person["education_grants"] = np.zeros(len(person))
+    frame = frame.replace_tables(person=person)
+    years: list[int] = []
+
+    class Split:
+        def __init__(self, survey_year: int) -> None:
+            years.append(survey_year)
+
+        def __call__(self, part):
+            rows = len(part.table("person"))
+            return grants.add_frs_education_grant_split(
+                part,
+                capacities={
+                    name: np.zeros(rows)
+                    for name in grants.UK_EDUCATION_GRANT_CAPACITY_PREDICTORS
+                },
+                policy=grants.UKDSAPolicy(
+                    maximum=0.0, instant="2024-01-01", source="test"
+                ),
+                policy_year=grants.DISABLED_STUDENTS_ALLOWANCE_FIRST_MODELED_YEAR - 1,
+            )
+
+    result = UKFRSPooledYearRuleTransform(
+        "frs_education_grant_split", Split, pool=pool
+    )(frame)
+
+    assert years == [2024, 2023, 2022]
+    assert result.mass_log == frame.mass_log
+    assert (
+        result.table("person")["person_id"].tolist()
+        == frame.table("person")["person_id"].tolist()
+    )
+
+
 def test_pooled_weights_hold_the_anchor_years_persons_in_equal_shares() -> None:
     from microcosm.build.uk_runtime.frs_pool import (
         FRS_POOL_MASS_CHANGE_REASON,

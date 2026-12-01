@@ -993,6 +993,101 @@ def test_an_older_vintage_takes_ctpaid_from_whynoct(tmp_path) -> None:
     ]
 
 
+def test_the_stage_runs_once_per_year_on_a_pool_the_root_has_scaled(
+    tmp_path,
+) -> None:
+    """In a pooled build the stage runs once per FRS year, through the pool's
+    wrapper, on a pool whose weights the root has scaled: each year reads its
+    own tab, mints its ids at its ordinal and checks a frame whose mass is its
+    own, and the joined frame keeps the pool's mass log (microcosm#1765)."""
+    from microcosm.build.uk_runtime.frs_pool import (
+        FRS_YEARS_EVIDENCE,
+        UKFRSPooledStageTransform,
+        concat_frs_years,
+        frs_weighted_persons,
+        frs_year_scales,
+        mint_frs_frame_ids,
+        scale_pooled_frs_weights,
+        uk_frs_pool,
+    )
+    from microcosm.build.uk_runtime.national_frame import validate_uk_national_frame
+
+    pool = uk_frs_pool(("2022_23", "2024_25"))
+    tabs = {
+        "2024_25": ("househol.tab", _raw(ctannual=[1200.0, 0.0], ctpaid=[1, 3])),
+        "2022_23": (
+            "househol_v2.tab",
+            _raw(ctannual=[900.0, 0.0]).drop(columns=["ctpaid"]),
+        ),
+    }
+    tabs["2022_23"][1]["whynoct"] = [np.nan, 5]
+    raw_dirs = {}
+    for vintage, (name, raw) in tabs.items():
+        raw_dirs[vintage] = tmp_path / vintage
+        raw_dirs[vintage].mkdir()
+        path = raw_dirs[vintage] / name
+        raw.rename(columns={"household_id": "sernum"}).to_csv(
+            path, sep="\t", index=False
+        )
+
+    def pinned(artifact):
+        vintage = artifact.get("vintage")
+        if artifact.get("table") != "househol" or vintage not in tabs:
+            return artifact
+        path = raw_dirs[vintage] / tabs[vintage][0]
+        return {
+            **artifact,
+            "locator": path.name,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "size_bytes": path.stat().st_size,
+        }
+
+    committed = _committed_stage()
+    stage = replace(
+        committed, artifacts=tuple(pinned(artifact) for artifact in committed.artifacts)
+    )
+    years = {vintage: _frame(np.array([1, 2])) for vintage in pool.vintages}
+    scales = frs_year_scales(
+        pool, {vintage: frs_weighted_persons(f) for vintage, f in years.items()}
+    )
+    pooled = scale_pooled_frs_weights(
+        concat_frs_years(
+            {
+                vintage: mint_frs_frame_ids(f, pool=pool, vintage=vintage)
+                for vintage, f in years.items()
+            },
+            pool,
+        ),
+        pool,
+        scales,
+    )
+    transform = UKFRSPooledStageTransform(
+        "frs_council_tax",
+        lambda raw_dir, vintage, ordinal: UKFRSCouncilTaxStageTransform(
+            raw_dir, stage=stage, vintage=vintage, vintage_ordinal=ordinal
+        ),
+        pool=pool,
+        raw_dirs=raw_dirs,
+    )
+
+    result = transform(pooled)
+
+    validate_uk_national_frame(result)
+    assert result.mass_log == pooled.mass_log
+    # The anchor's rows first, in id order; each year's bills from its own
+    # tab, 2022-23's zero bill kept by its WHYNOCT reason.
+    assert result.table("household")["council_tax"].tolist() == [
+        1200.0,
+        0.0,
+        900.0,
+        0.0,
+    ]
+    assert sorted(transform.checkpoint_metadata()["evidence"][FRS_YEARS_EVIDENCE]) == [
+        "2022_23",
+        "2024_25",
+    ]
+
+
 def test_the_scottish_level_stage_levels_scotlands_bills_once_on_the_frame() -> None:
     """Scotland's bills take one factor, the liability over their total at the
     spine design weights, once, after the FRS years are aged; every other

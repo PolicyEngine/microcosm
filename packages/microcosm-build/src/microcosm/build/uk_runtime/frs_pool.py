@@ -49,7 +49,7 @@ from microcosm.build.uk_runtime.frs_release import (
     load_uk_frs_releases,
     uk_frs_anchor_vintage,
 )
-from microcosm.frame import Frame, MassChange, Weights
+from microcosm.frame import Frame, MassChange, MassChangeRecord, Weights
 
 __all__ = [
     "FRS_POOL_LABEL",
@@ -379,19 +379,49 @@ def concat_frs_years(frames: Mapping[str, Frame], pool: UKFRSPool) -> Frame:
     return result
 
 
+def _with_mass_log(frame: Frame, mass_log: tuple[MassChangeRecord, ...]) -> Frame:
+    """``frame`` with ``mass_log`` in place of its own. The new frame takes
+    over ``frame``'s tables, so ``frame`` must not be used afterwards."""
+
+    return Frame.adopt(
+        {entity: frame.table(entity) for entity in frame.entities},
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=tuple(mass_log),
+        metadata=frame.metadata,
+    )
+
+
 def by_frs_year(
     frame: Frame, pool: UKFRSPool, run: Callable[[Frame, str], Frame]
 ) -> Frame:
     """Run ``run(frame_of_year, vintage)`` on each pooled year's rows and
     join the results. A one-year pool runs it once on the whole frame, so a
-    one-year build takes exactly the path it took before pooling."""
+    one-year build takes exactly the path it took before pooling.
+
+    The pooled frame's mass log describes the whole pool: its last household
+    record is the pool's scaling, whose total is every year's. So each year's
+    rows run with an empty log, which no year's weights can disagree with; a
+    per-year stage that changes weights is refused, since the pool's scaling
+    holds each year's mass; and the joined frame takes ``frame``'s log back
+    (microcosm#1765). Joining the parts' logs instead would repeat the pool's
+    log once per year at every per-year stage.
+    """
 
     if pool.is_single_year:
         return run(frame, pool.anchor)
-    parts = split_frame_by_frs_year(frame, pool)
-    return concat_frs_years(
-        {vintage: run(part, vintage) for vintage, part in parts.items()}, pool
-    )
+    results: dict[str, Frame] = {}
+    for vintage, part in split_frame_by_frs_year(frame, pool).items():
+        result = run(_with_mass_log(part, ()), vintage)
+        if result.mass_log:
+            raise ValueError(
+                f"A per-year FRS stage changed FRS {vintage}'s weights (mass "
+                f"record {result.mass_log[-1].reason!r}); in a pooled run each "
+                "year's weights are the pool's scaling of them (microcosm#1765)."
+            )
+        results[vintage] = result
+    return _with_mass_log(concat_frs_years(results, pool), frame.mass_log)
 
 
 def scale_pooled_frs_weights(
