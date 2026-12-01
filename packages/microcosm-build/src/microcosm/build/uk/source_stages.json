@@ -1298,7 +1298,7 @@
       "from_person": 6,
       "doubly_cut_pairs": "a pair numbered from_person or above whose cells both read SPOUSE stays a couple only where both are adults of one benefit unit; otherwise both cells are blanked"
      },
-     "blank_cells": "take the reverse of the pair's other code",
+     "blank_cells": "after the parent-child rule, which settles a blank facing CHILD or PARENT by age, take the reverse of the pair's other code",
      "parent_child_conflicts": {
       "codes": [
        3,

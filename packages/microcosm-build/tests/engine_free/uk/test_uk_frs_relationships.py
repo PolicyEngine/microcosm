@@ -996,9 +996,60 @@ def test_a_blank_grid_cell_takes_the_reverse_of_its_pairs_code() -> None:
         ]
     )
 
-    assert result.evidence["grid_blank_cells_filled"] == 1
+    assert result.evidence["grid_repair_households"]["blank_cells_filled"] == "<3"
     assert result.evidence["grid_reciprocity_mismatches"] == 0
     assert _types(result) == ["couple_no_children_households"]
+
+
+def test_a_natural_claim_facing_a_blank_cell_is_held_to_the_ages_first() -> None:
+    # The review of #1838: a 15-year-old records CHILD toward a 21-year-old
+    # whose cell toward them is blank. Filled first, the blank would have made
+    # them a lone parent and child; the parent-child rule runs first, six years
+    # cannot fit, and the pair is left blank, so the child is in non-parental
+    # care. Twelve years still fit.
+    young = _derive(
+        [
+            _person(1, age=21, hrp=True, rel={}),
+            _person(2, age=15, table="child", rel={1: CHILD}),
+        ]
+    )
+    repairs = young.evidence["grid_repair_households"]
+    assert (repairs["parent_links_dropped"], repairs["blank_cells_filled"]) == ("<3", 0)
+    assert _types(young) != ["lone_parent_dependent_children_households"]
+    assert _non_parental(young) == [False, True]
+    older = _derive(
+        [
+            _person(1, age=27, hrp=True, rel={}),
+            _person(2, age=15, table="child", rel={1: CHILD}),
+        ]
+    )
+    assert older.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
+    assert _types(older) == ["lone_parent_dependent_children_households"]
+    assert _non_parental(older) == [False, False]
+
+
+def test_each_grid_repair_is_receipted_in_banded_households() -> None:
+    # The receipt reaches the build sidecar, so each repair reads as the
+    # distinct households it touched, rounded as every receipt count is: here
+    # five households fill one blank cell each (the review of #1838).
+    households = [
+        [
+            _person(1, age=40, hrp=True, rel={2: SPOUSE}),
+            _person(2, age=41, rel={}),
+        ]
+        for _ in range(5)
+    ]
+
+    result = _derive(*households)
+
+    assert result.evidence["grid_repair_households"] == {
+        "truncated_reverses_restored": 0,
+        "doubly_cut_pairs_blanked": 0,
+        "parent_links_settled": 0,
+        "parent_links_dropped": 0,
+        "blank_cells_filled": "3-9",
+    }
+    assert not any(key.startswith("grid_blank") for key in result.evidence)
 
 
 def _large_2022_23_household() -> list[dict]:
@@ -1029,8 +1080,8 @@ def test_fs_2022_23s_cut_codes_are_restored_and_doubly_cut_pairs_blanked() -> No
     result = _derive(_large_2022_23_household(), vintage="2022_23")
 
     evidence = result.evidence
-    assert evidence["grid_truncated_reverses_restored"] == 6
-    assert evidence["grid_doubly_cut_pairs_blanked"] == 1
+    assert evidence["grid_repair_households"]["truncated_reverses_restored"] == "<3"
+    assert evidence["grid_repair_households"]["doubly_cut_pairs_blanked"] == "<3"
     assert evidence["multi_partner_persons"] == 0
     assert evidence["grid_reciprocity_mismatches"] == 0
     assert _types(result) == ["couple_3_plus_children_households"]
@@ -1062,7 +1113,7 @@ def test_a_cell_the_cut_cannot_reach_is_left_for_the_guard() -> None:
 
     result = _derive(persons, vintage="2022_23")
 
-    assert result.evidence["grid_truncated_reverses_restored"] == 0
+    assert result.evidence["grid_repair_households"]["truncated_reverses_restored"] == 0
     assert result.evidence["grid_reciprocity_mismatches"] == 1
 
 
@@ -1089,8 +1140,8 @@ def test_a_doubly_cut_pair_of_adults_in_one_benefit_unit_stays_a_couple() -> Non
 
     result = _derive(persons, vintage="2022_23")
 
-    assert result.evidence["grid_doubly_cut_pairs_blanked"] == 0
-    assert result.evidence["grid_truncated_reverses_restored"] == 0
+    assert result.evidence["grid_repair_households"]["doubly_cut_pairs_blanked"] == 0
+    assert result.evidence["grid_repair_households"]["truncated_reverses_restored"] == 0
     assert result.evidence["multi_partner_persons"] == 0
 
 
@@ -1105,8 +1156,8 @@ def test_a_one_sided_parent_link_that_the_ages_fit_stands_on_both_sides() -> Non
         ]
     )
 
-    assert result.evidence["grid_parent_links_settled"] == 1
-    assert result.evidence["grid_parent_links_dropped"] == 0
+    assert result.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
+    assert result.evidence["grid_repair_households"]["parent_links_dropped"] == 0
     assert result.evidence["grid_reciprocity_mismatches"] == 0
     assert _types(result) == ["lone_parent_dependent_children_households"]
 
@@ -1121,7 +1172,7 @@ def test_a_parent_link_the_ages_do_not_fit_is_dropped() -> None:
         ]
     )
 
-    assert result.evidence["grid_parent_links_dropped"] == 1
+    assert result.evidence["grid_repair_households"]["parent_links_dropped"] == "<3"
     assert result.evidence["grid_reciprocity_mismatches"] == 0
     assert _types(result) == ["unrelated_adult_households"]
 
@@ -1136,7 +1187,7 @@ def test_a_parent_link_against_another_relative_also_settles_by_age() -> None:
         ]
     )
 
-    assert result.evidence["grid_parent_links_settled"] == 1
+    assert result.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
     assert result.evidence["grid_reciprocity_mismatches"] == 0
 
 
@@ -1149,7 +1200,7 @@ def test_two_conflicting_natural_claims_go_to_the_one_the_ages_fit() -> None:
             _person(2, age=20, rel={1: PARENT}, benunit=2),
         ]
     )
-    assert settled.evidence["grid_parent_links_settled"] == 1
+    assert settled.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
     assert settled.evidence["grid_reciprocity_mismatches"] == 0
     # Each records the other as a child, a year apart: neither fits, so the
     # pair is blanked.
@@ -1159,7 +1210,7 @@ def test_two_conflicting_natural_claims_go_to_the_one_the_ages_fit() -> None:
             _person(2, age=29, rel={1: CHILD}, benunit=2),
         ]
     )
-    assert blanked.evidence["grid_parent_links_dropped"] == 1
+    assert blanked.evidence["grid_repair_households"]["parent_links_dropped"] == "<3"
     assert blanked.evidence["grid_reciprocity_mismatches"] == 0
     assert _types(blanked) == ["unrelated_adult_households"]
 
@@ -1172,7 +1223,7 @@ def test_a_parent_link_against_a_grandparent_code_settles_by_age() -> None:
             _person(2, age=10, table="child", rel={1: CHILD}),
         ]
     )
-    assert stands.evidence["grid_parent_links_settled"] == 1
+    assert stands.evidence["grid_repair_households"]["parent_links_settled"] == "<3"
     assert stands.evidence["grid_reciprocity_mismatches"] == 0
     # Five years apart the CHILD claim cannot hold: it takes the reverse of
     # the other side's GRANDPARENT, so both cells agree.
@@ -1182,7 +1233,7 @@ def test_a_parent_link_against_a_grandparent_code_settles_by_age() -> None:
             _person(2, age=30, rel={1: CHILD}, benunit=2),
         ]
     )
-    assert dropped.evidence["grid_parent_links_dropped"] == 1
+    assert dropped.evidence["grid_repair_households"]["parent_links_dropped"] == "<3"
     assert dropped.evidence["grid_reciprocity_mismatches"] == 0
 
 
@@ -1202,8 +1253,8 @@ def test_a_parent_link_against_a_foster_step_in_law_or_partner_code_stands_as_re
         ]
     )
 
-    assert result.evidence["grid_parent_links_settled"] == 0
-    assert result.evidence["grid_parent_links_dropped"] == 0
+    assert result.evidence["grid_repair_households"]["parent_links_settled"] == 0
+    assert result.evidence["grid_repair_households"]["parent_links_dropped"] == 0
     if other == FOSTER_PARENT:
         # The carer's foster code still marks the child.
         assert _looked_after(result) == [False, True]

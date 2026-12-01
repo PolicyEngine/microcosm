@@ -398,8 +398,10 @@ def _imported_module_names(module) -> set[str]:
 #: module and their walks reach none, which the test below checks, so they need
 #: not bind them, and frs_employment stays the next test's control
 #: (microcosm#931; the rule's name-only exemption, as for the copy-id table).
+# frs_relationships left the list when it began to band its grid repairs'
+# receipt (the review of #1838): it counts now.
 _COUNTING_NAME_ONLY_STAGES = frozenset(
-    {"frs_education", "frs_employment", "frs_legacy_proxies", "frs_relationships"}
+    {"frs_education", "frs_employment", "frs_legacy_proxies"}
 )
 
 

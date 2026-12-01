@@ -54,6 +54,7 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
+from microcosm.build.uk_runtime.receipt_counts import rounded_count
 from microcosm.frame import Frame
 
 __all__ = [
@@ -193,8 +194,23 @@ FRS_GRID_TRUNCATED_REVERSE_RULE: Mapping[str, Any] = MappingProxyType(
 )
 #: A cell a household's grid leaves blank between two of its people takes the
 #: reverse of the pair's other code, the one answer the grid allows (FRS
-#: 2023-24 leaves such cells; microcosm#1765).
-FRS_GRID_BLANK_CELL_RULE = "take the reverse of the pair's other code"
+#: 2023-24 leaves such cells; microcosm#1765). A blank facing CHILD or PARENT
+#: is first settled by the parent-child rule, by age, so the fill cannot make
+#: a natural claim the ages do not fit reciprocal (the review of #1838).
+FRS_GRID_BLANK_CELL_RULE = (
+    "after the parent-child rule, which settles a blank facing CHILD or PARENT "
+    "by age, take the reverse of the pair's other code"
+)
+#: The grid repairs, in the order the stage runs them; each one's receipt is
+#: the distinct households it touched, rounded (``receipt_counts``), since the
+#: build sidecar carries it (the review of #1838).
+FRS_GRID_REPAIRS = (
+    "truncated_reverses_restored",
+    "doubly_cut_pairs_blanked",
+    "parent_links_settled",
+    "parent_links_dropped",
+    "blank_cells_filled",
+)
 #: A pair whose cells conflict, where one side records a natural parent-child
 #: link (CHILD or PARENT), is settled by age (microcosm#1765, María's ruling of
 #: 1 December 2026). The link stands, and both cells say so, where the parent
@@ -645,16 +661,13 @@ def derive_frs_relationships(
         "head_invariant_violations": 0,
         "hrpnum_mismatches": 0,
         "person_index_gaps": 0,
-        "grid_truncated_reverses_restored": 0,
-        "grid_doubly_cut_pairs_blanked": 0,
-        "grid_blank_cells_filled": 0,
-        "grid_parent_links_settled": 0,
-        "grid_parent_links_dropped": 0,
         "grid_reciprocity_mismatches": 0,
         "multi_partner_persons": 0,
         "parent_tie_breaks": 0,
         "one_family_plus_individuals": 0,
     }
+    #: The households each grid repair touched.
+    repaired: dict[str, set[int]] = {name: set() for name in FRS_GRID_REPAIRS}
     dependency_counts = {
         "under_16": 0,
         "16_18_fte": 0,
@@ -686,12 +699,19 @@ def derive_frs_relationships(
                 adult=~from_child_tab[rows],
                 benunit=benunit_ids[rows],
             )
-            counters["grid_truncated_reverses_restored"] += restored
-            counters["grid_doubly_cut_pairs_blanked"] += blanked
-        counters["grid_blank_cells_filled"] += _fill_blank_cells(matrix)
+            if restored:
+                repaired["truncated_reverses_restored"].add(household_id)
+            if blanked:
+                repaired["doubly_cut_pairs_blanked"].add(household_id)
+        # The parent-child rule runs before the blank fill, so a natural claim
+        # facing a blank cell is held to the ages first.
         settled, dropped = _settle_parent_child_conflicts(matrix, ages[rows])
-        counters["grid_parent_links_settled"] += settled
-        counters["grid_parent_links_dropped"] += dropped
+        if settled:
+            repaired["parent_links_settled"].add(household_id)
+        if dropped:
+            repaired["parent_links_dropped"].add(household_id)
+        if _fill_blank_cells(matrix):
+            repaired["blank_cells_filled"].add(household_id)
         partner = np.isin(matrix, partner_codes)
         child_of = np.isin(matrix, child_of_codes)
         parent_of = np.isin(matrix, parent_of_codes)
@@ -869,6 +889,9 @@ def derive_frs_relationships(
         "households": int(len(household_table_ids)),
         "persons": int(len(person)),
         **counters,
+        "grid_repair_households": {
+            name: rounded_count(len(repaired[name])) for name in FRS_GRID_REPAIRS
+        },
         "relhrp_unmapped_codes": unmapped,
         "family_index_violations": family_index_violations,
         "domain_violations": domain_violations,

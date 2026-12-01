@@ -1240,6 +1240,9 @@ _COUNTING_STAGES = frozenset(
         # in the same module, bands its households (microcosm#1765).
         "frs_council_tax",
         "scottish_council_tax_level",
+        # The relationship stage bands each grid repair's receipt in distinct
+        # households (the review of #1838).
+        "frs_relationships",
         # spi_spine, frs_hmrc_spine_leaves' module, rounds the support
         # channel's receipt (microcosm#931).
         "frs_hmrc_spine_leaves",
