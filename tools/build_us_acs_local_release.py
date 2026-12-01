@@ -1971,26 +1971,34 @@ def _open_calibrated_households(path: Path):
     return LegacyCalibratedUSH5Households(Path(path))
 
 
-def _load_staging_columns(path: Path, columns: dict[str, tuple[str, ...]]):
+def _load_staging_columns(
+    path: Path, columns: dict[str, tuple[str, ...]], *, expected_sha256: str
+):
     """The staging H5 with only ``columns`` of each table, every row.
 
     Ids, memberships and household weights are always loaded; a listed column
     the file does not store is absent, as in the whole load. Asking the frame
     for a stored column that is not listed raises ``KeyError``. The file is
-    refused exactly as the whole load refuses it.
+    refused exactly as the whole load refuses it, and so is a file whose
+    bytes are not ``expected_sha256``.
     """
 
     from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5_columns
 
-    return load_legacy_calibrated_us_h5_columns(Path(path), columns)
+    return load_legacy_calibrated_us_h5_columns(
+        Path(path), columns, expected_sha256=expected_sha256
+    )
 
 
-def _open_staging_households(path: Path):
-    """The staging H5, opened to read some households' rows of every column."""
+def _open_staging_households(path: Path, *, expected_sha256: str):
+    """The staging H5, opened to read some households' rows of every column.
+
+    A file whose bytes are not ``expected_sha256`` is refused.
+    """
 
     from microcosm.build.us_runtime.h5_io import LegacyCalibratedUSH5Households
 
-    return LegacyCalibratedUSH5Households(Path(path))
+    return LegacyCalibratedUSH5Households(Path(path), expected_sha256=expected_sha256)
 
 
 def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
@@ -2117,11 +2125,11 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
     of every row, on which the refusals, ACS take-up and the draw run exactly
     as on the whole frame; then every column of the drawn households' rows
     only (:func:`_with_drawn_households`). Each read refuses every file the
-    whole load refuses, including one that changes while that read runs.
-    After the second read, a file whose bytes are not the ones hashed for the
-    run identity (``staging_sha256``) is refused. That does not catch a file
-    replaced before one read and restored before the next, since each read
-    compares the file only with itself.
+    whole load refuses, including one that changes while that read runs, and
+    a file whose bytes when it opens it are not the ones hashed for the run
+    identity (``staging_sha256``). So both reads read exactly the bytes the
+    run identity records, and a file replaced between them, or before the
+    first, is refused rather than mixed into one frame.
 
     Memory: the listed columns are held for every row while the steps before
     the draw run, and during the second read the household reader keeps
@@ -2130,7 +2138,7 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
     whole); the drawn households' other columns grow with the fraction. Read
     time does not shrink with the fraction: each read passes over the stored
     arrays it needs and hashes the whole file when it opens and when it
-    closes it, and the file is hashed once more here.
+    closes it.
     A file with a table the reader cannot read in parts is loaded whole by
     both reads.
     """
@@ -2140,18 +2148,23 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
             _load_staging_frame(args.staging_h5), args, staging_summary
         )
     drawn, take_up, sampling = _checked_staging_rung(
-        _load_staging_columns(args.staging_h5, _materialize_columns_before_draw()),
+        _load_staging_columns(
+            args.staging_h5,
+            _materialize_columns_before_draw(),
+            expected_sha256=staging_sha256,
+        ),
         args,
         staging_summary,
     )
     gc.collect()
-    frame = _with_drawn_households(args.staging_h5, drawn)
+    frame = _with_drawn_households(
+        args.staging_h5, drawn, expected_sha256=staging_sha256
+    )
     del drawn
-    _require_staging_unchanged(args.staging_h5, staging_sha256)
     return frame, take_up, sampling
 
 
-def _with_drawn_households(path: Path, drawn):
+def _with_drawn_households(path: Path, drawn, *, expected_sha256: str):
     """``drawn`` with every stored column of its households' rows.
 
     ``drawn`` is the development rung drawn from the column subset. The
@@ -2161,13 +2174,13 @@ def _with_drawn_households(path: Path, drawn):
     order and exactly as the whole load holds it. Number and Boolean columns
     are read for the drawn rows; string, object and nullable-Boolean columns
     are decoded whole by the household reader, which keeps only the drawn
-    rows.
+    rows. A file whose bytes are not ``expected_sha256`` is refused.
     """
 
     from microcosm.frame import Frame
 
     household_ids = drawn.table("household")["household_id"].to_numpy()
-    with _open_staging_households(path) as staging:
+    with _open_staging_households(path, expected_sha256=expected_sha256) as staging:
         positions = np.searchsorted(staging.household_ids, household_ids)
         found = positions < staging.n_households
         if not found.all() or not np.array_equal(
@@ -2209,18 +2222,6 @@ def _with_drawn_households(path: Path, drawn):
         drawn.strata,
         mass_log=drawn.mass_log,
         metadata=drawn.metadata,
-    )
-
-
-def _require_staging_unchanged(path: Path, sha256: str) -> None:
-    """Refuse a staging H5 whose bytes are not the ones hashed for the run."""
-
-    from microcosm.build.us_runtime.h5_io import assert_h5_unchanged
-
-    assert_h5_unchanged(
-        Path(path),
-        sha256,
-        consumer="ACS local materialize (development rung read in two parts)",
     )
 
 

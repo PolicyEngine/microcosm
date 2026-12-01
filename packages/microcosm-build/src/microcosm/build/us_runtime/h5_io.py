@@ -85,6 +85,7 @@ __all__ = [
     "pool_h5_content_identity",
     "refuse_denied_pool_h5",
     "refuse_denied_pool_h5_digest",
+    "refuse_unexpected_h5_digest",
     "LEGACY_NULLABLE_STAGING_ARTIFACT_KIND",
     "POPULACE_BLOCK_LADDER_SHA256_ATTR",
     "POPULACE_BLOCK_LADDER_VINTAGES_ATTR",
@@ -695,6 +696,37 @@ def assert_h5_unchanged(path: str | Path, sha256: str, *, consumer: str) -> None
         )
 
 
+def refuse_unexpected_h5_digest(
+    path: str | Path,
+    sha256: str,
+    expected_sha256: str | None,
+    *,
+    consumer: str,
+) -> None:
+    """Refuse a file whose bytes are not the ones a caller hashed before.
+
+    ``sha256`` is the file's digest when the loader opened it. A caller that
+    recorded the file's digest earlier (for a run identity) or reads one file
+    in several parts passes it as ``expected_sha256``; ``None`` checks
+    nothing. The loaders also refuse a file that changes while they hold it
+    open, so a read this lets through read exactly the bytes the caller
+    hashed.
+    """
+
+    if expected_sha256 is None:
+        return
+    if not isinstance(expected_sha256, str):
+        raise TypeError(
+            f"{consumer}: expected_sha256 must be a hex digest string or None, "
+            f"got {type(expected_sha256).__name__}."
+        )
+    if sha256 != expected_sha256:
+        raise ValueError(
+            f"{consumer}: {path} is not the file the caller hashed (SHA-256 "
+            f"{sha256} now, {expected_sha256} expected); the read is refused."
+        )
+
+
 @dataclass(frozen=True)
 class AuthenticatedPoolH5:
     """Immutable identity of the pool H5 authorized by one manifest buffer."""
@@ -1030,7 +1062,9 @@ def us_multispine_pool_release_receipt(
     return receipt
 
 
-def load_legacy_calibrated_us_h5(path: str | Path) -> Frame:
+def load_legacy_calibrated_us_h5(
+    path: str | Path, *, expected_sha256: str | None = None
+) -> Frame:
     """Load a legacy US single-year H5 as a calibrated-weight frame.
 
     Legacy PolicyEngine US artifacts do not expose typed weight provenance
@@ -1038,11 +1072,15 @@ def load_legacy_calibrated_us_h5(path: str | Path) -> Frame:
     historical builder contract and labels their household weights
     ``CALIBRATED``.  It is not the loader for the new pre-calibration
     multispine pool, whose importance-weight receipt lives in its manifest.
+
+    With ``expected_sha256``, a file whose bytes are not those is refused
+    before any table is read (:func:`refuse_unexpected_h5_digest`).
     """
     # The legacy calibrated loader is a generic entity-table ingress; a denied
     # pool is refused here, by bytes or by content, before any table is read.
     consumer = "legacy calibrated US H5 loader (load_legacy_calibrated_us_h5)"
     sha256 = refuse_denied_pool_h5(path, consumer=consumer)
+    refuse_unexpected_h5_digest(path, sha256, expected_sha256, consumer=consumer)
 
     with pd.HDFStore(Path(path), mode="r") as store:
         tables = {
@@ -1099,10 +1137,19 @@ class _LegacyCalibratedTables:
     ``<entity>_weight``), read from every stored column name.
     """
 
-    def __init__(self, path: str | Path, *, consumer: str) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        consumer: str,
+        expected_sha256: str | None = None,
+    ) -> None:
         self.path = Path(path)
         self.consumer = consumer
         self.sha256 = refuse_denied_pool_h5(self.path, consumer=consumer)
+        refuse_unexpected_h5_digest(
+            self.path, self.sha256, expected_sha256, consumer=consumer
+        )
         self.store = pd.HDFStore(self.path, mode="r")
         try:
             self.readers = {
@@ -1214,6 +1261,7 @@ def load_legacy_calibrated_us_h5_columns(
     columns: Mapping[str, Iterable[str]],
     *,
     column_prefixes: Mapping[str, Iterable[str]] | None = None,
+    expected_sha256: str | None = None,
 ) -> Frame:
     """:func:`load_legacy_calibrated_us_h5` limited to some columns of each table.
 
@@ -1237,6 +1285,10 @@ def load_legacy_calibrated_us_h5_columns(
     cannot read in parts (:class:`~microcosm.build.fixed_frame_tables.FixedFrameLayoutError`)
     is read whole, as before, so it is refused or accepted exactly as the
     whole load refuses or accepts it.
+
+    With ``expected_sha256``, a file whose bytes are not those is refused
+    before any table is read (:func:`refuse_unexpected_h5_digest`), on either
+    path.
     """
 
     prefixes = column_prefixes or {}
@@ -1246,9 +1298,13 @@ def load_legacy_calibrated_us_h5_columns(
         "legacy calibrated US H5 column loader (load_legacy_calibrated_us_h5_columns)"
     )
     try:
-        stored = _LegacyCalibratedTables(path, consumer=consumer)
+        stored = _LegacyCalibratedTables(
+            path, consumer=consumer, expected_sha256=expected_sha256
+        )
     except FixedFrameLayoutError:
-        return _columns_of_the_whole_load(path, columns, prefixes)
+        return _columns_of_the_whole_load(
+            path, columns, prefixes, expected_sha256=expected_sha256
+        )
     try:
         tables: dict[str, pd.DataFrame] = {}
         for entity in US_SCHEMA.entities:
@@ -1272,7 +1328,9 @@ def load_legacy_calibrated_us_h5_columns(
         stored.require_unchanged()
     except FixedFrameLayoutError:
         stored.close()
-        return _columns_of_the_whole_load(path, columns, prefixes)
+        return _columns_of_the_whole_load(
+            path, columns, prefixes, expected_sha256=expected_sha256
+        )
     finally:
         stored.close()
     refuse_denied_frame(frame, consumer=consumer)
@@ -1287,10 +1345,12 @@ def _columns_of_the_whole_load(
     path: str | Path,
     columns: Mapping[str, Iterable[str]],
     column_prefixes: Mapping[str, Iterable[str]],
+    *,
+    expected_sha256: str | None = None,
 ) -> Frame:
     """The whole load, limited to the wanted columns afterwards."""
 
-    whole = load_legacy_calibrated_us_h5(path)
+    whole = load_legacy_calibrated_us_h5(path, expected_sha256=expected_sha256)
     tables = {}
     for entity in US_SCHEMA.entities:
         table = whole.table(entity)
@@ -1329,13 +1389,19 @@ class LegacyCalibratedUSH5Households:
 
     Leaving a ``with`` block without an exception refuses a file that changed
     since it was opened (:meth:`require_unchanged`), then closes it.
+
+    With ``expected_sha256``, a file whose bytes are not those when it is
+    opened is refused before any table is read
+    (:func:`refuse_unexpected_h5_digest`), whether it is read in parts or
+    whole.
     """
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, expected_sha256: str | None = None) -> None:
         self._consumer = (
             "legacy calibrated US H5 household reader (LegacyCalibratedUSH5Households)"
         )
         self._path = Path(path)
+        self._expected_sha256 = expected_sha256
         self._stored: _LegacyCalibratedTables | None = None
         self._whole_frame: Frame | None = None
         try:
@@ -1344,7 +1410,11 @@ class LegacyCalibratedUSH5Households:
             self._open_whole()
 
     def _open_in_parts(self) -> None:
-        stored = _LegacyCalibratedTables(self._path, consumer=self._consumer)
+        stored = _LegacyCalibratedTables(
+            self._path,
+            consumer=self._consumer,
+            expected_sha256=self._expected_sha256,
+        )
         try:
             structure = {}
             for entity in US_SCHEMA.entities:
@@ -1387,7 +1457,12 @@ class LegacyCalibratedUSH5Households:
 
     def _open_whole(self) -> None:
         self._sha256 = refuse_denied_pool_h5(self._path, consumer=self._consumer)
-        self._whole_frame = load_legacy_calibrated_us_h5(self._path)
+        refuse_unexpected_h5_digest(
+            self._path, self._sha256, self._expected_sha256, consumer=self._consumer
+        )
+        self._whole_frame = load_legacy_calibrated_us_h5(
+            self._path, expected_sha256=self._expected_sha256
+        )
         self._set_structure(self._whole_frame)
 
     def _set_structure(self, frame: Frame) -> None:
