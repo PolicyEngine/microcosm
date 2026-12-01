@@ -2119,6 +2119,13 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
     only (:func:`_with_drawn_households`). Each read refuses every file the
     whole load refuses; a file replaced between the two reads, or since
     ``staging_sha256`` was taken for the run identity, is refused here.
+
+    Memory: the listed columns are held for every row while the steps before
+    the draw run, and during the second read the household reader keeps every
+    string, object and nullable-Boolean column of every row (it can only
+    decode those whole); the drawn households' other columns grow with the
+    fraction. A file with a table the reader cannot read in parts is loaded
+    whole by both reads.
     """
 
     if cd_surface.rung_token(args.sample_fraction) == "f100":

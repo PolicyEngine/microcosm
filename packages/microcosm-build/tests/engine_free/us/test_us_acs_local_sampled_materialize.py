@@ -77,7 +77,10 @@ def _staging_frame(
     self-employment refusals, ACS take-up and the draw read is stored, the
     optional source-identity columns included, alongside unrelated columns of
     every stored kind: floats, integers, Booleans, strings with missing
-    values, and nullable Booleans with missing values.
+    values, and nullable Booleans with missing values. Some ACS persons carry
+    a complete source identity and some ACS SPM units a source id, so ACS
+    take-up's draws for them are keyed on those columns: a column list that
+    left them out would give other flags.
     """
 
     generator = np.random.default_rng(20261201)
@@ -101,6 +104,7 @@ def _staging_frame(
     acs_person = np.repeat(acs_household, sizes)
     donor_person = ~acs_person
     person_spine = np.repeat(household_spine, sizes)
+    has_source_identity = donor_person | (person_household % 4 == 0)
 
     age = generator.integers(18, 85, person_count).astype(np.float64)
     child = order_in_household == 3
@@ -149,11 +153,13 @@ def _staging_frame(
             "takes_up_head_start_if_eligible": _flags(head_start_child, acs_person),
             "HINS3": np.where(acs_person, np.where(age >= 65, 1.0, 2.0), np.nan),
             "SPORDER": np.where(acs_person, order_in_household, np.nan),
-            "source_year": np.where(donor_person, 2024.0, np.nan),
+            "source_year": np.where(has_source_identity, 2024.0, np.nan),
             "source_household_id": np.where(
-                donor_person, person_household + 10_000, np.nan
+                has_source_identity, person_household + 10_000, np.nan
             ),
-            "source_person_id": np.where(donor_person, person_ids + 20_000, np.nan),
+            "source_person_id": np.where(
+                has_source_identity, person_ids + 20_000, np.nan
+            ),
             "immigration_status_str": _strings(
                 [None if row % 7 == 0 else "CITIZEN" for row in range(person_count)]
             ),
@@ -225,7 +231,9 @@ def _staging_frame(
             "receives_housing_assistance": _flags(housing_take_up, acs_household),
             "takes_up_housing_assistance_if_eligible": housing_take_up,
             "spm_unit_source_id": np.where(
-                acs_household, np.nan, household_ids + 30_000.0
+                acs_household & (household_ids % 4 != 1),
+                np.nan,
+                household_ids + 30_000.0,
             ),
             "spm_unit_extra_value": generator.normal(size=household_count),
         }
@@ -612,12 +620,26 @@ def test_sampled_materialize_writes_the_whole_load_checkpoint(
 def test_sampled_materialize_never_loads_the_whole_staging_frame(
     module, monkeypatch, tmp_path, small_staging, fraction
 ) -> None:
+    """Neither the stage's whole load nor the loaders' whole-load fallback runs.
+
+    The column loader and the household reader load the whole file when it
+    has a table they cannot read in parts; this fixture has none.
+    """
+
+    import microcosm.build.us_runtime.h5_io as h5_io
+
     whole_loads: list[Path] = []
-    whole_load = module._load_staging_frame
+    stage_load = module._load_staging_frame
     monkeypatch.setattr(
         module,
         "_load_staging_frame",
-        lambda path: (whole_loads.append(Path(path)), whole_load(path))[1],
+        lambda path: (whole_loads.append(Path(path)), stage_load(path))[1],
+    )
+    loader = h5_io.load_legacy_calibrated_us_h5
+    monkeypatch.setattr(
+        h5_io,
+        "load_legacy_calibrated_us_h5",
+        lambda path: (whole_loads.append(Path(path)), loader(path))[1],
     )
     _run_materialize(
         module, monkeypatch, small_staging, tmp_path / "checkpoint", fraction
@@ -699,7 +721,8 @@ def test_sampled_materialize_peak_memory_falls_with_the_fraction(
     rows, so its peak grows with the fraction. Its smallest peak is set by
     the reader's row ranges (up to 64 MiB of one stored array at a time),
     which in this fixture cover the whole person table; in a real staging
-    file they are a small part of it.
+    file they are a small part of it. ``tracemalloc`` counts what Python and
+    NumPy allocate, not pyarrow's or the HDF5 library's own buffers.
     """
 
     peaks: dict[float, int] = {}
