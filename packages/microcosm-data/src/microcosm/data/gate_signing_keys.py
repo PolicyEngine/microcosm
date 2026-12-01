@@ -111,7 +111,8 @@ UK_GATE_SIGNING_KEYS: Mapping[str, GateSigningKey] = MappingProxyType(
                 registered="2026-10-22",
                 evidence=(
                     "Signed every UK gate report on record from 2026-08-18 "
-                    "(uk/national_staging_build_record.json, #635) through the "
+                    "(the national staging build record committed in "
+                    "a27c7647c, #635, retired in #1834) through the "
                     "2026-10-19 and 2026-10-21 national cuts and the "
                     "2026-10-19 dense cut."
                 ),

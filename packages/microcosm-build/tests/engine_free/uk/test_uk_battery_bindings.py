@@ -60,7 +60,7 @@ KEY = base64.b64encode(b"\x07" * 32).decode("ascii")
 #: validity window so the suite never drifts across an approval or expiry
 #: boundary: on the latest approval (2026-11-27: the renewals of the entries
 #: lapsing by 2026-12-15, microcosm#1736) and before the earliest expiry still
-#: ahead (2026-12-20, local-line entries of both target-fit registers). Move it
+#: ahead (2027-02-15, the shared expiry set on 2026-12-01). Move it
 #: forward when a register gains a later approval.
 CLOCK = date(2026, 11, 27)
 
