@@ -1008,7 +1008,7 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
 # is a vintage pin that moves with every reviewed register edit (the same
 # tripwire as the policy digest).
 _UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
-    "acd8465979b3bc64bf1a239c26128d4dab74ef1e36eea0d40a5bfa0cfdb742c6"
+    "4a4f220300577477ea67ac07d5e7dfa8d857ea880281bdd5e21dc95c143d6b29"
 )
 
 

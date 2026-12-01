@@ -558,7 +558,7 @@ def test_the_islands_are_pre_signed_gate_only_on_the_local_line(
     assert record.applies_on("national") is False
     assert record.approved_by == "juaristi22"
     assert record.approved_on == "2026-10-16"
-    assert record.expires_on == "2027-01-16"
+    assert record.expires_on == "2027-02-15"
     assert "microcosm#1301" in record.adjudication
     assert f"{name} ({code})" in record.reason
     assert "Gate-only" in record.reason
