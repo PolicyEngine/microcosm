@@ -4,10 +4,10 @@ A caller that reads one file in several parts, or that recorded the file's
 SHA-256 before reading it, passes that digest as ``expected_sha256``.
 ``load_legacy_calibrated_us_h5``, ``load_legacy_calibrated_us_h5_columns`` and
 ``LegacyCalibratedUSH5Households`` then refuse a file whose bytes, when they
-open it, are not those bytes. Each already refuses a file that changes while
-it is open, so a read that is not refused read exactly the bytes the caller
-hashed. These tests cover a file each partial loader reads in parts and a file
-it reads whole because one of its tables cannot be read in parts.
+open it, are not those bytes. Each already refuses a file whose digest when it
+closes it differs from its digest when it opened it. These tests cover a file
+each partial loader reads in parts and a file it reads whole because one of
+its tables cannot be read in parts.
 """
 
 from __future__ import annotations
@@ -123,3 +123,34 @@ def test_a_loader_refuses_a_file_the_caller_did_not_hash(
     assert str(path) in str(refused.value)
     assert _sha256(path) in str(refused.value)
     assert _ANOTHER_FILES_DIGEST in str(refused.value)
+
+
+@pytest.mark.parametrize("loader", ["column load", "household reader"])
+def test_the_whole_load_fallback_refuses_a_file_the_caller_did_not_hash(
+    tmp_path, monkeypatch, loader
+) -> None:
+    """A partial loader's whole-load fallback compares the file again.
+
+    The partial loader compares the file with the expected digest when it
+    opens it, then finds the family table it cannot read in parts and loads
+    the whole file instead. Here the file's digest is right when the partial
+    loader opens it and wrong when the fallback opens it, as if the file had
+    been replaced in between; the fallback must refuse it.
+    """
+
+    import microcosm.build.us_runtime.h5_io as h5_io
+
+    path = _write("read_whole", tmp_path)
+    digest = _sha256(path)
+    hashed: list[Path] = []
+
+    def right_then_another_files_digest(target) -> str:
+        hashed.append(Path(target))
+        return digest if len(hashed) == 1 else _ANOTHER_FILES_DIGEST
+
+    monkeypatch.setattr(h5_io, "_file_sha256_stream", right_then_another_files_digest)
+    _, load = _LOADERS[loader]
+    with pytest.raises(ValueError, match=_REFUSAL):
+        load(path, expected_sha256=digest)
+    # Once when the partial loader opened the file, once when the fallback did.
+    assert hashed == [path, path]

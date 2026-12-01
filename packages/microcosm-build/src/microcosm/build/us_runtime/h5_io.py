@@ -708,9 +708,12 @@ def refuse_unexpected_h5_digest(
     ``sha256`` is the file's digest when the loader opened it. A caller that
     recorded the file's digest earlier (for a run identity) or reads one file
     in several parts passes it as ``expected_sha256``; ``None`` checks
-    nothing. The loaders also refuse a file that changes while they hold it
-    open, so a read this lets through read exactly the bytes the caller
-    hashed.
+    nothing. The loaders also refuse a file whose digest when they close it
+    differs from its digest when they opened it, so a read this lets through
+    found the caller's bytes at both points. Both digests are taken by path,
+    so a file replaced and put back while one read holds it open is not seen.
+    The digest is compared as given: a SHA-256 hex digest in lower case, as
+    ``hashlib`` writes it.
     """
 
     if expected_sha256 is None:
@@ -1074,7 +1077,8 @@ def load_legacy_calibrated_us_h5(
     multispine pool, whose importance-weight receipt lives in its manifest.
 
     With ``expected_sha256``, a file whose bytes are not those is refused
-    before any table is read (:func:`refuse_unexpected_h5_digest`).
+    before any table is read for the frame (:func:`refuse_unexpected_h5_digest`;
+    the denied-pool check before it reads the stored household weights).
     """
     # The legacy calibrated loader is a generic entity-table ingress; a denied
     # pool is refused here, by bytes or by content, before any table is read.
@@ -1287,8 +1291,9 @@ def load_legacy_calibrated_us_h5_columns(
     whole load refuses or accepts it.
 
     With ``expected_sha256``, a file whose bytes are not those is refused
-    before any table is read (:func:`refuse_unexpected_h5_digest`), on either
-    path.
+    before any table is read for the frame (:func:`refuse_unexpected_h5_digest`;
+    the denied-pool check before it reads the stored household weights), on
+    either path.
     """
 
     prefixes = column_prefixes or {}
@@ -1391,8 +1396,9 @@ class LegacyCalibratedUSH5Households:
     since it was opened (:meth:`require_unchanged`), then closes it.
 
     With ``expected_sha256``, a file whose bytes are not those when it is
-    opened is refused before any table is read
-    (:func:`refuse_unexpected_h5_digest`), whether it is read in parts or
+    opened is refused before any table is read for a selection
+    (:func:`refuse_unexpected_h5_digest`; the denied-pool check before it
+    reads the stored household weights), whether it is read in parts or
     whole.
     """
 

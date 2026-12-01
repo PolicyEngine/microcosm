@@ -2127,9 +2127,9 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
     only (:func:`_with_drawn_households`). Each read refuses every file the
     whole load refuses, including one that changes while that read runs, and
     a file whose bytes when it opens it are not the ones hashed for the run
-    identity (``staging_sha256``). So both reads read exactly the bytes the
-    run identity records, and a file replaced between them, or before the
-    first, is refused rather than mixed into one frame.
+    identity (``staging_sha256``). So a file replaced before the first read,
+    or between the two, is refused rather than mixed into one frame. A
+    full-size run loads the whole file without that comparison, as before.
 
     Memory: the listed columns are held for every row while the steps before
     the draw run, and during the second read the household reader keeps

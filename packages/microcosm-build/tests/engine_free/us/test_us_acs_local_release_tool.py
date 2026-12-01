@@ -1522,20 +1522,22 @@ def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
     assert "_staging_rung(args, staging_summary" in materialize
     assert "_load_staging" not in materialize
     (rung,) = ast.parse(textwrap.dedent(inspect.getsource(module._staging_rung))).body
-    calls = [node for node in ast.walk(rung) if isinstance(node, ast.Call)]
-    loads = {
-        node.func.id
-        for node in calls
-        if isinstance(node.func, ast.Name) and node.func.id.startswith("_load_staging")
-    }
-    checked_loads = {
-        node.args[0].func.id
-        for node in calls
-        if isinstance(node.func, ast.Name)
-        and node.func.id == "_checked_staging_rung"
-        and isinstance(node.args[0], ast.Call)
-    }
-    assert loads == checked_loads == {"_load_staging_frame", "_load_staging_columns"}
+    calls = [
+        node
+        for node in ast.walk(rung)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    # Every call in _staging_rung that loads is a staging load, and each one
+    # is the frame _checked_staging_rung receives.
+    loads = [node for node in calls if "load" in node.func.id.lower()]
+    checked_frames = [
+        node.args[0] for node in calls if node.func.id == "_checked_staging_rung"
+    ]
+    assert sorted(node.func.id for node in loads) == [
+        "_load_staging_columns",
+        "_load_staging_frame",
+    ]
+    assert all(any(load is frame for frame in checked_frames) for load in loads)
 
     for stage in (module._checked_staging_rung, module._write_calibrated_artifact):
         # Each check may run inside the lambda its gate battery shadow site
