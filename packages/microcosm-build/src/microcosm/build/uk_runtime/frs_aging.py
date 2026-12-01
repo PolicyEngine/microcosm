@@ -62,6 +62,7 @@ __all__ = [
     "UKFRSYearAgingStageTransform",
     "age_frs_frame",
     "assert_frs_year_aging_stage_parameters",
+    "check_uk_frs_aging",
     "frs_year_aging_operation_parameters",
     "uk_frs_aging_columns",
     "uk_frs_aging_declaration",
@@ -86,9 +87,7 @@ UK_FRS_AGING_ENTITIES: Mapping[str, str] = MappingProxyType(
 _DOCUMENT_KEYS = frozenset(
     {"version", "stage", "basis", "pins", "series", "columns", "exempt"}
 )
-_SERIES_KEYS = frozenset(
-    {"parameter", "published", "frozen", "follows", "default_pending_ruling"}
-)
+_SERIES_KEYS = frozenset({"parameter", "published", "frozen", "follows"})
 _PUBLISHED_KEYS = frozenset({"levels", "source", "url"})
 
 
@@ -314,6 +313,31 @@ def uk_frs_aging_declaration(entity: str) -> RecordAgingDeclaration:
         },
         exempt=frozenset(str(column) for column in document["exempt"][entity]),
     )
+
+
+def check_uk_frs_aging(pool: UKFRSPool) -> None:
+    """Load what the ager reads for ``pool`` before any stage runs
+    (microcosm#1765): each table's declaration, which loads the declaration
+    and checks the pinned engine levels against the pinned FRS years, and each
+    pooled year's 1 January among the pinned instants. These are the ager's
+    own refusals, raised at preparation instead of after the FRS stages. A
+    one-year pool reads neither, as its ager does not."""
+
+    if pool.is_single_year:
+        return
+    for entity in UK_FRS_AGING_ENTITIES:
+        uk_frs_aging_declaration(entity)
+    pinned = set(uk_frs_aging_pin_instants())
+    missing = sorted(
+        f"{pool.survey_year(vintage)}-01-01"
+        for vintage in pool.vintages
+        if f"{pool.survey_year(vintage)}-01-01" not in pinned
+    )
+    if missing:
+        raise ValueError(
+            f"{UK_FRS_AGING_PINS_RESOURCE} pins no level at {missing}, the "
+            f"pooled FRS years' 1 January; re-run {UK_FRS_AGING_PINS_TOOL}."
+        )
 
 
 def age_frs_frame(frame: Frame, pool: UKFRSPool) -> tuple[Frame, dict[str, Any]]:

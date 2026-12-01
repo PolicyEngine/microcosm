@@ -274,3 +274,56 @@ def test_a_pooled_column_neither_aged_nor_exempt_is_refused_by_name() -> None:
 
     with pytest.raises(ValueError, match="undeclared_amount"):
         transform(frame.replace_tables(person=person))
+
+
+def test_the_agers_inputs_are_checked_before_any_stage_runs(monkeypatch) -> None:
+    """For a pool, the spine's preparation loads each table's declaration and
+    checks the pins hold every pooled year's 1 January, the ager's own
+    refusals raised before the FRS stages; one year reads neither
+    (microcosm#1765)."""
+
+    frs_aging.check_uk_frs_aging(uk_frs_pool())
+    frs_aging.check_uk_frs_aging(uk_frs_pool(("2022_23", "2023_24", "2024_25")))
+    monkeypatch.setattr(
+        frs_aging, "uk_frs_aging_pin_instants", lambda: ("2023-01-01", "2024-01-01")
+    )
+    with pytest.raises(ValueError, match=r"pins no level at \['2022-01-01'\]"):
+        frs_aging.check_uk_frs_aging(uk_frs_pool(("2022_23", "2024_25")))
+    frs_aging.check_uk_frs_aging(uk_frs_pool())
+
+
+def test_the_pin_tool_writes_the_hmrc_pins_whatever_the_agers_pins_say(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A fault in the ager's pins leaves them as they are and is reported on
+    its own; the national line's HMRC pins are still written (microcosm#1765)."""
+    import importlib.util
+
+    from test_support.paths import paths_for
+
+    path = (
+        paths_for("microcosm-build").repository
+        / "tools"
+        / ("pin_uk_uprating_engine_values.py")
+    )
+    spec = importlib.util.spec_from_file_location("pin_tool_under_test", path)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    payload = {
+        "engine": {"package": "policyengine-uk", "version": "0.0.0"},
+        "instants": ["2024-01-01"],
+        "values": {},
+    }
+    monkeypatch.setattr(tool, "build_pins", lambda: payload)
+
+    def faulty(version):
+        raise SystemExit("a stand-in series is flat between two pinned years")
+
+    monkeypatch.setattr(tool, "build_aging_pins", faulty)
+    hmrc, aging = tmp_path / "hmrc.json", tmp_path / "aging.json"
+
+    status = tool.main(["--output", str(hmrc), "--aging-output", str(aging)])
+
+    assert status == 1
+    assert hmrc.is_file() and not aging.exists()
+    assert "a stand-in series is flat" in capsys.readouterr().err

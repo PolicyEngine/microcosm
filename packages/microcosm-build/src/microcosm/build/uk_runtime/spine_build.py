@@ -112,14 +112,20 @@ from microcosm.build.uk_runtime.country_adapter import (
 )
 from microcosm.build.uk_runtime.etb_services import UKETBServicesStageTransform
 from microcosm.build.uk_runtime.etb_vat import UKETBVATStageTransform
-from microcosm.build.uk_runtime.frs_aging import UKFRSYearAgingStageTransform
+from microcosm.build.uk_runtime.frs_aging import (
+    UKFRSYearAgingStageTransform,
+    check_uk_frs_aging,
+)
 from microcosm.build.uk_runtime.frs_annual_income import (
     UKFRSAnnualIncomeStageTransform,
+    load_earnings_growth,
 )
 from microcosm.build.uk_runtime.frs_council_tax import (
     FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN,
+    SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME,
     UKFRSCouncilTaxStageTransform,
     UKScottishCouncilTaxLevelStageTransform,
+    load_scottish_council_tax_level,
 )
 from microcosm.build.uk_runtime.frs_disability import UKFRSDisabilityStageTransform
 from microcosm.build.uk_runtime.frs_education import UKFRSEducationStageTransform
@@ -364,6 +370,23 @@ def _release_candidate_recipe_refusal(
         f"on a geography-first roster; this spine asks for {list(years)} at "
         f"{clones} (microcosm#1765)."
     )
+
+
+def _check_static_stage_inputs(pool: UKFRSPool, stage_names: Sequence[str]) -> None:
+    """Load the committed inputs later stages read, before any stage runs
+    (microcosm#1765): for a pool, the ager's declaration and pins
+    (:func:`~microcosm.build.uk_runtime.frs_aging.check_uk_frs_aging`) and
+    each pooled year's earnings window; for any build that levels Scotland's
+    council tax, the level's facts. Each is the stage's own refusal, raised
+    here instead of after the stages before it."""
+
+    if "frs_year_aging" in stage_names:
+        check_uk_frs_aging(pool)
+    if "frs_annual_income_spells" in stage_names:
+        for vintage in pool.vintages:
+            load_earnings_growth(pool.survey_year(vintage))
+    if SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME in stage_names:
+        load_scottish_council_tax_level()
 
 
 def _frs_pool(args: argparse.Namespace) -> UKFRSPool:
@@ -2584,6 +2607,7 @@ def prepare_uk_spine_execution(
     # The area stages' supports, held to the register before any stage runs
     # (C-22, microcosm#931), and the spine's geography block, whose pins the
     # stages hold the files they read to.
+    _check_static_stage_inputs(_frs_pool(args), stage_names)
     atomic_supports = _registered_atomic_supports(args, stage_names)
     geography = _spine_geography(args, stage_names, atomic_supports)
     support_pins = None if geography is None else geography["support_pins"]

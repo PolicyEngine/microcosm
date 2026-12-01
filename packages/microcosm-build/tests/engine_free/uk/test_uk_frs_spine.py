@@ -3909,6 +3909,33 @@ def test_the_spine_reads_frs_years_and_each_years_raw_directory(
         tool._validate_args(missing)
 
 
+def test_the_later_stages_committed_inputs_are_loaded_before_any_stage_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ager's inputs for a pool, each pooled year's earnings window and
+    Scotland's level facts are loaded while the spine is prepared, so their
+    refusals come before any stage runs; each only where its stage is
+    scheduled (microcosm#1765)."""
+    from microcosm.build.uk_runtime.frs_pool import uk_frs_pool
+
+    tool = _load_tool()
+    pool = uk_frs_pool(("2022_23", "2023_24", "2024_25"))
+    seen: list[object] = []
+    monkeypatch.setattr(tool, "check_uk_frs_aging", lambda p: seen.append(p.vintages))
+    monkeypatch.setattr(tool, "load_earnings_growth", seen.append)
+    monkeypatch.setattr(
+        tool, "load_scottish_council_tax_level", lambda: seen.append("level")
+    )
+    tool._check_static_stage_inputs(
+        pool,
+        ["frs_annual_income_spells", "frs_year_aging", "scottish_council_tax_level"],
+    )
+    assert seen == [("2022_23", "2023_24", "2024_25"), 2022, 2023, 2024, "level"]
+    seen.clear()
+    tool._check_static_stage_inputs(pool, ["frs_spine"])
+    assert seen == []
+
+
 def test_a_pooled_spine_needs_the_anchor_years_time_period(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

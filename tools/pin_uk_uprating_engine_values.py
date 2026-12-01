@@ -173,14 +173,36 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     payload = build_pins()
     version = str(payload["engine"]["version"])
-    written = {
-        args.output: (payload, len(UK_ENGINE_INDEX_PARAMETERS)),
-        args.aging_output: (
+    written = {args.output: (payload, len(UK_ENGINE_INDEX_PARAMETERS))}
+    # The national line's HMRC pins never wait on the pooled line's aging
+    # pins: an aging fault is reported on its own, after the HMRC pins are
+    # written or checked, and the aging pins are left as they are
+    # (microcosm#1765).
+    aging_fault: str | None = None
+    try:
+        written[args.aging_output] = (
             build_aging_pins(version),
             len(uk_frs_aging_parameters()),
-        ),
-    }
-    if args.check:
+        )
+    except SystemExit as fault:
+        aging_fault = str(fault)
+    status = _pin(written, check=args.check, version=version)
+    if aging_fault is not None:
+        print(
+            f"{args.aging_output} left as it is: {aging_fault}",
+            file=sys.stderr,
+        )
+        return 1
+    return status
+
+
+def _pin(
+    written: dict[Path, tuple[dict[str, object], int]], *, check: bool, version: str
+) -> int:
+    """Write each payload, or with ``check`` compare it with the committed
+    file; 1 where a committed file is stale."""
+
+    if check:
         stale = [
             output
             for output, (pins, _) in written.items()

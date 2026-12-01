@@ -18,8 +18,7 @@
   },
   "savings_income_per_head": {
    "parameter": "gov.economic_assumptions.indices.obr.per_capita.savings_income",
-   "follows": "savings and investment interest",
-   "default_pending_ruling": "policyengine-uk's own dataset projection series. The variables' own uprating (ONS household interest income) and GDP per head give smaller factors; María rules (microcosm#1765)."
+   "follows": "savings and investment interest, by policyengine-uk's own dataset projection series (María's ruling of 1 December 2026, microcosm#1765)"
   },
   "private_pension": {
    "parameter": "gov.economic_assumptions.indices.obr.private_pension_index",
