@@ -703,7 +703,8 @@ def test_a_step_reading_an_unloaded_person_column_is_refused(
     frame = _staging_frame()
     _install_stand_ins(module, monkeypatch, take_up=reads_more)
     args, weights = _run_inputs(module, tmp_path, frame)
-    with pytest.raises(KeyError, match="CALIBRATED_EXPORT_PERSON_COLUMNS"):
+    # The shared unloaded-column table from microcosm.build.fixed_frame_tables.
+    with pytest.raises(KeyError, match="were not loaded"):
         module._write_calibrated_artifact(
             args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
         )
