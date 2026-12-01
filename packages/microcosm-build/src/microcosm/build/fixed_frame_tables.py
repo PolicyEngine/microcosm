@@ -13,25 +13,36 @@ group holding:
   column is one pickled object array; an object block is one pickled
   (rows, columns) object array.
 
-pandas can only read or write such a table whole. :class:`FixedFrameTableReader`
-reads selected columns, or row ranges of the number and Boolean arrays, and
-decodes them exactly as ``read_frame_table`` does. :func:`write_fixed_frame_table`
-writes the same layout, asking its caller for the number and Boolean arrays a
-row range at a time and for each pickled block whole, so a caller never holds
-more than one row range or one pickled block. It writes through pandas' own
-storer for everything but the number and Boolean arrays, so pandas and
-``read_frame_table`` read a table it writes exactly as the table
-``put_frame_table`` writes from the same values: the same arrays, attributes
-and stored values. Only the arrays' numbering can differ. The writer numbers
-them in the order pandas gives a table it has to merge (string columns, then
-one array per dtype in dtype-name order); pandas keeps the existing order of a
-table whose columns already sit one array per dtype.
+pandas can only read or write such a table whole.
+:class:`FixedFrameTableReader` reads selected columns whole, or row ranges or
+scattered rows of the number and Boolean arrays, and decodes them exactly as
+``read_frame_table`` does. A pickled block can only be read whole.
+
+:func:`write_fixed_frame_table` writes the same layout, asking its caller for
+the number and Boolean arrays a row range at a time and for each pickled block
+whole, so a caller never holds more than one row range or one pickled block.
+It writes through pandas' own storer for everything but the number and Boolean
+arrays, so pandas and ``read_frame_table`` read a table it writes exactly as
+the table ``put_frame_table`` writes from the same values: the same arrays,
+attributes and stored values. Only the arrays' numbering can differ. The
+writer numbers them in the order pandas gives a table it has to merge (string
+columns, then one array per dtype in dtype-name order); pandas keeps the
+existing order of a table whose columns already sit one array per dtype.
+
+:func:`with_unloaded_columns` marks a table built from some of a stored
+table's columns, so that asking it for a stored column the read left out
+raises instead of finding the column absent.
+
+The reader and the writer came from PolicyEngine/microcosm#1822, which reads
+the staging H5 in parts to write the calibrated one; the ACS local-area
+release's qa, finalize and package stages read the calibrated H5 through the
+reader too.
 """
 
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -46,7 +57,11 @@ from microcosm.frame.materialize import (
 )
 
 __all__ = [
+    "FixedFrameLayoutError",
     "FixedFrameTableReader",
+    "TableWithUnloadedColumns",
+    "checked_row_positions",
+    "with_unloaded_columns",
     "write_fixed_frame_table",
 ]
 
@@ -55,8 +70,20 @@ _ARRAY = "array"
 _STRINGS = "strings"
 _OBJECTS = "objects"
 #: Bytes of one row range of one block that the reader reads at a time when it
-#: assembles a whole number or Boolean column.
+#: assembles a whole number or Boolean column, or scattered rows of one.
 _WHOLE_COLUMN_READ_BYTES = 64 * 1024 * 1024
+
+
+class FixedFrameLayoutError(ValueError, TypeError):
+    """A stored table this reader cannot read in parts.
+
+    Raised for a table pandas may still read whole: table format, more than one
+    level of labels, row labels stored as pickled objects, no rows, a column
+    stored as dates or times, or arrays whose row counts disagree. A caller can
+    read such a table whole instead and get pandas' own result or refusal. It
+    is a ``ValueError`` and a ``TypeError``, the types the reader raised for
+    these cases before.
+    """
 
 
 @dataclass(frozen=True)
@@ -78,10 +105,10 @@ class FixedFrameTableReader:
 
     Raises:
         KeyError: If the store has no such key.
-        ValueError: If the key is not a fixed-format frame table with one level
-            of column and row labels.
-        TypeError: If a column is stored as dates or times, which the US frame
-            tables never hold and this reader does not decode.
+        FixedFrameLayoutError: If the key is not a fixed-format frame table
+            with one level of column and row labels and at least one row, or a
+            column is stored as dates or times, which the US frame tables never
+            hold and this reader does not decode.
     """
 
     def __init__(
@@ -106,13 +133,13 @@ class FixedFrameTableReader:
             or getattr(attributes, "pandas_type", None) != "frame"
             or int(getattr(attributes, "ndim", 0)) != 2
         ):
-            raise ValueError(
+            raise FixedFrameLayoutError(
                 f"{key!r} is not a pandas fixed-format frame table; it cannot "
                 "be read in parts."
             )
         for axis in ("axis0", "axis1"):
             if getattr(attributes, f"{axis}_variety", None) != "regular":
-                raise ValueError(
+                raise FixedFrameLayoutError(
                     f"{key!r} has a multi-level {axis}; only one level of "
                     "labels is read in parts."
                 )
@@ -128,12 +155,14 @@ class FixedFrameTableReader:
         if not isinstance(row_labels, tables.Array) or isinstance(
             row_labels, tables.VLArray
         ):
-            raise ValueError(
+            raise FixedFrameLayoutError(
                 f"{key!r} stores its row labels as pickled objects, which "
                 "cannot be read in row ranges."
             )
         if "shape" in row_labels._v_attrs:
-            raise ValueError(f"{key!r} has no rows; there is nothing to read in parts.")
+            raise FixedFrameLayoutError(
+                f"{key!r} has no rows; there is nothing to read in parts."
+            )
         self.nrows: int = int(row_labels.shape[0])
         blocks: list[_StoredBlock] = []
         location: dict[str, tuple[int, int]] = {}
@@ -143,10 +172,15 @@ class FixedFrameTableReader:
             value_type = getattr(node._v_attrs, "value_type", None)
             if isinstance(node, tables.VLArray):
                 storage = _STRINGS if value_type is not None else _OBJECTS
+                if storage == _STRINGS and len(items) != 1:
+                    raise FixedFrameLayoutError(
+                        f"{key!r} string block {number} names {len(items)} "
+                        "columns; pandas stores one string column per block."
+                    )
                 dtype = None
             else:
                 if value_type is not None or "shape" in node._v_attrs:
-                    raise TypeError(
+                    raise FixedFrameLayoutError(
                         f"{key!r} stores column(s) {list(items)} as "
                         f"{value_type or 'an empty array'}, which this reader "
                         "does not decode."
@@ -155,14 +189,20 @@ class FixedFrameTableReader:
                     not getattr(node._v_attrs, "transposed", False)
                     or len(node.shape) != 2
                 ):
-                    raise ValueError(
+                    raise FixedFrameLayoutError(
                         f"{key!r} block {number} is not a (rows, columns) array."
                     )
                 if int(node.shape[0]) != self.nrows:
-                    raise ValueError(
+                    raise FixedFrameLayoutError(
                         f"{key!r} block {number} has {int(node.shape[0])} rows "
                         f"and its row labels {self.nrows}; pandas refuses such "
                         "a table."
+                    )
+                if int(node.shape[1]) != len(items):
+                    raise FixedFrameLayoutError(
+                        f"{key!r} block {number} stores {int(node.shape[1])} "
+                        f"columns and names {len(items)}; pandas refuses such a "
+                        "table."
                     )
                 storage = _ARRAY
                 dtype = np.dtype(node.dtype)
@@ -170,10 +210,10 @@ class FixedFrameTableReader:
             blocks.append(block)
             for position, column in enumerate(items):
                 location[column] = (number, position)
-        if sorted(location) != sorted(self.columns) or len(location) != len(
-            self.columns
-        ):
-            raise ValueError(f"{key!r} blocks do not hold each column exactly once.")
+        if len(location) != len(self.columns) or set(location) != set(self.columns):
+            raise FixedFrameLayoutError(
+                f"{key!r} blocks do not hold each column exactly once."
+            )
         self._blocks = tuple(blocks)
         self._location = location
         self.nullable_boolean_columns: frozenset[str] = frozenset(
@@ -267,6 +307,67 @@ class FixedFrameTableReader:
             del rows
         return {column: values[column] for column in columns}
 
+    def _checked_positions(self, positions) -> np.ndarray:
+        return checked_row_positions(
+            positions, self.nrows, what=f"{self._key!r} row positions"
+        )
+
+    def index_at(self, positions) -> pd.Index:
+        """The row labels, as pandas reads them, of the rows at ``positions``.
+
+        ``positions`` is a strictly increasing integer array of row numbers.
+        """
+
+        wanted = self._checked_positions(positions)
+        first, last = int(wanted[0]), int(wanted[-1]) + 1
+        return self.index(first, last)[wanted - first]
+
+    def read_rows_at(self, columns: Sequence[str], positions) -> dict[str, np.ndarray]:
+        """The rows at ``positions`` of row-readable ``columns``.
+
+        ``positions`` is a strictly increasing integer array of row numbers.
+        Each block is read in row ranges of at most ``range_bytes``, each
+        starting at a wanted row and ending at the last wanted row at the
+        latest, so rows between two distant wanted rows are skipped. Rows
+        between nearby wanted rows are read and dropped: a selection whose rows
+        are spread over the whole table reads most of it. The arrays are new
+        and contiguous.
+        """
+
+        wanted = self._checked_positions(positions)
+        _refuse_repeats(self._key, columns)
+        by_block: dict[int, list[tuple[str, int]]] = {}
+        for column in columns:
+            block, position = self._block_of(column)
+            if not self.is_row_readable(column):
+                raise ValueError(
+                    f"{self._key!r} column {column!r} is stored as one pickled "
+                    "object, or named by the nullable-Boolean codec; read it "
+                    "whole with read_columns."
+                )
+            by_block.setdefault(block.number, []).append((column, position))
+        values: dict[str, np.ndarray] = {}
+        for number, block_columns in by_block.items():
+            block = self._blocks[number]
+            node = getattr(self._group, f"block{number}_values")
+            row_bytes = max(1, int(node.shape[1]) * block.dtype.itemsize)
+            window = max(1, self._range_bytes // row_bytes)
+            for column, _ in block_columns:
+                values[column] = np.empty(len(wanted), dtype=block.dtype)
+            last_wanted = int(wanted[-1])
+            first_index = 0
+            while first_index < len(wanted):
+                window_start = int(wanted[first_index])
+                window_stop = min(window_start + window, last_wanted + 1)
+                stop_index = int(np.searchsorted(wanted, window_stop, side="left"))
+                rows = node[window_start:window_stop]
+                inside = wanted[first_index:stop_index] - window_start
+                for column, position in block_columns:
+                    values[column][first_index:stop_index] = rows[inside, position]
+                del rows
+                first_index = stop_index
+        return {column: values[column] for column in columns}
+
     def read_columns(self, columns: Sequence[str]) -> dict[str, pd.Series]:
         """Whole ``columns``, each decoded exactly as ``read_frame_table`` does.
 
@@ -299,7 +400,7 @@ class FixedFrameTableReader:
             node = getattr(self._group, f"block{number}_values")
             stored = node[0]
             if len(stored) != self.nrows:
-                raise ValueError(
+                raise FixedFrameLayoutError(
                     f"{self._key!r} block {number} has {len(stored)} rows and "
                     f"its row labels {self.nrows}; pandas refuses such a table."
                 )
@@ -314,6 +415,14 @@ class FixedFrameTableReader:
             # (all strings become the string dtype), and a block holding only
             # strings is converted whole.
             block_values = stored.T if node._v_attrs.transposed else stored
+            if np.ndim(block_values) != 2 or block_values.shape[0] != len(
+                block.columns
+            ):
+                raise FixedFrameLayoutError(
+                    f"{self._key!r} object block {number} stores "
+                    f"{np.shape(block_values)[:1]} columns and names "
+                    f"{len(block.columns)}; pandas refuses such a table."
+                )
             block_frame = pd.DataFrame(
                 block_values.T,
                 columns=pd.Index(list(block.columns)),
@@ -353,6 +462,100 @@ def _refuse_repeats(key: str, columns: Sequence[str]) -> None:
     repeated = sorted({column for column in columns if list(columns).count(column) > 1})
     if repeated:
         raise ValueError(f"{key!r} columns asked for more than once: {repeated}.")
+
+
+def checked_row_positions(positions, count: int, *, what: str) -> np.ndarray:
+    """``positions`` as int64, if they are a nonempty, strictly increasing set
+    of integers in ``range(count)``; otherwise ``ValueError`` naming ``what``."""
+
+    requested = np.asarray(positions)
+    refusal = ValueError(
+        f"{what} must be a nonempty, strictly increasing set of the {count} rows."
+    )
+    if (
+        requested.ndim != 1
+        or not len(requested)
+        or not np.issubdtype(requested.dtype, np.integer)
+    ):
+        raise refusal
+    # Signed before any difference: np.diff wraps around for unsigned integers,
+    # and a value past the int64 range turns negative here.
+    wanted = requested.astype(np.int64)
+    if (
+        not np.array_equal(wanted, requested)
+        or int(wanted[0]) < 0
+        or int(wanted[-1]) >= count
+        or bool((np.diff(wanted) <= 0).any())
+    ):
+        raise refusal
+    return wanted
+
+
+class TableWithUnloadedColumns(pd.DataFrame):
+    """A table built from some of a stored table's columns.
+
+    ``name in table``, ``table[name]`` (or a list of names) and
+    ``table.get(name)`` raise ``KeyError`` for a stored column the read left
+    out, so code that starts reading another column that way fails instead of
+    treating the column as absent. A column the file never stored is absent
+    as usual. A check through ``table.columns``, ``set(table.columns)`` or
+    ``reindex`` is not caught. Row selections and copies keep the refusal.
+    """
+
+    _metadata = ["_unloaded_columns"]
+
+    @property
+    def _constructor(self):
+        return TableWithUnloadedColumns
+
+    def _refuse_unloaded(self, key) -> None:
+        unloaded = getattr(self, "_unloaded_columns", frozenset())
+        if not unloaded:
+            return
+        if isinstance(key, (list, tuple, pd.Index)):
+            names = list(key)
+        elif pd.api.types.is_hashable(key):
+            names = [key]
+        else:
+            names = []
+        # A column written under an unloaded name since is the table's own.
+        asked = [
+            name
+            for name in names
+            if pd.api.types.is_hashable(name)
+            and name in unloaded
+            and not super().__contains__(name)
+        ]
+        if asked:
+            raise KeyError(
+                f"Stored column(s) {asked} were not loaded; add them to the "
+                "columns this step loads."
+            )
+
+    def __contains__(self, key) -> bool:
+        self._refuse_unloaded(key)
+        return super().__contains__(key)
+
+    def __getitem__(self, key):
+        self._refuse_unloaded(key)
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        self._refuse_unloaded(key)
+        return super().get(key, default)
+
+
+def with_unloaded_columns(
+    table: pd.DataFrame, unloaded: Iterable[str]
+) -> TableWithUnloadedColumns:
+    """``table`` as a :class:`TableWithUnloadedColumns` refusing ``unloaded``.
+
+    The values and index are ``table``'s own; no column is copied.
+    """
+
+    guarded = TableWithUnloadedColumns(table, copy=False)
+    guarded._unloaded_columns = frozenset(unloaded)
+    return guarded
 
 
 def _stored_kind(column: str, dtype: Any) -> str:

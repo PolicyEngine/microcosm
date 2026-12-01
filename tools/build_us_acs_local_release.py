@@ -2113,6 +2113,205 @@ def _load_staging_frame(path: Path):
     return _load_base_frame(Path(path))
 
 
+def _load_calibrated_columns(
+    path: Path,
+    columns: dict[str, tuple[str, ...]],
+    column_prefixes: dict[str, tuple[str, ...]] | None = None,
+):
+    """The calibrated H5 with only ``columns`` of each table, every row.
+
+    Every stored column a ``column_prefixes`` entry starts is loaded too. Ids,
+    memberships and household weights are always loaded; a listed column the
+    file does not store is absent, as in the whole load. Asking the frame for
+    a stored column that is not listed raises ``KeyError``.
+    """
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5_columns
+
+    return load_legacy_calibrated_us_h5_columns(
+        Path(path), columns, column_prefixes=column_prefixes
+    )
+
+
+def _open_calibrated_households(path: Path):
+    """The calibrated H5, opened to be read some households at a time."""
+
+    from microcosm.build.us_runtime.h5_io import LegacyCalibratedUSH5Households
+
+    return LegacyCalibratedUSH5Households(Path(path))
+
+
+def _finalize_columns() -> dict[str, tuple[str, ...]]:
+    """The calibrated H5 columns finalize's checks read, per entity table.
+
+    Every check finalize runs reads only these columns, ids and memberships
+    (always loaded) and the household weights; the second evaluation of the
+    same checks through the check registry calls the same functions. Some
+    columns are read only when the file stores them (``weeks_worked``,
+    ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``, ``state_fips``):
+    loaded when stored, absent otherwise, as in the whole load. The
+    block-location columns are listed whether or not the staging run used the
+    block rule, so the list does not depend on the ladder.
+    """
+
+    from microcosm.build.us_runtime.acs_local_work_disability import (
+        ACS_DISABILITY_ITEMS,
+    )
+    from microcosm.build.us_runtime.block_location import (
+        US_BLOCK_LOCATION_GEOGRAPHY_COLUMNS,
+    )
+    from microcosm.build.us_runtime.hours_worked import (
+        US_HOURS_WORKED_OUTPUT_COLUMNS,
+    )
+    from microcosm.build.us_runtime.puma_ladder import (
+        US_PUMA_LADDER_COLUMNS,
+        US_PUMA_LADDER_TRACT_COLUMN,
+    )
+
+    person = (
+        spine_column("person"),
+        # Local hours and the hours-worked check (weeks_worked when stored).
+        *US_HOURS_WORKED_OUTPUT_COLUMNS,
+        # Ages: take-up, Head Start, SSI disability; AGEP for the ACS
+        # work-disability items and the SNAP receipt anchors.
+        "age",
+        "AGEP",
+        # Take-up: the engine-free fills on person rows and Medicare coverage.
+        *(
+            column
+            for entity, column in ACS_LOCAL_ENGINE_FREE_FILL_COLUMNS
+            if entity == "person"
+        ),
+        "HINS3",
+        # Immigration labels, entry clock and measured citizenship.
+        *ACS_LOCAL_IMMIGRATION_COLUMNS,
+        "CIT",
+        # Work disability: flags, ACS difficulty items and SSI amounts.
+        *ACS_LOCAL_DISABILITY_COLUMNS,
+        *ACS_DISABILITY_ITEMS,
+        "SSIP",
+        # Transferred income leaves.
+        *ACS_LOCAL_INCOME_TRANSFER_COLUMNS,
+        # SSI disability criteria, SSI and Medicaid take-up and their anchors.
+        ACS_LOCAL_SSI_DISABILITY_COLUMN,
+        "ssi_reported",
+        *ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS,
+        "HINS4",
+        # SNAP receipt anchors.
+        "RELSHIPP",
+        "PAP",
+    )
+    household = (
+        spine_column("household"),
+        # PUMA ladder (tract_geoid when stored), block location, immigration
+        # and SSI/Medicaid state shares.
+        "state_fips",
+        *US_PUMA_LADDER_COLUMNS,
+        US_PUMA_LADDER_TRACT_COLUMN,
+        *US_BLOCK_LOCATION_GEOGRAPHY_COLUMNS,
+        # Take-up: vehicles, ACS vehicles available and household kind.
+        US_VEHICLES_OWNED_COLUMN,
+        "VEH",
+        "TYPEHUGQ",
+        # SNAP receipt anchors.
+        "FS",
+    )
+    spm_unit = (
+        spine_column("spm_unit"),
+        *ACS_LOCAL_TAKE_UP_COLUMNS,
+        "receives_snap",
+        "receives_tanf",
+        *(
+            column
+            for entity, column in ACS_LOCAL_ENGINE_FREE_FILL_COLUMNS
+            if entity == "spm_unit"
+        ),
+        "takes_up_housing_assistance_if_eligible",
+    )
+    return {
+        "person": tuple(dict.fromkeys(person)),
+        "household": tuple(dict.fromkeys(household)),
+        "spm_unit": tuple(dict.fromkeys(spm_unit)),
+    }
+
+
+def _finalize_column_prefixes() -> dict[str, tuple[str, ...]]:
+    """Name prefixes of the calibrated H5 columns finalize also loads.
+
+    The block-location check reads one ``congressional_district_geoid__<plan>``
+    column for each non-primary congressional district plan the block ladder
+    carries (``location_geography_columns``). The plans are known only from
+    the ladder, so every stored column with that prefix is loaded.
+    """
+
+    from microcosm.build.us_runtime.block_location import US_CD_PLAN_COLUMN_PREFIX
+
+    return {"household": (US_CD_PLAN_COLUMN_PREFIX,)}
+
+
+def _package_columns() -> dict[str, tuple[str, ...]]:
+    """The calibrated H5 columns package's checks read, per entity table.
+
+    The work-experience, SPM measurement, local hours and self-employment
+    checks read only these columns and the ids and memberships (always
+    loaded); none reads weights. ``_require_stored_inputs`` reads column names
+    from the file's metadata, not the frame. The SPM check reads some columns
+    only when stored: the support provenance columns, the declared SPM
+    universe, the household support channel, and the ASEC record-type fields,
+    whose presence refuses the file.
+    """
+
+    from microcosm.build.us_runtime.acs_transfer import (
+        ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+    )
+    from microcosm.build.us_runtime.hours_worked import (
+        US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+    )
+    from microcosm.build.us_runtime.spm_universe_source import (
+        ASEC_RECORD_TYPE_FIELDS,
+    )
+
+    person = (
+        spine_column("person"),
+        # Work experience.
+        *US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS,
+        # Local hours.
+        *US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+        # Self-employment identity: SEMP and its leaves, the line-32 leaves and
+        # the tax-unit role; age when stored.
+        "SEMP",
+        "ADJINC",
+        "self_employment_income_before_lsr",
+        *ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+        "partnership_income",
+        "s_corp_income",
+        "passive_partnership_s_corp_income",
+        "tax_unit_role_input",
+        # SPM measurement: the adult rule, ASEC SPM units and support
+        # provenance.
+        "is_spm_independent_minor_role",
+        "age",
+        "SPM_ID",
+        "person_support_clone_index",
+        "person_spine_source_id",
+        "person_support_channel",
+        "person_source_id",
+        *ASEC_RECORD_TYPE_FIELDS,
+    )
+    household = (
+        spine_column("household"),
+        "household_support_channel",
+        "TYPEHUGQ",
+        *ASEC_RECORD_TYPE_FIELDS,
+    )
+    spm_unit = ("spm_unit_spm_universe_status",)
+    return {
+        "person": tuple(dict.fromkeys(person)),
+        "household": tuple(dict.fromkeys(household)),
+        "spm_unit": spm_unit,
+    }
+
+
 def _with_local_take_up(frame, *, seed: int):
     """Seed ACS-row SNAP/TANF take-up (#1019) and the engine-free fills
     (#1022) before any reviewed-null fill."""
@@ -5029,73 +5228,77 @@ def do_qa(args) -> None:
     Records per-spine SSI incidence and, informationally, a December-eligible
     SNAP take-up snapshot (unit- and person-weighted; not the FNS fiscal-year
     participation rate) by spine, state and household type (microcosm#1051
-    review). Loads the packaged artifact bytes PLAIN — no
+    review). Reads the packaged artifact bytes PLAIN — no
     private projection or fill — so the probe doubles as the proof that
     ordinary ``USSingleYearDataset``/``Microsimulation`` consumers can load
     the file (the engine-pass contract was applied at export).
+
+    The file is read one chunk of ``--hh-chunk`` households at a time
+    (``LegacyCalibratedUSH5Households``): each chunk holds every column of
+    its households' rows, exactly the frame ``Frame.select`` gave on the
+    whole loaded file, so the engine and the sums see what they saw then,
+    in the same order. Opening the file applies the whole load's refusals;
+    leaving it refuses a file that changed while qa read it.
     """
 
     from microcosm.build.us_runtime.base_pool import spine_column
-
-    projected = _load_staging_frame(args.out_h5)
-
-    n_households = projected.n("household")
-    household_ids = projected.table("household")["household_id"].to_numpy()
-    position_by_id = pd.Series(np.arange(n_households), index=household_ids)
-    person_household = projected.table("person")["person_household_id"].to_numpy()
-    person_position = position_by_id.reindex(person_household).to_numpy()
-    household_weights = np.asarray(
-        projected.weights_for("household").values, dtype=np.float64
-    )
-    person_tag = projected.table("person")[spine_column("person")].to_numpy()
-
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
-    adapter = PolicyEngineUSEngine()
-    per_spine: dict[str, dict[str, float]] = {}
-    snap_units: list[pd.DataFrame] = []
-    n_chunks = (n_households + args.hh_chunk - 1) // args.hh_chunk
-    for chunk_index, low in enumerate(range(0, n_households, args.hh_chunk)):
-        high = min(low + args.hh_chunk, n_households)
-        mask = (person_position >= low) & (person_position < high)
-        sub_frame = projected.select(mask)
-        values = adapter.materialize(
-            sub_frame, ["ssi", *_QA_SNAP_VARIABLES, "state_code_str"], PERIOD
+    with _open_calibrated_households(args.out_h5) as households:
+        # The whole load read these tags before the first engine pass; a file
+        # without them is refused at the same point.
+        if spine_column("person") not in households.columns("person"):
+            raise KeyError(spine_column("person"))
+        n_households = households.n_households
+        position_by_id = pd.Series(
+            np.arange(n_households), index=households.household_ids
         )
-        ssi = np.asarray(values["ssi"], dtype=np.float64)
-        snap_units.append(
-            _qa_snap_eligible_units(
-                sub_frame,
-                values,
-                household_weights=household_weights,
-                position_by_id=position_by_id,
+        household_weights = np.asarray(households.household_weights, dtype=np.float64)
+
+        adapter = PolicyEngineUSEngine()
+        per_spine: dict[str, dict[str, float]] = {}
+        snap_units: list[pd.DataFrame] = []
+        n_chunks = (n_households + args.hh_chunk - 1) // args.hh_chunk
+        for chunk_index, low in enumerate(range(0, n_households, args.hh_chunk)):
+            high = min(low + args.hh_chunk, n_households)
+            sub_frame = households.select(np.arange(low, high, dtype=np.int64))
+            values = adapter.materialize(
+                sub_frame, ["ssi", *_QA_SNAP_VARIABLES, "state_code_str"], PERIOD
             )
-        )
-        sub_person_household = sub_frame.table("person")[
-            "person_household_id"
-        ].to_numpy()
-        sub_positions = position_by_id.reindex(sub_person_household).to_numpy()
-        person_weight = household_weights[sub_positions.astype(np.int64)]
-        sub_tags = person_tag[mask]
-        for spine in np.unique(sub_tags):
-            spine_mask = sub_tags == spine
-            entry = per_spine.setdefault(
-                str(spine),
-                {
-                    "person_weight": 0.0,
-                    "ssi_recipient_weight": 0.0,
-                    "ssi_dollars": 0.0,
-                },
+            ssi = np.asarray(values["ssi"], dtype=np.float64)
+            snap_units.append(
+                _qa_snap_eligible_units(
+                    sub_frame,
+                    values,
+                    household_weights=household_weights,
+                    position_by_id=position_by_id,
+                )
             )
-            entry["person_weight"] += float(person_weight[spine_mask].sum())
-            recipients = spine_mask & (ssi > 0)
-            entry["ssi_recipient_weight"] += float(person_weight[recipients].sum())
-            entry["ssi_dollars"] += float(
-                (ssi[recipients] * person_weight[recipients]).sum()
-            )
-        del sub_frame, values
-        gc.collect()
-        log(f"qa chunk {chunk_index + 1}/{n_chunks}")
+            sub_person_household = sub_frame.table("person")[
+                "person_household_id"
+            ].to_numpy()
+            sub_positions = position_by_id.reindex(sub_person_household).to_numpy()
+            person_weight = household_weights[sub_positions.astype(np.int64)]
+            sub_tags = sub_frame.table("person")[spine_column("person")].to_numpy()
+            for spine in np.unique(sub_tags):
+                spine_mask = sub_tags == spine
+                entry = per_spine.setdefault(
+                    str(spine),
+                    {
+                        "person_weight": 0.0,
+                        "ssi_recipient_weight": 0.0,
+                        "ssi_dollars": 0.0,
+                    },
+                )
+                entry["person_weight"] += float(person_weight[spine_mask].sum())
+                recipients = spine_mask & (ssi > 0)
+                entry["ssi_recipient_weight"] += float(person_weight[recipients].sum())
+                entry["ssi_dollars"] += float(
+                    (ssi[recipients] * person_weight[recipients]).sum()
+                )
+            del sub_frame, values
+            gc.collect()
+            log(f"qa chunk {chunk_index + 1}/{n_chunks}")
 
     for entry in per_spine.values():
         entry["ssi_incidence"] = (
@@ -6956,7 +7159,9 @@ def do_finalize(args) -> None:
         out_h5_sha256=hours_artifact_sha,
         stage="finalize",
     )
-    frame = _load_staging_frame(args.out_h5)
+    frame = _load_calibrated_columns(
+        args.out_h5, _finalize_columns(), _finalize_column_prefixes()
+    )
     local_hours_gate = shadow_gate(
         "us_local_hours_finalize",
         lambda frame=frame: _local_hours_gate(frame, staging_summary),
@@ -7871,7 +8076,7 @@ def do_package(args) -> dict:
             "an old simulation_ready summary is insufficient. Re-run --stage "
             "finalize."
         )
-    artifact_frame = _load_staging_frame(calibrated_h5)
+    artifact_frame = _load_calibrated_columns(calibrated_h5, _package_columns())
     # Historical staging can predate the donor/native work-experience gates.
     # Grade the actual final rows, even when its old summary is green.
     try:
