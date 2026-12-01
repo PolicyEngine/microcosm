@@ -21,8 +21,9 @@ Chronicle 13294b93 (30 Nov 2026) the ruled changes of the targets apply.
   `full`; the operator's own rule divides every control; row 4 is retired.
   Decision 2 is in the code too: the state rows of fourteen SOI quantities
   take the level of the newer national row (see "National to state" below).
-- **Not in the code yet.** The passes on one joint surface, and decisions 4
-  and 7 (their own PRs). See "Not done yet" below.
+- **Not in the code yet.** The passes on one joint surface (a follow-up PR,
+  ruled 1 December 2026), and decisions 4 and 7 (their own PRs). See "Not
+  done yet" below.
 
 ## One operator, one declaration
 
@@ -210,7 +211,9 @@ value times the state rows' share of their own file's total. The shared
 `cross_grain_controls.scaled_control` holds the arithmetic, and the operator
 divides the control among the state rows. A state is a control level too (it
 controls its districts), so each state is a leg of its own and the country
-covers them all.
+covers them all. Each quantity is a pass of its own on the operator: a state
+with no row of one quantity takes no share there, and the other quantities do
+not need it.
 
 **Where it runs.** In the compile
 (`fiscal_targets._nest_soi_state_rows_in_newer_national_controls`), after rows
@@ -230,7 +233,11 @@ rows that depend on a state total follow it:
   so the factors and the bound of the district bridge do not move, and the
   district file stays a part of the national row on a surface that holds raw
   district rows (the national tool's `full` mode). It names no parent there:
-  its parent is its state row, which the district pass gives it.
+  its parent is its state row, which the district pass gives it. A district
+  row is matched by its measure id, as the district bridge matches it: the
+  two files name some IRS columns by two publisher concepts. So the compile
+  refuses a district row of a paired measure that is of another tax year
+  than the state rows, or that binds another quantity.
 
 **The keys.** A state row of a paired quantity carries the operator's keys:
 `cross_grain_parent` is the newer national row, `cross_grain_control` is
@@ -242,12 +249,28 @@ do (the hold-out rules, the loss weights, the closure check).
 
 **The guard.** A pair is on the declared list only after its concept match
 is checked, and the compile holds each pair to it: the newer row, the US
-total and the state rows must bind one quantity and carry the declared
-publisher concept (`ledger_source_concept`), or the compile refuses. The pass
-has no bound on its factor: the factor is the change of the quantity between
-two tax years, which can be large in a real year. A pair with no newer row,
-no US total of its own file, or a US total of another tax year than its state
-rows is left as it is.
+total and the state rows must bind one quantity and each carry the declared
+publisher concept (`ledger_source_concept`), or the compile refuses. A row
+with no concept is refused too. The pass has no bound on its factor: the
+factor is the change of the quantity between two tax years, which can be
+large in a real year. It refuses a factor that is zero or negative.
+
+**What the pass leaves, and what it refuses.** A pair is left as it is when
+the registry holds no newer row for it, no row of the state rows' own file,
+or a control that is older than that file. Where the newer row binds beside
+state rows, the pass needs the US total of the state rows' own file and tax
+year. Without one the compile refuses: the state rows would keep the level of
+their own year under a control of another. With the newer row, the US total
+and no state row, the US total stops binding and no row is scaled.
+
+**The record.** Each state row names the total it is a share of
+(`soi_share_total_source_record_id`) and its control
+(`uprating_index_source_record_id`), so the registry itself says which US
+total stopped binding. The pass also writes a receipt of its own where a
+stage keeps the nesting receipts (the local tool's `target_nesting.json`):
+the factor of each pair, the rows that stopped binding, the district rows
+that followed, and the pairs it left with the reason. The national tool
+keeps no nesting receipts, so a national build has the metadata only.
 
 | Quantity (Historic Table 2 measure) | Control | Factor | Historic Table 2 US over the control's table, tax year 2022 | States over the control, after |
 |---|---|---:|---:|---:|
@@ -400,12 +423,21 @@ name the pinned files, and they skip in CI:
 - the county rows of the pinned inputs against the old code, to the last
   bits, and their pins (`test_us_target_nesting_county.py`);
 - the coverage of the pinned feed's compiled registry
-  (`test_us_cross_grain_coverage.py`).
+  (`test_us_cross_grain_coverage.py`);
+- the fourteen pairs of the national-to-state pass on the pinned feed, with
+  their factors (`test_us_national_soi_nesting.py`);
+- the counts and the versions of the compiled registry and of each target set
+  (`test_us_fiscal_targets.py`, `test_us_fiscal_target_registers.py`,
+  `test_us_target_sets.py`), and the state bands of the pinned feed
+  (`test_us_soi_state_agi_bands.py`).
 
-A commit that breaks one of them keeps CI green. Run these four files with
+A commit that breaks one of them keeps CI green. Run these nine files with
 the three variables set before a merge. CI does run the old code against the
 new code on seeded random county inputs, the district rule on seeded random
-district inputs, and the bit-for-bit tests of the operator.
+district inputs, the bit-for-bit tests of the operator, and the
+national-to-state pass on small registries: the pass alone, the pass in the
+whole compile with a band and aging, and a county block under a state row
+that took a newer national level.
 
 ## The county rows on the pinned inputs
 
@@ -434,14 +466,16 @@ measured on those inputs:
 
 | Measure | Legs | Median factor | Lowest and highest, as a ratio to the median | Legs outside 0.8 to 1.25 |
 |---|---:|---:|---|---:|
-| `adjusted_gross_income` | 51 | 1.1207 | 0.998 to 1.052 | 0 |
-| `return_count` | 51 | 1.0000 | 0.9997 to 1.0005 | 0 |
+| `adjusted_gross_income` | 51 | 1.1246 | 0.998 to 1.052 | 0 |
+| `return_count` | 51 | 1.0059 | 0.9997 to 1.0005 | 0 |
 
-The median of 1.12 for adjusted gross income is a gap that every state has.
-It is consistent with the aging of an amount from tax year 2022 to the target
-year; a count is not aged. The states farthest from the median are Montana
-(1.052) and Wyoming (1.038). So the bound unbinds no county leg on these
-inputs, and it changes no county value.
+The medians are gaps that every state has. A state row now carries the factor
+of the national-to-state pass (1.0341 for adjusted gross income and 1.0060
+for the return count), and an amount is then aged from tax year 2023 to the
+target year; a count is not aged. Before that pass the medians were 1.1207
+and 1.0000, and the ratios to the median were the same. The states farthest
+from the median are Montana (1.052) and Wyoming (1.038). So the bound unbinds
+no county leg on these inputs, and it changes no county value.
 
 ## The coverage test
 
@@ -502,7 +536,7 @@ the four.
   surface, and the county passes after the engine pass. The clean form moves
   the district pass into the compile too. That changes the registry on which
   the national release runs its gates (its district rows would be nested, and
-  about 900 would leave), so it needs a ruling first;
+  about 900 would leave). It goes in a follow-up PR (ruled 1 December 2026);
 - the district mortgage interest rows: which variable column A19300 binds;
 - the ACS district rows (decision 7) and the ladder under the state estimate
   (decision 4), each in its own PR.

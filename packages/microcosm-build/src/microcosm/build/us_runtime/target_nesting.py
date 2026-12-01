@@ -253,7 +253,7 @@ class ShareLeg:
 
 def national_share_surface(
     pass_id: str, legs: Sequence[ShareLeg]
-) -> tuple[list[list[controls.RowOutcome]], dict[str, Any], dict[str, Any]]:
+) -> tuple[list[list[controls.RowOutcome]], dict[str, Any]]:
     """Give each lower row of each leg its share of the leg's control.
 
     The control of a leg is derived, of the kind ``scaled``: the control
@@ -263,57 +263,59 @@ def national_share_surface(
     not scaled to sum to the control source's value (statement 6 of the
     nesting rule).
 
+    Each leg is a pass of its own on the operator: a lower area with no row
+    in one leg takes no share there, and the other legs do not need it.
+
     Returns the outcomes of the lower rows of each leg, in the order given,
-    the pass receipt and the operator's receipt.
+    and the pass receipt.
     """
 
     higher_grain, lower_grain = us_pass_grains(pass_id)
     derive = DERIVATIONS[us_derivation(pass_id)]
     area = geography_id(higher_grain, "US")
-    rows: list[SurfaceRow] = []
-    # Each lower area is a leg of its own, and the control covers all of them.
-    areas: dict[str, str] = {}
-    bridges: list[CrossGrainBridge] = []
-    starts: list[int] = []
-    derived: list[float] = []
+    by_leg: list[list[controls.RowOutcome]] = []
+    blocks: list[dict[str, Any]] = []
     for leg in legs:
         lower_id = f"{pass_id}|{leg.concept}"
         higher_id = f"{lower_id}#scaled"
-        control = derive(
-            leg.control_value,
-            controls.sum_of_lower_rows(value for _code, value in leg.lower),
-            leg.total_value,
-        )
-        derived.append(control)
-        rows.append(SurfaceRow(higher_grain, area, higher_id, control))
-        starts.append(len(rows))
+        try:
+            control = derive(
+                leg.control_value,
+                controls.sum_of_lower_rows(value for _code, value in leg.lower),
+                leg.total_value,
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"{pass_id}, {leg.concept!r} ({leg.control_name} over "
+                f"{leg.total_name}): {error}"
+            ) from error
+        rows = [SurfaceRow(higher_grain, area, higher_id, control)]
+        # Each lower area is a leg of its own, and the control covers all of
+        # the lower areas of this quantity.
+        areas: dict[str, str] = {}
         for code, value in leg.lower:
             lower_area = geography_id(lower_grain, code)
             areas[lower_area] = lower_area
             rows.append(SurfaceRow(lower_grain, lower_area, lower_id, value))
-        bridges.append(
-            CrossGrainBridge(
-                bridge_id=f"{pass_id}:{leg.concept}",
-                concept=leg.concept,
-                higher_target_ids=(higher_id,),
-                lower_side=lower_id,
-            )
+        outcomes, _operator_receipt = run_pass(
+            pass_id,
+            rows,
+            # The lower grain is a control grain too (a state row controls
+            # its districts), and the operator reads a row of a control grain
+            # only when its target binds.
+            bound_higher_targets=[row.target_id for row in rows],
+            legs=areas,
+            bridges=[
+                CrossGrainBridge(
+                    bridge_id=f"{pass_id}:{leg.concept}",
+                    concept=leg.concept,
+                    higher_target_ids=(higher_id,),
+                    lower_side=lower_id,
+                )
+            ],
+            covered_legs={area: tuple(areas)},
         )
-    outcomes, operator_receipt = run_pass(
-        pass_id,
-        rows,
-        # The lower grain is a control grain too (a state row controls its
-        # districts), and the operator reads a row of a control grain only
-        # when its target binds.
-        bound_higher_targets=[row.target_id for row in rows],
-        legs=areas,
-        bridges=bridges,
-        covered_legs={area: tuple(areas)},
-    )
-    by_leg: list[list[controls.RowOutcome]] = []
-    blocks: list[dict[str, Any]] = []
-    for leg, start, control in zip(legs, starts, derived, strict=True):
-        block = outcomes[start : start + len(leg.lower)]
+        block = outcomes[1:]
         left = [
             code
             for (code, _value), outcome in zip(leg.lower, block, strict=True)
@@ -347,7 +349,7 @@ def national_share_surface(
         "lower_rows": sum(len(leg.lower) for leg in legs),
         "blocks": blocks,
     }
-    return by_leg, receipt, operator_receipt
+    return by_leg, receipt
 
 
 # ---------------------------------------------------------------------------
@@ -389,10 +391,23 @@ def _record(pass_id: str, receipt: Mapping[str, Any]) -> None:
         )
 
 
+def record_pass_receipt(pass_id: str, receipt: Mapping[str, Any]) -> None:
+    """Record a pass's own receipt, beside the operator's receipts.
+
+    For a pass that also stops rows from binding or leaves declared pairs as
+    they are: the operator's receipt does not say so. Without a record
+    started by :func:`start_nesting_receipts`, this does nothing.
+    """
+
+    receipts = _RECEIPTS.get()
+    if receipts is not None:
+        receipts.append({"pass": pass_id, "pass_receipt": dict(receipt)})
+
+
 def write_nesting_receipts(
     checkpoint_dir: Path, receipts: Sequence[Mapping[str, Any]]
 ) -> Path:
-    """Write the recorded operator receipts beside the stage's other files.
+    """Write the recorded receipts beside the stage's other files.
 
     The file is a receipt only. No stage reads it, and it is not part of the
     run identity.

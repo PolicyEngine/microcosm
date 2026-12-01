@@ -8,8 +8,8 @@ microcosm#1760. Stage A changed no target
 ([US target nesting](us-target-nesting.md)). Step 3, the feed re-pin to
 Chronicle `13294b93` (PolicyEngine/chronicle#451) and the target changes
 ruled for it, is on the branch too, and so is the `scaled` control of
-decision 2 (1 Dec 2026). One pass on one joint surface is not built yet (see
-the status under 5.5).
+decision 2 (1 Dec 2026). One pass on one joint surface is not built: it goes
+in a follow-up PR (see the status under 5.5).
 
 Each number is one of two kinds:
 
@@ -409,7 +409,8 @@ a ruling: the pass runs in the compile, before the state AGI bands and before
 aging; and a district-file row of a paired measure takes the same factor
 there, so that it keeps its relation to its state row. One pass on one joint
 surface is still not built: it needs the district pass in the compile, which
-changes the registry that the national release runs its gates on.
+changes the registry that the national release runs its gates on. It goes in
+a follow-up PR (ruled 1 Dec 2026).
 
 Two points to settle when the code is written:
 

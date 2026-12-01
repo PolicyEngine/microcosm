@@ -100,7 +100,7 @@
       ],
       "lower_record_set_family": "historic_table_2",
       "follower_record_set_families": {
-        "congressional_district": "The district file is of the same tax year as Historic Table 2 and counts a part of its returns (IRS district data guide), so a district row of a paired measure takes the factor of its quantity too. Its relation to its Historic Table 2 state row stays as it was, and the state-to-district bridge then nests it in that row on every surface that binds district rows."
+        "congressional_district": "The district file is of the same tax year as Historic Table 2 and counts a part of its returns (IRS district data guide), so a district row of a paired measure takes the factor of its quantity too. Its relation to its Historic Table 2 state row stays as it was, and the state-to-district bridge then nests it in that row on every surface that binds district rows. A district row is matched by its measure id, as the district bridge matches it, because the two files name some IRS columns by two publisher concepts. The compile refuses a district row of a paired measure that is of another tax year than the state rows or that binds another quantity."
       },
       "pairs": [
         {

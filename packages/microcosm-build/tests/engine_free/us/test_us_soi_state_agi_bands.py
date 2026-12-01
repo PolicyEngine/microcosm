@@ -18,6 +18,7 @@ from hashlib import sha256
 import pytest
 
 from microcosm.build import target_profile_coverage_gate
+from microcosm.build.cross_grain import PARENT_KEY
 from microcosm.build.us_runtime import (
     US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
     US_FISCAL_TARGET_REFERENCES,
@@ -602,6 +603,107 @@ def test_rebased_bands_age_with_the_state_total() -> None:
         assert returns.metadata["aging_factor"] == "1"
         assert returns.value / total_returns.value == pytest.approx(
             float(returns.metadata["state_agi_band_share"]), rel=1e-12
+        )
+
+
+#: The publisher concepts that the national-to-state pass holds the two
+#: measures to (us/cross_grain_declarations.json).
+_PAIR_CONCEPTS = {
+    "return_count": "irs_soi.individual_income_tax_returns",
+    "adjusted_gross_income": "irs_soi.adjusted_gross_income",
+}
+
+
+def _with_publisher_concept(fact: dict) -> dict:
+    concept = _PAIR_CONCEPTS[fact["layout"]["measure_id"]]
+    measure = {**fact["observed_measure"], "source_concept": concept}
+    return {**fact, "observed_measure": measure}
+
+
+def _us_total_fact(record_set_id: str, period: int, measure_id: str, value: float):
+    fact = _fact(
+        source_record_id=f"{record_set_id}.all.{measure_id}",
+        record_set_id=record_set_id,
+        measure_id=measure_id,
+        value=value,
+        period=period,
+        geography_level="country",
+        geography_id="0100000US",
+        dimensions={"filing_status": "all", "income_range": "all"},
+        groupby_dimension=AGI,
+        groupby_value_id="all",
+    )
+    # The packaged reference facts give the country this label.
+    fact["geography"] = {**fact["geography"], "name": "Test geography"}
+    return _with_publisher_concept(fact)
+
+
+def test_bands_follow_a_state_total_that_took_the_newer_national_level() -> None:
+    """Decision 2 of microcosm#1760, through the whole compile. The state
+    total takes the level of the newer national row before the bands are
+    rebased: a band is a share of the rescaled total and lands at the
+    control's period. The total of the state rows' own file stops binding.
+    The state total then ages from the control's period, with its control."""
+    own = {"return_count": 160_000_000.0, "adjusted_gross_income": 15.0e12}
+    control = {"return_count": 164_000_000.0, "adjusted_gross_income": 16.2e12}
+    state_totals = _totals("CO", 2022, CO_2022_TOTAL_RETURNS, CO_2022_TOTAL_AGI)
+    registry = _compile(
+        [
+            *_partition("CO", 2023, CO_2023),
+            *map(_with_publisher_concept, state_totals),
+            *(
+                _us_total_fact("irs_soi.ty2022.historic_table_2.us", 2022, *item)
+                for item in own.items()
+            ),
+            *(
+                _us_total_fact("irs_soi.ty2023.table_1_1", 2023, *item)
+                for item in control.items()
+            ),
+        ]
+    )
+    specs = {spec.name: spec for spec in registry.specs}
+    bands = _band_specs(registry)
+    state_name = "irs_soi.ty2022.historic_table_2.state_broad.co.all."
+    for measure, published, column in (
+        ("return_count", CO_2022_TOTAL_RETURNS, 0),
+        ("adjusted_gross_income", CO_2022_TOTAL_AGI, 1),
+    ):
+        assert f"irs_soi.ty2022.historic_table_2.us.all.{measure}" not in specs
+        national = specs[f"irs_soi.ty2023.table_1_1.all.{measure}"]
+        assert national.value == control[measure]
+        factor = control[measure] / own[measure]
+        total = specs[state_name + measure]
+        assert total.value == pytest.approx(published * factor, rel=1e-12)
+        assert total.metadata[PARENT_KEY] == national.name
+        assert total.metadata["uprating_to_period"] == "2023"
+        partition = sum(values[column] for values in CO_2023.values())
+        for band in BINDING_BANDS:
+            spec = bands[_co_name(band, measure)]
+            share = CO_2023[band][column] / partition
+            assert spec.value == pytest.approx(published * factor * share, rel=1e-12)
+            assert spec.metadata["uprating_to_period"] == "2023"
+
+    cbo = (
+        _cbo_agi_fact(2022, 14_000_000_000_000),
+        _cbo_agi_fact(2023, 15_000_000_000_000),
+        _cbo_agi_fact(2024, 16_000_000_000_000),
+    )
+    aged = {
+        spec.name: spec
+        for spec in age_us_dollar_targets(registry, cbo, target_period=2024).specs
+    }
+    # One link, 2023 to 2024: the state total is at its control's period.
+    link = 16 / 15
+    factor = control["adjusted_gross_income"] / own["adjusted_gross_income"]
+    total = aged[state_name + "adjusted_gross_income"]
+    national = aged["irs_soi.ty2023.table_1_1.all.adjusted_gross_income"]
+    assert float(total.metadata["aging_factor"]) == pytest.approx(link, rel=1e-12)
+    assert total.value == pytest.approx(CO_2022_TOTAL_AGI * factor * link, rel=1e-12)
+    assert national.value == pytest.approx(16.2e12 * link, rel=1e-12)
+    for band in BINDING_BANDS:
+        agi = aged[_co_name(band, "adjusted_gross_income")]
+        assert agi.value / total.value == pytest.approx(
+            float(agi.metadata["state_agi_band_share"]), rel=1e-12
         )
 
 

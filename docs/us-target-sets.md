@@ -149,7 +149,7 @@ builds use `state`. Their state rows, by family:
 
 | Family | `national` `national_state` | `local` `state` |
 |---|---:|---:|
-| `irs_soi` | 4,227 | 4,227 |
+| `irs_soi` | 4,431 | 4,431 |
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands) | 51 (ladder totals, built) |
@@ -157,9 +157,9 @@ builds use `state`. Their state rows, by family:
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
-| **State rows** | **5,656** | **4,431** |
+| **State rows** | **5,860** | **4,635** |
 
-`national_state` also has 446 country rows. `local` `state` has none, and it
+`national_state` also has 441 country rows. `local` `state` has none, and it
 has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
 

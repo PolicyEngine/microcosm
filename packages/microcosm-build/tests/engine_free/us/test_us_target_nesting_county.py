@@ -584,6 +584,38 @@ def test_a_state_off_the_median_factor_loses_its_county_rows(county) -> None:
     assert len(surface.specs) == 2 * 2 * 5
 
 
+def test_a_state_row_at_a_newer_national_level_pairs_by_its_own_tax_year(
+    county,
+) -> None:
+    """A state row that took the level of a newer national control sits at
+    that control's period (decision 2 of microcosm#1760). Its shares are of
+    its own tax year, so that year pairs it with the county file."""
+
+    factors = {state: (1.0, 1.12) for state in ("01", "02", "04")}
+    parents, facts, populations = _banded_case(factors)
+    plain = county.state_county_soi_surface(parents, facts, populations)
+
+    def at_2023(spec, **more):
+        metadata = {**spec.metadata, "source_period": "2023", **more}
+        return dataclasses.replace(spec, metadata=metadata)
+
+    moved = [
+        at_2023(spec, uprating_from_period="2022", uprating_to_period="2023")
+        for spec in parents
+    ]
+    surface = county.state_county_soi_surface(moved, facts, populations)
+    assert [(spec.name, spec.value) for spec in surface.specs] == [
+        (spec.name, spec.value) for spec in plain.specs
+    ]
+    assert len(surface.specs) == 2 * 2 * 3
+    # A state row of 2023 with no older tax year of its own is a row of
+    # another year than the county file: no county row is made from it.
+    with pytest.raises(ValueError, match="2023"):
+        county.state_county_soi_surface(
+            [at_2023(spec) for spec in parents], facts, populations
+        )
+
+
 # ---------------------------------------------------------------------------
 # County households (issue row 7)
 # ---------------------------------------------------------------------------

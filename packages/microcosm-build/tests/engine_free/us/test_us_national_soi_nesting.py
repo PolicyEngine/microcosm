@@ -26,7 +26,7 @@ from microcosm.build.cross_grain import (
     PARENT_KEY,
     VALUE_BEFORE_KEY,
 )
-from microcosm.build.us_runtime import fiscal_targets
+from microcosm.build.us_runtime import fiscal_targets, target_nesting
 from microcosm.build.us_runtime.cross_grain_declarations import (
     NATIONAL_SOI,
     us_national_soi_nesting,
@@ -79,6 +79,11 @@ def _spec(
             **metadata,
         },
     )
+
+
+def _without(spec: TargetSpec, key: str) -> TargetSpec:
+    metadata = {name: value for name, value in spec.metadata.items() if name != key}
+    return TargetSpec(**{**spec.__dict__, "metadata": metadata})
 
 
 def _state(code: str, value: float, **changes) -> TargetSpec:
@@ -235,33 +240,138 @@ def test_the_second_copy_of_the_own_total_stops_binding_too() -> None:
     "specs",
     [
         _registry(drop=("control",)),
-        _registry(drop=("own",)),
-        _registry(drop=tuple(f"state_{code}" for code in STATE_VALUES)),
-        # The own-file total is of another tax year than the state rows.
-        _registry(
-            own=_spec("own", 100.0, record_set=OWN_US, level="country", period=2021)
-        ),
         # The control is older than the state rows.
         _registry(
             control=_spec(
                 "control", 120.0, record_set=CONTROL, level="country", period=2021
             )
         ),
+        # The registry holds no row of the state rows' own file.
+        _registry(drop=("own", *(f"state_{code}" for code in STATE_VALUES))),
     ],
-    ids=[
-        "no-control",
-        "no-own-total",
-        "no-state-row",
-        "own-total-of-another-year",
-        "older-control",
-    ],
+    ids=["no-control", "older-control", "no-row-of-the-own-file"],
 )
-def test_a_pair_that_lacks_a_side_stays_as_it_is(specs) -> None:
+def test_a_pair_with_no_newer_control_or_no_own_file_stays_as_it_is(specs) -> None:
     nested = _nest(specs)
     assert {name: spec.value for name, spec in nested.items()} == {
         spec.name: spec.value for spec in specs
     }
     assert all("uprating_factor" not in spec.metadata for spec in nested.values())
+
+
+def test_the_own_total_stops_binding_beside_the_control_with_no_state_row() -> None:
+    """Two national rows of one quantity cannot both be met, with or without
+    state rows under them."""
+
+    nested = _nest(_registry(drop=tuple(f"state_{code}" for code in STATE_VALUES)))
+    assert set(nested) == {"control"}
+    assert nested["control"].value == 120.0
+
+
+def _second_pair(states: dict[str, float]) -> list[TargetSpec]:
+    """The three sides of a second declared pair, wages and salaries."""
+
+    wages = {
+        "measure": "wages_salaries_amount",
+        "variable": "employment_income",
+        "ledger_source_concept": "irs_soi.total_wages",
+    }
+    return [
+        _spec(
+            "wages_control",
+            300.0,
+            record_set=CONTROL,
+            level="country",
+            period=2023,
+            **wages,
+        ),
+        _spec("wages_own", 200.0, record_set=OWN_US, level="country", **wages),
+        *(
+            TargetSpec(**{**_state(code, value, **wages).__dict__, "name": name})
+            for code, value in states.items()
+            for name in (f"wages_state_{code}",)
+        ),
+    ]
+
+
+def test_a_state_with_no_row_of_one_pair_takes_no_share_there() -> None:
+    """Each pair is a pass of its own: a state that one pair lacks does not
+    stop the other pair, and the states of the first pair keep their shares."""
+
+    nested = _nest([*_registry(), *_second_pair({"01": 60.0, "06": 100.0})])
+    assert "own" not in nested and "wages_own" not in nested
+    assert "wages_state_36" not in nested
+    for code, value in STATE_VALUES.items():
+        assert nested[f"state_{code}"].value == pytest.approx(value * FACTOR)
+    for code, value in (("01", 60.0), ("06", 100.0)):
+        row = nested[f"wages_state_{code}"]
+        assert row.value == pytest.approx(value * 1.5)
+        assert row.metadata[PARENT_KEY] == "wages_control"
+
+
+def test_the_pass_records_what_it_did_where_a_stage_keeps_the_receipts() -> None:
+    district = _spec(
+        "district_0101",
+        4.0,
+        record_set=DISTRICTS,
+        level="congressional_district",
+        state_fips="01",
+        congressional_district_geoid="0101",
+    )
+    older = _second_pair({"01": 60.0})
+    older[0] = TargetSpec(
+        **{
+            **older[0].__dict__,
+            "metadata": {**older[0].metadata, "source_period": "2021"},
+        }
+    )
+    receipts = target_nesting.start_nesting_receipts()
+    try:
+        _nest([*_registry(district), *older])
+    finally:
+        target_nesting.stop_nesting_receipts()
+    assert [entry["pass"] for entry in receipts] == [NATIONAL_SOI, NATIONAL_SOI]
+    # The operator's receipt of the one pair that ran, then the pass's own.
+    assert "operator_receipt" in receipts[0]
+    own = receipts[1]["pass_receipt"]
+    assert own["retired"] == ["own"]
+    (block,) = own["blocks"]
+    assert (block["concept"], block["control"], block["own_total"]) == (
+        MEASURE,
+        "control",
+        "own",
+    )
+    assert block["factor"] == pytest.approx(FACTOR)
+    assert (block["lower_rows"], block["follower_rows"]) == (3, 1)
+    (left,) = own["left_as_they_are"]
+    assert left["measure"] == "wages_salaries_amount"
+    assert "older than the state rows' own file" in left["reason"]
+    # With no record started, the pass records nothing and runs the same.
+    assert _nest(_registry())["state_01"].value == pytest.approx(30.0 * FACTOR)
+
+
+def test_a_derivation_that_cannot_run_names_its_quantity() -> None:
+    leg = target_nesting.ShareLeg(
+        concept=MEASURE,
+        control_name="control",
+        control_value=120.0,
+        total_name="own",
+        total_value=0.0,
+        lower=(("01", 30.0),),
+    )
+    with pytest.raises(ValueError, match=f"{MEASURE}.*control over own.*zero"):
+        target_nesting.national_share_surface(NATIONAL_SOI, [leg])
+
+
+def _district(name: str = "district_0101", **changes) -> TargetSpec:
+    options = {
+        "record_set": DISTRICTS,
+        "level": "congressional_district",
+        "state_fips": "01",
+        "congressional_district_geoid": "0101",
+        **changes,
+    }
+    return _spec(name, 4.0, **options)
 
 
 @pytest.mark.parametrize(
@@ -304,6 +414,63 @@ def test_a_pair_that_lacks_a_side_stays_as_it_is(specs) -> None:
             ),
             "the concept match of the pair must be checked again",
         ),
+        (
+            _registry(state_06=_without(_state("06", 50.0), "ledger_source_concept")),
+            "'irs_soi.taxable_pension_income', 'no concept'",
+        ),
+        # The control binds beside state rows, and the US total of their own
+        # file and tax year is not there: the state rows cannot take a share.
+        (
+            _registry(drop=("own",)),
+            "holds no US total of their file",
+        ),
+        (
+            _registry(
+                own=_spec("own", 100.0, record_set=OWN_US, level="country", period=2021)
+            ),
+            "holds the US total of their file for 2021",
+        ),
+        (
+            _registry(
+                control=_spec(
+                    "control", 0.0, record_set=CONTROL, level="country", period=2023
+                )
+            ),
+            "must be of one sign and not zero",
+        ),
+        (
+            _registry(
+                control=TargetSpec(
+                    **{
+                        **_spec(
+                            "control",
+                            120.0,
+                            record_set=CONTROL,
+                            level="country",
+                            period=2023,
+                        ).__dict__,
+                        "value": -120.0,
+                        "signed": True,
+                    }
+                )
+            ),
+            "must be of one sign and not zero",
+        ),
+        # A follower is matched by its measure id, so it must be of the state
+        # rows' tax year and bind their quantity.
+        (
+            _registry(
+                _district(
+                    record_set="irs_soi.ty2023.congressional_district_2023.all_returns",
+                    period=2023,
+                )
+            ),
+            "only when the two files are of one tax year",
+        ),
+        (
+            _registry(_district(variable="pension_contributions")),
+            "a follower takes the factor of its own quantity only",
+        ),
     ],
     ids=[
         "two-controls",
@@ -312,6 +479,13 @@ def test_a_pair_that_lacks_a_side_stays_as_it_is(specs) -> None:
         "already-rebased",
         "another-quantity",
         "another-concept",
+        "no-concept",
+        "no-own-total",
+        "own-total-of-another-year",
+        "control-of-zero",
+        "control-of-the-other-sign",
+        "follower-of-another-year",
+        "follower-of-another-quantity",
     ],
 )
 def test_a_pair_that_is_not_one_quantity_from_one_file_is_refused(

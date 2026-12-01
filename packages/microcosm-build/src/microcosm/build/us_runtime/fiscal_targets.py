@@ -1646,6 +1646,11 @@ def _soi_all_returns_total_key(spec: TargetSpec) -> tuple[str, str, str] | None:
     A total is a row over the whole AGI line, every filing status and every
     return, with no other filter (a count of the returns with three or more
     EITC children is not one). Any other row gives ``None``.
+
+    The key says nothing about the table's own universe: a table over a part
+    of the returns that does not say so in these fields also gets a key. So
+    a caller reads the keys of the record set families that it names, and no
+    other.
     """
 
     if spec.family != "irs_soi":
@@ -1677,6 +1682,17 @@ def _soi_all_returns_total_key(spec: TargetSpec) -> tuple[str, str, str] | None:
     )
 
 
+def _soi_pair_quantity(spec: TargetSpec) -> tuple[object, object, object]:
+    """What a row of a declared pair binds: its variable, mode and universe."""
+
+    metadata = spec.metadata
+    return (
+        metadata.get("variable"),
+        metadata.get("measure_mode"),
+        metadata.get("itemized_only"),
+    )
+
+
 def _nest_soi_state_rows_in_newer_national_controls(
     registry: TargetRegistry,
 ) -> TargetRegistry:
@@ -1699,9 +1715,17 @@ def _nest_soi_state_rows_in_newer_national_controls(
     period, and aging completes the remaining links from there
     (microcosm#488), as for rows 1 and 2.
 
-    A pair is left as it is when one of its three sides has no row, when its
-    own file's total is of another period than its state rows, or when the
-    control is older than the state rows.
+    A pair is left as it is when the registry holds no control for it, when
+    it holds no row of the state rows' own file, or when the control is older
+    than that file. Where the control binds beside state rows, the pass needs
+    the US total of the state rows' own file and tax year: it refuses without
+    one, because the state rows would keep the level of their own year under
+    a control of another. With the control, the own total and no state row,
+    the own total stops binding and no row is scaled.
+
+    The pass records what it did (the factor of each pair, the rows that
+    stop binding, the pairs it left) where a stage keeps the nesting
+    receipts (:func:`target_nesting.start_nesting_receipts`).
     """
 
     from microcosm.build.us_runtime import target_nesting
@@ -1721,20 +1745,75 @@ def _nest_soi_state_rows_in_newer_national_controls(
             followers.setdefault((family, measure), []).extend(indexes)
     legs: list[target_nesting.ShareLeg] = []
     plans: list[tuple[NationalSoiPair, list[int], int, int]] = []
+    retired: set[int] = set()
+    left: list[dict[str, str]] = []
+    unscaled: list[dict[str, object]] = []
     for pair in nesting.pairs:
         states = totals.get(("state", own_family, pair.lower_measure), [])
         own = totals.get(("country", own_family, pair.lower_measure), [])
         control = totals.get(
             ("country", pair.control_record_set_family, pair.control_measure), []
         )
-        if not states or not own or not control:
+        if not control or not (states or own):
+            if control or states or own:
+                left.append(
+                    {
+                        "measure": pair.lower_measure,
+                        "reason": (
+                            "no control row"
+                            if not control
+                            else "no row of the state rows' own file"
+                        ),
+                    }
+                )
             continue
-        if len(own) != 1 or len(control) != 1:
+        if len(own) > 1 or len(control) != 1:
             raise ValueError(
                 f"SOI measure {pair.lower_measure!r} has {len(own)} US total(s) "
                 f"of its own file and {len(control)} national control(s); the "
                 "national-to-state pass needs one of each."
             )
+        control_spec = specs[control[0]]
+        control_period = control_spec.metadata.get("source_period", "")
+        periods = {specs[index].metadata.get("source_period", "") for index in states}
+        if len(periods) > 1:
+            raise ValueError(
+                f"The state rows of SOI measure {pair.lower_measure!r} are of "
+                f"{len(periods)} periods ({sorted(periods)}); latest-vintage "
+                "selection keeps one."
+            )
+        own_period = specs[own[0]].metadata.get("source_period", "") if own else None
+        lower_period = next(iter(periods)) if periods else own_period
+        if not _period_not_before(
+            _period_key_from_value(control_period),
+            _period_key_from_value(lower_period),
+        ):
+            left.append(
+                {
+                    "measure": pair.lower_measure,
+                    "reason": (
+                        f"the control is of {control_period}, older than the "
+                        f"state rows' own file ({lower_period})"
+                    ),
+                }
+            )
+            continue
+        if states and own_period != lower_period:
+            raise ValueError(
+                f"SOI measure {pair.lower_measure!r}: {control_spec.name} binds "
+                f"beside {len(states)} state row(s) of tax year {lower_period}, "
+                "and the registry holds "
+                + (
+                    f"the US total of their file for {own_period}"
+                    if own
+                    else "no US total of their file"
+                )
+                + ". The pass needs the US total of the state rows' own file and "
+                "tax year to give each state row its share; without it the state "
+                "rows keep the level of their own year under a control of "
+                "another."
+            )
+        own_spec = specs[own[0]]
         rebased = [
             specs[index].name
             for index in states
@@ -1747,14 +1826,7 @@ def _nest_soi_state_rows_in_newer_national_controls(
                 "takes one control."
             )
         sides = [specs[index] for index in (*states, own[0], control[0])]
-        quantities = {
-            (
-                side.metadata.get("variable"),
-                side.metadata.get("measure_mode"),
-                side.metadata.get("itemized_only"),
-            )
-            for side in sides
-        }
+        quantities = {_soi_pair_quantity(side) for side in sides}
         if len(quantities) != 1:
             raise ValueError(
                 f"The rows of SOI measure {pair.lower_measure!r} and of its "
@@ -1762,33 +1834,38 @@ def _nest_soi_state_rows_in_newer_national_controls(
                 f"quantities ({sorted(map(str, quantities))}); a pair is one "
                 "quantity."
             )
-        # The publisher's concept id of each row, where the feed gives one.
+        # The publisher's concept id of each row: the concept match of a pair
+        # was checked for the declared one.
         concepts = {
-            str(side.metadata["ledger_source_concept"])
-            for side in sides
-            if side.metadata.get("ledger_source_concept")
+            str(side.metadata.get("ledger_source_concept") or "") for side in sides
         }
-        if concepts and concepts != {pair.source_concept}:
+        if concepts != {pair.source_concept}:
             raise ValueError(
                 f"SOI measure {pair.lower_measure!r} is declared with the concept "
-                f"{pair.source_concept!r}, and its rows carry {sorted(concepts)}; "
-                "the concept match of the pair must be checked again."
+                f"{pair.source_concept!r}, and its rows carry "
+                f"{sorted(concept or 'no concept' for concept in concepts)}; the "
+                "concept match of the pair must be checked again."
             )
-        periods = {specs[index].metadata.get("source_period", "") for index in states}
-        if len(periods) != 1:
+        if not control_spec.value * own_spec.value > 0.0:
             raise ValueError(
-                f"The state rows of SOI measure {pair.lower_measure!r} are of "
-                f"{len(periods)} periods ({sorted(periods)}); latest-vintage "
-                "selection keeps one."
+                f"SOI measure {pair.lower_measure!r}: the control "
+                f"{control_spec.name} is {control_spec.value!r} and the US total "
+                f"of the state rows' file, {own_spec.name}, is {own_spec.value!r}. "
+                "The factor of the state rows is one over the other, so the two "
+                "must be of one sign and not zero."
             )
-        (state_period,) = periods
-        own_spec, control_spec = specs[own[0]], specs[control[0]]
-        if own_spec.metadata.get("source_period", "") != state_period:
-            continue
-        if not _period_not_before(
-            _period_key_from_value(control_spec.metadata.get("source_period", "")),
-            _period_key_from_value(state_period),
-        ):
+        retired.add(own[0])
+        for family in pair.retire_also:
+            retired.update(totals.get(("country", family, pair.lower_measure), []))
+        if not states:
+            unscaled.append(
+                {
+                    "concept": pair.lower_measure,
+                    "control": control_spec.name,
+                    "own_total": own_spec.name,
+                    "lower_rows": 0,
+                }
+            )
             continue
         legs.append(
             target_nesting.ShareLeg(
@@ -1804,17 +1881,24 @@ def _nest_soi_state_rows_in_newer_national_controls(
             )
         )
         plans.append((pair, states, own[0], control[0]))
-    if not legs:
-        return registry
-    outcomes, _receipt, _operator_receipt = target_nesting.national_share_surface(
-        nesting.pass_id, legs
-    )
-    retired: set[int] = set()
+    receipt: dict[str, object] = {
+        "pass": nesting.pass_id,
+        "blocks": [],
+        "unscaled": unscaled,
+        "left_as_they_are": left,
+    }
+    if legs:
+        outcomes, receipt = target_nesting.national_share_surface(nesting.pass_id, legs)
+        receipt = {**receipt, "unscaled": unscaled, "left_as_they_are": left}
+    else:
+        outcomes = []
+    follower_rows: list[int] = []
     for (pair, states, own_index, control_index), block in zip(
         plans, outcomes, strict=True
     ):
         own_spec, control_spec = specs[own_index], specs[control_index]
         control_period = control_spec.metadata.get("source_period", "")
+        state_period = own_spec.metadata.get("source_period", "")
         for index, outcome in zip(states, block, strict=True):
             spec = specs[index]
             specs[index] = replace(
@@ -1846,8 +1930,12 @@ def _nest_soi_state_rows_in_newer_national_controls(
             )
         # A row of a follower file takes the factor of its quantity, at its
         # own level. It names no parent here: its parent is its state row,
-        # which the state-to-district bridge gives it.
+        # which the state-to-district bridge gives it. A follower is matched
+        # by its measure id (the two files name some IRS columns by two
+        # publisher concepts), so it must be of the state rows' tax year and
+        # bind their quantity.
         factor = block[0].factor
+        count = 0
         for family in nesting.follower_record_set_families:
             for index in followers.get((family, pair.lower_measure), []):
                 spec = specs[index]
@@ -1855,6 +1943,22 @@ def _nest_soi_state_rows_in_newer_national_controls(
                     raise ValueError(
                         f"{spec.name} is already rebased by another rule; a row "
                         "takes one factor."
+                    )
+                if spec.metadata.get("source_period", "") != state_period:
+                    raise ValueError(
+                        f"{spec.name} is of tax year "
+                        f"{spec.metadata.get('source_period', '')!r}, and the state "
+                        f"rows of SOI measure {pair.lower_measure!r} are of "
+                        f"{state_period!r}. A row of the {family} file takes the "
+                        "factor of its state row only when the two files are of "
+                        "one tax year."
+                    )
+                if _soi_pair_quantity(spec) != _soi_pair_quantity(own_spec):
+                    raise ValueError(
+                        f"{spec.name} binds {_soi_pair_quantity(spec)}, and the "
+                        f"state rows of SOI measure {pair.lower_measure!r} bind "
+                        f"{_soi_pair_quantity(own_spec)}; a follower takes the "
+                        "factor of its own quantity only."
                     )
                 specs[index] = replace(
                     spec,
@@ -1875,9 +1979,14 @@ def _nest_soi_state_rows_in_newer_national_controls(
                         "stale_distribution_rebased_to_active_total": "true",
                     },
                 )
-        retired.add(own_index)
-        for family in pair.retire_also:
-            retired.update(totals.get(("country", family, pair.lower_measure), []))
+                count += 1
+        follower_rows.append(count)
+    for block, count in zip(receipt["blocks"], follower_rows, strict=True):
+        block["follower_rows"] = count
+    receipt["retired"] = sorted(registry.specs[index].name for index in retired)
+    target_nesting.record_pass_receipt(nesting.pass_id, receipt)
+    if not retired:
+        return registry
     return TargetRegistry(
         [spec for index, spec in enumerate(specs) if index not in retired],
         country=registry.country,
