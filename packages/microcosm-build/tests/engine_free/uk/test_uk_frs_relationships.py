@@ -1140,30 +1140,61 @@ def test_a_parent_link_against_another_relative_also_settles_by_age() -> None:
     assert result.evidence["grid_reciprocity_mismatches"] == 0
 
 
-def test_two_conflicting_natural_claims_are_left_to_the_guard() -> None:
-    # Each records the other as a parent: neither side is a code the rule
-    # settles against, so the pair is left as it is and counted (option b).
-    both = _derive(
+def test_two_conflicting_natural_claims_go_to_the_one_the_ages_fit() -> None:
+    # Each records the other as a parent: the one 30 years older is (María's
+    # rulings of 1 December 2026, option b widened).
+    settled = _derive(
         [
             _person(1, age=50, hrp=True, rel={2: PARENT}),
             _person(2, age=20, rel={1: PARENT}, benunit=2),
         ]
     )
-    assert both.evidence["grid_parent_links_settled"] == 0
-    assert both.evidence["grid_parent_links_dropped"] == 0
-    assert both.evidence["grid_reciprocity_mismatches"] > 0
+    assert settled.evidence["grid_parent_links_settled"] == 1
+    assert settled.evidence["grid_reciprocity_mismatches"] == 0
+    # Each records the other as a child, a year apart: neither fits, so the
+    # pair is blanked.
+    blanked = _derive(
+        [
+            _person(1, age=30, hrp=True, rel={2: CHILD}),
+            _person(2, age=29, rel={1: CHILD}, benunit=2),
+        ]
+    )
+    assert blanked.evidence["grid_parent_links_dropped"] == 1
+    assert blanked.evidence["grid_reciprocity_mismatches"] == 0
+    assert _types(blanked) == ["unrelated_adult_households"]
+
+
+def test_a_parent_link_against_a_grandparent_code_settles_by_age() -> None:
+    # A parent 30 years older: the parent-child link stands on both sides.
+    stands = _derive(
+        [
+            _person(1, age=40, hrp=True, rel={2: GRANDPARENT}),
+            _person(2, age=10, table="child", rel={1: CHILD}),
+        ]
+    )
+    assert stands.evidence["grid_parent_links_settled"] == 1
+    assert stands.evidence["grid_reciprocity_mismatches"] == 0
+    # Five years apart the CHILD claim cannot hold: it takes the reverse of
+    # the other side's GRANDPARENT, so both cells agree.
+    dropped = _derive(
+        [
+            _person(1, age=35, hrp=True, rel={2: GRANDPARENT}),
+            _person(2, age=30, rel={1: CHILD}, benunit=2),
+        ]
+    )
+    assert dropped.evidence["grid_parent_links_dropped"] == 1
+    assert dropped.evidence["grid_reciprocity_mismatches"] == 0
 
 
 @pytest.mark.parametrize(
-    "other",
-    [FOSTER_PARENT, STEP_PARENT, PARENT_IN_LAW, GRANDPARENT, SPOUSE, CIVIL_PARTNER],
+    "other", [FOSTER_PARENT, STEP_PARENT, PARENT_IN_LAW, SPOUSE, CIVIL_PARTNER]
 )
-def test_a_parent_link_against_a_foster_step_in_law_grandparent_or_partner_code_stands_as_recorded(
+def test_a_parent_link_against_a_foster_step_in_law_or_partner_code_stands_as_recorded(
     other: int,
 ) -> None:
-    # Option b settles only against a sibling, another relative, a
-    # non-relative or nothing: here the child's CHILD and the other side's
-    # code both stay, for the reciprocity guard, whatever the ages say.
+    # The rule does not settle against a foster, step, in-law or partner
+    # code: the child's CHILD and the other side's code both stay, for the
+    # reciprocity guard, whatever the ages say.
     result = _derive(
         [
             _person(1, age=40, hrp=True, rel={2: other}),

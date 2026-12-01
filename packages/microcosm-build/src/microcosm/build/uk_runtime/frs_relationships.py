@@ -208,19 +208,21 @@ FRS_GRID_PARENT_CHILD_RULE: Mapping[str, Any] = MappingProxyType(
     {
         "codes": (3, 7),
         "minimum_age_gap": 12,
-        # The other side's codes the rule settles against (María's ruling of
-        # 1 December 2026, option b): blank, the three sibling codes, another
-        # relative and a non-relative.
-        "settles_against": (0, 11, 12, 13, 17, 18),
+        # The other side's codes the rule settles against (María's rulings of
+        # 1 December 2026: option b, widened): blank, the three sibling codes,
+        # grandchild and grandparent, another relative and a non-relative.
+        "settles_against": (0, 11, 12, 13, 15, 16, 17, 18),
         "rule": (
             "a conflicting pair where one side records CHILD or PARENT and the "
-            "other side records one of the codes settles_against (a sibling, "
-            "another relative or a non-relative, or nothing): the link stands, "
-            "and both cells say so, where the parent is at least minimum_age_gap "
-            "years older than the child; otherwise the declaring cell takes the "
-            "reverse of the other side's code. Every other conflicting pair, "
-            "step, foster, in-law, grandparent and partner links among them, is "
-            "left to the reciprocity guard"
+            "other side records one of the codes settles_against (a sibling, a "
+            "grandparent or grandchild, another relative or a non-relative, or "
+            "nothing): the link stands, and both cells say so, where the parent "
+            "is at least minimum_age_gap years older than the child; otherwise "
+            "the declaring cell takes the reverse of the other side's code. A "
+            "pair where both sides record CHILD or PARENT keeps the claim whose "
+            "ages fit, and is blanked where neither does. Every other conflicting "
+            "pair, step, foster, in-law and partner links among them, is left to "
+            "the reciprocity guard"
         ),
     }
 )
@@ -976,11 +978,11 @@ def _settle_parent_child_conflicts(
     """Settle one household's conflicting natural parent-child links by age.
 
     ``matrix`` is the household's grid in person-number order and ``ages``
-    each person's age (:data:`FRS_GRID_PARENT_CHILD_RULE`). Only a pair whose
-    one side records CHILD or PARENT and whose other side records a code the
-    rule settles against is settled; every other conflicting pair is left as
-    it is, for the reciprocity guard. Returns the links that stand and the
-    links dropped.
+    each person's age (:data:`FRS_GRID_PARENT_CHILD_RULE`). A pair whose one
+    side records CHILD or PARENT and whose other side records a code the rule
+    settles against is settled, and so is a pair whose two sides both record
+    CHILD or PARENT; every other conflicting pair is left as it is, for the
+    reciprocity guard. Returns the links that stand and the links dropped.
     """
 
     natural = FRS_GRID_PARENT_CHILD_RULE["codes"]
@@ -997,6 +999,28 @@ def _settle_parent_child_conflicts(
             if (ab in child_codes) == (ba in parent_codes) and (ba in child_codes) == (
                 ab in parent_codes
             ):
+                continue
+            if ab in natural and ba in natural:
+                # Two natural claims: the claim the ages fit stands; where
+                # neither does, the pair is blanked.
+                # Each claim as (child, parent).
+                claims = (
+                    (first, second) if ab == natural_child else (second, first),
+                    (second, first) if ba == natural_child else (first, second),
+                )
+                fits = [
+                    (child, parent)
+                    for child, parent in claims
+                    if ages[parent] - ages[child] >= gap
+                ]
+                if fits:
+                    child, parent = fits[0]
+                    matrix[child, parent] = natural_child
+                    matrix[parent, child] = natural_parent
+                    settled += 1
+                else:
+                    matrix[first, second] = matrix[second, first] = 0
+                    dropped += 1
                 continue
             # The declaring cell, (row, column), and its natural code.
             if ab in natural and ba in settles_against:
