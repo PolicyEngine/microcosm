@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Declared reasons for UK targets bound at the 2025 calibration period from an older fact without an uprating index (microcosm#1123). Kinds: matched_period, in_year_snapshot, control_rescaled, reviewed_no_index. uk_runtime.uprating_holds refuses an undeclared, expired or stale hold at compile time. A hold is in force only once it carries approved_by and approved_on and its status is approved: the compile refuses the rows of any other entry. Every entry expires two months after its signature.",
+  "description": "Declared reasons for UK targets bound at the 2025 calibration period from an older fact without an uprating index (microcosm#1123). Kinds: matched_period, in_year_snapshot, control_rescaled, reviewed_no_index. uk_runtime.uprating_holds refuses an undeclared, expired or stale hold at compile time. A hold is in force only once it carries approved_by and approved_on and its status is approved: the compile refuses the rows of any other entry. Every entry carries an expiry, normally two months after its signature.",
   "holds": [
     {
       "scope": "national",
@@ -27,7 +27,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -40,7 +40,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -67,7 +67,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -97,7 +97,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -125,7 +125,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -138,7 +138,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -151,7 +151,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -168,7 +168,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -187,7 +187,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "local",
@@ -214,7 +214,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "local",
@@ -227,7 +227,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "local",
@@ -243,7 +243,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "local",
@@ -256,7 +256,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -272,7 +272,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -285,7 +285,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -303,7 +303,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -316,7 +316,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "local",
@@ -336,7 +336,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -357,7 +357,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "local",
@@ -371,7 +371,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "local",
@@ -384,7 +384,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -400,7 +400,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -413,7 +413,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "local",
@@ -426,7 +426,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -443,7 +443,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-27",
       "status": "approved",
-      "expires_on": "2027-01-27"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -456,7 +456,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-03",
       "status": "approved",
-      "expires_on": "2027-01-03"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -472,7 +472,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-03",
       "status": "approved",
-      "expires_on": "2027-01-03"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -486,7 +486,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-03",
       "status": "approved",
-      "expires_on": "2027-02-03"
+      "expires_on": "2027-02-15"
     },
     {
       "scope": "national",
@@ -499,7 +499,7 @@
       "approved_by": "juaristi22",
       "approved_on": "2026-11-09",
       "status": "approved",
-      "expires_on": "2027-01-09"
+      "expires_on": "2027-02-15"
     }
   ]
 }

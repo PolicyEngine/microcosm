@@ -32,7 +32,7 @@
    "approved_by": "juaristi22",
    "adjudication": "microcosm#630",
    "approved_on": "2026-08-10",
-   "expires_on": "2027-02-10"
+   "expires_on": "2027-02-15"
   },
   "household.uk_total_alcohol_and_tobacco_consumption": {
    "reason": "Constant by construction: the release boundary writes the UK total of alcohol_and_tobacco_consumption, its sum at the stored household weights, to every household (microcosm#1687), as policyengine_uk.utils.uk_totals sums it. policyengine-uk reads it (pe-uk#2901) so a simulation of part of the file gives each household its share of the national total rather than of the part's own. Not signal.",

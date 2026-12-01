@@ -222,7 +222,7 @@ UK_GATE_BATTERY_SPEC_FINGERPRINT = (
     "44c6f5cb87e2244d968c09e737c52e1ece7e2b4398a33d43210ca3156346209d"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
-    "acd8465979b3bc64bf1a239c26128d4dab74ef1e36eea0d40a5bfa0cfdb742c6"
+    "8a6c8ba957d7dffc0b17beb2e76baf0371afe8bfb2e86058be248e719f36ed2d"
 )
 # The input-mass evidence digest covers the reference build's own totals, so
 # it is not pinned (microcosm#1095); a fixture value stands in.

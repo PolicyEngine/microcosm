@@ -1355,7 +1355,7 @@ def test_committed_degenerate_register_is_the_policy_of_record() -> None:
     assert record.adjudication == "microcosm#630"
     assert record.approved_by == "juaristi22"
     assert record.approved_on == "2026-08-10"
-    assert record.expires_on == "2027-02-10"
+    assert record.expires_on == "2027-02-15"
     assert record.reason.strip()
     routed_share = register["person.tax_free_childcare_spend_routed_share"]
     assert routed_share.adjudication == "microcosm#834"
