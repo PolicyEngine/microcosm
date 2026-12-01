@@ -3909,6 +3909,30 @@ def test_the_spine_reads_frs_years_and_each_years_raw_directory(
         tool._validate_args(missing)
 
 
+def test_a_pooled_spine_needs_the_anchor_years_time_period(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each pooled household's survey year is read off the time period, so a
+    pooled request is refused before any stage runs where the build's time
+    period is not the anchor's survey year (microcosm#1765)."""
+    import dataclasses
+
+    tool = _load_tool()
+    base = _driver_arguments(
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+    )
+    moved = dataclasses.replace(
+        tool.load_uk_frs_release(), base_year=2025, time_period="2025"
+    )
+    monkeypatch.setattr(tool, "load_uk_frs_release", lambda vintage=None: moved)
+    pooled = tool._parse_args([*base, "--frs-years", "2023", "2024"])
+    with pytest.raises(
+        ValueError,
+        match="time period, 2025, to be the anchor FRS year's survey year, 2024",
+    ):
+        tool._validate_args(pooled)
+
+
 def test_a_release_candidate_pools_only_a_release_lines_years(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

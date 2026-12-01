@@ -437,7 +437,14 @@ _STAGE_HELPER_MODULES = {
     # geographic_support field (microcosm#931).
     # Every geography-first stage's transform reads its stage's name from the
     # names-only roster leaf (microcosm#931).
-    "geographic_expand": (clone_expansion, copy_id_table, geography_first_roster),
+    # A pooled frame's survey years are read off the anchor's (frs_release,
+    # microcosm#1765).
+    "geographic_expand": (
+        clone_expansion,
+        copy_id_table,
+        frs_release,
+        geography_first_roster,
+    ),
     # The geography key is household_draw_key, encoded canonically, over the
     # FRS vintage the release pins for each source year (microcosm#931).
     "geographic_identity": (

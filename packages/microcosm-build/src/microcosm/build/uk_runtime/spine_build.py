@@ -834,6 +834,16 @@ def _validate_args(args: argparse.Namespace) -> None:
             "--synthetic-fixture-dir holds one FRS year; it refuses --frs-years "
             f"{list(pool.vintages)} (microcosm#1765)."
         )
+    # Each pooled household's survey year is the time period less its vintage
+    # ordinal (geographic_expand), which holds only while the time period is
+    # the anchor's survey year: refused here, before any stage runs.
+    time_period = load_uk_frs_release().time_period
+    if not pool.is_single_year and time_period != str(pool.anchor_year):
+        raise ValueError(
+            f"A pooled spine needs the build's time period, {time_period}, to "
+            f"be the anchor FRS year's survey year, {pool.anchor_year}: each "
+            "pooled household's survey year is read off it (microcosm#1765)."
+        )
     if args.synthetic_fixture_dir is not None:
         if not args.synthetic_fixture_dir.is_dir():
             raise ValueError(

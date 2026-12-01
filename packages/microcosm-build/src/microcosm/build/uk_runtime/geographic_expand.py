@@ -72,6 +72,7 @@ from microcosm.build.clone_expansion import (
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.cgt_structure import _assert_closed_world_operations
+from microcosm.build.uk_runtime.frs_release import load_uk_frs_release
 from microcosm.build.uk_runtime.geographic_clones import (
     GEOGRAPHIC_COPY_ID_FIELD,
     SOURCE_HOUSEHOLD_KEY_COLUMN,
@@ -360,7 +361,16 @@ def _source_years(frame: Frame) -> np.ndarray:
     household_ids = frame.table("household")[
         UK_NATIONAL_SCHEMA.id_column("household")
     ].to_numpy()
-    return (period - copy_id_table.ordinal(household_ids, "vintage")).astype(np.int64)
+    ordinals = copy_id_table.ordinal(household_ids, "vintage")
+    anchor_year = load_uk_frs_release().survey_year
+    if (ordinals > 0).any() and period != anchor_year:
+        raise ValueError(
+            "A pooled frame's older households read their survey year as the "
+            "time period less their FRS vintage ordinal, so the time period "
+            f"must be the anchor FRS year's survey year, {anchor_year}, not "
+            f"{period} (microcosm#1765)."
+        )
+    return (period - ordinals).astype(np.int64)
 
 
 def _with_source_year_and_key(frame: Frame, source_years: np.ndarray) -> Frame:
