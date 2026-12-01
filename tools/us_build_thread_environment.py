@@ -118,3 +118,14 @@ def set_build_thread_environment(
         current = environment.get(name)
         if current is None or (replaces_blank_values and current == ""):
             environment[name] = str(count)
+
+
+# Placeholders for tracker task 1.8 · 1; the next commit implements them.
+
+
+def apply_resource_options(argv, environment=os.environ) -> None:
+    return None
+
+
+def release_default_thread_count() -> int:
+    return 0

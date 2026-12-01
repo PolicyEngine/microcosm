@@ -74,7 +74,7 @@ def _cpu_quota(root: Path) -> float | None:
 
 
 def usable_cores(
-    *, cpu_count: int | None = None, cgroup_root: Path | None = None
+    *, cpu_count: int | None = None, cgroup_root: Path | None = None, environ=None
 ) -> int:
     """The CPU cores this process may use, at least one.
 
@@ -108,7 +108,10 @@ def _memory_limit(root: Path) -> int | None:
 
 
 def total_memory_bytes(
-    *, physical_memory_bytes: int | None = None, cgroup_root: Path | None = None
+    *,
+    physical_memory_bytes: int | None = None,
+    cgroup_root: Path | None = None,
+    environ=None,
 ) -> int:
     """The memory this process's machine or container has, in bytes.
 
@@ -127,3 +130,81 @@ def total_memory_bytes(
         if limit is not None:
             total = min(total, limit)
     return total
+
+
+# Placeholders for tracker task 1.8 · 1's readings and settings: the names
+# exist so its tests reach their assertions; the next commit implements them.
+
+
+class HostResourcesError(ValueError):
+    """Placeholder."""
+
+
+def machine_cpu_count():
+    return None
+
+
+def machine_memory_bytes():
+    return None
+
+
+def cgroup_cpu_quota(cgroup_root=None):
+    return None
+
+
+def cgroup_memory_limit_bytes(cgroup_root=None):
+    return None
+
+
+def cgroup_memory_in_use_bytes(cgroup_root=None):
+    return None
+
+
+def modal_resources(environ=os.environ):
+    return None
+
+
+def available_memory_bytes(**readings):
+    return -1
+
+
+class MemoryBudget:
+    def __init__(self, text=""):
+        self.text = text
+        self.fraction = None
+        self.amount_bytes = None
+
+    def bytes_of(self, total_memory_bytes):
+        return -1
+
+
+def parse_memory_budget(text, *, source=None):
+    return MemoryBudget()
+
+
+def parse_max_cores(text, *, source=None):
+    return -1
+
+
+def max_cores_setting(environ=os.environ):
+    return None
+
+
+def resource_budget(environ=os.environ, **readings):
+    return None
+
+
+def apply_resource_options(argv, environ=os.environ):
+    return None
+
+
+def add_resource_arguments(parser):
+    return None
+
+
+def check_resource_arguments(args, environ=os.environ):
+    return None
+
+
+def report_resource_budget(args, environ=os.environ, *, stream=None):
+    return None

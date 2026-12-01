@@ -1,10 +1,12 @@
-"""The one thread setting of the US build commands, ``MICROCOSM_THREADS``.
+"""The thread settings of the US build commands: ``MICROCOSM_THREADS`` and
+``--max-cores`` (``MICROCOSM_MAX_CORES``).
 
-When it is set, the release, base, ACS staging and ACS local-release commands
-copy it into every library's thread variable before numpy loads. When it is
-not, all but the release tool set nothing, so each library keeps choosing its
-own count, and the release tool keeps its default of
-``min(os.cpu_count(), 16)``.
+When the thread setting is set, the release, base, ACS staging and ACS
+local-release commands copy it into every library's thread variable before
+numpy loads. When it is not, all but the release tool set nothing, so each
+library keeps choosing its own count, and the release tool keeps its default
+of ``min(os.cpu_count(), 16)``. ``--max-cores N`` holds every count at or below
+N, and without it nothing changes (tracker task 1.8 · 1).
 
 Each process-level case starts a fresh interpreter: the settings depend on what
 the process has loaded and must not reach the process that runs the tests.
@@ -41,6 +43,8 @@ BUILD_COMMANDS = (
 EVERY_COMMAND = (*BUILD_COMMANDS, RELEASE_TOOL)
 
 THREAD_SETTING = "MICROCOSM_THREADS"
+MAX_CORES = "MICROCOSM_MAX_CORES"
+MEMORY_BUDGET = "MICROCOSM_MEMORY_BUDGET"
 OPENMP = "OMP_NUM_THREADS"
 OPENBLAS = "OPENBLAS_NUM_THREADS"
 MKL = "MKL_NUM_THREADS"
@@ -54,6 +58,8 @@ QRF_VARIABLES = ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS")
 #: Every variable a process-level case clears before applying its own.
 THREAD_VARIABLES = (
     THREAD_SETTING,
+    MAX_CORES,
+    MEMORY_BUDGET,
     *FILLED_VARIABLES,
     "GOTO_NUM_THREADS",
     NUMEXPR_MAXIMUM,
@@ -98,7 +104,10 @@ def _every_variable(count: str, **replacements: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def helper() -> ModuleType:
+def helper(monkeypatch) -> ModuleType:
+    # The helper loads host_resources through load_host_resources.py beside
+    # it, which the commands put on the import path while they import it.
+    monkeypatch.syspath_prepend(str(REPOSITORY / "tools"))
     specification = importlib.util.spec_from_file_location(
         "us_build_thread_environment_under_test", HELPER_PATH
     )
@@ -239,6 +248,93 @@ def test_a_second_call_changes_nothing(helper: ModuleType) -> None:
     assert environment == first_result
 
 
+def test_max_cores_lowers_the_default_count(helper: ModuleType) -> None:
+    environment = _filled(helper, {MAX_CORES: "4"}, default_count=16)
+
+    assert environment == {MAX_CORES: "4", **_every_variable("4")}
+
+
+def test_max_cores_above_the_default_count_changes_nothing(
+    helper: ModuleType,
+) -> None:
+    environment = _filled(helper, {MAX_CORES: "32"}, default_count=16)
+
+    assert environment == {MAX_CORES: "32", **_every_variable("16")}
+
+
+def test_max_cores_alone_fills_every_variable(helper: ModuleType) -> None:
+    """The base and ACS commands pass no default: N is the count."""
+
+    environment = _filled(helper, {MAX_CORES: "3"})
+
+    assert environment == {MAX_CORES: "3", **_every_variable("3")}
+
+
+def test_max_cores_holds_the_thread_setting_and_refuses_one_above_it(
+    helper: ModuleType,
+) -> None:
+    below = _filled(helper, {MAX_CORES: "8", THREAD_SETTING: "2"}, default_count=16)
+    assert below == {MAX_CORES: "8", THREAD_SETTING: "2", **_every_variable("2")}
+
+    environment = {MAX_CORES: "4", THREAD_SETTING: "6"}
+    with pytest.raises(ValueError, match=MAX_CORES):
+        helper.set_build_thread_environment(environment, default_count=16)
+    assert environment == {MAX_CORES: "4", THREAD_SETTING: "6"}
+
+
+def test_max_cores_lowers_a_variable_set_above_it_and_fills_a_blank_one(
+    helper: ModuleType,
+) -> None:
+    settings = {MAX_CORES: "4", OPENMP: "8", OPENBLAS: "2", MKL: ""}
+
+    environment = _filled(helper, settings, default_count=16)
+
+    assert environment == {
+        MAX_CORES: "4",
+        **_every_variable("4", **{OPENBLAS: "2"}),
+    }
+
+
+def test_max_cores_refuses_a_variable_it_cannot_read_as_a_count(
+    helper: ModuleType,
+) -> None:
+    """OMP_NUM_THREADS may list a count per nesting level; it cannot be held
+    to N without reading it, so it is refused rather than left above N."""
+
+    with pytest.raises(ValueError, match=OPENMP):
+        helper.set_build_thread_environment({MAX_CORES: "4", OPENMP: "4,2"})
+
+
+@pytest.mark.parametrize("configured", ("0", "four", "4.0", " 4"))
+def test_a_max_cores_that_is_not_a_count_is_refused(
+    helper: ModuleType, configured: str
+) -> None:
+    environment = {MAX_CORES: configured}
+
+    with pytest.raises(ValueError, match=MAX_CORES):
+        helper.set_build_thread_environment(environment, default_count=16)
+
+    assert environment == {MAX_CORES: configured}
+
+
+def test_the_release_default_is_the_machines_cpus_at_most_16(
+    helper: ModuleType, monkeypatch
+) -> None:
+    for cpu_count, expected in ((3, 3), (32, 16), (None, 1)):
+        monkeypatch.setattr(os, "cpu_count", lambda count=cpu_count: count)
+        assert helper.release_default_thread_count() == expected
+
+
+def test_the_options_reach_their_variables(helper: ModuleType) -> None:
+    environment: dict[str, str] = {}
+
+    helper.apply_resource_options(
+        ["--stage", "all", "--max-cores", "2", "--memory-budget=0.5"], environment
+    )
+
+    assert environment == {MAX_CORES: "2", MEMORY_BUDGET: "0.5"}
+
+
 # ---------------------------------------------------------------------------
 # When the commands apply them
 # ---------------------------------------------------------------------------
@@ -272,10 +368,11 @@ class StopAtNumericalLibrary:
 tool = Path(sys.argv[1]).resolve()
 run_name = sys.argv[2]
 cpu_count = int(sys.argv[3])
+arguments = sys.argv[4:]
 os.cpu_count = lambda: cpu_count
 os.process_cpu_count = lambda: cpu_count
 path_before = list(sys.path)
-sys.argv = [str(tool), "--help"]
+sys.argv = [str(tool), *arguments, "--help"]
 sys.meta_path.insert(0, StopAtNumericalLibrary())
 library = None
 try:
@@ -295,8 +392,18 @@ print(
 """
 
 
-def _probe_command(tool: str, run_name: str, cpu_count: int) -> list[str]:
-    return [sys.executable, "-c", _START_PROBE, tool, run_name, str(cpu_count)]
+def _probe_command(
+    tool: str, run_name: str, cpu_count: int, arguments: tuple[str, ...] = ()
+) -> list[str]:
+    return [
+        sys.executable,
+        "-c",
+        _START_PROBE,
+        tool,
+        run_name,
+        str(cpu_count),
+        *arguments,
+    ]
 
 
 def _state_at_first_numerical_import(
@@ -305,9 +412,11 @@ def _state_at_first_numerical_import(
     run_name: str = "__main__",
     cpu_count: int = 3,
     settings: Mapping[str, str] = {},
+    arguments: tuple[str, ...] = (),
 ) -> dict:
     state = _last_json_line(
-        _probe_command(tool, run_name, cpu_count), _clean_environment(settings)
+        _probe_command(tool, run_name, cpu_count, arguments),
+        _clean_environment(settings),
     )
     assert state["library"] is not None
     return state
@@ -408,6 +517,70 @@ def test_importing_the_release_tool_still_applies_its_default() -> None:
 
     assert _thread_variables_in(state["environment"]) == _every_variable("16")
     assert state["path_unchanged"]
+
+
+@pytest.mark.parametrize("tool", EVERY_COMMAND)
+def test_a_started_command_holds_every_variable_to_max_cores(tool: str) -> None:
+    state = _state_at_first_numerical_import(
+        tool,
+        cpu_count=32,
+        arguments=("--max-cores", "2", "--memory-budget", "0.5"),
+    )
+
+    assert _thread_variables_in(state["environment"]) == {
+        MAX_CORES: "2",
+        MEMORY_BUDGET: "0.5",
+        **_every_variable("2"),
+    }
+    assert state["path_unchanged"]
+
+
+@pytest.mark.parametrize("tool", EVERY_COMMAND)
+def test_a_started_command_takes_max_cores_from_its_parent(tool: str) -> None:
+    """A child process inherits the variable without the option."""
+
+    environment = _state_at_first_numerical_import(
+        tool, cpu_count=32, settings={MAX_CORES: "3", OPENMP: "8"}
+    )["environment"]
+
+    assert _thread_variables_in(environment) == {MAX_CORES: "3", **_every_variable("3")}
+
+
+@pytest.mark.parametrize("tool", EVERY_COMMAND)
+def test_a_started_command_refuses_an_option_its_parent_contradicts(
+    tool: str,
+) -> None:
+    completed = _run(
+        _probe_command(tool, "__main__", 3, ("--max-cores", "2")),
+        _clean_environment({MAX_CORES: "4"}),
+    )
+
+    assert completed.returncode != 0
+    assert MAX_CORES in completed.stderr
+    assert "ReachedNumericalLibrary" not in completed.stderr
+
+
+@pytest.mark.parametrize("tool", BUILD_COMMANDS)
+def test_importing_a_command_takes_no_option_from_the_arguments(tool: str) -> None:
+    """Imported, a command's file does not read the importing program's
+    arguments."""
+
+    environment = _state_at_first_numerical_import(
+        tool, run_name="imported_tool", arguments=("--max-cores", "2")
+    )["environment"]
+
+    assert _thread_variables_in(environment) == {}
+
+
+def test_importing_the_release_tool_holds_its_default_to_max_cores() -> None:
+    state = _state_at_first_numerical_import(
+        RELEASE_TOOL, run_name="imported_tool", cpu_count=32, settings={MAX_CORES: "5"}
+    )
+
+    assert _thread_variables_in(state["environment"]) == {
+        MAX_CORES: "5",
+        **_every_variable("5"),
+    }
 
 
 # ---------------------------------------------------------------------------
