@@ -2617,6 +2617,9 @@ def prepare_uk_spine_execution(
                 stage=stages_by_name["frs_council_tax"],
                 vintage=vintage,
                 vintage_ordinal=ordinal,
+                # A pooled build levels Scotland's bills once, after the
+                # years are aged, not in each year's run (microcosm#1765).
+                level_scotland=pool.is_single_year,
             ),
             stage="frs_council_tax",
             pool=pool,

@@ -1004,3 +1004,45 @@ def test_an_older_vintage_takes_ctpaid_from_whynoct(tmp_path) -> None:
         FRS_COUNCIL_TAX_BILL_UNKNOWN_REDUCTION,
         FRS_COUNCIL_TAX_BILL_NOT_LEVIED,
     ]
+
+
+def test_a_pooled_years_run_leaves_scotlands_bills_for_one_later_levelling(
+    tmp_path,
+) -> None:
+    """A pooled build runs the stage once per FRS year at the pool's weights,
+    where one Scottish liability is not the year's share, so each year's run
+    keeps Scotland's bills as derived and says why (microcosm#1765)."""
+
+    raw = _case_rows()
+    path = tmp_path / "househol.tab"
+    raw.rename(columns={"household_id": "sernum"}).to_csv(path, sep="\t", index=False)
+    committed = _committed_stage()
+    stage = replace(
+        committed,
+        artifacts=tuple(
+            {
+                **artifact,
+                "locator": path.name,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "size_bytes": path.stat().st_size,
+            }
+            if artifact.get("table") == "househol"
+            and artifact.get("vintage") == "2024_25"
+            else artifact
+            for artifact in committed.artifacts
+        ),
+    )
+    scottish = (raw["gvtregno"] == SCOTLAND_GVTREGNO).to_numpy()
+    bills = _derive(raw).to_numpy()
+    level = ScottishCouncilTaxLevel(
+        total=2.0 * float(bills[scottish].sum()), receipt={"level_gbp": 1.0}
+    )
+    transform = UKFRSCouncilTaxStageTransform(
+        tmp_path, stage=stage, level=level, vintage="2024_25", level_scotland=False
+    )
+
+    result = transform(_frame(raw["household_id"].to_numpy()))
+
+    assert result.table("household")["council_tax"].tolist() == bills.tolist()
+    assert transform.last_receipt["levelled"] is False
+    assert "pooled build" in transform.last_receipt["deferred"]

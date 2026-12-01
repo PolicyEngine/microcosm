@@ -1408,7 +1408,7 @@
      "households": "raw gvtregno == 12 (Scotland)",
      "level": "the sum over Scotland's 32 council areas of CTAXBASE 2025's Band D equivalent dwellings before council tax reduction at September 2024 times CTAS 2026's average Band D council tax for 2024-25, times Scotland's main-residence share at September 2024: one less its second homes and its empty homes liable for council tax (empty more than 6 months) over its CTAXBASE 2024 chargeable dwellings, in dwellings, since no published table splits Band D equivalents by class",
      "stored": "the Scottish households' council_tax after impute_cell_means, at the spine design weights",
-     "factor": "level / stored, one factor on every Scottish household's council_tax; a frame with no Scottish bill to level keeps its bills as derived",
+     "factor": "level / stored, one factor on every Scottish household's council_tax; a frame with no Scottish bill to level keeps its bills as derived; a build that pools FRS years keeps each year's bills as derived here and levels Scotland's bills once on the pooled frame after the years are aged (microcosm#1765)",
      "weights": "spine_design_weights"
     },
     {

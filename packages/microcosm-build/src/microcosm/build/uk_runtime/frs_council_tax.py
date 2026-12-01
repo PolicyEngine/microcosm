@@ -233,7 +233,10 @@ def frs_council_tax_levelling_operation_parameters() -> dict[str, Any]:
         ),
         "factor": (
             "level / stored, one factor on every Scottish household's council_tax; "
-            "a frame with no Scottish bill to level keeps its bills as derived"
+            "a frame with no Scottish bill to level keeps its bills as derived; a "
+            "build that pools FRS years keeps each year's bills as derived here and "
+            "levels Scotland's bills once on the pooled frame after the years are "
+            "aged (microcosm#1765)"
         ),
         "weights": "spine_design_weights",
     }
@@ -511,11 +514,14 @@ class UKFRSCouncilTaxStageTransform:
         level: ScottishCouncilTaxLevel | None = None,
         vintage: str | None = None,
         vintage_ordinal: int = 0,
+        level_scotland: bool = True,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
         #: The Scottish level; read from the vendored resource when not given.
         self.level = level
+        #: False in a pooled build's per-year runs (microcosm#1765).
+        self.level_scotland = level_scotland
         self.vintage = vintage
         self.vintage_ordinal = vintage_ordinal
         self.last_receipt: dict[str, Any] | None = None
@@ -529,6 +535,7 @@ class UKFRSCouncilTaxStageTransform:
             level=self.level,
             vintage=self.vintage,
             vintage_ordinal=self.vintage_ordinal,
+            level_scotland=self.level_scotland,
         )
         self.last_receipt = receipt
         self.last_evidence = council_tax_provenance_evidence(
@@ -588,8 +595,17 @@ def frs_council_tax_with_receipt(
     level: ScottishCouncilTaxLevel | None = None,
     vintage: str | None = None,
     vintage_ordinal: int = 0,
+    level_scotland: bool = True,
 ) -> tuple[Frame, dict[str, Any]]:
-    """The stage's frame and its Scottish level receipt."""
+    """The stage's frame and its Scottish level receipt.
+
+    ``level_scotland`` False leaves Scotland's bills as derived: a pooled
+    build runs this stage once per FRS year, on that year's rows at the pool's
+    weights and in that year's money, where the one Scottish liability the
+    level measures is not that year's share, so Scotland's bills are levelled
+    once on the pooled frame after the years are aged (microcosm#1765). A
+    one-year build levels them here, as before.
+    """
 
     assert_frs_council_tax_stage_parameters(stage)
     # The vendored facts are checked against the feed pin before the raw tab is
@@ -614,12 +630,24 @@ def frs_council_tax_with_receipt(
         ),
         errors="coerce",
     )
-    levelled, receipt = level_scottish_council_tax(
-        bills,
-        scottish=(gvtregno == SCOTLAND_GVTREGNO).to_numpy(),
-        weights=frame.weights_for("household").values,
-        level=level,
-    )
+    if level_scotland:
+        levelled, receipt = level_scottish_council_tax(
+            bills,
+            scottish=(gvtregno == SCOTLAND_GVTREGNO).to_numpy(),
+            weights=frame.weights_for("household").values,
+            level=level,
+        )
+    else:
+        levelled = bills.copy()
+        receipt = {
+            **dict(level.receipt),
+            "levelled": False,
+            "factor": None,
+            "deferred": (
+                "a pooled build levels Scotland's bills once, on the pooled "
+                "frame after the years are aged (microcosm#1765)"
+            ),
+        }
     household["council_tax"] = levelled
     household[FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN] = pd.Series(
         provenance.reindex(household["household_id"]).to_numpy(dtype=object),
