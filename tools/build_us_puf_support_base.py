@@ -1394,13 +1394,32 @@ class _StepProfileSender:
 
 
 def _warn(message: str) -> None:
-    """Print ``message`` to standard error, unless it cannot be written there.
+    """Write ``message`` to standard error, unless it cannot be written there.
 
-    A warning about figures the build does not send must not stop the build.
+    A warning about figures the build does not send must not stop the build
+    or change its exit status. So it writes to standard error's file
+    descriptor, after flushing ``sys.stderr``, rather than through
+    ``sys.stderr``'s buffer: a message that cannot be written then leaves
+    nothing there for the interpreter to fail to flush at exit, which would
+    make the process exit with status 120. A ``sys.stderr`` without a
+    descriptor, such as a test's capture, gets the message through
+    ``print``. Without ``sys.stderr`` nothing is written.
     """
 
+    stream = sys.stderr
+    if stream is None:
+        return
     try:
-        print(message, file=sys.stderr)
+        try:
+            descriptor = stream.fileno()
+        except (AttributeError, OSError, ValueError):
+            print(message, file=stream)
+            return
+        stream.flush()
+        os.write(
+            descriptor,
+            f"{message}\n".encode(stream.encoding or "utf-8", errors="replace"),
+        )
     except (OSError, ValueError):
         pass
 

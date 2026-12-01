@@ -80,9 +80,11 @@ Unlike the peak on macOS, these are the stage's own figures even when
 several stages run in one process. Each is rounded to microseconds, the
 resolution ``getrusage`` reports in; where the kernel counts CPU time in
 ticks and splits it between user and system time afterwards, as Linux can,
-the split of a short stage is an estimate and only the sum is exact. When a
-``getrusage`` reading fails, as a sandbox that denies it can make it, the
-stage still runs and the four fields are ``null``. Records written before
+the split of a short stage is an estimate and only the sum is exact. When
+one of these CPU readings fails, as a sandbox that denies ``getrusage`` can
+make it, the stage still runs and the four fields are ``null``. (The entry
+and exit RSS readings are separate: where they fall back to ``getrusage``
+and it fails, the stage fails, as before.) Records written before
 these fields existed lack them.
 """
 
