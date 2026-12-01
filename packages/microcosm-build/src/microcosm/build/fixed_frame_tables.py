@@ -153,6 +153,11 @@ class FixedFrameTableReader:
             value_type = getattr(node._v_attrs, "value_type", None)
             if isinstance(node, tables.VLArray):
                 storage = _STRINGS if value_type is not None else _OBJECTS
+                if storage == _STRINGS and len(items) != 1:
+                    raise FixedFrameLayoutError(
+                        f"{key!r} string block {number} names {len(items)} "
+                        "columns; pandas stores one string column per block."
+                    )
                 dtype = None
             else:
                 if value_type is not None or "shape" in node._v_attrs:
@@ -173,6 +178,12 @@ class FixedFrameTableReader:
                         f"{key!r} block {number} has {int(node.shape[0])} rows "
                         f"and its row labels {self.nrows}; pandas refuses such "
                         "a table."
+                    )
+                if int(node.shape[1]) != len(items):
+                    raise FixedFrameLayoutError(
+                        f"{key!r} block {number} stores {int(node.shape[1])} "
+                        f"columns and names {len(items)}; pandas refuses such a "
+                        "table."
                     )
                 storage = _ARRAY
                 dtype = np.dtype(node.dtype)
@@ -400,6 +411,14 @@ class FixedFrameTableReader:
             # (all strings become the string dtype), and a block holding only
             # strings is converted whole.
             block_values = stored.T if node._v_attrs.transposed else stored
+            if np.ndim(block_values) != 2 or block_values.shape[0] != len(
+                block.columns
+            ):
+                raise FixedFrameLayoutError(
+                    f"{self._key!r} object block {number} stores "
+                    f"{np.shape(block_values)[:1]} columns and names "
+                    f"{len(block.columns)}; pandas refuses such a table."
+                )
             block_frame = pd.DataFrame(
                 block_values.T,
                 columns=pd.Index(list(block.columns)),
@@ -462,17 +481,19 @@ class TableWithUnloadedColumns(pd.DataFrame):
         unloaded = getattr(self, "_unloaded_columns", frozenset())
         if not unloaded:
             return
-        if isinstance(key, str):
+        if isinstance(key, (list, tuple, pd.Index)):
+            names = list(key)
+        elif pd.api.types.is_hashable(key):
             names = [key]
-        elif isinstance(key, (list, tuple, pd.Index)):
-            names = [name for name in key if isinstance(name, str)]
         else:
             names = []
         # A column written under an unloaded name since is the table's own.
         asked = [
             name
             for name in names
-            if name in unloaded and not super().__contains__(name)
+            if pd.api.types.is_hashable(name)
+            and name in unloaded
+            and not super().__contains__(name)
         ]
         if asked:
             raise KeyError(

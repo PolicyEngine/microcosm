@@ -1387,25 +1387,27 @@ class LegacyCalibratedUSH5Households:
         self._set_structure(self._whole_frame)
 
     def _set_structure(self, frame: Frame) -> None:
-        """Ids, memberships and weights of every row, from a frame holding them."""
+        """Ids, memberships and weights of every row, from a frame holding them.
 
-        self.household_weights: np.ndarray = np.asarray(
+        Each array is copied, so the frame's tables (and columns no selection
+        needs, such as ``person_id``) are not kept alive.
+        """
+
+        self.household_weights: np.ndarray = np.array(
             frame.weights_for("household").values, dtype=np.float64
         )
         self.household_ids: np.ndarray = frame.table("household")[
             "household_id"
-        ].to_numpy()
+        ].to_numpy(copy=True)
         self.n_households: int = len(self.household_ids)
         person = frame.table(US_SCHEMA.person_entity)
-        self.person_household_ids: np.ndarray = person[
-            US_SCHEMA.membership_column("household")
-        ].to_numpy()
         self._memberships = {
-            group: person[US_SCHEMA.membership_column(group)].to_numpy()
+            group: person[US_SCHEMA.membership_column(group)].to_numpy(copy=True)
             for group in US_SCHEMA.group_entities
         }
+        self.person_household_ids: np.ndarray = self._memberships["household"]
         self._group_ids = {
-            group: frame.table(group)[US_SCHEMA.id_column(group)].to_numpy()
+            group: frame.table(group)[US_SCHEMA.id_column(group)].to_numpy(copy=True)
             for group in US_SCHEMA.group_entities
         }
         self._person_household_positions = np.searchsorted(
