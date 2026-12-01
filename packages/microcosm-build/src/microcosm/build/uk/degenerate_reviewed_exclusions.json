@@ -30,9 +30,9 @@
   "household.source_year": {
    "reason": "Constant at the build vintage by construction on a single-vintage artifact, and fully derivable from the artifact's time_period metadata (the rowwise clone path re-derives it when absent). Retained deliberately for row-level vintage documentation and UK/US schema symmetry \u2014 the US pools three ASEC vintages, where the same column is irreducible per-row identity. Not signal.",
    "approved_by": "juaristi22",
-   "adjudication": "microcosm#630",
+   "adjudication": "microcosm#630; expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-08-10",
-   "expires_on": "2027-02-10"
+   "expires_on": "2027-02-15"
   },
   "household.uk_total_alcohol_and_tobacco_consumption": {
    "reason": "Constant by construction: the release boundary writes the UK total of alcohol_and_tobacco_consumption, its sum at the stored household weights, to every household (microcosm#1687), as policyengine_uk.utils.uk_totals sums it. policyengine-uk reads it (pe-uk#2901) so a simulation of part of the file gives each household its share of the national total rather than of the part's own. Not signal.",
