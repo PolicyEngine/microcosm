@@ -808,14 +808,9 @@ def test_sampled_materialize_refuses_a_bad_row_outside_the_sample(
         _run_materialize(module, monkeypatch, staging, tmp_path / "checkpoint", 0.01)
 
 
-def test_sampled_materialize_refuses_a_file_replaced_between_its_reads(
-    module, monkeypatch, tmp_path
-) -> None:
-    """A staging file replaced after the draw is refused, not read in part.
-
-    The replacement changes values the second read would take from it, so
-    reading it would mix two files in one frame.
-    """
+def _replacement_staging(module, tmp_path: Path) -> tuple[Path, Path]:
+    """A staging file and a replacement whose values differ, so reading the
+    two in one run would mix them in one frame."""
 
     staging = _write_staging(
         tmp_path / "staging", _staging_frame(households_per_stratum=_SMALL_STRATUM)
@@ -832,6 +827,20 @@ def test_sampled_materialize_refuses_a_file_replaced_between_its_reads(
         replaced_values["extra_value_0"].to_numpy(),
         original_values["extra_value_0"].to_numpy() + 1.0,
     )
+    return staging, replacement
+
+
+#: How a loader refuses a file whose bytes are not the ones materialize hashed
+#: for the run identity.
+_NOT_THE_HASHED_FILE = "is not the file the caller hashed"
+
+
+def test_sampled_materialize_refuses_a_file_replaced_between_its_reads(
+    module, monkeypatch, tmp_path
+) -> None:
+    """A staging file replaced after the draw is refused by the second read."""
+
+    staging, replacement = _replacement_staging(module, tmp_path)
     draw = module.cd_surface.sample_staging_frame
 
     def draw_then_replace(frame, **kwargs):
@@ -840,7 +849,39 @@ def test_sampled_materialize_refuses_a_file_replaced_between_its_reads(
         return drawn
 
     monkeypatch.setattr(module.cd_surface, "sample_staging_frame", draw_then_replace)
-    with pytest.raises(ValueError, match="changed while being read"):
+    with pytest.raises(ValueError, match=_NOT_THE_HASHED_FILE):
+        _run_materialize(module, monkeypatch, staging, tmp_path / "checkpoint", 0.10)
+
+
+def test_sampled_materialize_refuses_a_file_swapped_and_restored_between_its_reads(
+    module, monkeypatch, tmp_path
+) -> None:
+    """A staging file replaced after materialize hashed it, and restored after
+    the draw, is refused by the first read.
+
+    Each read is consistent with itself and the restored file has the hashed
+    bytes again, so only a read that compares the file with the run identity's
+    digest when it opens it can refuse it.
+    """
+
+    staging, replacement = _replacement_staging(module, tmp_path)
+    original_bytes = staging.read_bytes()
+    load_columns = module._load_staging_columns
+
+    def replace_then_load(path, columns, **kwargs):
+        staging.write_bytes(replacement.read_bytes())
+        return load_columns(path, columns, **kwargs)
+
+    draw = module.cd_surface.sample_staging_frame
+
+    def draw_then_restore(frame, **kwargs):
+        drawn = draw(frame, **kwargs)
+        staging.write_bytes(original_bytes)
+        return drawn
+
+    monkeypatch.setattr(module, "_load_staging_columns", replace_then_load)
+    monkeypatch.setattr(module.cd_surface, "sample_staging_frame", draw_then_restore)
+    with pytest.raises(ValueError, match=_NOT_THE_HASHED_FILE):
         _run_materialize(module, monkeypatch, staging, tmp_path / "checkpoint", 0.10)
 
 
