@@ -364,6 +364,51 @@ def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk, engine_frame
 
 
 @requires_pytables
+def test_do_qa_refuses_a_file_without_person_spine_before_any_engine_pass(
+    tmp_path, monkeypatch
+) -> None:
+    """The whole load read the person spine tags before the first engine pass;
+    a file without them is still refused then, not after a chunk ran."""
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    tagged = _snap_qa_frame(
+        households={1: (1.0, "CA", 1), 2: (2.0, "TX", 1)},
+        spm_unit_columns={
+            spine_column("spm_unit"): ["acs_2024_1yr"] * 2,
+            "takes_up_snap_if_eligible": [True, False],
+            "_eligible": [True, True],
+            "_snap": [1.0, 0.0],
+            "_elderly_or_disabled": [False, False],
+            "_children": [0, 0],
+            "_earned": [0.0, 0.0],
+        },
+    )
+    frame = Frame(
+        {
+            **{entity: tagged.table(entity) for entity in tagged.entities},
+            "person": tagged.table("person").drop(columns=[spine_column("person")]),
+        },
+        tagged.schema,
+        {"household": tagged.weights_for("household")},
+    )
+    engine_frames: list = []
+    with pytest.raises(KeyError, match=spine_column("person")):
+        _run_snap_qa(
+            module,
+            frame,
+            tmp_path,
+            monkeypatch,
+            hh_chunk=1,
+            engine_frames=engine_frames,
+        )
+    assert engine_frames == []
+    assert not (tmp_path / "spine_qa.json").exists()
+
+
+@requires_pytables
 def test_do_qa_hands_the_engine_the_whole_frames_household_chunks(
     tmp_path, monkeypatch
 ) -> None:
