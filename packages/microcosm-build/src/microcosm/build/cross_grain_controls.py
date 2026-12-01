@@ -1,4 +1,4 @@
-"""The row-level pass and the allocators beside the cross-grain operator.
+"""The row-level pass beside the cross-grain operator.
 
 :mod:`microcosm.build.cross_grain` reconciles a surface that is a data frame,
 and its receipt names legs, not rows. A caller that holds target rows wants
@@ -7,20 +7,15 @@ factor, and under which control row. :func:`reconcile_rows` runs the operator
 and gives that answer. It holds no country: the caller supplies the rows,
 the measurements and the rule.
 
-The module also holds:
-
-- :func:`sum_of_lower_rows`, the arithmetic of a derived control that is the
-  sum of its lower rows;
-- three allocators for ``CrossGrainRule.allocator``. They keep, bit for bit,
-  rows that were first made outside the operator. They go when the feed that
-  holds those rows is pinned again, and the operator's own rule then divides
-  every control (microcosm#1760).
+The module also holds :func:`sum_of_lower_rows`, the arithmetic of a derived
+control that is the sum of its lower rows. Every control is divided by the
+operator's own rule (microcosm#1760).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -210,107 +205,3 @@ def sum_of_lower_rows(values: Iterable[float]) -> float:
     """A total that is the exactly rounded sum of its own lower rows."""
 
     return math.fsum(float(value) for value in values)
-
-
-# ---------------------------------------------------------------------------
-# Allocators (until the feed that holds their rows is pinned again)
-# ---------------------------------------------------------------------------
-
-Allocation = tuple[np.ndarray, float, float]
-Allocator = Callable[[np.ndarray, float], Allocation]
-
-
-def proportional_fsum(raw_values: np.ndarray, parent_value: float) -> Allocation:
-    """Each row times the control over the rows' exactly rounded sum.
-
-    The operator's standing rule with ``math.fsum`` in place of the numpy
-    sum, so the factor does not depend on the order of the rows. A zero total
-    keeps the rows (factor one), as the standing rule does.
-    """
-
-    raw_sum = math.fsum(raw_values.tolist())
-    factor = 1.0 if raw_sum == 0.0 else parent_value / raw_sum
-    return raw_values * factor, factor, raw_sum
-
-
-def residual_shares(raw_values: Iterable[float]) -> tuple[list[float], float, int]:
-    """Each value's share of the exactly rounded total, summing to one.
-
-    Returns ``(shares, total, largest)``. The shares' rounding residual goes
-    to the largest share (the first of equal largest shares), never to a small
-    row. The total must not be zero.
-    """
-
-    values = [float(value) for value in raw_values]
-    total = math.fsum(values)
-    shares = [value / total for value in values]
-    largest = max(range(len(values)), key=lambda index: shares[index])
-    shares[largest] += 1.0 - math.fsum(shares)
-    return shares, total, largest
-
-
-def share_residual_to_largest(
-    raw_values: np.ndarray, parent_value: float
-) -> Allocation:
-    """The control times each row's share, with two residual steps.
-
-    The shares come from :func:`residual_shares`; the products' rounding
-    residual goes to the same largest row, so the rows sum to the control
-    exactly under ``math.fsum``. The recorded factor is the control over the
-    rows' total; no single factor reproduces the rows.
-
-    This allocator and :func:`scale_residual_to_largest` reproduce, bit for
-    bit, rows that were first made outside the operator.
-    """
-
-    if math.fsum(raw_values.tolist()) == 0.0:
-        return raw_values.copy(), 1.0, 0.0
-    shares, total, largest = residual_shares(raw_values.tolist())
-    values = [parent_value * share for share in shares]
-    values[largest] += parent_value - math.fsum(values)
-    return np.asarray(values, dtype=np.float64), parent_value / total, total
-
-
-def scale_residual_to_largest(
-    raw_values: np.ndarray, parent_value: float
-) -> Allocation:
-    """The control times each row over the rows' total, with one residual step.
-
-    Multiply first, then divide; the rounding residual goes to the largest
-    scaled row (the first of equal largest rows). The recorded factor is the
-    control over the rows' total.
-
-    See :func:`share_residual_to_largest` for why this allocator exists.
-    """
-
-    raw = raw_values.tolist()
-    total = math.fsum(raw)
-    if total == 0.0:
-        return raw_values.copy(), 1.0, 0.0
-    values = [parent_value * value / total for value in raw]
-    largest = max(range(len(values)), key=lambda index: values[index])
-    values[largest] += parent_value - math.fsum(values)
-    return np.asarray(values, dtype=np.float64), parent_value / total, total
-
-
-#: The allocators a declaration can name.
-ALLOCATORS: Mapping[str, Allocator] = {
-    allocator.__name__: allocator
-    for allocator in (
-        proportional_fsum,
-        share_residual_to_largest,
-        scale_residual_to_largest,
-    )
-}
-
-
-def allocator_named(name: str) -> Allocator:
-    """The allocator a declaration names; an unknown name is refused."""
-
-    try:
-        return ALLOCATORS[name]
-    except KeyError:
-        raise ValueError(
-            f"Unknown cross-grain allocator {name!r}; expected one of "
-            f"{sorted(ALLOCATORS)}."
-        ) from None

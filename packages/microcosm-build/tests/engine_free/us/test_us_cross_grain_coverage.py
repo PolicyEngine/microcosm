@@ -3,8 +3,8 @@
 ``us/cross_grain_declarations.json`` says, for each US family that two
 geography levels measure, what ties the levels (microcosm#1760): a bridge
 selector, a derived control, a same-measurement entry, a relation that is not
-reconciled, a local route with no higher control, a compile rule that stays
-until the feed re-pin, or a known gap. These tests read it:
+reconciled, a local route with no higher control, a compile rule that runs in
+the compile and not on the operator, or a known gap. These tests read it:
 
 - the eight rows of the issue each have one entry, and each compile rule
   names code that exists;
@@ -41,9 +41,9 @@ def _declared():
     return declarations.load_us_cross_grain_declarations()
 
 
-def _transitional_entries() -> list:
-    transitional = _declared()["until_the_feed_repin"]
-    return [*transitional["compile_rules"], *transitional["known_gaps"]]
+def _compile_entries() -> list:
+    declared = _declared()
+    return [*declared["compile_rules"], *declared["known_gaps"]]
 
 
 def test_each_row_of_the_issue_has_one_entry() -> None:
@@ -54,14 +54,15 @@ def test_each_row_of_the_issue_has_one_entry() -> None:
         for entry in declared[section]
     }
     compile_rules = {
-        rule["issue_row"]: "compile_rules"
-        for rule in declared["until_the_feed_repin"]["compile_rules"]
+        rule["issue_row"]: "compile_rules" for rule in declared["compile_rules"]
     }
     assert not set(passes) & set(compile_rules)
-    # Rows 1 to 4 stay in the compile until the feed re-pin. Rows 5 to 8 run
-    # on the shared operator.
+    # Rows 1 to 3 stay in the compile. Row 4 retired with the feed re-pin: the
+    # district file has no state rows of its own there, and row 5 nests its
+    # district rows on every surface that binds them. Rows 5 to 8 run on the
+    # shared operator.
     assert {**passes, **compile_rules} == {
-        **dict.fromkeys((1, 2, 3, 4), "compile_rules"),
+        **dict.fromkeys((1, 2, 3), "compile_rules"),
         5: "bridge_selectors",
         6: "bridge_selectors",
         7: "derived_controls",
@@ -71,12 +72,12 @@ def test_each_row_of_the_issue_has_one_entry() -> None:
 
 def test_each_entry_gives_a_reason_and_a_compile_rule_names_its_code() -> None:
     declared = _declared()
-    ids = [entry["id"] for entry in _transitional_entries()]
+    ids = [entry["id"] for entry in _compile_entries()]
     assert len(ids) == len(set(ids))
-    for entry in _transitional_entries():
+    for entry in _compile_entries():
         assert len(entry["reason"]) > 40
         assert all(re.fullmatch(r"microcosm#\d+", issue) for issue in entry["issues"])
-    for rule in declared["until_the_feed_repin"]["compile_rules"]:
+    for rule in declared["compile_rules"]:
         module, _, function = rule["code"].split(",")[0].strip().rpartition(".")
         source = (_TEST_PATHS.package / "src" / Path(*module.split("."))).with_suffix(
             ".py"
@@ -114,7 +115,7 @@ def _covered_specs() -> list:
                 specs.append(_spec(family, level, 100.0, target_role=role))
     for target in declared["local_routes"]:
         specs.append(_spec(*declarations._route_target(target, grains)))
-    for entry in _transitional_entries():
+    for entry in _compile_entries():
         marker = entry.get("marker") or {}
         metadata = (
             {
@@ -315,7 +316,7 @@ def test_no_build_code_calls_the_coverage_check() -> None:
 def test_the_pinned_feeds_compiled_registry_is_covered() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 41b2fb2 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 13294b9 feed")
     path = _TEST_PATHS.repository / "tools" / "build_us_acs_local_release.py"
     spec = importlib.util.spec_from_file_location(
         "build_us_acs_local_release_nesting_coverage", path

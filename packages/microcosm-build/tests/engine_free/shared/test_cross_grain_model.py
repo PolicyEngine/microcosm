@@ -10,8 +10,8 @@ operator, each off by default:
   its declared members;
 - a bridge selector makes one bridge for each pair of targets.
 
-``test_cross_grain_allocator.py`` holds the default path to the operator as
-it stood before any of this, bit for bit.
+``test_cross_grain_reference.py`` holds the default path to the operator as
+it stands on ``main``, bit for bit.
 """
 
 from __future__ import annotations

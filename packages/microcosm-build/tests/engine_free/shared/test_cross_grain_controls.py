@@ -1,21 +1,17 @@
-"""The row-level pass and the allocators beside the cross-grain operator.
+"""The row-level pass beside the cross-grain operator.
 
 ``microcosm.build.cross_grain_controls`` runs the operator on target rows and
-says what it did with each row (microcosm#1760). Its allocators must give, bit
-for bit, the arithmetic they replace; the ``_old_*`` functions here state that
-arithmetic as it was written before the operator ran it.
+says what it did with each row (microcosm#1760). Until the feed re-pin it also
+held three allocators that kept older arithmetic bit for bit; they went with
+the re-pin, and the operator's own rule divides every control.
 """
 
 from __future__ import annotations
 
 import ast
 import inspect
-import math
 import re
-import struct
 
-import numpy as np
-import pandas as pd
 import pytest
 
 from microcosm.build import cross_grain_controls as controls
@@ -23,180 +19,7 @@ from microcosm.build.cross_grain import (
     EXACT_SIGNATURE_CONTROL,
     CrossGrainBridge,
     CrossGrainRule,
-    apply_cross_grain_reconciliation,
 )
-
-SEEDS = range(200)
-
-
-def _bits(values) -> bytes:
-    return b"".join(struct.pack("<d", float(value)) for value in values)
-
-
-def _block(seed: int, *, signed: bool = False) -> tuple[np.ndarray, float]:
-    """One leg's rows and its control, sometimes with equal or zero rows."""
-
-    rng = np.random.default_rng(seed)
-    size = int(rng.integers(1, 60))
-    values = rng.lognormal(mean=rng.uniform(0.0, 14.0), sigma=2.0, size=size)
-    if rng.random() < 0.3:
-        values = np.round(values)
-    if size > 2 and rng.random() < 0.3:
-        values[int(rng.integers(size))] = values.max()  # equal largest rows
-    if size > 1 and rng.random() < 0.3:
-        values[int(rng.integers(size))] = 0.0
-    if signed and rng.random() < 0.5:
-        values[int(rng.integers(size))] *= -0.25
-    if not values.any():
-        values[0] = 1.0
-    parent = float(values.sum() * rng.uniform(0.5, 2.0))
-    if rng.random() < 0.2:
-        parent = float(round(parent))
-    return values, parent
-
-
-def _old_proportional(values: list[float], parent: float):
-    child_sum = math.fsum(float(value) for value in values)
-    factor = 1.0 if child_sum == 0.0 else parent / child_sum
-    return [float(value) * factor for value in values], factor, child_sum
-
-
-def _old_share_rows(values: list[float], parent: float):
-    total = math.fsum(values)
-    shares = [value / total for value in values]
-    largest = max(range(len(values)), key=lambda index: shares[index])
-    shares[largest] += 1.0 - math.fsum(shares)
-    targets = [parent * share for share in shares]
-    targets[largest] += parent - math.fsum(targets)
-    return shares, targets, total
-
-
-def _old_scaled_rows(values: list[float], parent: float):
-    total = math.fsum(values)
-    scaled = [float(parent) * value / total for value in values]
-    largest = max(range(len(values)), key=lambda index: scaled[index])
-    scaled[largest] += float(parent) - math.fsum(scaled)
-    return scaled, total
-
-
-def test_proportional_fsum_is_the_old_rebase_bit_for_bit() -> None:
-    for seed in SEEDS:
-        values, parent = _block(seed, signed=True)
-        new_values, factor, raw_sum = controls.proportional_fsum(values, parent)
-        old_values, old_factor, old_sum = _old_proportional(values.tolist(), parent)
-        assert _bits(new_values) == _bits(old_values), seed
-        assert _bits([factor, raw_sum]) == _bits([old_factor, old_sum]), seed
-        # The factor does not depend on the order of the rows.
-        shuffled = np.random.default_rng(seed).permutation(values)
-        assert controls.proportional_fsum(shuffled, parent)[1:] == (factor, raw_sum)
-
-
-def test_share_residual_to_largest_is_the_old_share_rows_bit_for_bit() -> None:
-    for seed in SEEDS:
-        values, parent = _block(seed)
-        new_values, factor, raw_sum = controls.share_residual_to_largest(values, parent)
-        shares, targets, total = _old_share_rows(values.tolist(), parent)
-        assert _bits(new_values) == _bits(targets), seed
-        assert raw_sum == total and factor == parent / total, seed
-        new_shares, new_total, _largest = controls.residual_shares(values.tolist())
-        assert _bits(new_shares) == _bits(shares) and new_total == total, seed
-        assert math.isclose(math.fsum(new_shares), 1.0, rel_tol=0.0, abs_tol=1e-15)
-        assert math.isclose(math.fsum(new_values), parent, rel_tol=1e-15), seed
-
-
-def test_scale_residual_to_largest_is_the_old_scaled_rows_bit_for_bit() -> None:
-    for seed in SEEDS:
-        values, parent = _block(seed)
-        new_values, factor, raw_sum = controls.scale_residual_to_largest(values, parent)
-        scaled, total = _old_scaled_rows(values.tolist(), parent)
-        assert _bits(new_values) == _bits(scaled), seed
-        assert raw_sum == total and factor == parent / total, seed
-        assert math.isclose(math.fsum(new_values), parent, rel_tol=1e-15), seed
-
-
-def test_the_residual_goes_to_the_first_of_equal_largest_rows() -> None:
-    values = np.array([1.0, 3.0, 3.0, 0.1])
-    shares, total, largest = controls.residual_shares(values.tolist())
-    assert (total, largest) == (7.1, 1)
-    untouched = [value / total for value in values.tolist()]
-    assert [shares[0], shares[2], shares[3]] == [
-        untouched[0],
-        untouched[2],
-        untouched[3],
-    ]
-    assert math.fsum(shares) == 1.0
-
-
-@pytest.mark.parametrize("name", sorted(controls.ALLOCATORS))
-def test_an_allocator_keeps_rows_that_sum_to_zero(name: str) -> None:
-    values = np.array([0.0, 0.0, 0.0])
-    new_values, factor, raw_sum = controls.ALLOCATORS[name](values, 5.0)
-    assert new_values.tolist() == [0.0, 0.0, 0.0]
-    assert (factor, raw_sum) == (1.0, 0.0)
-    # The operator then refuses the vanishing leg under a nonzero control.
-    surface = pd.DataFrame(
-        [("higher", "P", "control", 5.0)]
-        + [("lower", f"P{index}", "rows", 0.0) for index in range(3)],
-        columns=["grain", "geography_id", "target_id", "value"],
-    )
-    with pytest.raises(ValueError, match="vanishing lower-leg total"):
-        apply_cross_grain_reconciliation(
-            surface, ("control",), _SIGNATURES, _rule(controls.ALLOCATORS[name])
-        )
-
-
-def test_a_declaration_names_an_allocator() -> None:
-    assert sorted(controls.ALLOCATORS) == [
-        "proportional_fsum",
-        "scale_residual_to_largest",
-        "share_residual_to_largest",
-    ]
-    assert controls.allocator_named("proportional_fsum") is controls.proportional_fsum
-    with pytest.raises(ValueError, match="Unknown cross-grain allocator 'numpy_sum'"):
-        controls.allocator_named("numpy_sum")
-
-
-_SIGNATURES = {
-    "control": {"measurement": {"concept": "quantity"}},
-    "rows": {"measurement": {"concept": "quantity"}},
-}
-
-
-def _rule(allocator) -> CrossGrainRule:
-    return CrossGrainRule(
-        grain_precedence=("higher", "lower"),
-        signature_fields=("concept",),
-        bridges=(),
-        leg_of_area=lambda area: area[0],
-        parent_geography_legs={"P": ("P",)},
-        allocator=allocator,
-    )
-
-
-@pytest.mark.parametrize("name", sorted(controls.ALLOCATORS))
-def test_the_operator_runs_each_allocator(name: str) -> None:
-    allocator = controls.ALLOCATORS[name]
-    for seed in range(40):
-        values, parent = _block(seed)
-        surface = pd.DataFrame(
-            [("higher", "P", "control", parent)]
-            + [
-                ("lower", f"P{index}", "rows", value)
-                for index, value in enumerate(values.tolist())
-            ],
-            columns=["grain", "geography_id", "target_id", "value"],
-        )
-        reconciled, receipt = apply_cross_grain_reconciliation(
-            surface, ("control",), _SIGNATURES, _rule(allocator)
-        )
-        direct, factor, raw_sum = allocator(values, parent)
-        assert _bits(reconciled["value"].to_numpy()[1:]) == _bits(direct), seed
-        (leg,) = receipt["groups"][0]["legs"]
-        assert (leg["allocator"], leg["declared_factor"], leg["old_total"]) == (
-            name,
-            factor,
-            raw_sum,
-        )
 
 
 def test_sum_of_lower_rows_is_exactly_rounded() -> None:

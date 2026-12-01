@@ -182,7 +182,8 @@ products:
         names (default state,cd).
   - id: full
     description: As state, but the SOI rows are every state-bearing row at state and district level, the
-      congressional-district file included, with both vintages of each state concept.
+      congressional-district file included. Its district rows nest in the Historic Table 2 state row, as
+      in state_cd (microcosm#1760, ruled 27 Nov 2026).
     compiled:
     - id: snap
       families:
@@ -225,8 +226,10 @@ products:
       metadata:
         state_fips:
           present: true
+      rule: state_cd_district_shares
       rationale: An explicit opt-in that keeps every state-bearing SOI row. It does not fit in memory
-        on one 128 GB machine (microcosm#1728).
+        on one 128 GB machine (microcosm#1728). The Historic Table 2 state row is the parent of a district
+        row on every surface (ruled 27 Nov 2026), so the rule of state_cd nests the district rows here too.
     built:
     - id: population
       family: census_population

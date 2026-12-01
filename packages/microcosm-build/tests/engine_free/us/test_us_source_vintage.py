@@ -3,6 +3,11 @@
 The compile-level cases (a restamped W-2 tips amount ageing from TY2020, the
 refusals of an unreviewed or shadowing restamp) and the pinned-feed register
 check live in ``test_us_fiscal_targets.py`` beside the other W-2 aging tests.
+
+The register in force is empty since the feed re-pin to Chronicle 13294b93
+(microcosm#1760): every package there stamps its own tax year. The machinery
+stays for the next package that does not, so these tests install the five
+entries last reviewed (against c5e5bf8) as the register in force.
 """
 
 from __future__ import annotations
@@ -12,6 +17,7 @@ import json
 
 import pytest
 
+from microcosm.build.us_runtime import source_vintage
 from microcosm.build.us_runtime.source_vintage import (
     US_LATER_PERIOD_OBSERVATION_EXEMPTIONS,
     US_RESTAMPED_SOURCE_PACKAGES,
@@ -27,9 +33,27 @@ from microcosm.build.us_runtime.source_vintage import (
     source_vintage_corrections,
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
+from test_support.microcosm_build.us_restamp_register_c5e5bf8 import (
+    REVIEWED_AT_C5E5BF8,
+)
 
 _W2 = "soi-w2-statistics-2020"
-_W2_SHA = US_RESTAMPED_SOURCE_PACKAGES[_W2].source_sha256
+_W2_SHA = REVIEWED_AT_C5E5BF8[_W2].source_sha256
+
+
+@pytest.fixture(autouse=True)
+def _the_reviewed_register_in_force(monkeypatch):
+    monkeypatch.setattr(
+        source_vintage, "US_RESTAMPED_SOURCE_PACKAGES", REVIEWED_AT_C5E5BF8
+    )
+
+
+def test_the_register_in_force_is_empty_since_the_repin() -> None:
+    """No fact of the feed at 13294b93 is restamped, so no entry is in force."""
+
+    assert US_RESTAMPED_SOURCE_PACKAGES == {}
+
+
 _OTHER_SHA = "0" * 64
 _TIPS_2023 = (
     "irs_soi.ty2023.form_w2_social_security_tips.box_7_social_security_tips.amount"
@@ -168,16 +192,16 @@ def test_a_reviewed_exemption_admits_a_truthful_later_observation() -> None:
 
 
 def test_register_entries_describe_one_earlier_year_each() -> None:
-    assert set(US_RESTAMPED_SOURCE_PACKAGES) == {
+    assert set(REVIEWED_AT_C5E5BF8) == {
         "soi-w2-statistics-2020",
         "soi-congressional-district-2022",
         "soi-state-2022",
         "soi-ira-roth-contributions-2022",
         "soi-ira-traditional-contributions-2022",
     }
-    digests = [entry.source_sha256 for entry in US_RESTAMPED_SOURCE_PACKAGES.values()]
+    digests = [entry.source_sha256 for entry in REVIEWED_AT_C5E5BF8.values()]
     assert len(set(digests)) == len(digests)
-    for package_id, entry in US_RESTAMPED_SOURCE_PACKAGES.items():
+    for package_id, entry in REVIEWED_AT_C5E5BF8.items():
         assert entry.package_id == package_id
         assert entry.stamped_periods
         assert all(stamp > entry.data_year for stamp in entry.stamped_periods)

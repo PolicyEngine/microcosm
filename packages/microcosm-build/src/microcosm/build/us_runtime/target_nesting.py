@@ -44,7 +44,6 @@ from microcosm.build.cross_grain import (
     CrossGrainBridge,
     CrossGrainBridgeSelector,
     CrossGrainRule,
-    assert_leg_members,
     cross_grain_metadata,
     expand_bridge_selectors,
 )
@@ -55,7 +54,6 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     COUNTY_SOI,
     DISTRICT_SOI,
     load_us_cross_grain_declarations,
-    us_allocator_name,
     us_bridge_selector,
     us_county_soi_nesting,
     us_derivation,
@@ -117,7 +115,6 @@ def run_pass(
 
     declarations = load_us_cross_grain_declarations()
     control_grains = tuple(declarations["control_grains"])
-    allocator = us_allocator_name(pass_id)
     rule = CrossGrainRule(
         grain_precedence=tuple(declarations["grain_precedence"]),
         signature_fields=tuple(declarations["signature_fields"]),
@@ -129,7 +126,6 @@ def run_pass(
             if row.grain in control_grains
         },
         control_grains=control_grains,
-        allocator=None if allocator is None else controls.allocator_named(allocator),
     )
     outcomes, receipt = controls.reconcile_rows(
         rows,
@@ -257,7 +253,6 @@ def _record(pass_id: str, receipt: Mapping[str, Any]) -> None:
         receipts.append(
             {
                 "pass": pass_id,
-                "allocator": us_allocator_name(pass_id),
                 "operator_receipt": dict(receipt),
             }
         )
@@ -296,6 +291,15 @@ STATE_SURFACE = "state_surface"
 LOWER_FILE = "lower_file"
 #: The lower file's own state total, where it is the parent of its districts.
 LOWER_FILE_STATE = "lower_file_state"
+#: The fields of a concept identity, in its order. The district bridge
+#: selector pairs a higher and a lower target on these fields.
+IDENTITY_FIELDS = (
+    "source_measure_id",
+    "agi_lower_bound",
+    "agi_upper_bound",
+    "filing_status",
+    "eitc_child_count",
+)
 
 
 def crosswalk_district_sets(crosswalk: pd.DataFrame):
@@ -323,20 +327,28 @@ def _factor_summary(values: Sequence[float]) -> dict[str, float | int]:
     }
 
 
+def _identity_attributes(identity: tuple[str, ...]) -> dict[str, str]:
+    if len(identity) != len(IDENTITY_FIELDS):
+        raise ValueError(
+            f"A district SOI concept identity has {len(IDENTITY_FIELDS)} fields "
+            f"({IDENTITY_FIELDS}), got {identity!r}."
+        )
+    return dict(zip(IDENTITY_FIELDS, identity, strict=True))
+
+
 def district_soi_surface(
     soi_specs: Sequence,
     *,
     state_surface_predicate: Callable[[object], bool],
     crosswalk: pd.DataFrame,
     crosswalk_sha256: str | None,
-    level_bridges: Mapping[str, str],
     factor_band: float,
     concept_identity: Callable[[object], tuple[str, ...]],
     materializer_semantics: Callable[[object], tuple],
     is_lower_file_spec: Callable[[object], bool],
     closure_report: Callable[[Sequence], list[dict]],
 ) -> NestedSurface:
-    """Select and reconcile the ``state_cd`` SOI surface.
+    """Select and reconcile the SOI surface of state and district rows.
 
     Historic Table 2 supplies a state concept's level wherever it has that
     concept. The district file then supplies only each district's share of
@@ -344,22 +356,22 @@ def district_soi_surface(
     ties the two files, one bridge for each concept, and the operator divides
     each state row among its district rows. A state whose factor is outside
     the bridge's bound around the median across states is unbound: its
-    district rows leave the surface and the receipt names them.
+    district rows leave the surface and the receipt names them. A concept
+    that Historic Table 2 lacks in every state keeps the district file's own
+    state row as its parent.
 
     Args:
-        soi_specs: Every compiled ``irs_soi`` spec (the ``full`` surface).
+        soi_specs: Every compiled ``irs_soi`` spec of the surface.
         state_surface_predicate: The ``state`` mode's predicate; its specs
             (Historic Table 2) are the state surface.
         crosswalk: The 117th->119th CD crosswalk the compiler used; it names
             each state's source-plan and current-plan districts.
         crosswalk_sha256: Recorded in the receipt.
-        level_bridges: District-file-only measure -> sibling measure (until
-            the feed re-pin; see :func:`_bridged_state_parents`).
         factor_band: The bound as a ratio to the median factor: a state may
             sit between ``1 / factor_band`` and ``factor_band`` of it.
             Infinity turns the bound off.
         concept_identity: The published concept a spec measures, independent
-            of vintage.
+            of vintage, as the fields of :data:`IDENTITY_FIELDS`.
         materializer_semantics: Everything the SOI slice reads from a spec
             except its geography.
         is_lower_file_spec: Whether a spec comes from the district file.
@@ -382,9 +394,9 @@ def district_soi_surface(
 
     nesting = us_district_soi_nesting()
     state_level, district_level = us_pass_grains(DISTRICT_SOI)
-    defective = nesting.defective_lower_measures
     unparented = nesting.unparented_lower_measures
     excluded_states = nesting.excluded_legs
+    paired = nesting.paired_measure_ids
 
     source_districts, target_districts = crosswalk_district_sets(crosswalk)
     at_large_source_states = sorted(
@@ -413,9 +425,16 @@ def district_soi_surface(
         else:
             drop(spec, f"not_state_cd_geography:{level}")
 
+    # A Historic Table 2 row is keyed by the district file's id of its
+    # concept: the declared selector maps the ids that the files name
+    # differently.
     ht2_by_key = {}
     for spec in ht2_state:
-        key = (spec.metadata["state_fips"], concept_identity(spec))
+        identity = concept_identity(spec)
+        key = (
+            spec.metadata["state_fips"],
+            (paired.get(identity[0], identity[0]), *identity[1:]),
+        )
         if key in ht2_by_key:
             raise ValueError(
                 f"Two Historic Table 2 state specs measure {key}: "
@@ -438,9 +457,7 @@ def district_soi_surface(
         metadata = spec.metadata
         measure = str(metadata.get("source_measure_id"))
         state = str(metadata["state_fips"])
-        if measure in defective:
-            drop(spec, f"defective_cd_file_column:{measure}")
-        elif measure in unparented:
+        if measure in unparented:
             drop(spec, f"no_state_parent:{measure}")
         elif state in at_large_source_states:
             drop(spec, "at_large_on_source_plan")
@@ -450,14 +467,6 @@ def district_soi_surface(
             kept_cd_by_key[(state, concept_identity(spec))].append(spec)
 
     selector = bounded_selector(DISTRICT_SOI, factor_band)
-    bridged, bridge_factors, bridge_verdicts = _bridged_state_parents(
-        ht2_by_key,
-        cd_file_state_by_key,
-        kept_cd_by_key,
-        level_bridges=level_bridges,
-        limits=bound_limits(selector),
-        defective=defective,
-    )
 
     # The surface: for each block, its state row and its district rows.
     rows: list[SurfaceRow] = []
@@ -468,7 +477,6 @@ def district_soi_surface(
     targets: dict[str, dict[str, str]] = {}
     measurements: dict[str, str] = {}
     parent_source: dict[tuple, str] = {}
-    kept_cd_file_parents: set[str] = set()
     for key in sorted(kept_cd_by_key):
         state, identity = key
         children = sorted(
@@ -482,8 +490,7 @@ def district_soi_surface(
                 f"differently: {sorted(map(repr, semantics))}."
             )
         (child_semantics,) = semantics
-        identity_text = "|".join(identity)
-        lower_id = f"{LOWER_FILE}|{identity_text}"
+        lower_id = f"{LOWER_FILE}|{'|'.join(identity)}"
         state_area = geography_id(state_level, state)
         areas = [
             geography_id(district_level, child.metadata["congressional_district_geoid"])
@@ -496,22 +503,13 @@ def district_soi_surface(
         parent = ht2_by_key.get(key)
         basis, source = "historic_table_2", STATE_SURFACE
         if parent is None:
-            own = cd_file_state_by_key.get(key)
-            basis, source = "cd_file_state_total_bridged", LOWER_FILE_STATE
-            if own is None:
+            parent = cd_file_state_by_key.get(key)
+            basis, source = "cd_file_state_total", LOWER_FILE_STATE
+            if parent is None:
                 raise ValueError(
                     f"District concept {identity} in state {state} has no "
                     "state parent in either vintage."
                 )
-            if own.name not in bridged:
-                # The block leaves the surface before the pass, so the pass
-                # cannot check it. It must hold its members all the same.
-                assert_leg_members(lower_id, state_area, areas, members)
-                for child in children:
-                    drop(child, f"level_bridge_out_of_band:{identity[0]}")
-                continue
-            parent = bridged[own.name]
-            kept_cd_file_parents.add(parent.name)
         if parent_source.setdefault(identity, source) != source:
             raise ValueError(
                 f"District concept {identity} takes its state parent from "
@@ -523,16 +521,17 @@ def district_soi_surface(
                 f"State parent {parent.name} materializes differently from "
                 f"its district rows ({identity}, state {state})."
             )
-        higher_id = f"{source}|{identity_text}"
+        parent_identity = concept_identity(parent)
+        higher_id = f"{source}|{'|'.join(parent_identity)}"
         targets[higher_id] = {
             "source": source,
             "grain": state_level,
-            "identity": identity_text,
+            **_identity_attributes(parent_identity),
         }
         targets[lower_id] = {
             "source": LOWER_FILE,
             "grain": district_level,
-            "identity": identity_text,
+            **_identity_attributes(identity),
         }
         # The lower file's own state total has the measurement of its
         # district rows, so the operator ties them with no bridge.
@@ -611,22 +610,11 @@ def district_soi_surface(
 
     kept_cd_file_state = []
     for spec in cd_file_state:
-        measure = str(spec.metadata.get("source_measure_id"))
         key = (spec.metadata["state_fips"], concept_identity(spec))
-        if measure in defective:
-            drop(spec, f"defective_cd_file_column:{measure}")
-        elif key in ht2_by_key:
+        if key in ht2_by_key:
             drop(spec, "second_vintage_of_state_concept")
-        elif spec.name not in bridged:
-            drop(spec, f"level_bridge_out_of_band:{measure}")
         else:
-            kept_cd_file_state.append(bridged[spec.name])
-    missing_parents = kept_cd_file_parents - {spec.name for spec in kept_cd_file_state}
-    if missing_parents:
-        raise ValueError(
-            f"District-file state parents {sorted(missing_parents)[:5]} were "
-            "dropped while their district rows were kept."
-        )
+            kept_cd_file_state.append(spec)
 
     cd_specs = tuple(rebased[spec.name] for spec in cd_rows if spec.name in rebased)
     specs = (*ht2_state, *kept_cd_file_state, *cd_specs)
@@ -641,13 +629,12 @@ def district_soi_surface(
     receipt = {
         "vintage_rule": nesting.vintage_rule,
         "vintage_rule_description": (
-            "Historic Table 2 (TY2022) is the single vintage of every state "
-            "concept it carries. District-file (22incd.csv) district rows "
-            "keep only their within-state shares and are divided from that "
-            "parent by the shared cross-grain operator. Concepts only the "
-            "district file carries keep its own state row as their parent, "
-            "lifted onto the Historic Table 2 basis by a sibling concept's "
-            "ratio of the two files' state totals in the same state."
+            "Historic Table 2 is the single vintage of every state concept it "
+            "carries. District-file district rows keep only their "
+            "within-state shares and are divided from that parent by the "
+            "shared cross-grain operator. A concept that Historic Table 2 "
+            "lacks in every state keeps the district file's own state row as "
+            "its parent."
         ),
         "counts": {
             "historic_table_2_state": len(ht2_state),
@@ -658,19 +645,11 @@ def district_soi_surface(
         },
         "dropped": dict(sorted(dropped.items())),
         "dropped_examples": dict(sorted(dropped_examples.items())),
-        "defective_cd_file_measures": dict(defective),
         "unparented_cd_measures": dict(unparented),
         "excluded_cd_states": dict(excluded_states),
         "at_large_on_source_plan": at_large_source_states,
+        "paired_measure_ids": dict(paired),
         "bridge": bridge_receipt(DISTRICT_SOI, selector, unbound),
-        "level_bridges": dict(level_bridges),
-        "level_bridge_factor_by_measure": {
-            measure: _factor_summary(values)
-            for measure, values in sorted(bridge_factors.items())
-        },
-        "level_bridge_out_of_band": sorted(
-            bridge_verdicts, key=lambda row: (row["concept"], row["state_fips"])
-        ),
         "factor_by_measure": {
             measure: _factor_summary(values)
             for measure, values in sorted(factors_by_measure.items())
@@ -695,146 +674,6 @@ def district_soi_surface(
     return NestedSurface(
         specs=specs, receipt=receipt, operator_receipt=operator_receipt
     )
-
-
-def _bridged_state_parents(
-    ht2_by_key: Mapping[tuple, Any],
-    cd_file_state_by_key: Mapping[tuple, Any],
-    kept_cd_by_key: Mapping[tuple, Sequence],
-    *,
-    level_bridges: Mapping[str, str],
-    limits: tuple[float, float],
-    defective: Mapping[str, str],
-) -> tuple[dict[str, Any], dict[str, list[float]], list[dict]]:
-    """The state parents of the concepts that only the district file has.
-
-    **Until the feed re-pin** (microcosm#1760). On the pinned feed, Historic
-    Table 2 lacks six concepts that the district file has. Their state parent
-    is the district file's own state row, lifted onto the Historic Table 2
-    basis by a sibling concept that both files carry: the row is multiplied by
-    the sibling's Historic Table 2 level over its district-file level in the
-    same state. The sibling is trusted only if that ratio, and the factor of
-    its own district block, sit within ``limits`` of their medians across
-    states: the lowest and the highest ratio to the median that the bound of
-    the district bridge allows. After the re-pin Historic Table 2 holds the
-    six parents, and this function and ``level_bridges`` go.
-
-    Returns the lifted state rows by name, the factors by measure, and the
-    verdicts that refused a sibling.
-    """
-
-    def by_identity(
-        ratios: Mapping[tuple, float], *, positive_only: bool
-    ) -> dict[tuple, float]:
-        grouped: dict[tuple, list[float]] = defaultdict(list)
-        for block_key, ratio in ratios.items():
-            if math.isfinite(ratio) and (ratio > 0 or not positive_only):
-                grouped[_identity_of_block(block_key)].append(ratio)
-        return {
-            identity: float(np.median(values)) for identity, values in grouped.items()
-        }
-
-    vintage_ratio: dict[tuple, float] = {}
-    for key in ht2_by_key.keys() & cd_file_state_by_key.keys():
-        higher = float(ht2_by_key[key].value)
-        lower = float(cd_file_state_by_key[key].value)
-        vintage_ratio[key] = (
-            higher / lower if lower != 0.0 and (higher > 0) == (lower > 0) else math.nan
-        )
-    median_ratio = by_identity(vintage_ratio, positive_only=False)
-    block_factor: dict[tuple, float] = {}
-    for key, block in kept_cd_by_key.items():
-        parent = ht2_by_key.get(key)
-        child_sum = controls.sum_of_lower_rows(spec.value for spec in block)
-        if parent is not None and child_sum != 0.0:
-            block_factor[key] = float(parent.value) / child_sum
-    median_factor = by_identity(block_factor, positive_only=True)
-    verdicts: list[dict] = []
-
-    def trusted(
-        sibling_key: tuple, ratio: float, median: float, measure: str, verdict: str
-    ) -> bool:
-        relative = ratio / median if math.isfinite(ratio) and median else math.nan
-        ok = math.isfinite(relative) and limits[0] <= relative <= limits[1]
-        if not ok:
-            verdicts.append(
-                {
-                    "state_fips": sibling_key[0],
-                    "measure": measure,
-                    "concept": _identity_of_block(sibling_key)[0],
-                    "verdict": verdict,
-                    "ratio": ratio,
-                    "median_ratio": median,
-                    "relative": relative,
-                }
-            )
-        return ok
-
-    bridged: dict[str, Any] = {}
-    factors: dict[str, list[float]] = defaultdict(list)
-    for key, spec in sorted(cd_file_state_by_key.items()):
-        state, identity = key
-        measure = identity[0]
-        if key in ht2_by_key or measure in defective:
-            continue
-        sibling = level_bridges.get(measure)
-        if sibling is None:
-            raise ValueError(
-                f"District-file-only concept {measure!r} has no level bridge; "
-                "register a sibling measure in the level bridges of "
-                "us/cross_grain_declarations.json before binding it."
-            )
-        sibling_key = (state, (sibling, *identity[1:]))
-        ht2_sibling = ht2_by_key.get(sibling_key)
-        cd_sibling = cd_file_state_by_key.get(sibling_key)
-        if ht2_sibling is None or cd_sibling is None or float(cd_sibling.value) == 0:
-            raise ValueError(
-                f"Level bridge {measure} -> {sibling} in state {state} needs "
-                "the sibling's state total in both files."
-            )
-        factor = float(ht2_sibling.value) / float(cd_sibling.value)
-        # A sign conflict is a data defect, not a level disagreement.
-        if not (math.isfinite(factor) and factor > 0.0):
-            raise ValueError(
-                f"Level bridge {measure} -> {sibling} in state {state} has "
-                f"factor {factor}."
-            )
-        ok = trusted(
-            sibling_key,
-            factor,
-            median_ratio.get(_identity_of_block(sibling_key), math.nan),
-            measure,
-            "sibling_vintage_ratio",
-        )
-        if sibling_key in block_factor:
-            ok = (
-                trusted(
-                    sibling_key,
-                    block_factor[sibling_key],
-                    median_factor.get(_identity_of_block(sibling_key), math.nan),
-                    measure,
-                    "sibling_factor",
-                )
-                and ok
-            )
-        if not ok:
-            continue
-        value = float(spec.value) * factor
-        bridged[spec.name] = replace(
-            spec,
-            value=value,
-            signed=value < 0.0,
-            metadata={
-                **spec.metadata,
-                **cross_grain_metadata(
-                    value_before=spec.value,
-                    factor=factor,
-                    control=f"level_bridge:{sibling}",
-                ),
-            },
-        )
-        factors[measure].append(factor)
-    return bridged, factors, verdicts
 
 
 def district_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
@@ -873,12 +712,6 @@ def district_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
             }
         )
     return report
-
-
-def _identity_of_block(key: tuple) -> tuple:
-    """The concept identity of a (state, identity) block key."""
-
-    return key[1]
 
 
 # ---------------------------------------------------------------------------

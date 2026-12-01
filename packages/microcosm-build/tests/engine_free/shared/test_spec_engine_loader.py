@@ -46,8 +46,11 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # passing its workers a lock-file check record, move it again.
     # #931's additions to stochastic_assignment move it again.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+    # microcosm#1760's feed re-pin moves it again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
     assert first.spec_sha256 == (
-        '7828d622ccf20a7a4f568be9292db0ba060b89bf5a179f1633e020889720322e'
+        '3a905875bde0f85c3451c342f62e2009d696bdceeced21b1df4d0ce69e88bdf5'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

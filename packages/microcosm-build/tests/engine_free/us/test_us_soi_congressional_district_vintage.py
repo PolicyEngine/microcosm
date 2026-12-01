@@ -728,8 +728,10 @@ def test_pinned_feed_district_match_is_unchanged_fact_by_fact() -> None:
     ``.congressional_district_2022.`` literal it replaced, fact by fact, so
     neither guard moves a target. It also agrees with the release tools'
     vintage-free spec prefix on every SOI fact's record-set spec id. The
-    column register drops district facts only, and every district PTC
-    amount (microcosm#1038)."""
+    column register drops district facts only (microcosm#1038). Since the
+    feed re-pin to Chronicle 13294b93 the district file reads the PTC from
+    its own column, and the deferred district measures drop every district
+    PTC amount instead (microcosm#1760)."""
     tool = _load_tool("build_us_target_parity_manifest")
     feed_path = tool.DEFAULT_FEED_PATH
     if not feed_path.exists():
@@ -753,7 +755,11 @@ def test_pinned_feed_district_match_is_unchanged_fact_by_fact() -> None:
         excluded = fiscal_targets._is_source_column_concept_exclusion(fact)
         assert is_cd or not excluded, record_set_id
         if is_cd and measure_id == "premium_tax_credit_amount":
-            assert excluded, fiscal_targets._source_record_id(fact)
+            assert (
+                excluded
+                or measure_id
+                in fiscal_targets.US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
+            ), fiscal_targets._source_record_id(fact)
         spec_id = fiscal_targets._str_at(fact, "layout", "record_set_spec_id")
         if fiscal_targets._source_name(fact) == "irs_soi" and spec_id:
             assert spec_id.startswith("irs_soi.congressional_district_") is is_cd

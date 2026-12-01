@@ -435,8 +435,11 @@ EXPECTED_HASHES = {
     # move both again; stable_identity_uniforms, the one function the US
     # keyed draws call, is unchanged, so no draw changes.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
-    "seed_map": 'ace6d76ea8a91ed8f8acb76cea9763d5057df5b2e157460a95ce104210be0637',
-    "seed_protocol": '54a6b01b7b225976f5c8ebf5b8a6c80385b741a7a684861e67c4b0cfe986456b',
+    # microcosm#1760's feed re-pin moves both again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
+    "seed_map": '9ca80acf09d8c04d0035b8881cfdb6c2bc99e834a9c26e1281ffd0f455d318c7',
+    "seed_protocol": '6859a6e4c4d2d180e8ced2cfe27b061983bfda7ba5e3e410e6b77c1d099a30e0',
     "source_manifest": '777ba41a83bf75ee00937f694a08208e93dcd7c91c9d096d316affd67d424267',
     "take_up": 'ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c',
     "tail": 'f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936',

@@ -3730,7 +3730,7 @@ def _soi_target_role(fact: object, measure_id: str) -> str:
             "actc_amount": "refundable_ctc_total",
             "ctc_amount": "ctc_total",
             "charitable_amount": "charitable_deduction_total",
-            "mortgage_interest_paid_amount": "interest_deduction_total",
+            "interest_paid_deduction_amount": "interest_deduction_total",
             "itemized_deductions_amount": "itemized_deduction_total",
             "limited_state_local_taxes_amount": "salt_deduction_total",
             "medical_dental_expense_amount": "medical_expense_deduction_total",

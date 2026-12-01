@@ -1,9 +1,12 @@
-"""The allocator hook of the cross-grain operator (microcosm#1760).
+"""The cross-grain operator of this branch against the one on main (microcosm#1760).
 
-``CrossGrainRule.allocator`` lets a country declare how one control's value is
-divided among its lower rows. The UK declares none, and the UK graph hashes
-``cross_grain.py``, so the hook must leave the standing rule as it was: the
-same values bit for bit, the same receipts and the same refusals.
+This branch adds the general model to the operator: the bound of a bridge
+around one or the median, the members of a leg and the bridge selector
+(``test_cross_grain_model.py``). The UK declares none of them, and the UK graph
+hashes ``cross_grain.py``, so a call without them must give what the operator
+on main gives: the same values bit for bit, the same receipts and the same
+refusals. (Until the feed re-pin the branch also had an allocator hook, which
+let the US keep the bytes of its old code; it went with the re-pin.)
 
 ``test_support/microcosm_build/cross_grain_reference.py`` is the module as it
 stands on ``main`` at ``dc77fa312``, without this branch; its sha256 is pinned
@@ -15,7 +18,7 @@ of the operator compared with the reference copy: those tests hold the shapes
 that the seeded surfaces lack (a bridge valued for each geography, rows that
 bind nothing, reviewed unbound targets, partitions). When the standing rule
 changes on purpose, delete the reference copy and the tests that read it:
-they prove only that the hook changed nothing.
+they prove only that the branch changed nothing for such a call.
 """
 
 from __future__ import annotations
@@ -33,13 +36,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from microcosm.build import cross_grain
 from microcosm.build.cross_grain import (
     CrossGrainBridge,
     CrossGrainRule,
-    apply_cross_grain_reconciliation,
 )
 from test_support.microcosm_build import cross_grain_reference
 from test_support.paths import paths_for
@@ -50,19 +51,16 @@ _TEST_PATHS = paths_for("microcosm-build")
 REFERENCE_SHA256 = "7a0d12ed08df8f9f30823ea4e6ba88ff2869c4da074ac98d187d6ebafa112779"
 
 #: What this branch changed or added in the module; everything else is the
-#: reference, source line for source line. The allocator is the first two of
-#: each set. The rest is the general model (``test_cross_grain_model.py``):
-#: the bound of a bridge, the members of a leg and the bridge selector.
+#: reference, source line for source line: the general model
+#: (``test_cross_grain_model.py``), the bound of a bridge, the members of a
+#: leg and the bridge selector.
 CHANGED = {
-    "CrossGrainRule",
     "_reconcile_cross_grain_surface_with_control_receipts",
     "CrossGrainBridge",
     "apply_cross_grain_reconciliation",
     "_validate_rule",
 }
 ADDED = {
-    "_allocation",
-    "_allocator_name",
     "CrossGrainBridgeSelector",
     "expand_bridge_selectors",
     "_selects",
@@ -78,7 +76,7 @@ ADDED = {
 _LEGS = ("E", "W", "S", "N")
 
 
-def test_the_reference_copy_is_the_operator_before_the_hook() -> None:
+def test_the_reference_copy_is_the_operator_on_main() -> None:
     path = (
         _TEST_PATHS.repository
         / "test_support"
@@ -260,7 +258,7 @@ def _outcome(module, case, *, check_factor_bounds: bool):
     )
 
 
-def test_the_default_path_is_the_operator_before_the_hook_bit_for_bit() -> None:
+def test_the_default_path_is_the_operator_on_main_bit_for_bit() -> None:
     outcomes = {"reconciled": 0, "refused": 0}
     rescaled_legs = 0
     for seed in range(400):
@@ -400,14 +398,11 @@ def _uses_a_general_option(arguments) -> bool:
 
     rules = [value for value in arguments if isinstance(value, CrossGrainRule)]
     return any(
-        rule.allocator is not None
-        or any(
-            bridge.min_factor_shift is not None
-            or bridge.shift_around != "one"
-            or bridge.out_of_bound != "refuse"
-            for bridge in rule.bridges
-        )
+        bridge.min_factor_shift is not None
+        or bridge.shift_around != "one"
+        or bridge.out_of_bound != "refuse"
         for rule in rules
+        for bridge in rule.bridges
     )
 
 
@@ -535,114 +530,3 @@ def test_the_operators_own_tests_give_the_reference_results(monkeypatch) -> None
         "bounds not checked",
     ):
         assert stats[shape] >= 1, shape
-
-
-def _fsum_allocator(raw_values, parent_value):
-    raw_sum = math.fsum(raw_values.tolist())
-    factor = 1.0 if raw_sum == 0.0 else parent_value / raw_sum
-    return raw_values * factor, factor, raw_sum
-
-
-def _rule(allocator=None) -> CrossGrainRule:
-    return CrossGrainRule(
-        grain_precedence=("country", "constituency"),
-        signature_fields=("concept", "entity", "map_to", "filters"),
-        bridges=(),
-        leg_of_area=lambda area: area[0],
-        parent_geography_legs={"UK": ("E", "W")},
-        allocator=allocator,
-    )
-
-
-def _surface(values) -> pd.DataFrame:
-    return pd.DataFrame(
-        [("country", "UK", "national", 120.0)]
-        + [
-            ("constituency", f"E{index}", "local", value)
-            for index, value in enumerate(values)
-        ],
-        columns=["grain", "geography_id", "target_id", "value"],
-    )
-
-
-_SIGNATURES = {"national": _signature("households"), "local": _signature("households")}
-
-
-def test_an_allocator_divides_the_control_and_the_receipt_names_it() -> None:
-    seen = []
-
-    def allocator(raw_values, parent_value):
-        seen.append((raw_values.tolist(), parent_value))
-        return _fsum_allocator(raw_values, parent_value)
-
-    surface = _surface([40.0, 20.0])
-    reconciled, receipt = apply_cross_grain_reconciliation(
-        surface, ("national",), _SIGNATURES, _rule(allocator)
-    )
-
-    # The rows arrive in surface order with the control's value.
-    assert seen == [([40.0, 20.0], 120.0)]
-    assert reconciled["value"].tolist() == [120.0, 80.0, 40.0]
-    (leg,) = receipt["groups"][0]["legs"]
-    assert leg["old_total"] == 60.0
-    assert leg["declared_factor"] == 2.0
-    assert leg["new_total"] == 120.0
-    assert leg["allocator"] == "allocator"
-
-
-def test_the_standing_rule_writes_no_allocator_key() -> None:
-    _reconciled, receipt = apply_cross_grain_reconciliation(
-        _surface([40.0, 20.0]), ("national",), _SIGNATURES, _rule()
-    )
-    (leg,) = receipt["groups"][0]["legs"]
-    assert "allocator" not in leg
-
-
-def test_an_allocator_can_differ_from_the_numpy_sum_in_the_last_bit() -> None:
-    """Why the hook exists: an exactly rounded sum is another factor."""
-
-    rng = np.random.default_rng(1760)
-    for _attempt in range(200):
-        values = rng.lognormal(mean=10.0, sigma=2.0, size=37)
-        if math.fsum(values.tolist()) != float(values.sum()):
-            break
-    else:
-        pytest.fail("no draw separated fsum from the numpy sum")
-    surface = _surface(values.tolist())
-    standing, _ = apply_cross_grain_reconciliation(
-        surface, ("national",), _SIGNATURES, _rule()
-    )
-    allocated, receipt = apply_cross_grain_reconciliation(
-        surface, ("national",), _SIGNATURES, _rule(_fsum_allocator)
-    )
-    assert (
-        standing["value"].to_numpy().tobytes()
-        != allocated["value"].to_numpy().tobytes()
-    )
-    (leg,) = receipt["groups"][0]["legs"]
-    assert leg["old_total"] == math.fsum(values.tolist())
-    np.testing.assert_array_equal(
-        allocated["value"].to_numpy()[1:],
-        values * (120.0 / math.fsum(values.tolist())),
-    )
-
-
-@pytest.mark.parametrize(
-    ("allocator", "message"),
-    [
-        (lambda raw, parent: (raw * 0.0, 1.0, 0.0), "vanishing lower-leg total"),
-        (lambda raw, parent: (-raw, -1.0, float(raw.sum())), "opposite-signed"),
-        (lambda raw, parent: (raw, 1.0, float(raw.sum())), "off its control"),
-        (lambda raw, parent: (raw[:1], 2.0, float(raw.sum())), "returned"),
-        (
-            lambda raw, parent: (raw * math.nan, 2.0, float(raw.sum())),
-            "non-finite reconciled total",
-        ),
-        (lambda raw, parent: (raw * 2.0, math.inf, float(raw.sum())), "non-finite"),
-    ],
-)
-def test_the_operators_refusals_apply_to_an_allocator(allocator, message) -> None:
-    with pytest.raises(ValueError, match=message):
-        apply_cross_grain_reconciliation(
-            _surface([40.0, 20.0]), ("national",), _SIGNATURES, _rule(allocator)
-        )

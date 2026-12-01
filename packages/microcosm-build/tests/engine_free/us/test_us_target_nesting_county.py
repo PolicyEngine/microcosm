@@ -8,16 +8,24 @@ shared cross-grain operator (``microcosm.build.cross_grain``), through
 (``acs_household_surface``). These tests hold the tool functions to verbatim
 copies of the code they replace
 (``test_support/microcosm_build/us_target_nesting_reference.py``) on seeded
-random blocks: the same specs in the same order, the same value bits, the same
-parent, value before and members under the operator's metadata keys, and the
-same receipt. Where the old code refused, the new code refuses: with the same
-text when the adapter refuses, and with the operator's text when the operator
-does.
+random blocks: the same specs in the same order, the same parent, value before
+and members under the operator's metadata keys, and the same receipt. Where
+the old code refused, the new code refuses: with the same text when the
+adapter refuses, and with the operator's text when the operator does.
+
+Until the feed re-pin (microcosm#1760, step 3) each pass kept the old code's
+summation and residual steps through a declared allocator, so the values were
+the same bit for bit. The allocators went with the re-pin, as ruled: the
+operator's own rule divides every control (each row times the control over
+the rows' sum). So a value, and a float the receipt computes from values, is
+held to the old one within a relative 1e-12 (the last bits); every other field
+is held exactly.
 
 The seeded blocks are synthetic. Two tests at the end read the real inputs:
 the pinned feed, the pinned PUMA ladder and the pinned county facts file
 (``us/chronicle_county_facts.json``). They hold the county rows of those
-inputs to the old code, and they pin the bytes of the rows. They run only
+inputs to the old code in the same way, and they pin the bytes of the rows.
+They run only
 when ``MICROCOSM_US_CHRONICLE_FACTS``, ``MICROCOSM_US_PUMA_LADDER_ARTIFACT``
 and ``MICROCOSM_US_CHRONICLE_COUNTY_FACTS`` name those files, because the
 county facts file (922 MB) is not a test input on every machine.
@@ -31,7 +39,6 @@ import importlib.util
 import json
 import math
 import os
-import struct
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -84,8 +91,24 @@ def county(local_tool):
     return local_tool.county_surface
 
 
-def _bits(values) -> bytes:
-    return b"".join(struct.pack("<d", float(value)) for value in values)
+#: How far a value may move from the old code's: its last bits.
+_REL = 1e-12
+
+
+def _close(new, old) -> bool:
+    """Equal, but a float within ``_REL`` of the other (recursively)."""
+
+    if isinstance(new, float) and isinstance(old, float):
+        if math.isnan(new) or math.isnan(old):
+            return math.isnan(new) and math.isnan(old)
+        return math.isclose(new, old, rel_tol=_REL, abs_tol=1e-300)
+    if isinstance(new, dict) and isinstance(old, dict):
+        return list(new) == list(old) and all(_close(new[key], old[key]) for key in new)
+    if isinstance(new, list | tuple) and isinstance(old, list | tuple):
+        return len(new) == len(old) and all(
+            _close(a, b) for a, b in zip(new, old, strict=True)
+        )
+    return new == old
 
 
 _OLD_KEYS = "state_county_"
@@ -93,13 +116,13 @@ _NEW_KEYS = "cross_grain_"
 
 
 def _plain_image(spec, prefix: str) -> tuple:
-    """Everything a spec holds but its nesting keys, with the value's bits."""
+    """Everything a spec holds but its nesting keys, with its value."""
 
     fields = {
         field.name: getattr(spec, field.name) for field in dataclasses.fields(spec)
     }
     return (
-        struct.pack("<d", spec.value),
+        float(spec.value),
         [item for item in spec.metadata.items() if not item[0].startswith(prefix)],
         {
             name: value
@@ -137,7 +160,7 @@ def _new_nesting(spec) -> tuple | None:
     )
 
 
-def _receipt_image(receipt: dict, *, old: bool) -> str:
+def _receipt_image(receipt: dict, *, old: bool) -> dict:
     """The receipt without what only one side writes.
 
     The old blocks hold ``share_sum``, the float sum of the shares (one, or
@@ -151,17 +174,16 @@ def _receipt_image(receipt: dict, *, old: bool) -> str:
             {key: value for key, value in block.items() if key != "share_sum"}
             for block in receipt["blocks"]
         ]
-    return json.dumps(image, indent=1)
+    return json.loads(json.dumps(image))
 
 
 def _assert_same_surface(new, old, pass_id: str, seed: int) -> None:
-    assert [
-        (_plain_image(spec, _NEW_KEYS), _new_nesting(spec)) for spec in new.specs
-    ] == [(_plain_image(spec, _OLD_KEYS), _old_nesting(spec)) for spec in old.specs], (
-        seed
-    )
-    assert _receipt_image(new.receipt, old=False) == _receipt_image(
-        old.receipt, old=True
+    assert _close(
+        [(_plain_image(spec, _NEW_KEYS), _new_nesting(spec)) for spec in new.specs],
+        [(_plain_image(spec, _OLD_KEYS), _old_nesting(spec)) for spec in old.specs],
+    ), seed
+    assert _close(
+        _receipt_image(new.receipt, old=False), _receipt_image(old.receipt, old=True)
     ), seed
     assert new.receipt["bridge"]["bridge_id"] == pass_id
     assert new.receipt["bridge"]["unbound"] == []
@@ -266,7 +288,7 @@ def _population_image(result) -> tuple:
     return (
         list(result),
         {
-            level: (list(cells), _bits(cells.values()))
+            level: (list(cells), [float(value) for value in cells.values()])
             for level, cells in result.items()
         },
     )
@@ -284,7 +306,7 @@ def test_county_populations_are_the_old_populations_on_random_ladders(county) ->
         if new[0] == "refused":
             texts[_assert_same_refusal(new, old, seed)] += 1
         else:
-            assert _population_image(new[1]) == _population_image(old[1]), seed
+            assert _close(_population_image(new[1]), _population_image(old[1])), seed
             cells += len(new[1]["county"])
         outcomes[new[0]] += 1
         # Without the county level the populations pass through untouched.
@@ -723,11 +745,13 @@ def test_each_county_pass_records_the_operators_receipt(county) -> None:
         acs = county.acs_household_surface(acs_facts, acs_populations)
     finally:
         target_nesting.stop_nesting_receipts()
-    assert [(entry["pass"], entry["allocator"]) for entry in recorded] == [
-        (declarations.COUNTY_POPULATION, "scale_residual_to_largest"),
-        (declarations.COUNTY_SOI, "share_residual_to_largest"),
-        (declarations.COUNTY_ACS_HOUSEHOLDS, "share_residual_to_largest"),
+    assert [entry["pass"] for entry in recorded] == [
+        declarations.COUNTY_POPULATION,
+        declarations.COUNTY_SOI,
+        declarations.COUNTY_ACS_HOUSEHOLDS,
     ]
+    # Every pass divides its controls by the operator's own rule.
+    assert not [entry for entry in recorded if "allocator" in entry]
     for entry, blocks in zip(
         recorded[1:], (soi.receipt["blocks"], acs.receipt["blocks"]), strict=True
     ):
@@ -761,10 +785,10 @@ _COUNTY_FACTS_ENV = "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"
 #: The county rows on the pinned inputs: their counts, and the sha256 of the
 #: rows as a registry file writes them (keys in insertion order), of the
 #: populations (county code and the bits of the value) and of the receipts.
-#: Measured on the code of microcosm#1760 after the county rows took the
-#: operator's metadata keys.
-#: ``test_the_pinned_county_rows_are_the_old_rows`` holds the same rows to
-#: the code before that: the same values, bit for bit.
+#: Measured on the code of microcosm#1760 after the feed re-pin, when the
+#: allocators went. ``test_the_pinned_county_rows_are_the_old_rows`` holds the
+#: same rows to the code before microcosm#1760: the same values to the last
+#: bits.
 PINNED_COUNTY_ROWS: dict[str, object] = {
     "population_county_fips": {
         "counties": 3143,
@@ -776,12 +800,12 @@ PINNED_COUNTY_ROWS: dict[str, object] = {
     },
     "soi": {
         "rows": 6286,
-        "rows_sha256": "dce48ac26c326d3c11c01908a7a9ad3aa6fc43b88acf87037fc85271b9ddaf46",
-        "receipt_sha256": "3f2e1ae71564973455aff2c882af482e2ae88ce3aa47eb653e0b434e2e439e45",
+        "rows_sha256": "55920d43497f0b661c03583002cd57c35c18c4262cd31df37feb64327e4c066a",
+        "receipt_sha256": "185b9405ca0c77ac2d7b6482b8a5db81dd2e4b68e8eea7fa5127feeecb8b0fb9",
     },
     "households": {
         "rows": 3195,
-        "rows_sha256": "ad642af8198354d8508e6d581a6028fc89c8beac6d9339021cdce9fee2df3430",
+        "rows_sha256": "39727191abc0f750e562772c0acde7fef4e825cb627ab276abefa8ee3f0ed613",
         "receipt_sha256": "8646315a07cb55789cb3a4d0c37fef0776d25d19f91096018a64fcc3fd73c01d",
     },
 }
@@ -807,7 +831,7 @@ def pinned_county(local_tool):
 
     paths = {}
     for name, what in (
-        ("MICROCOSM_US_CHRONICLE_FACTS", "the pinned 41b2fb2 feed"),
+        ("MICROCOSM_US_CHRONICLE_FACTS", "the pinned 13294b9 feed"),
         ("MICROCOSM_US_PUMA_LADDER_ARTIFACT", "the pinned PUMA ladder"),
         (_COUNTY_FACTS_ENV, "the pinned county facts file"),
     ):
@@ -853,11 +877,11 @@ def pinned_county(local_tool):
 
 
 def test_the_pinned_county_rows_are_the_old_rows(pinned_county) -> None:
-    """On the real inputs: the old rows and value bits, under the new keys."""
+    """On the real inputs: the old rows and values, under the new keys."""
 
     for column in _COUNTY_COLUMNS:
         new, old = pinned_county.populations[column]
-        assert _population_image(new) == _population_image(old), column
+        assert _close(_population_image(new), _population_image(old)), column
     _assert_same_surface(*pinned_county.soi, declarations.COUNTY_SOI, 0)
     _assert_same_surface(*pinned_county.acs, declarations.COUNTY_ACS_HOUSEHOLDS, 0)
     # The declared bound of the county bridge unbinds no leg on these inputs

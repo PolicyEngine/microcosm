@@ -42,36 +42,37 @@ _TEST_PATHS = paths_for("microcosm-build")
 #: ``ledger_geography_level`` and the ladder's ``geography_level``.
 US_LEVELS = {"country", "state", "congressional_district", "county"}
 
-#: Each surface on the pinned 41b2fb2 feed: (count, TargetRegistry.version).
-#: The ``state_cd`` version was measured again for microcosm#1760: its
-#: district rows carry the metadata keys of the shared cross-grain operator
-#: (``cross_grain_*`` in place of ``state_cd_*``), and the version reads the
-#: metadata. Its count and every value are as before
-#: (``test_us_target_nesting_district.py`` holds the values bit for bit).
+#: Each surface on the pinned feed: (count, TargetRegistry.version).
+#: Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760).
+#: The district file there has no state or US row of its own, its newly read
+#: measures are deferred, Historic Table 2 carries the state rows of
+#: charitable contributions and the QBI deduction, and ``full`` nests its
+#: district rows in the Historic Table 2 state row as ``state_cd`` does, so the
+#: two give the same SOI rows.
 PINNED_NATIONAL = {
-    "full": (31_748, "4cc4cfb7a147"),
-    "national_state": (6_102, "4dfe25b1238a"),
+    "full": (28_116, "b7c55cc9d809"),
+    "national_state": (6_316, "bfd10d9474d8"),
 }
 PINNED_LOCAL = {
-    "state": (4_380, "0ee16ca42be5"),
-    "totals": (255, "c6a0f757c0bc"),
-    "full": (29_977, "b6c71f2e8505"),
-    "state_cd": (26_425, "ae571a61e56a"),
-    "state_county": (4_380, "0ee16ca42be5"),
+    "state": (4_584, "b0a331288fb8"),
+    "totals": (255, "90e0995f7349"),
+    "full": (25_463, "f2939cd70eee"),
+    "state_cd": (25_463, "f2939cd70eee"),
+    "state_county": (4_584, "b0a331288fb8"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
 #: No local mode keeps a country row. The ``state`` and ``state_county``
 #: modes also leave out every district row of IRS SOI: the district file's
-#: rows, and the 324 district rows of the Historic Table 2 record set.
+#: rows (50 bound measures x 436 districts).
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
-    ("irs_soi", "country"): 441,
+    ("irs_soi", "country"): 402,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
     **_COUNTRY_ROWS_LEFT_OUT,
-    ("irs_soi", "congressional_district"): 22_996,
+    ("irs_soi", "congressional_district"): 21_800,
 }
 PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state": _STATE_ROWS_LEFT_OUT,
@@ -81,8 +82,7 @@ PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state_county": _STATE_ROWS_LEFT_OUT,
 }
 #: The national_state surface by family and level: every compiled family's
-#: country and state rows; the district file's 49 country and 2,601 state
-#: rows and every district row are out.
+#: country and state rows; every district row is out.
 PINNED_NATIONAL_STATE_CENSUS = {
     ("bea", "country"): 2,
     ("cbo", "country"): 5,
@@ -96,8 +96,8 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 392,
-    ("irs_soi", "state"): 4_227,
+    ("irs_soi", "country"): 402,
+    ("irs_soi", "state"): 4_431,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
     ("ssa", "state"): 102,
@@ -106,11 +106,12 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("usda_snap", "state"): 102,
 }
 #: The local default with the PUMA ladder's state and district totals
-#: (--geographies state,cd): microcosm#1728's 4,867.
+#: (--geographies state,cd): microcosm#1728's 4,867, and 5,071 since the feed
+#: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more).
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (4_867, "69b952ef181f")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_071, "06da62738466")
 
 
 def _load_tool(name: str):
@@ -548,7 +549,9 @@ def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) ->
         assert left_out == PINNED_LOCAL_LEVELS_LEFT_OUT[mode], mode
         assert len(left_out) == len(surface.levels_left_out), mode
         assert surface.soi_receipt["soi_mode"] == mode
-        if mode != "state_cd":
+        # ``state_cd`` and ``full`` run the district rule, whose receipt
+        # counts its rows by kind.
+        if mode not in ("state_cd", "full"):
             soi = sum(spec.family == "irs_soi" for spec in specs)
             assert surface.soi_receipt["counts"] == {"total": soi}
 
@@ -561,7 +564,7 @@ def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) ->
     )
 
 
-def test_pinned_feed_local_default_with_ladder_population_is_4867(
+def test_pinned_feed_local_default_with_ladder_population_is_pinned(
     pinned_compile, local_tool
 ) -> None:
     """Runs when ``MICROCOSM_US_PUMA_LADDER_ARTIFACT`` names the pinned ladder."""

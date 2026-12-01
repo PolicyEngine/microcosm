@@ -65,9 +65,9 @@ def _district_soi_nesting():
 
     ``us/cross_grain_declarations.json`` holds them with their reasons: the
     bridge between Historic Table 2 and the district file with its bound, the
-    registers of defective, unparented and excluded district measures, and
-    the level bridges that stay until the feed re-pin. The names below are
-    those choices under the names this module always had.
+    measure ids that the bridge pairs, and the registers of unparented
+    district measures and excluded legs. The names below are those choices
+    under the names this module always had.
     """
 
     from microcosm.build.us_runtime.cross_grain_declarations import (
@@ -98,17 +98,15 @@ NESTING_KEYS = (
 )
 #: How the ``state_cd`` surface resolves the two vintages of a state concept.
 STATE_CD_VINTAGE_RULE = _DISTRICT_SOI_NESTING.vintage_rule
-#: District-file measures that read the wrong IRS column (microcosm#1038).
-STATE_CD_DEFECTIVE_CD_FILE_MEASURES: Mapping[str, str] = dict(
-    _DISTRICT_SOI_NESTING.defective_lower_measures
-)
 #: District-file measures with no state parent in either vintage.
 STATE_CD_UNPARENTED_CD_MEASURES: Mapping[str, str] = dict(
     _DISTRICT_SOI_NESTING.unparented_lower_measures
 )
-#: District-file-only concepts and the sibling concept that bridges their
-#: state level onto the Historic Table 2 basis (until the feed re-pin).
-STATE_CD_LEVEL_BRIDGES: Mapping[str, str] = dict(_DISTRICT_SOI_NESTING.level_bridges)
+#: Historic Table 2 measure ids that the district file names differently,
+#: mapped to the district file's ids (the declared bridge selector).
+STATE_CD_PAIRED_MEASURE_IDS: Mapping[str, str] = dict(
+    _DISTRICT_SOI_NESTING.paired_measure_ids
+)
 #: States whose district SOI rows stay off the surface, with the evidence.
 STATE_CD_EXCLUDED_CD_STATES: Mapping[str, str] = dict(
     _DISTRICT_SOI_NESTING.excluded_legs
@@ -282,7 +280,6 @@ def state_cd_soi_surface(
     state_surface_predicate: Callable[[object], bool],
     crosswalk: pd.DataFrame,
     crosswalk_sha256: str | None = None,
-    level_bridges: Mapping[str, str] = STATE_CD_LEVEL_BRIDGES,
     factor_band: float = STATE_CD_FACTOR_BAND,
 ) -> StateCdSurface:
     """Select and reconcile the ``state_cd`` SOI surface.
@@ -300,9 +297,6 @@ def state_cd_soi_surface(
         crosswalk: The 117th->119th CD crosswalk the compiler used; it names
             each state's source-plan and current-plan districts.
         crosswalk_sha256: Recorded in the receipt.
-        level_bridges: District-file-only measure -> sibling measure whose
-            Historic Table 2 / district-file ratio in the same state lifts
-            the district file's state level onto the Historic Table 2 basis.
         factor_band: Largest allowed ratio between a state's Historic Table 2
             / district-file ratio and its measure's median across states
             (either direction); see ``STATE_CD_FACTOR_BAND``.
@@ -324,7 +318,6 @@ def state_cd_soi_surface(
         state_surface_predicate=state_surface_predicate,
         crosswalk=crosswalk,
         crosswalk_sha256=crosswalk_sha256,
-        level_bridges=level_bridges,
         factor_band=factor_band,
         concept_identity=soi_concept_identity,
         materializer_semantics=soi_materializer_semantics,

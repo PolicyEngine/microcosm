@@ -19901,7 +19901,7 @@ def test_committed_feed_pin_is_waived_only_by_the_flag() -> None:
     ("facts_sha256", "rows", "message"),
     [
         ("a" * 64, ("chronicle.consumer_fact.v6",), "['chronicle.consumer_fact.v6']"),
-        ("a" * 64, ("chronicle.consumer_fact.v5",), "consumer_fact_schema_versions"),
+        ("a" * 64, ("chronicle.consumer_fact.v3",), "consumer_fact_schema_versions"),
         ("a" * 64, (), "consumer_fact_schema_versions"),
         ("f" * 64, ("chronicle.consumer_fact.v6",), "['chronicle.consumer_fact.v6']"),
     ],
@@ -19920,9 +19920,10 @@ def test_feed_row_contract_check_refuses_rows_the_pin_or_epoch_lacks(
     check = getattr(builder, "_check_us_ledger_feed_row_contracts", None)
     assert callable(check)
     bare = _feed_pin(bare=True)
-    assert bare.consumer_fact_schema_versions == ("chronicle.consumer_fact.v3",)
-    check(("chronicle.consumer_fact.v3",), facts_sha256="a" * 64, pin=bare)
-    check(("chronicle.consumer_fact.v5",), facts_sha256="f" * 64, pin=bare)
+    # The pin is on v5 since the re-pin to Chronicle 13294b93 (microcosm#1760).
+    assert bare.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
+    check(("chronicle.consumer_fact.v5",), facts_sha256="a" * 64, pin=bare)
+    check(("chronicle.consumer_fact.v3",), facts_sha256="f" * 64, pin=bare)
 
     with pytest.raises(ValueError) as refusal:
         check(rows, facts_sha256=facts_sha256, pin=bare)

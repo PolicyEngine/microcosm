@@ -339,8 +339,9 @@
       "description": [
         "Measures of an IRS SOI congressional-district file whose district facts",
         "compile to no target yet, at every vintage and in every mode. Each was",
-        "bound by no district target before the feed re-pin to Chronicle",
-        "13294b93; the re-pin would add them as new targets."
+        "bound by no district target before the feed re-pin to Chronicle 13294b93",
+        "(the re-pin would add it as a new target), or binds no variable under its",
+        "id there."
       ],
       "key": "measure_id",
       "value": "reason",
@@ -360,6 +361,14 @@
         {
           "measure_id": "limited_state_local_taxes_returns",
           "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+        },
+        {
+          "measure_id": "mortgage_interest_paid_amount",
+          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1760)."
+        },
+        {
+          "measure_id": "mortgage_interest_paid_returns",
+          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1760)."
         },
         {
           "measure_id": "premium_tax_credit_amount",
@@ -448,15 +457,8 @@
           "variable": "income_tax"
         },
         {
-          "measure_id": "mortgage_interest_paid_amount",
-          "variable": "interest_deduction",
-          "note": [
-            "IRS column A19300/N19300, home mortgage interest paid. Chronicle named it",
-            "interest_paid_deduction_* in the congressional-district file before",
-            "PolicyEngine/chronicle#451; it is mortgage_interest_paid_* there and in the",
-            "Historic Table 2 state file now. The variable stays the one the district",
-            "rows used (microcosm#1760)."
-          ]
+          "measure_id": "interest_paid_deduction_amount",
+          "variable": "interest_deduction"
         },
         {
           "measure_id": "itemized_deductions_amount",
@@ -720,15 +722,8 @@
           "variable": "income_tax"
         },
         {
-          "measure_id": "mortgage_interest_paid_returns",
-          "variable": "interest_deduction",
-          "note": [
-            "IRS column A19300/N19300, home mortgage interest paid. Chronicle named it",
-            "interest_paid_deduction_* in the congressional-district file before",
-            "PolicyEngine/chronicle#451; it is mortgage_interest_paid_* there and in the",
-            "Historic Table 2 state file now. The variable stays the one the district",
-            "rows used (microcosm#1760)."
-          ]
+          "measure_id": "interest_paid_deduction_returns",
+          "variable": "interest_deduction"
         },
         {
           "measure_id": "limited_state_local_taxes_returns",

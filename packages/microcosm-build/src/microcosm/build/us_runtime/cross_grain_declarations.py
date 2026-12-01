@@ -14,7 +14,8 @@ of ``uk/cross_grain_declarations.json`` where the meaning is the same:
   the lower targets with no higher control, each with a reason;
 - ``members`` and ``registers``: what each leg must hold, and which rows of
   a source enter the surface;
-- ``until_the_feed_repin``: what goes when the feed is re-pinned.
+- ``compile_rules`` and ``known_gaps``: the rules that run in the compile and
+  not on the operator, and the gaps that no rule covers yet.
 
 This module reads the file and hands out typed views of it.
 :func:`us_cross_grain_coverage_violations` checks a set of compiled specs
@@ -34,7 +35,6 @@ from importlib import resources as importlib_resources
 from typing import Any
 
 from microcosm.build.cross_grain import CrossGrainBridgeSelector
-from microcosm.build.cross_grain_controls import ALLOCATORS
 
 US_CROSS_GRAIN_DECLARATIONS_RESOURCE = "cross_grain_declarations.json"
 
@@ -65,7 +65,8 @@ _KEYS = frozenset(
         "local_routes",
         "members",
         "registers",
-        "until_the_feed_repin",
+        "compile_rules",
+        "known_gaps",
     }
 )
 
@@ -135,6 +136,14 @@ def _validate(payload: Mapping[str, Any]) -> None:
                 f"US cross-grain bridge selector {selector['bridge_id']!r} must "
                 "name what its sides are paired on, and give a reason."
             )
+        unread = sorted(
+            set(selector.get("paired_values") or {}) - set(selector["pair_on"])
+        )
+        if unread:
+            raise ValueError(
+                f"US cross-grain bridge selector {selector['bridge_id']!r} maps "
+                f"values of {unread}, which it is not paired on; nothing reads them."
+            )
         pass_ids.append(selector["bridge_id"])
     for derived in payload["derived_controls"]:
         nests(derived["bridge_id"], derived["higher_grain"], derived["lower_grain"])
@@ -150,13 +159,6 @@ def _validate(payload: Mapping[str, Any]) -> None:
         pass_ids.append(same["id"])
     if len(set(pass_ids)) != len(pass_ids):
         raise ValueError(f"US cross-grain pass ids repeat: {sorted(pass_ids)}.")
-    allocators = payload["until_the_feed_repin"]["allocators"]
-    for pass_id, name in allocators.items():
-        if pass_id not in pass_ids or name not in ALLOCATORS:
-            raise ValueError(
-                f"US cross-grain allocator {name!r} for {pass_id!r} must name a "
-                f"declared pass and one of {sorted(ALLOCATORS)}."
-            )
     for relation in payload["relations"]:
         targets = [str(target) for target in relation["targets"]]
         subset_sides = {str(relation.get("part")), str(relation.get("whole"))}
@@ -192,8 +194,7 @@ def _validate(payload: Mapping[str, Any]) -> None:
                 f"US cross-grain local route {target!r} must be one of "
                 f"{_LOCAL_ROUTE_KINDS} with a reason."
             )
-    transitional = payload["until_the_feed_repin"]
-    for entry in (*transitional["compile_rules"], *transitional["known_gaps"]):
+    for entry in (*payload["compile_rules"], *payload["known_gaps"]):
         levels = tuple(entry.get("levels") or ())
         if (
             not entry.get("id")
@@ -209,7 +210,7 @@ def _validate(payload: Mapping[str, Any]) -> None:
                 f"US cross-grain entry {entry.get('id')!r} must name a family, "
                 "its levels, a reason and an issue."
             )
-    for rule in transitional["compile_rules"]:
+    for rule in payload["compile_rules"]:
         if not rule.get("code") or not rule.get("marker"):
             raise ValueError(
                 f"US cross-grain compile rule {rule['id']!r} must name its code "
@@ -310,14 +311,6 @@ def us_derivation(pass_id: str) -> str:
     raise ValueError(f"Unknown US cross-grain derived control {pass_id!r}.")
 
 
-def us_allocator_name(pass_id: str) -> str | None:
-    """The allocator of a pass until the feed is re-pinned, if it has one."""
-
-    return load_us_cross_grain_declarations()["until_the_feed_repin"]["allocators"].get(
-        pass_id
-    )
-
-
 @dataclass(frozen=True)
 class DistrictSoiNesting:
     """The declared choices of the state-to-district SOI pass."""
@@ -325,11 +318,11 @@ class DistrictSoiNesting:
     vintage_rule: str
     max_factor_shift: float
     min_factor_shift: float
-    #: District-file-only measure -> sibling measure, until the feed re-pin.
-    level_bridges: Mapping[str, str]
+    #: A Historic Table 2 measure id -> the district file's id of the same
+    #: IRS column, where the two files name it differently.
+    paired_measure_ids: Mapping[str, str]
     closure_rtol: float
     reviewed_crosswalk_sha256: str
-    defective_lower_measures: Mapping[str, str]
     unparented_lower_measures: Mapping[str, str]
     excluded_legs: Mapping[str, str]
 
@@ -345,17 +338,17 @@ def us_district_soi_nesting() -> DistrictSoiNesting:
     declared = load_us_cross_grain_declarations()
     selector = _selector_entry(DISTRICT_SOI)
     registers = declared["registers"]
-    transitional = declared["until_the_feed_repin"]
     return DistrictSoiNesting(
         vintage_rule=str(selector["vintage_rule"]),
         max_factor_shift=selector["max_factor_shift"],
         min_factor_shift=selector["min_factor_shift"],
-        level_bridges=dict(transitional["level_bridges"]["siblings"]),
-        closure_rtol=transitional["closure_rtol"],
+        paired_measure_ids=dict(
+            (selector.get("paired_values") or {}).get("source_measure_id", {})
+        ),
+        closure_rtol=selector["closure_rtol"],
         reviewed_crosswalk_sha256=str(
             declared["members"]["congressional_district"]["reviewed_crosswalk_sha256"]
         ),
-        defective_lower_measures=dict(registers["defective_lower_measures"]["entries"]),
         unparented_lower_measures=dict(
             registers["unparented_lower_measures"]["entries"]
         ),
@@ -468,7 +461,6 @@ def us_cross_grain_coverage_violations(
         if level is not None:
             rows.setdefault((str(spec.family), str(level)), []).append(spec)
     compiled = {key for key in rows if key[1] != top}
-    transitional = declared["until_the_feed_repin"]
     covered: set[tuple[str, str]] = set()
     for selector in declared["bridge_selectors"]:
         covered.add((str(selector["family"]), str(selector["lower"]["grain"])))
@@ -531,7 +523,7 @@ def us_cross_grain_coverage_violations(
         covered.add((family, level))
         if (family, level) not in rows:
             stale(family, level, str(target))
-    for entry in (*transitional["compile_rules"], *transitional["known_gaps"]):
+    for entry in (*declared["compile_rules"], *declared["known_gaps"]):
         for role in entry.get("roles", ()):
             related.add((str(entry["family"]), str(role)))
             if not any(

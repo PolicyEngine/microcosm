@@ -308,8 +308,10 @@ LEGACY_STAGING_REFRESH_RECIPE = (
 #: ``totals`` keeps only the specs whose ``target_role`` is not
 #: ``soi_fiscal_distribution`` -- on the pinned feed, ACA premium tax credit
 #: rows and no state AGI, income-tax or EITC total. ``full`` keeps every
-#: state-bearing spec, including the congressional-district file, with both
-#: vintages of each state concept. Both are explicit opt-ins.
+#: state-bearing spec, including the congressional-district file; its district
+#: rows nest in the Historic Table 2 state row, as in ``state_cd`` (the parent
+#: of a district row is that row on every surface, microcosm#1760). Both are
+#: explicit opt-ins.
 #:
 #: ``state_cd`` (explicit opt-in) binds the congressional-district file's
 #: district rows on top of ``state``, keeping one vintage per state concept:
@@ -2307,7 +2309,8 @@ def do_materialize(args) -> None:
     if holdout_fraction and args.soi_mode != SOI_MODE_STATE_CD:
         raise SystemExit(
             f"--cd-holdout-fraction {holdout_fraction} needs --soi-mode "
-            f"{SOI_MODE_STATE_CD}; no other surface binds district SOI targets."
+            f"{SOI_MODE_STATE_CD}; no other surface scores held-out district "
+            "SOI targets."
         )
     started = time.time()
     if args.feed_sha256:
@@ -5114,6 +5117,10 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
 
     if materialize_rss.get("soi_mode") != SOI_MODE_STATE_CD:
         return []
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES,
+    )
+
     surface = materialize_rss.get("soi_surface") or {}
     # A receipt of older code names its factors under another field, and the
     # limitation below would record nothing for them.
@@ -5158,21 +5165,23 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             "status": "reviewed_construction",
             "reason": surface.get("vintage_rule_description"),
             "factor_by_measure": surface.get("factor_by_measure"),
-            "level_bridges": surface.get("level_bridges"),
-            "level_bridge_factor_by_measure": surface.get(
-                "level_bridge_factor_by_measure"
-            ),
+            "paired_measure_ids": surface.get("paired_measure_ids"),
             "dropped": surface.get("dropped"),
             "calibration_blocker": False,
         },
         {
-            "id": "cd_soi_defective_district_columns_excluded",
+            "id": "cd_soi_deferred_district_measures",
             "status": "reviewed_exclusion",
             "reason": (
-                "District-file measures that read the wrong IRS column are "
-                "off the surface at both geographies (microcosm#1038)."
+                "District-file measures whose district rows would be new "
+                "targets, or that bind no variable under their id, compile to "
+                "no target: new in the district file at Chronicle 13294b93, "
+                "read from the right IRS column since then (microcosm#1038), "
+                "or renamed there. Each entry gives its reason."
             ),
-            "measures": surface.get("defective_cd_file_measures"),
+            "measures": dict(
+                sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
+            ),
             "calibration_blocker": False,
         },
         {
@@ -7486,8 +7495,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "is Build O's contract: every state-geography SOI spec outside "
             "the congressional-district file. 'totals' drops every "
             "soi_fiscal_distribution spec (no state AGI, income-tax or EITC "
-            "total); 'full' keeps every state-bearing spec, both vintages "
-            "of each state concept included. 'state_cd' adds the district "
+            "total); 'full' keeps every state-bearing spec, with the "
+            "district file's district rows nested in the Historic Table 2 "
+            "state row as in 'state_cd'. 'state_cd' adds the district "
             "file's district rows to 'state' with one vintage per state "
             "concept, and holds a hash-assigned block of them out. "
             "'state_county' adds county shares of the state SOI targets "

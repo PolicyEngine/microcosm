@@ -37,9 +37,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 DISTRICT_REGISTERS = (
     "STATE_CD_VINTAGE_RULE",
-    "STATE_CD_DEFECTIVE_CD_FILE_MEASURES",
     "STATE_CD_UNPARENTED_CD_MEASURES",
-    "STATE_CD_LEVEL_BRIDGES",
     "STATE_CD_EXCLUDED_CD_STATES",
     "STATE_CD_FACTOR_BAND",
     "RECONCILIATION_RTOL",
@@ -100,8 +98,15 @@ def test_a_county_register_is_the_literal_it_replaces(county_tool, name) -> None
 
 def test_the_tools_hold_copies_not_the_cached_declaration(district_tool) -> None:
     declared = declarations.us_district_soi_nesting()
-    assert district_tool.STATE_CD_LEVEL_BRIDGES == declared.level_bridges
-    assert district_tool.STATE_CD_LEVEL_BRIDGES is not declared.level_bridges
+    assert district_tool.STATE_CD_PAIRED_MEASURE_IDS == declared.paired_measure_ids
+    assert district_tool.STATE_CD_PAIRED_MEASURE_IDS is not declared.paired_measure_ids
+
+
+def test_the_registers_of_the_feed_repin_are_gone(district_tool) -> None:
+    """The level bridges and the defective-column register went with the re-pin."""
+
+    for name in ("STATE_CD_LEVEL_BRIDGES", "STATE_CD_DEFECTIVE_CD_FILE_MEASURES"):
+        assert not hasattr(district_tool, name)
 
 
 # --- The shape of the declaration --------------------------------------------
@@ -115,13 +120,14 @@ def test_the_declaration_names_the_operators_keys_as_the_uk_file_does() -> None:
         .read_text(encoding="utf-8")
     )
     # A key of the US file is a key of the UK file, or one of the general
-    # constructs that the UK does not use yet, or the section that goes at
-    # the feed re-pin.
+    # constructs that the UK does not use yet, or the rules that run in the
+    # compile and the gaps that no rule covers yet.
     general = {"bridge_selectors", "derived_controls", "same_measurement"}
     assert set(declared) - set(uk) == general | {
         "members",
         "registers",
-        "until_the_feed_repin",
+        "compile_rules",
+        "known_gaps",
     }
     assert declared["schema_version"] == uk["schema_version"] == 1
     # The US levels are the feed's own geography levels, widest first.
@@ -171,21 +177,17 @@ def test_each_pass_is_declared_once_with_its_issue_row() -> None:
         declarations.us_pass_grains("state_tract_soi")
 
 
-def test_the_allocators_are_declared_to_go_at_the_feed_repin() -> None:
+def test_no_pass_declares_an_allocator() -> None:
+    """The allocators went at the feed re-pin, as ruled (microcosm#1760): every
+    pass divides its controls by the operator's own rule."""
+
     declared = declarations.load_us_cross_grain_declarations()
-    assert "allocator" not in json.dumps(
-        {key: value for key, value in declared.items() if key != "until_the_feed_repin"}
-    )
-    assert {pass_id: declarations.us_allocator_name(pass_id) for pass_id in PASSES} == {
-        declarations.DISTRICT_SOI: "proportional_fsum",
-        declarations.COUNTY_SOI: "share_residual_to_largest",
-        declarations.COUNTY_ACS_HOUSEHOLDS: "share_residual_to_largest",
-        declarations.COUNTY_POPULATION: "scale_residual_to_largest",
-    }
-    assert set(declared["until_the_feed_repin"]["allocators"].values()) <= set(
-        controls.ALLOCATORS
-    )
-    assert declarations.us_allocator_name("another_pass") is None
+    assert "allocator" not in json.dumps(declared)
+    assert "until_the_feed_repin" not in declared
+    assert not hasattr(declarations, "us_allocator_name")
+    assert not hasattr(controls, "ALLOCATORS")
+    # Rows 1 to 3 stay in the compile; row 4 retired with the re-pin.
+    assert [rule["issue_row"] for rule in declared["compile_rules"]] == [1, 2, 3]
 
 
 def test_a_derived_control_names_a_derivation_that_the_adapter_runs() -> None:
@@ -227,7 +229,19 @@ def test_a_selector_is_the_operators_selector() -> None:
         concept="irs_soi",
         higher={"source": "state_surface", "grain": "state"},
         lower={"source": "lower_file", "grain": "congressional_district"},
-        pair_on=("identity",),
+        pair_on=(
+            "source_measure_id",
+            "agi_lower_bound",
+            "agi_upper_bound",
+            "filing_status",
+            "eitc_child_count",
+        ),
+        paired_values={
+            "source_measure_id": {
+                "qbi_amount": "qualified_business_income_deduction_amount",
+                "qbi_claims": "qualified_business_income_deduction_returns",
+            }
+        },
         max_factor_shift=0.25,
         min_factor_shift=-0.2,
         shift_around="median",
@@ -259,8 +273,13 @@ def test_the_typed_views_read_the_declaration() -> None:
     assert (district.max_factor_shift, district.min_factor_shift) == (0.25, -0.2)
     # The two-sided bound is the old band: 1 / 1.25 is 1 - 0.2 in floats too.
     assert 1.0 + district.min_factor_shift == 1.0 / district.factor_band
-    assert district.level_bridges == dict(
-        declared["until_the_feed_repin"]["level_bridges"]["siblings"]
+    assert district.paired_measure_ids == dict(
+        declared["bridge_selectors"][0]["paired_values"]["source_measure_id"]
+    )
+    assert district.closure_rtol == 1e-9
+    # The pairing is on the fields of the identity that the adapter builds.
+    assert tuple(declared["bridge_selectors"][0]["pair_on"]) == (
+        target_nesting.IDENTITY_FIELDS
     )
     county = declarations.us_county_soi_nesting()
     assert county.factor_band == district.factor_band == 1.25
@@ -306,18 +325,13 @@ def _tampered(change) -> dict:
             "pass ids repeat",
         ),
         (
-            lambda d: d["until_the_feed_repin"]["allocators"].update(
-                {declarations.COUNTY_SOI: "numpy_sum"}
+            lambda d: d["bridge_selectors"][0]["paired_values"].update(
+                source_period={"2022": "2023"}
             ),
-            "must name a declared pass and one of",
-        ),
-        (
-            lambda d: d["until_the_feed_repin"]["allocators"].update(
-                {"another_pass": "proportional_fsum"}
-            ),
-            "must name a declared pass and one of",
+            "which it is not paired on",
         ),
         (lambda d: d.update(inventory=[]), "unknown key"),
+        (lambda d: d.update(until_the_feed_repin={}), "unknown key"),
         (
             lambda d: d.update(bridges=[{"bridge_id": "by_id"}]),
             "no US pass runs them yet",
@@ -333,9 +347,7 @@ def _tampered(change) -> dict:
             "a lower level than its whole",
         ),
         (
-            lambda d: d["until_the_feed_repin"]["compile_rules"][0].update(
-                higher_level="tract"
-            ),
+            lambda d: d["compile_rules"][0].update(higher_level="tract"),
             "a reason and an issue",
         ),
         (lambda d: d["relations"][0].update(relation="equal"), "is malformed"),
@@ -362,17 +374,15 @@ def _tampered(change) -> dict:
             "with a reason",
         ),
         (
-            lambda d: d["until_the_feed_repin"]["compile_rules"][0].update(issues=[]),
+            lambda d: d["compile_rules"][0].update(issues=[]),
             "a reason and an issue",
         ),
         (
-            lambda d: d["until_the_feed_repin"]["known_gaps"][0].update(
-                levels=["tract"]
-            ),
+            lambda d: d["known_gaps"][0].update(levels=["tract"]),
             "a reason and an issue",
         ),
         (
-            lambda d: d["until_the_feed_repin"]["compile_rules"][0].pop("marker"),
+            lambda d: d["compile_rules"][0].pop("marker"),
             "the marker it writes",
         ),
     ],
@@ -402,7 +412,7 @@ def _population_rows(*states: tuple[str, float, tuple[float, ...]]):
     return rows, legs
 
 
-def test_a_pass_runs_on_the_operator_with_its_declared_allocator() -> None:
+def test_a_pass_runs_on_the_operator_with_its_own_rule() -> None:
     rows, legs = _population_rows(("06", 100.0, (30.0, 20.0)), ("36", 8.0, (1.0, 3.0)))
     outcomes, receipt = target_nesting.run_pass(
         declarations.COUNTY_POPULATION,
@@ -427,15 +437,15 @@ def test_a_pass_runs_on_the_operator_with_its_declared_allocator() -> None:
         (controls.RECONCILED, 3),
     ]
     assert {outcome.control for outcome in outcomes[1:3]} == {EXACT_SIGNATURE_CONTROL}
-    # One group for the quantity, one leg for each state, and the operator's
-    # receipt names the allocator that the declaration gives the pass.
+    # One group for the quantity, one leg for each state, divided by the
+    # operator's own rule.
     (group,) = receipt["groups"]
     assert (group["winning_grain"], group["lower_grain"]) == ("state", "county")
     assert sorted(leg["parent_geography_id"] for leg in group["legs"]) == [
         "state:06",
         "state:36",
     ]
-    assert {leg["allocator"] for leg in group["legs"]} == {"scale_residual_to_largest"}
+    assert not [leg for leg in group["legs"] if "allocator" in leg]
     # The operator's own refusals reach the caller.
     rows, legs = _population_rows(("06", 2.0, (0.0, 0.0)))
     with pytest.raises(ValueError, match="vanishing lower-leg total"):
@@ -463,7 +473,6 @@ def test_the_operators_receipts_are_recorded_only_when_asked(tmp_path) -> None:
     assert recorded == [
         {
             "pass": declarations.COUNTY_POPULATION,
-            "allocator": "scale_residual_to_largest",
             "operator_receipt": receipt,
         }
     ]

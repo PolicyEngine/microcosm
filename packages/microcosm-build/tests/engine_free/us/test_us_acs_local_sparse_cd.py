@@ -1296,10 +1296,14 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     """On the pinned feed the ``state_cd`` surface has the documented shape.
 
     Counts are docs/us-acs-local-soi-target-surface.md's; every district
-    block adds up to its state parent; each state concept has one vintage;
-    every district of North Carolina is bound and no defective district-file
-    column is.
+    block adds up to its Historic Table 2 state parent; each state concept has
+    one vintage; every district of North Carolina is bound, and no district
+    measure that the compile defers is (microcosm#1760, feed at 13294b93).
     """
+
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES,
+    )
 
     feed = _pinned_feed()
     module = _load_tool_module()
@@ -1310,19 +1314,16 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     receipt = surface.soi_receipt
     soi = [spec for spec in specs if spec.family == "irs_soi"]
     assert receipt["counts"] == {
-        "historic_table_2_state": 4227,
-        "cd_file_state": 302,
-        "congressional_district": 21743,
-        "congressional_district_by_parent_basis": {
-            "historic_table_2": 19181,
-            "cd_file_state_total_bridged": 2562,
-        },
-        "total": 26272,
+        "historic_table_2_state": 4431,
+        "cd_file_state": 0,
+        "congressional_district": 20879,
+        "congressional_district_by_parent_basis": {"historic_table_2": 20879},
+        "total": 25310,
     }
-    assert len(soi) == 26272
-    assert len(specs) == 26272 + 102 + 51
+    assert len(soi) == 25310
+    assert len(specs) == 25310 + 102 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
-    assert len(reconciliation) == 2189
+    assert len(reconciliation) == 2102
     assert all(block["ok"] for block in reconciliation)
     state_rows = [
         spec for spec in soi if spec.metadata.get("ledger_geography_level") == "state"
@@ -1340,19 +1341,23 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     # North Carolina's 14 districts are bound since #1043's crosswalk.
     assert (
         len([spec for spec in districts if spec.metadata["state_fips"] == "37"])
-        == 14 * 51
+        == 14 * 49
     )
-    defective = set(module.cd_surface.STATE_CD_DEFECTIVE_CD_FILE_MEASURES)
     assert not [
         spec.name
-        for spec in soi
-        if module.cd_surface.is_cd_file_spec(spec)
-        and spec.metadata["source_measure_id"] in defective
+        for spec in districts
+        if spec.metadata["source_measure_id"]
+        in US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
     ]
-    assert all(spec.metadata.get("cross_grain_parent") for spec in districts)
+    by_name = {spec.name: spec for spec in soi}
+    parents = {spec.metadata["cross_grain_parent"] for spec in districts}
+    assert all(
+        "historic_table_2" in by_name[parent].metadata["ledger_layout_record_set_id"]
+        for parent in parents
+    )
     assert receipt["sigma"]["targets_with_sigma"] == 0
     # The bridge's bound is measured from each concept's median factor. It
-    # unbinds these four district blocks, and only these: the two publications
+    # unbinds these five district blocks, and only these: the two publications
     # disagree about the state.
     bridge = receipt["bridge"]
     assert bridge["bridge_id"] == "historic_table_2_state_vs_district_file"
@@ -1360,48 +1365,29 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     assert bridge["min_factor_shift"] == -0.2
     assert (bridge["shift_around"], bridge["out_of_bound"]) == ("median", "unbind")
     assert module.cd_surface.STATE_CD_FACTOR_BAND == 1.25
-    assert {(row["state_fips"], row["concept"]) for row in bridge["unbound"]} == {
+    banded = {
         ("15", "ordinary_dividends_amount"),
         ("15", "qualified_dividends_amount"),
         ("36", "rental_royalty_income_amount"),
         ("49", "tax_exempt_interest_amount"),
+        ("53", "charitable_amount"),
     }
-    # The itemized level bridge of two at-large states is distrusted (they
-    # have no district rows).
-    assert {
-        (row["state_fips"], row["measure"])
-        for row in receipt["level_bridge_out_of_band"]
-    } == {
-        ("46", "charitable_amount"),
-        ("46", "interest_paid_deduction_amount"),
-        ("56", "charitable_amount"),
-        ("56", "interest_paid_deduction_amount"),
+    assert {(row["state_fips"], row["concept"]) for row in bridge["unbound"]} == banded
+    # The QBI deduction pairs across the two files' ids.
+    assert receipt["paired_measure_ids"] == {
+        "qbi_amount": "qualified_business_income_deduction_amount",
+        "qbi_claims": "qualified_business_income_deduction_returns",
     }
     # 43 states carry district rows (51 minus the 8 at-large on the 117th
-    # plan), less the bridge's four unbound blocks.
+    # plan), less the bridge's five unbound blocks.
     rebase_n = {
         measure: entry["n"] for measure, entry in receipt["factor_by_measure"].items()
     }
-    banded = {
-        "ordinary_dividends_amount",
-        "qualified_dividends_amount",
-        "rental_royalty_income_amount",
-        "tax_exempt_interest_amount",
+    assert len(rebase_n) == 49
+    assert {measure for measure, n in rebase_n.items() if n == 42} == {
+        concept for _state, concept in banded
     }
-    assert {measure for measure, n in rebase_n.items() if n == 42} == banded
     assert set(rebase_n.values()) == {42, 43}
-    # Every district-file-only state level is bridged, in all 51 states but
-    # the band's two itemized outliers.
-    bridges = receipt["level_bridge_factor_by_measure"]
-    assert set(bridges) == set(module.cd_surface.STATE_CD_LEVEL_BRIDGES)
-    assert {measure: entry["n"] for measure, entry in bridges.items()} == {
-        "charitable_amount": 49,
-        "charitable_returns": 51,
-        "interest_paid_deduction_amount": 49,
-        "interest_paid_deduction_returns": 51,
-        "qualified_business_income_deduction_amount": 51,
-        "qualified_business_income_deduction_returns": 51,
-    }
     assert json.dumps(receipt)  # the receipt is manifest-serializable
 
 
