@@ -4,7 +4,7 @@
     "version": 1
   },
   "country": "us",
-  "documentation_sha256": "3471f0aa02cfa0ba0635555ed1e63d1dfca6efa19975fe53f55bd860a6bddbca",
+  "documentation_sha256": "611f4b99d23201091973930c3136b05c8b9d4544c113f107d08e250c0c435b9d",
   "field_usage": {
     "authored_normative_field_count": 32815,
     "claim_count": 49,
@@ -2687,7 +2687,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "4c32acfc7ff50d6b42ef9e0d11f24271bb32e05eab3f6ca1061ca7746a9bda7f"
+      "spec_sha256": "ae4c3dd4d3511b2e91e770e4a4db3810106644bd0f5b6bed23fd720603c33cdb"
     }
   },
   "report_schema_version": 3,
@@ -2697,7 +2697,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "4c32acfc7ff50d6b42ef9e0d11f24271bb32e05eab3f6ca1061ca7746a9bda7f"
+    "spec_sha256": "ae4c3dd4d3511b2e91e770e4a4db3810106644bd0f5b6bed23fd720603c33cdb"
   },
   "status": "pass"
 }

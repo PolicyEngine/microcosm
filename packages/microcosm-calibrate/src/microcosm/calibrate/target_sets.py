@@ -192,6 +192,8 @@ _LEFT_OUT_LEVEL_KEYS = frozenset({"level", "rationale"})
 _LEVEL_ERROR_EXAMPLES = 3
 _BUILT_KEYS = frozenset({"id", "family", "levels", "option", "source", "rationale"})
 _TEST_KINDS = frozenset({"present", "equals", "not_equals", "not_prefix"})
+#: The kinds that compare a metadata value with the declared value.
+_COMPARING_KINDS = frozenset({"equals", "not_equals"})
 
 Predicate = Callable[[Any], bool]
 Rule = Callable[[tuple[Any, ...]], tuple[Sequence[Any], Any]]
@@ -505,6 +507,16 @@ def _metadata_tests(where: str, raw: object) -> tuple[MetadataTest, ...]:
             raise _fail(f"{where}.{key}", "present takes true or false.")
         if kind == "not_prefix":
             _text(f"{where}.{key}", value)
+        if kind in _COMPARING_KINDS and not (
+            value is None or isinstance(value, str | int | float | bool)
+        ):
+            # A list or an object with no member is absent from the spec
+            # engine's canonical projection, so no content hash would read
+            # the test. The schema of the typed resource refuses it too.
+            raise _fail(
+                f"{where}.{key}",
+                f"{kind} takes one scalar value, not a list or an object.",
+            )
         tests.append(MetadataTest(key, kind, value))
     return tuple(tests)
 
