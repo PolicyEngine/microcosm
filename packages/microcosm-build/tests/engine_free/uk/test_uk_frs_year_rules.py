@@ -222,3 +222,34 @@ def test_the_legacy_proxies_read_the_jsa_rule_at_the_year_they_are_given(
 
     # None reads the frame's period, the anchor's year.
     assert asked == [2022, "2024"]
+
+
+def test_every_survey_year_rule_before_the_ager_runs_once_per_frs_year() -> None:
+    """Plan commit 9's audit (microcosm#1765). A stage that reads a survey-year
+    rule before ``frs_year_aging`` sees each pooled year's rows in their own
+    money, so it must run once per FRS year at that year's rules, as
+    ``frs_disability`` and ``frs_education_grant_split`` do. Every later
+    reader sees the anchor year's money, where the anchor's rules are right."""
+
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime import graph_kernels
+
+    stages = load_country_spec("uk").sources.stages
+    names = [stage.stage for stage in stages]
+    ager = names.index("frs_year_aging")
+    declared = {
+        stage.stage
+        for stage in stages
+        for operation in stage.operations
+        if dict(operation.parameters).get("year_rule") == "survey_year"
+    }
+    package = Path(graph_kernels.__file__).parent
+    calling = {
+        stage
+        for stage, module in graph_kernels._STAGE_MODULES.items()
+        if stage in names
+        and "resolve_uk_year_rule(" in (package / f"{module}.py").read_text()
+    }
+
+    early = {stage for stage in declared | calling if names.index(stage) < ager}
+    assert early == {"frs_disability", "frs_education_grant_split"}
