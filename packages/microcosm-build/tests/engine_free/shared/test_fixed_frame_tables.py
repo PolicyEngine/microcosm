@@ -401,6 +401,31 @@ def test_reader_scattered_rows_match_read_frame_table(
         )
 
 
+def test_reader_reads_no_row_past_the_last_wanted_one(tmp_path, monkeypatch) -> None:
+    """A range read starting at a wanted row stops at the last wanted row, not
+    a whole range later."""
+
+    import tables
+
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    path = _pandas_table_file(tmp_path, _mixed_table())
+    stops: list[int] = []
+    original = tables.Array.__getitem__
+
+    def recording_getitem(node, key):
+        if node._v_name.endswith("_values") and isinstance(key, slice):
+            stops.append(key.stop)
+        return original(node, key)
+
+    monkeypatch.setattr(tables.Array, "__getitem__", recording_getitem)
+    with pd.HDFStore(path, mode="r") as store:
+        reader = FixedFrameTableReader(store, "person")
+        reader.read_rows_at(["income", "age"], np.array([2, 5, 9]))
+    assert stops
+    assert max(stops) <= 10
+
+
 @pytest.mark.parametrize(
     "positions",
     [
