@@ -253,3 +253,46 @@ def test_every_survey_year_rule_before_the_ager_runs_once_per_frs_year() -> None
 
     early = {stage for stage in declared | calling if names.index(stage) < ager}
     assert early == {"frs_disability", "frs_education_grant_split"}
+
+
+def test_the_pooled_spine_runs_each_year_rule_reader_at_its_own_year() -> None:
+    """The audit's other half (microcosm#1765). The spine build wraps each
+    early survey-year reader per pooled year, and hands each raw-tab stage
+    that reads a survey year its own; and the year constants read before the
+    ager are the anchor's period, right for every row: ``TIME_PERIOD`` names
+    the frame's period, and ``FRS_COUNCIL_TAX_BUILD_PERIOD`` is read by the
+    Scottish levelling stage, after the ager."""
+    import inspect
+    import re
+
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime import frs_council_tax, frs_spine, spine_build
+    from microcosm.build.uk_runtime.frs_pool import (
+        UKFRSPooledYearRuleTransform,
+        uk_frs_pool,
+    )
+    from microcosm.build.uk_runtime.frs_release import load_uk_frs_release
+
+    pool = uk_frs_pool(("2022_23", "2023_24", "2024_25"))
+    assert isinstance(
+        spine_build._frs_year_rules(
+            lambda year: year, stage="frs_disability", pool=pool
+        ),
+        UKFRSPooledYearRuleTransform,
+    )
+    assert spine_build._frs_year_rules(
+        lambda year: ("one year", year), stage="frs_disability", pool=uk_frs_pool()
+    ) == ("one year", None)
+    source = inspect.getsource(spine_build.prepare_uk_spine_execution)
+    for stage in ("frs_disability", "frs_education_grant_split"):
+        assert re.search(rf'"{stage}": _frs_year_rules\(', source), stage
+    for stage in ("frs_spine", "frs_legacy_proxies", "frs_annual_income_spells"):
+        start = source.index(f'"{stage}"')
+        factory = source[start : source.index(f'stage="{stage}"', start)]
+        assert "survey_year=_frs_survey_year(vintage)" in factory, stage
+    names = [stage.stage for stage in load_country_spec("uk").sources.stages]
+    assert frs_spine.TIME_PERIOD == load_uk_frs_release().time_period
+    assert frs_council_tax.FRS_COUNCIL_TAX_BUILD_PERIOD == pool.anchor_year
+    assert names.index(frs_council_tax.SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME) > (
+        names.index("frs_year_aging")
+    )
