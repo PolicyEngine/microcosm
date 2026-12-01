@@ -75,8 +75,11 @@ and converts its dollar columns back to 2022 dollars. Two older copies of
 `rscfp2022.dta` fail the driver's pin: the original 2022-dollar file
 (`6b8dd2d9…`) and the member pinned before the reissue (`6ff73d52…`).
 
-The build commit must pin the reissue, as the table above does: a commit that
-pins the earlier zip cannot download the file the Fed serves now. Run the
+`COMMIT` (section 3) must be a `main` commit that pins the reissue, as the
+table above does. A commit that pins the earlier zip cannot download the file
+the Fed serves now. To check a commit, run
+`git grep -c ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a <COMMIT> -- packages/microcosm-build/src/microcosm/build/us_runtime/scf_wealth.py`:
+it prints nothing for a commit that predates the pin. Run the
 command below from the build worktree at `COMMIT`, before `--resolve`, and set
 `SCF` to the path it prints. The fetch caches the member in a folder named for
 its SHA-256:
@@ -134,7 +137,8 @@ Why each one differs from the example:
   `origin/main` does not contain, and the build refuses to start. Set the full
   SHA María names, so `main` moving on cannot change what is built;
   certification runs at that commit too. A later fix to code means a new build
-  at a later `main` commit (step 7).
+  at a later `main` commit (step 7). The commit must also pin the SCF reissue
+  (section 2).
 - `block_v1` and the F18 ladder: ruled for this build (#1047, #1559). The release
   copies the base's `populace_location_rule` onto the national H5, so the county
   line can use it as a `block_v1` donor.
