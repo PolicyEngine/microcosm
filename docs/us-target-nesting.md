@@ -183,8 +183,10 @@ every concept that the district file's bound rows measure.
 - **What stays in the compile** is declared under `compile_rules`: rows 1 and 2
   (capital gains, taxable interest: each row multiplied by one factor,
   `control / published national total`) and row 3 (state AGI bands, a
-  partition inside one area). The known gap (`known_gaps`) is the state age
-  rows against state totals (microcosm#1528, #1526, #1531).
+  partition inside one area). The known gaps (`known_gaps`) are the state age
+  rows against state totals (microcosm#1528, #1526, #1531), and SOI
+  quantities whose rows cannot be met together at the national level (see
+  "Known gaps at the national level" below).
 
 ## National to state: the fourteen quantities of microcosm#1243
 
@@ -310,6 +312,53 @@ states), 15 national rows stop binding, 408 state AGI band rows follow, and
 4,796 district-file rows (11 measures, 436 districts) take the factor of
 their quantity. The compile goes from 28,116 to 28,101 targets and
 `national_state` from 6,316 to 6,301.
+
+## Known gaps at the national level
+
+The defect of microcosm#1243 is also in three quantities outside its list of
+fourteen. A second review of this work found them (1 December 2026). They are
+two declared known gaps, and the first holds its rows out of the national
+solve. The numbers are on the pinned feed at the build year 2024.
+
+| Quantity | What the compile holds | The gap | In the national solve |
+|---|---|---|---|
+| Charitable deduction | 102 Historic Table 2 state rows (tax year 2022, new with the feed re-pin) and the Table 2.1 national row (tax year 2023) | The states sum to 1.069 of the national row (amount) and to 1.028 (returns). As published, the 2022 state sum is 3.7% above the 2023 national value, and the state rows are aged one year more | **The 102 state rows are held out** |
+| SALT deduction, real estate taxes deduction | The Historic Table 2 US row (2022), the Table 2.1 row (2023) and the state rows | The two national rows differ by 4.4% and 0.8%. The states sum to 1.043 and 1.006 of the Table 2.1 row | Every row binds, as on main before this work |
+
+**Why the pass does not take them yet.**
+
+- The charitable deduction has no Historic Table 2 US row in the feed:
+  Chronicle's package of the US row does not read the column. The pass gives
+  a state row its share of the US total of its own file, so it cannot run.
+- The SALT and real estate taxes deductions are pairs for the pass. The two
+  tables name the return universe in two ways (all returns with an itemizer
+  filter, and itemized returns), and their concept match is not checked yet.
+
+**How a row is held out.** A known gap names the rows
+(`held_out_of_national_solve`: a level, a record set family and measures).
+The production national mode, `national_state`, excludes them by the
+predicate `held_out_known_gap` of [the target sets](us-target-sets.md), which
+`us_runtime.fiscal_targets.us_target_is_held_out_known_gap` implements. The
+receipt of the selection counts them apart (`held_out_known_gap_targets`,
+102 rows). The compiled registry keeps them: the gates of a release run on
+all of it, `full` binds them, and the local surfaces bind the state rows,
+which are the parents of the district rows there. No national row binds on a
+local surface, so nothing conflicts there.
+
+A feed re-pin that brings the Historic Table 2 US row of the charitable
+deduction moves a pinned test
+(`test_pinned_feed_holds_out_the_rows_of_a_known_gap`), so the gap is
+looked at again.
+
+**Not a gap: partnership and S corporation income.** The feed re-pin also
+brought the 8 Table 1.4 rows of partnership and S corporation net income and
+net loss (tax year 2023), beside the Historic Table 2 combined row (tax year
+2022). The combined row is 7.4% above the income rows less the loss rows.
+That is no conflict: a row binds the positive part of its variable on each
+return, so the combined row binds the positive part of each return's sum of
+the two. The four parts hold that quantity between their net ($1,078bn) and
+the sum of the two income rows ($1,358bn), and the combined target ($1,158bn)
+is inside that range. Every one of these rows binds.
 
 ## Metadata keys and receipts
 
@@ -537,6 +586,11 @@ the four.
   the district pass into the compile too. That changes the registry on which
   the national release runs its gates (its district rows would be nested, and
   about 900 would leave). It goes in a follow-up PR (ruled 1 December 2026);
+- the known gaps at the national level (above). Each needs its own step:
+  the Historic Table 2 US row of the charitable deduction from Chronicle and
+  a feed re-pin, and the concept check of the SALT and real estate taxes
+  pairs. They go in the follow-up PR with the joint surface (ruled 1 December
+  2026); the held-out rows stay out until then;
 - the district mortgage interest rows: which variable column A19300 binds;
 - the ACS district rows (decision 7) and the ladder under the state estimate
   (decision 4), each in its own PR.

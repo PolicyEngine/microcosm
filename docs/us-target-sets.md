@@ -43,7 +43,9 @@ Each mode states three things:
    - `metadata`: tests on metadata keys (`present`, `equals`, `not_equals`,
      `not_prefix`);
    - `exclude`: named predicates that drop a target (the national
-     `congressional_district` classifier);
+     `congressional_district` classifier, and `held_out_known_gap`: a row
+     that a known gap of `us/cross_grain_declarations.json` holds out of the
+     national solve);
    - `rule`: a named rule that takes the clause's targets and returns the
      targets it keeps (the local `state_cd_district_shares` reconciliation).
 
@@ -119,7 +121,7 @@ content hash. The last column gives the counts on the previous pin,
 | Product | Mode | Targets | Registry version | On `41b2fb2` |
 |---|---|---:|---|---:|
 | `national` | `full` | 28,101 | `47d0fdda6c12` | 31,748 |
-| `national` | `national_state` | 6,301 | `66fca9192006` | 6,102 |
+| `national` | `national_state` | 6,199 | `2d99e5fddc8a` | 6,102 |
 | `local` | `state` | 4,584 compiled + 487 population = **5,071** | `87e120627519` (compiled), `8f515ec0b209` (with population) | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 255 compiled | `90e0995f7349` | 255 |
 | `local` | `full` | 25,463 compiled | `f13dbab3dba0` | 29,977 |
@@ -133,7 +135,12 @@ re-pin](us-chronicle-feed-repin.md) for what moved. At the re-pin alone the
 national counts were 28,116 and 6,316: the national-to-state pass then took 15
 national SOI rows off (14 Historic Table 2 US rows and the second copy of the
 US return count), and gave the state rows of those quantities the level of
-the newer national row ([US target nesting](us-target-nesting.md)).
+the newer national row ([US target nesting](us-target-nesting.md)). A known
+gap then holds 102 rows out of `national_state`, which had 6,301 targets
+with them: the state rows of the charitable deduction. They cannot be met
+together with the only national row of that quantity ([US target
+nesting](us-target-nesting.md), "Known gaps at the national level"). `full`
+keeps them.
 
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
@@ -149,7 +156,7 @@ builds use `state`. Their state rows, by family:
 
 | Family | `national` `national_state` | `local` `state` |
 |---|---:|---:|
-| `irs_soi` | 4,431 | 4,431 |
+| `irs_soi` | 4,329 | 4,431 |
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands) | 51 (ladder totals, built) |
@@ -157,8 +164,10 @@ builds use `state`. Their state rows, by family:
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
-| **State rows** | **5,860** | **4,635** |
+| **State rows** | **5,758** | **4,635** |
 
+The two modes differ by 102 IRS SOI state rows: the state rows of the
+charitable deduction, which a known gap holds out of the national solve.
 `national_state` also has 441 country rows. `local` `state` has none, and it
 has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
@@ -233,7 +242,8 @@ it:
 
 - The national modes use `"*"` for families and levels. `full` keeps every
   compiled target. `national_state` keeps every compiled target that the
-  congressional-district classifier does not drop.
+  congressional-district classifier does not drop and that no known gap
+  holds out.
 - The local clauses name their families and levels. The SNAP and Medicaid
   clauses keep state rows. The SOI clause keeps state rows in `state` and
   `state_county`, and state and district rows in `totals`, `full` and

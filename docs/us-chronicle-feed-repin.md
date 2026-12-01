@@ -199,7 +199,12 @@ The US feed and the county facts moved there together, on 30 November 2026.
   these counts again: 28,116 to 28,101 and 6,316 to 6,301. Fifteen national
   SOI rows stop binding beside a newer Publication 1304 row, and the state
   rows of those quantities take the level of the newer row
-  ([US target nesting](us-target-nesting.md), "National to state").
+  ([US target nesting](us-target-nesting.md), "National to state"). One
+  group of rows that the re-pin brought in cannot be met together with the
+  only national row of its quantity, and `national_state` holds it out: the
+  102 Historic Table 2 state rows of the charitable deduction.
+  `national_state` then has 6,199 targets ([US target
+  nesting](us-target-nesting.md), "Known gaps at the national level").
 
 ## The 2026-11-03 re-pin: Federal Student Aid loan portfolio tables (microcosm#1074)
 

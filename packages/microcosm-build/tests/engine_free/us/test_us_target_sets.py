@@ -20,6 +20,7 @@ import pytest
 
 from microcosm.build.us_runtime.target_sets import (
     CONGRESSIONAL_DISTRICT_PREDICATE,
+    HELD_OUT_KNOWN_GAP_PREDICATE,
     LOCAL_PRODUCT,
     NATIONAL_PRODUCT,
     STATE_CD_RULE,
@@ -51,10 +52,16 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: two give the same SOI rows. Measured again for decision 2 of that issue:
 #: fifteen national SOI rows stop binding (microcosm#1243), and the state rows
 #: of fourteen quantities, with the district rows under them, take the level of
-#: the newer national control.
+#: the newer national control. Measured again for the rows that a known gap
+#: holds out of ``national_state`` (102 rows; it was 6,301 at 66fca9192006).
 PINNED_NATIONAL = {
     "full": (28_101, "47d0fdda6c12"),
-    "national_state": (6_301, "66fca9192006"),
+    "national_state": (6_199, "2d99e5fddc8a"),
+}
+#: The rows that a known gap of us/cross_grain_declarations.json holds out of
+#: the national solve, on the pinned feed: gap id -> rows.
+PINNED_HELD_OUT = {
+    "soi_state_charitable_rows_with_no_us_total_of_their_file": 102,
 }
 PINNED_LOCAL = {
     "state": (4_584, "87e120627519"),
@@ -85,7 +92,8 @@ PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state_county": _STATE_ROWS_LEFT_OUT,
 }
 #: The national_state surface by family and level: every compiled family's
-#: country and state rows; every district row is out.
+#: country and state rows; every district row is out, and so are the rows
+#: that a known gap holds out (102 IRS SOI state rows).
 PINNED_NATIONAL_STATE_CENSUS = {
     ("bea", "country"): 2,
     ("cbo", "country"): 5,
@@ -100,7 +108,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
     ("irs_soi", "country"): 387,
-    ("irs_soi", "state"): 4_431,
+    ("irs_soi", "state"): 4_329,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
     ("ssa", "state"): 102,
@@ -208,7 +216,10 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
     assert declarations.level_rule.values == frozenset(US_LEVELS)
     assert declarations.level_rule.conflict == "refuse"
     national_state = declarations.declaration(NATIONAL_PRODUCT, "national_state")
-    assert national_state.compiled[0].exclude == (CONGRESSIONAL_DISTRICT_PREDICATE,)
+    assert national_state.compiled[0].exclude == (
+        CONGRESSIONAL_DISTRICT_PREDICATE,
+        HELD_OUT_KNOWN_GAP_PREDICATE,
+    )
     for mode in ("state", "state_county"):
         clause = us_target_set_declaration(LOCAL_PRODUCT, mode).clause("soi")
         (prefix_test,) = [t for t in clause.metadata if t.kind == "not_prefix"]
@@ -529,9 +540,56 @@ def test_pinned_feed_national_surfaces_are_unchanged(
         if mode == "national_state":
             census = target_set_census(kept, declaration.level_rule)
             assert census == PINNED_NATIONAL_STATE_CENSUS
+            held_out = sum(PINNED_HELD_OUT.values())
+            assert receipt["held_out_known_gap_targets"] == held_out
             assert receipt["dropped_congressional_district_targets"] == (
-                len(registry.specs) - count
+                len(registry.specs) - count - held_out
             )
+        else:
+            assert "held_out_known_gap_targets" not in receipt
+
+
+def test_pinned_feed_holds_out_the_rows_of_a_known_gap(pinned_compile) -> None:
+    """The hold-out finds its rows, and it is still needed.
+
+    A hold-out is for rows that no rule can reconcile yet. The state rows of
+    the charitable deduction wait for the US total of their own file, which
+    the feed does not hold. A feed re-pin that brings it in moves this test:
+    the quantity can then be a pair of the national-to-state pass.
+    """
+
+    from microcosm.build.us_runtime.cross_grain_declarations import (
+        us_national_hold_outs,
+    )
+    from microcosm.build.us_runtime.fiscal_targets import (
+        _soi_all_returns_total_key,
+        us_target_is_held_out_known_gap,
+    )
+
+    _feed, registry = pinned_compile
+    keys = {}
+    for spec in registry.specs:
+        key = _soi_all_returns_total_key(spec)
+        if key is not None:
+            keys.setdefault(key, []).append(spec)
+    held = [spec for spec in registry.specs if us_target_is_held_out_known_gap(spec)]
+    assert len(held) == sum(PINNED_HELD_OUT.values())
+    measured = {}
+    for hold in us_national_hold_outs():
+        rows = [
+            spec
+            for measure in sorted(hold.measures)
+            for spec in keys.get((hold.level, hold.record_set_family, measure), [])
+        ]
+        measured[hold.gap_id] = len(rows)
+        assert all(us_target_is_held_out_known_gap(spec) for spec in rows)
+    assert measured == PINNED_HELD_OUT
+    # No district row is held out here: the district file is another record
+    # set family, and the local surfaces keep the state rows as its parents.
+    assert {spec.metadata["ledger_geography_level"] for spec in held} == {"state"}
+    for measure in ("charitable_amount", "charitable_returns"):
+        assert ("country", "historic_table_2", measure) not in keys
+        assert len(keys[("state", "historic_table_2", measure)]) == 51
 
 
 def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) -> None:

@@ -11861,13 +11861,20 @@ def _select_target_surface(
     drops every spec ``is_congressional_district_target`` classifies as
     congressional-district (CD geography rows and rows sourced from the SOI
     CD file, whatever their geography), which leaves the country and state
-    rows of every family. The target-parity and profile-coverage gates run on
-    the full compiled surface before this selection, so a dropped family is
-    still proven compiled.
+    rows of every family. It also drops the rows that a known gap of
+    ``us/cross_grain_declarations.json`` holds out of the national solve
+    (microcosm#1760); the receipt counts them apart, and only when there are
+    any. The target-parity and profile-coverage gates run on the full compiled
+    surface before this selection, so a dropped family is still proven
+    compiled.
     """
 
+    from microcosm.build.us_runtime.fiscal_targets import (
+        us_target_is_held_out_known_gap,
+    )
     from microcosm.build.us_runtime.target_sets import (
         CONGRESSIONAL_DISTRICT_PREDICATE,
+        HELD_OUT_KNOWN_GAP_PREDICATE,
         NATIONAL_PRODUCT,
         us_target_set_declaration,
     )
@@ -11882,16 +11889,24 @@ def _select_target_surface(
         us_target_set_declaration(NATIONAL_PRODUCT, mode),
         specs,
         predicates={
-            CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district
+            CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district,
+            HELD_OUT_KNOWN_GAP_PREDICATE: us_target_is_held_out_known_gap,
         },
     ).specs
     if not kept:
         raise ValueError(f"Target surface {mode!r} keeps no targets.")
+    kept_ids = {id(spec) for spec in kept}
+    dropped = [spec for spec in specs if id(spec) not in kept_ids]
+    districts = sum(1 for spec in dropped if _target_is_congressional_district(spec))
+    held_out = len(dropped) - districts
     return kept, {
         "mode": mode,
         "compiled_targets": len(specs),
         "calibrated_targets": len(kept),
-        "dropped_congressional_district_targets": len(specs) - len(kept),
+        "dropped_congressional_district_targets": districts,
+        # Present only when a known gap holds rows out, so the receipt of a
+        # surface with none is unchanged.
+        **({"held_out_known_gap_targets": held_out} if held_out else {}),
     }
 
 

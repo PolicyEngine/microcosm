@@ -412,6 +412,15 @@ surface is still not built: it needs the district pass in the compile, which
 changes the registry that the national release runs its gates on. It goes in
 a follow-up PR (ruled 1 Dec 2026).
 
+**Status, 1 Dec 2026, after a second review.** The defect of microcosm#1243 is
+also in three quantities outside its 14: the charitable deduction, and the
+SALT and real estate taxes deductions. They are two declared known gaps. The
+state rows of the charitable deduction came with the feed re-pin, and they
+are held out of the production national mode, so that this work adds no
+target that conflicts with another. The repair goes in the follow-up PR
+(ruled 1 Dec 2026). [US target nesting](us-target-nesting.md) ("Known gaps at
+the national level") has the numbers.
+
 Two points to settle when the code is written:
 
 - **Medicaid.** The state rows sum to 1.0038 of the national row, so a

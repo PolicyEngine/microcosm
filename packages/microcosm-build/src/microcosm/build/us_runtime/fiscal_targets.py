@@ -32,6 +32,7 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
 )
 from microcosm.build.us_runtime.cross_grain_declarations import (
     NationalSoiPair,
+    us_national_hold_outs,
     us_national_soi_nesting,
 )
 from microcosm.build.us_runtime.fiscal_target_registers import (
@@ -95,6 +96,7 @@ __all__ = [
     "SimpleTaxExpenditureReform",
     "compile_us_fiscal_target_registry",
     "us_fiscal_target_exclusion_receipt",
+    "us_target_is_held_out_known_gap",
 ]
 
 TaxExpenditureReformKind = Literal["neutralize_variable"]
@@ -1679,6 +1681,30 @@ def _soi_all_returns_total_key(spec: TargetSpec) -> tuple[str, str, str] | None:
         str(level),
         _soi_record_set_family(metadata.get("ledger_layout_record_set_id", "")),
         str(metadata.get("source_measure_id", "")),
+    )
+
+
+def us_target_is_held_out_known_gap(spec: TargetSpec) -> bool:
+    """Whether a declared known gap holds this row out of the national solve.
+
+    A known gap of ``us/cross_grain_declarations.json`` can name rows that
+    cannot be met together with another row and that no rule reconciles yet.
+    The production national mode leaves them out by this test
+    (``spec/target_sets.yaml``, mode ``national_state``). They stay in the
+    compiled registry: the gates of a release run on all of it, and a local
+    surface can need them (a state row is the parent of its district rows).
+    """
+
+    key = _soi_all_returns_total_key(spec)
+    if key is None:
+        return False
+    level, record_set_family, measure = key
+    return any(
+        hold.family == spec.family
+        and hold.level == level
+        and hold.record_set_family == record_set_family
+        and measure in hold.measures
+        for hold in us_national_hold_outs()
     )
 
 

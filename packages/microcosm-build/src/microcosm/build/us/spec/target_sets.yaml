@@ -39,18 +39,22 @@ products:
       levels: '*'
       rationale: 'The tool''s default: the release calibrates to the whole compiled registry.'
   - id: national_state
-    description: The country and state rows of every compiled family, except the rows classified as congressional-district.
-      The production national builds use this mode.
+    description: The country and state rows of every compiled family, except the rows classified as congressional-district
+      and the rows that a known gap holds out. The production national builds use this mode.
     compiled:
     - id: country_and_state
       families: '*'
       levels: '*'
       exclude:
       - congressional_district
+      - held_out_known_gap
       rationale: 'District targets belong in the local solve: when microcosm#449 put small-area targets
         into the national solve, the share of targets within 10% fell by half (microcosm#625). The exclusion
-        also drops the country and state rows of the IRS SOI congressional-district file. The target-parity
-        and profile-coverage gates run on the full compiled registry before this selection.'
+        also drops the country and state rows of the IRS SOI congressional-district file. The second exclusion
+        drops the rows that a known gap of us/cross_grain_declarations.json holds out of the national solve
+        (held_out_of_national_solve): rows that cannot be met together with another row of their quantity,
+        and that no rule reconciles yet (microcosm#1760). The target-parity and profile-coverage gates run
+        on the full compiled registry before this selection.'
 - id: local
   tool: tools/build_us_acs_local_release.py
   option: --soi-mode

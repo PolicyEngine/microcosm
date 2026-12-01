@@ -495,6 +495,54 @@ def test_a_pair_that_is_not_one_quantity_from_one_file_is_refused(
         _nest(specs)
 
 
+def test_a_known_gap_holds_out_the_totals_it_names_and_no_other_row() -> None:
+    """The production national mode leaves out the rows that a known gap
+    holds out: the all-returns totals of its measures, in its record set
+    family, at its level."""
+
+    held = fiscal_targets.us_target_is_held_out_known_gap
+    state = _state("06", 5.0, measure="charitable_amount", variable="charitable")
+    assert held(state)
+    # Not held out: the national row of the same measure in another table, a
+    # district row, a row over a part of the AGI line, another measure of the
+    # same file, and a row of another family.
+    assert not held(
+        _spec(
+            "national",
+            9.0,
+            record_set="irs_soi.ty2023.table_2_1.itemized_all_returns",
+            level="country",
+            period=2023,
+            measure="charitable_amount",
+        )
+    )
+    assert not held(_district(measure="charitable_amount"))
+    assert not held(
+        _state(
+            "06",
+            2.0,
+            measure="charitable_amount",
+            agi_lower_bound="100000",
+            agi_upper_bound="200000",
+        )
+    )
+    assert not held(_state("06", 5.0))
+    assert not held(TargetSpec(**{**state.__dict__, "family": "ssa"}))
+    # The Table 1.4 parts of partnership and S corporation income bind beside
+    # the Historic Table 2 combined row: the combined row binds the positive
+    # part of each return's sum, which the four parts do not fix.
+    assert not held(
+        _spec(
+            "part",
+            7.0,
+            record_set=CONTROL,
+            level="country",
+            period=2023,
+            measure="s_corporation_net_loss_amount",
+        )
+    )
+
+
 def test_the_band_rule_reads_the_period_that_a_state_total_is_at() -> None:
     """A state AGI band is a share of the state total that binds, and it
     lands at that total's period. A total that took the level of a newer

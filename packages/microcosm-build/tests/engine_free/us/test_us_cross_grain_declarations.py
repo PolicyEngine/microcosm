@@ -302,6 +302,42 @@ def _tampered(change) -> dict:
     return payload
 
 
+def _held_out(payload: dict) -> dict:
+    """The first hold-out of the national solve, in a known gap."""
+
+    return next(
+        gap[declarations.HELD_OUT_KEY]
+        for gap in payload["known_gaps"]
+        if declarations.HELD_OUT_KEY in gap
+    )
+
+
+def test_a_known_gap_can_hold_its_rows_out_of_the_national_solve() -> None:
+    """One gap does: rows that cannot be met together with another row of
+    their quantity, and that no rule reconciles yet. The gap after it binds
+    every row."""
+
+    declared = declarations.load_us_cross_grain_declarations()
+    holds = {hold.gap_id: hold for hold in declarations.us_national_hold_outs()}
+    assert [gap["id"] for gap in declared["known_gaps"]] == [
+        "state_age_rows_and_state_totals",
+        *holds,
+        "soi_itemized_state_rows_under_two_national_rows",
+    ]
+    (charitable,) = holds.values()
+    assert (charitable.family, charitable.level, charitable.record_set_family) == (
+        "irs_soi",
+        "state",
+        "historic_table_2",
+    )
+    assert charitable.measures == {"charitable_amount", "charitable_returns"}
+    # No pair of the national-to-state pass is held out: a pair is reconciled.
+    paired = {
+        pair.lower_measure for pair in declarations.us_national_soi_nesting().pairs
+    }
+    assert not paired & charitable.measures
+
+
 def _scaled(payload: dict) -> dict:
     """The derived control of the kind ``scaled`` of a declarations payload."""
 
@@ -434,6 +470,22 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         (
             lambda d: d["known_gaps"][0].update(levels=["tract"]),
             "a reason and an issue",
+        ),
+        (
+            lambda d: _held_out(d).update(level="county"),
+            "holds rows out of the national solve",
+        ),
+        (
+            lambda d: _held_out(d)["measures"].append("charitable_amount"),
+            "holds rows out of the national solve",
+        ),
+        (
+            lambda d: _held_out(d).pop("record_set_family"),
+            "holds rows out of the national solve",
+        ),
+        (
+            lambda d: _held_out(d).update(note="one more key"),
+            "holds rows out of the national solve",
         ),
         (
             lambda d: d["compile_rules"][0].pop("marker"),

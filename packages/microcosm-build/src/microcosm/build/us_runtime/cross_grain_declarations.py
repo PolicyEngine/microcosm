@@ -15,7 +15,9 @@ of ``uk/cross_grain_declarations.json`` where the meaning is the same:
 - ``members`` and ``registers``: what each leg must hold, and which rows of
   a source enter the surface;
 - ``compile_rules`` and ``known_gaps``: the rules that run in the compile and
-  not on the operator, and the gaps that no rule covers yet.
+  not on the operator, and the gaps that no rule covers yet. A known gap can
+  hold its rows out of the national solve (``held_out_of_national_solve``),
+  where they cannot be met together with another row.
 
 This module reads the file and hands out typed views of it.
 :func:`us_cross_grain_coverage_violations` checks a set of compiled specs
@@ -247,6 +249,25 @@ def _validate(payload: Mapping[str, Any]) -> None:
                 f"US cross-grain entry {entry.get('id')!r} must name a family, "
                 "its levels, a reason and an issue."
             )
+    for gap in payload["known_gaps"]:
+        if HELD_OUT_KEY not in gap:
+            continue
+        held = gap[HELD_OUT_KEY]
+        measures = list(held.get("measures") or ()) if isinstance(held, Mapping) else []
+        if (
+            not isinstance(held, Mapping)
+            or set(held) != {"level", "record_set_family", "measures"}
+            or held["level"] not in gap["levels"]
+            or not str(held["record_set_family"]).strip()
+            or not measures
+            or len(set(measures)) != len(measures)
+            or any(not str(measure).strip() for measure in measures)
+        ):
+            raise ValueError(
+                f"US cross-grain known gap {gap['id']!r} holds rows out of the "
+                "national solve: it must name one of its levels, a record set "
+                "family and each measure one time."
+            )
     for rule in payload["compile_rules"]:
         if not rule.get("code") or not rule.get("marker"):
             raise ValueError(
@@ -464,6 +485,42 @@ class NationalSoiNesting:
     #: of their quantity, at their own level.
     follower_record_set_families: Mapping[str, str]
     pairs: tuple[NationalSoiPair, ...]
+
+
+#: The key of a known gap whose rows do not bind in the national solve.
+HELD_OUT_KEY = "held_out_of_national_solve"
+
+
+@dataclass(frozen=True)
+class NationalHoldOut:
+    """The rows of one known gap that the national solve leaves out.
+
+    They are the all-returns totals of ``measures`` in the record set family
+    ``record_set_family`` at ``level``.
+    """
+
+    gap_id: str
+    family: str
+    level: str
+    record_set_family: str
+    measures: frozenset[str]
+
+
+@functools.lru_cache(maxsize=1)
+def us_national_hold_outs() -> tuple[NationalHoldOut, ...]:
+    """Every declared hold-out of the national solve, in file order."""
+
+    return tuple(
+        NationalHoldOut(
+            gap_id=str(gap["id"]),
+            family=str(gap["family"]),
+            level=str(gap[HELD_OUT_KEY]["level"]),
+            record_set_family=str(gap[HELD_OUT_KEY]["record_set_family"]),
+            measures=frozenset(str(m) for m in gap[HELD_OUT_KEY]["measures"]),
+        )
+        for gap in load_us_cross_grain_declarations()["known_gaps"]
+        if HELD_OUT_KEY in gap
+    )
 
 
 @functools.lru_cache(maxsize=1)

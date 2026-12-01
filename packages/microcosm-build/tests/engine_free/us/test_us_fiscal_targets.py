@@ -1177,7 +1177,12 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     47d0fdda6c12) and 6,301 national_state targets (66fca9192006): fourteen
     Historic Table 2 US rows and the second copy of the US return count stop
     binding beside a newer Publication 1304 row (microcosm#1243), and the
-    state rows of those quantities take the level of the newer row."""
+    state rows of those quantities take the level of the newer row.
+
+    A known gap then holds 102 rows out of national_state, 6,199 targets
+    (2d99e5fddc8a): the Historic Table 2 state rows of the charitable
+    deduction, which cannot be met together with the only national row of
+    that quantity. The compiled registry keeps them."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
@@ -1185,8 +1190,8 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
     assert TargetRegistry(full, country="us").version == "47d0fdda6c12"
-    assert len(surface.specs) == 6_301
-    assert surface.version == "66fca9192006"
+    assert len(surface.specs) == 6_199
+    assert surface.version == "2d99e5fddc8a"
     chip = [
         spec
         for spec in surface.specs
