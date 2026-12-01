@@ -53,6 +53,17 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 
+@pytest.fixture(autouse=True)
+def _serial_post_export_scoring(monkeypatch):
+    """Certification here runs with the post-export scorer stood in for, or
+    with its body stubbed, so none of these tests sizes a worker pool from
+    the machine it runs on: certification refuses a machine with no room for
+    one worker unless MICROCOSM_POST_EXPORT_WORKERS names a count or serial,
+    and the stand-in scorer is the serial one (pooled scoring is the default,
+    tracker task 1.4 · 7)."""
+    monkeypatch.setenv("MICROCOSM_POST_EXPORT_WORKERS", "serial")
+
+
 def _load_builder_module():
     root = _TEST_PATHS.repository
     path = root / "tools" / "build_us_fiscal_refresh_release.py"
@@ -4100,7 +4111,9 @@ def test_restated_eitc_child_upper_bounds_are_refused_outright() -> None:
         builder._assert_supported_ledger_filter_metadata(specs[:1])
 
 
-def test_restated_eitc_child_comparison_never_guesses_an_upper_reading() -> None:
+def test_restated_eitc_child_comparison_never_guesses_an_upper_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Dropping ``upper`` from the refused sides must not reopen a guess.
 
     The comparison reads only lower and exact restatements. If a later edit
@@ -4110,8 +4123,14 @@ def test_restated_eitc_child_comparison_never_guesses_an_upper_reading() -> None
     compiled ``0``).
     """
 
+    from microcosm.build.us_runtime import ledger_filter_rules
+
     builder = _load_builder_module()
-    builder.RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES = frozenset()
+    # The comparison reads the refused sides where the rules live
+    # (us_runtime.ledger_filter_rules, microcosm#1728), so the edit goes there.
+    monkeypatch.setattr(
+        ledger_filter_rules, "RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES", frozenset()
+    )
     metadata = _soi_band_metadata(
         ledger_filter_eitc_child_count="0",
         **{_RESTATED_EITC_CHILDREN_UPPER: "0"},
@@ -4303,7 +4322,9 @@ def _ssa_age_band_metadata(**overrides: str | None) -> dict[str, str]:
     return metadata
 
 
-def test_restated_age_bounds_pass_the_guard_only_where_they_agree() -> None:
+def test_restated_age_bounds_pass_the_guard_only_where_they_agree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A restated age bound equal to the compiled one is ignorable, so accepted.
 
     The Ledger stamp restates a fact's ``age >= a`` / ``age < b`` rows as
@@ -4353,8 +4374,10 @@ def test_restated_age_bounds_pass_the_guard_only_where_they_agree() -> None:
         assert builder._unsupported_soi_ledger_filters(spec.metadata) == ()
 
     # Non-vacuity: with the concept unnamed, the same specs get the bare-key
-    # refusal every one of them got before this rule.
-    del builder.RESTATED_LEDGER_FILTER_CONCEPTS["age"]
+    # refusal every one of them got before this rule. The rules live in
+    # us_runtime.ledger_filter_rules, which every load of the tool shares, so
+    # the entry is removed for this test only (microcosm#1728).
+    monkeypatch.delitem(builder.RESTATED_LEDGER_FILTER_CONCEPTS, "age")
     refused = builder._unsupported_ledger_filter_metadata(specs)
     assert set(refused) == {spec.name for spec in specs}
     assert refused[specs[0].name] == (_RESTATED_AGE_LOWER, _RESTATED_AGE_UPPER)
@@ -21300,7 +21323,7 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(
+        lambda record, *, certification, telemetry, **options: certified.append(
             (record, certification, telemetry)
         ),
     )
@@ -21401,7 +21424,9 @@ def test_certification_chooses_the_tier_of_a_failed_build(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(certification),
+        lambda record, *, certification, telemetry, **options: certified.append(
+            certification
+        ),
     )
 
     with pytest.raises(
@@ -21492,7 +21517,9 @@ def test_an_evidence_certification_refuses_what_no_owner_can_ship(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(certification),
+        lambda record, *, certification, telemetry, **options: certified.append(
+            certification
+        ),
     )
     owners = tmp_path / "owners.json"
     owners.write_text(
@@ -21552,7 +21579,9 @@ def test_no_tier_certifies_a_written_h5_that_failed_its_own_checks(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(certification),
+        lambda record, *, certification, telemetry, **options: certified.append(
+            certification
+        ),
     )
     owners = tmp_path / "owners.json"
     owners.write_text(json.dumps({"Export audit failed:": "PolicyEngine/microcosm#1"}))
@@ -21589,7 +21618,7 @@ def test_certify_main_refuses_a_build_that_wrote_failed_weight_evidence(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(record),
+        lambda record, *, certification, telemetry, **options: certified.append(record),
     )
     build_dir = path.parent / builder.US_BUILD_FILES_DIRECTORY
     (build_dir / builder.FINAL_HOUSEHOLD_WEIGHTS_FILENAME).write_bytes(b"w")
@@ -21629,7 +21658,7 @@ def test_certify_main_marks_its_staging_run_failed(tmp_path: Path, monkeypatch) 
     seen = _stub_certify_telemetry(builder, monkeypatch)
     error = RuntimeError("Release gates failed: the smoke failed")
 
-    def failing_certification(record, *, certification, telemetry):
+    def failing_certification(record, *, certification, telemetry, **options):
         raise error
 
     monkeypatch.setattr(builder, "_certify_us_build", failing_certification)
@@ -22413,7 +22442,7 @@ def test_certify_main_refuses_packages_other_than_the_builds(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(record),
+        lambda record, *, certification, telemetry, **options: certified.append(record),
     )
     built_with = payload["runtime"]["policyengine-us"]
     monkeypatch.setattr(
@@ -22533,7 +22562,9 @@ def test_certification_and_the_build_refuse_another_checkouts_packages(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(certification),
+        lambda record, *, certification, telemetry, **options: certified.append(
+            certification
+        ),
     )
     with pytest.raises(SystemExit, match="Refusing to certify a build with packages"):
         builder.certify_main([str(path.parent)])

@@ -2076,6 +2076,9 @@ def test_chip_enrollment_target_is_derived_from_medicaid_split_controls() -> Non
         "cms_medicaid.month2024_12.us.total_medicaid_chip_enrollment,"
         "cms_medicaid.month2024_12.us.total_medicaid_enrollment"
     )
+    # The derived row is at the level of the rows it comes from: every
+    # compiled target names a level (the compile's level contract).
+    assert spec.metadata["ledger_geography_level"] == "country"
 
 
 def test_state_chip_enrollment_target_is_derived_from_state_controls() -> None:
@@ -2111,6 +2114,78 @@ def test_state_chip_enrollment_target_is_derived_from_state_controls() -> None:
         "cms_medicaid.month2024_12.tx.total_medicaid_chip_enrollment,"
         "cms_medicaid.month2024_12.tx.total_medicaid_enrollment"
     )
+    assert spec.metadata["ledger_geography_level"] == "state"
+
+
+def test_the_compile_checks_every_target_level_as_its_last_step(monkeypatch) -> None:
+    """The level contract of the compile (microcosm#1728): the compile gives
+    its finished registry to ``require_declared_us_target_levels``, and a
+    refusal there stops the compile. The compile is the first step of a
+    build, so a target at an undeclared level costs no compute."""
+
+    from microcosm.build.us_runtime import fiscal_targets
+    from microcosm.build.us_runtime.target_sets import us_target_set_declarations
+    from microcosm.calibrate.target_sets import TargetLevelError
+
+    facts = [
+        *packaged_reference_facts(),
+        _cms_medicaid_enrollment_fact(
+            "2024-12",
+            value=1_000_000,
+            measure_id="total_medicaid_enrollment",
+            geography_level="state",
+            geography_id="0400000US48",
+            geography_slug="tx",
+        ),
+        _cms_medicaid_enrollment_fact(
+            "2024-12",
+            value=1_150_000,
+            geography_level="state",
+            geography_id="0400000US48",
+            geography_slug="tx",
+        ),
+    ]
+    checked = []
+    real_check = fiscal_targets.require_declared_us_target_levels
+
+    def recording_check(specs):
+        checked.append(tuple(specs))
+        real_check(specs)
+
+    monkeypatch.setattr(
+        fiscal_targets, "require_declared_us_target_levels", recording_check
+    )
+    registry = compile_us_fiscal_target_registry(facts)
+
+    # One check, on the registry that the compile returns: no step after it
+    # adds or changes a target.
+    assert checked == [tuple(registry.specs)]
+    rule = us_target_set_declarations().level_rule
+    assert registry.specs and {rule.level_of(spec) for spec in registry.specs} <= (
+        rule.values
+    )
+
+    # A row at a level that the rule does not declare: the check names the
+    # family and the level, and the compile does not return.
+    territory = dataclasses.replace(
+        registry.specs[0],
+        metadata={**registry.specs[0].metadata, "ledger_geography_level": "territory"},
+    )
+    with pytest.raises(TargetLevelError) as refusal:
+        real_check([*registry.specs[1:], territory])
+    assert (
+        f"- family {territory.family!r}, the level 'territory' is not a declared "
+        f"level: 1 target(s) ({territory.name!r})" in str(refusal.value)
+    )
+
+    def refusing_check(specs):
+        raise TargetLevelError("a target at an undeclared level")
+
+    monkeypatch.setattr(
+        fiscal_targets, "require_declared_us_target_levels", refusing_check
+    )
+    with pytest.raises(TargetLevelError, match="a target at an undeclared level"):
+        compile_us_fiscal_target_registry(facts)
 
 
 def test_m_chip_state_chip_enrollment_target_is_not_derived() -> None:
