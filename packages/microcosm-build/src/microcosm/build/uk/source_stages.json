@@ -1305,7 +1305,15 @@
        7
       ],
       "minimum_age_gap": 12,
-      "rule": "a pair whose cells conflict and where one side records CHILD or PARENT: the link stands, and both cells say so, where the parent is at least minimum_age_gap years older than the child; otherwise the declaring cell takes the reverse of the other side's code, and a pair where both sides record such a link and neither fits is blanked; step and foster links are left to the reciprocity guard"
+      "settles_against": [
+       0,
+       11,
+       12,
+       13,
+       17,
+       18
+      ],
+      "rule": "a conflicting pair where one side records CHILD or PARENT and the other side records one of the codes settles_against (a sibling, another relative or a non-relative, or nothing): the link stands, and both cells say so, where the parent is at least minimum_age_gap years older than the child; otherwise the declaring cell takes the reverse of the other side's code. Every other conflicting pair, step, foster, in-law, grandparent and partner links among them, is left to the reciprocity guard"
      },
      "documentation": {
       "frs_codes": "UK Data Service SN 9563 (DOI 10.5255/UKDA-SN-9563-1), FRS 2024-25 question instructions, Household Grid: Relationship; HRP definition in the FRS background information and methodology",

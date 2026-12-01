@@ -36,6 +36,7 @@ GRID = [f"r{index:02d}" for index in range(1, 15)]
 SPOUSE, COHABITEE, CHILD, STEP_CHILD, FOSTER_CHILD = 1, 2, 3, 4, 5
 CHILD_IN_LAW, PARENT, STEP_PARENT, FOSTER_PARENT, PARENT_IN_LAW = 6, 7, 8, 9, 10
 SIBLING, GRANDCHILD, GRANDPARENT, NON_RELATIVE, CIVIL_PARTNER = 11, 15, 16, 18, 20
+OTHER_RELATIVE = 17
 
 
 def _person(
@@ -1098,24 +1099,53 @@ def test_a_parent_link_the_ages_do_not_fit_is_dropped() -> None:
     assert _types(result) == ["unrelated_adult_households"]
 
 
-def test_two_conflicting_parent_claims_go_to_the_one_the_ages_fit() -> None:
-    # Each records the other as a parent: the one 30 years older is.
-    settled = _derive(
+def test_a_parent_link_against_another_relative_also_settles_by_age() -> None:
+    # The rule settles against a sibling, another relative or a non-relative
+    # (María's ruling of 1 December 2026, option b).
+    result = _derive(
+        [
+            _person(1, age=45, hrp=True, rel={2: OTHER_RELATIVE}),
+            _person(2, age=10, table="child", rel={1: CHILD}),
+        ]
+    )
+
+    assert result.evidence["grid_parent_links_settled"] == 1
+    assert result.evidence["grid_reciprocity_mismatches"] == 0
+
+
+def test_two_conflicting_natural_claims_are_left_to_the_guard() -> None:
+    # Each records the other as a parent: neither side is a code the rule
+    # settles against, so the pair is left as it is and counted (option b).
+    both = _derive(
         [
             _person(1, age=50, hrp=True, rel={2: PARENT}),
             _person(2, age=20, rel={1: PARENT}, benunit=2),
         ]
     )
-    assert settled.evidence["grid_parent_links_settled"] == 1
-    assert settled.evidence["grid_reciprocity_mismatches"] == 0
-    # Each records the other as a child, a year apart: neither fits, so the
-    # pair is blanked.
-    blanked = _derive(
+    assert both.evidence["grid_parent_links_settled"] == 0
+    assert both.evidence["grid_parent_links_dropped"] == 0
+    assert both.evidence["grid_reciprocity_mismatches"] > 0
+
+
+@pytest.mark.parametrize(
+    "other",
+    [FOSTER_PARENT, STEP_PARENT, PARENT_IN_LAW, GRANDPARENT, SPOUSE, CIVIL_PARTNER],
+)
+def test_a_parent_link_against_a_foster_step_in_law_grandparent_or_partner_code_stands_as_recorded(
+    other: int,
+) -> None:
+    # Option b settles only against a sibling, another relative, a
+    # non-relative or nothing: here the child's CHILD and the other side's
+    # code both stay, for the reciprocity guard, whatever the ages say.
+    result = _derive(
         [
-            _person(1, age=30, hrp=True, rel={2: CHILD}),
-            _person(2, age=29, rel={1: CHILD}, benunit=2),
+            _person(1, age=40, hrp=True, rel={2: other}),
+            _person(2, age=10, table="child", rel={1: CHILD}),
         ]
     )
-    assert blanked.evidence["grid_parent_links_dropped"] == 1
-    assert blanked.evidence["grid_reciprocity_mismatches"] == 0
-    assert _types(blanked) == ["unrelated_adult_households"]
+
+    assert result.evidence["grid_parent_links_settled"] == 0
+    assert result.evidence["grid_parent_links_dropped"] == 0
+    if other == FOSTER_PARENT:
+        # The carer's foster code still marks the child.
+        assert _looked_after(result) == [False, True]

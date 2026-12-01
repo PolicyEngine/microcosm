@@ -208,13 +208,19 @@ FRS_GRID_PARENT_CHILD_RULE: Mapping[str, Any] = MappingProxyType(
     {
         "codes": (3, 7),
         "minimum_age_gap": 12,
+        # The other side's codes the rule settles against (María's ruling of
+        # 1 December 2026, option b): blank, the three sibling codes, another
+        # relative and a non-relative.
+        "settles_against": (0, 11, 12, 13, 17, 18),
         "rule": (
-            "a pair whose cells conflict and where one side records CHILD or "
-            "PARENT: the link stands, and both cells say so, where the parent is "
-            "at least minimum_age_gap years older than the child; otherwise the "
-            "declaring cell takes the reverse of the other side's code, and a "
-            "pair where both sides record such a link and neither fits is "
-            "blanked; step and foster links are left to the reciprocity guard"
+            "a conflicting pair where one side records CHILD or PARENT and the "
+            "other side records one of the codes settles_against (a sibling, "
+            "another relative or a non-relative, or nothing): the link stands, "
+            "and both cells say so, where the parent is at least minimum_age_gap "
+            "years older than the child; otherwise the declaring cell takes the "
+            "reverse of the other side's code. Every other conflicting pair, "
+            "step, foster, in-law, grandparent and partner links among them, is "
+            "left to the reciprocity guard"
         ),
     }
 )
@@ -373,6 +379,7 @@ def frs_relationships_operation_parameters() -> dict[str, Any]:
         "parent_child_conflicts": {
             "codes": list(FRS_GRID_PARENT_CHILD_RULE["codes"]),
             "minimum_age_gap": FRS_GRID_PARENT_CHILD_RULE["minimum_age_gap"],
+            "settles_against": list(FRS_GRID_PARENT_CHILD_RULE["settles_against"]),
             "rule": FRS_GRID_PARENT_CHILD_RULE["rule"],
         },
         "documentation": dict(FRS_RELATIONSHIPS_DOCUMENTATION),
@@ -964,12 +971,17 @@ def _settle_parent_child_conflicts(
     """Settle one household's conflicting natural parent-child links by age.
 
     ``matrix`` is the household's grid in person-number order and ``ages``
-    each person's age (:data:`FRS_GRID_PARENT_CHILD_RULE`). Returns the links
-    that stand and the links dropped.
+    each person's age (:data:`FRS_GRID_PARENT_CHILD_RULE`). Only a pair whose
+    one side records CHILD or PARENT and whose other side records a code the
+    rule settles against is settled; every other conflicting pair is left as
+    it is, for the reciprocity guard. Returns the links that stand and the
+    links dropped.
     """
 
-    natural_child, natural_parent = FRS_GRID_PARENT_CHILD_RULE["codes"]
+    natural = FRS_GRID_PARENT_CHILD_RULE["codes"]
+    natural_child, natural_parent = natural
     gap = FRS_GRID_PARENT_CHILD_RULE["minimum_age_gap"]
+    settles_against = frozenset(FRS_GRID_PARENT_CHILD_RULE["settles_against"])
     child_codes = ONS_FAMILY_LINK_CODES["child_of"]
     parent_codes = ONS_FAMILY_LINK_CODES["parent_of"]
     settled = 0
@@ -981,42 +993,23 @@ def _settle_parent_child_conflicts(
                 ab in parent_codes
             ):
                 continue
-            # Each declared natural link, as (child, parent).
-            links = [
-                (child, parent)
-                for code, child, parent in (
-                    (ab, first, second),
-                    (ba, second, first),
-                )
-                if code == natural_child
-            ] + [
-                (child, parent)
-                for code, parent, child in (
-                    (ab, first, second),
-                    (ba, second, first),
-                )
-                if code == natural_parent
-            ]
-            if not links:
+            # The declaring cell, (row, column), and its natural code.
+            if ab in natural and ba in settles_against:
+                row, column, code = first, second, ab
+            elif ba in natural and ab in settles_against:
+                row, column, code = second, first, ba
+            else:
                 continue
-            fits = [
-                (child, parent)
-                for child, parent in links
-                if ages[parent] - ages[child] >= gap
-            ]
-            if fits:
-                child, parent = fits[0]
+            child, parent = (row, column) if code == natural_child else (column, row)
+            if ages[parent] - ages[child] >= gap:
                 matrix[child, parent] = natural_child
                 matrix[parent, child] = natural_parent
                 settled += 1
-                continue
-            dropped += 1
-            if len(links) > 1:
-                matrix[first, second] = matrix[second, first] = 0
-            elif ab in (natural_child, natural_parent):
-                matrix[first, second] = FRS_GRID_REVERSE_CODES.get(ba, 0)
             else:
-                matrix[second, first] = FRS_GRID_REVERSE_CODES.get(ab, 0)
+                matrix[row, column] = FRS_GRID_REVERSE_CODES.get(
+                    int(matrix[column, row]), 0
+                )
+                dropped += 1
     return settled, dropped
 
 
