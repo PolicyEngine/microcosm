@@ -46,13 +46,16 @@ the gates stood on. See [Optional diagnostics](#optional-diagnostics-microcosm13
   `tools/release.env`, so if you keep the values there, `source
   tools/release.env` first.
 - The Ledger consumer artifact, the OA ladder, and the spine H5 with its
-  sidecars: a geography-first spine of the doctrine's 15 geographic clones,
+  sidecars: a geography-first spine of the doctrine's local recipe, the three
+  pooled FRS years 2022-23, 2023-24 and 2024-25 at 4 geographic clones,
   unsampled, built as a release candidate on the three conditioned atomic-area
   supports `sources.yaml` registers (`tools/build_uk_frs_spine.py
-  --release-candidate --n-clones 15 --atomic-support-ew <file>
-  --atomic-support-scotland <file> --atomic-support-ni <file>`, with the
-  licensed inputs). The build refuses any other spine before it solves
-  (microcosm#931).
+  --release-candidate --n-clones 4 --frs-years 2022_23 2023_24 2024_25
+  --frs-raw-dir 2022_23=<dir> --frs-raw-dir 2023_24=<dir>
+  --atomic-support-ew <file> --atomic-support-scotland <file>
+  --atomic-support-ni <file>`, with the licensed inputs; `tools/run_uk_cut.py
+  dense-spine` writes this command). The build refuses any other spine before
+  it solves (microcosm#931, microcosm#1765).
 - Optionally, the incumbent extraction
   (`tools/extract_uk_local_incumbent_surface.py`), only for the opt-in
   incumbent comparison.
@@ -147,8 +150,9 @@ solve defaults (seed 42, 2,000 epochs, learning rate 0.15,
 manifest, and refuses the national role's flags. The clone count K is the
 bound spine's; `--n-clones` only asserts it. `--release-candidate` pins
 the doctrine (bound 10, `nation_grain_family_equal_sqrt_count`, 2000
-epochs) and builds only on an unsampled spine of 15 clones, built as a
-release candidate, whose geography binding is a release's (microcosm#931).
+epochs) and builds only on an unsampled spine of the local recipe (three FRS
+years at 4 clones), built as a release candidate, whose geography binding is
+a release's (microcosm#931, microcosm#1765).
 The rotated holdout runs only with `--rotated-holdout` (an opt-in,
 report-only diagnostic; `--skip-holdout` no longer exists, and the national
 role refuses `--rotated-holdout`). The engine may resolve in a single block or
@@ -500,7 +504,8 @@ one block per clone that the build recorded exact), the doctrine values (for a
 sized run, the size doctrine, a realized count equal to the request and the
 size search's L0 bracket), the spine's geography binding (`geography.assignment`:
 the atomic law on exactly the conditioned supports `sources.yaml` registers,
-on the spine's area stream, at the doctrine's 15 clones, the run's `n_clones`),
+on the spine's area stream, at the doctrine's 4 clones, the run's `n_clones`),
+the doctrine's three FRS years (`doctrine.frs_vintages`; microcosm#1765),
 the A15 census household uprating and A17 tenure
 application, the measure exclusions and their windows, the holdout (recorded
 as not requested, or, when `--rotated-holdout` asked for it, measured with

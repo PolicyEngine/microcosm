@@ -12,11 +12,12 @@ can cut at the policyengine-uk version their checkout locks::
     uv run --no-sync python tools/run_uk_cut.py preflight --label sat24
     uv run --no-sync python tools/run_uk_cut.py all --label sat24
     uv run --no-sync python tools/run_uk_cut.py all --label sat24 --publish
-    uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
+    uv run --no-sync python tools/run_uk_cut.py dense-spine --label k4-pooled
 
 ``dense-spine`` builds only the dense line's spine (microcosm#931): a
-release candidate at the local doctrine's geographic clones, on the same
-pinned inputs, with the spine's per-node memory profile beside it, in
+release candidate at the local doctrine's geographic clones and FRS years
+(microcosm#1765), on the same pinned inputs, with the spine's per-node
+memory profile beside it, in
 ``<cut>/dense-spine/``. It needs no reference, emitter or publication
 access, and it fetches every input but the Chronicle artifact. Once the
 spine is done it links the files a dense build binds, and the profile, into

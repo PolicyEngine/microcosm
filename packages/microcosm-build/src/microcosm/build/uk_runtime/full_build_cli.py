@@ -190,7 +190,6 @@ from .inspection_export import (
     use_inspection_export,
 )
 from .local_doctrine import (
-    UK_LOCAL_FRS_YEARS,
     UK_LOCAL_L0_SEARCH_FLOOR,
     UK_LOCAL_ROW_METADATA_RULES,
 )
@@ -1492,14 +1491,15 @@ def prepare_full_build(
             "Sampled builds cannot request release-candidate certification."
         )
     # The release candidate's K pin, posture and geography binding: the
-    # doctrine's K, a release-candidate spine and the release line's areas;
-    # on a bound spine, also its recorded package pins and its area
-    # definition, recomputed from the conditioned supports (microcosm#931).
+    # doctrine's K and FRS years (microcosm#1765), a release-candidate spine
+    # and the release line's areas; on a bound spine, also its recorded
+    # package pins and its area definition, recomputed from the conditioned
+    # supports (microcosm#931).
     if args.release_candidate:
         _require_release_candidate_spine(
             spine_binding,
             clone_count=int(posture.clone_count),
-            frs_vintages=UK_LOCAL_FRS_YEARS,
+            frs_vintages=posture.frs_vintages,
             sidecar=bound_sidecar,
             supports=release_supports,
         )

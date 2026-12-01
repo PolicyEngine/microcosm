@@ -168,16 +168,27 @@ UK_LOCAL_SOLVE_EPOCHS = 2000
 #: support gain on the K=25 pool came from the size settings below, not from
 #: K. The K=15 / 150,000-household release build (microcosm#1301) re-measures
 #: it.
-UK_LOCAL_CLONE_COUNT = 15
+#:
+#: microcosm#1765 (plan decision 5; the plan's recommendation, used as the
+#: default until María rules): 4. The local line now pools three FRS years
+#: (:data:`UK_LOCAL_FRS_YEARS`), whose end-user files hold 58,087 households
+#: against 16,288 in 2024-25 alone, so K = round(15 x 16,288 / 58,087) = 4
+#: keeps the candidate count near the one K=15 gave on one year (232,348
+#: against 244,320, 5 % fewer; K=5 would give 19 % more) and with it the
+#: memory and run time the #762, #1124 and #1301 measurements were taken at.
+#: Each source household takes fewer clones, but there are 3.6 times as many
+#: of them. The first pooled local build (B3) measures support and ESS before
+#: the doctrine is final.
+UK_LOCAL_CLONE_COUNT = 4
 
 #: The FRS vintages each release line pools (microcosm#1765, decision 7: the
 #: recipes name their years, so a new pin moves a release only through a
-#: reviewed edit here). The national line reads the anchor alone. The local
-#: line reads the anchor alone until its pooled recipe lands with its new K.
-#: The spine's release-candidate guard and the dense build's binding hold a
-#: release to exactly these years at its K.
+#: reviewed edit here). The national line reads the anchor alone, at one
+#: clone. The local line pools 2022-23, 2023-24 and 2024-25 at
+#: :data:`UK_LOCAL_CLONE_COUNT`. The spine's release-candidate guard and the
+#: dense build's binding hold a release to exactly these years at its K.
 UK_NATIONAL_FRS_YEARS: tuple[str, ...] = ("2024_25",)
-UK_LOCAL_FRS_YEARS: tuple[str, ...] = ("2024_25",)
+UK_LOCAL_FRS_YEARS: tuple[str, ...] = ("2022_23", "2023_24", "2024_25")
 
 #: Target-weighting rules that read more row metadata than the grain
 #: (microcosm#1124): the row's target family, its geography and its value

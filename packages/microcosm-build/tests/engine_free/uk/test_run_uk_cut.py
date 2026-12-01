@@ -2236,24 +2236,19 @@ def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeyp
     assert cut.main(["dense-spine", *work, "--only", "chronicle_uk"]) == 2
 
 
-def test_the_spine_command_names_pooled_years_and_each_years_directory(
-    monkeypatch,
-):
+def test_the_spine_command_names_pooled_years_and_each_years_directory():
     """The national cut's spine reads the anchor FRS year alone, as before;
-    the dense spine reads the local recipe's years, each older one from its
-    own inputs directory (microcosm#1765)."""
-
-    from microcosm.build.uk_runtime import local_doctrine
+    the dense spine reads the local recipe's three years at its K, each older
+    year from its own inputs directory (microcosm#1765)."""
 
     paths = cut.CutPaths(Path("/w"), "t", "0" * 40)
     national = cut.spine_argv(paths, python="py", staging_local_only=True)
     assert "--frs-years" not in national
     assert national[national.index("--frs-raw-dir") + 1] == "/w/inputs/frs_2024_25"
-    monkeypatch.setattr(
-        local_doctrine, "UK_LOCAL_FRS_YEARS", ("2022_23", "2023_24", "2024_25")
-    )
 
     dense = cut.dense_spine_argv(paths, python="py")
+
+    assert dense[dense.index("--n-clones") + 1] == "4"
 
     start = dense.index("--frs-years")
     assert dense[start + 1 : start + 4] == ["2022_23", "2023_24", "2024_25"]
