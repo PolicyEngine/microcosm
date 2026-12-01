@@ -85,8 +85,11 @@ def _with_lifetime_peaks(
     """Make getrusage report these ru_maxrss values, one per call, in order.
 
     Calls after the last value repeat it. Returns the list of values handed out
-    so far.
+    so far. The profiler's CPU readings, which also call getrusage, are
+    replaced so that they take none of these values.
     """
+
+    _with_unchanging_cpu_readings(monkeypatch)
 
     remaining_peaks = itertools.chain(
         raw_lifetime_peaks, itertools.repeat(raw_lifetime_peaks[-1])
@@ -283,6 +286,7 @@ def test__given_no_procfs__then_lifetime_peak_is_read_after_each_ps_reading(
     monkeypatch.setattr(stage_profile.shutil, "which", lambda _name: "/bin/ps")
     monkeypatch.setattr(stage_profile.subprocess, "run", fake_run)
     monkeypatch.setattr(stage_profile.resource, "getrusage", fake_getrusage)
+    _with_unchanging_cpu_readings(monkeypatch)
 
     # When
     with profile_stage("order", tmp_path, sample_interval_seconds=0.001):
@@ -721,6 +725,21 @@ def _with_cpu_readings(
         )
 
     monkeypatch.setattr(stage_profile, "_read_cpu_times", fake_read_cpu_times)
+
+
+def _with_unchanging_cpu_readings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every CPU reading report no CPU used so far."""
+
+    monkeypatch.setattr(
+        stage_profile,
+        "_read_cpu_times",
+        lambda: stage_profile._CpuTimes(
+            own_user_seconds=0.0,
+            own_system_seconds=0.0,
+            children_user_seconds=0.0,
+            children_system_seconds=0.0,
+        ),
+    )
 
 
 def test__given_stage__then_record_holds_cpu_seconds_of_process_and_waited_children(

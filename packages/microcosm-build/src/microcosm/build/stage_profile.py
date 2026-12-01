@@ -1,4 +1,4 @@
-"""Resident-memory (RSS) and wall-time profiling for build stages.
+"""Resident-memory (RSS), CPU-time and wall-time profiling for build stages.
 
 Each profiled stage gets one record in ``stage_profile.json``.
 
@@ -58,6 +58,20 @@ is the largest of their ``rss_sample_count`` background samples and their
 entry and exit readings. Each of those readings was taken the way
 ``current_rss_bytes`` takes one, which on macOS started a ``ps`` process for
 each.
+
+Each record also holds the CPU seconds the stage used, from two
+``getrusage`` readings: one just after the entry RSS reading and one just
+before the exit RSS reading, so the ``ps`` processes those readings may start
+are not counted. ``own_cpu_user_seconds`` and ``own_cpu_system_seconds`` are
+the process's own user and system CPU time (``RUSAGE_SELF``), every thread
+included. ``children_cpu_user_seconds`` and ``children_cpu_system_seconds``
+are those of the child processes that ended and were waited for during the
+stage (``RUSAGE_CHILDREN``), which include the CPU of the processes those
+children waited for. A child still running when the stage ends is not
+counted. Unlike the peak on macOS, these are the stage's own figures even
+when several stages run in one process. Each is rounded to microseconds,
+``getrusage``'s resolution. Records written before these fields existed lack
+them.
 """
 
 from __future__ import annotations
@@ -194,6 +208,49 @@ def _procfs_reports_current_rss() -> bool:
     """Return whether current RSS can be read without starting a process."""
 
     return _read_procfs_current_rss_bytes() is not None
+
+
+@dataclass(frozen=True)
+class _CpuTimes:
+    """CPU seconds used so far, as ``getrusage`` reports them.
+
+    ``own_*`` are this process's, every thread included; ``children_*`` are
+    those of its child processes that ended and were waited for.
+    """
+
+    own_user_seconds: float
+    own_system_seconds: float
+    children_user_seconds: float
+    children_system_seconds: float
+
+
+def _read_cpu_times() -> _CpuTimes:
+    own = resource.getrusage(resource.RUSAGE_SELF)
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return _CpuTimes(
+        own_user_seconds=own.ru_utime,
+        own_system_seconds=own.ru_stime,
+        children_user_seconds=children.ru_utime,
+        children_system_seconds=children.ru_stime,
+    )
+
+
+#: Decimal places of a recorded CPU time: ``getrusage`` reports microseconds.
+_CPU_SECONDS_DIGITS = 6
+
+
+def _cpu_fields(start: _CpuTimes, end: _CpuTimes) -> dict[str, float]:
+    """The record's CPU fields: what ``end`` adds to ``start``."""
+
+    def used(field: str) -> float:
+        return round(getattr(end, field) - getattr(start, field), _CPU_SECONDS_DIGITS)
+
+    return {
+        "children_cpu_system_seconds": used("children_system_seconds"),
+        "children_cpu_user_seconds": used("children_user_seconds"),
+        "own_cpu_system_seconds": used("own_system_seconds"),
+        "own_cpu_user_seconds": used("own_user_seconds"),
+    }
 
 
 @dataclass(frozen=True)
@@ -337,7 +394,8 @@ def profile_stage(
     any sampler thread is stopped and joined, and the original exception is
     re-raised. Separate processes coordinate updates with a file lock so a
     later stage does not discard records written by an earlier invocation.
-    The module docstring describes how the peak is measured.
+    The module docstring describes how the peak and the CPU time are
+    measured.
 
     Args:
         stage_name: Stable stage identifier, such as ``"a"``.
@@ -354,6 +412,7 @@ def profile_stage(
     samples_current_rss = _procfs_reports_current_rss()
     entry_rss_bytes = _current_rss_bytes()
     started_at = time.perf_counter()
+    cpu_at_start = _read_cpu_times()
     peak_reader: _RssSampler | _ProcessPeakRssReader
     if samples_current_rss:
         peak_reader = _RssSampler(
@@ -373,10 +432,12 @@ def profile_stage(
     finally:
         peak_reader.stop()
         try:
+            cpu_at_end = _read_cpu_times()
             exit_rss_bytes = _current_rss_bytes()
             peak = peak_reader.result(exit_rss_bytes=exit_rss_bytes)
             wall_seconds = time.perf_counter() - started_at
             record = {
+                **_cpu_fields(cpu_at_start, cpu_at_end),
                 "entry_rss_bytes": entry_rss_bytes,
                 "error": (
                     _exception_payload(stage_error) if stage_error is not None else None
