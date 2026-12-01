@@ -451,6 +451,63 @@ def _file_with_an_empty_family_table(path: Path) -> Path:
     return _write_tables(path, tables)
 
 
+def _replace_node(group, name: str, values) -> None:
+    """Replace one stored node, keeping its attributes."""
+
+    node = getattr(group, name)
+    attributes = {key: node._v_attrs[key] for key in node._v_attrs._f_list("user")}
+    node._f_remove()
+    group._v_file.create_array(group, name, values)
+    for key, value in attributes.items():
+        getattr(group, name)._v_attrs[key] = value
+
+
+def _block_holding(path: Path, entity: str, column: str) -> int:
+    with pd.HDFStore(path, mode="r") as store:
+        storer = store.get_storer(entity)
+        for number in range(int(storer.group._v_attrs.nblocks)):
+            if column in list(storer.read_index(f"block{number}_items")):
+                return number
+    raise AssertionError(column)
+
+
+def _file_with_a_number_array_of_another_width(path: Path, *, extra: int) -> Path:
+    """The person float array one column wider (or narrower) than its labels."""
+
+    import tables
+
+    _write_tables(path, _stored_tables())
+    number = _block_holding(path, "person", "employment_income")
+    with tables.open_file(path, mode="a") as handle:
+        group = handle.get_node("/person")
+        values = getattr(group, f"block{number}_values").read()
+        changed = (
+            np.hstack([values, values[:, :extra]]) if extra > 0 else values[:, :extra]
+        )
+        _replace_node(group, f"block{number}_values", changed)
+    return path
+
+
+def _file_with_a_string_block_of_two_labels(path: Path) -> Path:
+    """A pickled string column whose block names two columns."""
+
+    import tables
+
+    _write_tables(path, _stored_tables())
+    number = _block_holding(path, "household", "county_fips")
+    with pd.HDFStore(path, mode="r") as store:
+        labels = list(store.get_storer("household").read_index("axis0"))
+    with tables.open_file(path, mode="a") as handle:
+        group = handle.get_node("/household")
+        _replace_node(group, "axis0", np.array([*labels, "county_name"], dtype="S32"))
+        _replace_node(
+            group,
+            f"block{number}_items",
+            np.array(["county_fips", "county_name"], dtype="S32"),
+        )
+    return path
+
+
 def _file_with_negative_weights(path: Path) -> Path:
     tables = _stored_tables()
     tables["household"].loc[0, "household_weight"] = -1.0
@@ -468,6 +525,13 @@ _REFUSED_FILES = {
     "missing membership column": _file_without_a_membership_column,
     "empty family table": _file_with_an_empty_family_table,
     "negative weight": _file_with_negative_weights,
+    "number array wider than its labels": lambda path: (
+        _file_with_a_number_array_of_another_width(path, extra=1)
+    ),
+    "number array narrower than its labels": lambda path: (
+        _file_with_a_number_array_of_another_width(path, extra=-1)
+    ),
+    "string block of two labels": _file_with_a_string_block_of_two_labels,
 }
 
 

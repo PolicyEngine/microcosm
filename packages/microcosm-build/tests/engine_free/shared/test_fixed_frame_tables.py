@@ -275,6 +275,81 @@ def test_reader_refuses_an_array_with_more_rows_than_labels(tmp_path) -> None:
             reader.read_columns(list(reader.columns))
 
 
+def _replace_node(group, name: str, values) -> None:
+    node = getattr(group, name)
+    attributes = {key: node._v_attrs[key] for key in node._v_attrs._f_list("user")}
+    node._f_remove()
+    group._v_file.create_array(group, name, values)
+    for key, value in attributes.items():
+        getattr(group, name)._v_attrs[key] = value
+
+
+def _block_number(store: pd.HDFStore, column: str) -> int:
+    storer = store.get_storer("person")
+    for number in range(int(storer.group._v_attrs.nblocks)):
+        if column in list(storer.read_index(f"block{number}_items")):
+            return number
+    raise AssertionError(column)
+
+
+@pytest.mark.parametrize("extra", [1, -1])
+def test_reader_refuses_an_array_wider_or_narrower_than_its_labels(
+    tmp_path, extra
+) -> None:
+    """pandas refuses a block whose stored width differs from its column
+    labels; the reader refuses it as a table it cannot read in parts."""
+
+    import tables
+
+    from microcosm.build.fixed_frame_tables import (
+        FixedFrameLayoutError,
+        FixedFrameTableReader,
+    )
+
+    path = _pandas_table_file(tmp_path, _mixed_table())
+    with pd.HDFStore(path, mode="r") as store:
+        number = _block_number(store, "income")
+    with tables.open_file(path, mode="a") as handle:
+        group = handle.get_node("/person")
+        values = getattr(group, f"block{number}_values").read()
+        changed = (
+            np.hstack([values, values[:, :extra]]) if extra > 0 else values[:, :extra]
+        )
+        _replace_node(group, f"block{number}_values", changed)
+    with pd.HDFStore(path, mode="r") as store:
+        with pytest.raises(ValueError):
+            store["person"]
+        with pytest.raises(FixedFrameLayoutError, match="columns"):
+            FixedFrameTableReader(store, "person")
+
+
+def test_reader_refuses_a_string_block_naming_two_columns(tmp_path) -> None:
+    import tables
+
+    from microcosm.build.fixed_frame_tables import (
+        FixedFrameLayoutError,
+        FixedFrameTableReader,
+    )
+
+    path = _pandas_table_file(tmp_path, _mixed_table())
+    with pd.HDFStore(path, mode="r") as store:
+        number = _block_number(store, "spine")
+        labels = list(store.get_storer("person").read_index("axis0"))
+    with tables.open_file(path, mode="a") as handle:
+        group = handle.get_node("/person")
+        _replace_node(group, "axis0", np.array([*labels, "spine_name"], dtype="S32"))
+        _replace_node(
+            group,
+            f"block{number}_items",
+            np.array(["spine", "spine_name"], dtype="S32"),
+        )
+    with pd.HDFStore(path, mode="r") as store:
+        with pytest.raises(ValueError):
+            store["person"]
+        with pytest.raises(FixedFrameLayoutError, match="string"):
+            FixedFrameTableReader(store, "person")
+
+
 def test_column_labels_name_is_read(tmp_path) -> None:
     from microcosm.build.fixed_frame_tables import FixedFrameTableReader
 
@@ -443,6 +518,10 @@ def test_unloaded_columns_raise_instead_of_reading_as_absent() -> None:
     pd.testing.assert_frame_equal(
         pd.DataFrame(table), pd.DataFrame({"age": [30, 40], "income": [1.0, 2.0]})
     )
+    # An unloaded column whose label is not a string is refused too.
+    numbered = with_unloaded_columns(pd.DataFrame({"age": [30, 40]}), frozenset({7}))
+    with pytest.raises(KeyError, match="7"):
+        7 in numbered  # noqa: B015
     # A column written under an unloaded name is the table's own: it reads back.
     assigned = table.assign(weeks_worked=[52.0, 10.0])
     assert "weeks_worked" in assigned
