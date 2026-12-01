@@ -59,6 +59,7 @@ __all__ = [
     "UK_FRS_POOL_ID_RULE",
     "UKFRSPooledSpineTransform",
     "UKFRSPooledStageTransform",
+    "UKFRSPooledYearRuleTransform",
     "by_frs_year",
     "concat_frs_years",
     "frame_frs_years",
@@ -523,6 +524,46 @@ class UKFRSPooledStageTransform:
             transform = self.make(
                 self.raw_dirs[vintage], vintage, self.pool.ordinal(vintage)
             )
+            self.by_year[vintage] = transform
+            return transform(part)  # type: ignore[operator]
+
+        return by_frs_year(frame, self.pool, run)
+
+    def checkpoint_metadata(self) -> dict[str, object]:
+        if not self.by_year:
+            raise RuntimeError("checkpoint metadata requires a completed stage run.")
+        return {
+            "evidence": {
+                "frs_years": {
+                    vintage: _year_evidence(self.stage, transform)
+                    for vintage, transform in self.by_year.items()
+                }
+            }
+        }
+
+
+class UKFRSPooledYearRuleTransform:
+    """A stage with year rules, run on each pooled year's rows at its year.
+
+    ``make(survey_year)`` builds the stage's own transform for one FRS survey
+    year (its DWP rates or its grant capacity, say); the years' results are
+    joined in id order (:func:`by_frs_year`), and each year's evidence is kept
+    under its vintage. A one-year pool is never wrapped.
+    """
+
+    def __init__(
+        self, stage: str, make: Callable[[int], object], *, pool: UKFRSPool
+    ) -> None:
+        self.stage = stage
+        self.make = make
+        self.pool = pool
+        self.by_year: dict[str, object] = {}
+
+    def __call__(self, frame: Frame) -> Frame:
+        self.by_year = {}
+
+        def run(part: Frame, vintage: str) -> Frame:
+            transform = self.make(self.pool.survey_year(vintage))
             self.by_year[vintage] = transform
             return transform(part)  # type: ignore[operator]
 

@@ -2230,8 +2230,8 @@
      "seed": 0,
      "salt": "employment_income_other_spells",
      "earnings_index": "gov.economic_assumptions.indices.obr.average_earnings",
-     "earnings_index_from": "2023-01-01",
-     "earnings_index_to": "2024-01-01",
+     "earnings_index_from": "1 January of the year before each FRS year's survey year (2023-01-01 for FRS 2024-25)",
+     "earnings_index_to": "1 January of each FRS year's survey year (2024-01-01 for FRS 2024-25)",
      "maximum_uprating_months": 24
     }
    ],

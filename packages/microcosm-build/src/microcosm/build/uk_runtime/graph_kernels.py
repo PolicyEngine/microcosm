@@ -374,6 +374,8 @@ _STAGE_HELPER_MODULES = {
     ),
     "frs_disability": (
         carers_allowance_take_up,
+        *_FRS_YEAR_MODULES,
+        copy_id_table,
         frs_release,
         frs_spine,
         stochastic_assignment,
@@ -753,7 +755,12 @@ _STAGE_HELPER_MODULES = {
         copy_id_table,
         stochastic_assignment,
     ),
-    "frs_education_grant_split": (*_ENGINE_STAGE_MODULES, frs_release),
+    "frs_education_grant_split": (
+        *_ENGINE_STAGE_MODULES,
+        *_FRS_YEAR_MODULES,
+        copy_id_table,
+        frs_release,
+    ),
     # The BRMA takes frs_brma's engine binding: one engine call materialises
     # LHA_category, and Northern Ireland's benefit units draw on frs_brma's
     # keyed uniforms; Great Britain's read the area-to-BRMA layer, by the

@@ -136,6 +136,7 @@ from microcosm.build.uk_runtime.frs_pool import (
     UKFRSPool,
     UKFRSPooledSpineTransform,
     UKFRSPooledStageTransform,
+    UKFRSPooledYearRuleTransform,
     parse_frs_years,
     raw_dirs_by_vintage,
     uk_frs_pool,
@@ -1962,6 +1963,25 @@ class _GraphSourceTransform:
         return getattr(transform, name)
 
 
+def _frs_survey_year(vintage: str) -> int:
+    """A pinned FRS vintage's survey year, whose rules its stages read
+    (microcosm#1765)."""
+
+    return load_uk_frs_release(vintage).survey_year
+
+
+def _frs_year_rules(make, *, stage: str, pool: UKFRSPool):
+    """A stage with year rules (microcosm#1765): for one FRS year, the
+    stage's own transform at its year rule, as before pooling
+    (``make(None)``); for a pool, one transform per year at its survey year
+    (:class:`~microcosm.build.uk_runtime.frs_pool.UKFRSPooledYearRuleTransform`),
+    whose module the stage's node binds."""
+
+    if pool.is_single_year:
+        return make(None)
+    return UKFRSPooledYearRuleTransform(stage, make, pool=pool)
+
+
 class _FRSYearsTransform(_GraphSourceTransform):
     """Build a stage that reads raw FRS tabs from the node's declared sources.
 
@@ -2572,7 +2592,10 @@ def prepare_uk_spine_execution(
     implementations = {
         "frs_spine": _FRSYearsTransform(
             lambda raw_dir, vintage: UKFRSSpineStageTransform(
-                raw_dir, stage=stages_by_name["frs_spine"], vintage=vintage
+                raw_dir,
+                stage=stages_by_name["frs_spine"],
+                vintage=vintage,
+                survey_year=_frs_survey_year(vintage),
             ),
             stage="frs_spine",
             pool=pool,
@@ -2598,8 +2621,12 @@ def prepare_uk_spine_execution(
             stage="frs_council_tax",
             pool=pool,
         ),
-        "frs_disability": UKFRSDisabilityStageTransform(
-            stage=stages_by_name["frs_disability"],
+        "frs_disability": _frs_year_rules(
+            lambda survey_year: UKFRSDisabilityStageTransform(
+                stage=stages_by_name["frs_disability"], survey_year=survey_year
+            ),
+            stage="frs_disability",
+            pool=pool,
         ),
         "frs_relationships": _FRSYearsTransform(
             lambda raw_dir, vintage, ordinal: UKFRSRelationshipsStageTransform(
@@ -2628,15 +2655,19 @@ def prepare_uk_spine_execution(
                 engine=engine,
                 vintage=vintage,
                 vintage_ordinal=ordinal,
+                survey_year=_frs_survey_year(vintage),
             ),
             stage="frs_legacy_proxies",
             pool=pool,
         ),
-        "frs_education_grant_split": (
-            UKFRSEducationGrantSplitStageTransform(
+        "frs_education_grant_split": _frs_year_rules(
+            lambda survey_year: UKFRSEducationGrantSplitStageTransform(
                 stage=stages_by_name["frs_education_grant_split"],
                 engine=engine,
-            )
+                survey_year=survey_year,
+            ),
+            stage="frs_education_grant_split",
+            pool=pool,
         ),
         "frs_take_up": UKFRSTakeUpStageTransform(
             contract=stochastic_contract,
@@ -2765,6 +2796,7 @@ def prepare_uk_spine_execution(
                 stage=stages_by_name["frs_annual_income_spells"],
                 vintage=vintage,
                 vintage_ordinal=ordinal,
+                survey_year=_frs_survey_year(vintage),
             ),
             stage="frs_annual_income_spells",
             pool=pool,

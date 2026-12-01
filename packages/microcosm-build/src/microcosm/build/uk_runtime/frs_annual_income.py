@@ -220,12 +220,21 @@ DONOR_AGE_EDGES = (25, 35, 50, 65)
 DRAW_SEED = 0
 DRAW_SALT = EMPLOYMENT_INCOME_OTHER_SPELLS
 #: Leavers' usual pay is from when they left; it is uprated by the pinned OBR
-#: average earnings index over the survey window (2024 over 2023), as many
-#: months as they have been gone, at most two years.
+#: average earnings index over the survey window (2024 over 2023 for FRS
+#: 2024-25), as many months as they have been gone, at most two years. Each
+#: pooled FRS year takes its own survey window (microcosm#1765).
 EARNINGS_INDEX_RESOURCE = "hmrc_uprating_engine_pins.json"
 EARNINGS_INDEX_PARAMETER = "gov.economic_assumptions.indices.obr.average_earnings"
 EARNINGS_INDEX_FROM = "2023-01-01"
 EARNINGS_INDEX_TO = "2024-01-01"
+#: The survey window's rule, as the stage declares it.
+EARNINGS_INDEX_FROM_RULE = (
+    "1 January of the year before each FRS year's survey year (2023-01-01 for "
+    "FRS 2024-25)"
+)
+EARNINGS_INDEX_TO_RULE = (
+    "1 January of each FRS year's survey year (2024-01-01 for FRS 2024-25)"
+)
 MAXIMUM_UPRATING_MONTHS = 24
 #: The ratio check: the job-level DV-to-usual pay ratio must lie in this range.
 PAY_CONCEPT_RATIO_BOUNDS = (0.95, 1.10)
@@ -319,6 +328,7 @@ class UKFRSAnnualIncomeStageTransform:
     stage: SourceStageSpec
     vintage: str | None = None
     vintage_ordinal: int = 0
+    survey_year: int | None = None
     last_result: UKFRSAnnualIncomeResult | None = field(default=None, init=False)
 
     def __call__(self, frame: Frame) -> Frame:
@@ -329,6 +339,7 @@ class UKFRSAnnualIncomeStageTransform:
             stage=self.stage,
             vintage=self.vintage,
             vintage_ordinal=self.vintage_ordinal,
+            survey_year=self.survey_year,
         )
         object.__setattr__(self, "last_result", result)
         return result.frame
@@ -372,8 +383,8 @@ def frs_annual_income_operation_parameters() -> tuple[
                 "seed": DRAW_SEED,
                 "salt": DRAW_SALT,
                 "earnings_index": EARNINGS_INDEX_PARAMETER,
-                "earnings_index_from": EARNINGS_INDEX_FROM,
-                "earnings_index_to": EARNINGS_INDEX_TO,
+                "earnings_index_from": EARNINGS_INDEX_FROM_RULE,
+                "earnings_index_to": EARNINGS_INDEX_TO_RULE,
                 "maximum_uprating_months": MAXIMUM_UPRATING_MONTHS,
             },
         ),
@@ -387,6 +398,7 @@ def add_frs_annual_income_spells(
     stage: SourceStageSpec,
     vintage: str | None = None,
     vintage_ordinal: int = 0,
+    survey_year: int | None = None,
 ) -> UKFRSAnnualIncomeResult:
     """Add the annual income descriptors from the pinned FRS tabs."""
 
@@ -429,7 +441,7 @@ def add_frs_annual_income_spells(
         adult=tables["adult"],
         job=tables["job"],
         interview=interview,
-        earnings_growth=load_earnings_growth(),
+        earnings_growth=load_earnings_growth(survey_year),
         person_sources=record_source_households(
             frame, "person", stage=FRS_ANNUAL_INCOME_STAGE_NAME, before_copies=True
         ),
@@ -450,20 +462,39 @@ def add_frs_annual_income_spells(
     return UKFRSAnnualIncomeResult(frame=result, receipt=receipt)
 
 
-def load_earnings_growth() -> float:
-    """The pinned OBR average earnings index's growth over the survey window."""
+def earnings_index_window(survey_year: int | None = None) -> tuple[str, str]:
+    """The survey window's two instants: 1 January of the year before
+    ``survey_year`` and of ``survey_year`` itself; the anchor's, 2023 to 2024,
+    by default (microcosm#1765)."""
 
+    if survey_year is None:
+        return EARNINGS_INDEX_FROM, EARNINGS_INDEX_TO
+    year = int(survey_year)
+    return f"{year - 1}-01-01", f"{year}-01-01"
+
+
+def load_earnings_growth(survey_year: int | None = None) -> float:
+    """The pinned OBR average earnings index's growth over the survey window
+    of ``survey_year`` (the anchor's by default)."""
+
+    start, end = earnings_index_window(survey_year)
     payload = json.loads(
         importlib_resources.files("microcosm.build.uk")
         .joinpath(EARNINGS_INDEX_RESOURCE)
         .read_text()
     )
     values = payload["values"][EARNINGS_INDEX_PARAMETER]
-    growth = float(values[EARNINGS_INDEX_TO]) / float(values[EARNINGS_INDEX_FROM]) - 1
+    missing = sorted({start, end} - set(values))
+    if missing:
+        raise ValueError(
+            f"{EARNINGS_INDEX_RESOURCE} pins no {EARNINGS_INDEX_PARAMETER} value at "
+            f"{missing}, the survey window of FRS survey year {survey_year}."
+        )
+    growth = float(values[end]) / float(values[start]) - 1
     if not np.isfinite(growth) or not 0.0 <= growth < 0.25:
         raise ValueError(
-            f"{EARNINGS_INDEX_PARAMETER} grows {growth!r} from {EARNINGS_INDEX_FROM} "
-            f"to {EARNINGS_INDEX_TO}; expected a finite rate in [0, 0.25)."
+            f"{EARNINGS_INDEX_PARAMETER} grows {growth!r} from {start} "
+            f"to {end}; expected a finite rate in [0, 0.25)."
         )
     return growth
 
@@ -1125,6 +1156,7 @@ __all__ = [
     "add_frs_annual_income_spells",
     "derive_frs_annual_income_spells",
     "frs_annual_income_operation_parameters",
+    "earnings_index_window",
     "load_earnings_growth",
     "pay_concept_ratio",
 ]

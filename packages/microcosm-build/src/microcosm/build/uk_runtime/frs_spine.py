@@ -679,10 +679,12 @@ class UKFRSSpineStageTransform:
         *,
         stage: SourceStageSpec,
         vintage: str | None = None,
+        survey_year: int | None = None,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
         self.vintage = vintage
+        self.survey_year = survey_year
         self._sentinel_mapped_rows: int | None = None
         self._access_fund: dict[str, object] | None = None
         self._net_pay: dict[str, object] | None = None
@@ -693,7 +695,11 @@ class UKFRSSpineStageTransform:
     def __call__(self, frame: Frame) -> Frame:
         evidence: dict[str, object] = {}
         result = build_uk_frs_spine_frame(
-            self.raw_dir, stage=self.stage, evidence=evidence, vintage=self.vintage
+            self.raw_dir,
+            stage=self.stage,
+            evidence=evidence,
+            vintage=self.vintage,
+            survey_year=self.survey_year,
         )
         capital = result.table("benunit")["frs_benunit_capital"]
         self._sentinel_mapped_rows = int((capital == UC_CAPITAL_UNAVAILABLE).sum())
@@ -764,12 +770,15 @@ def build_uk_frs_spine_frame(
     stage: SourceStageSpec,
     evidence: dict[str, object] | None = None,
     vintage: str | None = None,
+    survey_year: int | None = None,
 ) -> Frame:
     """Build the direct raw FRS spine Frame from pinned local tab files.
 
     ``evidence``, when given, receives the access-fund repair's record under
     ``"access_fund"`` (see :func:`access_fund_annual`). ``vintage`` names
-    the FRS vintage whose tabs ``raw_dir`` holds (:func:`frs_tab_artifacts`).
+    the FRS vintage whose tabs ``raw_dir`` holds (:func:`frs_tab_artifacts`),
+    and ``survey_year`` the year whose rates its amounts are matched to (the
+    anchor's by default; microcosm#1765).
     """
 
     raw_root = Path(raw_dir)
@@ -781,7 +790,7 @@ def build_uk_frs_spine_frame(
         for table in FRS_SPINE_TABLES
     }
     normalized = {name: _normalize_ids(table) for name, table in tables.items()}
-    frame = _assemble_frame(normalized, evidence=evidence)
+    frame = _assemble_frame(normalized, evidence=evidence, survey_year=survey_year)
     validate_uk_national_frame(frame)
     _require_raw_ids_below_copy_fields(frame)
     return frame
@@ -1086,7 +1095,10 @@ def _normalize_ids(table: pd.DataFrame) -> pd.DataFrame:
 
 
 def _assemble_frame(
-    frs: Mapping[str, pd.DataFrame], *, evidence: dict[str, object] | None = None
+    frs: Mapping[str, pd.DataFrame],
+    *,
+    evidence: dict[str, object] | None = None,
+    survey_year: int | None = None,
 ) -> Frame:
     person = (
         pd.concat([frs["adult"], frs["child"]], ignore_index=True, sort=False)
@@ -1212,7 +1224,7 @@ def _assemble_frame(
     )
     if evidence is not None:
         evidence["benefit_recipients"] = recipient_evidence
-    _add_benefits(pe_person, person, recipient_benefits)
+    _add_benefits(pe_person, person, recipient_benefits, survey_year=survey_year)
     # The engine pays Carer's Allowance on hours or receipt; a dataset keeps it
     # on reported receipt so that care_hours qualifies carers for the UC carer
     # element without paying the allowance to every carer (#882).
@@ -1914,17 +1926,33 @@ BSP_MONTHLY_RATES = (350.0, 100.0)
 BSP_RATE_MATCH_TOLERANCE = 0.01
 
 
-#: Widowed Parent's Allowance's weekly rate in 2024-25, the FRS 2024-25 year
-#: (DWP, Benefit and pension rates 2024 to 2025: GBP 148.40, from GBP 139.10
-#: in 2023-24). An award below it is a reduced one (Vahid's review of #1383,
-#: item 12).
-WPA_WEEKLY_RATE = 148.40
+#: Widowed Parent's Allowance's weekly rate in each FRS survey year (DWP,
+#: Benefit and pension rates 2023 to 2024: GBP 126.35 in 2022-23 and GBP
+#: 139.10 in 2023-24; 2024 to 2025: GBP 148.40). An award below a year's rate
+#: is a reduced one (Vahid's review of #1383, item 12). A pooled FRS year's
+#: amounts are matched to its own year's rate (microcosm#1765).
+WPA_WEEKLY_RATES: Mapping[int, float] = MappingProxyType(
+    {2022: 126.35, 2023: 139.10, 2024: 148.40}
+)
+#: The rate of the anchor FRS year, 2024-25, which a build that names no
+#: survey year reads.
+WPA_WEEKLY_RATE = WPA_WEEKLY_RATES[2024]
 
 
-def wpa_rate_match(weekly: pd.Series) -> pd.Series:
-    """Whether each weekly amount is Widowed Parent's Allowance's rate or below it."""
+def wpa_rate_match(weekly: pd.Series, *, survey_year: int | None = None) -> pd.Series:
+    """Whether each weekly amount is Widowed Parent's Allowance's rate or below
+    it, in ``survey_year`` (the anchor's, 2024-25, by default)."""
 
-    return weekly <= WPA_WEEKLY_RATE * (1.0 + BSP_RATE_MATCH_TOLERANCE)
+    if survey_year is None:
+        rate = WPA_WEEKLY_RATE
+    elif int(survey_year) in WPA_WEEKLY_RATES:
+        rate = WPA_WEEKLY_RATES[int(survey_year)]
+    else:
+        raise ValueError(
+            f"No Widowed Parent's Allowance rate is pinned for FRS survey year "
+            f"{survey_year}; pinned years are {sorted(WPA_WEEKLY_RATES)}."
+        )
+    return weekly <= rate * (1.0 + BSP_RATE_MATCH_TOLERANCE)
 
 
 def bsp_rate_match(weekly: pd.Series) -> pd.Series:
@@ -1940,7 +1968,11 @@ def bsp_rate_match(weekly: pd.Series) -> pd.Series:
 
 
 def _add_benefits(
-    pe_person: pd.DataFrame, person: pd.DataFrame, benefits: pd.DataFrame
+    pe_person: pd.DataFrame,
+    person: pd.DataFrame,
+    benefits: pd.DataFrame,
+    *,
+    survey_year: int | None = None,
 ) -> None:
     benefit = _number(benefits, "benefit")
     var2 = _number(benefits, "var2")
@@ -1999,7 +2031,11 @@ def _add_benefits(
     # above the allowance's rate at no rate of the payment (his third review,
     # item 34).
     code_6 = benefit == 6
-    wpa = code_6 & ~bsp_rate_match(amount) & wpa_rate_match(amount)
+    wpa = (
+        code_6
+        & ~bsp_rate_match(amount)
+        & wpa_rate_match(amount, survey_year=survey_year)
+    )
     bsp = code_6 & ~wpa
     pe_person["bsp_reported"] = (
         _sum_to_entity(amount * bsp, person_id, person["person_id"]) * WEEKS_IN_YEAR

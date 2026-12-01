@@ -56,6 +56,7 @@ class UKFRSLegacyProxiesStageTransform:
         policy: UKLegacyJSAPolicy | None = None,
         vintage: str | None = None,
         vintage_ordinal: int = 0,
+        survey_year: int | None = None,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self.stage = stage
@@ -63,6 +64,9 @@ class UKFRSLegacyProxiesStageTransform:
         self.policy = policy
         self.vintage = vintage
         self.vintage_ordinal = vintage_ordinal
+        #: The FRS survey year whose JSA hours rule a pooled year's adults are
+        #: read under; the frame's period when none is given (microcosm#1765).
+        self.survey_year = survey_year
 
     def __call__(self, frame: Frame) -> Frame:
         period = uk_time_period(frame)
@@ -75,7 +79,10 @@ class UKFRSLegacyProxiesStageTransform:
             self.raw_dir,
             stage=self.stage,
             state_pension_age=materialized["state_pension_age"],
-            policy=self.policy or uk_legacy_jsa_policy(period),
+            policy=self.policy
+            or uk_legacy_jsa_policy(
+                period if self.survey_year is None else self.survey_year
+            ),
             vintage=self.vintage,
             vintage_ordinal=self.vintage_ordinal,
         )
