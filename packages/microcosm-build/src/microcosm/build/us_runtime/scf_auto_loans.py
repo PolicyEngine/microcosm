@@ -37,6 +37,7 @@ from microcosm.build.source_manifest import SourceStageSpec, load_source_manifes
 from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_household
 from microcosm.build.us_runtime.scf_wealth import (
     SCF_WEALTH_PREDICTORS,
+    _install_verified_member,
     _recipient_cps_race,
     _scf_summary_predictor_table,
     _sum_present,
@@ -70,11 +71,11 @@ SCF_2022_FULL_EXTRACT_MEMBER = "p22i6.dta"
 
 # The source/member coordinates and 22,975-row public-file shape were verified
 # against the Federal Reserve SCF download page and a successful retired build.
-# The two pins are the zip the Federal Reserve serves (unchanged since 2023; it
-# was not reissued with the summary extract) and its Stata member, checked
-# against the Federal Reserve download on 2026-11-30. They are not the
-# summary-extract hashes, which name a different file. Before these pins, a
-# cached member was returned unchecked.
+# The two pins are the 8,856,125-byte zip the Federal Reserve served at
+# 2026-12-01T01:07Z (UTC), with Last-Modified 18 October 2023, and its
+# 236,952,250-byte Stata member. They are not the summary-extract hashes,
+# which name a different file. Before these pins, a cached member was
+# returned unchecked.
 SCF_2022_FULL_EXTRACT_ZIP_SHA256: str | None = (
     "409e6811df895766d50b2f597c10b1b3c5813e7d3e0e45d910ad26c0cb07f4eb"
 )
@@ -184,11 +185,12 @@ def fetch_scf_2022_full_extract(
     )
     root.mkdir(parents=True, exist_ok=True)
     target = root / SCF_2022_FULL_EXTRACT_MEMBER
+    cached_digest = None
     if target.exists() and target.stat().st_size > 0:
         if expected_member_sha256 is None:
             return target
-        digest = _sha256_hexdigest(target.read_bytes())
-        if digest == expected_member_sha256:
+        cached_digest = _sha256_hexdigest(target.read_bytes())
+        if cached_digest == expected_member_sha256:
             return target
 
     request = urllib.request.Request(
@@ -218,23 +220,50 @@ def fetch_scf_2022_full_extract(
                 "SCF 2022 full-extract member failed sha-256 verification: "
                 f"expected {expected_member_sha256}, got {digest}."
             )
-    target.write_bytes(member_bytes)
+    _install_verified_member(target, member_bytes, cached_digest=cached_digest)
     return target
 
 
 def load_scf_2022_auto_loan_donor(
     summary_extract_path: str | Path,
     full_extract_path: str | Path,
+    *,
+    expected_summary_member_sha256: str | None = None,
+    expected_full_member_sha256: str | None = None,
 ) -> pd.DataFrame:
-    """Join SCF summary/full implicates and derive the two retired targets."""
+    """Join SCF summary/full implicates and derive the two retired targets.
+
+    A release build passes the digest of each member it accepted. Each file is
+    then read once and refused if the bytes read have another digest, so the
+    parsed bytes are the checked ones.
+
+    Raises:
+        ValueError: If a file does not match its expected digest, lacks a
+            required column, or the two extracts' implicates do not join one
+            to one.
+    """
+
+    import io
 
     join_columns = ["y1", "yy1"]
     # The summary extract's income predictors in 2022 dollars, like the full
     # file's loan amounts (microcosm#1368).
-    summary = read_scf_2022_summary_extract(summary_extract_path)
+    summary = read_scf_2022_summary_extract(
+        summary_extract_path, expected_member_sha256=expected_summary_member_sha256
+    )
+    full_source: str | Path | io.BytesIO = full_extract_path
+    if expected_full_member_sha256 is not None:
+        payload = Path(full_extract_path).read_bytes()
+        digest = _sha256_hexdigest(payload)
+        if digest != expected_full_member_sha256:
+            raise ValueError(
+                f"SCF 2022 full extract {str(full_extract_path)!r} has SHA-256 "
+                f"{digest}, not the pinned {expected_full_member_sha256}."
+            )
+        full_source = io.BytesIO(payload)
     try:
         full = pd.read_stata(
-            full_extract_path,
+            full_source,
             convert_categoricals=False,
             columns=[
                 *join_columns,

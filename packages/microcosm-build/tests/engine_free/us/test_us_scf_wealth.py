@@ -614,7 +614,84 @@ def test_fetch_reuses_cache_only_when_member_sha_matches(tmp_path) -> None:
     assert result.read_bytes() == b"pinned-payload"
 
 
-def test_the_republished_extract_is_pinned_and_converted_to_2022_dollars() -> None:
+def _serve_zip(monkeypatch, member: str, member_bytes: bytes) -> bytes:
+    """Make ``urllib.request.urlopen`` serve a zip holding one member."""
+
+    import io
+    import urllib.request
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(member, member_bytes)
+    payload = buffer.getvalue()
+
+    class _Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Response(payload))
+    return payload
+
+
+def test_fetch_moves_a_stale_member_aside_and_installs_the_new_one(
+    tmp_path, monkeypatch
+) -> None:
+    from microcosm.build.us_runtime.scf_wealth import _sha256_hexdigest
+
+    cached = tmp_path / "rscfp2022.dta"
+    cached.write_bytes(b"the member pinned before the reissue")
+    old_digest = _sha256_hexdigest(cached.read_bytes())
+    payload = _serve_zip(monkeypatch, "rscfp2022.dta", b"the reissue")
+
+    result = fetch_scf_2022_summary_extract(
+        cache_dir=tmp_path,
+        expected_member_sha256=_sha256_hexdigest(b"the reissue"),
+        expected_zip_sha256=_sha256_hexdigest(payload),
+    )
+
+    assert result == cached
+    assert cached.read_bytes() == b"the reissue"
+    aside = tmp_path / f"rscfp2022.dta.{old_digest[:12]}"
+    assert aside.read_bytes() == b"the member pinned before the reissue"
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        ["rscfp2022.dta", aside.name]
+    )
+
+
+@pytest.mark.parametrize("bad", ["zip", "member"])
+def test_fetch_leaves_the_cache_as_it_was_when_a_download_fails_its_pin(
+    tmp_path, monkeypatch, bad: str
+) -> None:
+    from microcosm.build.us_runtime.scf_wealth import _sha256_hexdigest
+
+    cached = tmp_path / "rscfp2022.dta"
+    cached.write_bytes(b"an older member")
+    payload = _serve_zip(monkeypatch, "rscfp2022.dta", b"a changed file")
+
+    with pytest.raises(ValueError, match="failed sha-256 verification"):
+        fetch_scf_2022_summary_extract(
+            cache_dir=tmp_path,
+            expected_member_sha256=(
+                _sha256_hexdigest(b"a changed file")
+                if bad == "zip"
+                else _sha256_hexdigest(b"the pinned member")
+            ),
+            expected_zip_sha256=(
+                _sha256_hexdigest(b"another zip")
+                if bad == "zip"
+                else _sha256_hexdigest(payload)
+            ),
+        )
+
+    assert cached.read_bytes() == b"an older member"
+    assert [p.name for p in tmp_path.iterdir()] == ["rscfp2022.dta"]
+
+
+def test_summary_extract_pins_factor_and_manifest_artifact() -> None:
     # microcosm#1368: the Fed replaced scfp2022s.zip on 2026-10-09 with a file
     # in 2025 dollars and reissued it on 2026-11-18; the member pinned before
     # the reissue and the original 2022-dollar member stay readable by name.
@@ -646,6 +723,19 @@ def test_the_republished_extract_is_pinned_and_converted_to_2022_dollars() -> No
     )
 
 
+# The eight columns the Fed restated in 2025 dollars, stated here so that a
+# column dropped from the module's list fails the conversion test.
+_DOLLAR_COLUMNS = (
+    "liq",
+    "stocks",
+    "nmmf",
+    "bond",
+    "networth",
+    "wageinc",
+    "intdivinc",
+    "ssretinc",
+)
+
 _PIN_BY_READ_CASE = {
     "republished": "SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256",
     "republished_17_nov": "SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256",
@@ -671,18 +761,16 @@ def test_read_converts_only_the_republished_extract(
 
     read = scf_wealth.read_scf_2022_summary_extract(path)
 
-    factor = scf_wealth.SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR
+    assert set(_DOLLAR_COLUMNS) <= set(raw.columns)
     converted = case in ("republished", "republished_17_nov")
-    divisor = factor if converted else 1.0
-    for column in scf_wealth.SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS:
-        if column not in raw.columns:
-            continue
+    divisor = 4789 / 4376 if converted else 1.0
+    for column in _DOLLAR_COLUMNS:
         expected = raw[column].to_numpy(dtype=np.float64) / divisor
         if column == "liq":
             expected[0] = -1.0
         np.testing.assert_allclose(read[column].to_numpy(), expected, rtol=1e-12)
     for column in raw.columns:
-        if column not in scf_wealth.SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS:
+        if column not in _DOLLAR_COLUMNS:
             np.testing.assert_array_equal(
                 read[column].to_numpy(), raw[column].to_numpy()
             )
@@ -705,18 +793,10 @@ def test_require_pinned_accepts_each_pinned_member(
 
     path = tmp_path / "rscfp2022.dta"
     path.write_bytes(b"a pinned member")
-    monkeypatch.setattr(
-        scf_wealth,
-        _PIN_BY_READ_CASE[case],
-        scf_wealth._sha256_hexdigest(b"a pinned member"),
-    )
+    digest = scf_wealth._sha256_hexdigest(b"a pinned member")
+    monkeypatch.setattr(scf_wealth, _PIN_BY_READ_CASE[case], digest)
 
-    expected = (
-        "2022_dollars"
-        if case == "original"
-        else "2025_dollars_converted_to_2022_dollars"
-    )
-    assert scf_wealth.require_pinned_scf_2022_summary_extract(path) == expected
+    assert scf_wealth.require_pinned_scf_2022_summary_extract(path) == digest
 
 
 def test_require_pinned_refuses_an_unpinned_member(tmp_path) -> None:
@@ -728,3 +808,28 @@ def test_require_pinned_refuses_an_unpinned_member(tmp_path) -> None:
 
     with pytest.raises(ValueError, match=digest):
         scf_wealth.require_pinned_scf_2022_summary_extract(path)
+
+
+def test_read_with_an_expected_digest_reads_only_those_bytes(tmp_path) -> None:
+    from microcosm.build.us_runtime import scf_wealth
+
+    path = tmp_path / "rscfp2022.dta"
+    _raw_scf_summary().to_stata(path, write_index=False)
+    checked = scf_wealth._sha256_hexdigest(path.read_bytes())
+
+    read = scf_wealth.read_scf_2022_summary_extract(
+        path, expected_member_sha256=checked
+    )
+    assert (
+        read.attrs[scf_wealth.SCF_2022_SUMMARY_EXTRACT_READ_ATTR]["member_sha256"]
+        == checked
+    )
+
+    # The file changes after the check: the read refuses it.
+    _raw_scf_summary().head(10).to_stata(path, write_index=False)
+    with pytest.raises(ValueError, match=checked):
+        scf_wealth.read_scf_2022_summary_extract(path, expected_member_sha256=checked)
+    with pytest.raises(ValueError, match=checked):
+        scf_wealth.load_scf_2022_financial_asset_donor(
+            path, expected_member_sha256=checked
+        )

@@ -267,6 +267,47 @@ def test_load_donor_rejects_missing_auto_source_column(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="missing required column"):
         load_scf_2022_auto_loan_donor(summary_path, full_path)
+    # The same message when the loader parses checked bytes.
+    with pytest.raises(ValueError, match="missing required column"):
+        load_scf_2022_auto_loan_donor(
+            summary_path,
+            full_path,
+            expected_full_member_sha256=_sha256_hexdigest(full_path.read_bytes()),
+        )
+
+
+def test_load_donor_reads_only_the_checked_bytes(tmp_path) -> None:
+    summary, full, summary_path, full_path = _write_scf_extracts(tmp_path)
+    summary_sha = _sha256_hexdigest(summary_path.read_bytes())
+    full_sha = _sha256_hexdigest(full_path.read_bytes())
+
+    checked = load_scf_2022_auto_loan_donor(
+        summary_path,
+        full_path,
+        expected_summary_member_sha256=summary_sha,
+        expected_full_member_sha256=full_sha,
+    )
+    pd.testing.assert_frame_equal(
+        checked, load_scf_2022_auto_loan_donor(summary_path, full_path)
+    )
+
+    # A full extract other than the pinned one is refused.
+    full.assign(x2209=full["x2209"] + 1.0).to_stata(full_path, write_index=False)
+    with pytest.raises(ValueError, match=full_sha):
+        load_scf_2022_auto_loan_donor(
+            summary_path,
+            full_path,
+            expected_summary_member_sha256=summary_sha,
+            expected_full_member_sha256=full_sha,
+        )
+    # So is a summary extract that changed after the release check.
+    summary.assign(wgt=summary["wgt"] + 1.0).to_stata(summary_path, write_index=False)
+    with pytest.raises(ValueError, match=summary_sha):
+        load_scf_2022_auto_loan_donor(
+            summary_path,
+            full_path,
+            expected_summary_member_sha256=summary_sha,
+        )
 
 
 def test_reference_person_mask_matches_retired_scf_rules() -> None:
@@ -421,3 +462,76 @@ def test_fetch_returns_sha_matching_cached_full_extract(tmp_path) -> None:
 
     assert result == cached
     assert result.read_bytes() == b"pinned-full-scf"
+
+
+def _serve_zip(monkeypatch, member: str, member_bytes: bytes) -> bytes:
+    """Make ``urllib.request.urlopen`` serve a zip holding one member."""
+
+    import io
+    import urllib.request
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(member, member_bytes)
+    payload = buffer.getvalue()
+
+    class _Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Response(payload))
+    return payload
+
+
+def test_fetch_moves_a_stale_full_extract_aside_and_installs_the_new_one(
+    tmp_path, monkeypatch
+) -> None:
+    cached = tmp_path / SCF_2022_FULL_EXTRACT_MEMBER
+    cached.write_bytes(b"an unpinned full extract")
+    old_digest = _sha256_hexdigest(cached.read_bytes())
+    payload = _serve_zip(monkeypatch, SCF_2022_FULL_EXTRACT_MEMBER, b"pinned")
+
+    result = fetch_scf_2022_full_extract(
+        cache_dir=tmp_path,
+        expected_member_sha256=_sha256_hexdigest(b"pinned"),
+        expected_zip_sha256=_sha256_hexdigest(payload),
+    )
+
+    assert result == cached
+    assert cached.read_bytes() == b"pinned"
+    aside = tmp_path / f"{SCF_2022_FULL_EXTRACT_MEMBER}.{old_digest[:12]}"
+    assert aside.read_bytes() == b"an unpinned full extract"
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        [SCF_2022_FULL_EXTRACT_MEMBER, aside.name]
+    )
+
+
+@pytest.mark.parametrize("bad", ["zip", "member"])
+def test_fetch_leaves_the_full_extract_cache_as_it_was_when_a_download_fails(
+    tmp_path, monkeypatch, bad: str
+) -> None:
+    cached = tmp_path / SCF_2022_FULL_EXTRACT_MEMBER
+    cached.write_bytes(b"an older full extract")
+    payload = _serve_zip(monkeypatch, SCF_2022_FULL_EXTRACT_MEMBER, b"changed")
+
+    with pytest.raises(ValueError, match="failed sha-256 verification"):
+        fetch_scf_2022_full_extract(
+            cache_dir=tmp_path,
+            expected_member_sha256=(
+                _sha256_hexdigest(b"changed")
+                if bad == "zip"
+                else _sha256_hexdigest(b"pinned")
+            ),
+            expected_zip_sha256=(
+                _sha256_hexdigest(b"another zip")
+                if bad == "zip"
+                else _sha256_hexdigest(payload)
+            ),
+        )
+
+    assert cached.read_bytes() == b"an older full extract"
+    assert [p.name for p in tmp_path.iterdir()] == [SCF_2022_FULL_EXTRACT_MEMBER]

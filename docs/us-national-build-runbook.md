@@ -73,10 +73,16 @@ Get the SCF extract once. The Federal Reserve replaced `scfp2022s.zip` on
 (#1368). It reissued the file on 18 November 2026. The build reads the reissue
 and converts its dollar columns back to 2022 dollars. Two older copies of
 `rscfp2022.dta` fail the driver's pin: the original 2022-dollar file
-(`6b8dd2d9…`) and the member cached before the reissue (`6ff73d52…`). From the
-build worktree, this downloads the current zip, checks both pinned digests and
-prints the cached path to set as `SCF`. It replaces a cached `rscfp2022.dta`
-with any other digest, so copy an older one elsewhere first to keep it:
+(`6b8dd2d9…`) and the member cached before the reissue (`6ff73d52…`).
+
+The build commit must carry these pins (microcosm#1829). A commit that
+predates them pins the earlier zip, so its fetch refuses the zip the Fed
+serves now, and its driver names the earlier member. Run this from the build
+worktree at such a commit. It downloads the current zip, checks both pinned
+digests and prints the cached path to set as `SCF`. A cached `rscfp2022.dta`
+with another digest moves aside to `rscfp2022.dta.<first 12 hex digits of its
+digest>` before the new file goes in. Route A's prefetch calls the same fetch,
+so it does the same, and the full extract's `p22i6.dta` is handled alike:
 
 ```bash
 .venv/bin/python -c "from microcosm.build.us_runtime.scf_wealth import fetch_scf_2022_summary_extract as f; print(f())"
