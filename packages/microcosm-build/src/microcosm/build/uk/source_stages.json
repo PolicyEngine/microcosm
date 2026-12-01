@@ -1299,6 +1299,14 @@
       "doubly_cut_pairs": "a pair numbered from_person or above whose cells both read SPOUSE stays a couple only where both are adults of one benefit unit; otherwise both cells are blanked"
      },
      "blank_cells": "take the reverse of the pair's other code",
+     "parent_child_conflicts": {
+      "codes": [
+       3,
+       7
+      ],
+      "minimum_age_gap": 12,
+      "rule": "a pair whose cells conflict and where one side records CHILD or PARENT: the link stands, and both cells say so, where the parent is at least minimum_age_gap years older than the child; otherwise the declaring cell takes the reverse of the other side's code, and a pair where both sides record such a link and neither fits is blanked; step and foster links are left to the reciprocity guard"
+     },
      "documentation": {
       "frs_codes": "UK Data Service SN 9563 (DOI 10.5255/UKDA-SN-9563-1), FRS 2024-25 question instructions, Household Grid: Relationship; HRP definition in the FRS background information and methodology",
       "ons_definitions": "ONS Families and households in the UK: 2025, Measuring the data and Glossary (family, dependent and non-dependent children, one-family, two or more unrelated adults, multi-family households)",

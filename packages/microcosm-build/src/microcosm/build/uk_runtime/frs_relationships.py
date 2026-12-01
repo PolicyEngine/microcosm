@@ -64,6 +64,7 @@ __all__ = [
     "FRS_RELATIONSHIPS_OUTPUT_COLUMNS",
     "FRS_RELATIONSHIPS_RECIPROCITY_MISMATCH_TOLERANCE",
     "FRS_GRID_BLANK_CELL_RULE",
+    "FRS_GRID_PARENT_CHILD_RULE",
     "FRS_GRID_REVERSE_CODES",
     "FRS_GRID_TRUNCATED_REVERSE_RULE",
     "FRS_RELATIONSHIPS_SOURCE_COLUMNS",
@@ -194,6 +195,29 @@ FRS_GRID_TRUNCATED_REVERSE_RULE: Mapping[str, Any] = MappingProxyType(
 #: reverse of the pair's other code, the one answer the grid allows (FRS
 #: 2023-24 leaves such cells; microcosm#1765).
 FRS_GRID_BLANK_CELL_RULE = "take the reverse of the pair's other code"
+#: A pair whose cells conflict, where one side records a natural parent-child
+#: link (CHILD or PARENT), is settled by age (microcosm#1765, María's ruling of
+#: 1 December 2026). The link stands, and both cells say so, where the parent
+#: is at least ``minimum_age_gap`` years older than the child. Otherwise the
+#: link is a reporting error (most often a sibling recorded as a child) and
+#: the declaring cell takes the reverse of the other side's code; a pair where
+#: both sides record such a link and neither fits is blanked. Step and foster
+#: links, which can join people close in age, are left to the reciprocity
+#: guard.
+FRS_GRID_PARENT_CHILD_RULE: Mapping[str, Any] = MappingProxyType(
+    {
+        "codes": (3, 7),
+        "minimum_age_gap": 12,
+        "rule": (
+            "a pair whose cells conflict and where one side records CHILD or "
+            "PARENT: the link stands, and both cells say so, where the parent is "
+            "at least minimum_age_gap years older than the child; otherwise the "
+            "declaring cell takes the reverse of the other side's code, and a "
+            "pair where both sides record such a link and neither fits is "
+            "blanked; step and foster links are left to the reciprocity guard"
+        ),
+    }
+)
 RELATIONSHIP_TO_HEAD_HEAD_LABEL = "HEAD"
 RELATIONSHIP_TO_HEAD_VALUES: tuple[str, ...] = (
     RELATIONSHIP_TO_HEAD_HEAD_LABEL,
@@ -242,10 +266,12 @@ CHRONICLE_ONS_HOUSEHOLD_TYPE_VALUE_IDS: tuple[str, ...] = (
     "lone_parent_non_dependent_children_households",
     "multi_family_households",
 )
-#: Reviewed count of grid reciprocity mismatches on the pinned 2024-25 tape:
-#: three ordered pairs in two households where a child records a parent link
-#: the parent records as non-relative or sibling (step-0 probe, microcosm#791).
-#: Either side's declaration establishes the link; any other count refuses.
+#: The reciprocity guard's tolerance: the most grid pairs a tape may leave
+#: one-sided after the repairs below (the blank cells, a vintage's cut codes
+#: and the parent-child conflicts), such as a step or foster parent link or a
+#: partner link one side records, which the derivation still reads from
+#: either side. It was reviewed on the pinned 2024-25 tape; a tape with more
+#: refuses for review (microcosm#1765).
 FRS_RELATIONSHIPS_RECIPROCITY_MISMATCH_TOLERANCE = 3
 #: A child placed by a local authority (policyengine-uk's
 #: ``is_looked_after_by_local_authority``): a child-table member under 16 whose
@@ -344,6 +370,11 @@ def frs_relationships_operation_parameters() -> dict[str, Any]:
             "doubly_cut_pairs": FRS_GRID_TRUNCATED_REVERSE_RULE["doubly_cut_pairs"],
         },
         "blank_cells": FRS_GRID_BLANK_CELL_RULE,
+        "parent_child_conflicts": {
+            "codes": list(FRS_GRID_PARENT_CHILD_RULE["codes"]),
+            "minimum_age_gap": FRS_GRID_PARENT_CHILD_RULE["minimum_age_gap"],
+            "rule": FRS_GRID_PARENT_CHILD_RULE["rule"],
+        },
         "documentation": dict(FRS_RELATIONSHIPS_DOCUMENTATION),
     }
 
@@ -530,7 +561,9 @@ def derive_frs_relationships(
     Each household's grid is repaired before it is read: a blank cell takes
     the reverse of its pair's code (:data:`FRS_GRID_BLANK_CELL_RULE`), and in
     a ``vintage`` :data:`FRS_GRID_TRUNCATED_REVERSE_RULE` names, a truncated
-    reverse code is restored. The evidence counts both repairs.
+    reverse code is restored, and a conflicting natural parent-child link is
+    settled by age (:data:`FRS_GRID_PARENT_CHILD_RULE`). The evidence counts
+    each repair.
     """
 
     raw = _aligned_raw_person(person, raw_adult, raw_child)
@@ -606,6 +639,8 @@ def derive_frs_relationships(
         "grid_truncated_reverses_restored": 0,
         "grid_doubly_cut_pairs_blanked": 0,
         "grid_blank_cells_filled": 0,
+        "grid_parent_links_settled": 0,
+        "grid_parent_links_dropped": 0,
         "grid_reciprocity_mismatches": 0,
         "multi_partner_persons": 0,
         "parent_tie_breaks": 0,
@@ -645,6 +680,9 @@ def derive_frs_relationships(
             counters["grid_truncated_reverses_restored"] += restored
             counters["grid_doubly_cut_pairs_blanked"] += blanked
         counters["grid_blank_cells_filled"] += _fill_blank_cells(matrix)
+        settled, dropped = _settle_parent_child_conflicts(matrix, ages[rows])
+        counters["grid_parent_links_settled"] += settled
+        counters["grid_parent_links_dropped"] += dropped
         partner = np.isin(matrix, partner_codes)
         child_of = np.isin(matrix, child_of_codes)
         parent_of = np.isin(matrix, parent_of_codes)
@@ -916,6 +954,68 @@ def _fill_blank_cells(matrix: np.ndarray) -> int:
             matrix[first, second] = reverse
             filled += 1
     return filled
+
+
+def _settle_parent_child_conflicts(
+    matrix: np.ndarray, ages: np.ndarray
+) -> tuple[int, int]:
+    """Settle one household's conflicting natural parent-child links by age.
+
+    ``matrix`` is the household's grid in person-number order and ``ages``
+    each person's age (:data:`FRS_GRID_PARENT_CHILD_RULE`). Returns the links
+    that stand and the links dropped.
+    """
+
+    natural_child, natural_parent = FRS_GRID_PARENT_CHILD_RULE["codes"]
+    gap = FRS_GRID_PARENT_CHILD_RULE["minimum_age_gap"]
+    child_codes = ONS_FAMILY_LINK_CODES["child_of"]
+    parent_codes = ONS_FAMILY_LINK_CODES["parent_of"]
+    settled = 0
+    dropped = 0
+    for first in range(len(matrix)):
+        for second in range(first + 1, len(matrix)):
+            ab, ba = int(matrix[first, second]), int(matrix[second, first])
+            if (ab in child_codes) == (ba in parent_codes) and (ba in child_codes) == (
+                ab in parent_codes
+            ):
+                continue
+            # Each declared natural link, as (child, parent).
+            links = [
+                (child, parent)
+                for code, child, parent in (
+                    (ab, first, second),
+                    (ba, second, first),
+                )
+                if code == natural_child
+            ] + [
+                (child, parent)
+                for code, parent, child in (
+                    (ab, first, second),
+                    (ba, second, first),
+                )
+                if code == natural_parent
+            ]
+            if not links:
+                continue
+            fits = [
+                (child, parent)
+                for child, parent in links
+                if ages[parent] - ages[child] >= gap
+            ]
+            if fits:
+                child, parent = fits[0]
+                matrix[child, parent] = natural_child
+                matrix[parent, child] = natural_parent
+                settled += 1
+                continue
+            dropped += 1
+            if len(links) > 1:
+                matrix[first, second] = matrix[second, first] = 0
+            elif ab in (natural_child, natural_parent):
+                matrix[first, second] = FRS_GRID_REVERSE_CODES.get(ba, 0)
+            else:
+                matrix[second, first] = FRS_GRID_REVERSE_CODES.get(ab, 0)
+    return settled, dropped
 
 
 def _refuse_defects(evidence: Mapping[str, Any], tolerance: int) -> None:
