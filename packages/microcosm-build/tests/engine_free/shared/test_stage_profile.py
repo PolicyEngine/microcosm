@@ -925,3 +925,87 @@ def test__given_profile_file__then_its_records_are_read_by_stage_name(
     # Then
     assert records == _load_profile(tmp_path)["stages"]
     assert stage_profile.read_stage_profile_records(tmp_path / "missing") == {}
+
+
+@pytest.mark.parametrize("failing_reading", [1, 2], ids=["entry", "exit"])
+def test__given_cpu_reading_fails__then_stage_runs_and_record_has_no_cpu_figures(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failing_reading: int,
+) -> None:
+    # Given: getrusage fails at the stage's entry or exit, as a sandbox that
+    # denies it would make it.
+    _with_readable_procfs(monkeypatch)
+    monkeypatch.setattr(stage_profile, "_current_rss_bytes", lambda: 400)
+    readings = 0
+
+    def read_cpu_times() -> object:
+        nonlocal readings
+        readings += 1
+        if readings == failing_reading:
+            raise PermissionError("getrusage denied")
+        return stage_profile._CpuTimes(
+            process_user_seconds=1.0,
+            process_system_seconds=1.0,
+            children_user_seconds=1.0,
+            children_system_seconds=1.0,
+        )
+
+    monkeypatch.setattr(stage_profile, "_read_cpu_times", read_cpu_times)
+    stage_ran = False
+
+    # When
+    with profile_stage("no_cpu", tmp_path, sample_interval_seconds=0.001):
+        stage_ran = True
+
+    # Then
+    record = _load_profile(tmp_path)["stages"]["no_cpu"]
+    assert stage_ran
+    assert record["status"] == "succeeded"
+    assert record["peak_rss_bytes"] == 400
+    for field in (
+        "process_cpu_user_seconds",
+        "process_cpu_system_seconds",
+        "children_cpu_user_seconds",
+        "children_cpu_system_seconds",
+    ):
+        assert record[field] is None
+
+
+def test__given_record_without_cpu_figures__then_details_leave_them_out() -> None:
+    # Given: a record whose CPU readings failed.
+    record = {
+        "children_cpu_system_seconds": None,
+        "children_cpu_user_seconds": None,
+        "peak_rss_bytes": 500,
+        "peak_rss_source": "sampled_current_rss",
+        "process_cpu_system_seconds": None,
+        "process_cpu_user_seconds": None,
+        "stage": "a",
+        "wall_seconds": 1.5,
+    }
+
+    # When / Then
+    assert stage_profile.stage_profile_telemetry_details(record) == {
+        "process_peak_rss_bytes": 500,
+        "process_peak_rss_method": "sampled_current_rss",
+        "wall_seconds": 1.5,
+    }
+
+
+def test__given_profile_with_a_record_that_is_not_an_object__then_others_are_read(
+    tmp_path: Path,
+) -> None:
+    # Given: profile_stage merges into a file whose other entries it does not
+    # check, so one entry edited by hand can be any JSON value.
+    with profile_stage("a", tmp_path):
+        pass
+    payload = _load_profile(tmp_path)
+    payload["stages"]["hand_edited"] = 1
+    (tmp_path / "stage_profile.json").write_text(json.dumps(payload))
+
+    # When
+    records = stage_profile.read_stage_profile_records(tmp_path)
+
+    # Then
+    assert list(records) == ["a"]

@@ -137,7 +137,9 @@ class _StepProcesses:
 
     Each writes the records ``records_for(step)`` gives for each step it
     runs, as the step's profile_stage would, before reporting the next step.
-    ``failing_step`` exits with status 1 after writing its records.
+    ``failing_step`` exits with status 1 after writing its records;
+    ``last_step`` makes the child for the steps that share one process exit
+    with status 0 after that step.
     """
 
     def __init__(
@@ -148,6 +150,7 @@ class _StepProcesses:
         records_for: Callable[[str], list[dict[str, object]]],
     ) -> None:
         self.failing_step: str | None = None
+        self.last_step: str | None = None
         processes = self
 
         def run(command, *, check, env):
@@ -167,6 +170,8 @@ class _StepProcesses:
                     _write_records(checkpoint_dir, *records_for(step))
                     if step == processes.failing_step:
                         self.returncode = 1
+                        break
+                    if step == processes.last_step:
                         break
 
             def __enter__(self):
@@ -346,6 +351,35 @@ def test_a_step_of_the_one_process_child_that_fails_ends_as_failed(
     assert telemetry.calls == expected
 
 
+def test_a_one_process_child_that_exits_early_still_ends_its_last_step(
+    builder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Given: the child for the 16 exits cleanly after their third step, which
+    # the parent refuses, as before.
+    steps = builder.PIPELINE_STEPS
+    first_of_16 = steps.index(builder.ONE_PROCESS_STEPS[0])
+    _stand_in_parent(builder, monkeypatch, steps[:first_of_16])
+    processes = _StepProcesses(
+        builder,
+        monkeypatch,
+        tmp_path,
+        lambda step: [_record(step, peak_rss_bytes=_peak(step, steps))],
+    )
+    processes.last_step = builder.ONE_PROCESS_STEPS[2]
+    telemetry = _Telemetry()
+
+    # When
+    with pytest.raises(RuntimeError, match="exited cleanly before step"):
+        builder._run_staged_all(SimpleNamespace(checkpoint_dir=tmp_path), telemetry)
+
+    # Then: the third step, which wrote its record, ends with it.
+    expected: list[tuple] = []
+    for step in builder.ONE_PROCESS_STEPS[:3]:
+        record = _record(step, peak_rss_bytes=_peak(step, steps))
+        expected += _start_and_end(step, "completed", _figures(record))
+    assert telemetry.calls == expected
+
+
 def test_each_qrf_target_s_figures_go_on_a_progress_event_of_the_chain_step(
     builder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -487,6 +521,36 @@ def test_an_unreadable_profile_leaves_the_build_running_without_figures(
     # Then
     assert telemetry.calls == _start_and_end("final_export", "completed", {})
     assert STAGE_PROFILE_FILENAME in capsys.readouterr().err
+
+
+def test_a_warning_that_cannot_be_written_does_not_stop_the_build(
+    builder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Given: a stage_profile.json that is not JSON, and a standard error
+    # whose reader has gone.
+    (tmp_path / STAGE_PROFILE_FILENAME).write_text("{not json")
+    steps = builder.PIPELINE_STEPS
+    _stand_in_parent(builder, monkeypatch, steps[:-1])
+
+    def run(command, *, check, env):
+        return SimpleNamespace(returncode=0)
+
+    class ClosedPipe:
+        def write(self, _text: str) -> int:
+            raise BrokenPipeError("standard error is closed")
+
+        def flush(self) -> None:
+            raise BrokenPipeError("standard error is closed")
+
+    replace_step_processes(builder, monkeypatch, run=run, popen=None)
+    monkeypatch.setattr(builder.sys, "stderr", ClosedPipe())
+    telemetry = _Telemetry()
+
+    # When
+    builder._run_staged_all(SimpleNamespace(checkpoint_dir=tmp_path), telemetry)
+
+    # Then
+    assert telemetry.calls == _start_and_end("final_export", "completed", {})
 
 
 def test_a_parent_without_telemetry_reads_no_records(
