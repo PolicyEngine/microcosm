@@ -1039,6 +1039,33 @@ def test_fs_2022_23s_cut_codes_are_restored_and_doubly_cut_pairs_blanked() -> No
         _derive(_large_2022_23_household())
 
 
+def test_a_cell_the_cut_cannot_reach_is_left_for_the_guard() -> None:
+    # The cut is in a code toward a person numbered 6 or above. Person 6's
+    # code toward person 2 is not one, so person 6's SPOUSE against person 2's
+    # CHILD_IN_LAW is a genuine conflict, left as recorded, not read as a cut
+    # PARENT_IN_LAW (microcosm#1765).
+    def unrelated(number: int) -> dict[int, int]:
+        return {other: NON_RELATIVE for other in range(1, 7) if other != number}
+
+    persons = [
+        _person(
+            number,
+            age=30 + number,
+            hrp=number == 1,
+            rel=unrelated(number),
+            benunit=number,
+        )
+        for number in range(1, 7)
+    ]
+    persons[1]["rel"][6] = CHILD_IN_LAW
+    persons[5]["rel"][2] = SPOUSE
+
+    result = _derive(persons, vintage="2022_23")
+
+    assert result.evidence["grid_truncated_reverses_restored"] == 0
+    assert result.evidence["grid_reciprocity_mismatches"] == 1
+
+
 def test_a_doubly_cut_pair_of_adults_in_one_benefit_unit_stays_a_couple() -> None:
     def unrelated(number: int) -> dict[int, int]:
         return {other: NON_RELATIVE for other in range(1, 6) if other != number}

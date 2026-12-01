@@ -911,8 +911,11 @@ def _restore_truncated_reverses(
     """Repair one household's cut grid codes (:data:`FRS_GRID_TRUNCATED_REVERSE_RULE`).
 
     ``matrix`` is the household's grid in person-number order, and ``adult``
-    and ``benunit`` mark each person's adult record and benefit unit. Returns
-    the cells restored and the doubly cut pairs blanked.
+    and ``benunit`` mark each person's adult record and benefit unit. The cut
+    is in a person's code toward a person numbered ``from_person`` or above,
+    so only such a cell is restored: in a pair with one such person, the cell
+    toward that person. Returns the cells restored and the doubly cut pairs
+    blanked.
     """
 
     spouse = 1
@@ -926,6 +929,8 @@ def _restore_truncated_reverses(
                 ((earlier, later), (later, earlier)),
                 ((later, earlier), (earlier, later)),
             ):
+                if person_numbers[cell[1]] < from_person:
+                    continue
                 reverse = FRS_GRID_REVERSE_CODES.get(int(matrix[other]))
                 # The cut keeps a code's first digit, so only a two-digit
                 # code, one whose first digit is not zero, can be cut.
