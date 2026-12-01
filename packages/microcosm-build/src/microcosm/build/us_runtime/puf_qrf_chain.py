@@ -110,6 +110,8 @@ __all__ = [
     "initialize_primary_puf_qrf_chain",
     "load_primary_puf_qrf_predictions",
     "primary_puf_qrf_recipient_predictor_universe_receipt",
+    "primary_qrf_target_order",
+    "primary_qrf_target_profile_stage",
     "run_primary_puf_qrf_chain",
     "run_primary_puf_qrf_target",
 ]
@@ -322,6 +324,28 @@ def run_primary_puf_qrf_chain(
         )
 
 
+def primary_qrf_target_profile_stage(target_index: int, target: str) -> str:
+    """The name of target ``target_index``'s ``stage_profile.json`` record.
+
+    ``run_primary_puf_qrf_target`` profiles each target under this name, in
+    the ``stage_profile.json`` of the directory that holds the chain's
+    directory.
+    """
+
+    return f"primary_qrf_{target_index:03d}_{target}"
+
+
+def primary_qrf_target_order(checkpoint_dir: str | Path) -> tuple[str, ...]:
+    """The chain's targets, in the order it runs them, from its manifest.
+
+    Raises ``FileNotFoundError`` when ``checkpoint_dir`` holds no manifest,
+    and ``ValueError`` for a manifest the chain would refuse.
+    """
+
+    root = Path(checkpoint_dir).resolve()
+    return _manifest_strings(_load_manifest(root), "target_order")
+
+
 def run_primary_puf_qrf_target(
     checkpoint_dir: str | Path,
     target_index: int,
@@ -341,7 +365,8 @@ def run_primary_puf_qrf_target(
         return target_path
 
     with profile_stage(
-        f"primary_qrf_{target_index:03d}_{target_order[target_index]}", root.parent
+        primary_qrf_target_profile_stage(target_index, target_order[target_index]),
+        root.parent,
     ):
         donor = _load_bound_frame(
             root,
