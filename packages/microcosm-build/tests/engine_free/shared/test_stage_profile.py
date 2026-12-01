@@ -851,3 +851,80 @@ def test__given_real_readings__then_cpu_of_process_and_waited_child_are_counted(
     )
     assert own >= 0.04
     assert children >= 0.04
+
+
+def test__given_record__then_its_telemetry_details_are_flat_figures() -> None:
+    # Given
+    record = {
+        "children_cpu_system_seconds": 0.5,
+        "children_cpu_user_seconds": 10.25,
+        "entry_rss_bytes": 100,
+        "error": None,
+        "exit_rss_bytes": 200,
+        "own_cpu_system_seconds": 0.25,
+        "own_cpu_user_seconds": 1.5,
+        "peak_rss_bytes": 9_000_000,
+        "peak_rss_source": "process_peak_rss_reached_before_stage",
+        "rss_sample_count": 0,
+        "sampling_error": None,
+        "stage": "qbi_reconciliation",
+        "status": "succeeded",
+        "wall_seconds": 2.5,
+    }
+
+    # When
+    details = stage_profile.stage_profile_telemetry_details(record)
+
+    # Then: CPU time is the process's own plus its waited-for children's.
+    assert details == {
+        "cpu_system_seconds": 0.75,
+        "cpu_user_seconds": 11.75,
+        "peak_memory_bytes": 9_000_000,
+        "peak_memory_measure": "rss",
+        "peak_memory_method": "process_peak_rss_reached_before_stage",
+        "peak_memory_scope": "process",
+        "wall_seconds": 2.5,
+    }
+
+
+def test__given_record_from_before_cpu_and_peak_source__then_details_omit_them() -> (
+    None
+):
+    # Given: a record written before records held CPU time or peak_rss_source.
+    record = {
+        "entry_rss_bytes": 100,
+        "error": None,
+        "exit_rss_bytes": 200,
+        "peak_rss_bytes": 500,
+        "rss_sample_count": 3,
+        "sampling_error": None,
+        "stage": "source_construction",
+        "status": "succeeded",
+        "wall_seconds": 1.5,
+    }
+
+    # When
+    details = stage_profile.stage_profile_telemetry_details(record)
+
+    # Then
+    assert details == {
+        "peak_memory_bytes": 500,
+        "peak_memory_measure": "rss",
+        "peak_memory_scope": "process",
+        "wall_seconds": 1.5,
+    }
+
+
+def test__given_profile_file__then_its_records_are_read_by_stage_name(
+    tmp_path: Path,
+) -> None:
+    # Given
+    with profile_stage("a", tmp_path):
+        pass
+
+    # When
+    records = stage_profile.read_stage_profile_records(tmp_path)
+
+    # Then
+    assert records == _load_profile(tmp_path)["stages"]
+    assert stage_profile.read_stage_profile_records(tmp_path / "missing") == {}
