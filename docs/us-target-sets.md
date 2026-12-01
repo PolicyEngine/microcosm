@@ -109,19 +109,26 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 ## What the declarations select
 
-On the pinned `41b2fb2` feed. The counts and the `TargetRegistry` versions
-(an order-sensitive content hash) are the same as on main `0f963ac77`, before
-the declarations:
+On the pinned `13294b93` feed (the re-pin of 30 November 2026,
+microcosm#1760). The `TargetRegistry` version is an order-sensitive content
+hash. The last column gives the counts on the previous pin, `41b2fb2`, where
+the counts and versions were the same as on main `0f963ac77`, before the
+declarations:
 
-| Product | Mode | Targets | Registry version |
-|---|---|---:|---|
-| `national` | `full` | 31,748 | `4cc4cfb7a147` |
-| `national` | `national_state` | 6,102 | `4dfe25b1238a` |
-| `local` | `state` | 4,380 compiled + 487 population = **4,867** | `0ee16ca42be5` (compiled), `69b952ef181f` (with population) |
-| `local` | `totals` | 255 compiled | `c6a0f757c0bc` |
-| `local` | `full` | 29,977 compiled | `b6c71f2e8505` |
-| `local` | `state_cd` | 26,425 compiled | `e0bb302e3add` |
-| `local` | `state_county` | 4,380 compiled, then the county rows | `0ee16ca42be5` (compiled) |
+| Product | Mode | Targets | Registry version | On `41b2fb2` |
+|---|---|---:|---|---:|
+| `national` | `full` | 28,116 | `b7c55cc9d809` | 31,748 |
+| `national` | `national_state` | 6,316 | `bfd10d9474d8` | 6,102 |
+| `local` | `state` | 4,584 compiled + 487 population = **5,071** | `b0a331288fb8` (compiled), `06da62738466` (with population) | 4,380 + 487 = 4,867 |
+| `local` | `totals` | 255 compiled | `90e0995f7349` | 255 |
+| `local` | `full` | 25,463 compiled | `f2939cd70eee` | 29,977 |
+| `local` | `state_cd` | 25,463 compiled | `f2939cd70eee` | 26,425 |
+| `local` | `state_county` | 4,584 compiled, then the county rows | `b0a331288fb8` (compiled) | 4,380 |
+
+At the re-pin `full` began to nest its district rows in the Historic Table 2
+state row, as `state_cd` does, and the district file lost its own state rows,
+so the two modes now give the same rows. See [US Chronicle feed
+re-pin](us-chronicle-feed-repin.md) for what moved.
 
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
@@ -261,8 +268,11 @@ On the pinned feed:
 |---|---|---:|---|
 | `usda_snap` | `country` | 2 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
-| `irs_soi` | `country` | 441 | every local mode |
-| `irs_soi` | `congressional_district` | 22,996 | `state` and `state_county` |
+| `irs_soi` | `country` | 402 | every local mode |
+| `irs_soi` | `congressional_district` | 21,800 | `state` and `state_county` |
+
+The district rows are the district file's 50 bound measures x 436 districts.
+On the previous pin, `41b2fb2`, the two SOI counts were 441 and 22,996.
 
 `test_us_target_sets.py` pins these counts for each mode with the pinned
 feed. It also holds, with no feed, that the declared `left_out_levels` are

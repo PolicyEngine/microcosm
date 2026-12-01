@@ -105,16 +105,17 @@ machine on 2026-11-13; the run notes are not in this repository.
 A later main re-pin can fold these pairs into the main scope only by retiring
 the county pin in the same change.
 
-The two pins move together. The main feed is pinned at `41b2fb2` and the
-county facts at `3e9d3a0`; the next main re-pin starts at or after
-`3e9d3a0`. From then on, a change that re-pins the main feed at a Chronicle
-commit also rebuilds the county facts at that commit and re-pins them, so a
-US build reads one Chronicle base.
+The two pins move together: a change that re-pins the main feed at a
+Chronicle commit also rebuilds the county facts at that commit and re-pins
+them, so a US build reads one Chronicle base. Both are at `13294b93` since the
+re-pin of 30 November 2026 (below); the county facts built there have the
+bytes of the `3e9d3a0` build, so only their commit and scope digest moved.
 
 ## A re-pin onto a newer row contract
 
-The US feed is on `chronicle.consumer_fact.v3`; Chronicle `main` writes
-`chronicle.consumer_fact.v5` since PolicyEngine/chronicle#377. The US pin
+The US feed is on `chronicle.consumer_fact.v5` since the re-pin to
+`13294b93` (it was on v3 before); Chronicle `main` writes v5 since
+PolicyEngine/chronicle#377. The US pin
 loader refuses a pin whose `consumer_fact_schema_versions` names a row contract
 that `microcosm.build.chronicle_epoch` does not declare (microcosm#1509). The
 pin describes a bare feed, so the full feed-pin check cannot run on it;
@@ -136,6 +137,63 @@ derived district row keeps any package wording keyed by the source row's value
 ids (the 118th-Congress district, or the state row's value), not the derived
 row's. No code reads the field, so no label, value or refusal changes; v4's
 `geography.publisher_name` is copied the same way.
+
+## The 2026-11-30 re-pin: Chronicle 13294b93 (microcosm#1760)
+
+PolicyEngine/chronicle#451 merged as `13294b93` (28 November 2026). It
+removes the IRS congressional-district file's own state and US total rows
+where another Chronicle package gives the same quantity, keeps the at-large
+areas as district rows, and reads the district file's SALT and premium tax
+credit from the right IRS columns. The same commit carries the vintage review
+of chronicle#449 (true tax years, chronicle#117) and its source revisions.
+The US feed and the county facts moved there together, on 30 November 2026.
+
+- **Scope.** Today's record sets and tax years, 705 pairs (706 before), 72
+  package runs. Nine record sets carry their true tax year at `13294b93`, so
+  their pairs take it: the district file, the four `state_2022` US rows and
+  the two IRA tables (TY2022), and the W-2 401(k) and designated Roth tables
+  (TY2020). The TY2023 copy of the W-2 tips table goes, because its TY2020
+  pair is in the scope. The JCT tax expenditures for 2024 are the
+  fiscal-year record set `jct.tax_expenditures.fy2024`: the 44 references
+  take the new ids, and the 11 values are the same. The district file's kept
+  totals are in new record sets (`..._state_totals`, `..._us_total`) that the
+  scope leaves out: no measure Microcosm binds needs them.
+- **Build.** `tools/build_us_chronicle_feed.py --skip-artifact` from a clean
+  checkout at `13294b93`, with no network: the packages' raw files are in the
+  Chronicle repository. 62,268 rows, all on `chronicle.consumer_fact.v5`,
+  `facts_sha256` `2e880fd3…`. Home:
+  `~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_13294b9.jsonl`.
+  The county facts built at `13294b93` are byte for byte the `3e9d3a0` build
+  (`67b0998a…`, 180,326 rows).
+- **What the compile needed** (microcosm#1760):
+  - the District of Columbia's district is seat `98` (`1198`) at Chronicle, as
+    at the Census Bureau; the district translation and the household district
+    distribution read seat `98` at seat `00`, Microcosm's at-large convention;
+  - the TY2023 state AGI-band package now carries taxable interest, and the
+    scope holds no TY2023 national Historic Table 2 row, so those slices would
+    displace the TY2022 rows and then be dropped by the stale-interest rebase.
+    A slice that the rebase would drop no longer takes part in the
+    newest-vintage selection, so the 810 TY2022 rows stay;
+  - Historic Table 2 names the QBI deduction `qbi_amount`/`qbi_claims`; the
+    two SOI measure maps take those ids, so its state rows are targets and the
+    parents of the district rows;
+  - a new register, `deferred_district_measures`, holds 14 district measures
+    out of the compile: twelve would be new district targets (CTC, real
+    estate taxes, taxable income, wages, and SALT and PTC, which read the
+    right column now), and the district file's renamed mortgage interest
+    (`mortgage_interest_paid_*`, column A19300) binds no variable under its
+    new id. Table 2.1 keeps its national `interest_paid_deduction` target;
+  - the restamp register is empty: no fact of the feed is restamped;
+  - the district file has no US row, so the capital-gains share denominator
+    of its rows is the sum of its district rows.
+- **What moved.** The release compile: 31,748 to 28,116 targets;
+  `national_state` 6,102 to 6,316 (+204 Historic Table 2 state rows of
+  charitable contributions and the QBI deduction, +2 national QBI rows, +8
+  Table 1.4 partnership and S corporation rows). The state SSI targets take
+  SSA's own workbook: the pinned file's 51 state payment totals summed to more
+  than its own US row. SNAP, BEA and Z.1 values move with chronicle#449's
+  source revisions. The parity resources keep 32 compiled families and 64
+  reviewed exclusions.
 
 ## The 2026-11-03 re-pin: Federal Student Aid loan portfolio tables (microcosm#1074)
 
@@ -393,14 +451,17 @@ the first labelled US export.
 
 | Field | Value |
 |---|---|
-| Chronicle commit | `41b2fb2b864a28c0eda03322b77a97ef147dfa3c` (`a9026cc` plus chronicle#347's `4448a7c96`; branch `feed/us-a9026cc-ed-fsa-1103`, tag `microcosm-us-feed-1074-v1`) |
-| Feed file | `consumer_facts_us_41b2fb2.jsonl`, 40,642 rows, 171,661,396 bytes |
-| `facts_sha256` | `1d45a89c28177a95371b4cc4068d3657c7bf12bd8edad7c82fe25bf453f9ea07` |
-| Consumer fact schema | `chronicle.consumer_fact.v3`, schema file sha256 `bdb51e2a…` (the same file at `a9026cc` and `41b2fb2b`) |
-| Scope | 706 (record set, period) pairs; 72 package runs over build years 2020 to 2029 |
+| Chronicle commit | `13294b93baf9f18d347312827de2f95e8c14a62d` (Chronicle main, the merge of chronicle#451) |
+| Feed file | `consumer_facts_us_13294b9.jsonl`, 62,268 rows, 255,695,534 bytes |
+| `facts_sha256` | `2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c` |
+| Consumer fact schema | `chronicle.consumer_fact.v5`, schema file sha256 `acd33a09…` |
+| Scope | 705 (record set, period) pairs; 72 package runs over build years 2020 to 2029 |
 | Consumer artifact | none: refused at this commit, see below |
 
-The previous pins were `a9026cc8f80307af0c4527fdb3779fab32ffad9f`
+The previous pins were `41b2fb2b864a28c0eda03322b77a97ef147dfa3c`
+(`consumer_facts_us_41b2fb2.jsonl`, 40,642 rows, 171,661,396 bytes,
+`facts_sha256` `1d45a89c…`, v3, 706 pairs, 72 runs; tag
+`microcosm-us-feed-1074-v1`), `a9026cc8f80307af0c4527fdb3779fab32ffad9f`
 (`consumer_facts_us_a9026cc.jsonl`, 40,181 rows, 169,056,411 bytes,
 `facts_sha256` `4d89e4a4…`, 640 pairs, 66 runs; tag
 `microcosm-us-feed-1343-v1`), `cf9ece2e7be11158c21fdc4dd38b44d92db552f6`
@@ -415,7 +476,7 @@ The previous pins were `a9026cc8f80307af0c4527fdb3779fab32ffad9f`
 this document describes the 2026-09-18 rebuild unless it says otherwise.
 
 The feed is too large for the repository. Its home on the build machine is
-`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_41b2fb2.jsonl`,
+`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_13294b9.jsonl`,
 beside the previous pins; `tools/build_us_target_parity_manifest.py` reads it
 there by default. A holder of the Chronicle commit regenerates it byte for
 byte with the commands below.

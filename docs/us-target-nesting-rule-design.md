@@ -1,16 +1,19 @@
 # US target nesting rule: design and rulings
 
-**Status: the rule is ruled, and no code applies it yet.** The nine decisions
-of section 4 were accepted on 27 Nov 2026. Section 5 says how the rulings
-are declared: its principle is ruled, and its model is the design that
-follows from it. This page is the design step of Stage B of
-microcosm#1760. Stage A, which is on this branch, changes no target
-([US target nesting](us-target-nesting.md)). The target changes wait for the
-feed re-pin after PolicyEngine/chronicle#451.
+**Status, 30 Nov 2026: steps 1 to 3 of section 5.5 are on the branch.** The
+nine decisions of section 4 were accepted on 27 Nov 2026. Section 5 says how
+the rulings are declared: its principle is ruled, and its model is the design
+that follows from it. This page is the design step of Stage B of
+microcosm#1760. Stage A changed no target
+([US target nesting](us-target-nesting.md)). Step 3, the feed re-pin to
+Chronicle `13294b93` (PolicyEngine/chronicle#451) and the target changes
+ruled for it, is on the branch too. The `scaled` control (decision 2) and one
+pass on one joint surface are not built yet (see the status under 5.5).
 
 Each number is one of two kinds:
 
-- **measured**: run on the pinned feed (Chronicle `41b2fb2b`), compiled at
+- **measured**: run on the feed pinned at the time (Chronicle `41b2fb2b`;
+  the pin is Chronicle `13294b93` since 30 Nov 2026), compiled at
   2024 as the release does;
 - **read**: read in the code or in an issue.
 
@@ -385,6 +388,15 @@ model are not built, because no rule in force uses them yet:
 
 Step 2 also settled the two open points below. Medicaid is a `subset` with a
 declared `max_excess`. No US surface needs rows that bind nothing yet.
+
+**Status, 30 Nov 2026.** Step 3 is on the branch: the re-pin to Chronicle
+`13294b93`, Historic Table 2 parents for the district rows (the level bridges
+went), district capital gains nested in the Historic Table 2 state row,
+`full` nesting its district rows, row 4 retired, the District of Columbia's
+seat `98`, the QBI measure ids paired, and the allocators gone (no reader
+needs an exact sum: every closure check has a tolerance). The two parts above
+are still not built. The district mortgage interest rows are held out of the
+compile, because which variable column A19300 binds is a decision of its own.
 
 Two points to settle when the code is written:
 
