@@ -34,7 +34,7 @@
   },
   "cpi": {
    "parameter": "gov.economic_assumptions.indices.obr.consumer_price_index",
-   "follows": "spending, grants and amounts with no pinned rate of their own, and the council tax benefit reported on person rows, which carry no region"
+   "follows": "spending, grants and amounts with no pinned rate of their own"
   },
   "september_cpi_uprating": {
    "parameter": "gov.economic_assumptions.indices.september_cpi_uprating",
@@ -152,7 +152,23 @@
    "free_school_breakfasts": "cpi",
    "free_school_fruit_veg": "cpi",
    "free_school_meals": "cpi",
-   "council_tax_benefit_reported": "cpi",
+   "council_tax_benefit_reported": {
+    "key_column": "region",
+    "series_by_key": {
+     "NORTH_EAST": "council_tax_band_d_england",
+     "NORTH_WEST": "council_tax_band_d_england",
+     "YORKSHIRE": "council_tax_band_d_england",
+     "EAST_MIDLANDS": "council_tax_band_d_england",
+     "WEST_MIDLANDS": "council_tax_band_d_england",
+     "EAST_OF_ENGLAND": "council_tax_band_d_england",
+     "LONDON": "council_tax_band_d_england",
+     "SOUTH_EAST": "council_tax_band_d_england",
+     "SOUTH_WEST": "council_tax_band_d_england",
+     "WALES": "council_tax_band_d_wales",
+     "SCOTLAND": "council_tax_band_d_scotland",
+     "NORTHERN_IRELAND": "cpi"
+    }
+   },
    "maintenance_expenses": "cpi",
    "childcare_expenses": "cpi",
    "personal_pension_contributions": "average_earnings",

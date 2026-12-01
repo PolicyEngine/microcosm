@@ -31,10 +31,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from functools import cache
 from importlib.resources import files
 from types import MappingProxyType
 from typing import Any
+
+import pandas as pd
 
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_pool import UKFRSPool, frs_row_years, uk_frs_pool
@@ -315,6 +318,55 @@ def uk_frs_aging_declaration(entity: str) -> RecordAgingDeclaration:
     )
 
 
+#: The column each table that is not the household's reaches its household
+#: by, to read a key its own rows lack.
+_HOUSEHOLD_LINKS: Mapping[str, str] = MappingProxyType(
+    {"person": "person_household_id"}
+)
+
+
+def _lend_household_keys(
+    entity: str,
+    table: pd.DataFrame,
+    household: pd.DataFrame,
+    declaration: RecordAgingDeclaration,
+) -> tuple[pd.DataFrame, RecordAgingDeclaration, tuple[str, ...]]:
+    """``table`` with each key column its keyed series read and it lacks,
+    read off its household, and ``declaration`` with those columns exempt.
+
+    The caller drops the lent columns after aging, so the frame is as it was.
+    A person's reported council tax benefit so follows its household's nation,
+    as the household's rebate of the same reduction does (the review of
+    #1838).
+    """
+
+    link = _HOUSEHOLD_LINKS.get(entity)
+    lent = tuple(
+        sorted(
+            {
+                rule.key_column
+                for rule in declaration.column_series.values()
+                if isinstance(rule, KeyedSeries)
+                and rule.key_column not in table.columns
+            }
+        )
+    )
+    if not lent:
+        return table, declaration, ()
+    unreachable = [column for column in lent if column not in household.columns]
+    if link is None or unreachable:
+        raise ValueError(
+            f"The {entity} table lacks the key column(s) {list(lent)} its keyed "
+            "series read, and cannot read them off its household."
+        )
+    by_household = household.set_index("household_id")[list(lent)]
+    keyed = table.copy()
+    for column in lent:
+        keyed[column] = by_household[column].reindex(table[link].to_numpy()).to_numpy()
+    exempt = declaration.exempt | frozenset(lent)
+    return keyed, replace(declaration, exempt=exempt), lent
+
+
 def check_uk_frs_aging(pool: UKFRSPool) -> None:
     """Load what the ager reads for ``pool`` before any stage runs
     (microcosm#1765): each table's declaration, which loads the declaration
@@ -365,15 +417,18 @@ def age_frs_frame(frame: Frame, pool: UKFRSPool) -> tuple[Frame, dict[str, Any]]
         }
     tables = {}
     receipts = {}
+    household = frame.table("household")
     for entity, id_column in UK_FRS_AGING_ENTITIES.items():
-        table = frame.table(entity)
+        table, declaration, lent = _lend_household_keys(
+            entity, frame.table(entity), household, uk_frs_aging_declaration(entity)
+        )
         aged, receipt = age_records(
             table,
             years=frs_row_years(table[id_column].to_numpy(), pool),
             to_year=pool.anchor_year,
-            declaration=uk_frs_aging_declaration(entity),
+            declaration=declaration,
         )
-        tables[entity] = aged
+        tables[entity] = aged.drop(columns=list(lent)) if lent else aged
         receipts[entity] = receipt.as_dict()
     aged_frame = uk_national_frame(
         person=tables["person"],

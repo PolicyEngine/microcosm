@@ -94,6 +94,10 @@ def test_the_keyed_series_map_every_tenure_and_region() -> None:
     )
     for column in ("council_tax_reported", "council_tax_rebate", "council_tax"):
         assert set(household[column].series_by_key) == set(REGION_MAP.values())
+    # A person's reported council tax benefit is the household's rebate, so it
+    # takes the same series, read off its household's region.
+    person = frs_aging.uk_frs_aging_declaration("person").column_series
+    assert person["council_tax_benefit_reported"] == household["council_tax_rebate"]
 
 
 def test_council_tax_ages_by_each_nations_official_band_d() -> None:
@@ -249,6 +253,35 @@ def test_each_older_record_moves_by_its_series_and_the_anchor_stays_bit_identica
     )
     # The receipt names series, years and factors, never a row count.
     assert "rows" not in str(evidence) and "count" not in str(evidence)
+
+
+def test_both_records_of_a_council_tax_reduction_take_one_factor() -> None:
+    """The household's rebate and its person's reported council tax benefit
+    both come from CTREBAMT, so they age by one series, the household
+    nation's Band D, and stay equal; the person table is returned without
+    the region it borrowed (the review of #1838)."""
+    pool = uk_frs_pool(_THREE)
+    frame = _pooled_frame(pool)
+    household = frame.table("household").copy()
+    household["council_tax_rebate"] = np.tile([520.0, 0.0], 3)
+    person = frame.table("person").copy()
+    person["council_tax_benefit_reported"] = np.tile([520.0, 0.0], 3)
+    frame = frame.replace_tables(household=household, person=person)
+
+    aged = frs_aging.UKFRSYearAgingStageTransform(
+        stage=_stages()[frs_aging.FRS_YEAR_AGING_STAGE], pool=pool
+    )(frame)
+
+    rebate = aged.table("household").set_index("household_id")["council_tax_rebate"]
+    person = aged.table("person")
+    reported = person["council_tax_benefit_reported"].to_numpy()
+    assert reported.tolist() == pytest.approx(
+        rebate.reindex(person["person_household_id"]).tolist()
+    )
+    assert reported[4] == pytest.approx(
+        520.0 * _factor("council_tax_band_d_scotland", 2022)
+    )
+    assert "region" not in person.columns
 
 
 def test_one_frs_year_is_returned_unchanged() -> None:
