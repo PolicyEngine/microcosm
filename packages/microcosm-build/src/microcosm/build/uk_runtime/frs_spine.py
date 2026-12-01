@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -68,7 +69,11 @@ __all__ = [
     "UKFRSSpineStageTransform",
     "FRS_TABLE_ROLE",
     "artifact_by_table",
+    "UK_FRS_DERIVED_COLUMNS",
+    "DerivedFRSColumn",
+    "ctpaid_from_whynoct",
     "frs_tab_artifacts",
+    "harmonise_frs_tab",
     "mint_vintage_ids",
     "benefits_by_recipient",
     "build_uk_frs_spine_frame",
@@ -864,6 +869,109 @@ def _artifact_by_table(
     return frs_tab_artifacts(stage, tables=FRS_SPINE_TABLES, vintage=vintage)
 
 
+@dataclass(frozen=True)
+class DerivedFRSColumn:
+    """A raw column the anchor vintage's tab carries and an older vintage's
+    lacks, derived from that vintage's own columns (microcosm#1765).
+
+    ``derive(table)`` returns the column, row-aligned, from the numeric tab;
+    ``sources`` are the columns it reads.
+    """
+
+    column: str
+    sources: tuple[str, ...]
+    derive: Callable[[pd.DataFrame], pd.Series]
+
+
+#: CTPAID's answers (FRS 2024-25, "Does anyone living here pay Council Tax?"):
+#: yes, and no because the household does not have to.
+_CTPAID_YES = 1.0
+_CTPAID_NO_NOT_LIABLE = 3.0
+_CTREB_YES = 1
+_NORTHERN_IRELAND_GVTREGNO = 13
+
+
+def ctpaid_from_whynoct(table: pd.DataFrame) -> pd.Series:
+    """CTPAID for a vintage that predates the question (microcosm#1765).
+
+    María's ruling of 1 December 2026: derive it from WHYNOCT, "Reason for
+    paying no Council Tax", which the FRS asks exactly when no council tax is
+    paid and no reduction is received. A household that gives a reason pays
+    none: CTPAID 3, the "no" that involves no rebate. A household that gives
+    none pays: CTPAID 1. Where a reduction is reported (CTREB 1) CTPAID is
+    left blank, since the council tax stage never reads it there and a
+    recipient may or may not pay part of its bill; so it is in Northern
+    Ireland, which the question skips, as 2024-25 leaves it. On 2024-25,
+    which has both, the rule gives CTPAID's own "pays" for about 98% of the
+    non-recipient households with a zero bill, the only ones whose bill it
+    decides.
+    """
+
+    whynoct = pd.to_numeric(table["whynoct"], errors="coerce")
+    ctreb = pd.to_numeric(table["ctreb"], errors="coerce")
+    gvtregno = pd.to_numeric(table["gvtregno"], errors="coerce")
+    derived = np.where(whynoct.notna(), _CTPAID_NO_NOT_LIABLE, _CTPAID_YES)
+    not_asked = (ctreb == _CTREB_YES) | (gvtregno == _NORTHERN_IRELAND_GVTREGNO)
+    return pd.Series(np.where(not_asked.to_numpy(), np.nan, derived), index=table.index)
+
+
+#: The raw columns each older FRS vintage's tabs lack and derive, by vintage
+#: and table (microcosm#1765). The anchor's tabs are read as they are.
+UK_FRS_DERIVED_COLUMNS: Mapping[str, Mapping[str, tuple[DerivedFRSColumn, ...]]] = (
+    MappingProxyType(
+        {
+            vintage: MappingProxyType(
+                {
+                    "househol": (
+                        DerivedFRSColumn(
+                            "ctpaid",
+                            ("whynoct", "ctreb", "gvtregno"),
+                            ctpaid_from_whynoct,
+                        ),
+                    )
+                }
+            )
+            for vintage in ("2022_23", "2023_24")
+        }
+    )
+)
+
+
+def _derived_columns(
+    artifact: Mapping[str, Any], table: str
+) -> tuple[DerivedFRSColumn, ...]:
+    vintage = artifact.get("vintage")
+    by_table = UK_FRS_DERIVED_COLUMNS.get(str(vintage), {})
+    return tuple(by_table.get(table, ()))
+
+
+def harmonise_frs_tab(
+    table: pd.DataFrame, derived: tuple[DerivedFRSColumn, ...]
+) -> pd.DataFrame:
+    """``table`` with each declared derived column added at its end.
+
+    A derived column the raw tab already carries is refused: the declaration
+    says its vintage lacks it. Refusals name columns only.
+    """
+
+    if not derived:
+        return table
+    harmonised = table.copy()
+    for rule in derived:
+        if rule.column in harmonised.columns:
+            raise ValueError(
+                f"The FRS tab already carries {rule.column!r}, which its vintage "
+                "is declared to derive (microcosm#1765)."
+            )
+        missing = sorted(set(rule.sources) - set(harmonised.columns))
+        if missing:
+            raise ValueError(
+                f"Deriving {rule.column!r} needs the tab's columns {missing}."
+            )
+        harmonised[rule.column] = rule.derive(harmonised).to_numpy()
+    return harmonised
+
+
 def _read_pinned_tab(
     path: Path,
     artifact: Mapping[str, Any],
@@ -894,10 +1002,22 @@ def _read_pinned_tab(
             f"FRS spine tab {path.name} hashes to {actual_sha}, "
             f"not the pinned {expected_sha}."
         )
+    # The table, not the file name: an older vintage's administrative-data
+    # tabs are named job_v2.tab and benefits_v2.tab (microcosm#1765).
+    table = str(artifact.get("table") or path.stem)
+    derived = _derived_columns(artifact, table)
+    derived_names = {rule.column for rule in derived}
     if columns is None:
         raw = pd.read_csv(path, sep="\t")
     else:
-        wanted = {str(column).lower() for column in columns}
+        requested = {str(column).lower() for column in columns}
+        # A column the vintage derives is read through its sources.
+        wanted = (requested - derived_names) | {
+            source
+            for rule in derived
+            if rule.column in requested
+            for source in rule.sources
+        }
         # One pass over the selected columns: pandas' chunked parser
         # mis-indexes a column whose type changes between chunks under a
         # callable column filter, and raises IndexError on a long tab (FRS
@@ -920,15 +1040,12 @@ def _read_pinned_tab(
         if missing:
             raise ValueError(f"{path.name} is missing required column(s): {missing}.")
     converted = raw.apply(pd.to_numeric, errors="coerce")
-    # The table, not the file name: an older vintage's administrative-data
-    # tabs are named job_v2.tab and benefits_v2.tab (microcosm#1765).
-    table = str(artifact.get("table") or path.stem)
     if table == "job" and "salsac" in raw.columns:
         converted["salsac_raw"] = raw["salsac"].astype(str)
     # UCSTART is a month/day/year date, which numeric conversion would blank.
     if table == "benefits" and "ucstart" in raw.columns:
         converted["ucstart_raw"] = raw["ucstart"].astype("string")
-    return converted
+    return harmonise_frs_tab(converted, derived)
 
 
 def mint_vintage_ids(table: pd.DataFrame, vintage_ordinal: int) -> pd.DataFrame:

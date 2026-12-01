@@ -945,3 +945,62 @@ def test_the_stage_writes_the_bill_and_the_flag_and_receipts_the_flag(
             for value in FRS_COUNCIL_TAX_BILL_PROVENANCE_VALUES
         },
     }
+
+
+def test_an_older_vintage_takes_ctpaid_from_whynoct(tmp_path) -> None:
+    """FRS 2022-23 and 2023-24 ask no CTPAID; the tab reader derives it from
+    WHYNOCT, which the FRS asks exactly when no council tax is paid and no
+    reduction is received (María's ruling of 1 Dec 2026, microcosm#1765). A
+    zero bill with no reason given then takes the cell mean, as with CTPAID
+    1; one with a reason given stays zero, as with CTPAID 3."""
+
+    raw = _raw(
+        ctannual=[1200.0, 1400.0, 0.0, 0.0, 0.0, 0.0],
+        ctreb=[2, 2, 2, 2, 1, 2],
+        gvtregno=[1, 1, 1, 1, 1, NORTHERN_IRELAND_GVTREGNO],
+    ).drop(columns=["ctpaid"])
+    raw["whynoct"] = [np.nan, np.nan, np.nan, 5, np.nan, np.nan]
+    path = tmp_path / "househol_v2.tab"
+    raw.rename(columns={"household_id": "sernum"}).to_csv(path, sep="\t", index=False)
+    committed = _committed_stage()
+    stage = replace(
+        committed,
+        artifacts=tuple(
+            {
+                **artifact,
+                "locator": path.name,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "size_bytes": path.stat().st_size,
+            }
+            if artifact.get("table") == "househol"
+            and artifact.get("vintage") == "2022_23"
+            else artifact
+            for artifact in committed.artifacts
+        ),
+    )
+    transform = UKFRSCouncilTaxStageTransform(
+        tmp_path,
+        stage=stage,
+        level=ScottishCouncilTaxLevel(total=1.0, receipt={"level_gbp": 1.0}),
+        vintage="2022_23",
+    )
+
+    household = transform(_frame(raw["household_id"].to_numpy())).table("household")
+
+    # The cell mean of the two paying non-recipients is 1,300.
+    assert household["council_tax"].tolist() == [
+        1200.0,
+        1400.0,
+        1300.0,
+        0.0,
+        1300.0,
+        0.0,
+    ]
+    assert household[FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN].tolist() == [
+        OBSERVED,
+        OBSERVED,
+        MISSING,
+        OBSERVED,
+        FRS_COUNCIL_TAX_BILL_UNKNOWN_REDUCTION,
+        FRS_COUNCIL_TAX_BILL_NOT_LEVIED,
+    ]

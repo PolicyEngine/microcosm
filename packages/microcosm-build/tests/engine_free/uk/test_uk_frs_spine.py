@@ -27,6 +27,7 @@ from microcosm.build.uk_runtime import (
     frs_disability,
     frs_education_grants,
     frs_legacy_proxies,
+    frs_spine,
     frs_take_up,
     spine_build,
 )
@@ -7436,3 +7437,72 @@ def test_an_interrupt_during_a_spine_refusal_checks_by_receipt_only(tmp_path):
     assert [
         event["status"] for event in emitter.events if event["event_type"] == "run"
     ] == ["blocked"]
+
+
+def _househol_tab(tmp_path: Path, columns: dict[str, list]) -> tuple[Path, dict]:
+    path = tmp_path / "househol_v2.tab"
+    pd.DataFrame(columns).to_csv(path, sep="\t", index=False)
+    return path, {
+        "role": "frs_table",
+        "table": "househol",
+        "vintage": "2022_23",
+        "locator": path.name,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "size_bytes": path.stat().st_size,
+    }
+
+
+def test_ctpaid_from_whynoct_follows_the_questions_routing() -> None:
+    """WHYNOCT is asked exactly when no council tax is paid and no reduction
+    is received: a reason given is CTPAID 3, none is CTPAID 1; recipients and
+    Northern Ireland stay blank (María's ruling of 1 Dec 2026,
+    microcosm#1765)."""
+
+    table = pd.DataFrame(
+        {
+            "whynoct": [np.nan, 5.0, 1.0, np.nan, np.nan],
+            "ctreb": [2.0, 2.0, np.nan, 1.0, 2.0],
+            "gvtregno": [1.0, 7.0, 12.0, 1.0, 13.0],
+        }
+    )
+
+    derived = frs_spine.ctpaid_from_whynoct(table)
+
+    assert derived.iloc[:3].tolist() == [1.0, 3.0, 3.0]
+    assert derived.iloc[3:].isna().all()
+
+
+def test_an_older_vintages_household_tab_derives_ctpaid_on_read(
+    tmp_path: Path,
+) -> None:
+    path, artifact = _househol_tab(
+        tmp_path,
+        {
+            "SERNUM": [1, 2],
+            "WHYNOCT": ["", "5"],
+            "CTREB": [2, 2],
+            "GVTREGNO": [1, 1],
+            "CTANNUAL": [0, 0],
+        },
+    )
+
+    full = frs_spine.read_pinned_tab(path, artifact)
+    chosen = frs_spine.read_pinned_tab(path, artifact, columns=["CTPAID", "CTANNUAL"])
+
+    assert full["ctpaid"].tolist() == [1.0, 3.0]
+    assert chosen["ctpaid"].tolist() == [1.0, 3.0]
+    # The anchor's tab is read as it is: no column is derived.
+    anchor = {**artifact, "vintage": "2024_25"}
+    assert "ctpaid" not in frs_spine.read_pinned_tab(path, anchor).columns
+
+
+def test_a_tab_that_carries_a_column_its_vintage_derives_is_refused(
+    tmp_path: Path,
+) -> None:
+    path, artifact = _househol_tab(
+        tmp_path,
+        {"SERNUM": [1], "WHYNOCT": [""], "CTREB": [2], "GVTREGNO": [1], "CTPAID": [1]},
+    )
+
+    with pytest.raises(ValueError, match="already carries 'ctpaid'"):
+        frs_spine.read_pinned_tab(path, artifact)

@@ -140,7 +140,13 @@ def frs_council_tax_operation_parameters() -> dict[str, Any]:
         "cells": ["gvtregno", "ctband", "adulth == 1"],
         "donor_filter": "raw ctreb != 1 and ctannual > 0",
         "missing": (
-            "raw ctannual < 0 or NaN, or ctannual == 0 with ctpaid == 1 and ctreb != 1"
+            "raw ctannual < 0 or NaN, or ctannual == 0 with ctpaid == 1 and ctreb "
+            "!= 1; a vintage whose HOUSEHOL tab lacks CTPAID (2022-23, 2023-24) "
+            "takes it from WHYNOCT, which the FRS asks exactly when no council tax "
+            "is paid and no reduction is received: 3 where WHYNOCT gives a reason, "
+            "else 1, blank where CTREB is 1 and in Northern Ireland "
+            "(frs_spine.ctpaid_from_whynoct; María's ruling of 1 Dec 2026, "
+            "microcosm#1765)"
         ),
         "value": (
             "council tax before council tax reduction: CTANNUAL net of the "
@@ -661,7 +667,9 @@ def derive_council_tax(
     have to pay (``CTPAID`` 3), or says the council pays (``CTPAID`` 2)
     without reporting a reduction. The cells pool non-recipients with a
     positive bill only, since recipients' ``CTANNUAL`` is net of their
-    reduction.
+    reduction. FRS 2022-23 and 2023-24 predate ``CTPAID``; their tab reader
+    derives it from ``WHYNOCT`` (:func:`~microcosm.build.uk_runtime.frs_spine.ctpaid_from_whynoct`,
+    María's ruling of 1 December 2026, microcosm#1765).
 
     Scottish bills carry the water and sewerage charges, which council tax
     reduction does not cover. They are netted at the gross cells
