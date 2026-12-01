@@ -69,6 +69,10 @@ E7_SOURCE_ROW_STAGE_NAMES = [
     "frs_hmrc_spine_leaves",
     "frs_annual_income_spells",
 ]
+#: microcosm#1765: the FRS year ager, after the last stage that reads a year's
+#: own rules and before the clones, moves a pooled frame's older years to the
+#: anchor year's money.
+FRS_YEAR_AGING_STAGE_NAMES = ["frs_year_aging"]
 #: microcosm#931: the geographic clones and their keys, after every stage that
 #: reads the raw tabs and before the E4 draws, which run on every clone.
 GEOGRAPHIC_CLONE_STAGE_NAMES = [
@@ -196,6 +200,7 @@ UK_SOURCE_STAGE_NAMES = [
     *POST_FRS_SPINE_STAGE_NAMES,
     *E3_STAGE_NAMES,
     *E7_SOURCE_ROW_STAGE_NAMES,
+    *FRS_YEAR_AGING_STAGE_NAMES,
     *GEOGRAPHIC_CLONE_STAGE_NAMES,
     *AREA_STAGE_NAMES,
     *E4_STAGE_NAMES,
@@ -280,7 +285,8 @@ class TestUKSourceStagesManifest:
         # The HMRC leaves and the annual income spells join the raw FRS tabs on
         # raw person ids, so they run on the survey's own rows, and the E4
         # draws then run on every geographic clone, each clone with its area
-        # (microcosm#931).
+        # (microcosm#931). The year ager runs between them, on the survey's
+        # rows (microcosm#1765).
         canonical = _load_json(CANONICAL_SOURCE_STAGES)
         names = [stage["stage"] for stage in canonical["stages"]]
 
@@ -288,6 +294,7 @@ class TestUKSourceStagesManifest:
             names.index(E3_STAGE_NAMES[-1]) + 1 : names.index(E4_STAGE_NAMES[0])
         ] == [
             *E7_SOURCE_ROW_STAGE_NAMES,
+            *FRS_YEAR_AGING_STAGE_NAMES,
             *GEOGRAPHIC_CLONE_STAGE_NAMES,
             *AREA_STAGE_NAMES,
         ]
@@ -486,6 +493,7 @@ class TestUKSourceStagesManifest:
                     "etb_services": _identity,
                     "frs_hmrc_spine_leaves": _identity,
                     "frs_annual_income_spells": _identity,
+                    "frs_year_aging": _identity,
                     "geographic_expand": _identity,
                     "geographic_identity": _identity,
                     "spi_support_channel": _identity,

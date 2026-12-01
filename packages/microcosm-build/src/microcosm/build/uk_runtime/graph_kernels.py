@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from microcosm.calibrate import geography_constants
+from microcosm.calibrate import geography_constants, record_aging, static_aging
 from microcosm.fit import categorical as fit_categorical
 from microcosm.fit import donors as fit_donors
 from microcosm.fit import held_out as fit_held_out
@@ -70,6 +70,7 @@ from .. import (
     ledger_targets,
     raking,
     source_lineage,
+    source_pool,
     stage_evidence,
     stochastic_assignment,
     target_materialization,
@@ -219,6 +220,7 @@ _STAGE_MODULES = {
     "etb_services": "etb_services",
     "frs_hmrc_spine_leaves": "spi_spine",
     "frs_annual_income_spells": "frs_annual_income",
+    "frs_year_aging": "frs_aging",
     "geographic_expand": "geographic_expand",
     "geographic_identity": "geographic_identity",
     "spi_support_channel": "spi_spine",
@@ -413,6 +415,18 @@ _STAGE_HELPER_MODULES = {
         *_FRS_YEAR_MODULES,
         copy_id_table,
         stochastic_assignment,
+    ),
+    # The FRS year ager reads each row's year off its id's vintage field
+    # through frs_pool, its shared pool core's id rule and the copy-id table,
+    # and the pinned years from the FRS release, and ages through the shared
+    # record ager on static_aging's series container (microcosm#1765).
+    "frs_year_aging": (
+        *_FRS_YEAR_MODULES,
+        source_pool,
+        copy_id_table,
+        frs_release,
+        record_aging,
+        static_aging,
     ),
     # The geographic clones are the shared clone expansion core's, under the
     # UK's declaration, whose ids are minted in the copy-id table's
@@ -1618,6 +1632,7 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
     from .company_cars import UKCompanyCarsStageTransform
     from .etb_services import UKETBServicesStageTransform
     from .etb_vat import UKETBVATStageTransform
+    from .frs_aging import UKFRSYearAgingStageTransform
     from .frs_annual_income import UKFRSAnnualIncomeStageTransform
     from .frs_council_tax import UKFRSCouncilTaxStageTransform
     from .frs_disability import UKFRSDisabilityStageTransform
@@ -1876,6 +1891,9 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
             ),
             "frs_annual_income_spells": UKFRSAnnualIncomeStageTransform(
                 raw_dir, stage=stages["frs_annual_income_spells"]
+            ),
+            "frs_year_aging": UKFRSYearAgingStageTransform(
+                stage=stages["frs_year_aging"]
             ),
             "geographic_expand": UKGeographicExpandStageTransform(
                 stage=stages["geographic_expand"], clones=geographic_clones

@@ -475,6 +475,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             "gender",
         )
     ),
+    # The FRS year ager reads every column the FRS stages write, so that it
+    # can refuse one its declaration neither ages nor exempts (microcosm#1765).
+    "frs_year_aging": None,
     # The geographic clones copy whole households, so their surface is open
     # (microcosm#931).
     "geographic_expand": None,
@@ -1802,8 +1805,25 @@ _HMRC_SPI_HIDDEN_BOOL = (
     # The rows stage 1 drew, read by property_components (microcosm#840).
     "person_is_spi_income_recipient",
 )
+
+
+def _frs_year_aging_cells() -> tuple[_Cell, ...]:
+    """The money cells the FRS year ager rewrites in place (microcosm#1765):
+    each table's aged columns, as ``uk/frs_record_aging.json`` declares them,
+    every one a float64 cell where its stage writes it."""
+
+    from .frs_aging import UK_FRS_AGING_ENTITIES, uk_frs_aging_columns
+
+    return tuple(
+        _Cell(entity, column, "float64")
+        for entity in UK_FRS_AGING_ENTITIES
+        for column in uk_frs_aging_columns(entity)[0]
+    )
+
+
 _STAGE_CELLS = {
     **_STAGE_CELLS,
+    "frs_year_aging": _frs_year_aging_cells(),
     "hmrc_spi_income_spine": (
         *_cells("person", _HMRC_SPI_FLOAT_COLUMNS),
         *_cells("person", _HMRC_SPI_HIDDEN_STRING, "string"),
@@ -1931,11 +1951,12 @@ def _stage_contract_sha256(stage: object, spec: CountrySpec) -> str:
 
 
 #: The stages that read raw FRS tabs, each once per pooled FRS year
-#: (microcosm#1765), and the two that read each household's year off its ids.
+#: (microcosm#1765), and the three that read each row's year off its ids.
 UK_FRS_RAW_TAB_STAGES = frozenset(
     stage for stage, sources in _SPLIT_STAGE_SOURCES.items() if "frs" in sources
 )
 UK_FRS_YEAR_STAGES = UK_FRS_RAW_TAB_STAGES | {
+    "frs_year_aging",
     "geographic_expand",
     "geographic_identity",
 }

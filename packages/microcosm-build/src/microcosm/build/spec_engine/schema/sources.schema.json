@@ -10445,6 +10445,53 @@
      "additionalProperties": false,
      "required": [
       "kind",
+      "declaration",
+      "pins",
+      "entities",
+      "row_year",
+      "to_year",
+      "instant",
+      "single_year"
+     ],
+     "properties": {
+      "kind": {
+       "const": "age_records_to_anchor"
+      },
+      "declaration": {
+       "type": "string"
+      },
+      "pins": {
+       "type": "string"
+      },
+      "entities": {
+       "type": "object",
+       "minProperties": 1,
+       "additionalProperties": {
+        "type": "string"
+       }
+      },
+      "row_year": {
+       "type": "string"
+      },
+      "to_year": {
+       "type": "string"
+      },
+      "instant": {
+       "type": "string"
+      },
+      "single_year": {
+       "type": "string"
+      },
+      "reason": {
+       "type": "string"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "kind",
       "entity",
       "clone_index_columns",
       "ordinal_bound",

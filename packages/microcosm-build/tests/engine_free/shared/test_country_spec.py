@@ -1118,6 +1118,10 @@ class TestUKCountryPackage:
             "efrs_parity_known_gaps.json",
             "efrs_parity_reference.json",
             "frs_release.json",
+            # microcosm#1765: the FRS year ager's declaration and its pinned
+            # engine levels.
+            "frs_record_aging.json",
+            "frs_record_aging_engine_pins.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",
@@ -1289,8 +1293,9 @@ class TestUKCountryPackage:
         # council_tax_localise after private_rent, just before was_wealth;
         # microcosm#1095 uc_new_claimant_draw last, after
         # trading_allowance_receipts; B1 of microcosm#1710 uc_housing_costs_claim
-        # after uc_limited_capability.
-        assert len(spec.sources.stages) == 65
+        # after uc_limited_capability; microcosm#1765 frs_year_aging after
+        # frs_annual_income_spells.
+        assert len(spec.sources.stages) == 66
         assert not {
             "frs_hmrc_retained_leaves",
             "hmrc_spi_income",
@@ -1330,6 +1335,10 @@ class TestExistingPackagesGeneralize:
             "efrs_parity_known_gaps.json",
             "efrs_parity_reference.json",
             "frs_release.json",
+            # microcosm#1765: the FRS year ager's declaration and its pinned
+            # engine levels.
+            "frs_record_aging.json",
+            "frs_record_aging_engine_pins.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",

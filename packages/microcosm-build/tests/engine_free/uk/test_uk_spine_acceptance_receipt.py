@@ -245,6 +245,10 @@ def _apply_pending_roster_transformations(
     # microcosm#1095 re-mint pending: the UC new-claimant draw runs last.
     assert "uc_new_claimant_draw" not in roster
     roster.append("uc_new_claimant_draw")
+    # microcosm#1765 re-mint pending: the FRS year ager runs right after the
+    # annual income spells and before the geographic clones.
+    assert "frs_year_aging" not in roster
+    roster.insert(roster.index("frs_annual_income_spells") + 1, "frs_year_aging")
     return tuple(roster)
 
 

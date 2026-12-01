@@ -80,6 +80,7 @@ from microcosm.build.uk_runtime.company_cars import UKCompanyCarsStageTransform
 from microcosm.build.uk_runtime.content_identity import uk_frame_content_identity
 from microcosm.build.uk_runtime.etb_services import UKETBServicesStageTransform
 from microcosm.build.uk_runtime.etb_vat import UKETBVATStageTransform
+from microcosm.build.uk_runtime.frs_aging import UKFRSYearAgingStageTransform
 from microcosm.build.uk_runtime.frs_annual_income import (
     UKFRSAnnualIncomeStageTransform,
 )
@@ -265,8 +266,10 @@ _SPI_DONOR_SAMPLE_SIZE = 64
 #: council_tax_localise, the council tax at each household's local authority
 #: just before the WAS chain, makes it 63 again (microcosm#931). Main's
 #: uc_new_claimant_draw (microcosm#1687) makes it 64, and its
-#: uc_housing_costs_claim (B1 of microcosm#1710) 65.
-UK_FIXTURE_STAGE_COUNT = 65
+#: uc_housing_costs_claim (B1 of microcosm#1710) 65. frs_year_aging, which
+#: ages a pooled frame's older FRS years before the clones, makes it 66
+#: (microcosm#1765).
+UK_FIXTURE_STAGE_COUNT = 66
 _QRF_ESTIMATORS = 4
 #: The fixture spine's geographic clone count K (microcosm#931). The config
 #: records it, the oracle builds geographic_expand and its engine with it, as
@@ -2596,6 +2599,9 @@ def _build_implementations(
         "frs_annual_income_spells": UKFRSAnnualIncomeStageTransform(
             raw_dir, stage=stages["frs_annual_income_spells"]
         ),
+        # The fixture is one FRS year, so the year ager returns its frame
+        # unchanged (microcosm#1765).
+        "frs_year_aging": UKFRSYearAgingStageTransform(stage=stages["frs_year_aging"]),
         # Every stage that reads the raw FRS tabs runs before the clones
         # exist: geographic_expand gives every household geographic_clones
         # clones, and geographic_identity keys each one (microcosm#931).

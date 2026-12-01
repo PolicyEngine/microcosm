@@ -1,0 +1,305 @@
+{
+ "version": 1,
+ "stage": "frs_year_aging",
+ "basis": "Each record's money moves from its own FRS survey year to the anchor's: a column is multiplied by its series' level at 1 January of the anchor's survey year over its level at 1 January of the record's survey year. policyengine-uk keys a tax-year rate at 1 January of the year it opens, and the SPI rebase reads its indices on the same dates. A frozen series declares a rate that did not change over the pinned FRS years, so its factor is 1.",
+ "pins": "frs_record_aging_engine_pins.json",
+ "series": {
+  "average_earnings": {
+   "parameter": "gov.economic_assumptions.indices.obr.average_earnings",
+   "follows": "pay and what is paid out of pay"
+  },
+  "mixed_income_per_head": {
+   "parameter": "gov.economic_assumptions.indices.obr.per_capita.mixed_income",
+   "follows": "self-employment and owner-managers' income"
+  },
+  "gdp_per_head": {
+   "parameter": "gov.economic_assumptions.indices.obr.per_capita.gdp",
+   "follows": "other private income and capital"
+  },
+  "savings_income_per_head": {
+   "parameter": "gov.economic_assumptions.indices.obr.per_capita.savings_income",
+   "follows": "savings and investment interest",
+   "default_pending_ruling": "policyengine-uk's own dataset projection series. The variables' own uprating (ONS household interest income) and GDP per head give smaller factors; María rules (microcosm#1765)."
+  },
+  "private_pension": {
+   "parameter": "gov.economic_assumptions.indices.obr.private_pension_index",
+   "follows": "private pensions and annuities"
+  },
+  "mortgage_interest": {
+   "parameter": "gov.economic_assumptions.indices.obr.mortgage_interest",
+   "follows": "mortgage interest"
+  },
+  "lagged_average_earnings": {
+   "parameter": "gov.economic_assumptions.indices.obr.lagged_average_earnings",
+   "follows": "housing service charges, as policyengine-uk projects them"
+  },
+  "cpi": {
+   "parameter": "gov.economic_assumptions.indices.obr.consumer_price_index",
+   "follows": "spending, grants and amounts with no pinned rate of their own; council tax amounts by default, since the engine's OBR council tax indices are flat before 2024 (María rules, microcosm#1765)"
+  },
+  "september_cpi_uprating": {
+   "parameter": "gov.economic_assumptions.indices.september_cpi_uprating",
+   "follows": "benefits DWP and HMRC uprate each April by the previous September's CPI"
+  },
+  "triple_lock": {
+   "parameter": "gov.economic_assumptions.indices.triple_lock",
+   "follows": "the State Pension and Pension Credit's guarantee"
+  },
+  "uc_standard_allowance": {
+   "parameter": "gov.economic_assumptions.indices.uc_standard_allowance",
+   "follows": "Universal Credit"
+  },
+  "social_rent": {
+   "parameter": "gov.economic_assumptions.indices.obr.social_rent",
+   "follows": "social tenants' rent"
+  },
+  "private_rent": {
+   "parameter": "gov.economic_assumptions.indices.ons.private_rental_prices.UNITED_KINGDOM",
+   "follows": "private tenants' rent"
+  },
+  "water_bills_england_and_wales": {
+   "parameter": "gov.economic_assumptions.indices.ofwat.water_bills",
+   "follows": "water and sewerage outside Scotland"
+  },
+  "water_bills_scotland": {
+   "parameter": "gov.economic_assumptions.indices.scottish_water.water_bills",
+   "follows": "Scottish water and sewerage"
+  },
+  "ni_domestic_rates": {
+   "parameter": "gov.economic_assumptions.indices.finance_ni.domestic_rates",
+   "follows": "Northern Ireland's domestic rates"
+  },
+  "winter_fuel_payment_rate": {
+   "parameter": "gov.dwp.winter_fuel_payment.amount.lower",
+   "frozen": true,
+   "follows": "Winter Fuel Payment, whose rates have not changed in these years; older years' receipt is kept as reported (default; María rules, microcosm#1765)"
+  },
+  "sure_start_maternity_grant_rate": {
+   "parameter": "gov.dwp.ssmg.rate",
+   "frozen": true,
+   "follows": "the Sure Start Maternity Grant"
+  },
+  "bereavement_support_payment_rate": {
+   "frozen": true,
+   "follows": "Bereavement Support Payment, whose rates have not changed since it began in April 2017: frs_spine.BSP_MONTHLY_RATES declares one set for every year, and policyengine-uk holds none"
+  }
+ },
+ "columns": {
+  "person": {
+   "rent_paid_as_boarder": "gdp_per_head",
+   "rent_paid_as_lodger": "gdp_per_head",
+   "employment_income": "average_earnings",
+   "self_employment_income": "mixed_income_per_head",
+   "trading_loss": "mixed_income_per_head",
+   "loss_relief": "mixed_income_per_head",
+   "ni_class_4_losses_brought_forward": "mixed_income_per_head",
+   "private_pension_income": "private_pension",
+   "annuity_and_trust_income": "private_pension",
+   "individual_savings_account_interest_income": "savings_income_per_head",
+   "savings_interest_income": "savings_income_per_head",
+   "dividend_income": "gdp_per_head",
+   "other_investment_income": "savings_income_per_head",
+   "owned_company_income_share": "mixed_income_per_head",
+   "property_income": "gdp_per_head",
+   "maintenance_income": "gdp_per_head",
+   "spousal_maintenance_income": "gdp_per_head",
+   "miscellaneous_income": "gdp_per_head",
+   "private_transfer_income": "gdp_per_head",
+   "lump_sum_income": "gdp_per_head",
+   "student_loan_repayments": "average_earnings",
+   "statutory_sick_pay": "september_cpi_uprating",
+   "statutory_maternity_pay": "september_cpi_uprating",
+   "statutory_paternity_pay": "september_cpi_uprating",
+   "student_loans": "cpi",
+   "access_fund": "cpi",
+   "education_grants": "cpi",
+   "healthy_start_vouchers": "cpi",
+   "free_school_breakfasts": "cpi",
+   "free_school_fruit_veg": "cpi",
+   "free_school_meals": "cpi",
+   "council_tax_benefit_reported": "cpi",
+   "maintenance_expenses": "cpi",
+   "childcare_expenses": "cpi",
+   "personal_pension_contributions": "average_earnings",
+   "employee_pension_contributions": "average_earnings",
+   "pension_contributions_via_salary_sacrifice": "average_earnings",
+   "frs_bonus_amount": "average_earnings",
+   "frs_company_car_contribution": "cpi",
+   "child_benefit_reported": "september_cpi_uprating",
+   "income_support_reported": "september_cpi_uprating",
+   "housing_benefit_reported": "cpi",
+   "attendance_allowance_reported": "september_cpi_uprating",
+   "dla_sc_reported": "september_cpi_uprating",
+   "dla_m_reported": "september_cpi_uprating",
+   "iidb_reported": "september_cpi_uprating",
+   "carers_allowance_reported": "september_cpi_uprating",
+   "sda_reported": "september_cpi_uprating",
+   "afcs_reported": "september_cpi_uprating",
+   "ssmg_reported": "sure_start_maternity_grant_rate",
+   "pension_credit_reported": "triple_lock",
+   "child_tax_credit_reported": "september_cpi_uprating",
+   "working_tax_credit_reported": "september_cpi_uprating",
+   "state_pension_reported": "triple_lock",
+   "winter_fuel_allowance_reported": "winter_fuel_payment_rate",
+   "incapacity_benefit_reported": "september_cpi_uprating",
+   "universal_credit_reported": "uc_standard_allowance",
+   "pip_m_reported": "september_cpi_uprating",
+   "pip_dl_reported": "september_cpi_uprating",
+   "jsa_contrib_reported": "september_cpi_uprating",
+   "jsa_income_reported": "september_cpi_uprating",
+   "esa_contrib_reported": "september_cpi_uprating",
+   "esa_income_reported": "september_cpi_uprating",
+   "bsp_reported": "bereavement_support_payment_rate",
+   "war_widows_pension_reported": "september_cpi_uprating",
+   "widowed_parents_allowance_reported": "september_cpi_uprating",
+   "adult_ema": "cpi",
+   "child_ema": "cpi",
+   "disabled_students_allowance_eligible_expenses": "cpi",
+   "hmrc_spi_pay": "average_earnings",
+   "hmrc_spi_unemployment_benefit_income": "september_cpi_uprating",
+   "hmrc_spi_incapacity_benefit_income": "september_cpi_uprating",
+   "ossben_identifiable_subset": "september_cpi_uprating",
+   "srp_regular_code5": "triple_lock",
+   "employer_pension_contributions": "average_earnings",
+   "employment_income_other_spells": "average_earnings",
+   "self_employment_income_other_spells": "mixed_income_per_head"
+  },
+  "benunit": {
+   "frs_benunit_capital": "gdp_per_head"
+  },
+  "household": {
+   "council_tax_reported": "cpi",
+   "council_tax_rebate": "cpi",
+   "water_and_sewerage_charges": {
+    "key_column": "region",
+    "series_by_key": {
+     "NORTH_EAST": "water_bills_england_and_wales",
+     "NORTH_WEST": "water_bills_england_and_wales",
+     "YORKSHIRE": "water_bills_england_and_wales",
+     "EAST_MIDLANDS": "water_bills_england_and_wales",
+     "WEST_MIDLANDS": "water_bills_england_and_wales",
+     "EAST_OF_ENGLAND": "water_bills_england_and_wales",
+     "LONDON": "water_bills_england_and_wales",
+     "SOUTH_EAST": "water_bills_england_and_wales",
+     "SOUTH_WEST": "water_bills_england_and_wales",
+     "WALES": "water_bills_england_and_wales",
+     "SCOTLAND": "water_bills_scotland",
+     "NORTHERN_IRELAND": "water_bills_england_and_wales"
+    }
+   },
+   "domestic_rates": "ni_domestic_rates",
+   "rent": {
+    "key_column": "tenure_type",
+    "series_by_key": {
+     "RENT_FROM_COUNCIL": "social_rent",
+     "RENT_FROM_HA": "social_rent",
+     "RENT_PRIVATELY": "private_rent",
+     "OWNED_OUTRIGHT": "cpi",
+     "OWNED_WITH_MORTGAGE": "cpi"
+    }
+   },
+   "subrent": "gdp_per_head",
+   "mortgage_interest_repayment": "mortgage_interest",
+   "mortgage_capital_repayment": "gdp_per_head",
+   "structural_insurance_payments": "cpi",
+   "housing_service_charges": "lagged_average_earnings",
+   "external_child_payments": "cpi",
+   "council_tax": "cpi"
+  }
+ },
+ "exempt": {
+  "person": [
+   "person_id",
+   "person_benunit_id",
+   "person_household_id",
+   "age",
+   "gender",
+   "months_since_last_birthday",
+   "marital_status",
+   "hours_worked",
+   "care_hours",
+   "frs_care_hours_in_household",
+   "frs_care_recipients",
+   "is_household_head",
+   "is_benunit_head",
+   "is_parent",
+   "is_blind",
+   "is_uc_claimant",
+   "is_claimant_or_partner",
+   "is_hbai_dependent_child",
+   "uc_is_in_startup_period",
+   "frs_uc_lcw_status",
+   "frs_condition_limits_activities",
+   "frs_uc_carer_element",
+   "frs_uc_housing_element_status",
+   "uc_is_in_gainful_self_employment",
+   "stands_as_sole_owner_or_partner_of_company",
+   "is_engaged_in_owned_company_trade",
+   "owned_company_is_main_employment",
+   "owned_company_carries_on_trade",
+   "owned_company_carries_on_property_business",
+   "reports_rent_from_other_property",
+   "salary_sacrifice_reported",
+   "salary_sacrifice_asked",
+   "frs_company_car_price_band",
+   "frs_company_car_fuel_code",
+   "frs_company_car_private_fuel",
+   "would_claim_carers_allowance",
+   "esa_includes_support_component",
+   "relationship_to_head",
+   "ons_family_role",
+   "ons_family_index",
+   "is_looked_after_by_local_authority",
+   "child_limit_non_parental_caring_exception",
+   "employment_status",
+   "employment_sector",
+   "sic_industry_division",
+   "soc2020_major_group",
+   "aa_category",
+   "dla_sc_category",
+   "dla_m_category",
+   "pip_m_category",
+   "pip_dl_category",
+   "is_disabled_for_benefits",
+   "is_enhanced_disabled_for_benefits",
+   "cares_for_severely_disabled_person",
+   "current_education",
+   "highest_education",
+   "is_in_non_advanced_education",
+   "is_in_approved_training",
+   "age_started_or_accepted_current_education_or_training",
+   "is_before_universal_credit_qualifying_young_person_terminal_date",
+   "receives_benefits_in_own_right",
+   "reports_outstanding_student_loan",
+   "age_left_full_time_education",
+   "is_in_full_time_education",
+   "legacy_jobseeker_proxy",
+   "esa_health_condition_proxy",
+   "esa_support_group_proxy",
+   "employment_income_annual_share",
+   "self_employment_income_annual_share",
+   "private_pension_income_annual_share",
+   "contributory_benefits_annual_share"
+  ],
+  "benunit": [
+   "benunit_id",
+   "frs_uc_claim_months",
+   "is_married",
+   "dependent_children",
+   "liable_for_share_of_household_rent"
+  ],
+  "household": [
+   "household_id",
+   "region",
+   "imd_decile",
+   "tenure_type",
+   "accommodation_type",
+   "num_bedrooms",
+   "council_tax_band",
+   "council_tax_band_observed",
+   "council_tax_single_adult_raw",
+   "ons_household_type",
+   "council_tax_bill_provenance"
+  ]
+ }
+}

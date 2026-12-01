@@ -112,6 +112,7 @@ from microcosm.build.uk_runtime.country_adapter import (
 )
 from microcosm.build.uk_runtime.etb_services import UKETBServicesStageTransform
 from microcosm.build.uk_runtime.etb_vat import UKETBVATStageTransform
+from microcosm.build.uk_runtime.frs_aging import UKFRSYearAgingStageTransform
 from microcosm.build.uk_runtime.frs_annual_income import (
     UKFRSAnnualIncomeStageTransform,
 )
@@ -2803,6 +2804,13 @@ def prepare_uk_spine_execution(
             ),
             stage="frs_annual_income_spells",
             pool=pool,
+        )
+    # Each pooled FRS year's money, aged to the anchor year's on the pooled
+    # frame before the clones; one FRS year is returned unchanged
+    # (microcosm#1765).
+    if "frs_year_aging" in stage_names:
+        implementations["frs_year_aging"] = UKFRSYearAgingStageTransform(
+            stage=stages_by_name["frs_year_aging"], pool=pool
         )
     if "geographic_expand" in stage_names:
         implementations["geographic_expand"] = UKGeographicExpandStageTransform(
