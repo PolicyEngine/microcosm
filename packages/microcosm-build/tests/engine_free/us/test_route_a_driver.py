@@ -2330,8 +2330,8 @@ def test_check_commit_refuses_a_driver_that_is_not_the_build_commits(
 ) -> None:
     """The driver loads itself and its helpers from the checkout it runs in,
     so check_commit compares that copy with tools/route_a at the build commit
-    and refuses another commit's driver: main's has no STOP_BEFORE_RELEASE and
-    no --probe (review of #1676)."""
+    and refuses another commit's driver, which can run other stages under the
+    same settings."""
     own = {"route_a.sh": "echo driver\n", "README.md": "readme\n"}
     main, sha = _tiny_main(
         tmp_path / "with-driver",
