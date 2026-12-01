@@ -21,6 +21,7 @@ the real steps' ``profile_stage`` does, and record the telemetry calls.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 from collections.abc import Callable, Sequence
@@ -608,6 +609,44 @@ def test_a_warning_that_cannot_be_written_does_not_stop_the_build(
 
     # Then
     assert telemetry.calls == _start_and_end("final_export", "completed", {})
+
+
+def test_a_warning_that_cannot_be_written_leaves_nothing_to_flush_at_exit(
+    builder: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Given: standard error is a pipe whose reader has gone. Bytes left in
+    # sys.stderr's buffer would fail the interpreter's flush at exit, and the
+    # process would exit with status 120.
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    stream = io.TextIOWrapper(io.FileIO(write_fd, mode="w"), encoding="utf-8")
+    monkeypatch.setattr(builder.sys, "stderr", stream)
+    try:
+        # When
+        builder._warn("Could not read stage_profile.json.")
+
+        # Then
+        stream.flush()
+    finally:
+        monkeypatch.undo()
+        try:
+            stream.close()
+        except BrokenPipeError:
+            pass
+
+
+def test_a_warning_without_standard_error_is_not_written_elsewhere(
+    builder: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # Given: a process started with descriptor 2 closed has no sys.stderr.
+    monkeypatch.setattr(builder.sys, "stderr", None)
+
+    # When
+    builder._warn("Could not read stage_profile.json.")
+
+    # Then
+    monkeypatch.undo()
+    assert capsys.readouterr().out == ""
 
 
 def test_a_parent_without_telemetry_reads_no_records(
