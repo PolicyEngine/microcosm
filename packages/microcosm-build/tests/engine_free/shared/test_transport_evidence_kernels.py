@@ -204,6 +204,16 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#1760, decision 2: us_runtime.fiscal_targets gives the
+        # state rows of 14 SOI quantities the level of the newer national
+        # control in the compile. It reads the declared pass from
+        # us_runtime.cross_grain_declarations and runs it through
+        # us_runtime.target_nesting, on the shared operator (cross_grain) and
+        # its row-level pass (cross_grain_controls).
+        "microcosm.build.cross_grain",
+        "microcosm.build.cross_grain_controls",
+        "microcosm.build.us_runtime.cross_grain_declarations",
+        "microcosm.build.us_runtime.target_nesting",
     ]
 )
 BATTERY = "toy.gates.terminal"

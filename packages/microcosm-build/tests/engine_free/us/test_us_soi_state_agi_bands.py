@@ -1146,7 +1146,11 @@ def pinned_feed_registry():
 
 def test_pinned_feed_binds_every_state_band_from_ty2023(pinned_feed_registry) -> None:
     """51 states x 4 bands x 2 measures, all TY2023, each an exact share of
-    its bound state total after aging; Colorado's $1M+ rows pinned."""
+    its bound state total after aging; Colorado's $1M+ rows pinned.
+
+    Since decision 2 of microcosm#1760 the state total that binds is the
+    published TY2022 total times one national factor: the newer Table 1.1
+    national row over the Historic Table 2 US total. A band is a share of it."""
     _, registry = pinned_feed_registry
     bands = _band_specs(registry)
     totals = {
@@ -1178,12 +1182,25 @@ def test_pinned_feed_binds_every_state_band_from_ty2023(pinned_feed_registry) ->
     assert float(top.metadata["state_agi_band_share"]) == pytest.approx(
         share, rel=1e-12
     )
+    national = {
+        measure: float(totals[("08", measure)].metadata["uprating_factor"])
+        for measure in MEASURES
+    }
+    assert national == {
+        "return_count": pytest.approx(1.005955, abs=5e-7),
+        "adjusted_gross_income": pytest.approx(1.034062, abs=5e-7),
+    }
     assert top.value == pytest.approx(
-        CO_2022_TOTAL_AGI * share * float(top.metadata["aging_factor"]), rel=1e-12
+        CO_2022_TOTAL_AGI
+        * national["adjusted_gross_income"]
+        * share
+        * float(top.metadata["aging_factor"]),
+        rel=1e-12,
     )
     top_returns = bands[_co_name("1m_plus", "return_count")]
     assert top_returns.value == pytest.approx(
         CO_2022_TOTAL_RETURNS
+        * national["return_count"]
         * 15_610
         / sum(returns for returns, _ in CO_2023.values()),
         rel=1e-12,

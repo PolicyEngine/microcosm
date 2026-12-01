@@ -48,11 +48,19 @@ def _compile_entries() -> list:
 
 def test_each_row_of_the_issue_has_one_entry() -> None:
     declared = _declared()
+    # The pass from the issue's list of rows that did not nest
+    # (microcosm#1243) has no row number.
     passes = {
         entry["issue_row"]: section
         for section in ("bridge_selectors", "derived_controls", "same_measurement")
         for entry in declared[section]
+        if "issue_row" in entry
     }
+    assert [
+        entry["bridge_id"]
+        for entry in declared["derived_controls"]
+        if "issue_row" not in entry
+    ] == [declarations.NATIONAL_SOI]
     compile_rules = {
         rule["issue_row"]: "compile_rules" for rule in declared["compile_rules"]
     }
@@ -99,7 +107,8 @@ def _spec(family: str, level: str | None, value: float = 1.0, **metadata):
 
 
 def _covered_specs() -> list:
-    """Rows for each declared relation, local route, compile rule and gap."""
+    """Rows for each declared relation, local route, compile rule and gap, and
+    for each role that a derived control names."""
 
     declared = _declared()
     grains = tuple(declared["grain_precedence"])
@@ -115,6 +124,11 @@ def _covered_specs() -> list:
                 specs.append(_spec(family, level, 100.0, target_role=role))
     for target in declared["local_routes"]:
         specs.append(_spec(*declarations._route_target(target, grains)))
+    for entry in declared["derived_controls"]:
+        specs += [
+            _spec(entry["family"], entry["lower_grain"], target_role=role)
+            for role in entry.get("roles", ())
+        ]
     for entry in _compile_entries():
         marker = entry.get("marker") or {}
         metadata = (
@@ -231,7 +245,8 @@ def test_a_role_at_two_levels_needs_a_relation_of_its_own() -> None:
             "where": "usda_snap.snap_new_role",
         }
     ]
-    # A known gap can list the role: then the gap is declared, with its issue.
+    # A derived control, a compile rule or a known gap can list the role: the
+    # national-to-state pass lists this one (microcosm#1243).
     listed = [
         *covered,
         _spec("irs_soi", "country", 9.0, target_role="soi_fiscal_distribution"),

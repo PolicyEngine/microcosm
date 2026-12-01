@@ -88,6 +88,127 @@
       "higher_grain": "state",
       "lower_grain": "county",
       "reason": "The children make the parent: each state's households target is the sum of its counties' ACS 5-year B11001_001E estimates, a new state target. The county rows then divide it by county share, so they sum to it."
+    },
+    {
+      "bridge_id": "newer_national_soi_control_vs_historic_table_2_states",
+      "family": "irs_soi",
+      "derive": "scaled",
+      "higher_grain": "country",
+      "lower_grain": "state",
+      "roles": [
+        "soi_fiscal_distribution"
+      ],
+      "lower_record_set_family": "historic_table_2",
+      "follower_record_set_families": {
+        "congressional_district": "The district file is of the same tax year as Historic Table 2 and counts a part of its returns (IRS district data guide), so a district row of a paired measure takes the factor of its quantity too. Its relation to its Historic Table 2 state row stays as it was, and the state-to-district bridge then nests it in that row on every surface that binds district rows."
+      },
+      "pairs": [
+        {
+          "lower_measure": "adjusted_gross_income",
+          "control_record_set_family": "table_1_1",
+          "control_measure": "adjusted_gross_income",
+          "source_concept": "irs_soi.adjusted_gross_income",
+          "reason": "Chronicle gives both rows the concept irs_soi.adjusted_gross_income, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9965 of the Publication 1304 Table 1.1 row."
+        },
+        {
+          "lower_measure": "return_count",
+          "control_record_set_family": "table_1_1",
+          "control_measure": "return_count",
+          "source_concept": "irs_soi.individual_income_tax_returns",
+          "reason": "Chronicle gives both rows the concept irs_soi.individual_income_tax_returns, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9896 of the Publication 1304 Table 1.1 row. The state_2022 US row is the same Historic Table 2 total from another file of the same publication, so it stops binding too.",
+          "retire_also": [
+            "state_2022"
+          ]
+        },
+        {
+          "lower_measure": "wages_salaries_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "wages_salaries_amount",
+          "source_concept": "irs_soi.total_wages",
+          "reason": "Chronicle gives both rows the concept irs_soi.total_wages, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9969 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "wages_salaries_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "wages_salaries_returns",
+          "source_concept": "irs_soi.returns_with_total_wages",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_total_wages, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9947 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "taxable_ira_distributions_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_ira_distributions_amount",
+          "source_concept": "irs_soi.taxable_ira_distributions",
+          "reason": "Chronicle gives both rows the concept irs_soi.taxable_ira_distributions, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9929 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "taxable_ira_distributions_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_ira_distributions_returns",
+          "source_concept": "irs_soi.returns_with_taxable_ira_distributions",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_taxable_ira_distributions, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 1.0091 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "taxable_pension_income_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_pension_income_amount",
+          "source_concept": "irs_soi.taxable_pension_income",
+          "reason": "Chronicle gives both rows the concept irs_soi.taxable_pension_income, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9857 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "taxable_pension_income_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_pension_income_returns",
+          "source_concept": "irs_soi.returns_with_taxable_pension_income",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_taxable_pension_income, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9977 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "taxable_social_security_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_social_security_amount",
+          "source_concept": "irs_soi.taxable_social_security_benefits",
+          "reason": "Chronicle gives both rows the concept irs_soi.taxable_social_security_benefits, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9943 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "taxable_social_security_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "taxable_social_security_returns",
+          "source_concept": "irs_soi.returns_with_taxable_social_security_benefits",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_taxable_social_security_benefits, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9922 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "unemployment_compensation_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "unemployment_compensation_amount",
+          "source_concept": "irs_soi.unemployment_compensation",
+          "reason": "Chronicle gives both rows the concept irs_soi.unemployment_compensation, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9898 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "unemployment_compensation_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "unemployment_compensation_returns",
+          "source_concept": "irs_soi.returns_with_unemployment_compensation",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_unemployment_compensation, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9829 of the Publication 1304 Table 1.4 row."
+        },
+        {
+          "lower_measure": "itemized_deductions_amount",
+          "control_record_set_family": "table_1_2",
+          "control_measure": "total_itemized_deductions_amount",
+          "source_concept": "irs_soi.total_itemized_deductions",
+          "reason": "Chronicle gives both rows the concept irs_soi.total_itemized_deductions, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9738 of the Publication 1304 Table 1.2 row."
+        },
+        {
+          "lower_measure": "taxable_income_amount",
+          "control_record_set_family": "table_1_2",
+          "control_measure": "taxable_income_amount",
+          "source_concept": "irs_soi.taxable_income",
+          "reason": "Chronicle gives both rows the concept irs_soi.taxable_income, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9970 of the Publication 1304 Table 1.2 row."
+        }
+      ],
+      "reason": "Historic Table 2 gives the state rows of a quantity and a US total of the same tax year. Publication 1304 gives a national total of the same concept for a newer tax year, and that row is the national control (decision 2 of microcosm#1760, ruled 27 Nov 2026). The control of the state rows is derived: the newer national value times the state rows' share of the US total of their own file. So each state row takes one factor, the newer national value over the Historic Table 2 US total, and keeps its share of its own file's total. The state rows are not scaled to sum to the national row: the Historic Table 2 US total also counts returns of other areas. The Historic Table 2 US row then stops binding, because two national rows of one quantity cannot both be met. The pass has no bound on its factor: the factor is the change of the quantity between the two tax years, which is large in some years (unemployment compensation fell by 48% from tax year 2020 to 2021), so a bound would refuse real data. Its guard is the list of pairs: a pair is on it only after its concept match is checked (the same Chronicle concept and return universe, and the two tables within 3% of each other in the same tax year). It declares no members: a state with no row takes no share, and the other states keep theirs. Every other state row of this role sits under the US row of its own file, where the same rule gives a factor of one, so nothing is declared for it.",
+      "issues": [
+        "microcosm#1243"
+      ]
     }
   ],
   "same_measurement": [
@@ -289,21 +410,6 @@
     }
   ],
   "known_gaps": [
-    {
-      "id": "soi_state_rows_under_two_national_rows",
-      "family": "irs_soi",
-      "levels": [
-        "state"
-      ],
-      "higher_level": "country",
-      "roles": [
-        "soi_fiscal_distribution"
-      ],
-      "reason": "Several SOI families bind a Historic Table 2 US row beside a newer Table 1.x row, and no rule ties their state rows to either. Rows 1 and 2 are the treatment that the issue asks for the others.",
-      "issues": [
-        "microcosm#1243"
-      ]
-    },
     {
       "id": "state_age_rows_and_state_totals",
       "family": "census_population",

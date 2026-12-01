@@ -43,11 +43,22 @@ DISTRICT_SOI = "historic_table_2_state_vs_district_file"
 COUNTY_SOI = "state_soi_vs_county_file"
 COUNTY_ACS_HOUSEHOLDS = "acs_households_state_is_the_county_sum"
 COUNTY_POPULATION = "ladder_population_state_vs_county"
+#: The pass of the compile, which every build runs: the state rows of a
+#: quantity under the newer national control (microcosm#1243).
+NATIONAL_SOI = "newer_national_soi_control_vs_historic_table_2_states"
 
 _RELATION_KINDS = ("subset", "independent")
 _LOCAL_ROUTE_KINDS = ("no_higher_control",)
 #: The derivations that the adapter can run for a derived control.
-US_DERIVATIONS = ("sum_of_lower_rows",)
+US_DERIVATIONS = ("sum_of_lower_rows", "scaled")
+#: What each pair of a scaled derived control must give.
+_SCALED_PAIR_FIELDS = (
+    "lower_measure",
+    "control_record_set_family",
+    "control_measure",
+    "source_concept",
+    "reason",
+)
 #: Every key of the file. A key outside this set would be read by nothing.
 _KEYS = frozenset(
     {
@@ -153,6 +164,32 @@ def _validate(payload: Mapping[str, Any]) -> None:
                 f"unknown derivation {derived['derive']!r}; expected one of "
                 f"{US_DERIVATIONS}."
             )
+        if derived["derive"] == "scaled":
+            pairs = derived.get("pairs") or ()
+            lowers = [str(pair.get("lower_measure", "")) for pair in pairs]
+            if (
+                not str(derived.get("lower_record_set_family", "")).strip()
+                or not str(derived.get("reason", "")).strip()
+                or not pairs
+                or len(set(lowers)) != len(lowers)
+                or any(
+                    not str(pair.get(field, "")).strip()
+                    for pair in pairs
+                    for field in _SCALED_PAIR_FIELDS
+                )
+                or any(
+                    not str(reason).strip()
+                    for reason in derived.get(
+                        "follower_record_set_families", {}
+                    ).values()
+                )
+            ):
+                raise ValueError(
+                    f"US cross-grain derived control {derived['bridge_id']!r} is "
+                    "scaled: it must give a reason, the record set family of its "
+                    "lower rows, and pairs that each name a lower measure one "
+                    f"time with {_SCALED_PAIR_FIELDS[1:]}."
+                )
         pass_ids.append(derived["bridge_id"])
     for same in payload["same_measurement"]:
         nests(same["id"], same["higher_grain"], same["lower_grain"])
@@ -397,6 +434,69 @@ def us_county_soi_nesting() -> CountySoiNesting:
     )
 
 
+@dataclass(frozen=True)
+class NationalSoiPair:
+    """One quantity that two tables give at national level.
+
+    ``lower_measure`` is the measure id of the state rows and of the US total
+    of their own file. ``control_measure`` is the measure id of the newer
+    national row, in the record set family ``control_record_set_family``.
+    ``source_concept`` is the publisher's concept id of both rows.
+    ``retire_also`` names record set families whose national row of
+    ``lower_measure`` is the same total as the own file's, and stops binding
+    with it.
+    """
+
+    lower_measure: str
+    control_record_set_family: str
+    control_measure: str
+    source_concept: str
+    retire_also: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class NationalSoiNesting:
+    """The declared choices of the national-to-state SOI pass."""
+
+    pass_id: str
+    lower_record_set_family: str
+    #: Record set family -> why its rows of a paired measure take the factor
+    #: of their quantity, at their own level.
+    follower_record_set_families: Mapping[str, str]
+    pairs: tuple[NationalSoiPair, ...]
+
+
+@functools.lru_cache(maxsize=1)
+def us_national_soi_nesting() -> NationalSoiNesting:
+    for entry in load_us_cross_grain_declarations()["derived_controls"]:
+        if entry["bridge_id"] == NATIONAL_SOI:
+            return NationalSoiNesting(
+                pass_id=NATIONAL_SOI,
+                lower_record_set_family=str(entry["lower_record_set_family"]),
+                follower_record_set_families={
+                    str(family): str(reason)
+                    for family, reason in entry.get(
+                        "follower_record_set_families", {}
+                    ).items()
+                },
+                pairs=tuple(
+                    NationalSoiPair(
+                        lower_measure=str(pair["lower_measure"]),
+                        control_record_set_family=str(
+                            pair["control_record_set_family"]
+                        ),
+                        control_measure=str(pair["control_measure"]),
+                        source_concept=str(pair["source_concept"]),
+                        retire_also=tuple(
+                            str(family) for family in pair.get("retire_also", ())
+                        ),
+                    )
+                    for pair in entry["pairs"]
+                ),
+            )
+    raise ValueError(f"Unknown US cross-grain derived control {NATIONAL_SOI!r}.")
+
+
 # ---------------------------------------------------------------------------
 # Coverage
 # ---------------------------------------------------------------------------
@@ -479,6 +579,16 @@ def us_cross_grain_coverage_violations(
         )
 
     related: set[tuple[str, str]] = set()
+    for entry in declared["derived_controls"]:
+        # A derived control can name the roles whose rows it controls, as a
+        # compile rule can.
+        key = (str(entry["family"]), str(entry["lower_grain"]))
+        for role in entry.get("roles", ()):
+            related.add((key[0], str(role)))
+            if not any(
+                spec.metadata.get(role_key) == role for spec in rows.get(key, ())
+            ):
+                stale(*key, str(role))
     for relation in declared["relations"]:
         sides = {}
         for target in relation["targets"]:

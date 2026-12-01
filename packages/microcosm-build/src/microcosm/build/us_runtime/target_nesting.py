@@ -104,13 +104,16 @@ def run_pass(
     bridges: Sequence[CrossGrainBridge] = (),
     expected_members: Mapping[str, Mapping[str, frozenset[str]]] | None = None,
     measurements: Mapping[str, str] | None = None,
+    covered_legs: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[list[controls.RowOutcome], dict[str, Any]]:
     """Run one declared pass on the shared operator.
 
     ``legs`` maps each lower geography to the control geography it sits
     under. ``measurements`` names the measurement of a target where it is
-    not the target's own. Returns the outcome of each row and the operator's
-    receipt.
+    not the target's own. A control geography covers its own leg;
+    ``covered_legs`` names the legs of one that covers others (a country
+    over its states, each of which is a leg). Returns the outcome of each row
+    and the operator's receipt.
     """
 
     declarations = load_us_cross_grain_declarations()
@@ -121,9 +124,12 @@ def run_pass(
         bridges=tuple(bridges),
         leg_of_area=legs.__getitem__,
         parent_geography_legs={
-            row.geography_id: (row.geography_id,)
-            for row in rows
-            if row.grain in control_grains
+            **{
+                row.geography_id: (row.geography_id,)
+                for row in rows
+                if row.grain in control_grains
+            },
+            **{area: tuple(covered) for area, covered in (covered_legs or {}).items()},
         },
         control_grains=control_grains,
     )
@@ -199,7 +205,10 @@ def refuse_unpaired(
 
 
 #: The derivations of a derived control, by their declared name.
-DERIVATIONS = {"sum_of_lower_rows": controls.sum_of_lower_rows}
+DERIVATIONS = {
+    "sum_of_lower_rows": controls.sum_of_lower_rows,
+    "scaled": controls.scaled_control,
+}
 
 
 def bridge_receipt(
@@ -217,6 +226,128 @@ def bridge_receipt(
         "out_of_bound": bridge.out_of_bound,
         "unbound": sorted(unbound, key=lambda row: (row["concept"], row["state_fips"])),
     }
+
+
+# ---------------------------------------------------------------------------
+# Row 9: national control to state rows that keep their shares
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ShareLeg:
+    """One quantity whose lower rows keep their shares of their own total.
+
+    ``control_value`` is the level that the control source gives the whole
+    quantity. ``total_value`` is the total of the lower rows' own source, of
+    which the lower rows are parts (they need not be all its parts).
+    ``lower`` is ``(area code, value)`` for each lower row.
+    """
+
+    concept: str
+    control_name: str
+    control_value: float
+    total_name: str
+    total_value: float
+    lower: tuple[tuple[str, float], ...]
+
+
+def national_share_surface(
+    pass_id: str, legs: Sequence[ShareLeg]
+) -> tuple[list[list[controls.RowOutcome]], dict[str, Any], dict[str, Any]]:
+    """Give each lower row of each leg its share of the leg's control.
+
+    The control of a leg is derived, of the kind ``scaled``: the control
+    source's value times the lower rows' share of their own source's total.
+    The operator divides it among the lower rows, so each lower row takes one
+    factor, the control over its own source's total, and the lower rows are
+    not scaled to sum to the control source's value (statement 6 of the
+    nesting rule).
+
+    Returns the outcomes of the lower rows of each leg, in the order given,
+    the pass receipt and the operator's receipt.
+    """
+
+    higher_grain, lower_grain = us_pass_grains(pass_id)
+    derive = DERIVATIONS[us_derivation(pass_id)]
+    area = geography_id(higher_grain, "US")
+    rows: list[SurfaceRow] = []
+    # Each lower area is a leg of its own, and the control covers all of them.
+    areas: dict[str, str] = {}
+    bridges: list[CrossGrainBridge] = []
+    starts: list[int] = []
+    derived: list[float] = []
+    for leg in legs:
+        lower_id = f"{pass_id}|{leg.concept}"
+        higher_id = f"{lower_id}#scaled"
+        control = derive(
+            leg.control_value,
+            controls.sum_of_lower_rows(value for _code, value in leg.lower),
+            leg.total_value,
+        )
+        derived.append(control)
+        rows.append(SurfaceRow(higher_grain, area, higher_id, control))
+        starts.append(len(rows))
+        for code, value in leg.lower:
+            lower_area = geography_id(lower_grain, code)
+            areas[lower_area] = lower_area
+            rows.append(SurfaceRow(lower_grain, lower_area, lower_id, value))
+        bridges.append(
+            CrossGrainBridge(
+                bridge_id=f"{pass_id}:{leg.concept}",
+                concept=leg.concept,
+                higher_target_ids=(higher_id,),
+                lower_side=lower_id,
+            )
+        )
+    outcomes, operator_receipt = run_pass(
+        pass_id,
+        rows,
+        # The lower grain is a control grain too (a state row controls its
+        # districts), and the operator reads a row of a control grain only
+        # when its target binds.
+        bound_higher_targets=[row.target_id for row in rows],
+        legs=areas,
+        bridges=bridges,
+        covered_legs={area: tuple(areas)},
+    )
+    by_leg: list[list[controls.RowOutcome]] = []
+    blocks: list[dict[str, Any]] = []
+    for leg, start, control in zip(legs, starts, derived, strict=True):
+        block = outcomes[start : start + len(leg.lower)]
+        left = [
+            code
+            for (code, _value), outcome in zip(leg.lower, block, strict=True)
+            if outcome.status != controls.RECONCILED
+        ]
+        if left:
+            raise ValueError(
+                f"The operator did not reconcile {len(left)} lower row(s) of "
+                f"{leg.concept!r} under {leg.control_name}, e.g. {left[:3]}."
+            )
+        by_leg.append(block)
+        blocks.append(
+            {
+                "concept": leg.concept,
+                "control": leg.control_name,
+                "control_value": leg.control_value,
+                "own_total": leg.total_name,
+                "own_total_value": leg.total_value,
+                "lower_rows": len(leg.lower),
+                "derived_control": control,
+                "factor": block[0].factor if block else None,
+                "lower_sum_after": controls.sum_of_lower_rows(
+                    outcome.value for outcome in block
+                ),
+            }
+        )
+    receipt = {
+        "pass": pass_id,
+        "derive": us_derivation(pass_id),
+        "legs": len(legs),
+        "lower_rows": sum(len(leg.lower) for leg in legs),
+        "blocks": blocks,
+    }
+    return by_leg, receipt, operator_receipt
 
 
 # ---------------------------------------------------------------------------
@@ -1016,10 +1147,16 @@ def county_soi_surface(
             continue
         metadata = spec.metadata
         state = int(metadata["state_fips"])
+        # The tax year of the row's own data pairs it with the county file. A
+        # state row that took the level of a newer national control sits at
+        # that control's period, and its shares are still of its own year.
         key = (
             state,
             metadata.get("source_measure_id"),
-            str(metadata.get("source_period", "")),
+            str(
+                metadata.get("uprating_from_period")
+                or metadata.get("source_period", "")
+            ),
         )
         if key[1] not in nesting.required_measures and key[1] not in {
             block[1] for block in blocks

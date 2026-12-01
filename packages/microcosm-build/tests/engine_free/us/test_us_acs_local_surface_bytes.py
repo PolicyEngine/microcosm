@@ -72,13 +72,13 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 25_950,
         "target_registry_sha256": (
-            "c5284a8c10ef39c6da61cdff08fde90820ca1ed001854ddc8b38fa07f8a848b6"
+            "d1599ed9d3a13abdb65f0afd504b055657b1efa8ae924b1d2a33624bfb0a9d48"
         ),
         "target_roles_sha256": (
-            "11b9b1f6811908b2dd5e51960111b8e7c4116a4d8ef719153a297a9cffbd27df"
+            "e2a1b0c029dfc58c186386bffda83c71b75ce2e56573742f5934d77336a24349"
         ),
         "receipts_sha256": (
-            "6641f1e1b0b4b1fc2b967d839b9912a69f36192dfee336753c10f59844024c16"
+            "8a07d535f1fa631618146a4e08eaf336c3a9e8e9aa7acbce16eaac5a269a9fa8"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -87,10 +87,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_071,
         "target_registry_sha256": (
-            "d036e246d18386a75e57ce1f4426b86676f20a83ffff4d7c018c60e1baf064da"
+            "471dc3a4e79042a10903a41acad6e380f9a02f9d26d4ea48f96ebcd067d97180"
         ),
         "target_roles_sha256": (
-            "0f77290db681b299a8245f2c653a3cbdabbe6424f5d365e203f010a09d518b7d"
+            "e3ad29ad8d2866a35a9c44f18564aef43579186ef9aac4b63c1cf1d36ceea341"
         ),
         "receipts_sha256": (
             "2e866bacac32394783be75ece0d5f05b9c385625e5403c69ce4cddb1c3e55ce0"
@@ -102,13 +102,13 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 25_950,
         "target_registry_sha256": (
-            "c5284a8c10ef39c6da61cdff08fde90820ca1ed001854ddc8b38fa07f8a848b6"
+            "d1599ed9d3a13abdb65f0afd504b055657b1efa8ae924b1d2a33624bfb0a9d48"
         ),
         "target_roles_sha256": (
-            "a5ea83fd136976c38914c7c352ffaba4fbfff373793faef6ee92314e4aeadae2"
+            "3afae328e9db63bc8059424cee2d4c81cfbdd8a419a7145edd2090f6a43b059f"
         ),
         "receipts_sha256": (
-            "8c91269d90d8e4d47e55100961e86eeaecaca720a585ab540b0d588a1c1af8e9"
+            "add12325d1dbeaa573be8970d4340ac3ad0c8388e29ac004bd6e35ecb435aa61"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"

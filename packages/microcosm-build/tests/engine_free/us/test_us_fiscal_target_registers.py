@@ -84,27 +84,29 @@ PINNED_REGISTERS = {
 
 #: The compile of the pinned feed under four flag sets: (targets,
 #: TargetRegistry.version, sha256 of the registry JSON). Measured on the feed
-#: at Chronicle 13294b93 (microcosm#1760).
+#: at Chronicle 13294b93 (microcosm#1760), and again for decision 2 of that
+#: issue: fifteen national rows stop binding, and the state rows of fourteen
+#: quantities take the level of the newer national control (microcosm#1243).
 PINNED_COMPILES = {
     "unaged": (
-        28_115,
-        "3fffbf8339d2",
-        "2b72c4ad287c5cd8da7d999009c83257530e7e3bdcb0a3328436e125ef4376b2",
+        28_100,
+        "e306860fa907",
+        "3b0e579adbe07786924a4a2b9e1e4c323eec3229903070384e31abcc6a655201",
     ),
     "aged": (
-        28_115,
-        "8407a2b35dd0",
-        "974439a04e00f44a99d77035421078d26278154e3cc384cea9c140c346247497",
+        28_100,
+        "cfa0733f6200",
+        "28dbdcb6bf7800944e70b739e4dab5f79b275a5bd5881cde8b29f0abec29ee6e",
     ),
     "unaged_student_loans": (
-        28_245,
-        "b927c7d80462",
-        "b387cab2ec6b97030379634a74e73a379db128ee5c7b328677a0e6b54b673801",
+        28_230,
+        "050bec4d7f1f",
+        "508746432a3b0e48b3d19be6be43f25d2da5fc9ca42c8bd53c076b80af87c3f3",
     ),
     "aged_student_loans": (
-        28_245,
-        "7afae8d6dea8",
-        "7f9f82803a417011b12d17f8689a263f72875d0ed3c0e1f637c6ed6752455a4c",
+        28_230,
+        "9cd264f584dd",
+        "10009f2e5153dd0da84e6fd1db76226b126f3f0c4043d9a486365cbad2f5e523",
     ),
 }
 COMPILE_FLAGS = {

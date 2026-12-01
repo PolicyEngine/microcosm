@@ -7,9 +7,10 @@ factor, and under which control row. :func:`reconcile_rows` runs the operator
 and gives that answer. It holds no country: the caller supplies the rows,
 the measurements and the rule.
 
-The module also holds :func:`sum_of_lower_rows`, the arithmetic of a derived
-control that is the sum of its lower rows. Every control is divided by the
-operator's own rule (microcosm#1760).
+The module also holds the arithmetic of the two kinds of derived control: a
+control that no source publishes as one row. :func:`sum_of_lower_rows` is the
+sum of the lower rows, and :func:`scaled_control` is a value times a share.
+Every control is divided by the operator's own rule (microcosm#1760).
 """
 
 from __future__ import annotations
@@ -205,3 +206,34 @@ def sum_of_lower_rows(values: Iterable[float]) -> float:
     """A total that is the exactly rounded sum of its own lower rows."""
 
     return math.fsum(float(value) for value in values)
+
+
+def scaled_control(value: float, numerator: float, denominator: float) -> float:
+    """A control that is a value times a share: ``value x numerator / denominator``.
+
+    The lower rows are parts of a total of their own source, ``denominator``,
+    and ``numerator`` is their sum. Another source gives ``value`` for that
+    total. The control is the part of ``value`` that belongs to the lower
+    rows. Dividing it among them gives each lower row one factor,
+    ``value / denominator``: a lower row keeps its share of its own source's
+    total, and the lower rows are not scaled to sum to ``value``.
+
+    Raises:
+        ValueError: If a term is not finite, if the denominator is zero, or
+            if the numerator and the denominator differ in sign.
+    """
+
+    value, numerator, denominator = float(value), float(numerator), float(denominator)
+    if not all(math.isfinite(term) for term in (value, numerator, denominator)):
+        raise ValueError(
+            "A scaled control needs finite terms, got "
+            f"{value!r} x {numerator!r} / {denominator!r}."
+        )
+    if denominator == 0.0:
+        raise ValueError("A scaled control has a denominator of zero.")
+    if numerator * denominator < 0.0:
+        raise ValueError(
+            "A scaled control has a numerator and a denominator of opposite "
+            f"signs ({numerator!r} over {denominator!r})."
+        )
+    return value * (numerator / denominator)

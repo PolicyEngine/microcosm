@@ -1171,16 +1171,22 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     carries charitable contributions and the QBI deduction (+204 state rows,
     +2 US QBI rows), Table 1.4 gained eight partnership and S corporation rows,
     and the source revisions of chronicle#449 move values. The tips amount is
-    the truthfully stamped ty2020 row."""
+    the truthfully stamped ty2020 row.
+
+    Decision 2 of microcosm#1760 took it to 28,101 compiled targets (full
+    47d0fdda6c12) and 6,301 national_state targets (66fca9192006): fourteen
+    Historic Table 2 US rows and the second copy of the US return count stop
+    binding beside a newer Publication 1304 row (microcosm#1243), and the
+    state rows of those quantities take the level of the newer row."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 28_116
+    assert len(registry.specs) == 28_101
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "b7c55cc9d809"
-    assert len(surface.specs) == 6_316
-    assert surface.version == "bfd10d9474d8"
+    assert TargetRegistry(full, country="us").version == "47d0fdda6c12"
+    assert len(surface.specs) == 6_301
+    assert surface.version == "66fca9192006"
     chip = [
         spec
         for spec in surface.specs

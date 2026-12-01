@@ -786,9 +786,11 @@ _COUNTY_FACTS_ENV = "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"
 #: rows as a registry file writes them (keys in insertion order), of the
 #: populations (county code and the bits of the value) and of the receipts.
 #: Measured on the code of microcosm#1760 after the feed re-pin, when the
-#: allocators went. ``test_the_pinned_county_rows_are_the_old_rows`` holds the
-#: same rows to the code before microcosm#1760: the same values to the last
-#: bits.
+#: allocators went, and again for decision 2: the state rows of the return
+#: count and of adjusted gross income take the level of the newer national
+#: control, so the county SOI rows under them move by the same factor.
+#: ``test_the_pinned_county_rows_are_the_old_rows`` holds the same rows to the
+#: code before microcosm#1760: the same values to the last bits.
 PINNED_COUNTY_ROWS: dict[str, object] = {
     "population_county_fips": {
         "counties": 3143,
@@ -800,8 +802,8 @@ PINNED_COUNTY_ROWS: dict[str, object] = {
     },
     "soi": {
         "rows": 6286,
-        "rows_sha256": "55920d43497f0b661c03583002cd57c35c18c4262cd31df37feb64327e4c066a",
-        "receipt_sha256": "185b9405ca0c77ac2d7b6482b8a5db81dd2e4b68e8eea7fa5127feeecb8b0fb9",
+        "rows_sha256": "a62d237d9aef2659348582347310d9c019cf9ff3777bba90dbf635596e521b98",
+        "receipt_sha256": "115b1821ba3eee3023193464218b042033ae85d90b1e0a719604672555661240",
     },
     "households": {
         "rows": 3195,
@@ -823,6 +825,34 @@ def _population_sha256(cells) -> str:
     return _sha256(
         json.dumps([[int(code), float(value).hex()] for code, value in cells.items()])
     )
+
+
+def _at_their_own_tax_year(specs) -> list:
+    """The state rows as the code before microcosm#1760 can read them.
+
+    A state row that took the level of a newer national control (decision 2
+    of microcosm#1760) sits at that control's period and carries the
+    operator's keys of that pass. The old code pairs a state row with the
+    county file by the row's period, and it knows no key of the operator. So
+    such a row names the tax year of its own data here and carries none of
+    those keys. Its value is the new one.
+    """
+
+    def plain(spec):
+        metadata = {
+            key: value
+            for key, value in spec.metadata.items()
+            if not key.startswith(_NEW_KEYS)
+        }
+        metadata["source_period"] = spec.metadata["uprating_from_period"]
+        return dataclasses.replace(spec, metadata=metadata)
+
+    return [
+        plain(spec)
+        if str(spec.metadata.get(CONTROL_KEY, "")).startswith(declarations.NATIONAL_SOI)
+        else spec
+        for spec in specs
+    ]
 
 
 @pytest.fixture(scope="module")
@@ -865,10 +895,15 @@ def pinned_county(local_tool):
     counties = populations["county_fips_2023"][0]["county"]
     return SimpleNamespace(
         populations=populations,
+        # Old against new on the same state rows, which the old code can read.
         soi=tuple(
-            module.state_county_soi_surface(state_specs, facts, counties)
+            module.state_county_soi_surface(
+                _at_their_own_tax_year(state_specs), facts, counties
+            )
             for module in (county, reference)
         ),
+        # The rows of a run: under the state rows as the compile gives them.
+        soi_pinned=county.state_county_soi_surface(state_specs, facts, counties),
         acs=tuple(
             module.acs_household_surface(facts, counties)
             for module in (county, reference)
@@ -896,7 +931,11 @@ def test_the_pinned_county_rows_are_the_old_rows(pinned_county) -> None:
 
 
 def test_the_pinned_county_rows_have_their_pinned_bytes(pinned_county) -> None:
-    soi, acs = pinned_county.soi[0], pinned_county.acs[0]
+    soi, acs = pinned_county.soi_pinned, pinned_county.acs[0]
+    # The compile's state rows and the plain ones give the same county values.
+    assert [spec.value for spec in soi.specs] == [
+        spec.value for spec in pinned_county.soi[0].specs
+    ]
     measured = {
         **{
             f"population_{column}": {

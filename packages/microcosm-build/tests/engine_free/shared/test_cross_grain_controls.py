@@ -3,13 +3,16 @@
 ``microcosm.build.cross_grain_controls`` runs the operator on target rows and
 says what it did with each row (microcosm#1760). Until the feed re-pin it also
 held three allocators that kept older arithmetic bit for bit; they went with
-the re-pin, and the operator's own rule divides every control.
+the re-pin, and the operator's own rule divides every control. It holds the
+arithmetic of the two kinds of derived control: a sum, and a value times a
+share.
 """
 
 from __future__ import annotations
 
 import ast
 import inspect
+import math
 import re
 
 import pytest
@@ -26,6 +29,88 @@ def test_sum_of_lower_rows_is_exactly_rounded() -> None:
     # A running float total would lose the 1.0.
     assert controls.sum_of_lower_rows([1e16, 1.0, -1e16]) == 1.0
     assert controls.sum_of_lower_rows([0.1] * 10) == 1.0
+
+
+def test_a_scaled_control_is_a_value_times_a_share() -> None:
+    # The lower rows are 90 of a total of 100 in their own source, and another
+    # source gives 120 for that total.
+    assert controls.scaled_control(120.0, 90.0, 100.0) == pytest.approx(108.0)
+    # Lower rows that are the whole of their own total take the whole value.
+    assert controls.scaled_control(120.0, 100.0, 100.0) == 120.0
+    # A total that is a loss keeps its sign.
+    assert controls.scaled_control(-50.0, -30.0, -60.0) == pytest.approx(-25.0)
+    assert controls.scaled_control(120.0, 0.0, 100.0) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("terms", "refusal"),
+    [
+        ((1.0, 1.0, 0.0), "denominator of zero"),
+        ((1.0, 0.0, 0.0), "denominator of zero"),
+        ((1.0, -1.0, 2.0), "opposite signs"),
+        ((1.0, 1.0, -2.0), "opposite signs"),
+        ((math.inf, 1.0, 2.0), "finite terms"),
+        ((1.0, math.nan, 2.0), "finite terms"),
+        ((1.0, 1.0, math.inf), "finite terms"),
+    ],
+)
+def test_a_scaled_control_refuses_terms_it_cannot_scale(terms, refusal) -> None:
+    with pytest.raises(ValueError, match=refusal):
+        controls.scaled_control(*terms)
+
+
+def test_a_scaled_control_gives_each_lower_row_one_factor() -> None:
+    """Divided by the operator, a scaled control multiplies each lower row by
+    the value over the lower rows' own total. The lower rows keep their
+    shares of that total, and they are not scaled to sum to the value."""
+
+    lower = {"A": 30.0, "B": 50.0, "C": 10.0}
+    own_total, newer_total = 100.0, 120.0
+    control = controls.scaled_control(newer_total, sum(lower.values()), own_total)
+    rule = CrossGrainRule(
+        grain_precedence=("nation", "state", "district"),
+        signature_fields=("concept",),
+        bridges=(
+            CrossGrainBridge(
+                bridge_id="newer_total",
+                concept="quantity",
+                higher_target_ids=("control",),
+                lower_side="parts",
+            ),
+        ),
+        leg_of_area=lambda area: area,
+        # Each state is a leg of its own, and the nation covers them all.
+        parent_geography_legs={
+            "nation": tuple(lower),
+            **{state: (state,) for state in lower},
+        },
+        control_grains=("nation", "state"),
+    )
+    rows = [
+        controls.SurfaceRow("nation", "nation", "control", control),
+        *(
+            controls.SurfaceRow("state", state, "parts", value)
+            for state, value in lower.items()
+        ),
+    ]
+    signatures = {
+        "control": {"measurement": {"concept": "newer"}},
+        "parts": {"measurement": {"concept": "older"}},
+    }
+    # A state is a control grain too, so its target must be bound to be read.
+    outcomes, _receipt = controls.reconcile_rows(
+        rows, ("control", "parts"), signatures, rule
+    )
+    assert outcomes[0] == controls.RowOutcome(value=control)
+    for outcome, value in zip(outcomes[1:], lower.values(), strict=True):
+        assert outcome.status == controls.RECONCILED
+        assert outcome.control == "newer_total"
+        assert outcome.parent == 0
+        assert outcome.factor == pytest.approx(newer_total / own_total)
+        assert outcome.value == pytest.approx(value * newer_total / own_total)
+    total = sum(outcome.value for outcome in outcomes[1:])
+    assert total == pytest.approx(108.0)
+    assert total < newer_total
 
 
 def _row_rule(*bridges: CrossGrainBridge) -> CrossGrainRule:

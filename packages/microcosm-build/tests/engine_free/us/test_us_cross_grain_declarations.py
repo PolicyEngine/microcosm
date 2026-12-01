@@ -156,16 +156,23 @@ def test_the_declaration_names_the_operators_keys_as_the_uk_file_does() -> None:
 def test_each_pass_is_declared_once_with_its_issue_row() -> None:
     declared = declarations.load_us_cross_grain_declarations()
     rows = {
-        entry.get("bridge_id", entry.get("id")): entry["issue_row"]
+        entry.get("bridge_id", entry.get("id")): entry.get("issue_row")
         for section in ("bridge_selectors", "derived_controls", "same_measurement")
         for entry in declared[section]
     }
+    # The national-to-state pass comes from the issue's list of rows that did
+    # not nest (microcosm#1243), so it has no row number.
     assert rows == {
         declarations.DISTRICT_SOI: 5,
         declarations.COUNTY_SOI: 6,
         declarations.COUNTY_ACS_HOUSEHOLDS: 7,
         declarations.COUNTY_POPULATION: 8,
+        declarations.NATIONAL_SOI: None,
     }
+    assert declarations.us_pass_grains(declarations.NATIONAL_SOI) == (
+        "country",
+        "state",
+    )
     # Districts and counties both divide a state.
     assert {pass_id: declarations.us_pass_grains(pass_id) for pass_id in PASSES} == {
         declarations.DISTRICT_SOI: ("state", "congressional_district"),
@@ -194,6 +201,7 @@ def test_a_derived_control_names_a_derivation_that_the_adapter_runs() -> None:
     assert declarations.us_derivation(declarations.COUNTY_ACS_HOUSEHOLDS) == (
         "sum_of_lower_rows"
     )
+    assert declarations.us_derivation(declarations.NATIONAL_SOI) == "scaled"
     assert set(declarations.US_DERIVATIONS) == set(target_nesting.DERIVATIONS)
     with pytest.raises(ValueError, match="Unknown US cross-grain derived control"):
         declarations.us_derivation(declarations.COUNTY_SOI)
@@ -294,6 +302,52 @@ def _tampered(change) -> dict:
     return payload
 
 
+def _scaled(payload: dict) -> dict:
+    """The derived control of the kind ``scaled`` of a declarations payload."""
+
+    (entry,) = [
+        entry
+        for entry in payload["derived_controls"]
+        if entry["bridge_id"] == declarations.NATIONAL_SOI
+    ]
+    return entry
+
+
+def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> None:
+    """The fourteen quantities of microcosm#1243: each names the Historic Table
+    2 measure of its state rows, the table and the measure of its newer
+    national control, and the publisher's concept that the two share."""
+
+    nesting = declarations.us_national_soi_nesting()
+    assert nesting.pass_id == declarations.NATIONAL_SOI
+    assert nesting.lower_record_set_family == "historic_table_2"
+    assert set(nesting.follower_record_set_families) == {"congressional_district"}
+    lowers = [pair.lower_measure for pair in nesting.pairs]
+    assert len(lowers) == len(set(lowers)) == 14
+    assert {pair.control_record_set_family for pair in nesting.pairs} == {
+        "table_1_1",
+        "table_1_2",
+        "table_1_4",
+    }
+    assert all(pair.source_concept.startswith("irs_soi.") for pair in nesting.pairs)
+    # One measure has another id in its control table.
+    assert {
+        pair.lower_measure: pair.control_measure
+        for pair in nesting.pairs
+        if pair.lower_measure != pair.control_measure
+    } == {"itemized_deductions_amount": "total_itemized_deductions_amount"}
+    # The return count has a second copy of its own-file total.
+    assert {
+        pair.lower_measure: pair.retire_also
+        for pair in nesting.pairs
+        if pair.retire_also
+    } == {"return_count": ("state_2022",)}
+    # Each pair gives the evidence of its concept match.
+    for pair in _scaled(dict(declarations.load_us_cross_grain_declarations()))["pairs"]:
+        assert pair["source_concept"] in pair["reason"]
+        assert "tax year 2022" in pair["reason"]
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -385,6 +439,40 @@ def _tampered(change) -> dict:
             lambda d: d["compile_rules"][0].pop("marker"),
             "the marker it writes",
         ),
+        (
+            lambda d: _scaled(d).update(derive="rescaled"),
+            "unknown derivation",
+        ),
+        (
+            lambda d: _scaled(d).pop("lower_record_set_family"),
+            "is scaled",
+        ),
+        (lambda d: _scaled(d).update(pairs=[]), "is scaled"),
+        # A lower measure two times, between two pairs that are in order.
+        (
+            lambda d: _scaled(d)["pairs"].insert(1, dict(_scaled(d)["pairs"][2])),
+            "is scaled",
+        ),
+        *(
+            (
+                lambda d, field=field: _scaled(d)["pairs"][1].pop(field),
+                "is scaled",
+            )
+            for field in (
+                "lower_measure",
+                "control_record_set_family",
+                "control_measure",
+                "source_concept",
+                "reason",
+            )
+        ),
+        (
+            lambda d: _scaled(d)["follower_record_set_families"].update(
+                congressional_district=" "
+            ),
+            "is scaled",
+        ),
+        (lambda d: _scaled(d).update(reason=""), "is scaled"),
     ],
 )
 def test_a_malformed_declaration_is_refused_when_the_file_loads(

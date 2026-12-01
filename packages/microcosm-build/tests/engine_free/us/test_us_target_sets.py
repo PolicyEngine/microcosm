@@ -48,17 +48,20 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: measures are deferred, Historic Table 2 carries the state rows of
 #: charitable contributions and the QBI deduction, and ``full`` nests its
 #: district rows in the Historic Table 2 state row as ``state_cd`` does, so the
-#: two give the same SOI rows.
+#: two give the same SOI rows. Measured again for decision 2 of that issue:
+#: fifteen national SOI rows stop binding (microcosm#1243), and the state rows
+#: of fourteen quantities, with the district rows under them, take the level of
+#: the newer national control.
 PINNED_NATIONAL = {
-    "full": (28_116, "b7c55cc9d809"),
-    "national_state": (6_316, "bfd10d9474d8"),
+    "full": (28_101, "47d0fdda6c12"),
+    "national_state": (6_301, "66fca9192006"),
 }
 PINNED_LOCAL = {
-    "state": (4_584, "b0a331288fb8"),
+    "state": (4_584, "87e120627519"),
     "totals": (255, "90e0995f7349"),
-    "full": (25_463, "f2939cd70eee"),
-    "state_cd": (25_463, "f2939cd70eee"),
-    "state_county": (4_584, "b0a331288fb8"),
+    "full": (25_463, "f13dbab3dba0"),
+    "state_cd": (25_463, "f13dbab3dba0"),
+    "state_county": (4_584, "87e120627519"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -67,7 +70,7 @@ PINNED_LOCAL = {
 #: rows (50 bound measures x 436 districts).
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
-    ("irs_soi", "country"): 402,
+    ("irs_soi", "country"): 387,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
@@ -96,7 +99,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 402,
+    ("irs_soi", "country"): 387,
     ("irs_soi", "state"): 4_431,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
@@ -111,7 +114,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_071, "06da62738466")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_071, "8f515ec0b209")
 
 
 def _load_tool(name: str):

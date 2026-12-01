@@ -584,8 +584,18 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
             by_name[spec.metadata[PARENT_KEY]].metadata["source_measure_id"],
         )
         for spec in surface.specs
-        if PARENT_KEY in spec.metadata
+        if spec.metadata["ledger_geography_level"] == "congressional_district"
     )
+    # A state row of the fourteen quantities of microcosm#1243 names a parent
+    # too: its national control, which the compile gave it and which is not a
+    # row of a local surface.
+    national = {
+        spec.metadata[PARENT_KEY]
+        for spec in surface.specs
+        if spec.metadata["ledger_geography_level"] == "state"
+        and PARENT_KEY in spec.metadata
+    }
+    assert len(national) == 14 and not national & set(by_name)
     # The QBI deduction pairs across the two files' ids; every other district
     # measure pairs with its own id.
     assert {pair for pair in measures if pair[0] != pair[1]} == {
