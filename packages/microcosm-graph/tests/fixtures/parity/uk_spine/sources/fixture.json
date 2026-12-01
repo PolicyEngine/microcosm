@@ -2900,7 +2900,17 @@
               7
             ],
             "minimum_age_gap": 12,
-            "rule": "a pair whose cells conflict and where one side records CHILD or PARENT: the link stands, and both cells say so, where the parent is at least minimum_age_gap years older than the child; otherwise the declaring cell takes the reverse of the other side's code, and a pair where both sides record such a link and neither fits is blanked; step and foster links are left to the reciprocity guard"
+            "rule": "a conflicting pair where one side records CHILD or PARENT and the other side records one of the codes settles_against (a sibling, a grandparent or grandchild, another relative or a non-relative, or nothing): the link stands, and both cells say so, where the parent is at least minimum_age_gap years older than the child; otherwise the declaring cell takes the reverse of the other side's code. A pair where both sides record CHILD or PARENT keeps the claim whose ages fit, and is blanked where neither does. Every other conflicting pair, step, foster, in-law and partner links among them, is left to the reciprocity guard",
+            "settles_against": [
+              0,
+              11,
+              12,
+              13,
+              15,
+              16,
+              17,
+              18
+            ]
           },
           "reciprocity_mismatch_tolerance": 3,
           "source_columns": {
@@ -3512,7 +3522,7 @@
       ],
       "grain": "household+benunit+person",
       "nonnegative_outputs": [],
-      "notes": "Moves each pooled FRS year's money to the anchor year's prices and rates, record by record (microcosm#1765), after the last FRS stage that reads a year's own rules and before the geographic clones, so every later stage sees one frame in the anchor year's money. Each row reads its survey year off the vintage field of its id. Each declared money column is multiplied by its series' level at 1 January of the anchor's survey year over its level at 1 January of the row's survey year: private income by the OBR series policyengine-uk projects it with, each benefit by its own uprating (the September CPI uprating, the triple lock, Universal Credit's standard allowance, or a rate frozen over the pinned years), rent by social or private rents by tenure, water by nation, and amounts with no pinned rate of their own by CPI. frs_record_aging.json declares every column the FRS stages write before it, per table, as aged or exempt (ids, codes, flags, counts, hours and shares), and the ager refuses any other column; its series' levels are policyengine-uk parameters pinned per survey year in frs_record_aging_engine_pins.json. A frame of one FRS year is returned unchanged, so a one-year build's values do not move. The evidence gives the years, each table's column series and each (series, year) factor; no row count.",
+      "notes": "Moves each pooled FRS year's money to the anchor year's prices and rates, record by record (microcosm#1765), after the last FRS stage that reads a year's own rules and before the geographic clones, so every later stage sees one frame in the anchor year's money. Each row reads its survey year off the vintage field of its id. Each declared money column is multiplied by its series' level at 1 January of the anchor's survey year over its level at 1 January of the row's survey year: private income by the OBR series policyengine-uk projects it with, each benefit by its own uprating (the September CPI uprating, the triple lock, Universal Credit's standard allowance, or a rate frozen over the pinned years), rent by social or private rents by tenure, water by nation, council tax by each nation's official average Band D (Northern Ireland's rates by CPI), and amounts with no pinned rate of their own by CPI. frs_record_aging.json declares every column the FRS stages write before it, per table, as aged or exempt (ids, codes, flags, counts, hours and shares), and the ager refuses any other column; its series' levels are policyengine-uk parameters pinned per survey year in frs_record_aging_engine_pins.json. A frame of one FRS year is returned unchanged, so a one-year build's values do not move. The evidence gives the years, each table's column series and each (series, year) factor; no row count.",
       "operations": [
         {
           "declaration": "frs_record_aging.json",
