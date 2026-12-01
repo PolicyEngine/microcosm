@@ -4083,7 +4083,7 @@ def _with_live_stored_inputs(frame):
 #: the constants those steps use where they export one; a staging file without
 #: one of them loads without it, as a whole-table read would. Checking for or
 #: reading an unlisted staging column with ``in``, ``[]`` or ``.get`` raises
-#: (see :class:`_PersonTableWithUnloadedColumns`); a check through
+#: (``microcosm.build.fixed_frame_tables.with_unloaded_columns``); a check through
 #: ``table.columns`` does not, so a step that checks a column that way must
 #: have it listed here.
 CALIBRATED_EXPORT_PERSON_COLUMNS: tuple[str, ...] = (
@@ -4135,52 +4135,6 @@ _CALIBRATED_EXPORT_CONSUMER = (
 )
 _STAGING_LOAD_BOUNDARY = "legacy calibrated US H5 load"
 _EXPORT_BOUNDARY = "nullable US H5 export"
-
-
-class _PersonTableWithUnloadedColumns(pd.DataFrame):
-    """The calibrated write's person table, holding some staging columns only.
-
-    ``name in table``, ``table[name]`` (or a list of names) and
-    ``table.get(name)`` raise ``KeyError`` for a staging person column the
-    table does not hold, so a step that starts reading another person column
-    that way fails instead of treating the column as absent. Such a column
-    belongs in :data:`CALIBRATED_EXPORT_PERSON_COLUMNS`. A check through
-    ``table.columns``, ``set(table.columns)`` or ``reindex`` is not caught.
-    """
-
-    _metadata = ["_unloaded_columns"]
-
-    @property
-    def _constructor(self):
-        return _PersonTableWithUnloadedColumns
-
-    def _refuse_unloaded(self, key) -> None:
-        unloaded = getattr(self, "_unloaded_columns", frozenset())
-        if isinstance(key, str):
-            names = [key]
-        elif isinstance(key, (list, tuple, pd.Index)):
-            names = [name for name in key if isinstance(name, str)]
-        else:
-            names = []
-        asked = [name for name in names if name in unloaded]
-        if asked:
-            raise KeyError(
-                f"The calibrated write did not load person column(s) {asked} "
-                "from the staging H5; add them to "
-                "CALIBRATED_EXPORT_PERSON_COLUMNS."
-            )
-
-    def __contains__(self, key) -> bool:
-        self._refuse_unloaded(key)
-        return super().__contains__(key)
-
-    def __getitem__(self, key):
-        self._refuse_unloaded(key)
-        return super().__getitem__(key)
-
-    def get(self, key, default=None):
-        self._refuse_unloaded(key)
-        return super().get(key, default)
 
 
 class _StagingRead:
@@ -4249,6 +4203,7 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
     strings and other values), then dropped.
     """
 
+    from microcosm.build.fixed_frame_tables import with_unloaded_columns
     from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
     from microcosm.build.us_runtime.h5_io import refuse_denied_frame
     from microcosm.frame import Frame, WeightKind, Weights
@@ -4270,8 +4225,7 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
         table = pd.DataFrame(reader.read_columns(columns), index=reader.index())
         table.columns.name = reader.columns_name
         if entity == "person":
-            table = _PersonTableWithUnloadedColumns(table)
-            table._unloaded_columns = frozenset(reader.columns) - set(columns)
+            table = with_unloaded_columns(table, set(reader.columns) - set(columns))
         tables[entity] = table
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
