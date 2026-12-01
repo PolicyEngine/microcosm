@@ -184,6 +184,8 @@ about 3 hours (2,000 epochs over 1.6 million households, M1 Max), each of three
 size-search probes about as long, and the build peaked at 24.7 GiB (the
 2026-10-11 100,000-household candidate). At K=15 the pool is 60 % of that size,
 and the rowwise tool measured about 3.5 hours and 10 GB for an unsized build.
+The pooled spine at K=4 holds about as many rows as K=15 on one FRS year
+(microcosm#1765); its first build measures its own figures.
 A run with `--rotated-holdout` also runs the holdout, which repeats the dense
 solve in each of its five folds, and in a sized build the size search and
 refit too. Since microcosm#901 the
