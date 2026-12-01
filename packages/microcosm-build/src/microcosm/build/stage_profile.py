@@ -62,16 +62,28 @@ each.
 Each record also holds the CPU seconds the stage used, from two
 ``getrusage`` readings: one just after the entry RSS reading and one just
 before the exit RSS reading, so the ``ps`` processes those readings may start
-are not counted. ``process_cpu_user_seconds`` and
-``process_cpu_system_seconds`` are the process's own user and system CPU time
-(``RUSAGE_SELF``), every thread included. ``children_cpu_user_seconds`` and ``children_cpu_system_seconds``
-are those of the child processes that ended and were waited for during the
-stage (``RUSAGE_CHILDREN``), which include the CPU of the processes those
-children waited for. A child still running when the stage ends is not
-counted. Unlike the peak on macOS, these are the stage's own figures even
-when several stages run in one process. Each is rounded to microseconds,
-``getrusage``'s resolution. Records written before these fields existed lack
-them.
+are not counted.
+
+- ``process_cpu_user_seconds`` and ``process_cpu_system_seconds`` are the
+  process's own user and system CPU time (``RUSAGE_SELF``). They count every
+  thread that ran during the stage, including the background sampler and
+  any thread a library left running from an earlier stage in the process.
+- ``children_cpu_user_seconds`` and ``children_cpu_system_seconds`` are those
+  of the child processes that were waited for during the stage
+  (``RUSAGE_CHILDREN``), with the CPU of the processes those children waited
+  for. These are normally the processes the stage started and waited for. A
+  child still running when the stage ends is not counted, and a child that
+  ended earlier but was only waited for during the stage is: Python's
+  ``subprocess`` waits for a discarded child when it next starts one.
+
+Unlike the peak on macOS, these are the stage's own figures even when
+several stages run in one process. Each is rounded to microseconds, the
+resolution ``getrusage`` reports in; where the kernel counts CPU time in
+ticks and splits it between user and system time afterwards, as Linux can,
+the split of a short stage is an estimate and only the sum is exact. When a
+``getrusage`` reading fails, as a sandbox that denies it can make it, the
+stage still runs and the four fields are ``null``. Records written before
+these fields existed lack them.
 """
 
 from __future__ import annotations
@@ -224,6 +236,15 @@ class _CpuTimes:
     children_system_seconds: float
 
 
+def _read_cpu_times_if_possible() -> _CpuTimes | None:
+    """``_read_cpu_times``, or ``None`` when ``getrusage`` fails."""
+
+    try:
+        return _read_cpu_times()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _read_cpu_times() -> _CpuTimes:
     process = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -239,10 +260,17 @@ def _read_cpu_times() -> _CpuTimes:
 _CPU_SECONDS_DIGITS = 6
 
 
-def _cpu_fields(start: _CpuTimes, end: _CpuTimes) -> dict[str, float]:
-    """The record's CPU fields: what ``end`` adds to ``start``."""
+def _cpu_fields(
+    start: _CpuTimes | None, end: _CpuTimes | None
+) -> dict[str, float | None]:
+    """The record's CPU fields: what ``end`` adds to ``start``.
 
-    def used(field: str) -> float:
+    Each is ``None`` when either reading failed.
+    """
+
+    def used(field: str) -> float | None:
+        if start is None or end is None:
+            return None
         return round(getattr(end, field) - getattr(start, field), _CPU_SECONDS_DIGITS)
 
     return {
@@ -412,7 +440,7 @@ def profile_stage(
     samples_current_rss = _procfs_reports_current_rss()
     entry_rss_bytes = _current_rss_bytes()
     started_at = time.perf_counter()
-    cpu_at_start = _read_cpu_times()
+    cpu_at_start = _read_cpu_times_if_possible()
     peak_reader: _RssSampler | _ProcessPeakRssReader
     if samples_current_rss:
         peak_reader = _RssSampler(
@@ -432,7 +460,7 @@ def profile_stage(
     finally:
         peak_reader.stop()
         try:
-            cpu_at_end = _read_cpu_times()
+            cpu_at_end = _read_cpu_times_if_possible()
             exit_rss_bytes = _current_rss_bytes()
             peak = peak_reader.result(exit_rss_bytes=exit_rss_bytes)
             wall_seconds = time.perf_counter() - started_at
@@ -466,14 +494,20 @@ def read_stage_profile_records(
 ) -> dict[str, dict[str, Any]]:
     """The records in ``checkpoint_dir``'s ``stage_profile.json``, by stage name.
 
-    Empty when there is no such file. Raises ``ValueError`` for a file
-    ``profile_stage`` would refuse to merge a record into. It takes no lock:
+    Empty when there is no such file. An entry that is not a JSON object,
+    which ``profile_stage`` leaves in place when it merges, is left out.
+    Raises ``ValueError`` for a file ``profile_stage`` would refuse to merge a
+    record into. It takes no lock:
     ``profile_stage`` replaces the file in one rename, so a reader sees the
     file as it was before or after a record was merged.
     """
 
     payload = _load_profile_payload(Path(checkpoint_dir) / STAGE_PROFILE_FILENAME)
-    return {name: dict(record) for name, record in payload["stages"].items()}
+    return {
+        name: dict(record)
+        for name, record in payload["stages"].items()
+        if isinstance(record, dict)
+    }
 
 
 def stage_profile_telemetry_details(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -488,8 +522,8 @@ def stage_profile_telemetry_details(record: Mapping[str, Any]) -> dict[str, Any]
       record's CPU fields.
     - ``wall_seconds``.
 
-    A field the record lacks, as a record written before it existed does, is
-    left out.
+    A field the record lacks, as a record written before it existed does, or
+    holds as ``null``, as when a CPU reading failed, is left out.
 
     When a details object is over its size limit, the emitter keeps only its
     top-level numbers and text, so every value is one of those.
@@ -498,7 +532,7 @@ def stage_profile_telemetry_details(record: Mapping[str, Any]) -> dict[str, Any]
     return {
         detail: record[field]
         for detail, field in _TELEMETRY_DETAIL_FIELDS.items()
-        if field in record
+        if record.get(field) is not None
     }
 
 

@@ -1186,9 +1186,10 @@ def _run_one_process_steps(
     child reports it, so a failure is recorded against the step that failed.
     With ``step_profiles``, a step's stage ends with its profile record's
     figures when the child reports the next step's start (the child writes
-    the record before that report), and the last step's when the child
-    exits: as completed, or as failed for the step running when the child
-    exits nonzero.
+    the record before that report), and the last step reported ends when the
+    child exits: as completed, also before the refusal of a child that
+    exited cleanly before its last step, or as failed when the child exits
+    nonzero.
     A report that is not the next step stops the child and raises
     ``RuntimeError``; so does a child that exits cleanly before its last
     step started. As with ``subprocess.run``, an exception raised here while
@@ -1252,6 +1253,8 @@ def _run_one_process_steps(
             "nothing."
         )
     if reported < len(steps):
+        if step_profiles is not None:
+            step_profiles.end_step(steps[reported - 1], failed=False)
         raise RuntimeError(
             f"The step process for {steps[0]!r} through {steps[-1]!r} exited "
             f"cleanly before step {steps[reported]!r} started."
@@ -1262,6 +1265,8 @@ def _run_one_process_steps(
 
 #: The unit of the progress events that carry the QRF targets' figures.
 QRF_TARGET_PROGRESS_UNIT = "QRF targets"
+#: The primary QRF chain's directory in the checkpoint directory.
+PRIMARY_QRF_DIRECTORY = "primary_qrf"
 
 
 class _StepProfileSender:
@@ -1322,11 +1327,10 @@ class _StepProfileSender:
         try:
             return read_stage_profile_records(self._checkpoint_dir)
         except Exception as error:  # noqa: BLE001
-            print(
+            _warn(
                 f"Could not read {self._checkpoint_dir / STAGE_PROFILE_FILENAME} "
                 f"({type(error).__name__}: {error}); the step's figures are not "
-                "sent to telemetry.",
-                file=sys.stderr,
+                "sent to telemetry."
             )
             return None
 
@@ -1346,28 +1350,25 @@ class _StepProfileSender:
         try:
             return stage_profile_telemetry_details(record)
         except Exception as error:  # noqa: BLE001
-            print(
+            _warn(
                 f"Could not read the figures of {name!r}'s record in "
                 f"{STAGE_PROFILE_FILENAME} ({type(error).__name__}: {error}); "
-                "they are not sent to telemetry.",
-                file=sys.stderr,
+                "they are not sent to telemetry."
             )
             return {}
 
     def _send_qrf_targets(self, changed: Mapping[str, dict[str, object]]) -> None:
-        # The chain's directory, as _clone_feature_extraction_stage names it.
-        chain_dir = self._checkpoint_dir / "primary_qrf"
+        chain_dir = self._checkpoint_dir / PRIMARY_QRF_DIRECTORY
         try:
             target_order = primary_qrf_target_order(chain_dir)
         except FileNotFoundError:
             # No chain was set up, so no target ran.
             return
         except Exception as error:  # noqa: BLE001
-            print(
+            _warn(
                 f"Could not read the QRF target order in {chain_dir} "
                 f"({type(error).__name__}: {error}); the QRF targets' figures "
-                "are not sent to telemetry.",
-                file=sys.stderr,
+                "are not sent to telemetry."
             )
             return
         for index, target in enumerate(target_order):
@@ -1388,6 +1389,18 @@ class _StepProfileSender:
                 qrf_target_status=record.get("status"),
                 **details,
             )
+
+
+def _warn(message: str) -> None:
+    """Print ``message`` to standard error, unless it cannot be written there.
+
+    A warning about figures the build does not send must not stop the build.
+    """
+
+    try:
+        print(message, file=sys.stderr)
+    except (OSError, ValueError):
+        pass
 
 
 #: How long the parent waits for the child after a Ctrl-C before stopping
@@ -3641,12 +3654,12 @@ def _run_outer_step(
 
         if args.stage == "primary_qrf_chain":
             runtime.require_ready(args.stage)
-            run_primary_puf_qrf_chain(args.checkpoint_dir / "primary_qrf")
+            run_primary_puf_qrf_chain(args.checkpoint_dir / PRIMARY_QRF_DIRECTORY)
             runtime.complete_without_frame(
                 args.stage,
                 metadata={
                     "primary_qrf_checkpoint_dir": str(
-                        (args.checkpoint_dir / "primary_qrf").resolve()
+                        (args.checkpoint_dir / PRIMARY_QRF_DIRECTORY).resolve()
                     )
                 },
             )
@@ -4204,7 +4217,7 @@ def _clone_feature_extraction_stage(
         donor,
         donor_build_summary,
     )
-    qrf_dir = args.checkpoint_dir / "primary_qrf"
+    qrf_dir = args.checkpoint_dir / PRIMARY_QRF_DIRECTORY
     if qrf_dir.exists():
         # The outer context marks clone_feature_extraction only after both its
         # Frame and chain inputs commit. A retry before that mark cannot have a
@@ -4240,7 +4253,7 @@ def _qrf_finalization_stage(
     tail_bound_diagnostics: list[dict[str, object]] = []
     imputed, weight_kind = finalize_primary_puf_qrf_chain(
         expanded,
-        args.checkpoint_dir / "primary_qrf",
+        args.checkpoint_dir / PRIMARY_QRF_DIRECTORY,
         tail_bound_diagnostics=tail_bound_diagnostics,
     )
     fit_records = [FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, weight_kind)]

@@ -339,7 +339,8 @@ def primary_qrf_target_order(checkpoint_dir: str | Path) -> tuple[str, ...]:
     """The chain's targets, in the order it runs them, from its manifest.
 
     Raises ``FileNotFoundError`` when ``checkpoint_dir`` holds no manifest,
-    and ``ValueError`` for a manifest the chain would refuse.
+    another ``OSError`` when the manifest cannot be read, and ``ValueError``
+    for a manifest the chain would refuse.
     """
 
     root = Path(checkpoint_dir).resolve()
