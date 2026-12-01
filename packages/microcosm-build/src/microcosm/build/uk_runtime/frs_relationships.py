@@ -920,11 +920,13 @@ def _restore_truncated_reverses(
                 ((later, earlier), (earlier, later)),
             ):
                 reverse = FRS_GRID_REVERSE_CODES.get(int(matrix[other]))
-                if reverse is not None and reverse >= 10:
-                    if matrix[cell] == reverse // 10:
-                        matrix[cell] = reverse
-                        restored += 1
-                        break
+                # The cut keeps a code's first digit, so only a two-digit
+                # code, one whose first digit is not zero, can be cut.
+                first_digit = 0 if reverse is None else reverse // 10
+                if first_digit and matrix[cell] == first_digit:
+                    matrix[cell] = reverse
+                    restored += 1
+                    break
             couple = bool(
                 adult[earlier] and adult[later] and benunit[earlier] == benunit[later]
             )
