@@ -213,16 +213,6 @@
       "schema_id": "legacy_json"
     },
     {
-      "path": "hmrc_income_release_gate_report.json",
-      "kind": "legacy_json",
-      "schema_id": "legacy_json"
-    },
-    {
-      "path": "hmrc_income_replay_report.json",
-      "kind": "legacy_json",
-      "schema_id": "legacy_json"
-    },
-    {
       "path": "ofgem_region_crosswalk.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
@@ -424,11 +414,6 @@
     },
     {
       "path": "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
-      "kind": "legacy_json",
-      "schema_id": "legacy_json"
-    },
-    {
-      "path": "national_staging_build_record.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
