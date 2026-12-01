@@ -1352,7 +1352,10 @@ def test_committed_degenerate_register_is_the_policy_of_record() -> None:
     assert basis.release_lines == ("local", "national")
     assert "national line signed by juaristi22 on 2026-11-29" in basis.adjudication
     record = register["household.source_year"]
-    assert record.adjudication == "microcosm#630"
+    assert record.adjudication == (
+        "microcosm#630; expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 "
+        "for review in January 2027"
+    )
     assert record.approved_by == "juaristi22"
     assert record.approved_on == "2026-08-10"
     assert record.expires_on == "2027-02-15"
