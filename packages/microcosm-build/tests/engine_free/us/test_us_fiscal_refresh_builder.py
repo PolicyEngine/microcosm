@@ -21027,11 +21027,14 @@ def _build_record_fixture(
     terminal_gate_failures=(),
     staging=None,
     staging_settings=None,
+    stage_resource_use=None,
 ) -> tuple[Path, dict]:
     """A minimal finished build: the files certification reads, and its record.
 
     Its gate evidence is two of the build's files; the build wrote no ESI
     premium evidence, and the smoke's is certification's to write.
+    ``stage_resource_use``, when given, is what the build run recorded of its
+    stages' memory and CPU use.
     """
 
     release_root = tmp_path / "build"
@@ -21133,6 +21136,11 @@ def _build_record_fixture(
             "no_staging": True,
             "repo_id": None,
         },
+        **(
+            {"stage_resource_use": stage_resource_use}
+            if stage_resource_use is not None
+            else {}
+        ),
     )
     path = builder._write_us_build_record(release_root, payload)
     return path, payload
@@ -21155,6 +21163,9 @@ class _CertifyTelemetry:
 
     def fail(self, error) -> None:
         self.events.append(("fail", error))
+
+    def completed_stage_resource_use(self) -> list[dict]:
+        return []
 
 
 def _stub_certify_telemetry(builder, monkeypatch) -> dict[str, object]:
@@ -22604,3 +22615,184 @@ def test_certification_and_the_build_refuse_another_checkouts_packages(
         )
     assert calls == [("stage", "preflight"), ("failed", "SystemExit")]
     assert not out.exists()
+
+
+# ---------------------------------------------------------------------------
+# Each stage's memory footprint and CPU time (microcosm.build.stage_resource_use)
+# ---------------------------------------------------------------------------
+
+_BUILD_STAGE_ENTRY = {
+    "run_id": "us-fiscal-refresh-build-1",
+    "stage_id": "preflight",
+    "status": "completed",
+    "tree_peak_footprint_bytes": 2_000,
+    "main_process_peak_footprint_bytes": 1_500,
+    "largest_child_peak_footprint_bytes": 500,
+    "tree_cpu_user_seconds": 3.0,
+    "tree_cpu_system_seconds": 0.5,
+    "footprint_readings": 4,
+    "wall_seconds": 2.25,
+}
+_CERTIFICATION_STAGE_ENTRY = {
+    **_BUILD_STAGE_ENTRY,
+    "run_id": "us-fiscal-refresh-build-1-certify",
+    "stage_id": "reform_coverage_smoke",
+}
+
+
+def test_both_runs_of_the_release_tool_record_each_stage_s_resource_use() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    calls = [
+        *_calls_named(
+            _builder_function(builder, "_main"), "start_local_telemetry_emitter_service"
+        ),
+        *_calls_named(
+            _builder_function(builder, "_certify_main_with_close_out"),
+            "start_local_telemetry_emitter_service",
+        ),
+    ]
+
+    assert len(calls) == 2
+    for call in calls:
+        keywords = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+        assert keywords.get("record_stage_resources") == "True"
+
+
+def test_the_build_hands_its_completed_stages_to_its_record() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    [call] = _calls_named(_builder_function(builder, "_main"), "_us_build_record")
+    keywords = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+
+    assert (
+        keywords.get("stage_resource_use")
+        == "_ACTIVE_EMITTER.completed_stage_resource_use()"
+    )
+
+
+def test_the_build_record_carries_the_build_run_s_stage_resource_use(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(
+        builder, tmp_path, stage_resource_use=[_BUILD_STAGE_ENTRY]
+    )
+
+    assert payload.get("stage_resource_use") == [_BUILD_STAGE_ENTRY]
+    record = builder._read_us_build_record(path)
+    assert record.stage_resource_use == [_BUILD_STAGE_ENTRY]
+
+
+def test_a_record_written_before_stage_resource_use_was_recorded_has_none(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(builder, tmp_path)
+    payload = json.loads(path.read_text())
+    payload.pop("stage_resource_use", None)
+    builder._write_us_build_record(path.parent, payload)
+
+    record = builder._read_us_build_record(path)
+
+    assert record.stage_resource_use == []
+
+
+def test_certification_lists_the_build_s_stages_then_its_own(tmp_path: Path) -> None:
+    import ast
+
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path, stage_resource_use=[_BUILD_STAGE_ENTRY]
+    )
+    record = builder._read_us_build_record(path)
+    telemetry = SimpleNamespace(
+        completed_stage_resource_use=lambda: [_CERTIFICATION_STAGE_ENTRY]
+    )
+
+    block = builder._certified_stage_resource_use(record, telemetry)
+
+    assert block == {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": [_BUILD_STAGE_ENTRY, _CERTIFICATION_STAGE_ENTRY],
+    }
+    assert builder._certified_stage_resource_use(record, None)["stages"] == [
+        _BUILD_STAGE_ENTRY
+    ]
+    keywords = {
+        kw.arg: ast.unparse(kw.value) for kw in _manifest_call(builder).keywords
+    }
+    assert (
+        keywords.get("stage_resource_use")
+        == "_certified_stage_resource_use(record, telemetry)"
+    )
+
+
+def test_both_manifests_record_each_stage_s_resource_use(monkeypatch, tmp_path) -> None:
+    builder = _load_builder_module()
+    release_id = "populace-us-2024-stage-resource-use"
+    release_dir = tmp_path / "release" / release_id
+    release_dir.mkdir(parents=True)
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    (artifact_root / builder.DATASET_FILENAME).write_bytes(b"h5")
+    (artifact_root / builder.CALIBRATION_FILENAME).write_bytes(b"npz")
+    (release_dir / "us_source_coverage.json").write_text("{}")
+    (release_dir / "us_ssi_take_up.json").write_text("{}")
+    monkeypatch.setattr(
+        builder,
+        "_runtime_versions",
+        lambda: {
+            "python": "3.14.0",
+            "microcosm-data": "0.1.0",
+            "policyengine-core": "3.32.5",
+            "policyengine-us": "2.2.1",
+        },
+    )
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "a" * 40)
+    block = {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": [_BUILD_STAGE_ENTRY, _CERTIFICATION_STAGE_ENTRY],
+    }
+
+    builder._build_manifests(
+        diagnostics_outcome=SimpleNamespace(
+            status="failed",
+            expected_schema_version=8,
+            error_code="validation_error",
+            message="Target hierarchy is incomplete.",
+        ),
+        stage_resource_use=block,
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root),
+    )
+
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("stage_resource_use") == block
+    assert release_manifest["build"].get("stage_resource_use") == block
+
+
+def test_build_progress_hands_over_its_emitter_s_completed_stages() -> None:
+    from microcosm.build.stage_resource_use import StageResourceRecorder
+    from microcosm.build.telemetry_emitter import TelemetryRun
+    from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+
+    builder = _load_builder_module()
+    emitter = FakeTelemetryEmitter(
+        TelemetryRun("rel-1", "US", "us_fiscal_refresh"),
+        stage_resources=StageResourceRecorder(run_id="rel-1"),
+    )
+    progress = builder._BuildProgress(
+        run_id="rel-1", emitter=emitter, staging_bundle=None
+    )
+
+    progress.stage("target_registry")
+    progress.stage("load_base_frame")
+
+    assert [entry["stage_id"] for entry in progress.completed_stage_resource_use()] == [
+        "target_registry"
+    ]
