@@ -34,7 +34,7 @@ into memory the checked frame still holds (see
 
 import re
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -55,7 +55,7 @@ from microcosm.frame.weights import (
     assert_kind_transition,
 )
 
-__all__ = ["Frame", "DEFAULT_STRATUM"]
+__all__ = ["Frame", "DEFAULT_STRATUM", "validate_entity_column_names"]
 
 #: Stratum label assigned when a frame is constructed without explicit strata.
 DEFAULT_STRATUM = "default"
@@ -440,21 +440,10 @@ class Frame:
                     )
 
     def _validate_global_columns(self) -> None:
-        owners: dict[str, list[str]] = {}
-        for entity in self._schema.entities:
-            for column in self._tables[entity].columns:
-                owners.setdefault(column, []).append(entity)
-        duplicated = {
-            column: entities for column, entities in owners.items() if len(entities) > 1
-        }
-        if duplicated:
-            described = ", ".join(
-                f"{column!r} on {entities}" for column, entities in duplicated.items()
-            )
-            raise ValueError(
-                "Column names must be globally unique across entity tables "
-                f"(the flattening rule); duplicated: {described}."
-            )
+        _validate_globally_unique_columns(
+            self._schema,
+            {entity: self._tables[entity].columns for entity in self._schema.entities},
+        )
 
     def _validate_weights(self) -> None:
         if not self._weights:
@@ -497,20 +486,11 @@ class Frame:
         from the typed weights (see the adapter's ``_engine_tables``), so it
         is permitted for round-trip convenience.
         """
-        for entity in self._schema.entities:
-            reserved = f"{entity}_weight"
-            for table_entity in self._schema.entities:
-                if reserved not in self._tables[table_entity].columns:
-                    continue
-                if table_entity == entity and entity in self._weights:
-                    continue
-                raise ValueError(
-                    f"Column {reserved!r} on the {table_entity!r} table is a "
-                    "reserved weight-column name the kernel owns (it is "
-                    f"materialized from {entity!r}'s typed weights at export). "
-                    "Store weights as a typed Weights vector, not a table "
-                    "column; drop this column before constructing the frame."
-                )
+        _validate_reserved_weight_column_names(
+            self._schema,
+            {entity: self._tables[entity].columns for entity in self._schema.entities},
+            self._weights,
+        )
 
     def _validated_strata(
         self, strata: pd.Series | None, *, deep: bool = True
@@ -1654,6 +1634,71 @@ class Frame:
         n_strata = self._strata.nunique()
         links = f"; links={list(self.links)}" if self._link_tables else ""
         return f"Frame({sizes}; weights[{weighted}]; strata={n_strata}{links})"
+
+
+def validate_entity_column_names(
+    schema: EntitySchema,
+    columns_by_entity: Mapping[str, Iterable[str]],
+    weighted_entities: Iterable[str],
+) -> None:
+    """Apply the frame's column-name rules to column names alone.
+
+    The same two checks :class:`Frame` applies to its tables: a column name
+    belongs to one entity table only, and a ``{entity}_weight`` name appears
+    only on the entity's own table and only when that entity carries typed
+    weights. For a caller that builds a frame from some of a table's columns
+    and still has to hold the whole table to the rules.
+
+    Raises:
+        ValueError: As :class:`Frame` raises for the same tables.
+    """
+
+    columns = {entity: list(columns_by_entity[entity]) for entity in schema.entities}
+    _validate_globally_unique_columns(schema, columns)
+    _validate_reserved_weight_column_names(
+        schema, columns, {entity: None for entity in weighted_entities}
+    )
+
+
+def _validate_globally_unique_columns(
+    schema: EntitySchema, columns_by_entity: Mapping[str, Iterable[str]]
+) -> None:
+    owners: dict[str, list[str]] = {}
+    for entity in schema.entities:
+        for column in columns_by_entity[entity]:
+            owners.setdefault(column, []).append(entity)
+    duplicated = {
+        column: entities for column, entities in owners.items() if len(entities) > 1
+    }
+    if duplicated:
+        described = ", ".join(
+            f"{column!r} on {entities}" for column, entities in duplicated.items()
+        )
+        raise ValueError(
+            "Column names must be globally unique across entity tables "
+            f"(the flattening rule); duplicated: {described}."
+        )
+
+
+def _validate_reserved_weight_column_names(
+    schema: EntitySchema,
+    columns_by_entity: Mapping[str, Iterable[str]],
+    weights: Mapping[str, Any],
+) -> None:
+    for entity in schema.entities:
+        reserved = f"{entity}_weight"
+        for table_entity in schema.entities:
+            if reserved not in columns_by_entity[table_entity]:
+                continue
+            if table_entity == entity and entity in weights:
+                continue
+            raise ValueError(
+                f"Column {reserved!r} on the {table_entity!r} table is a "
+                "reserved weight-column name the kernel owns (it is "
+                f"materialized from {entity!r}'s typed weights at export). "
+                "Store weights as a typed Weights vector, not a table "
+                "column; drop this column before constructing the frame."
+            )
 
 
 def _require_dataframes(tables: Mapping[str, Any]) -> None:
