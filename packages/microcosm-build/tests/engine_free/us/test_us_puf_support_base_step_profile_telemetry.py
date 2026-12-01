@@ -65,8 +65,8 @@ def _record(
         "entry_rss_bytes": 100,
         "error": None,
         "exit_rss_bytes": 200,
-        "own_cpu_system_seconds": 0.25,
-        "own_cpu_user_seconds": 1.5,
+        "process_cpu_system_seconds": 0.25,
+        "process_cpu_user_seconds": 1.5,
         "peak_rss_bytes": peak_rss_bytes,
         "peak_rss_source": peak_rss_source,
         "rss_sample_count": 3,
@@ -81,12 +81,12 @@ def _figures(record: dict[str, object]) -> dict[str, object]:
     """The telemetry details a record becomes."""
 
     return {
-        "cpu_system_seconds": 0.75,
-        "cpu_user_seconds": 11.75,
-        "peak_memory_bytes": record["peak_rss_bytes"],
-        "peak_memory_measure": "rss",
-        "peak_memory_method": record["peak_rss_source"],
-        "peak_memory_scope": "process",
+        "children_cpu_system_seconds": 0.5,
+        "children_cpu_user_seconds": 10.25,
+        "process_cpu_system_seconds": 0.25,
+        "process_cpu_user_seconds": 1.5,
+        "process_peak_rss_bytes": record["peak_rss_bytes"],
+        "process_peak_rss_method": record["peak_rss_source"],
         "wall_seconds": 2.5,
     }
 

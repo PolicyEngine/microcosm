@@ -709,17 +709,19 @@ def _with_cpu_readings(
 ) -> None:
     """Make the profiler's CPU readings return these values, one per call.
 
-    Each reading is (own user, own system, children's user, children's system)
-    CPU seconds so far.
+    Each reading is the CPU seconds used so far: (the process's user, its
+    system, its children's user, its children's system).
     """
 
     remaining_readings = iter(readings)
 
     def fake_read_cpu_times() -> object:
-        own_user, own_system, children_user, children_system = next(remaining_readings)
+        process_user, process_system, children_user, children_system = next(
+            remaining_readings
+        )
         return stage_profile._CpuTimes(
-            own_user_seconds=own_user,
-            own_system_seconds=own_system,
+            process_user_seconds=process_user,
+            process_system_seconds=process_system,
             children_user_seconds=children_user,
             children_system_seconds=children_system,
         )
@@ -734,8 +736,8 @@ def _with_unchanging_cpu_readings(monkeypatch: pytest.MonkeyPatch) -> None:
         stage_profile,
         "_read_cpu_times",
         lambda: stage_profile._CpuTimes(
-            own_user_seconds=0.0,
-            own_system_seconds=0.0,
+            process_user_seconds=0.0,
+            process_system_seconds=0.0,
             children_user_seconds=0.0,
             children_system_seconds=0.0,
         ),
@@ -761,8 +763,8 @@ def test__given_stage__then_record_holds_cpu_seconds_of_process_and_waited_child
 
     # Then: the differences, rounded to getrusage's microseconds.
     record = _load_profile(tmp_path)["stages"]["cpu"]
-    assert record["own_cpu_user_seconds"] == 0.2
-    assert record["own_cpu_system_seconds"] == 0.25
+    assert record["process_cpu_user_seconds"] == 0.2
+    assert record["process_cpu_system_seconds"] == 0.25
     assert record["children_cpu_user_seconds"] == 60.125
     assert record["children_cpu_system_seconds"] == 1.5
 
@@ -784,8 +786,8 @@ def test__given_failing_stage__then_record_still_holds_its_cpu_seconds(
     # Then
     record = _load_profile(tmp_path)["stages"]["cpu_failure"]
     assert record["status"] == "failed"
-    assert record["own_cpu_user_seconds"] == 3.0
-    assert record["own_cpu_system_seconds"] == 0.5
+    assert record["process_cpu_user_seconds"] == 3.0
+    assert record["process_cpu_system_seconds"] == 0.5
     assert record["children_cpu_user_seconds"] == 2.0
     assert record["children_cpu_system_seconds"] == 0.5
 
@@ -807,8 +809,8 @@ def test__given_stage__then_cpu_is_read_inside_the_entry_and_exit_rss_readings(
     def fake_read_cpu_times() -> object:
         events.append("cpu")
         return stage_profile._CpuTimes(
-            own_user_seconds=0.0,
-            own_system_seconds=0.0,
+            process_user_seconds=0.0,
+            process_system_seconds=0.0,
             children_user_seconds=0.0,
             children_system_seconds=0.0,
         )
@@ -845,11 +847,11 @@ def test__given_real_readings__then_cpu_of_process_and_waited_child_are_counted(
 
     # Then
     record = _load_profile(tmp_path)["stages"]["real_cpu"]
-    own = record["own_cpu_user_seconds"] + record["own_cpu_system_seconds"]
+    process = record["process_cpu_user_seconds"] + record["process_cpu_system_seconds"]
     children = (
         record["children_cpu_user_seconds"] + record["children_cpu_system_seconds"]
     )
-    assert own >= 0.04
+    assert process >= 0.04
     assert children >= 0.04
 
 
@@ -861,8 +863,8 @@ def test__given_record__then_its_telemetry_details_are_flat_figures() -> None:
         "entry_rss_bytes": 100,
         "error": None,
         "exit_rss_bytes": 200,
-        "own_cpu_system_seconds": 0.25,
-        "own_cpu_user_seconds": 1.5,
+        "process_cpu_system_seconds": 0.25,
+        "process_cpu_user_seconds": 1.5,
         "peak_rss_bytes": 9_000_000,
         "peak_rss_source": "process_peak_rss_reached_before_stage",
         "rss_sample_count": 0,
@@ -875,14 +877,14 @@ def test__given_record__then_its_telemetry_details_are_flat_figures() -> None:
     # When
     details = stage_profile.stage_profile_telemetry_details(record)
 
-    # Then: CPU time is the process's own plus its waited-for children's.
+    # Then
     assert details == {
-        "cpu_system_seconds": 0.75,
-        "cpu_user_seconds": 11.75,
-        "peak_memory_bytes": 9_000_000,
-        "peak_memory_measure": "rss",
-        "peak_memory_method": "process_peak_rss_reached_before_stage",
-        "peak_memory_scope": "process",
+        "children_cpu_system_seconds": 0.5,
+        "children_cpu_user_seconds": 10.25,
+        "process_cpu_system_seconds": 0.25,
+        "process_cpu_user_seconds": 1.5,
+        "process_peak_rss_bytes": 9_000_000,
+        "process_peak_rss_method": "process_peak_rss_reached_before_stage",
         "wall_seconds": 2.5,
     }
 
@@ -907,12 +909,7 @@ def test__given_record_from_before_cpu_and_peak_source__then_details_omit_them()
     details = stage_profile.stage_profile_telemetry_details(record)
 
     # Then
-    assert details == {
-        "peak_memory_bytes": 500,
-        "peak_memory_measure": "rss",
-        "peak_memory_scope": "process",
-        "wall_seconds": 1.5,
-    }
+    assert details == {"process_peak_rss_bytes": 500, "wall_seconds": 1.5}
 
 
 def test__given_profile_file__then_its_records_are_read_by_stage_name(
