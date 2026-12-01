@@ -62,9 +62,9 @@ each.
 Each record also holds the CPU seconds the stage used, from two
 ``getrusage`` readings: one just after the entry RSS reading and one just
 before the exit RSS reading, so the ``ps`` processes those readings may start
-are not counted. ``own_cpu_user_seconds`` and ``own_cpu_system_seconds`` are
-the process's own user and system CPU time (``RUSAGE_SELF``), every thread
-included. ``children_cpu_user_seconds`` and ``children_cpu_system_seconds``
+are not counted. ``process_cpu_user_seconds`` and
+``process_cpu_system_seconds`` are the process's own user and system CPU time
+(``RUSAGE_SELF``), every thread included. ``children_cpu_user_seconds`` and ``children_cpu_system_seconds``
 are those of the child processes that ended and were waited for during the
 stage (``RUSAGE_CHILDREN``), which include the CPU of the processes those
 children waited for. A child still running when the stage ends is not
@@ -214,22 +214,22 @@ def _procfs_reports_current_rss() -> bool:
 class _CpuTimes:
     """CPU seconds used so far, as ``getrusage`` reports them.
 
-    ``own_*`` are this process's, every thread included; ``children_*`` are
-    those of its child processes that ended and were waited for.
+    ``process_*`` are this process's, every thread included; ``children_*``
+    are those of its child processes that ended and were waited for.
     """
 
-    own_user_seconds: float
-    own_system_seconds: float
+    process_user_seconds: float
+    process_system_seconds: float
     children_user_seconds: float
     children_system_seconds: float
 
 
 def _read_cpu_times() -> _CpuTimes:
-    own = resource.getrusage(resource.RUSAGE_SELF)
+    process = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
     return _CpuTimes(
-        own_user_seconds=own.ru_utime,
-        own_system_seconds=own.ru_stime,
+        process_user_seconds=process.ru_utime,
+        process_system_seconds=process.ru_stime,
         children_user_seconds=children.ru_utime,
         children_system_seconds=children.ru_stime,
     )
@@ -248,8 +248,8 @@ def _cpu_fields(start: _CpuTimes, end: _CpuTimes) -> dict[str, float]:
     return {
         "children_cpu_system_seconds": used("children_system_seconds"),
         "children_cpu_user_seconds": used("children_user_seconds"),
-        "own_cpu_system_seconds": used("own_system_seconds"),
-        "own_cpu_user_seconds": used("own_user_seconds"),
+        "process_cpu_system_seconds": used("process_system_seconds"),
+        "process_cpu_user_seconds": used("process_user_seconds"),
     }
 
 
@@ -479,35 +479,40 @@ def read_stage_profile_records(
 def stage_profile_telemetry_details(record: Mapping[str, Any]) -> dict[str, Any]:
     """One record's figures, as flat telemetry details.
 
-    - ``peak_memory_bytes``: ``peak_rss_bytes``.
-    - ``peak_memory_scope``: ``"process"``, since the record covers one
-      process (the stage's), not the processes it starts.
-    - ``peak_memory_measure``: ``"rss"``, resident memory.
-    - ``peak_memory_method``: ``peak_rss_source``, how the peak was found
-      (the module docstring), when the record has it.
-    - ``cpu_user_seconds`` and ``cpu_system_seconds``: the process's own CPU
-      time plus that of the child processes it waited for, when the record
-      has them.
+    - ``process_peak_rss_bytes``: ``peak_rss_bytes``, the peak resident
+      memory of the stage's own process, not of the processes it starts.
+    - ``process_peak_rss_method``: ``peak_rss_source``, how the peak was
+      found (the module docstring).
+    - ``process_cpu_user_seconds``, ``process_cpu_system_seconds``,
+      ``children_cpu_user_seconds`` and ``children_cpu_system_seconds``: the
+      record's CPU fields.
     - ``wall_seconds``.
+
+    A field the record lacks, as a record written before it existed does, is
+    left out.
 
     When a details object is over its size limit, the emitter keeps only its
     top-level numbers and text, so every value is one of those.
     """
 
-    details: dict[str, Any] = {
-        "peak_memory_bytes": record["peak_rss_bytes"],
-        "peak_memory_measure": "rss",
-        "peak_memory_scope": "process",
-        "wall_seconds": record["wall_seconds"],
+    return {
+        detail: record[field]
+        for detail, field in _TELEMETRY_DETAIL_FIELDS.items()
+        if field in record
     }
-    if "peak_rss_source" in record:
-        details["peak_memory_method"] = record["peak_rss_source"]
-    for kind in ("user", "system"):
-        own = record.get(f"own_cpu_{kind}_seconds")
-        children = record.get(f"children_cpu_{kind}_seconds")
-        if own is not None and children is not None:
-            details[f"cpu_{kind}_seconds"] = round(own + children, _CPU_SECONDS_DIGITS)
-    return details
+
+
+#: Each telemetry detail ``stage_profile_telemetry_details`` sends, and the
+#: record field it copies.
+_TELEMETRY_DETAIL_FIELDS = {
+    "children_cpu_system_seconds": "children_cpu_system_seconds",
+    "children_cpu_user_seconds": "children_cpu_user_seconds",
+    "process_cpu_system_seconds": "process_cpu_system_seconds",
+    "process_cpu_user_seconds": "process_cpu_user_seconds",
+    "process_peak_rss_bytes": "peak_rss_bytes",
+    "process_peak_rss_method": "peak_rss_source",
+    "wall_seconds": "wall_seconds",
+}
 
 
 def _validate_inputs(stage_name: str, sample_interval_seconds: float) -> None:
