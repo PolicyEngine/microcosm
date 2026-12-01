@@ -1,0 +1,1 @@
+Pin the Federal Reserve's 18 November 2026 reissue of the SCF 2022 summary extract, keep reading the member pinned before it, refuse an unpinned summary extract in release builds, and pin the full SCF 2022 extract that feeds auto loans.

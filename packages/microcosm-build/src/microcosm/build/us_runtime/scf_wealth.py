@@ -121,6 +121,7 @@ from microcosm.frame import Frame
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
+    "SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256",
     "SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR",
     "SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS",
     "SCF_2022_SUMMARY_EXTRACT_MEMBER",
@@ -146,6 +147,7 @@ __all__ = [
     "impute_us_scf_net_worth",
     "load_scf_2022_financial_asset_donor",
     "read_scf_2022_summary_extract",
+    "require_pinned_scf_2022_summary_extract",
     "us_scf_wealth_signal_gate",
     "us_scf_wealth_stage_spec",
     "us_scf_wealth_summary",
@@ -173,18 +175,26 @@ SCF_2022_SUMMARY_EXTRACT_MEMBER = "rscfp2022.dta"
 #: payload that does not match — a silently reissued vintage cannot slip in
 #: (the ``build_us_block_ladder_artifact._sha256`` provenance convention).
 #: The Federal Reserve replaced the file on 2026-10-09, when it published the
-#: 2025 SCF: the extract it serves now states every dollar value in 2025
-#: dollars, and the original 2022-dollar file is no longer served
-#: (microcosm#1368). These pins are that republished file, verified against
-#: the Federal Reserve download on 2026-11-17 (3,715,841-byte zip, 34,487,960-
-#: byte member). Its records and weights are the original's (the weighted
-#: shares of nonzero, positive and negative net worth are unchanged), and
+#: 2025 SCF: the extract it serves states every dollar value in 2025 dollars,
+#: and the original 2022-dollar file is no longer served (microcosm#1368). It
+#: reissued the file again on 2026-11-18 (Last-Modified 15:38:13 GMT). These
+#: pins are that reissue, checked against the Federal Reserve download on
+#: 2026-11-30 (3,668,441-byte zip, 34,487,960-byte member). Against the
+#: original 2022-dollar member, its record identifiers, weights and the
+#: demographic columns Microcosm reads are equal, and once
 #: :func:`read_scf_2022_summary_extract` converts its dollar columns back to
-#: 2022 dollars.
+#: 2022 dollars they agree to float precision.
 SCF_2022_SUMMARY_EXTRACT_ZIP_SHA256 = (
-    "d4e139c69f6acf72c47512c7a204ae9a38d263781a9f0f51cdaecdf101d2d657"
+    "474753142e74a474a93a46de2a3ffa3c11ba716fef6467006fe2413f31d23e79"
 )
 SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256 = (
+    "ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a"
+)
+#: The member this module pinned before that reissue (from the 3,715,841-byte
+#: zip ``d4e139c6…`` served on 2026-11-17). It also states dollars in 2025
+#: dollars and is converted the same way, so a build machine that cached it
+#: still reads 2022 dollars.
+SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256 = (
     "6ff73d5206ed9344a955ba66f8edee2d9f74297188f03e823346413cfacfc4e0"
 )
 #: The original 2022-dollar member (pinned 2026-07-09, served until
@@ -598,24 +608,51 @@ def fetch_scf_2022_summary_extract(
     return target
 
 
+_SCF_2022_SUMMARY_EXTRACT_CONVERTED = "2025_dollars_converted_to_2022_dollars"
+_SCF_2022_SUMMARY_EXTRACT_ORIGINAL = "2022_dollars"
+_SCF_2022_SUMMARY_EXTRACT_UNPINNED = "unpinned_file_read_as_is"
+
+
+def _scf_2022_summary_extract_read_case(digest: str) -> str:
+    """Which read case a summary-extract member's SHA-256 selects.
+
+    The pins are looked up when called, not bound at import, so a test can
+    substitute one.
+    """
+
+    if digest in (
+        SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256,
+        SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256,
+    ):
+        return _SCF_2022_SUMMARY_EXTRACT_CONVERTED
+    if digest == SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256:
+        return _SCF_2022_SUMMARY_EXTRACT_ORIGINAL
+    return _SCF_2022_SUMMARY_EXTRACT_UNPINNED
+
+
 def read_scf_2022_summary_extract(path: str | Path) -> pd.DataFrame:
     """Read the SCF 2022 summary extract with its dollar columns in 2022 dollars.
 
-    The file is identified by its SHA-256. The republished extract
-    (:data:`SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256`) states dollars in 2025
-    dollars, so each of :data:`SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS` is
-    divided by :data:`SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR`; a missing-
-    data sentinel code keeps its value. The original 2022-dollar extract
+    The file is identified by its SHA-256. The pinned reissue
+    (:data:`SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256`) and the member pinned
+    before it (:data:`SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256`) state
+    dollars in 2025 dollars, so each of
+    :data:`SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS` is divided by
+    :data:`SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR`; a missing-data sentinel
+    code keeps its value. The original 2022-dollar extract
     (:data:`SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256`) and any other
     file, such as a test fixture, are read as they are, so no file is converted
-    twice. ``attrs[SCF_2022_SUMMARY_EXTRACT_READ_ATTR]`` records the digest and
-    which case applied.
+    twice. A release build refuses any other file first, with
+    :func:`require_pinned_scf_2022_summary_extract`.
+    ``attrs[SCF_2022_SUMMARY_EXTRACT_READ_ATTR]`` records the digest and which
+    case applied.
     """
 
     source = Path(path)
     digest = _sha256_hexdigest(source.read_bytes())
     raw = pd.read_stata(source, convert_categoricals=False)
-    if digest == SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256:
+    dollars = _scf_2022_summary_extract_read_case(digest)
+    if dollars == _SCF_2022_SUMMARY_EXTRACT_CONVERTED:
         for column in SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS:
             if column not in raw.columns:
                 continue
@@ -624,16 +661,43 @@ def read_scf_2022_summary_extract(path: str | Path) -> pd.DataFrame:
                 values.isin(_SCF_SENTINELS),
                 values / SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR,
             )
-        dollars = "2025_dollars_converted_to_2022_dollars"
-    elif digest == SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256:
-        dollars = "2022_dollars"
-    else:
-        dollars = "unpinned_file_read_as_is"
     raw.attrs[SCF_2022_SUMMARY_EXTRACT_READ_ATTR] = {
         "member_sha256": digest,
         "dollars": dollars,
     }
     return raw
+
+
+def require_pinned_scf_2022_summary_extract(path: str | Path) -> str:
+    """Refuse a summary-extract member whose SHA-256 no pin names.
+
+    :func:`read_scf_2022_summary_extract` reads such a file as it is, so test
+    fixtures load; a release build must not, because a file the Federal
+    Reserve reissues again could state its dollars another way. The release
+    builder calls this on the resolved path, the fetched file or the one
+    ``--scf-summary-extract`` names, before any stage reads it.
+
+    Args:
+        path: The summary-extract member (``rscfp2022.dta``).
+
+    Returns:
+        The read case :func:`read_scf_2022_summary_extract` will apply.
+
+    Raises:
+        ValueError: If the file is none of the pinned members.
+    """
+
+    digest = _sha256_hexdigest(Path(path).read_bytes())
+    case = _scf_2022_summary_extract_read_case(digest)
+    if case == _SCF_2022_SUMMARY_EXTRACT_UNPINNED:
+        raise ValueError(
+            f"SCF 2022 summary extract {str(path)!r} has SHA-256 {digest}, "
+            "which is none of the pinned members: the reissue "
+            f"{SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256}, the member pinned "
+            f"before it {SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256}, or "
+            f"the original {SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256}."
+        )
+    return case
 
 
 def load_scf_2022_financial_asset_donor(path: str | Path) -> pd.DataFrame:

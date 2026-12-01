@@ -70,12 +70,17 @@ SCF_2022_FULL_EXTRACT_MEMBER = "p22i6.dta"
 
 # The source/member coordinates and 22,975-row public-file shape were verified
 # against the Federal Reserve SCF download page and a successful retired build.
-# The full archive itself was not retained locally.  Keep these explicit rather
-# than (incorrectly) reusing the unrelated summary-extract hashes; one
-# network-enabled provisioning run can fill the two pins without changing any
-# transformation semantics.
-SCF_2022_FULL_EXTRACT_ZIP_SHA256: str | None = None
-SCF_2022_FULL_EXTRACT_MEMBER_SHA256: str | None = None
+# The two pins are the zip the Federal Reserve serves (unchanged since 2023; it
+# was not reissued with the summary extract) and its Stata member, checked
+# against the Federal Reserve download on 2026-11-30. They are not the
+# summary-extract hashes, which name a different file. Before these pins, a
+# cached member was returned unchecked.
+SCF_2022_FULL_EXTRACT_ZIP_SHA256: str | None = (
+    "409e6811df895766d50b2f597c10b1b3c5813e7d3e0e45d910ad26c0cb07f4eb"
+)
+SCF_2022_FULL_EXTRACT_MEMBER_SHA256: str | None = (
+    "61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a"
+)
 
 SCF_AUTO_LOAN_AMOUNT_COLUMNS: tuple[str, ...] = (
     "x2209",

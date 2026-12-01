@@ -176,18 +176,25 @@ def _us_frame(
 def test_full_extract_coordinates_and_pin_state_are_explicit() -> None:
     assert SCF_2022_FULL_EXTRACT_URL.endswith("/scf2022s.zip")
     assert SCF_2022_FULL_EXTRACT_MEMBER == "p22i6.dta"
-    pins = (
+    # Both full-file pins are set, and neither is a summary-extract hash.
+    assert SCF_2022_FULL_EXTRACT_ZIP_SHA256 == (
+        "409e6811df895766d50b2f597c10b1b3c5813e7d3e0e45d910ad26c0cb07f4eb"
+    )
+    assert SCF_2022_FULL_EXTRACT_MEMBER_SHA256 == (
+        "61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a"
+    )
+    from microcosm.build.us_runtime import scf_wealth
+
+    summary_pins = {
+        scf_wealth.SCF_2022_SUMMARY_EXTRACT_ZIP_SHA256,
+        scf_wealth.SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256,
+        scf_wealth.SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256,
+        scf_wealth.SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256,
+    }
+    assert not summary_pins & {
         SCF_2022_FULL_EXTRACT_ZIP_SHA256,
         SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
-    )
-    # Never silently mix a pinned and unpinned artifact, and never substitute
-    # the unrelated summary-extract hashes.  This environment cannot make the
-    # one network fetch needed to fill the full-file pins; once filled, both
-    # values must be sha-256 hex digests.
-    assert all(pin is None for pin in pins) or all(
-        isinstance(pin, str) and len(pin) == 64 and set(pin) <= set("0123456789abcdef")
-        for pin in pins
-    )
+    }
 
 
 def test_stage_spec_declares_all_three_auto_loan_outputs_and_artifact() -> None:
@@ -201,11 +208,9 @@ def test_stage_spec_declares_all_three_auto_loan_outputs_and_artifact() -> None:
     )
     assert artifact.get("member") == SCF_2022_FULL_EXTRACT_MEMBER
     assert artifact.get("expected_rows") == 22_975
-    if SCF_2022_FULL_EXTRACT_ZIP_SHA256 is None:
-        assert "pending" in artifact.get("integrity_note", "")
-    else:
-        assert artifact.get("sha256") == SCF_2022_FULL_EXTRACT_ZIP_SHA256
-        assert artifact.get("member_sha256") == SCF_2022_FULL_EXTRACT_MEMBER_SHA256
+    assert artifact.get("sha256") == SCF_2022_FULL_EXTRACT_ZIP_SHA256
+    assert artifact.get("member_sha256") == SCF_2022_FULL_EXTRACT_MEMBER_SHA256
+    assert "integrity_note" not in artifact
 
 
 def test_source_column_pairs_match_four_retired_vehicle_loans() -> None:

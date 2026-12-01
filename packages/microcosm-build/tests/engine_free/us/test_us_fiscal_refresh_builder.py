@@ -9049,6 +9049,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "fetch_scf_2022_summary_extract",
         lambda *args, **kwargs: Path("rscfp2022.dta"),
     )
+
+    def fake_require_pinned_scf_2022_summary_extract(path):
+        captured["scf_summary_extract_checked"] = path
+        return "2025_dollars_converted_to_2022_dollars"
+
+    monkeypatch.setattr(
+        builder,
+        "require_pinned_scf_2022_summary_extract",
+        fake_require_pinned_scf_2022_summary_extract,
+    )
     monkeypatch.setattr(
         builder,
         "load_scf_2022_financial_asset_donor",
@@ -10721,6 +10731,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     assert captured["org_donor_path"] == Path("census_cps_org_2024_wages.csv.gz")
     assert captured["org_donor_sha256"] == builder.ORG_2024_DONOR_CONTENT_SHA256
     assert captured["org_stage_called"] is True
+    assert captured["scf_summary_extract_checked"] == Path("rscfp2022.dta")
     assert captured["scf_auto_summary_path"] == Path("rscfp2022.dta")
     assert captured["scf_auto_full_path"] == Path("p22i6.dta")
     assert captured["scf_auto_stage_called"] is True
