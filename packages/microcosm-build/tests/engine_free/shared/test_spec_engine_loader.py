@@ -49,7 +49,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Pinning the SCF 2022 reissue and caching SCF members by digest moves it
     # again.
     assert first.spec_sha256 == (
-        'aea5a412c5a6cb918a33f3b010c7cbb941aa8b6dcba4aab2ef02f537421361d9'
+        'fec2cdf3774d1fe1883696c84bc61dd5ba24f55711063f00943d3f3ffbb7e17b'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

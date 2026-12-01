@@ -438,8 +438,8 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
-    "seed_map": '2d5c626bc452b834fcd0cdc64b620b8e1892da6847a3061deaca8cd48c088319',
-    "seed_protocol": '65acaf95cd96a3203e93c91888725e3911f0fcc3164c8b1eff6e5fee82a2e810',
+    "seed_map": 'a8afcddb1a4f694044de7234764bd7e13d5e37bdd204b8dbc695861d0cc9eb24',
+    "seed_protocol": '56eaa3e324802025fc2742bdcd53f9060f73b9ea93b94094b9905eb4b60f80d5',
     "source_manifest": '9d60bb984d29845190f38574fec9d687d9426498c7ff885de2f90e42496a99f5',
     "take_up": 'ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c',
     "tail": 'f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936',
