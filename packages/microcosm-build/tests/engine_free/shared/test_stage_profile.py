@@ -1,6 +1,8 @@
 import itertools
 import json
 import math
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -695,3 +697,138 @@ def test__given_invalid_sample_interval__then_value_error_is_raised(
             sample_interval_seconds=sample_interval_seconds,
         ):
             pass
+
+
+def _with_cpu_readings(
+    monkeypatch: pytest.MonkeyPatch,
+    readings: tuple[tuple[float, float, float, float], ...],
+) -> None:
+    """Make the profiler's CPU readings return these values, one per call.
+
+    Each reading is (own user, own system, children's user, children's system)
+    CPU seconds so far.
+    """
+
+    remaining_readings = iter(readings)
+
+    def fake_read_cpu_times() -> object:
+        own_user, own_system, children_user, children_system = next(remaining_readings)
+        return stage_profile._CpuTimes(
+            own_user_seconds=own_user,
+            own_system_seconds=own_system,
+            children_user_seconds=children_user,
+            children_system_seconds=children_system,
+        )
+
+    monkeypatch.setattr(stage_profile, "_read_cpu_times", fake_read_cpu_times)
+
+
+def test__given_stage__then_record_holds_cpu_seconds_of_process_and_waited_children(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Given: the step's own process used 0.2 s of user and 0.25 s of system
+    # CPU, and the child processes it waited for 60.125 s and 1.5 s.
+    _with_readable_procfs(monkeypatch)
+    monkeypatch.setattr(stage_profile, "_current_rss_bytes", lambda: 400)
+    _with_cpu_readings(
+        monkeypatch,
+        ((0.1, 2.0, 100.0, 20.0), (0.3, 2.25, 160.125, 21.5)),
+    )
+
+    # When
+    with profile_stage("cpu", tmp_path, sample_interval_seconds=0.001):
+        pass
+
+    # Then: the differences, rounded to getrusage's microseconds.
+    record = _load_profile(tmp_path)["stages"]["cpu"]
+    assert record["own_cpu_user_seconds"] == 0.2
+    assert record["own_cpu_system_seconds"] == 0.25
+    assert record["children_cpu_user_seconds"] == 60.125
+    assert record["children_cpu_system_seconds"] == 1.5
+
+
+def test__given_failing_stage__then_record_still_holds_its_cpu_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Given
+    _with_readable_procfs(monkeypatch)
+    monkeypatch.setattr(stage_profile, "_current_rss_bytes", lambda: 400)
+    _with_cpu_readings(monkeypatch, ((1.0, 1.0, 0.0, 0.0), (4.0, 1.5, 2.0, 0.5)))
+
+    # When
+    with pytest.raises(ValueError, match="stage exploded"):
+        with profile_stage("cpu_failure", tmp_path, sample_interval_seconds=0.001):
+            raise ValueError("stage exploded")
+
+    # Then
+    record = _load_profile(tmp_path)["stages"]["cpu_failure"]
+    assert record["status"] == "failed"
+    assert record["own_cpu_user_seconds"] == 3.0
+    assert record["own_cpu_system_seconds"] == 0.5
+    assert record["children_cpu_user_seconds"] == 2.0
+    assert record["children_cpu_system_seconds"] == 0.5
+
+
+def test__given_stage__then_cpu_is_read_inside_the_entry_and_exit_rss_readings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Given: on macOS each RSS reading runs ps, a child process the profiler
+    # waits for. Reading CPU after the entry reading and before the exit
+    # reading leaves the CPU those ps processes use out of the children's.
+    _with_readable_procfs(monkeypatch)
+    events: list[str] = []
+
+    def fake_current_rss_bytes() -> int:
+        events.append("rss")
+        return 400
+
+    def fake_read_cpu_times() -> object:
+        events.append("cpu")
+        return stage_profile._CpuTimes(
+            own_user_seconds=0.0,
+            own_system_seconds=0.0,
+            children_user_seconds=0.0,
+            children_system_seconds=0.0,
+        )
+
+    monkeypatch.setattr(stage_profile, "_current_rss_bytes", fake_current_rss_bytes)
+    monkeypatch.setattr(stage_profile, "_read_cpu_times", fake_read_cpu_times)
+
+    # When
+    with profile_stage("cpu_order", tmp_path, sample_interval_seconds=60.0):
+        events.append("stage")
+
+    # Then
+    assert events == ["rss", "cpu", "stage", "cpu", "rss"]
+
+
+def test__given_real_readings__then_cpu_of_process_and_waited_child_are_counted(
+    tmp_path: Path,
+) -> None:
+    # Given: a stage that spends at least 0.05 s of CPU itself and runs a
+    # child Python process that spends at least 0.05 s more.
+    child_busy_loop = (
+        "import time\n"
+        "end = time.process_time() + 0.05\n"
+        "while time.process_time() < end:\n"
+        "    pass\n"
+    )
+
+    # When
+    with profile_stage("real_cpu", tmp_path):
+        end = time.process_time() + 0.05
+        while time.process_time() < end:
+            pass
+        subprocess.run([sys.executable, "-c", child_busy_loop], check=True)
+
+    # Then
+    record = _load_profile(tmp_path)["stages"]["real_cpu"]
+    own = record["own_cpu_user_seconds"] + record["own_cpu_system_seconds"]
+    children = (
+        record["children_cpu_user_seconds"] + record["children_cpu_system_seconds"]
+    )
+    assert own >= 0.04
+    assert children >= 0.04
