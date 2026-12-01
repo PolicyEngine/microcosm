@@ -1,6 +1,8 @@
 """Tests split from packages/microcosm-build/tests/test_us_scf_wealth.py."""
 
 # ruff: noqa: F403, F405
+import pathlib
+
 from test_support.microcosm_build.us_scf_wealth import *
 
 
@@ -708,7 +710,29 @@ def test_install_twice_keeps_the_old_member_once(tmp_path) -> None:
     }
 
 
-@pytest.mark.parametrize("failing", ["write", "publish"])
+class _HalfWriter:
+    """A file object that writes half of what it is given, then fails."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._stream.close()
+        return False
+
+    def write(self, data):
+        self._stream.write(data[: len(data) // 2])
+        self._stream.flush()
+        raise OSError("injected: stream write failed partway")
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+@pytest.mark.parametrize("failing", ["stream-write", "fsync", "publish"])
 def test_install_failure_leaves_the_old_member_in_place(
     tmp_path, monkeypatch, failing: str
 ) -> None:
@@ -717,17 +741,24 @@ def test_install_failure_leaves_the_old_member_in_place(
     from microcosm.build.us_runtime.scf_wealth import _install_verified_member
 
     target = _cached_member(tmp_path)
+    real_fdopen = os.fdopen
     real_replace = os.replace
 
+    def half_writing_fdopen(fd, mode="r", *args, **kwargs):
+        stream = real_fdopen(fd, mode, *args, **kwargs)
+        return _HalfWriter(stream) if "w" in mode else stream
+
     def fail_fsync(fd):
-        raise OSError("injected: write interrupted")
+        raise OSError("injected: fsync failed after a complete write")
 
     def fail_publish(src, dst, *args, **kwargs):
         if os.fspath(dst) == os.fspath(target):
             raise OSError("injected: publish failed")
         return real_replace(src, dst, *args, **kwargs)
 
-    if failing == "write":
+    if failing == "stream-write":
+        monkeypatch.setattr(os, "fdopen", half_writing_fdopen)
+    elif failing == "fsync":
         monkeypatch.setattr(os, "fsync", fail_fsync)
     else:
         monkeypatch.setattr(os, "replace", fail_publish)
@@ -791,6 +822,113 @@ def test_install_copies_where_hard_links_are_refused(tmp_path, monkeypatch) -> N
         "rscfp2022.dta": b"new member",
         f"rscfp2022.dta.{_sha256_hexdigest(b'old member')}": b"old member",
     }
+
+
+def _refuse_links(monkeypatch, before_refusing=None) -> None:
+    """Make ``os.link`` refuse, as on a file system without hard links."""
+
+    import os
+
+    calls = []
+
+    def refuse_link(src, dst, *args, **kwargs):
+        calls.append(dst)
+        if before_refusing is not None and len(calls) == 1:
+            before_refusing(dst)
+        raise PermissionError("injected: no hard links here")
+
+    monkeypatch.setattr(os, "link", refuse_link)
+
+
+def test_install_never_follows_a_symlink_at_the_keep_name(tmp_path) -> None:
+    # A symlink from the keep name to the member itself reads as the old
+    # bytes, but it is not a copy: once the member is replaced it would read
+    # as the new bytes. The old bytes take the next name instead.
+    from microcosm.build.us_runtime.scf_wealth import (
+        _install_verified_member,
+        _sha256_hexdigest,
+    )
+
+    target = _cached_member(tmp_path)
+    keep = tmp_path / f"rscfp2022.dta.{_sha256_hexdigest(b'old member')}"
+    keep.symlink_to(target.name)
+
+    _install_verified_member(target, b"new member")
+
+    assert target.read_bytes() == b"new member"
+    assert keep.is_symlink() and keep.readlink() == pathlib.Path(target.name)
+    suffixed = tmp_path / f"{keep.name}.1"
+    assert not suffixed.is_symlink()
+    assert suffixed.read_bytes() == b"old member"
+
+
+@pytest.mark.parametrize("pointing_at", ["the member", "nothing"])
+def test_install_copy_never_replaces_a_symlink_at_the_keep_name(
+    tmp_path, monkeypatch, pointing_at: str
+) -> None:
+    from microcosm.build.us_runtime.scf_wealth import (
+        _install_verified_member,
+        _sha256_hexdigest,
+    )
+
+    _refuse_links(monkeypatch)
+    target = _cached_member(tmp_path)
+    keep = tmp_path / f"rscfp2022.dta.{_sha256_hexdigest(b'old member')}"
+    link_target = target.name if pointing_at == "the member" else "missing.dta"
+    keep.symlink_to(link_target)
+
+    _install_verified_member(target, b"new member")
+
+    assert target.read_bytes() == b"new member"
+    assert keep.is_symlink() and keep.readlink() == pathlib.Path(link_target)
+    suffixed = tmp_path / f"{keep.name}.1"
+    assert not suffixed.is_symlink()
+    assert suffixed.read_bytes() == b"old member"
+
+
+def test_install_copy_never_replaces_an_entry_made_while_it_copies(
+    tmp_path, monkeypatch
+) -> None:
+    # Another writer, one that ignores the install lock, takes the keep name
+    # after it was found free. The copy leaves that file alone.
+    from microcosm.build.us_runtime.scf_wealth import (
+        _install_verified_member,
+        _sha256_hexdigest,
+    )
+
+    _refuse_links(
+        monkeypatch,
+        before_refusing=lambda dst: pathlib.Path(dst).write_bytes(b"outside writer"),
+    )
+    target = _cached_member(tmp_path)
+    keep = f"rscfp2022.dta.{_sha256_hexdigest(b'old member')}"
+
+    _install_verified_member(target, b"new member")
+
+    assert _cache_files(tmp_path) == {
+        "rscfp2022.dta": b"new member",
+        keep: b"outside writer",
+        f"{keep}.1": b"old member",
+    }
+
+
+def test_install_removes_a_copy_it_could_not_finish(tmp_path, monkeypatch) -> None:
+    import os
+
+    from microcosm.build.us_runtime.scf_wealth import _install_verified_member
+
+    _refuse_links(monkeypatch)
+    target = _cached_member(tmp_path)
+
+    def fail_fsync(fd):
+        raise OSError("injected: fsync failed")
+
+    monkeypatch.setattr(os, "fsync", fail_fsync)
+
+    with pytest.raises(OSError, match="injected"):
+        _install_verified_member(target, b"new member")
+
+    assert _cache_files(tmp_path) == {"rscfp2022.dta": b"old member"}
 
 
 def test_install_holds_the_cache_lock_while_it_publishes(tmp_path, monkeypatch) -> None:
@@ -1043,3 +1181,23 @@ def test_read_infers_compression_from_the_file_name(tmp_path) -> None:
     # The digests differ, since the bytes on disk differ; the data do not.
     from_compressed.attrs, from_plain.attrs = {}, {}
     pd.testing.assert_frame_equal(from_compressed, from_plain)
+
+
+@pytest.mark.parametrize("version", [114, 118])
+def test_read_parses_raw_stata_under_a_compressed_name(tmp_path, version: int) -> None:
+    from microcosm.build.us_runtime import scf_wealth
+
+    raw = _raw_scf_summary()
+    plain = tmp_path / "rscfp2022.dta"
+    misnamed = tmp_path / "rscfp2022.dta.gz"
+    raw.to_stata(plain, write_index=False, version=version)
+    raw.to_stata(misnamed, write_index=False, compression=None, version=version)
+    assert misnamed.read_bytes() == plain.read_bytes()
+
+    from_misnamed = scf_wealth.read_scf_2022_summary_extract(
+        misnamed,
+        expected_member_sha256=scf_wealth._sha256_hexdigest(misnamed.read_bytes()),
+    )
+    pd.testing.assert_frame_equal(
+        from_misnamed, scf_wealth.read_scf_2022_summary_extract(plain)
+    )

@@ -357,6 +357,27 @@ def test_load_donor_reads_a_compressed_full_extract(tmp_path) -> None:
     )
 
 
+@pytest.mark.parametrize("version", [114, 118])
+def test_load_donor_parses_a_checked_raw_full_extract_under_a_compressed_name(
+    tmp_path, version: int
+) -> None:
+    # The pinned members are raw Stata. Bytes that pass the digest check parse
+    # as Stata whatever the file is called.
+    _, full, summary_path, full_path = _write_scf_extracts(tmp_path)
+    misnamed = tmp_path / "p22i6.dta.gz"
+    full.to_stata(misnamed, write_index=False, compression=None, version=version)
+    assert misnamed.read_bytes()[:2] != b"\x1f\x8b"
+
+    pd.testing.assert_frame_equal(
+        load_scf_2022_auto_loan_donor(
+            summary_path,
+            misnamed,
+            expected_full_member_sha256=_sha256_hexdigest(misnamed.read_bytes()),
+        ),
+        load_scf_2022_auto_loan_donor(summary_path, full_path),
+    )
+
+
 def test_reference_person_mask_matches_retired_scf_rules() -> None:
     # hh1 mixed-sex married couple -> male (row 1), even though female is older.
     # hh2 same-sex married couple -> older (row 2).

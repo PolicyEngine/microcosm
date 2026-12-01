@@ -633,9 +633,10 @@ def _install_verified_member(target: Path, member_bytes: bytes) -> None:
        (``.<name>.*.partial``) are removed.
     2. If ``target`` already holds these bytes, as when another run installed
        them first, nothing changes.
-    3. If it holds other bytes, :func:`_keep_cached_member` keeps them as
-       ``<name>.<their SHA-256>``, hashed now rather than before the download,
-       while ``target`` stays in place.
+    3. If it holds other bytes, :func:`_keep_cached_member` keeps them under
+       a new name, ``<name>.<their SHA-256>`` or that name with a suffix,
+       hashed now rather than before the download, while ``target`` stays in
+       place.
     4. The new bytes go to a unique temporary file in the same directory, are
        flushed to disk, and replace ``target`` in one ``os.replace``. The
        temporary file is removed if any step fails.
@@ -656,10 +657,11 @@ def _install_verified_member(target: Path, member_bytes: bytes) -> None:
             for stale in directory.glob(f".{target.name}.*.partial"):
                 stale.unlink(missing_ok=True)
             if target.exists():
-                current_digest = _sha256_hexdigest(target.read_bytes())
+                current_bytes = target.read_bytes()
+                current_digest = _sha256_hexdigest(current_bytes)
                 if current_digest == new_digest:
                     return
-                _keep_cached_member(target, current_digest)
+                _keep_cached_member(target, current_bytes, current_digest)
             handle, temporary = tempfile.mkstemp(
                 prefix=f".{target.name}.", suffix=".partial", dir=directory
             )
@@ -675,29 +677,32 @@ def _install_verified_member(target: Path, member_bytes: bytes) -> None:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def _keep_cached_member(target: Path, digest: str) -> None:
-    """Keep ``target``'s bytes, whose SHA-256 is ``digest``, beside it.
+def _keep_cached_member(target: Path, member_bytes: bytes, digest: str) -> None:
+    """Keep ``target``'s bytes, ``member_bytes`` with SHA-256 ``digest``, beside it.
 
     The copy is a hard link named ``<name>.<digest>``, so ``target`` itself is
-    never moved. A file already at that name that holds these bytes is the
-    copy. A file there that holds other bytes stays as it is, and the copy
-    takes the next free name, ``<name>.<digest>.1`` and so on. Where the file
-    system refuses hard links, the bytes are copied through a temporary file.
-    Call it only with the install lock held.
+    never moved. A regular file already at that name that holds these bytes
+    is the copy. Any other entry there (a file with other bytes, a symlink,
+    even one that points at ``target`` or at nothing, or a directory) stays
+    as it is, and the copy takes the next free name, ``<name>.<digest>.1``
+    and so on. Symlinks are never followed. Where the file system refuses
+    hard links, ``member_bytes`` are written to a new file at that name,
+    created only if no entry holds the name. Call it only with the install
+    lock held.
 
     Raises:
-        ValueError: If 100 files of those names all hold other bytes.
+        ValueError: If 100 names of that form are all taken.
     """
 
     import os
-    import tempfile
 
     for attempt in range(100):
         keep = target.with_name(
             f"{target.name}.{digest}" + (f".{attempt}" if attempt else "")
         )
-        if keep.exists():
-            if _sha256_hexdigest(keep.read_bytes()) == digest:
+        if os.path.lexists(keep):
+            held = _regular_file_bytes(keep)
+            if held is not None and _sha256_hexdigest(held) == digest:
                 return
             continue
         try:
@@ -705,43 +710,107 @@ def _keep_cached_member(target: Path, digest: str) -> None:
         except FileExistsError:
             continue
         except OSError:
-            handle, temporary = tempfile.mkstemp(
-                prefix=f".{target.name}.", suffix=".partial", dir=target.parent
-            )
             try:
-                with os.fdopen(handle, "wb") as stream:
-                    stream.write(target.read_bytes())
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(temporary, keep)
-            finally:
-                Path(temporary).unlink(missing_ok=True)
+                _write_new_file(keep, member_bytes)
+            except FileExistsError:
+                continue
         return
     raise ValueError(
-        f"Cannot keep {str(target)!r} (SHA-256 {digest}): 100 files named "
-        f"{target.name}.{digest}* hold other bytes."
+        f"Cannot keep {str(target)!r} (SHA-256 {digest}): 100 names "
+        f"{target.name}.{digest}* are taken."
     )
+
+
+def _regular_file_bytes(path: Path) -> bytes | None:
+    """The bytes of ``path`` if it is a regular file, else ``None``.
+
+    A symlink at ``path`` is not followed, and gives ``None``.
+    """
+
+    import os
+    import stat
+
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(handle, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            return None
+        return stream.read()
+
+
+def _write_new_file(path: Path, payload: bytes) -> None:
+    """Write ``payload`` to a file this call creates at ``path``.
+
+    The file is created with ``O_EXCL``, so an existing entry at ``path``,
+    a symlink included, raises :class:`FileExistsError` and is left as it
+    is. If writing fails, the file this call created is removed.
+    """
+
+    import os
+
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    created = os.fstat(handle)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        try:
+            now = os.lstat(path)
+        except OSError:
+            now = None
+        if now is not None and (now.st_dev, now.st_ino) == (
+            created.st_dev,
+            created.st_ino,
+        ):
+            os.unlink(path)
+        raise
 
 
 def _read_stata_payload(
     payload: bytes, path: str | Path, **kwargs: object
 ) -> pd.DataFrame:
-    """Parse Stata bytes read from ``path``, decompressing as the name implies.
+    """Parse Stata bytes read from ``path``.
 
     Parsing the bytes already hashed, rather than reopening ``path``, ties the
-    parse to the digest; the compression pandas would infer from ``path``
-    (``.dta.gz``, ``.zip`` and the like) is passed explicitly, because a
-    buffer has no name to infer it from.
+    parse to the digest. Bytes that open with a Stata header are parsed as
+    they are, whatever ``path`` is called. Other bytes are decompressed as
+    ``path``'s name implies (``.dta.gz``, ``.zip`` and the like), the
+    compression pandas would infer if it opened ``path`` itself.
     """
 
     import io
 
     from pandas.io.common import infer_compression
 
-    return pd.read_stata(
-        io.BytesIO(payload),
-        compression=infer_compression(str(path), "infer"),
-        **kwargs,
+    compression = (
+        None
+        if _starts_with_stata_header(payload)
+        else infer_compression(str(path), "infer")
+    )
+    return pd.read_stata(io.BytesIO(payload), compression=compression, **kwargs)
+
+
+def _starts_with_stata_header(payload: bytes) -> bool:
+    """Whether ``payload`` opens with a Stata ``.dta`` header.
+
+    Formats 117 to 119 open with ``<stata_dta>``. Older formats open with
+    four bytes: the format number (102 to 115), the byte order (1 or 2),
+    the file type (1) and a zero byte. No compressed format pandas reads
+    opens either way.
+    """
+
+    if payload.startswith(b"<stata_dta>"):
+        return True
+    return (
+        len(payload) >= 4
+        and 102 <= payload[0] <= 115
+        and payload[1] in (1, 2)
+        and payload[2] == 1
+        and payload[3] == 0
     )
 
 
