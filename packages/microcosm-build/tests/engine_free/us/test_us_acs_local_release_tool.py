@@ -1515,7 +1515,29 @@ def test_release_names_a_rebuild_only_for_income_counted_twice(
 def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
     module = _load_tool_module()
 
-    for stage in (module.do_materialize, module._write_calibrated_artifact):
+    # Materialize loads the staging H5 only in _staging_rung, whole at full
+    # size or as a column subset for a reduced-size run, and hands each load
+    # straight to _checked_staging_rung, which runs both checks.
+    materialize = ast.unparse(ast.parse(inspect.getsource(module.do_materialize)))
+    assert "_staging_rung(args, staging_summary" in materialize
+    assert "_load_staging" not in materialize
+    (rung,) = ast.parse(textwrap.dedent(inspect.getsource(module._staging_rung))).body
+    calls = [node for node in ast.walk(rung) if isinstance(node, ast.Call)]
+    loads = {
+        node.func.id
+        for node in calls
+        if isinstance(node.func, ast.Name) and node.func.id.startswith("_load_staging")
+    }
+    checked_loads = {
+        node.args[0].func.id
+        for node in calls
+        if isinstance(node.func, ast.Name)
+        and node.func.id == "_checked_staging_rung"
+        and isinstance(node.args[0], ast.Call)
+    }
+    assert loads == checked_loads == {"_load_staging_frame", "_load_staging_columns"}
+
+    for stage in (module._checked_staging_rung, module._write_calibrated_artifact):
         # Each check may run inside the lambda its gate battery shadow site
         # evaluates at once (microcosm#1585 item 11), so the statements are
         # compared, not the lines.
