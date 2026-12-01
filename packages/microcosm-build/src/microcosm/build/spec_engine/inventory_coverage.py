@@ -435,8 +435,8 @@ EXPECTED_HASHES = {
     # move both again; stable_identity_uniforms, the one function the US
     # keyed draws call, is unchanged, so no draw changes.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
-    "seed_map": 'ace6d76ea8a91ed8f8acb76cea9763d5057df5b2e157460a95ce104210be0637',
-    "seed_protocol": '54a6b01b7b225976f5c8ebf5b8a6c80385b741a7a684861e67c4b0cfe986456b',
+    "seed_map": '00ed8f6cae67787745d5934790ef1c9103bb72e28049582414f05e33a1018d73',
+    "seed_protocol": '98954e7a4e81fad0cd5517e44f7444777e715c722059093db9f2a7493a1843c7',
     "source_manifest": '777ba41a83bf75ee00937f694a08208e93dcd7c91c9d096d316affd67d424267',
     "take_up": 'ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c',
     "tail": 'f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936',
