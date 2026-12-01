@@ -461,6 +461,55 @@ def profile_stage(
             )
 
 
+def read_stage_profile_records(
+    checkpoint_dir: str | Path,
+) -> dict[str, dict[str, Any]]:
+    """The records in ``checkpoint_dir``'s ``stage_profile.json``, by stage name.
+
+    Empty when there is no such file. Raises ``ValueError`` for a file
+    ``profile_stage`` would refuse to merge a record into. It takes no lock:
+    ``profile_stage`` replaces the file in one rename, so a reader sees the
+    file as it was before or after a record was merged.
+    """
+
+    payload = _load_profile_payload(Path(checkpoint_dir) / STAGE_PROFILE_FILENAME)
+    return {name: dict(record) for name, record in payload["stages"].items()}
+
+
+def stage_profile_telemetry_details(record: Mapping[str, Any]) -> dict[str, Any]:
+    """One record's figures, as flat telemetry details.
+
+    - ``peak_memory_bytes``: ``peak_rss_bytes``.
+    - ``peak_memory_scope``: ``"process"``, since the record covers one
+      process (the stage's), not the processes it starts.
+    - ``peak_memory_measure``: ``"rss"``, resident memory.
+    - ``peak_memory_method``: ``peak_rss_source``, how the peak was found
+      (the module docstring), when the record has it.
+    - ``cpu_user_seconds`` and ``cpu_system_seconds``: the process's own CPU
+      time plus that of the child processes it waited for, when the record
+      has them.
+    - ``wall_seconds``.
+
+    When a details object is over its size limit, the emitter keeps only its
+    top-level numbers and text, so every value is one of those.
+    """
+
+    details: dict[str, Any] = {
+        "peak_memory_bytes": record["peak_rss_bytes"],
+        "peak_memory_measure": "rss",
+        "peak_memory_scope": "process",
+        "wall_seconds": record["wall_seconds"],
+    }
+    if "peak_rss_source" in record:
+        details["peak_memory_method"] = record["peak_rss_source"]
+    for kind in ("user", "system"):
+        own = record.get(f"own_cpu_{kind}_seconds")
+        children = record.get(f"children_cpu_{kind}_seconds")
+        if own is not None and children is not None:
+            details[f"cpu_{kind}_seconds"] = round(own + children, _CPU_SECONDS_DIGITS)
+    return details
+
+
 def _validate_inputs(stage_name: str, sample_interval_seconds: float) -> None:
     if not isinstance(stage_name, str) or not stage_name.strip():
         raise ValueError("stage_name must be a non-empty string")
@@ -563,4 +612,6 @@ __all__ = [
     "STAGE_PROFILE_SCHEMA_VERSION",
     "current_rss_bytes",
     "profile_stage",
+    "read_stage_profile_records",
+    "stage_profile_telemetry_details",
 ]
