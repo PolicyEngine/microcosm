@@ -4639,7 +4639,6 @@ def _write_calibrated_artifact(
         StreamedEntityTable,
         write_streamed_nullable_us_h5,
     )
-    from microcosm.frame.units import US_SCHEMA
 
     recorded_take_up = _recorded_take_up(identity)
     staging_summary = _load_json(_staging_summary_path(args))
@@ -4655,7 +4654,7 @@ def _write_calibrated_artifact(
     try:
         frame = _staging_frame_for_calibrated_write(staging)
         loaded_columns = {
-            entity: list(frame.table(entity).columns) for entity in US_SCHEMA.entities
+            entity: list(frame.table(entity).columns) for entity in frame.entities
         }
         loaded_person_ids = frame.table("person")["person_id"].to_numpy().copy()
         _shadow_local_refusal(

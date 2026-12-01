@@ -1584,8 +1584,6 @@ def test_reviewed_null_fill_allows_the_acs_owned_vehicle_count(
     the engine import, which this engine-free test blocks, instead of raising
     DeniedDefaultFillError."""
 
-    import sys
-
     from microcosm.frame import Frame
 
     module = _load_tool_module()
@@ -7050,20 +7048,21 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
 def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: list):
     """Drive ``do_calibrate`` through a tiny real solve into the real write.
 
-    The write's heavy collaborators (staging load, take-up, projection,
-    reviewed-null fill, live inputs, the lean checkpoint and the H5 writer)
-    are stubbed. The git reader answers from ``reads`` in order and raises an
-    exception it finds there. Returns the args and the ordered events: each
-    ``git`` read, the ``solve``, ``prepare`` when the last collaborator before
-    the H5 has run, and the ``write`` of the H5.
+    The write's heavy collaborators (the staging read, take-up, the planning
+    of the streamed tables with its projection, reviewed-null fill and live
+    inputs, the lean checkpoint and the H5 writer) are stubbed. The git reader
+    answers from ``reads`` in order and raises an exception it finds there.
+    Returns the args and the ordered events: each ``git`` read, the
+    ``solve``, ``prepare`` when the last collaborator before the H5 has run,
+    and the ``write`` of the H5.
     """
-
-    import types
 
     from scipy import sparse
 
+    import microcosm.build.us_runtime.h5_io as h5_io
     import microcosm.calibrate as calibrate_package
     from microcosm.calibrate import TargetSpec
+    from microcosm.frame import WeightKind, Weights
 
     events: list[str] = []
     answers = iter(reads)
@@ -7134,7 +7133,19 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
 
     monkeypatch.setattr(module, "calibrate_surface", recording_solve)
 
-    monkeypatch.setattr(module, "_load_staging_frame", lambda path: frame)
+    class StagingRead:
+        def require_unchanged(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        module, "_open_staging_for_calibrated_write", lambda path: StagingRead()
+    )
+    monkeypatch.setattr(
+        module, "_staging_frame_for_calibrated_write", lambda staging: frame
+    )
     monkeypatch.setattr(module, "_require_local_hours", lambda *a: None)
     monkeypatch.setattr(module, "_require_acs_self_employment_identity", lambda f: None)
     monkeypatch.setattr(
@@ -7143,14 +7154,21 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
         lambda f, seed: (f, {"assigned_sha256": _TAKE_UP_RECEIPT["assigned_sha256"]}),
     )
     monkeypatch.setattr(module, "_with_recorded_ssi_medicaid_take_up", lambda f, *a: f)
-    monkeypatch.setattr(module, "project_input_only", lambda f, **k: (f, {}))
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *a, **k: ([], None))
 
-    def live_stored_inputs(f):
+    def streamed_tables(args, staging, staged_frame, *, weights, **kwargs):
+        # The retired-input step is the last collaborator before the H5.
         events.append("prepare")
-        return SimpleNamespace(frame=f, provenance={})
+        return (
+            {},
+            {},
+            [],
+            {},
+            staged_frame,
+            Weights(weights, WeightKind.CALIBRATED),
+            1,
+        )
 
-    monkeypatch.setattr(module, "_with_live_stored_inputs", live_stored_inputs)
+    monkeypatch.setattr(module, "_streamed_calibrated_tables", streamed_tables)
 
     class LeanCheckpoint:
         def __init__(self, path, mode):
@@ -7164,13 +7182,11 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
 
     monkeypatch.setattr(pd, "HDFStore", LeanCheckpoint)
 
-    def write_dataset(calibrated, path, **kwargs):
+    def write_streamed(tables, path, **kwargs):
         events.append("write")
         path.write_bytes(b"calibrated")
 
-    builder = types.ModuleType("build_us_acs_multispine_base")
-    builder._write_dataset = write_dataset
-    monkeypatch.setitem(sys.modules, "build_us_acs_multispine_base", builder)
+    monkeypatch.setattr(h5_io, "write_streamed_nullable_us_h5", write_streamed)
 
     args = module._parse_args(
         _calibrate_stage_argv(tmp_path, "--epochs", "2", "--epoch-batch", "2")
