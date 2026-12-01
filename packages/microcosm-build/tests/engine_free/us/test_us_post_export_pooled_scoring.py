@@ -24,8 +24,9 @@ through it on the scoring tests' fake engine, in spawned workers, and require:
 - certification (``_certify_us_build``) to close the scorer when an error
   stops it during scoring (tracker task 1.4 · 8): the reform-coverage check's
   reform units run first, and its refusal, or any stage's error, kills the
-  units still running and removes the batch files, while a failed check that
-  certification goes on past cancels nothing.
+  units still running and removes the batch files, even when closing fails
+  partway, while a failed check that certification goes on past cancels
+  nothing.
 """
 
 # The ``builder`` fixture is imported, and each test takes it by name.
@@ -2205,7 +2206,8 @@ def test_an_interrupt_while_closing_the_scorer_is_raised(
 ) -> None:
     """An interrupt while closing the scorer after an error (Ctrl-C, or a
     first SIGTERM) is raised in place of that error, which it carries as its
-    context: certification then ends as an interrupted run."""
+    context: certification then ends as an interrupted run. The batch files
+    the interrupted close left are removed before the interrupt is raised."""
     _use_probes(monkeypatch, passing=False)
     plan, fit = _release_plan(builder)
 
@@ -2232,6 +2234,11 @@ def test_an_interrupt_while_closing_the_scorer_is_raised(
             )
         assert isinstance(raised.value.__context__, RuntimeError)
         assert "Release gates failed" in str(raised.value.__context__)
+        [scorer] = opened
+        assert not scorer.batch_directory.exists()
+        assert not (
+            tmp_path / "build" / builder.US_POST_EXPORT_BATCH_DIRECTORY
+        ).exists()
     finally:
         for scorer in opened:
             type(scorer).close(scorer)
@@ -2392,3 +2399,137 @@ def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
         assert report["failed_attempts"] == []
     finally:
         _close_opened(builder, opened)
+
+
+# ---------------------------------------------------------------------------
+# Batch files a failed close left are removed at once (issue #1787)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("pooled", [False, True], ids=["serial", "pooled"])
+def test_batch_files_a_failed_close_left_are_removed_at_once(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+    capsys,
+    pooled,
+) -> None:
+    """``close()`` removes the batch files last, after finishing the reform
+    still open. When finishing it raises, certification prints that error,
+    removes the batch files and the batch folder before raising the error
+    that stopped it, and leaves no worker running; it does not leave them
+    for the exit handler."""
+    _use_probes(monkeypatch, passing=False)
+    plan, fit = _release_plan(builder)
+
+    def unfinishable_reform():
+        raise OSError("the open reform could not be finished")
+
+    def make_scorer(batch_parent):
+        if pooled:
+            scorer = _pooled_scorer(
+                builder, plan, tmp_path / "scoring", 1, batch_parent=batch_parent
+            )
+        else:
+            scorer = _serial_scorer(
+                builder, plan, tmp_path / "scoring", batch_parent=batch_parent
+            )
+        real_close = scorer.close
+
+        def close_with_an_unfinishable_reform():
+            # Scoring itself finishes reforms as it opens the next one, so
+            # finishing fails only from here on.
+            scorer._finish_open_reform = unfinishable_reform
+            try:
+                real_close()
+            finally:
+                del scorer._finish_open_reform
+
+        monkeypatch.setattr(scorer, "close", close_with_an_unfinishable_reform)
+        return scorer
+
+    children_before = _child_processes()
+    opened: list = []
+    try:
+        with pytest.raises(RuntimeError, match="Release gates failed"):
+            _certify_with(
+                builder,
+                monkeypatch,
+                make_scorer,
+                _record_for_certification(builder, plan, fit, tmp_path),
+                _certification(builder, tmp_path, evidence_release=False),
+                opened,
+            )
+        assert (
+            "OSError: the open reform could not be finished" in capsys.readouterr().err
+        )
+        [scorer] = opened
+        assert not scorer.batch_directory.exists()
+        assert not (
+            tmp_path / "build" / builder.US_POST_EXPORT_BATCH_DIRECTORY
+        ).exists()
+        assert _child_processes() - children_before == set()
+    finally:
+        for scorer in opened:
+            type(scorer).close(scorer)
+
+
+@pytest.mark.parametrize(
+    ("close_error_type", "raised_type"),
+    [(OSError, RuntimeError), (BuildTerminatedError, BuildTerminatedError)],
+    ids=["ordinary_close_error", "interrupted_close"],
+)
+def test_an_error_removing_the_batch_files_does_not_replace_the_raised_one(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+    capsys,
+    close_error_type,
+    raised_type,
+) -> None:
+    """If removing the batch files after a failed close raises an
+    ``Exception`` as well, certification prints it and still raises what it
+    would have raised: the error that stopped it after an ordinary close
+    error, the interrupt after an interrupted close."""
+    _use_probes(monkeypatch, passing=False)
+    plan, fit = _release_plan(builder)
+
+    def failing_close():
+        raise close_error_type()
+
+    def failing_removal():
+        raise OSError("the batch folder cannot be removed")
+
+    real_removals: list = []
+
+    def make_scorer(batch_parent):
+        scorer = _serial_scorer(
+            builder, plan, tmp_path / "scoring", batch_parent=batch_parent
+        )
+        real_removals.append(scorer._remove_batch_files)
+        monkeypatch.setattr(scorer, "close", failing_close)
+        scorer._remove_batch_files = failing_removal
+        return scorer
+
+    opened: list = []
+    try:
+        with pytest.raises(raised_type) as raised:
+            _certify_with(
+                builder,
+                monkeypatch,
+                make_scorer,
+                _record_for_certification(builder, plan, fit, tmp_path),
+                _certification(builder, tmp_path, evidence_release=False),
+                opened,
+            )
+        stopping_error = (
+            raised.value if raised_type is RuntimeError else raised.value.__context__
+        )
+        assert "Release gates failed" in str(stopping_error)
+        assert "OSError: the batch folder cannot be removed" in capsys.readouterr().err
+    finally:
+        for scorer, real_removal in zip(opened, real_removals, strict=True):
+            scorer._remove_batch_files = real_removal
+            type(scorer).close(scorer)
