@@ -139,7 +139,9 @@ class _StepProcesses:
     runs, as the step's profile_stage would, before reporting the next step.
     ``failing_step`` exits with status 1 after writing its records;
     ``last_step`` makes the child for the steps that share one process exit
-    with status 0 after that step.
+    with status 0 after that step; with ``unreported`` that child reports no
+    step, as one that does not find its report pipe runs one step and reports
+    nothing.
     """
 
     def __init__(
@@ -151,6 +153,7 @@ class _StepProcesses:
     ) -> None:
         self.failing_step: str | None = None
         self.last_step: str | None = None
+        self.unreported = False
         processes = self
 
         def run(command, *, check, env):
@@ -166,6 +169,9 @@ class _StepProcesses:
                 steps = builder.ONE_PROCESS_STEPS
                 self.returncode = 0
                 for step in steps[steps.index(_first_step(command)) :]:
+                    if processes.unreported:
+                        _write_records(checkpoint_dir, *records_for(step))
+                        break
                     os.write(report_fd, f"{step}\n".encode())
                     _write_records(checkpoint_dir, *records_for(step))
                     if step == processes.failing_step:
@@ -378,6 +384,57 @@ def test_a_one_process_child_that_exits_early_still_ends_its_last_step(
         record = _record(step, peak_rss_bytes=_peak(step, steps))
         expected += _start_and_end(step, "completed", _figures(record))
     assert telemetry.calls == expected
+
+
+def test_a_one_process_child_that_reports_no_step_still_ends_its_first_step(
+    builder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Given: the child for the 16 runs only their first step, without
+    # reporting it, and exits cleanly, which the parent refuses, as before.
+    steps = builder.PIPELINE_STEPS
+    first_of_16 = steps.index(builder.ONE_PROCESS_STEPS[0])
+    _stand_in_parent(builder, monkeypatch, steps[:first_of_16])
+    processes = _StepProcesses(
+        builder,
+        monkeypatch,
+        tmp_path,
+        lambda step: [_record(step, peak_rss_bytes=_peak(step, steps))],
+    )
+    processes.unreported = True
+    telemetry = _Telemetry()
+
+    # When
+    with pytest.raises(RuntimeError, match="without reporting any step"):
+        builder._run_staged_all(SimpleNamespace(checkpoint_dir=tmp_path), telemetry)
+
+    # Then
+    first = builder.ONE_PROCESS_STEPS[0]
+    record = _record(first, peak_rss_bytes=_peak(first, steps))
+    assert telemetry.calls == _start_and_end(first, "completed", _figures(record))
+
+
+def test_an_interrupted_step_process_sends_nothing_more(
+    builder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Given: Ctrl-C, or a SIGTERM the build turns into BuildTerminatedError,
+    # while the parent waits for a step's own process; program_telemetry
+    # records those.
+    steps = builder.PIPELINE_STEPS
+    _stand_in_parent(builder, monkeypatch, steps[:-1])
+
+    def run(command, *, check, env):
+        _write_records(tmp_path, _record("final_export", peak_rss_bytes=1))
+        raise KeyboardInterrupt
+
+    replace_step_processes(builder, monkeypatch, run=run, popen=None)
+    telemetry = _Telemetry()
+
+    # When
+    with pytest.raises(KeyboardInterrupt):
+        builder._run_staged_all(SimpleNamespace(checkpoint_dir=tmp_path), telemetry)
+
+    # Then
+    assert telemetry.calls == [("stage", "final_export", "running", {})]
 
 
 def test_each_qrf_target_s_figures_go_on_a_progress_event_of_the_chain_step(
