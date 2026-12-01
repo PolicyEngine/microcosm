@@ -64,16 +64,31 @@ unit on Linux (README, "Running on Linux").
 | Feed | `FEED`, `FEED_SHA`, `FEED_BYTES` | Build it, see below | `facts_sha256` `1d45a89c28177a95371b4cc4068d3657c7bf12bd8edad7c82fe25bf453f9ea07` |
 | Block ladder (F18) | `LADDER`, `LADDER_SHA`, `LADDER_BYTES` | `us_block_ladder_2020.npz`, staged at `policyengine/populace-us-staging` `inputs/us-block-ladder/528085de/` | `528085de8b4a9ba3ba3f25e841158c8f2807e790f00bf084ba5dc4378a7d1217`, 19,098,783 bytes |
 | District crosswalk | `CROSSWALK_SHA` | Packaged in the build commit | `a347303fff3fea145f758488c43cb94355df5a8cb5e512552b2ee3791d2aa233` |
-| SCF 2022 summary extract | `SCF` | `rscfp2022.dta` from the Fed's current `scfp2022s.zip` (republished on 9 October 2026 in 2025 dollars; see below) | `6ff73d5206ed9344a955ba66f8edee2d9f74297188f03e823346413cfacfc4e0`, 34,487,960 bytes |
+| SCF 2022 summary extract | `SCF` | `rscfp2022.dta` from the Fed's current `scfp2022s.zip` (in 2025 dollars since 9 October 2026, reissued on 18 November 2026; see below) | `ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a`, 34,487,960 bytes |
 | SSI prior basis | `SSI` | As the published run | The driver's default |
 | Export-mass reference | `EXPORT_MASS_REF_H5` | The published run's `populace_us_2024.h5` | As the published run |
 
 Get the SCF extract once. The Federal Reserve replaced `scfp2022s.zip` on
 9 October 2026 with a file in 2025 dollars, and the original is no longer served
-(#1368). The build reads the new file and converts its dollar columns back to
-2022 dollars, so the older `rscfp2022.dta` (`6b8dd2d9…`) on some build machines
-fails the driver's pin. From the build worktree, this downloads the new zip,
-checks both pinned digests and prints the cached path to set as `SCF`:
+(#1368). It reissued the file on 18 November 2026. The build reads the reissue
+and converts its dollar columns back to 2022 dollars. Two older copies of
+`rscfp2022.dta` fail the driver's pin: the original 2022-dollar file
+(`6b8dd2d9…`) and the member cached before the reissue (`6ff73d52…`).
+
+The build commit must carry these pins (microcosm#1829): section 3 sets
+`COMMIT` to such a commit. A commit that predates them pins the earlier zip,
+so its fetch refuses the zip the Fed serves now, and its driver names the
+earlier member. Run the command below from the build worktree at `COMMIT`,
+before `--resolve`, and set `SCF` to the path it prints:
+
+- if `~/.cache/microcosm/scf/rscfp2022.dta` already has the reissue's digest,
+  it prints that path without downloading;
+- otherwise it downloads the current zip, checks the zip and member pins, and
+  installs the member there. A cached `rscfp2022.dta` with another digest
+  stays beside it as `rscfp2022.dta.<its SHA-256>`.
+
+Route A's prefetch calls the same fetch on that default cache, even when `SCF`
+points elsewhere, and treats the full extract's `p22i6.dta` the same way.
 
 ```bash
 .venv/bin/python -c "from microcosm.build.us_runtime.scf_wealth import fetch_scf_2022_summary_extract as f; print(f())"
@@ -91,8 +106,7 @@ Copy `tools/route_a/route_a.env.example` to `tools/route_a/route_a.env`, set the
 machine paths, then set these:
 
 ```bash
-COMMIT=<the full SHA María names: #1676's head>
-REQUIRE_ON_MAIN=0            # the build comes from #1676's own tree, before it merges
+COMMIT=<the full SHA of a main commit that contains microcosm#1829>
 LOCATION_RULE=block_v1
 LADDER=<path>/us_block_ladder_2020.npz
 LADDER_SHA=528085de8b4a9ba3ba3f25e841158c8f2807e790f00bf084ba5dc4378a7d1217
@@ -112,14 +126,13 @@ RELEASE_EXTRA_ARGS="--maximum-microsim-batch-size 2000 --target-surface national
 
 Why each one differs from the example:
 
-- `COMMIT` and `REQUIRE_ON_MAIN=0`: the release build rule asks a pull request
-  that changes how the dataset is built for a from-scratch build and
-  certification receipt from its own tree before it merges, so this build
-  runs at #1676's head, which is pushed but not yet on `main`. Set the full
-  SHA María names, so the branch moving on cannot change what is built;
-  certification runs at that commit too. A later fix to code means a new
-  build at the new head (step 7), and #1676 then merges with a merge commit,
-  so the built commit lands in `main`'s history.
+- `COMMIT`: #1676 merged into `main` on 30 November 2026 as merge commit
+  `0ba5e85ee9`, so this build runs from `main`, and `REQUIRE_ON_MAIN` keeps
+  the example's default of 1. Choose a `main` commit that contains
+  microcosm#1829, which carries the SCF pins section 2 needs. Set its full
+  SHA, so `main` moving on cannot change what is built; certification runs at
+  that commit too. A later fix to code means a new build at a new `COMMIT`
+  (step 7).
 - `block_v1` and the F18 ladder: ruled for this build (#1047, #1559). The release
   copies the base's `populace_location_rule` onto the national H5, so the county
   line can use it as a `block_v1` donor.
