@@ -1028,12 +1028,11 @@ def _read_pinned_tab(
         raw = pd.read_csv(path, sep="\t")
     else:
         requested = {str(column).lower() for column in columns}
-        # A column the vintage derives is read through its sources.
+        # A selective read derives only the derived columns it asks for, and
+        # reads each through its sources (microcosm#1765).
+        derived = tuple(rule for rule in derived if rule.column in requested)
         wanted = (requested - derived_names) | {
-            source
-            for rule in derived
-            if rule.column in requested
-            for source in rule.sources
+            source for rule in derived for source in rule.sources
         }
         # One pass over the selected columns: pandas' chunked parser
         # mis-indexes a column whose type changes between chunks under a

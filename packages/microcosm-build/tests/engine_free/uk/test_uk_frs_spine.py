@@ -7540,9 +7540,14 @@ def test_an_older_vintages_household_tab_derives_ctpaid_on_read(
 
     full = frs_spine.read_pinned_tab(path, artifact)
     chosen = frs_spine.read_pinned_tab(path, artifact, columns=["CTPAID", "CTANNUAL"])
+    # A selective read that asks for no derived column derives none, and
+    # needs none of its sources (the annual income spells read the household
+    # tab this way).
+    other = frs_spine.read_pinned_tab(path, artifact, columns=["CTANNUAL"])
 
     assert full["ctpaid"].tolist() == [1.0, 3.0]
     assert chosen["ctpaid"].tolist() == [1.0, 3.0]
+    assert list(other.columns) == ["ctannual"]
     # The anchor's tab is read as it is: no column is derived.
     anchor = {**artifact, "vintage": "2024_25"}
     assert "ctpaid" not in frs_spine.read_pinned_tab(path, anchor).columns
