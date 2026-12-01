@@ -2388,6 +2388,16 @@ _PREPASS_PENDING_COLUMNS: tuple[tuple[str, str], ...] = tuple(
 )
 
 
+def _prepass_pending_nulls(view) -> bool:
+    """Whether a pending column still holds a null cell on ``view``."""
+
+    for entity, column in _PREPASS_PENDING_COLUMNS:
+        table = view.table(entity)
+        if column in table.columns and table[column].isna().any():
+            return True
+    return False
+
+
 def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
     """Read a pending column's null cells at the engine default, in place.
 
@@ -2426,10 +2436,12 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
     so both steps edit it in place: a pre-pass never holds a second copy of
     the rows. A column a later materialize stage assigns reads its engine
     default where it is still null (:func:`_with_prepass_pending_defaults`).
-    ``system`` defaults to the policyengine-us tax-benefit system. The engine
-    pass that follows refuses population aggregates on every view, which also
-    refuses a view whose groups or Medicaid claims cross households, so the
-    contract adds no nesting check of its own.
+    Only such a cell needs the policyengine-us tax-benefit system here, so
+    ``system`` is built for it alone when not given; otherwise the
+    reviewed-null fill resolves its own, as it did before the ACA stage
+    existed. The engine pass that follows refuses population aggregates on
+    every view, which also refuses a view whose groups or Medicaid claims
+    cross households, so the contract adds no nesting check of its own.
     """
 
     formula_owned = _formula_owned_columns(view)
@@ -2438,13 +2450,14 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
         held = sorted(set(table.columns) & formula_owned)
         if held:
             table.drop(columns=held, inplace=True)
-    if system is None:
+    if system is None and _prepass_pending_nulls(view):
         from policyengine_us import CountryTaxBenefitSystem
 
         system = CountryTaxBenefitSystem()
-    pending = _with_prepass_pending_defaults(view, system)
-    if pending:
-        log(f"pre-pass reads pending cells at the engine default: {pending}")
+    if system is not None:
+        pending = _with_prepass_pending_defaults(view, system)
+        if pending:
+            log(f"pre-pass reads pending cells at the engine default: {pending}")
     fill_reviewed_nulls(view, summary_path, period=PERIOD, system=system)
 
 

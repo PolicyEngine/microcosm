@@ -2871,6 +2871,38 @@ def test_the_prepass_reads_pending_aca_cells_at_the_engine_default(
     assert filled.loc[~acs, _ACA[1]].tolist() == stored.loc[~acs, _ACA[1]].tolist()
 
 
+def test_the_prepass_builds_no_engine_system_without_a_pending_cell(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1720: a view with no null pending cell (a donor view, or a
+    frame from before the ACA stage) needs no engine default, so the contract
+    builds no policyengine-us system and leaves it to the reviewed-null fill;
+    the engine-free tier runs the SSI and Medicaid stage with no engine."""
+
+    module = _load_tool_module()
+    fixtures = _aca_fixtures()
+    frame = fixtures._frame(n_donor=10, n_acs=20)
+    view = frame.select(np.ones(frame.n("person"), dtype=bool))
+    tax_unit = view.table("tax_unit")
+    tax_unit[_ACA[0]] = np.zeros(len(tax_unit), dtype=bool)
+    tax_unit[_ACA[1]] = np.ones(len(tax_unit), dtype=np.float64)
+    assert not module._prepass_pending_nulls(view)
+    seen = []
+
+    def fill(view, summary_path, *, period, system):
+        seen.append(system)
+        return [], []
+
+    # Any import of the engine now fails, as in the engine-free tier.
+    monkeypatch.setitem(sys.modules, "policyengine_us", None)
+    monkeypatch.setattr(module, "_formula_owned_columns", lambda view: set())
+    monkeypatch.setattr(module, "fill_reviewed_nulls", fill)
+
+    module._prepass_view_contract(view, summary_path=tmp_path / "s.json")
+
+    assert seen == [None]
+
+
 @pytest.mark.parametrize(
     "edit",
     [
