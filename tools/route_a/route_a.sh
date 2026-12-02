@@ -1214,6 +1214,17 @@ if [ "$STOP_BEFORE_RELEASE" = 1 ] && ! stage_done release; then
 fi
 rm -f "$RUN/release.STOPPED"
 if ! stage_done release; then
+  # What checked these release settings, recorded as the release starts, so
+  # the hand-over describes the build, not a later rerun. A release that the
+  # supervisor of an earlier, stopped driver finished keeps that driver's.
+  if [ "$RELEASE_PENDING" = 1 ]; then
+    if [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+      cat "$RUN/release-dry-run-sup/ACCEPTED" > "$RUN/release-dry-run.result" 2>/dev/null \
+        || echo "not run" > "$RUN/release-dry-run.result"
+    else
+      echo "not run (ROUTE_A_DRY_RUN=0)" > "$RUN/release-dry-run.result"
+    fi
+  fi
   run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45 "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
 fi
 RID=$("$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--release-id")+1])' "$RUN/release-sup/COMMAND.json") \
@@ -1255,13 +1266,8 @@ BUILD_FAILED_GATES=0
 # whose record names a sample), so nothing can publish it. ROUTE_A_SAMPLED.json
 # names the sampled base, the sample and the build. ---
 if [ "$MODE" = sample ]; then
-  # What checked the build before it started: with ROUTE_A_DRY_RUN=0 no dry
-  # run did, whatever an earlier one left.
-  if [ "$ROUTE_A_DRY_RUN" = 1 ]; then
-    SAMPLE_DRY_RUN=$(cat "$RUN/release-dry-run-sup/ACCEPTED" 2>/dev/null || echo "not run")
-  else
-    SAMPLE_DRY_RUN="not run (ROUTE_A_DRY_RUN=0)"
-  fi
+  # The dry run that checked the build, as recorded when its release started.
+  SAMPLE_DRY_RUN=$(cat "$RUN/release-dry-run.result" 2>/dev/null || echo "not recorded")
   "$PY" - "$RUN_ROOT/ROUTE_A_SAMPLED.json" "$C" "$PEUS" "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA" \
     "$SAMPLE_FRACTION" "$SAMPLE_SEED" "$BASE_H5" "$BASE_SHA" "$SAMPLE_RECEIPT" "$RID" "$REL_OUT" \
     "$BUILD_FAILED_GATES" "$SAMPLE_DRY_RUN" \

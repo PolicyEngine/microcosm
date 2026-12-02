@@ -148,8 +148,10 @@ The run:
 - stops at the build record with `ROUTE_A_SAMPLED.json`, which names the
   sampled base and its sha256, the fraction and seed, the sample and its
   receipt with their sha256, the build directory and record, whether the
-  build failed its release gates, the dry run's result (or that none ran,
-  with `ROUTE_A_DRY_RUN=0`) and the memory settings. It exits 0, or 3 when the build failed its release gates.
+  build failed its release gates, the result of the dry run that checked the
+  build, as recorded in `<run>/release-dry-run.result` when its release
+  started (or that none did, with `ROUTE_A_DRY_RUN=0`), and the memory
+  settings. It exits 0, or 3 when the build failed its release gates.
 
 The release records the sample in its build record, and certification refuses
 a build whose record names a sample, so a sample build is never published. A
