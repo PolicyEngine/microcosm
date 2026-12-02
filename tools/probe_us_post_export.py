@@ -1883,6 +1883,7 @@ class ExportProbe:
         sampler=None,
         scorer_options: Mapping[str, Any] | None = None,
         post_export_pooling=None,
+        resource_plan: Mapping[str, Any] | None = None,
         load_frame: Callable[..., Any] | None = None,
         measure_entity: Callable[[str], str | None] | None = None,
         sample_rss: bool = True,
@@ -3384,23 +3385,36 @@ def reference_build_record(release_dir: Path | None) -> Path | None:
 ENGINE_STAGES = ("reform_coverage_smoke", "reform_validation", "demographics")
 
 
-def post_export_pooling_for(
+def post_export_worker_plan_for(
     stages: Sequence[str], builder=None, *, maximum_batch_size: int | None = None
 ):
-    """Certification's post-export pool for a run of ``stages``, or ``None``.
+    """Certification's post-export worker plan for a run of ``stages``, or
+    ``None``.
 
     Read from ``MICROCOSM_POST_EXPORT_WORKERS`` and this machine as
-    certification reads it (``_post_export_pooling_from_environment``), each
-    worker planned for batches of up to ``maximum_batch_size`` households
-    (the probe's ``--batch-size``), and only when an engine stage runs: a
-    probe of the frame-based stages alone starts no pool, so it runs on any
-    machine.
+    certification reads it (``_post_export_worker_plan_from_environment``),
+    each worker planned for batches of up to ``maximum_batch_size``
+    households (the probe's ``--batch-size``), and only when an engine stage
+    runs: a probe of the frame-based stages alone chooses no workers, so it
+    runs on any machine.
     """
     if not any(stage in ENGINE_STAGES for stage in stages):
         return None
-    return (builder or load_builder())._post_export_pooling_from_environment(
+    return (builder or load_builder())._post_export_worker_plan_from_environment(
         maximum_batch_size=maximum_batch_size
     )
+
+
+def post_export_pool_for(post_export_workers, builder=None):
+    """The pool ``post_export_workers`` starts, as certification starts it;
+    ``None`` without a plan, or for a serial one."""
+    if post_export_workers is None:
+        return None
+    return (builder or load_builder())._post_export_pooling(post_export_workers)
+
+
+def probe_resource_plan(post_export_workers, *, batch_size: int | None) -> dict:
+    return {}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -3551,9 +3565,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     # says serial; a bad setting, or a machine too small for one worker,
     # stops here, before the export is loaded.
     stages = tuple(stage.strip() for stage in args.stages.split(",") if stage)
-    post_export_pooling = post_export_pooling_for(
+    post_export_workers = post_export_worker_plan_for(
         stages, maximum_batch_size=args.batch_size
     )
+    post_export_pooling = post_export_pool_for(post_export_workers)
     report = probe_export(
         args.export,
         args.out,

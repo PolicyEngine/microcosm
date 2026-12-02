@@ -678,6 +678,7 @@ class LocalTelemetryEmitter:
         startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
         spool_path: Path | str | None = None,
         close_service_on_finish: bool = True,
+        resource_plan: Mapping[str, Any] | None = None,
     ) -> LocalTelemetryEmitter:
         """Start the installed emitter; a failure leaves an unavailable adapter.
 

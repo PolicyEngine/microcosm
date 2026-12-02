@@ -40,6 +40,7 @@ import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import Any
 
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
@@ -122,6 +123,7 @@ def program_telemetry(
     country_code: str = "US",
     run_kind: str = "build",
     environ: Mapping[str, str] | None = None,
+    resource_plan: Mapping[str, Any] | None = None,
 ) -> Iterator[LocalTelemetryEmitter]:
     """Start this program's emitter, and record its outcome on the way out.
 

@@ -3293,6 +3293,46 @@ def test_package_binds_the_hours_gate_to_the_packaged_bytes(
     assert build_manifest["staging_orchestration"]["max_households"] is None
 
 
+def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Tracker task 1.8 · 4: the package stage writes the plans each
+    invocation of the build kept in the checkpoint directory, so a release
+    says on what machines, and under what budget and threads, its heavy
+    stages ran."""
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    entries = [
+        {
+            "stages": ["materialize", "calibrate"],
+            "started_at": "2026-12-03T10:00:00+00:00",
+            "telemetry_run_id": "route-a.local.materialize",
+            "plan": {"schema_version": 1, "cores": 4},
+        },
+        {
+            "stages": ["qa", "finalize", "package"],
+            "started_at": "2026-12-03T12:00:00+00:00",
+            "telemetry_run_id": "route-a.local.package",
+            "plan": {"schema_version": 1, "cores": 2},
+        },
+    ]
+    expected = {"schema_version": 1, "invocations": entries}
+    (args.checkpoint_dir / "resource_plans.json").write_text(json.dumps(expected))
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("resource_plan") == expected
+    # In the build-folder layout the release manifest's build details,
+    # the plan among them, sit at its top level.
+    assert release_manifest.get("resource_plan") == expected
+
+
 def test_package_refuses_when_the_packaged_bytes_fail_the_hours_gate(
     tmp_path: Path, monkeypatch
 ) -> None:

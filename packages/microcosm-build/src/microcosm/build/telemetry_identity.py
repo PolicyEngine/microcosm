@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Mapping
 from importlib import metadata
 from platform import platform
 from typing import Any, Final
@@ -18,7 +19,9 @@ _IDENTITY_DISTRIBUTIONS: Final = (
 _GIT_IDENTITY_TIMEOUT_SECONDS: Final = 1.0
 
 
-def runtime_identity() -> dict[str, Any]:
+def runtime_identity(
+    resource_plan: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Describe source, host capacity, and installed runtime versions.
 
     ``host`` holds the machine's logical CPUs and physical memory as the

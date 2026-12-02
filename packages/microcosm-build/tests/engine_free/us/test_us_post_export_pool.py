@@ -282,20 +282,29 @@ def test_any_other_setting_is_refused(pool_module, value) -> None:
 
 def test_the_plan_says_what_it_chose_and_why(pool_module) -> None:
     plan = _plan(pool_module, 32 * GIB, 10)
+    # The workers' figures alone: the run's resource plan records the
+    # machine, the memory budget and the core limit once, beside them
+    # (tracker task 1.8 · 4).
     assert plan.record() == {
         "mode": "pooled",
         "chosen_by": "formula",
         "workers": 2,
-        "total_memory_bytes": 32 * GIB,
-        "usable_cores": 10,
         "maximum_batch_size": None,
         "worker_peak_bytes": 8 * GIB,
-        "budget_bytes": 24 * GIB,
-        "memory_budget": "0.75",
-        "max_cores": None,
         "planned_peak_bytes": 22 * GIB,
         "memory_cap_bytes": 9 * GIB,
         "max_units_per_worker": 2,
+    }
+    serial = _plan(pool_module, 32 * GIB, 10, "serial")
+    assert serial.record() == {
+        "mode": "serial",
+        "chosen_by": f"{VARIABLE}=serial",
+        "workers": None,
+        "maximum_batch_size": None,
+        "worker_peak_bytes": 8 * GIB,
+        "planned_peak_bytes": None,
+        "memory_cap_bytes": None,
+        "max_units_per_worker": None,
     }
     line = plan.describe()
     for text in ("2 pool workers", "formula", "22.00 GiB", "24.00 GiB", "9.00 GiB"):

@@ -452,6 +452,7 @@ from microcosm.build.us_runtime.post_export_pool import (
     PostExportUnit,
     PostExportUnitFailure,
     PostExportUnitResult,
+    PostExportWorkerPlan,
     PostExportWorkersError,
     plan_post_export_workers,
     score_post_export_unit,
@@ -7452,13 +7453,13 @@ class _PostExportPooling:
         self.resources = None if resources is None else dict(resources)
 
 
-def _post_export_pooling_from_environment(
+def _post_export_worker_plan_from_environment(
     environment: Mapping[str, str] = os.environ,
     *,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
     maximum_batch_size: int | None = None,
-) -> _PostExportPooling | None:
+) -> PostExportWorkerPlan:
     """The post-export pool for this machine and ``MICROCOSM_POST_EXPORT_WORKERS``.
 
     Pooled scoring is the default, with the worker count and limits of
@@ -7482,11 +7483,26 @@ def _post_export_pooling_from_environment(
     except PostExportWorkersError as error:
         raise SystemExit(str(error)) from None
     print(plan.describe(), flush=True)
+    return plan
+
+
+def _post_export_pooling(plan: PostExportWorkerPlan) -> _PostExportPooling | None:
+    """The post-export pool ``plan`` starts; ``None`` when it scores serially."""
     if plan.serial:
         return None
     return _PostExportPooling(
         plan.pool_settings(), chosen_by=plan.chosen_by, resources=plan.record()
     )
+
+
+def _release_resource_plan(
+    budget,
+    *,
+    options,
+    maximum_microsim_batch_size: int | None,
+    post_export_workers: PostExportWorkerPlan | None = None,
+) -> dict[str, object]:
+    return {}
 
 
 def _recorded_maximum_batch_size(record) -> int | None:
@@ -13456,6 +13472,7 @@ def _build_manifests(
     built_at: str | None = None,
     runtime_versions: Mapping[str, str] | None = None,
     certification: Mapping[str, object] | None = None,
+    resource_plan: Mapping[str, object] | None = None,
 ) -> None:
     dataset_path = artifact_root / dataset_filename
     calibration_path = artifact_root / calibration_filename
@@ -16183,6 +16200,7 @@ def _us_build_record(
     medicaid_take_up_diagnostics: Mapping[str, object],
     snap_state_take_up_diagnostics: Mapping[str, object],
     timing: Mapping[str, object],
+    resource_plan: Mapping[str, object],
     staging: Mapping[str, object],
     staging_settings: Mapping[str, object],
 ) -> dict[str, object]:
@@ -17065,9 +17083,10 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
     _refuse_reusing_a_certified_build(record.release_root)
     # Pooled post-export scoring is the default; a bad setting, or a machine
     # too small for one worker, stops here, before the build is placed.
-    post_export_pooling = _post_export_pooling_from_environment(
+    post_export_workers = _post_export_worker_plan_from_environment(
         maximum_batch_size=_recorded_maximum_batch_size(record)
     )
+    post_export_pooling = _post_export_pooling(post_export_workers)
     certification = _Certification(
         evidence_release=args.evidence_release,
         owner_patterns=owner_patterns,
@@ -21604,6 +21623,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             medicaid_take_up_diagnostics=medicaid_take_up_diagnostics,
             snap_state_take_up_diagnostics=snap_state_take_up_diagnostics,
             timing=timing,
+            resource_plan={},
             staging=_staging_manifest_block(telemetry),
             staging_settings={
                 "no_staging": bool(args.no_staging),

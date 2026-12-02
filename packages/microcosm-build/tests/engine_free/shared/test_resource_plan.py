@@ -1,0 +1,266 @@
+"""The resource plan a US build command runs under (tracker task 1.8 · 4)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from microcosm.build import host_resources, resource_plan
+from test_support.paths import paths_for
+
+GIB = 2**30
+TOOLS = paths_for("microcosm-build").repository / "tools"
+THREAD_NAMES = (
+    "MICROCOSM_THREADS",
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLIS_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "LOKY_MAX_CPU_COUNT",
+    "NUMEXPR_MAX_THREADS",
+)
+QRF_VARIABLES = ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS")
+
+
+@pytest.fixture(autouse=True)
+def _no_qrf_settings(monkeypatch) -> None:
+    for name in QRF_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def _budget(environment: dict[str, str]) -> host_resources.ResourceBudget:
+    return host_resources.resource_budget(
+        environment, total_memory_bytes=32 * GIB, usable_cores=6
+    )
+
+
+def test_a_plan_records_the_machine_the_budget_and_where_each_setting_came_from(
+    monkeypatch,
+) -> None:
+    # joblib.cpu_count() is at most LOKY_MAX_CPU_COUNT, so one on any machine.
+    monkeypatch.setenv("LOKY_MAX_CPU_COUNT", "1")
+    environment = {
+        "MICROCOSM_MEMORY_BUDGET": "24GiB",
+        "MICROCOSM_MAX_CORES": "4",
+        "MICROCOSM_THREADS": "4",
+        "OMP_NUM_THREADS": "4",
+        "OPENBLAS_NUM_THREADS": "4",
+        "LOKY_MAX_CPU_COUNT": "4",
+    }
+    # --memory-budget was given on the command line and copied into its
+    # variable; MICROCOSM_MAX_CORES came from the environment alone.
+    options = SimpleNamespace(memory_budget="24GiB", max_cores=None)
+    plan = resource_plan.resource_plan(
+        _budget(environment),
+        options=options,
+        environment=environment,
+        batch_size=resource_plan.BatchSize("--hh-chunk", 40_000),
+    )
+    assert plan.get("schema_version") == 1
+    assert plan["machine"] == {
+        "total_memory_bytes": 32 * GIB,
+        "memory_source": "given",
+        "usable_cores": 6,
+        "cores_source": "given",
+    }
+    assert plan["memory_budget"] == {
+        "setting": "24GiB",
+        "bytes": 24 * GIB,
+        "source": "--memory-budget",
+    }
+    assert plan["max_cores"] == {"setting": 4, "source": "MICROCOSM_MAX_CORES"}
+    assert plan["cores"] == 4
+    assert plan["threads"] == {name: environment.get(name) for name in THREAD_NAMES}
+    assert plan["batch_size"] == {"option": "--hh-chunk", "value": 40_000}
+    # The QRF sizes its workers from joblib.cpu_count(), which
+    # LOKY_MAX_CPU_COUNT limits.
+    assert plan["qrf"] == {
+        "POPULACE_FIT_N_JOBS": {"configured": None, "resolved": -1},
+        "POPULACE_FIT_PREDICT_WORKERS": {
+            "configured": None,
+            "resolved": 1,
+            "resolution": "joblib_cpu_count_fallback",
+        },
+    }
+    assert "post_export_workers" not in plan
+
+
+def test_a_plan_without_settings_records_the_defaults() -> None:
+    plan = resource_plan.resource_plan(_budget({}), options=None, environment={})
+    assert plan.get("memory_budget") == {
+        "setting": "0.75",
+        "bytes": 24 * GIB,
+        "source": "default",
+    }
+    assert plan["max_cores"] == {"setting": None, "source": "default"}
+    assert plan["cores"] == 6
+    assert plan["threads"] == dict.fromkeys(THREAD_NAMES)
+    assert plan["batch_size"] is None
+
+
+def test_the_plan_records_a_qrf_override_and_a_setting_the_qrf_refuses(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "3")
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
+    plan = resource_plan.resource_plan(_budget({}), environment={})
+    assert plan.get("qrf") == {
+        "POPULACE_FIT_N_JOBS": {"configured": "2", "resolved": 2},
+        "POPULACE_FIT_PREDICT_WORKERS": {
+            "configured": "3",
+            "resolved": 3,
+            "resolution": "environment_override",
+        },
+    }
+    # The plan never stops a build: the QRF refuses the setting when it runs.
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "zero")
+    refused = resource_plan.resource_plan(_budget({}), environment={})["qrf"]
+    assert set(refused) == {"error"}
+    assert "POPULACE_FIT_N_JOBS" in refused["error"]
+
+
+def test_a_plan_carries_the_post_export_workers_it_is_given() -> None:
+    workers = {"mode": "serial", "chosen_by": "MICROCOSM_POST_EXPORT_WORKERS=serial"}
+    plan = resource_plan.resource_plan(
+        _budget({}), environment={}, post_export_workers=workers
+    )
+    assert plan.get("post_export_workers") == workers
+
+
+def test_the_thread_variables_are_the_ones_the_build_commands_fill(
+    monkeypatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(TOOLS))
+    specification = importlib.util.spec_from_file_location(
+        "us_build_thread_environment_for_plan_test",
+        TOOLS / "us_build_thread_environment.py",
+    )
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    assert resource_plan.THREAD_SETTING == module.THREAD_SETTING
+    assert resource_plan.THREAD_VARIABLES == (
+        *module.FILLED_VARIABLES,
+        module.NUMEXPR_MAXIMUM_VARIABLE,
+    )
+
+
+def test_a_full_plan_fits_in_the_first_telemetry_event(monkeypatch) -> None:
+    """The emitter keeps a first event's details within 8,192 bytes and drops
+    nested objects first, so the plan stays well within that."""
+    for name in THREAD_NAMES:
+        monkeypatch.setenv(name, "128")
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "128")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "128")
+    workers = {
+        "mode": "pooled",
+        "chosen_by": "MICROCOSM_POST_EXPORT_WORKERS=128",
+        "workers": 128,
+        "maximum_batch_size": 2_000_000,
+        "worker_peak_bytes": 8 * GIB,
+        "planned_peak_bytes": 1_030 * GIB,
+        "memory_cap_bytes": 1_024 * GIB,
+        "max_units_per_worker": 2,
+    }
+    plan = resource_plan.resource_plan(
+        host_resources.resource_budget(
+            {"MICROCOSM_MEMORY_BUDGET": "1536.125GiB", "MICROCOSM_MAX_CORES": "128"},
+            total_memory_bytes=2048 * GIB,
+            usable_cores=256,
+        ),
+        options=SimpleNamespace(memory_budget="1536.125GiB", max_cores="128"),
+        batch_size=resource_plan.BatchSize("--maximum-microsim-batch-size", 2_000_000),
+        post_export_workers=workers,
+    )
+    assert len(json.dumps(plan, separators=(",", ":"))) <= 2_048
+
+
+# --------------------------------------------------------------------------- #
+# One entry per invocation                                                     #
+# --------------------------------------------------------------------------- #
+
+
+def _entry(stages, plan_label):
+    return {
+        "stages": list(stages),
+        "started_at": f"{plan_label}-start",
+        "telemetry_run_id": f"{plan_label}-run",
+        "plan": {"label": plan_label},
+    }
+
+
+def test_each_stage_keeps_the_plan_of_the_invocation_that_ran_it_last() -> None:
+    materialize = _entry(["materialize"], "first")
+    calibrate = _entry(["calibrate"], "second")
+    rerun = _entry(["materialize"], "third")
+    entries = resource_plan.merged_invocations([materialize, calibrate], rerun)
+    assert entries == [calibrate, rerun]
+    # An invocation that ran two stages keeps the one no later run took.
+    both = _entry(["materialize", "calibrate"], "first")
+    assert resource_plan.merged_invocations([both], calibrate) == [
+        {**both, "stages": ["materialize"]},
+        calibrate,
+    ]
+
+
+def test_recording_an_invocation_writes_the_plans_file(tmp_path: Path) -> None:
+    path = tmp_path / "checkpoints" / "resource_plans.json"
+    assert resource_plan.read_invocation_plans(path) == []
+    plan = {"schema_version": 1, "cores": 6}
+    entries = resource_plan.record_invocation_plan(
+        path,
+        plan,
+        stages=("materialize", "calibrate"),
+        telemetry_run_id="route-a.local.materialize",
+        started_at="2026-12-03T10:00:00+00:00",
+    )
+    expected = {
+        "stages": ["materialize", "calibrate"],
+        "started_at": "2026-12-03T10:00:00+00:00",
+        "telemetry_run_id": "route-a.local.materialize",
+        "plan": plan,
+    }
+    assert entries == [expected]
+    assert json.loads(path.read_text()) == {
+        "schema_version": 1,
+        "invocations": [expected],
+    }
+    assert resource_plan.invocation_plans(entries) == {
+        "schema_version": 1,
+        "invocations": [expected],
+    }
+    later = resource_plan.record_invocation_plan(path, {"cores": 2}, stages=["package"])
+    assert [entry["stages"] for entry in later] == [
+        ["materialize", "calibrate"],
+        ["package"],
+    ]
+    assert later[1]["telemetry_run_id"] is None
+    assert later[1]["started_at"]
+    assert resource_plan.read_invocation_plans(path) == later
+    assert not list(path.parent.glob(".*.tmp"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{",
+        "[]",
+        json.dumps({"schema_version": 2, "invocations": []}),
+        json.dumps({"schema_version": 1, "invocations": [{"stages": "qa"}]}),
+    ],
+    ids=["not JSON", "a list", "another schema", "stages not a list"],
+)
+def test_a_damaged_plans_file_is_replaced_with_a_warning(
+    tmp_path: Path, capsys, text: str
+) -> None:
+    path = tmp_path / "resource_plans.json"
+    path.write_text(text)
+    entries = resource_plan.record_invocation_plan(path, {"cores": 1}, stages=["qa"])
+    assert [entry["stages"] for entry in entries] == [["qa"]]
+    assert "replaced" in capsys.readouterr().err
+    assert json.loads(path.read_text())["invocations"] == entries
