@@ -499,6 +499,70 @@ def test_every_degraded_mode_handler_records_a_gate_kept_from_running(
 ATTAINMENT_ENTRY = "us_national_cps_educational_attainment"
 
 
+def _main_statement_calling(release, function: str) -> ast.stmt:
+    """The one top-level statement of ``_main`` that calls ``function``."""
+
+    tree = ast.parse(Path(release.__file__).read_text(encoding="utf-8"))
+    (main,) = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    ]
+    (statement,) = [
+        node
+        for node in main.body
+        if any(
+            isinstance(call, ast.Call) and ast.unparse(call.func) == function
+            for call in ast.walk(node)
+        )
+    ]
+    return statement
+
+
+def test_a_dry_run_without_the_flag_saves_the_attainment_entry_not_run(
+    tmp_path, release
+) -> None:
+    """Review of #1356: runs ``_main``'s own call of the stage in a dry run
+    without the flag, and reads the entry back from the comparison the dry
+    run saves. Deleting the call from ``_main`` fails this test."""
+
+    report = tmp_path / "dry" / "gates.json"
+    args = _args(
+        tmp_path, dry_run_gates_report=report, cps_educational_attainment=False
+    )
+    statement = _main_statement_calling(
+        release, "_cps_educational_attainment_stage_if_requested"
+    )
+    assert ast.unparse(statement).startswith(
+        "base_frame = _cps_educational_attainment_stage_if_requested(base_frame,"
+    )
+    release._start_national_gate_shadow(args, release_id="microcosm-us-test")
+    base_frame = object()
+    namespace = {
+        **vars(release),
+        "args": args,
+        "telemetry": None,
+        "release_dir": tmp_path / "build",
+        "dry_run": object(),
+        "base_frame": base_frame,
+    }
+    exec(
+        compile(ast.Module(body=[statement], type_ignores=[]), "_main", "exec"),
+        namespace,
+    )
+    assert namespace["base_frame"] is base_frame
+    release._finish_national_gate_shadow(stopped_at="dry run: attainment test")
+
+    payload = _comparison(tmp_path / "dry" / "gates.gate_battery_shadow")
+    assert payload["stopped_at"] == "dry run: attainment test"
+    (entry,) = [item for item in payload["entries"] if item["id"] == ATTAINMENT_ENTRY]
+    assert entry["battery"]["status"] == GateStatus.EVIDENCE_ABSENT.value
+    assert "--cps-educational-attainment" in entry["legacy"]["reason"]
+    assert entry["match"] is True
+    assert ATTAINMENT_ENTRY not in payload["not_observed"]
+    assert not (tmp_path / "build").exists()
+
+
 def test_a_build_without_the_attainment_flag_records_its_gate_not_run(
     tmp_path, release
 ) -> None:
@@ -550,7 +614,7 @@ def test_the_attainment_stage_gates_beside_its_battery_entry(
         ),
     )
     release._start_national_gate_shadow(_args(tmp_path), release_id="microcosm-us-test")
-    args = SimpleNamespace(cps_educational_attainment=True, asec_attainment_source=[])
+    args = SimpleNamespace(cps_educational_attainment=True, attainment_asec_source=[])
     if passed:
         assert (
             release._cps_educational_attainment_stage_if_requested(

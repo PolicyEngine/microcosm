@@ -20,6 +20,10 @@ from microcosm.build.us_runtime.acs_transfer import (
 )
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.educational_attainment import (
+    BACHELORS_DEGREE,
+    HIGH_SCHOOL_GRADUATE,
+    NOT_IN_UNIVERSE,
+    SOME_COLLEGE_NO_DEGREE,
     US_ASEC_ATTAINMENT_SOURCE_COLUMN,
     US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
 )
@@ -782,10 +786,10 @@ def test__given_a_base_with_the_attainment_columns__then_the_pool_leaves_them_ou
     base = _base_donor_frame()
     a_hga = [43, 39, 40, 0]
     classes = [
-        "bachelors_degree",
-        "high_school_graduate",
-        "some_college_no_degree",
-        "not_in_universe",
+        BACHELORS_DEGREE,
+        HIGH_SCHOOL_GRADUATE,
+        SOME_COLLEGE_NO_DEGREE,
+        NOT_IN_UNIVERSE,
     ]
     base.person[US_ASEC_ATTAINMENT_SOURCE_COLUMN] = a_hga
     base.person[US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN] = classes

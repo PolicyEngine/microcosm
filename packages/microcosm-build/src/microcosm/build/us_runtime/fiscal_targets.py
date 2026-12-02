@@ -31,7 +31,6 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
     translate_congressional_district_facts_to_current_vintage,
 )
 from microcosm.build.us_runtime.educational_attainment import (
-    S1501_ATTAINMENT_CATEGORY_CLASSES,
     S1501_BINDING_UNIVERSE,
     US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
     US_EDUCATIONAL_ATTAINMENT_CLASSES,
@@ -98,6 +97,7 @@ __all__ = [
     "US_STATE_INCOME_TAX_TARGET_REFERENCES",
     "SimpleTaxExpenditureReform",
     "compile_us_fiscal_target_registry",
+    "require_complete_us_s1501_attainment_cells",
     "us_fiscal_target_exclusion_receipt",
 ]
 
@@ -381,6 +381,7 @@ def compile_us_fiscal_target_registry(
     age_targets: bool = False,
     allow_unaged_dollar_targets: bool = False,
     student_loan_targets: bool = False,
+    attainment_targets: bool = False,
 ) -> TargetRegistry:
     """Resolve US fiscal targets from an external Ledger fact feed.
 
@@ -409,6 +410,13 @@ def compile_us_fiscal_target_registry(
             a build that carries those columns can materialize the targets,
             so the release tool sets this with ``--scf-education-debt``;
             otherwise the facts are inert.
+        attainment_targets: Bind the ACS S1501 state attainment cells to the
+            auxiliary ``cps_educational_attainment`` person column
+            (microcosm#297). Only a build that carries the column can
+            materialize them, so the release tool sets this with
+            ``--cps-educational-attainment``; otherwise the facts are inert.
+            The release tool then holds the compiled cells to the reviewed
+            set (:func:`require_complete_us_s1501_attainment_cells`).
     """
     materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
     if congressional_district_vintage_crosswalk is not None:
@@ -428,10 +436,17 @@ def compile_us_fiscal_target_registry(
     if age_targets:
         check_restamps_stay_out_of_aging_indexes(materialized_facts, restamps)
     references = (
-        *_dynamic_us_fiscal_target_references(
-            materialized_facts,
-            target_period=target_period,
-            restamps=restamps,
+        *(
+            reference
+            for reference in _dynamic_us_fiscal_target_references(
+                materialized_facts,
+                target_period=target_period,
+                restamps=restamps,
+            )
+            # The S1501 cells bind the attainment stage's column, so only a
+            # build that runs the stage compiles them (microcosm#297).
+            if attainment_targets
+            or reference.family != US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
         ),
         *_references_for_target_period(
             US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES,
@@ -498,6 +513,48 @@ def compile_us_fiscal_target_registry(
     # loads a frame or runs the engine (microcosm#1728).
     require_declared_us_target_levels(registry.specs)
     return registry
+
+
+def require_complete_us_s1501_attainment_cells(specs: Iterable[object]) -> None:
+    """Refuse a compile that binds some, but not all, reviewed S1501 cells.
+
+    The reviewed set is the seven 25-and-over classes in each of the 50 states
+    and DC: 357 cells (microcosm#297). The target-parity family id cannot
+    check it: ``us_target_family_id`` files every S1501 fact under
+    ``census_acs.acs1_<year>`` with any other ACS table of that year, and a
+    family counts as present on one compiled row. A feed without S1501 facts
+    compiles none, which passes. The release tool runs this on every
+    ``--cps-educational-attainment`` compile.
+    """
+
+    cells: dict[tuple[str, str], int] = {}
+    for spec in specs:
+        if getattr(spec, "family", None) != US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY:
+            continue
+        metadata = spec.metadata
+        cell = (
+            str(metadata.get("state_fips", "")),
+            str(metadata.get("educational_attainment_category", "")),
+        )
+        cells[cell] = cells.get(cell, 0) + 1
+    if not cells:
+        return
+    reviewed = {
+        (state_fips, label)
+        for state_fips in US_STATE_FIPS_TO_POSTAL
+        for label in US_EDUCATIONAL_ATTAINMENT_CLASSES
+    }
+    missing = sorted(reviewed - set(cells))
+    unreviewed = sorted(set(cells) - reviewed)
+    repeated = sorted(cell for cell, count in cells.items() if count > 1)
+    if missing or unreviewed or repeated:
+        raise ValueError(
+            "The compiled ACS S1501 attainment cells are not the reviewed "
+            f"{len(reviewed)} (the seven 25-and-over classes in each of the 50 "
+            f"states and DC): {len(missing)} missing, e.g. {missing[:5]}; "
+            f"{len(unreviewed)} unreviewed, e.g. {unreviewed[:5]}; "
+            f"{len(repeated)} bound more than once, e.g. {repeated[:5]}."
+        )
 
 
 def us_fiscal_target_exclusion_receipt(
@@ -2507,6 +2564,19 @@ def _dynamic_target_key(fact: object) -> tuple[str, ...]:
     model_target_key = _model_target_key(fact)
     if model_target_key is not None:
         return model_target_key
+    s1501 = _s1501_state_attainment_record_set(fact)
+    if s1501 is not None:
+        # The record set names its ACS year (``acs1_2024``), which
+        # ``_is_period_token`` does not strip, so without this key two
+        # vintages of one cell would both bind (microcosm#297 review).
+        return (
+            "census_acs",
+            "s1501_state_attainment",
+            s1501["universe"],
+            s1501["fips"],
+            _str_at(fact, "layout", "groupby_value_id"),
+            _measure_id(fact),
+        )
     return (
         _source_name(fact),
         _measure_id(fact),
@@ -3188,9 +3258,10 @@ def _acs_attainment_reference_from_fact(
     which the fact-to-target doctrine admits (docs/us-fact-to-target.md); no
     tax-benefit quantity is involved. Returns ``None``, by design, for:
 
-    - the universe ``Total`` rows: the population level by state and age
-      binds from Census PEP, so a second, ACS-weighted level would only fight
-      it;
+    - the universe ``Total`` rows, recognized only as the package writes them
+      (``table_record_kind`` ``total``, group-by value ``all``, no attainment
+      constraint): the population level by state and age binds from Census
+      PEP, so a second, ACS-weighted level would only fight it;
     - the 18-to-24 universe: the ACS counts college students living in
       dormitories in the state of their college (group quarters), while the
       CPS counts them in their parents' household, so state cells at those
@@ -3198,8 +3269,11 @@ def _acs_attainment_reference_from_fact(
       held out;
     - Puerto Rico and any geography outside the 50 states and DC.
 
-    A detail row whose category, age band or measure is not the reviewed one
-    raises rather than drops, so a changed package cannot bind silently wrong.
+    A row whose state, record kind, category, age band or measure is not the
+    reviewed one raises rather than drops, so a changed package cannot bind
+    silently wrong: the state its geography names must be the one its record
+    set names, a row without an attainment constraint must be an explicit
+    total, and the 25-and-over universe binds only the seven single classes.
     """
 
     match = _s1501_state_attainment_record_set(fact)
@@ -3209,19 +3283,42 @@ def _acs_attainment_reference_from_fact(
         return None
     if _geography_level(fact) != "state":
         return None
-    state_fips = _state_fips(fact)
-    if state_fips is None:
-        return None
     source_record_id = _source_record_id(fact)
     if not source_record_id:
         return None
+    geography_fips = _geography_id(fact).removeprefix("0400000US")
+    if geography_fips != match["fips"]:
+        raise ValueError(
+            f"S1501 fact {source_record_id} names state {geography_fips!r} in its "
+            f"geography ({_geography_id(fact)!r}) but {match['fips']!r} in its "
+            "record set."
+        )
+    state_fips = _state_fips(fact)
+    if state_fips is None:
+        return None
+    record_kind = _str_at(fact, "layout", "table_record_kind")
     categories = [
         _str_at(row, "value")
         for row in _constraint_rows(fact)
         if _str_at(row, "variable") == "educational_attainment"
     ]
     if not categories:
-        return None
+        if (
+            record_kind == "total"
+            and _str_at(fact, "layout", "groupby_value_id") == "all"
+        ):
+            return None
+        raise ValueError(
+            f"S1501 fact {source_record_id} declares no educational_attainment "
+            "constraint but is not the universe total row (table_record_kind "
+            f"{record_kind!r}, groupby_value_id "
+            f"{_str_at(fact, 'layout', 'groupby_value_id')!r})."
+        )
+    if record_kind != "detail":
+        raise ValueError(
+            f"S1501 fact {source_record_id} declares educational_attainment but "
+            f"has table_record_kind {record_kind!r}, not 'detail'."
+        )
     if len(categories) != 1 or any(
         _str_at(row, "operator") != "=="
         for row in _constraint_rows(fact)
@@ -3232,12 +3329,15 @@ def _acs_attainment_reference_from_fact(
             "other than as one equality constraint."
         )
     category = categories[0]
-    classes = S1501_ATTAINMENT_CATEGORY_CLASSES.get(category)
-    if classes is None:
+    if category not in US_EDUCATIONAL_ATTAINMENT_CLASSES:
+        # The 18-to-24 universe's merged categories (``bachelors_degree_or_
+        # higher`` and the like) are not reviewed for the 25-and-over cells.
         raise ValueError(
-            f"S1501 fact {source_record_id} has unreviewed attainment category "
-            f"{category!r}; reviewed: {sorted(S1501_ATTAINMENT_CATEGORY_CLASSES)}."
+            f"S1501 fact {source_record_id} has attainment category {category!r}, "
+            "not one of the seven 25-and-over classes "
+            f"{list(US_EDUCATIONAL_ATTAINMENT_CLASSES)}."
         )
+    classes = frozenset({category})
     if _measure_id(fact) != "population":
         raise ValueError(
             f"S1501 fact {source_record_id} has measure {_measure_id(fact)!r}, "

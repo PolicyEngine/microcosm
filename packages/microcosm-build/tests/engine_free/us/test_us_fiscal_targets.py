@@ -1816,7 +1816,9 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
     )
     # No knob reads the artifact's record count. student_loan_targets says
     # whether the build carries the SCF education-debt columns the FSA
-    # family binds (microcosm#1074), which is the same at every scale.
+    # family binds (microcosm#1074), and attainment_targets whether it carries
+    # the attainment class the S1501 cells bind (microcosm#297); each is the
+    # same at every scale.
     assert set(inspect.signature(compile_us_fiscal_target_registry).parameters) == {
         "facts",
         "target_period",
@@ -1824,6 +1826,7 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
         "age_targets",
         "allow_unaged_dollar_targets",
         "student_loan_targets",
+        "attainment_targets",
     }
 
 

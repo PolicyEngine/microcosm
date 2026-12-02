@@ -12,12 +12,15 @@ run's files back into this checkout. Inputs:
   pooled income years (asecpub23/24/25csv.zip, the pins in
   ``microcosm.build.us_runtime.education_assistance_source``);
 - the ACS 2024 1-year S1501 state attainment facts, built with
-  ``chronicle build-bundle`` from the DRAFT Chronicle package
-  ``packages/census/acs_s1501_state_2024``. TEMPORARY: PolicyEngine/chronicle#347
-  is unmerged, so the package is read from the author's fork at a pinned
-  commit (CHRONICLE_DRAFT below) and the facts are checked against the digest
-  of a local build. Nothing in the repository pins the fork; replace this input
-  with the pinned US feed once #347 merges and the feed is re-pinned.
+  ``chronicle build-bundle`` from the Chronicle package
+  ``packages/census/acs_s1501_state_2024`` as the author's fork had it at a
+  pinned commit (CHRONICLE_DRAFT below), the commit the committed receipt used.
+  PolicyEngine/chronicle#347 merged the package on 2026-10-22, after this
+  runner was written; the runner keeps the fork commit so its facts are the
+  receipt's. The built facts must hash to CHRONICLE_DRAFT["facts_sha256"], the
+  digest a local build at that commit gives and the receipt records, and a
+  cached copy is reused only if it still does. Replace this input with the
+  pinned US feed once the feed is re-pinned with the S1501 record sets.
 
     export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
     modal run experiments/modal_297.py::preflight --commit <sha>
@@ -78,19 +81,27 @@ ASEC_ARCHIVES = {
         "318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b",
     ),
 }
-#: TEMPORARY (PolicyEngine/chronicle#347, unmerged): the draft S1501 package on
-#: the author's fork, at the head that also carries the raw files on R2. The facts are rebuilt here with that commit's own lock
-#: (`chronicle build-bundle --year 2024 --source <package>`), cached under
-#: their digest, and the receipt checks every value against the raw Census
-#: response the package pins.
+#: The S1501 package on the author's fork, at the head that also carries the raw
+#: files on R2 (PolicyEngine/chronicle#347 merged the package on 2026-10-22).
+#: The facts are rebuilt here with that commit's own lock
+#: (`chronicle build-bundle --year 2024 --source <package>`) and must hash to
+#: ``facts_sha256``; the receipt then checks every compiled value against the
+#: raw Census response the package pins.
 CHRONICLE_DRAFT = {
     "repo_url": "https://github.com/DTrim99/chronicle.git",
     "commit": "81e3f986ccc47571a427a4adda8d4b49560d03bf",
     "package": "packages/census/acs_s1501_state_2024",
     "raw": "db/data/census/acs_s1501_state_2024/acs_S1501_state_2024.json",
     "raw_sha256": "84fff08c9d2793a90f2326eb68ae8ba4d5e18957899fc8cdda015d26520f73a4",
+    #: consumer_facts.jsonl as `chronicle build-bundle` writes it at `commit`:
+    #: 676 facts, 52 jurisdictions x 13 rows (reproduced locally 2026-12-02,
+    #: and recorded in experiments/receipts/297-cps-educational-attainment-s1501.json).
+    "facts_sha256": "97a049688b7f84cad3c9c2da97e50d1dc491a142584e423f24b8a46dd80e5cd4",
     "year": 2024,
-    "label": "TEMPORARY draft input: PolicyEngine/chronicle#347 (fork DTrim99/chronicle)",
+    "label": (
+        "draft package from the author's fork at a pinned commit "
+        "(PolicyEngine/chronicle#347 merged it on 2026-10-22)"
+    ),
 }
 _TESTS = "packages/microcosm-build/tests"
 #: step -> commands. A part "glob:<pattern>" expands to the sorted matches.
@@ -259,7 +270,9 @@ def _s1501_facts() -> tuple[Path, Path]:
     root = CACHE / "s1501" / CHRONICLE_DRAFT["commit"]
     facts = root / "consumer_facts.jsonl"
     raw = root / "acs_S1501_state_2024.json"
-    if facts.exists() and _verified(raw, CHRONICLE_DRAFT["raw_sha256"]):
+    if _verified(facts, CHRONICLE_DRAFT["facts_sha256"]) and _verified(
+        raw, CHRONICLE_DRAFT["raw_sha256"]
+    ):
         return facts, raw
     _clone(CHRONICLE_DRAFT["repo_url"], CHRONICLE_DRAFT["commit"], CHRONICLE)
     env = _uv_env(CHRONICLE_VENV)
@@ -285,9 +298,15 @@ def _s1501_facts() -> tuple[Path, Path]:
     source_raw = CHRONICLE / CHRONICLE_DRAFT["raw"]
     if not _verified(source_raw, CHRONICLE_DRAFT["raw_sha256"]):
         raise RuntimeError("draft S1501 raw Census response sha256 mismatch")
+    built = out / "consumer_facts.jsonl"
+    if not _verified(built, CHRONICLE_DRAFT["facts_sha256"]):
+        raise RuntimeError(
+            "S1501 consumer facts sha256 mismatch: the build at "
+            f"{CHRONICLE_DRAFT['commit']} no longer gives the pinned facts"
+        )
     root.mkdir(parents=True, exist_ok=True)
     raw.write_bytes(source_raw.read_bytes())
-    facts.write_bytes((out / "consumer_facts.jsonl").read_bytes())
+    facts.write_bytes(built.read_bytes())
     return facts, raw
 
 

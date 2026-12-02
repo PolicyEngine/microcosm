@@ -338,8 +338,13 @@ package `census/acs_s1501_state_2024`).
   Census PEP binds population by state and age. The 18-to-24 universe stays
   unbound too: the ACS counts dormitory residents in the state of their
   college, and the CPS counts them in their parents' household. Puerto Rico
-  is outside the model. A detail row whose category, age band or measure is
-  not the reviewed one raises.
+  is outside the model. A row whose state, record kind, category, age band or
+  measure is not the reviewed one raises: the geography's state must be the
+  record set's, a row without an attainment constraint must be an explicit
+  total (`table_record_kind` `total`, group-by value `all`), and the
+  25-and-over universe binds only the seven single classes, not the 18-to-24
+  universe's merged ones. Each cell binds one vintage, the latest not after
+  the build period.
 - **The column.** Each row counts persons in its age band whose auxiliary
   `cps_educational_attainment` class is the row's
   (`microcosm.build.us_runtime.educational_attainment`; family
@@ -364,10 +369,17 @@ package `census/acs_s1501_state_2024`).
   `less_than_9th_grade` cells are also thin in small states. The receipt
   measures both; the re-pin review decides whether to bind the seven cells
   or merged ones.
+- **Opt-in.** Only a build with `--cps-educational-attainment` compiles the
+  rows (`compile_us_fiscal_target_registry(attainment_targets=True)`), as only
+  a `--scf-education-debt` build compiles the FSA portfolio, whatever the base
+  carries. Such a compile binds either no cell or all 357 reviewed ones
+  (`require_complete_us_s1501_attainment_cells`). The family stays off the
+  one-surface target-parity contract, like FSA's.
 - **Feed.** The pinned feed carries no S1501 facts. When the re-pinned feed
-  adds them, regenerate the parity manifest, which then declares
-  `census_acs.acs1_2024` compiled. A release that compiles them must also
-  run with `--cps-educational-attainment`.
+  adds them, regenerate the parity manifest:
+  `tools/build_us_target_parity_manifest.py` already declares
+  `census_acs.acs1_2024` an `off_by_default` reviewed exclusion, unless another
+  2024 ACS table in the feed compiles by default.
 
 ## 4. Keep the exclusion register honest
 

@@ -5462,8 +5462,8 @@
     "max_abs_partition_gap": 0.0,
     "raw_sha256": "84fff08c9d2793a90f2326eb68ae8ba4d5e18957899fc8cdda015d26520f73a4",
     "raw_value_mismatches": [],
-    "source": "https://github.com/DTrim99/chronicle.git@81e3f986ccc47571a427a4adda8d4b49560d03bf:packages/census/acs_s1501_state_2024 (TEMPORARY draft input: PolicyEngine/chronicle#347 (fork DTrim99/chronicle))",
-    "status": "TEMPORARY draft input: PolicyEngine/chronicle#347 is unmerged"
+    "source": "https://github.com/DTrim99/chronicle.git@81e3f986ccc47571a427a4adda8d4b49560d03bf:packages/census/acs_s1501_state_2024 (draft package from the author's fork at a pinned commit (PolicyEngine/chronicle#347 merged it on 2026-10-22))",
+    "status": "draft package from the author's fork at a pinned commit (PolicyEngine/chronicle#347 merged it on 2026-10-22)"
   },
   "schema_version": 1,
   "sidecar": {

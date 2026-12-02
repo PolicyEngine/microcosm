@@ -15,10 +15,13 @@ materializer. It writes:
   of the release, so an analysis can join the column now. The sidecar is build
   evidence, not a release, and is not committed.
 
-The S1501 facts are a TEMPORARY draft input (PolicyEngine/chronicle#347,
-unmerged); ``--s1501-raw`` is the Census response that package pins, and every
-compiled value is checked against it. Nothing here publishes, stages or
-certifies anything.
+The S1501 facts come from PolicyEngine/chronicle#347's package as the
+author's fork had it at the commit ``experiments/modal_297.py`` pins (the pull
+request merged on 2026-10-22); ``--s1501-raw`` is the Census response that
+package pins, and every compiled value is checked against it. The script writes
+the receipt either way, then exits nonzero if a compiled value differs from the
+raw response or the stage's signal gate failed. Nothing here publishes, stages
+or certifies anything.
 
     python experiments/build_297_attainment_receipt.py --h5 populace_us_2024.h5 \\
         --asec-archive 2022=asecpub23csv.zip --asec-archive 2023=asecpub24csv.zip \\
@@ -266,6 +269,8 @@ def main() -> None:
     ]
     if len(specs) != len(registry.specs):
         raise SystemExit("S1501 facts compiled into a family other than attainment.")
+    # The reviewed set, as the release tool checks it.
+    fiscal_targets.require_complete_us_s1501_attainment_cells(specs)
     unsupported = tool._unsupported_ledger_filter_metadata(specs)
     if unsupported:
         raise SystemExit(f"The tool would refuse these targets: {unsupported}")
@@ -427,7 +432,10 @@ def main() -> None:
             "households": len(household),
         },
         "s1501": {
-            "status": "TEMPORARY draft input: PolicyEngine/chronicle#347 is unmerged",
+            "status": (
+                "draft package from the author's fork at a pinned commit "
+                "(PolicyEngine/chronicle#347 merged it on 2026-10-22)"
+            ),
             "source": args.s1501_facts_source,
             "facts_sha256": _sha256(args.s1501_facts),
             "facts": len(facts),
@@ -535,6 +543,16 @@ def main() -> None:
         _markdown(payload, table, national, held), encoding="utf-8", newline="\n"
     )
     print(f"wrote {RECEIPT_JSON.relative_to(REPO)} and {RECEIPT_MD.relative_to(REPO)}")
+    refusals = []
+    if raw_mismatches:
+        refusals.append(
+            f"{len(raw_mismatches)} compiled S1501 values differ from the raw "
+            f"Census response, e.g. {raw_mismatches[:3]}"
+        )
+    if not gate.passed:
+        refusals.append(f"the signal gate failed: {list(gate.failures)}")
+    if refusals:
+        raise SystemExit("error: " + "; ".join(refusals))
 
 
 def _markdown(payload, table, national, held) -> str:
@@ -555,10 +573,12 @@ def _markdown(payload, table, national, held) -> str:
         "households) at its calibrated weights. Every person joined its own Census "
         "member row; the signal gate "
         f"{'passed' if payload['stage']['signal_gate_passed'] else 'FAILED'}. "
-        "The S1501 facts are a **temporary draft input** "
-        "(PolicyEngine/chronicle#347, unmerged): "
+        "The S1501 facts are a **draft input** built from "
+        "PolicyEngine/chronicle#347's package on the author's fork, at the commit "
+        "`experiments/modal_297.py` pins (the pull request merged on 2026-10-22): "
         f"{payload['s1501']['facts']} facts, {payload['s1501']['compiled_targets']} "
-        "compiled targets (51 states and DC x 7 classes, population 25 and over), "
+        "compiled targets (the 50 states and DC x 7 classes, population 25 and "
+        "over), "
         f"{len(payload['s1501']['raw_value_mismatches'])} mismatches against the raw "
         "Census response, largest gap between a state's categories and its total "
         f"{payload['s1501']['max_abs_partition_gap']:.0f}.",
@@ -667,7 +687,7 @@ def _markdown(payload, table, national, held) -> str:
         f"{_pct(national.loc[ea.SOME_COLLEGE_NO_DEGREE, 'target_share'])}, and "
         f"{_pct(national.loc[ea.ASSOCIATES_DEGREE, 'estimate_share'])} associate's against "
         f"{_pct(national.loc[ea.ASSOCIATES_DEGREE, 'target_share'])}. The release is below "
-        f"S1501 on some college in {int((some['share_error_pp'] < 0).sum())} of 51 states "
+        f"S1501 on some college in {int((some['share_error_pp'] < 0).sum())} of the 50 states and DC "
         f"and above it on associate's in {int((assoc['share_error_pp'] > 0).sum())}. The "
         "gap has one sign almost everywhere, so it reads as a difference between "
         "the instruments rather than sampling: the CPS interviews by telephone or "

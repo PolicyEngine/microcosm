@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -14,8 +15,10 @@ from microcosm.build.us_runtime import educational_attainment as ea
 from microcosm.build.us_runtime.fiscal_targets import (
     US_EDUCATIONAL_ATTAINMENT_TARGET_ROLE,
     compile_us_fiscal_target_registry,
+    require_complete_us_s1501_attainment_cells,
 )
 from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
+from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.units import US_SCHEMA
 from test_support.microcosm_build.us_fiscal_targets import (
@@ -422,8 +425,18 @@ def _s1501_fact(
     universe: str = "25_plus",
     fips: str = "06",
     age_constraints: list[dict[str, object]] | None = None,
+    year: int = 2024,
+    geography_fips: str | None = None,
+    record_kind: str | None = None,
+    attainment_constraint: bool | None = None,
 ) -> dict[str, object]:
-    record_set_id = f"census_acs.acs1_2024.s1501.state_attainment_{universe}.{fips}"
+    """One S1501 consumer fact, shaped as the Chronicle package writes it.
+
+    The overrides build the shapes the binder must refuse: a geography naming
+    another state than the record set, a row without an attainment constraint
+    that is not the total, or a total row's record kind on a detail row.
+    """
+    record_set_id = f"census_acs.acs1_{year}.s1501.state_attainment_{universe}.{fips}"
     if age_constraints is None:
         age_constraints = (
             [{"variable": "age", "operator": ">=", "value": 25, "role": "filter"}]
@@ -434,7 +447,9 @@ def _s1501_fact(
             ]
         )
     constraints = list(age_constraints)
-    if category != "all":
+    if attainment_constraint is None:
+        attainment_constraint = category != "all"
+    if attainment_constraint:
         constraints.insert(
             0,
             {
@@ -444,25 +459,39 @@ def _s1501_fact(
                 "role": "filter",
             },
         )
-    return _dynamic_ledger_fact(
+    fact = _dynamic_ledger_fact(
         source_record_id=f"{record_set_id}.{category}.population",
         source_name="census_acs",
         measure_id="population",
         value=value,
-        period_value=2024,
+        period_value=year,
         geography_level="state",
-        geography_id=f"0400000US{fips}",
+        geography_id=f"0400000US{geography_fips or fips}",
         groupby_dimension="educational_attainment",
         groupby_value_id=category,
         layout_record_set_id=record_set_id,
         universe_constraints=constraints,
     )
-
-
-def _compile(*facts):
-    return compile_us_fiscal_target_registry(
-        [*packaged_reference_facts(), *facts], allow_unaged_dollar_targets=True
+    fact["layout"]["table_record_kind"] = record_kind or (
+        "total" if category == "all" else "detail"
     )
+    return fact
+
+
+def _compile(*facts, attainment_targets=True):
+    return compile_us_fiscal_target_registry(
+        [*packaged_reference_facts(), *facts],
+        allow_unaged_dollar_targets=True,
+        attainment_targets=attainment_targets,
+    )
+
+
+def _attainment_specs(registry):
+    return [
+        spec
+        for spec in registry.specs
+        if spec.family == ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
+    ]
 
 
 def test_only_state_25_plus_detail_rows_bind():
@@ -503,7 +532,10 @@ def test_only_state_25_plus_detail_rows_bind():
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [
-        ({"category": "doctorate_only"}, "unreviewed attainment category"),
+        (
+            {"category": "doctorate_only"},
+            "not one of the seven 25-and-over classes",
+        ),
         (
             {
                 "category": ea.BACHELORS_DEGREE,
@@ -513,11 +545,126 @@ def test_only_state_25_plus_detail_rows_bind():
             },
             "not the 25_plus universe",
         ),
+        # The geography names New York; the record set names California.
+        (
+            {"category": ea.BACHELORS_DEGREE, "geography_fips": "36"},
+            "names state '36' in its geography",
+        ),
+        # A detail row that lost its constraint is not a total to skip.
+        (
+            {"category": ea.BACHELORS_DEGREE, "attainment_constraint": False},
+            "is not the universe total row",
+        ),
+        (
+            {"category": "all", "record_kind": "detail"},
+            "is not the universe total row",
+        ),
+        (
+            {"category": ea.BACHELORS_DEGREE, "record_kind": "total"},
+            "has table_record_kind 'total', not 'detail'",
+        ),
+        # An 18-to-24 merged category on a 25-and-over row.
+        (
+            {"category": "bachelors_degree_or_higher"},
+            "not one of the seven 25-and-over classes",
+        ),
     ],
 )
 def test_a_changed_package_raises_instead_of_binding_wrong(kwargs, match):
     with pytest.raises(ValueError, match=match):
         _compile(_s1501_fact(value=1, **kwargs))
+
+
+def test_only_a_build_that_runs_the_stage_compiles_the_cells():
+    facts = (
+        _s1501_fact(category=ea.BACHELORS_DEGREE, value=6_355_683),
+        _s1501_fact(category="all", value=27_000_000),
+    )
+    with_stage = _compile(*facts)
+    without_stage = _compile(*facts, attainment_targets=False)
+    assert [spec.value for spec in _attainment_specs(with_stage)] == [6_355_683]
+    assert _attainment_specs(without_stage) == []
+    # Everything else compiles the same either way.
+    assert [
+        spec.name
+        for spec in with_stage.specs
+        if spec.family != ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
+    ] == [spec.name for spec in without_stage.specs]
+
+
+def test_each_cell_binds_one_vintage():
+    registry = _compile(
+        _s1501_fact(category=ea.BACHELORS_DEGREE, value=2023, year=2023),
+        _s1501_fact(category=ea.BACHELORS_DEGREE, value=2024, year=2024),
+        _s1501_fact(category=ea.BACHELORS_DEGREE, value=2025, year=2025),
+        _s1501_fact(category=ea.ASSOCIATES_DEGREE, value=1, year=2023),
+    )
+    assert sorted(
+        (spec.metadata["educational_attainment_category"], spec.value)
+        for spec in _attainment_specs(registry)
+    ) == [(ea.ASSOCIATES_DEGREE, 1), (ea.BACHELORS_DEGREE, 2024)]
+
+
+def _full_s1501_facts():
+    return [
+        _s1501_fact(category=category, value=1_000 + index, fips=fips)
+        for fips in US_STATE_FIPS_TO_POSTAL
+        for index, category in enumerate(("all", *ea.US_EDUCATIONAL_ATTAINMENT_CLASSES))
+    ]
+
+
+def test_a_compile_binds_none_or_every_reviewed_cell():
+    full = _attainment_specs(_compile(*_full_s1501_facts()))
+    assert len(full) == 357 == 51 * 7
+    require_complete_us_s1501_attainment_cells(full)
+    require_complete_us_s1501_attainment_cells([])
+    with pytest.raises(ValueError, match="1 missing"):
+        require_complete_us_s1501_attainment_cells(full[1:])
+    with pytest.raises(ValueError, match="1 bound more than once"):
+        require_complete_us_s1501_attainment_cells([*full, full[0]])
+    # One compiled cell is not enough, though the parity family is present.
+    with pytest.raises(ValueError, match="356 missing"):
+        require_complete_us_s1501_attainment_cells(full[:1])
+    stray = SimpleNamespace(
+        family=ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
+        metadata={
+            "state_fips": "72",
+            "educational_attainment_category": ea.BACHELORS_DEGREE,
+        },
+    )
+    with pytest.raises(ValueError, match="1 unreviewed"):
+        require_complete_us_s1501_attainment_cells([*full, stray])
+
+
+def test_the_tool_checks_the_cells_of_every_attainment_compile(builder):
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(builder._main))
+    (compile_call,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", "") == "compile_us_fiscal_target_registry"
+    ]
+    keywords = {kw.arg: ast.unparse(kw.value) for kw in compile_call.keywords}
+    assert keywords["attainment_targets"] == "args.cps_educational_attainment"
+    (check,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.If)
+        and ast.unparse(node.test) == "args.cps_educational_attainment"
+        and "require_complete_us_s1501_attainment_cells" in ast.unparse(node)
+    ]
+    assert ast.unparse(check.body[0]) == (
+        "require_complete_us_s1501_attainment_cells(target_registry.specs)"
+    )
+    # The parity contract reads neither opt-in family.
+    assert builder.US_OPT_IN_TARGET_FAMILIES >= {
+        ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
+    }
+    registry = _compile(_s1501_fact(category=ea.ASSOCIATES_DEGREE, value=1))
+    assert _attainment_specs(builder._without_opt_in_target_families(registry)) == []
 
 
 # ---------------------------------------------------------------------------
@@ -577,6 +724,103 @@ def test_the_tool_counts_persons_in_class_band_and_state(builder):
         )
 
 
+def _dispatched_household_columns(builder, monkeypatch, frame, specs):
+    """Run the tool's base-simulation dispatch with a stand-in engine.
+
+    Only ``age`` is an engine variable here, so every other branch of the
+    dispatch computes zeros or skips, and the columns the specs ask for come
+    from the materializers the dispatch chooses.
+    """
+
+    person = frame.table("person")
+    n_tax_units = frame.n("tax_unit")
+    person_values = {
+        "age": person["age"].to_numpy(dtype=np.float64),
+        "rental_income": np.zeros(len(person)),
+        "farm_rent_income": np.zeros(len(person)),
+    }
+
+    def fake_calculate_array(simulation, variable, *, map_to=None):
+        if variable in person_values:
+            return person_values[variable]
+        if variable == "filing_status":
+            return np.asarray(["SINGLE"] * n_tax_units, dtype=object)
+        return np.zeros(n_tax_units)
+
+    monkeypatch.setattr(builder, "_calculate_array", fake_calculate_array)
+    monkeypatch.setattr(
+        builder,
+        "_household_values",
+        lambda **kwargs: np.zeros(frame.n("household")),
+    )
+    return builder._base_simulation_household_columns(
+        frame,
+        tuple(specs),
+        simulation=object(),
+        system=SimpleNamespace(variables={"age": object()}),
+    )
+
+
+def _materializer_person() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            ea.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN: [
+                ea.ASSOCIATES_DEGREE,
+                ea.ASSOCIATES_DEGREE,
+                ea.BACHELORS_DEGREE,
+                ea.ASSOCIATES_DEGREE,
+            ],
+            "age": [30.0, 24.0, 50.0, 60.0],
+        }
+    )
+
+
+def test_the_dispatch_materializes_a_compiled_s1501_spec(builder, monkeypatch):
+    spec = _attainment_spec()
+    frame = _frame(_materializer_person())
+    columns = _dispatched_household_columns(builder, monkeypatch, frame, [spec])
+    # Persons 25 and over with an associate's degree, in California.
+    assert columns[spec.measure].tolist() == [1.0, 0.0, 0.0, 1.0]
+
+
+@pytest.mark.parametrize("base", ["ordinary", "carries_the_class"])
+def test_a_build_without_the_flag_binds_no_cell_whatever_its_base(
+    builder, monkeypatch, tmp_path, base
+):
+    """Review of #1356: without --cps-educational-attainment an ordinary base
+    used to fail at materialization, and a --base-h5 already carrying the class
+    skipped the join and the gate and still bound the cells."""
+
+    person = _materializer_person()
+    if base == "ordinary":
+        person = person.drop(columns=ea.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN)
+    frame = _frame(person)
+    args = builder._parse_args(
+        ["--ledger-facts", "facts.jsonl", "--out", str(tmp_path / "out")]
+    )
+    assert args.cps_educational_attainment is False
+    # The stage neither joins nor gates: the frame comes back as it was.
+    staged = builder._cps_educational_attainment_stage_if_requested(
+        frame, args=args, telemetry=None, receipt_path=None
+    )
+    assert staged is frame
+    registry = _compile(
+        _s1501_fact(category=ea.ASSOCIATES_DEGREE, value=2_200_000),
+        attainment_targets=args.cps_educational_attainment,
+    )
+    assert _attainment_specs(registry) == []
+    # The ordinary base would refuse an S1501 spec; none reaches the dispatch.
+    specs = [
+        spec
+        for spec in registry.specs
+        if spec.metadata.get("materializer")
+        == ea.US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER
+    ]
+    assert specs == []
+    columns = _dispatched_household_columns(builder, monkeypatch, frame, specs)
+    assert not any("s1501" in name for name in columns)
+
+
 def test_the_tool_parses_attainment_sources(builder):
     assert builder._asec_attainment_source_paths(["2024=a.zip", "2023=b.csv"]) == {
         2024: Path("a.zip"),
@@ -592,9 +836,20 @@ def test_the_tool_parses_attainment_sources(builder):
             "--out",
             "release",
             "--cps-educational-attainment",
-            "--asec-attainment-source",
+            "--attainment-asec-source",
             "2024=a.zip",
         ]
     )
     assert args.cps_educational_attainment
-    assert args.asec_attainment_source == ["2024=a.zip"]
+    assert args.attainment_asec_source == ["2024=a.zip"]
+
+
+def test_main_s_asec_abbreviation_still_resolves(builder):
+    """Review of #1356: on main, --asec abbreviates
+    --asec-2023-weeks-unemployed-source, the only option with that prefix;
+    the attainment option must not share it."""
+
+    args = builder._parse_args(
+        ["--ledger-facts", "facts.jsonl", "--out", "release", "--asec", "w.csv"]
+    )
+    assert args.asec_2023_weeks_unemployed_source == Path("w.csv")

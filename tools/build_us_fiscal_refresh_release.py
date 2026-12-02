@@ -308,6 +308,7 @@ from microcosm.build.us_runtime.demographics import (
 )
 from microcosm.build.us_runtime.educational_attainment import (
     US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+    US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
     US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
     attainment_target_person_indicator,
     load_asec_attainment_sources,
@@ -330,6 +331,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
+    require_complete_us_s1501_attainment_cells,
 )
 from microcosm.build.us_runtime.fsa_student_loan_targets import (
     FSA_BOUND_TABLES,
@@ -1084,6 +1086,14 @@ US_SCF_EDUCATION_DEBT_FIT_ARTIFACTS: dict[str, str] = {
         US_SCF_EDUCATION_DEBT_CALIBRATED_FIT_FILENAME
     ),
 }
+#: The CPS educational-attainment stage's receipt (microcosm#297), in the
+#: build's directory of a ``--cps-educational-attainment`` build: the
+#: derivation record and the signal gate's verdict. Only such a build writes
+#: it, so only its record and manifests bind it, as a diagnostics artifact.
+US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME = "us_cps_educational_attainment.json"
+US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS: dict[str, str] = {
+    "us_cps_educational_attainment": US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME,
+}
 US_ACA_APTC_TARGET_TABLE = "cms_aca_aptc_recipients_by_state"
 US_ACA_TARGET_ROLE_TABLES = {
     "aca_ptc_recipients": US_ACA_APTC_TARGET_TABLE,
@@ -1770,7 +1780,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--asec-attainment-source",
+        # Not --asec-...: main lets an operator abbreviate
+        # --asec-2023-weeks-unemployed-source to --asec, which a second
+        # option with that prefix would make ambiguous.
+        "--attainment-asec-source",
         action="append",
         default=[],
         metavar="YEAR=PATH",
@@ -13129,6 +13142,35 @@ def _scf_education_debt_fit_artifacts(
     }
 
 
+def _cps_educational_attainment_artifacts(
+    release_dir: Path, *, revision: str
+) -> dict[str, dict]:
+    """Release-manifest entries for a ``--cps-educational-attainment`` build.
+
+    The stage writes its receipt into the build's directory when it runs, so a
+    missing receipt fails the build instead of shipping without it.
+    """
+    missing = sorted(
+        filename
+        for filename in US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.values()
+        if not (release_dir / filename).is_file()
+    )
+    if missing:
+        raise RuntimeError(
+            "A --cps-educational-attainment build must write its stage receipt "
+            f"before its manifests; {release_dir} is missing {missing}."
+        )
+    return {
+        key: _artifact_entry(
+            filename,
+            _sha256(release_dir / filename),
+            kind="diagnostics",
+            revision=revision,
+        )
+        for key, filename in US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.items()
+    }
+
+
 def _gate_evidence_status(
     gate_evidence_artifacts: Mapping[str, object],
     *,
@@ -13574,6 +13616,7 @@ def _build_manifests(
     diagnostics_outcome: DiagnosticsWriteOutcome | None = None,
     scf_wealth_signal: Mapping[str, object] | None = None,
     scf_education_debt: bool = False,
+    cps_educational_attainment: bool = False,
     release_gate_failures: Sequence[str] | None = None,
     git_commit: str | None = None,
     built_at: str | None = None,
@@ -13624,6 +13667,12 @@ def _build_manifests(
     scf_education_debt_fit_artifacts = (
         _scf_education_debt_fit_artifacts(release_dir, revision=release_id)
         if scf_education_debt
+        else {}
+    )
+    # microcosm#297: likewise the attainment stage's receipt.
+    cps_educational_attainment_artifacts = (
+        _cps_educational_attainment_artifacts(release_dir, revision=release_id)
+        if cps_educational_attainment
         else {}
     )
     qrf_tail_register = _qrf_tail_register_manifest_block(release_dir)
@@ -14216,6 +14265,7 @@ def _build_manifests(
                 else {}
             ),
             **scf_education_debt_fit_artifacts,
+            **cps_educational_attainment_artifacts,
             **gate_evidence_artifacts,
         },
     }
@@ -16119,15 +16169,18 @@ US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: dropped the tier: a build has no release, no ``evidence_release`` setting
 #: and no owner patterns, and its own directory is ``layout.build_dir``; it
 #: lists the failures of the written H5's own checks apart, as
-#: ``artifact_integrity_failures`` (microcosm#1585 item 11). A record of
-#: another schema is certified with the code that built it.
-US_BUILD_RECORD_SCHEMA_VERSION = 3
+#: ``artifact_integrity_failures`` (microcosm#1585 item 11). Schema 4 added
+#: the ``cps_educational_attainment`` setting and, under it, the attainment
+#: stage's receipt among the files (microcosm#297). A record of another schema
+#: is certified with the code that built it.
+US_BUILD_RECORD_SCHEMA_VERSION = 4
 #: The options of the build that its post-export checks read. Certification
 #: takes them from the record, never from its own command line, so a build is
 #: certified exactly as it was configured. The tier is certification's own
 #: option.
 US_BUILD_RECORD_SETTINGS = (
     "allow_reform_coverage_smoke_failures",
+    "cps_educational_attainment",
     "maximum_microsim_batch_size",
     "scf_education_debt",
     "skip_demographics",
@@ -16236,7 +16289,7 @@ class _RecordedTargetRegistry:
 
 
 def _us_build_files_certification_reads(
-    release_dir: Path, *, scf_education_debt: bool
+    release_dir: Path, *, scf_education_debt: bool, cps_educational_attainment: bool
 ) -> dict[str, Path]:
     """The build's own files in its release directory that certification reads.
 
@@ -16257,6 +16310,11 @@ def _us_build_files_certification_reads(
         files.update(
             (key, release_dir / filename)
             for key, filename in US_SCF_EDUCATION_DEBT_FIT_ARTIFACTS.items()
+        )
+    if cps_educational_attainment:
+        files.update(
+            (key, release_dir / filename)
+            for key, filename in US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.items()
         )
     return files
 
@@ -16350,7 +16408,9 @@ def _us_build_record(
     files.update(
         (role, path)
         for role, path in _us_build_files_certification_reads(
-            release_dir, scf_education_debt=bool(args.scf_education_debt)
+            release_dir,
+            scf_education_debt=bool(args.scf_education_debt),
+            cps_educational_attainment=bool(args.cps_educational_attainment),
         ).items()
         if path.is_file()
     )
@@ -16632,6 +16692,9 @@ def _read_us_build_record(path: Path) -> _USBuildRecord:
     for role, file_path in _us_build_files_certification_reads(
         release_root / payload["layout"]["build_dir"],
         scf_education_debt=bool(payload["settings"]["scf_education_debt"]),
+        cps_educational_attainment=bool(
+            payload["settings"]["cps_educational_attainment"]
+        ),
     ).items():
         if role not in payload["files"] and file_path.is_file():
             raise RuntimeError(
@@ -17045,6 +17108,7 @@ def _place_build_for_certification(record: _USBuildRecord, release_dir: Path) ->
         *US_CERTIFICATION_OUTPUT_FILES,
         *US_RELEASE_GATE_EVIDENCE_FILES.values(),
         *US_SCF_EDUCATION_DEBT_FIT_ARTIFACTS.values(),
+        *US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.values(),
         *US_FAILED_BUILD_WEIGHT_EVIDENCE,
         "calibration_diagnostics.json",
         "us_ssi_take_up.json",
@@ -17590,18 +17654,32 @@ def _main_with_close_out(argv: Sequence[str] | None) -> None:
         _ACTIVE_EMITTER.complete()
 
 
-def _without_opt_in_student_loan_targets(registry: TargetRegistry) -> TargetRegistry:
-    """The registry the target-parity contract reads: no FSA portfolio rows.
+#: Target families only an opt-in stage's build compiles, kept off the
+#: one-surface target-parity contract (see :func:`_without_opt_in_target_families`).
+US_OPT_IN_TARGET_FAMILIES = frozenset(
+    {FSA_TARGET_FAMILY, US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY}
+)
 
-    The parity manifest describes one target surface for every build, but the
-    FSA family compiles only with ``--scf-education-debt`` (microcosm#1074):
-    the rows bind columns a default build does not carry. Until that stage is
-    default the family is outside the contract, and the manifest may declare
-    it a reviewed exclusion without either build failing the other.
+
+def _without_opt_in_target_families(registry: TargetRegistry) -> TargetRegistry:
+    """The registry the target-parity contract reads: no opt-in families.
+
+    The parity manifest describes one target surface for every build, but two
+    families compile only with an opt-in stage, because their rows bind columns
+    a default build does not carry: FSA's portfolio with
+    ``--scf-education-debt`` (microcosm#1074) and the ACS S1501 attainment
+    cells with ``--cps-educational-attainment`` (microcosm#297). Until those
+    stages are default the families are outside the contract, and the
+    manifest declares them reviewed exclusions (``off_by_default``) without
+    either kind of build failing the other.
     """
 
     return TargetRegistry(
-        tuple(spec for spec in registry.specs if spec.family != FSA_TARGET_FAMILY),
+        tuple(
+            spec
+            for spec in registry.specs
+            if spec.family not in US_OPT_IN_TARGET_FAMILIES
+        ),
         country=registry.country,
     )
 
@@ -17822,19 +17900,19 @@ def _check_us_feed_carries_fsa_facts(
 
 
 def _asec_attainment_source_paths(entries: Sequence[str]) -> dict[int, Path]:
-    """Map each --asec-attainment-source INCOME_YEAR=PATH; refuse bad or repeated."""
+    """Map each --attainment-asec-source INCOME_YEAR=PATH; refuse bad or repeated."""
 
     paths: dict[int, Path] = {}
     for entry in entries:
         year, separator, path = str(entry).partition("=")
         if not separator or not year.strip().isdigit() or not path:
             raise SystemExit(
-                f"error: --asec-attainment-source must be INCOME_YEAR=PATH, got {entry!r}"
+                f"error: --attainment-asec-source must be INCOME_YEAR=PATH, got {entry!r}"
             )
         income_year = int(year)
         if income_year in paths:
             raise SystemExit(
-                f"error: --asec-attainment-source repeats income year {income_year}"
+                f"error: --attainment-asec-source repeats income year {income_year}"
             )
         paths[income_year] = Path(path)
     return paths
@@ -17890,7 +17968,7 @@ def _with_cps_educational_attainment_stage(
         )
     sources = load_asec_attainment_sources(
         pd.to_numeric(person["source_year"], errors="raise").astype(int).unique(),
-        _asec_attainment_source_paths(args.asec_attainment_source),
+        _asec_attainment_source_paths(args.attainment_asec_source),
     )
     base_frame, record = with_us_cps_educational_attainment(base_frame, sources=sources)
     gate = _shadow_frame_gate(
@@ -18226,7 +18304,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # FSA's portfolio binds the stage's balances, so only a build that
         # imputes them compiles the targets (microcosm#1074).
         student_loan_targets=args.scf_education_debt,
+        # Likewise the ACS S1501 cells bind the attainment stage's column, so
+        # only a build that runs the stage compiles them, whatever its base
+        # carries (microcosm#297).
+        attainment_targets=args.cps_educational_attainment,
     )
+    if args.cps_educational_attainment:
+        # None, or every reviewed S1501 cell: the parity family id cannot
+        # tell one compiled cell from 357 (microcosm#297).
+        require_complete_us_s1501_attainment_cells(target_registry.specs)
     # Every FSA fact's disposition (bound, allocated, out of scope,
     # diagnostic) and the in-scope controls, for us_source_coverage.json.
     fsa_target_receipt = (
@@ -18266,10 +18352,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # diagnostic JCT skip — so the gate sees the true family surface, and
     # hard-fails the build on a silently dropped family or a rotted manifest,
     # exactly like the release input-coverage gate on the export frame.
-    # The FSA portfolio family is opt-in (it binds only the
-    # --scf-education-debt stage's balances, microcosm#1074), so it stays off
-    # the one-surface parity contract until that stage is default.
-    parity_registry = _without_opt_in_student_loan_targets(target_registry)
+    # The FSA portfolio and S1501 attainment families are opt-in (they bind
+    # only the --scf-education-debt stage's balances, microcosm#1074, and the
+    # --cps-educational-attainment stage's class, microcosm#297), so they stay
+    # off the one-surface parity contract until those stages are default.
+    parity_registry = _without_opt_in_target_families(target_registry)
     assert_target_parity_manifest_current(registry=parity_registry)
     target_parity_gate = shadow_gate(
         "us_national_target_parity",
@@ -19335,7 +19422,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         args=args,
         telemetry=telemetry,
         receipt_path=(
-            artifact_root / "us_cps_educational_attainment.json"
+            release_dir / US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME
             if dry_run is None
             else None
         ),
@@ -22460,6 +22547,7 @@ def _certify_us_build(
         diagnostics_outcome=diagnostics_outcome,
         scf_wealth_signal=scf_wealth_signal,
         scf_education_debt=args.scf_education_debt,
+        cps_educational_attainment=args.cps_educational_attainment,
         git_commit=record.commit,
         built_at=record.built_at,
         runtime_versions=record.runtime,

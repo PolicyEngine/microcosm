@@ -545,6 +545,49 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
         ),
     ),
+    # microcosm#297: the ACS S1501 state attainment package (chronicle#347)
+    # enters the feed at the re-pin that adds its record sets. Its cells bind
+    # only in a --cps-educational-attainment build, so the default compile
+    # turns none into a target; this entry lets that re-pin regenerate the
+    # manifest without a hand edit.
+    "census_acs.acs1_2024": (
+        "off_by_default",
+        "American Community Survey 2024 1-year tables. The S1501 state "
+        "attainment cells (chronicle#347, packages/census/acs_s1501_state_2024) "
+        "bind only in a build that carries the auxiliary "
+        "cps_educational_attainment person column (microcosm#297: "
+        "attainment_targets=True, set by the release tool's "
+        "--cps-educational-attainment); the default compile, which this "
+        "manifest describes, turns none of them into a target. Any other "
+        "state-grain acs1_2024 table stays inert, as acs1_2023's does: the "
+        "compiler admits other ACS facts only at congressional-district "
+        "geography.",
+        "compile_us_fiscal_target_registry(age_targets=True) leaves out every "
+        "census_educational_attainment reference unless attainment_targets=True; "
+        "sample fact "
+        "census_acs.acs1_2024.s1501.state_attainment_25_plus.06.bachelors_degree."
+        "population",
+        _fence(
+            origin=(
+                "microcosm#297 (chronicle#347's S1501 package): a source new to "
+                "the feed, bound as an opt-in family. Written before the re-pin "
+                "that adds it, as the jct.obbba_title_vii entry was."
+            ),
+            purpose=(
+                "a default build has no attainment column, so it cannot "
+                "materialize these targets; the opt-in keeps a default build "
+                "and a --cps-educational-attainment build from failing each "
+                "other on the one-surface contract."
+            ),
+            verdict_basis=(
+                "off by default until a default build carries the attainment "
+                "column. The family id also collects any other 2024 ACS table, "
+                "so a --cps-educational-attainment compile checks the S1501 "
+                "cells themselves: none, or exactly the reviewed 357 "
+                "(require_complete_us_s1501_attainment_cells)."
+            ),
+        ),
+    ),
     "cms_nhe.medicaid_title_xix_expenditures": (
         "non_linear",
         "CMS NHE Medicaid Title XIX spending — a real us-data target (PR #292) "
