@@ -8770,7 +8770,9 @@ def test_package_records_each_stage_s_resource_use_in_both_manifests(
     build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
     release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
     assert build_manifest.get("stage_resource_use") == expected
-    assert release_manifest["build"].get("stage_resource_use") == expected
+    # The build-folder layout moves the build object's fields to the release
+    # manifest's top level (microcosm#1570), as it moves the others.
+    assert release_manifest.get("stage_resource_use") == expected
 
 
 def test_package_without_recorded_stages_records_an_empty_list(
