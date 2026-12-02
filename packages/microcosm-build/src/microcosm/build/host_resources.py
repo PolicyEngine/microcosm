@@ -1,8 +1,12 @@
 """How much memory and how many CPU cores a build may use, read one way.
 
-Every reading of the machine's memory and CPU count in the build goes through
-this module (tracker task 1.8 · 1), so the thread variables, the worker pools,
-telemetry's description of the host and the Route A supervisor agree:
+The build reads the machine's memory and CPU count through this module
+(tracker task 1.8 · 1), so the thread variables, the post-export worker pool,
+telemetry's description of the host and the Route A supervisor agree. Three
+readings stay outside it: the QRF's own worker sizing (``joblib.cpu_count()``
+in ``microcosm.fit``, which cannot import this package; ``--max-cores``
+reaches it through ``LOKY_MAX_CPU_COUNT``), the Modal runner's record of what
+its container shows, and the worker identity's reproduction of older records.
 
 - :func:`machine_memory_bytes` and :func:`machine_cpu_count`: the machine's
   physical memory (``SC_PHYS_PAGES`` pages of ``SC_PAGE_SIZE`` bytes, the same
@@ -742,7 +746,8 @@ def add_resource_arguments(parser: Any) -> None:
         help=(
             "The most cores this build may use: no library thread count is "
             "above N, and the post-export pool's formula plans at most N - 1 "
-            "workers (default: the usable cores). Below the thread count used "
+            "workers, and at least one (default: the usable cores). Below the "
+            "thread count used "
             "otherwise, it can change output bytes on Linux. Also "
             f"{MAX_CORES_VARIABLE}, which child processes inherit."
         ),

@@ -1993,9 +1993,21 @@ def test_the_dry_run_copies_the_releases_resource_options_into_their_variables(
     import microcosm.build.us_runtime.release_gate_preflight as preflight
 
     monkeypatch.setattr(preflight, "_release_tool_module", lambda: FakeRelease)
-    # Blank reads as unset; monkeypatch puts the variables back afterwards.
-    monkeypatch.setenv("MICROCOSM_MAX_CORES", "")
-    monkeypatch.setenv("MICROCOSM_MEMORY_BUDGET", "")
+    # Blank reads as unset, and the cap fills blank thread variables; either
+    # way monkeypatch puts each variable back afterwards.
+    for name in (
+        "MICROCOSM_MAX_CORES",
+        "MICROCOSM_MEMORY_BUDGET",
+        "MICROCOSM_THREADS",
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "BLIS_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "LOKY_MAX_CPU_COUNT",
+    ):
+        monkeypatch.setenv(name, "")
     release = ["--base-h5", "b.h5", "--max-cores", "3", "--memory-budget=0.5"]
     assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
     assert seen == [("3", "0.5")]

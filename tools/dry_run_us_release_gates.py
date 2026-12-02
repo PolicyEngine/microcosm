@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -250,15 +251,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             overrides=overrides,
             margins=margins,
         )
-        # The release, run in this process, checks that its --max-cores and
-        # --memory-budget reached their variables, which its own start-up
-        # step does only when it runs as a command: copy them now, before the
-        # release tool and numpy load (tracker task 1.8 · 1).
-        from us_build_thread_environment import apply_resource_options
-
-        apply_resource_options(dry_run_argv)
     except ValueError as error:
         parser.error(str(error))
+    # The release, run in this process, checks that its --max-cores and
+    # --memory-budget reached their variables, which its own start-up step
+    # does only when it runs as a command: copy them now, before numpy and the
+    # release tool load. Under a cap that binds, set the thread variables now
+    # too, as the release command does before numpy; without a cap set none,
+    # as before (tracker task 1.8 · 1). A refused setting writes no report.
+    from us_build_thread_environment import (
+        MAX_CORES_SETTING,
+        apply_resource_options,
+        release_default_thread_count,
+        set_build_thread_environment,
+    )
+
+    try:
+        apply_resource_options(dry_run_argv)
+        if os.environ.get(MAX_CORES_SETTING, ""):
+            set_build_thread_environment(
+                capped_default_count=release_default_thread_count()
+            )
+    except ValueError as error:
+        args.json_out.unlink(missing_ok=True)
+        print(f"The release's resource settings were refused: {error}", file=sys.stderr)
+        return _EXIT_NO_REPORT
 
     from microcosm.build.us_runtime.release_gate_preflight import (
         _release_tool_module,

@@ -330,8 +330,9 @@ def test_max_cores_holds_the_thread_setting_and_refuses_one_above_it(
 
 
 def test_max_cores_lowers_a_variable_set_above_it_and_fills_a_blank_one(
-    helper: ModuleType,
+    helper: ModuleType, monkeypatch
 ) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
     settings = {MAX_CORES: "4", OPENMP: "8", OPENBLAS: "2", MKL: ""}
 
     environment = _filled(helper, settings, default_count=16)

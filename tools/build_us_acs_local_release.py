@@ -135,8 +135,10 @@ if __name__ == "__main__":
     # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
     # MICROCOSM_MAX_CORES first, so every thread count, and every child
     # process, is held to them (tracker task 1.8 · 1). Under a cap that binds,
-    # the release default this command applies on importing the release tool
-    # is the count from the start, held to the cap.
+    # this start-up fills the release default, held to the cap, rather than
+    # the cap itself: the release tool this command imports later fills only
+    # what is still unset, so filling the cap here would keep the libraries it
+    # loads above the release default.
     apply_resource_options(sys.argv[1:])
     set_build_thread_environment(capped_default_count=release_default_thread_count())
 

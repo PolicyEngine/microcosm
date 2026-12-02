@@ -566,20 +566,29 @@ lists, which do not include these two.
   Today it sizes the post-export scoring pool only (`plan_post_export_workers`);
   task 2.6 · 2's planner will read it for every stage.
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  post-export pool's formula plans for (at most N − 1 workers; a count set in
-  `MICROCOSM_POST_EXPORT_WORKERS`, `POPULACE_FIT_N_JOBS` or
+  post-export pool's formula plans for (N − 1 workers at most, and at least
+  one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`, `POPULACE_FIT_N_JOBS` or
   `POPULACE_FIT_PREDICT_WORKERS` is used as given). The thread count becomes
   the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
-  already above N is lowered to N, and a `MICROCOSM_THREADS` above N is
-  refused. A command with no count of its own fills N only when N is below the
-  machine's CPU count, because no library uses more threads than that; the ACS
-  local-release command then starts from the release default it would apply
-  later, held to N. So a cap at or above every count a build uses changes
-  nothing, as without the option. A count below the one a build uses otherwise
-  can change output bytes on Linux (above), so leave it unset for a build whose
-  outputs must match an earlier one.
+  already above N is lowered to N (each level of an `OMP_NUM_THREADS` list),
+  and a `MICROCOSM_THREADS` above N is refused. N binds only below the
+  machine's CPU count, because no library uses more threads than that: only
+  then does a command with no count of its own fill N (the ACS local-release
+  command and the release-gate dry run fill the release default, held to N),
+  a blank variable get filled, or a value that is not a count get refused. So
+  a cap at or above every count a build uses changes nothing, as without the
+  option. A count below the one a build uses otherwise can change output bytes
+  on Linux (above), so leave it unset for a build whose outputs must match an
+  earlier one. The post-export probe (`tools/probe_us_post_export.py`) loads
+  numpy before the release tool, so the cap reaches only the libraries it
+  loads afterwards and its worker count.
 
-Every reading of the machine goes through `microcosm.build.host_resources`.
+Total memory, free memory and the machine's CPU count are read through
+`microcosm.build.host_resources`, except three readings that stay as they were:
+the QRF's own worker sizing (`joblib.cpu_count()`, which `--max-cores` reaches
+through `LOKY_MAX_CPU_COUNT`), the Modal runner's record of what the container
+shows (`_cpu_visibility`), and the worker identity's reproduction of older
+records (`os.cpu_count()`).
 Total memory is physical memory, or a Linux cgroup memory limit where lower;
 usable cores are `os.process_cpu_count()`, or a cgroup CPU quota rounded up
 where lower. Inside a Modal stage container both come from

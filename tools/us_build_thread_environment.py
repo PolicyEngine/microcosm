@@ -19,10 +19,11 @@ its own default instead, ``min(os.cpu_count(), 16)``
 threads any library may use. Each command copies the option into the variable
 first (:func:`apply_resource_options`). With it, the count is the thread
 setting or the release default, at most N; a variable already set above N is
-lowered to N, and a ``MICROCOSM_THREADS`` above N is refused. A command with no
-count of its own fills N only when N is below the machine's CPU count, since no
-library uses more threads than that: a cap that binds nothing changes nothing,
-as without it.
+lowered to N, and a ``MICROCOSM_THREADS`` above N is refused. N binds only when
+it is below the machine's CPU count, since no library uses more threads than
+that: only then does a command with no count of its own fill N, a blank value
+get filled, or a value that is not a count get refused. A cap that binds
+nothing changes nothing, as without it.
 
 On Linux the OpenBLAS thread count can change output bytes: OpenBLAS splits a
 large dot product between its threads, and the order of the additions moves
@@ -137,13 +138,33 @@ def release_default_thread_count() -> int:
     return min(load_host_resources().machine_cpu_count() or 1, RELEASE_DEFAULT_MAXIMUM)
 
 
-def _lowered_to(name: str, value: str, max_cores: int) -> str:
-    if not (value.isascii() and value.isdigit() and int(value) > 0):
-        raise ValueError(
-            f"{name}={value!r} is not a whole number of threads, so it cannot be "
-            f"held to {MAX_CORES_SETTING}={max_cores}"
-        )
-    return str(min(int(value), max_cores))
+def _whole_number(text: str) -> int | None:
+    if not (text.isascii() and text.isdigit()):
+        return None
+    try:
+        number = int(text)
+    except ValueError:  # longer than int() will parse
+        return None
+    return number if number > 0 else None
+
+
+def _held_to(name: str, value: str, max_cores: int, *, cap_binds: bool) -> str:
+    """``value`` held to ``max_cores``: each level of an OpenMP list, or the
+    one count, lowered where above it, and the value as written where none
+    is. A value that is not a count is kept where the cap binds nothing and
+    refused where it binds."""
+    levels = value.split(",") if name == "OMP_NUM_THREADS" else [value]
+    counts = [_whole_number(level) for level in levels]
+    if all(count is not None for count in counts):
+        if all(count <= max_cores for count in counts):
+            return value
+        return ",".join(str(min(count, max_cores)) for count in counts)
+    if not cap_binds:
+        return value
+    raise ValueError(
+        f"{name}={value!r} is not a whole number of threads, so it cannot be "
+        f"held to {MAX_CORES_SETTING}={max_cores}"
+    )
 
 
 def set_build_thread_environment(
@@ -163,30 +184,34 @@ def set_build_thread_environment(
     ``MICROCOSM_MAX_CORES`` holds every count at or below it: the count
     becomes the smaller of it and the thread setting or ``default_count``; a
     variable already set above it is lowered to it; and a thread setting above
-    it is refused. With neither count, it fills only when it is below the
-    machine's CPU count (``os.cpu_count()``), which no library's own count
-    exceeds, and then with the smaller of it and ``capped_default_count``:
-    the ACS local-release command passes the release default there, which
-    the release tool it imports later would otherwise apply. A count it sets
-    also replaces a blank value.
+    it is refused. It binds only when it is below the machine's CPU count
+    (``os.cpu_count()``), which no library's own count exceeds. Only a cap
+    that binds fills a command with neither count, with the smaller of it and
+    ``capped_default_count`` (the ACS local-release command and the release
+    dry run pass the release default there), replaces a blank value, or
+    refuses a value that is not a count; each level of an OpenMP list is held
+    to it. So a cap that binds nothing changes nothing.
     """
 
     host_resources = load_host_resources()
-    count = thread_setting(environment)
+    setting = thread_setting(environment)
     max_cores = host_resources.max_cores_setting(environment)
-    if max_cores is not None and count is not None and count > max_cores:
+    if max_cores is not None and setting is not None and setting > max_cores:
         raise ValueError(
-            f"{THREAD_SETTING}={count} is above {MAX_CORES_SETTING}={max_cores}"
+            f"{THREAD_SETTING}={setting} is above {MAX_CORES_SETTING}={max_cores}"
         )
-    replaces_blank_values = count is not None
-    if count is None:
-        count = default_count
+    count = setting if setting is not None else default_count
+    # A cap binds only below the machine's CPU count, which no library's own
+    # count exceeds; one that binds nothing changes nothing.
+    cap_binds = max_cores is not None and max_cores < (
+        host_resources.machine_cpu_count() or max_cores + 1
+    )
+    replaces_blank_values = setting is not None or cap_binds
     if max_cores is not None:
         if count is not None:
             count = min(count, max_cores)
-        elif max_cores < (host_resources.machine_cpu_count() or max_cores + 1):
+        elif cap_binds:
             count = min(capped_default_count or max_cores, max_cores)
-        replaces_blank_values = count is not None
     if count is None and max_cores is None:
         return
     names = list(FILLED_VARIABLES)
@@ -199,4 +224,4 @@ def set_build_thread_environment(
         ):
             environment[name] = str(count)
         elif max_cores is not None and current and name in FILLED_VARIABLES:
-            environment[name] = _lowered_to(name, current, max_cores)
+            environment[name] = _held_to(name, current, max_cores, cap_binds=cap_binds)
