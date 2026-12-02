@@ -502,6 +502,11 @@ def test_guard_rejects_redundant_allowlist_entry() -> None:
             "adds",
         ),
         (
+            "second_residence_mortgage_interest",
+            "home_mortgage_interest_tax_unit",
+            "adds",
+        ),
+        (
             "first_home_mortgage_origination_year",
             "deductible_mortgage_interest_tax_unit",
             "entity_call",
@@ -520,6 +525,7 @@ def test_guard_rejects_redundant_allowlist_entry() -> None:
     ids=(
         "first_home_mortgage_balance",
         "home_mortgage_interest",
+        "second_residence_mortgage_interest",
         "first_home_mortgage_origination_year",
         "second_home_mortgage_balance",
         "second_home_mortgage_origination_year",
@@ -547,8 +553,13 @@ def test_colocated_mortgage_consumer_is_discoverable(
             "il_pi_has_developmental_delay",
             "il_pi_has_developmental_delay.py",
         ),
+        (
+            "is_tax_unit_head_or_spouse",
+            "mn_renters_credit_household_income",
+            "mn_renters_credit_household_income.py",
+        ),
     ),
-    ids=("is_disabled",),
+    ids=("is_disabled", "is_tax_unit_head_or_spouse"),
 )
 def test_group_member_consumer_is_discoverable(
     variable: str,
