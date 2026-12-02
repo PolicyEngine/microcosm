@@ -633,8 +633,10 @@ telemetry event carries it (`details.identity.resource_plan`), and:
   entry per invocation, with the steps it finished. A resumed base run lists
   the steps it added to the checkpoint run context; a base run that starts
   with nothing finished (a new checkpoint directory, or no checkpoint
-  directory) builds anew, so once it finishes a step the earlier build's
-  entries go; and a base child stage leaves the file to its parent;
+  directory) starts a new build, so once it finishes a step the file
+  describes that build alone, whose outputs replace the earlier build's in
+  `--out` when it finishes; and a base child stage leaves the file to its
+  parent;
 - the post-export probe's report holds its plan.
 
 ## Resources and cost

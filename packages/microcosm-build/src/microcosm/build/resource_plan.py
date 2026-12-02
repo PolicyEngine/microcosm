@@ -33,6 +33,7 @@ invocation that produced its results.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -238,6 +239,10 @@ def _well_formed(entries: object) -> bool:
     )
 
 
+def _refuse_constant(name: str) -> object:
+    raise ValueError(f"{name} is not strict JSON")
+
+
 def read_invocation_plans(path: Path | str) -> list[dict[str, Any]]:
     """The entries ``path`` holds, in the order they were recorded; none when
     it does not exist.
@@ -250,11 +255,15 @@ def read_invocation_plans(path: Path | str) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        # Strict JSON, as the file is written: a NaN another program wrote
+        # would make the next write refuse the file.
+        document = json.loads(
+            path.read_text(encoding="utf-8"), parse_constant=_refuse_constant
+        )
     except (OSError, ValueError) as error:
         print(
             f"warning: the resource plans in {path} cannot be read ({error}); "
-            "they are replaced.",
+            "they are left out, and replaced when the next plan is recorded.",
             file=sys.stderr,
             flush=True,
         )
@@ -268,7 +277,8 @@ def read_invocation_plans(path: Path | str) -> list[dict[str, Any]]:
     if not _well_formed(entries):
         print(
             f"warning: {path} does not hold resource plans of schema "
-            f"{INVOCATION_PLANS_SCHEMA_VERSION}; they are replaced.",
+            f"{INVOCATION_PLANS_SCHEMA_VERSION}; they are left out, and replaced "
+            "when the next plan is recorded.",
             file=sys.stderr,
             flush=True,
         )
@@ -342,7 +352,9 @@ def record_invocation_plan(
         )
         os.replace(staged, path)
     except BaseException:
-        staged.unlink(missing_ok=True)
+        # The cleanup's own failure must not hide the original error.
+        with contextlib.suppress(OSError):
+            staged.unlink(missing_ok=True)
         raise
     return entries
 
@@ -401,7 +413,7 @@ class InvocationPlans:
                 started_at=self.started_at,
                 replaces_earlier=self.replaces_earlier,
             )
-        except OSError as error:
+        except (OSError, ValueError) as error:
             print(
                 f"warning: the resource plan could not be written to {self.path} "
                 f"({error}); the build goes on without it.",

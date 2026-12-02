@@ -1002,8 +1002,9 @@ def main(argv: list[str] | None = None) -> None:
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
     ) as telemetry:
         finished_before = _finished_steps(args)
-        # A run with nothing finished yet builds anew, so once it finishes a
-        # step the earlier build's entries no longer describe --out.
+        # A run with nothing finished yet starts a new build, whose outputs
+        # replace the earlier build's in --out when it finishes: once it
+        # finishes a step, the file describes the new build alone.
         invocation = InvocationPlans(
             Path(args.out) / RESOURCE_PLAN_FILENAME,
             plan,
