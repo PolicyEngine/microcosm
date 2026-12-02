@@ -613,6 +613,7 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "A_MARITL",
         "surviving_spouse_eligible does not check",
         "not as a head of household",
+        "policyengine-us#10059",
         "MIL == 1",
         "POCCU2 52",
         "attribute_us_se_health_premiums",
