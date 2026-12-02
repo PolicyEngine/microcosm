@@ -651,10 +651,16 @@ def test_a_fresh_draw_moves_an_earlier_attempt_s_sample_aside(tmp_path: Path) ->
 
 
 def _after_the_sample_release(
-    tmp_path: Path, *, returncode: int, dry_run: str = "1"
+    tmp_path: Path,
+    *,
+    returncode: int,
+    dry_run: str = "1",
+    recorded_check: str | None = "returncode=2 2026-12-03 19:00:00",
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the driver from the release stage's acceptance towards
-    certification, in sample mode, on a release that exited ``returncode``."""
+    certification, in sample mode, on a release that exited ``returncode``.
+    ``recorded_check`` is what the driver recorded, as the release started,
+    about the dry run that checked it (None: nothing recorded)."""
     source = _driver_source()
     start = _position(source, '[ -f "$REL_OUT/build_record.json" ] || fail')
     end = _position(source, "wait_prior_supervisor certify\n")
@@ -668,6 +674,8 @@ def _after_the_sample_release(
     (run / "release-dry-run-sup" / "ACCEPTED").write_text(
         "returncode=2 2026-12-03 19:00:00\n"
     )
+    if recorded_check is not None:
+        (run / "release-dry-run.result").write_text(recorded_check + "\n")
     sample = run / "sample"
     sample.mkdir()
     receipt = sample / "sample_receipt.json"
@@ -752,16 +760,79 @@ def test_the_sample_mode_stops_at_the_build_record(
     assert "certif" not in log.split("ROUTE A SAMPLED", 1)[0].lower()
 
 
-def test_the_sample_hand_over_says_when_no_dry_run_checked_the_build(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("dry_run", "recorded_check", "reported"),
+    [
+        # A rerun with the dry run turned off still reports the dry run that
+        # checked the build when its release started.
+        ("0", "returncode=2 2026-12-03 19:00:00", "returncode=2 2026-12-03 19:00:00"),
+        # A build released without a dry run is reported so, whatever dry
+        # run an earlier attempt left.
+        ("1", "not run (ROUTE_A_DRY_RUN=0)", "not run (ROUTE_A_DRY_RUN=0)"),
+        # A build released before the driver recorded it says so.
+        ("1", None, "not recorded"),
+    ],
+)
+def test_the_sample_hand_over_reports_what_checked_the_build(
+    tmp_path: Path, dry_run: str, recorded_check: str | None, reported: str
 ) -> None:
-    """With ROUTE_A_DRY_RUN=0, which the driver advises once a dry run's
-    certain failure is decided, the record says no dry run checked the
-    build, rather than the result an earlier dry run left."""
-    result, run_root = _after_the_sample_release(tmp_path, returncode=0, dry_run="0")
+    """The record's release_dry_run is what the driver recorded about the
+    dry run as the release started, not the rerun's ROUTE_A_DRY_RUN or
+    whichever dry run's acceptance marker is present."""
+    result, run_root = _after_the_sample_release(
+        tmp_path, returncode=0, dry_run=dry_run, recorded_check=recorded_check
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     handed_over = json.loads((run_root / "ROUTE_A_SAMPLED.json").read_text())
-    assert handed_over["release_dry_run"] == "not run (ROUTE_A_DRY_RUN=0)"
+    assert handed_over["release_dry_run"] == reported
+
+
+def _release_start(
+    tmp_path: Path, *, pending: str, dry_run: str
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the driver's release stage start, with a run_stage that only
+    records that it ran, over a dry run accepted with exit 2."""
+    source = _driver_source()
+    start = _position(source, 'rm -f "$RUN/release.STOPPED"\n')
+    end = _position(source, 'RID=$("$PY" -c')
+    run = tmp_path / "run-root" / "sample-abc"
+    (run / "release-dry-run-sup").mkdir(parents=True)
+    (run / "release-dry-run-sup" / "ACCEPTED").write_text(
+        "returncode=2 2026-12-03 19:00:00\n"
+    )
+    (run / "release-dry-run.result").write_text("returncode=0 from an earlier start\n")
+    settings = {
+        "RUN": str(run),
+        "RUN_ROOT": str(run.parent),
+        "LOG": str(run.parent / "route_a.log"),
+        "RELEASE_PENDING": pending,
+        "ROUTE_A_DRY_RUN": dry_run,
+        "RELEASE_RAM_GIB": "8",
+        "BUILT_FAILED_GATES_RC": "3",
+    }
+    script = "set -u\n" + _shell_settings(settings) + _driver_helpers()
+    script += 'run_stage() { echo "ran $1"; }\n' + _function("stage_done") + "\n"
+    script += source[start:end]
+    return _run_script(script), run
+
+
+@pytest.mark.parametrize(
+    ("pending", "dry_run", "recorded"),
+    [
+        ("1", "1", "returncode=2 2026-12-03 19:00:00"),
+        ("1", "0", "not run (ROUTE_A_DRY_RUN=0)"),
+        # A release an earlier, stopped driver's supervisor finished keeps
+        # what that driver recorded as it started.
+        ("0", "0", "returncode=0 from an earlier start"),
+    ],
+)
+def test_the_release_records_the_dry_run_that_checked_it_as_it_starts(
+    tmp_path: Path, pending: str, dry_run: str, recorded: str
+) -> None:
+    result, run = _release_start(tmp_path, pending=pending, dry_run=dry_run)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ran release" in result.stdout
+    assert (run / "release-dry-run.result").read_text().strip() == recorded
 
 
 def test_the_sample_mode_s_stages_and_hand_over() -> None:
