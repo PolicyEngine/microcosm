@@ -651,7 +651,7 @@ def test_a_fresh_draw_moves_an_earlier_attempt_s_sample_aside(tmp_path: Path) ->
 
 
 def _after_the_sample_release(
-    tmp_path: Path, *, returncode: int
+    tmp_path: Path, *, returncode: int, dry_run: str = "1"
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the driver from the release stage's acceptance towards
     certification, in sample mode, on a release that exited ``returncode``."""
@@ -696,6 +696,7 @@ def _after_the_sample_release(
         "PF_BLOCKED": "0",
         "BUILT_FAILED_GATES_RC": "3",
         "ROUTE_A_CERTIFY": "0",
+        "ROUTE_A_DRY_RUN": dry_run,
         "ROUTE_A_CERTIFY_TIER": "certified",
         "ROUTE_A_EVIDENCE_FAILURE_OWNERS": "",
         "LOG": str(run_root / "route_a.log"),
@@ -749,6 +750,18 @@ def test_the_sample_mode_stops_at_the_build_record(
     log = (run_root / "route_a.log").read_text()
     assert "ROUTE A SAMPLED" in log
     assert "certif" not in log.split("ROUTE A SAMPLED", 1)[0].lower()
+
+
+def test_the_sample_hand_over_says_when_no_dry_run_checked_the_build(
+    tmp_path: Path,
+) -> None:
+    """With ROUTE_A_DRY_RUN=0, which the driver advises once a dry run's
+    certain failure is decided, the record says no dry run checked the
+    build, rather than the result an earlier dry run left."""
+    result, run_root = _after_the_sample_release(tmp_path, returncode=0, dry_run="0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    handed_over = json.loads((run_root / "ROUTE_A_SAMPLED.json").read_text())
+    assert handed_over["release_dry_run"] == "not run (ROUTE_A_DRY_RUN=0)"
 
 
 def test_the_sample_mode_s_stages_and_hand_over() -> None:

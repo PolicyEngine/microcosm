@@ -1832,13 +1832,99 @@ def test_the_release_gates_are_dry_run_before_the_release_starts() -> None:
     run = source.index(
         'run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45'
     )
-    assert config < guard < dry_run < key < stop < run
-    assert "stop point S1" in source[dry_run:key]
+    # The settings key is recorded as the dry run starts, so a dry run an
+    # earlier, stopped driver's supervisor finished carries the key of the
+    # settings it checked.
+    assert config < guard < key < dry_run < stop < run
+    assert "stop point S1" in source[dry_run:stop]
     # A stale dry run is moved aside, never deleted.
     assert (
         'mv "$RUN/release-dry-run-sup" "$RUN/release-dry-run-sup.stale-$(date +%s)"'
         in source[guard:dry_run]
     )
+
+
+def _dry_run_left_by_a_stopped_driver(
+    tmp_path: Path, *, recorded_key: str
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the driver's release-gate dry run section where an earlier driver
+    was stopped during the dry run and its supervisor then finished it: an
+    accepted result, no acceptance marker, and ``recorded_key`` as the
+    recorded settings key. A launch only records that it would have
+    started."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    opening = 'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then\n'
+    assert opening in source
+    start = source.index(opening)
+    end = source.index("\nfi\n", start) + len("\nfi\n")
+    run = tmp_path / "run-root" / "run-abc"
+    supervisor = run / "release-dry-run-sup"
+    supervisor.mkdir(parents=True)
+    (supervisor / "RESULT.json").write_text(
+        json.dumps({"refusal": None, "returncode": 2}, indent=1) + "\n"
+    )
+    (run / "release-dry-run.key").write_text(recorded_key + "\n")
+    settings = {
+        "RELEASE_PENDING": "1",
+        "ROUTE_A_DRY_RUN": "1",
+        "RUN": str(run),
+        "RUN_ROOT": str(run.parent),
+        "LOG": str(run.parent / "route_a.log"),
+        "PY": sys.executable,
+        "RID": "populace-us-2024-x",
+        "INPUTS_KEY": "inputs-1",
+        "RELEASE_RAM_GIB": "50",
+        "RELEASE_RSS_LIMIT_GIB": "110",
+        "W": "/fixture/worktree",
+        "BUILD_ENV": "{}",
+        "RESOURCE_WAIT_HOURS": "12",
+        "LAUNCHED": str(tmp_path / "launched.txt"),
+    }
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += helpers
+    script += "RELEASE_ARGV=(/w/python -B release.py --release-id populace-us-2024-x)\n"
+    script += "wait_prior_supervisor() { :; }\n"
+    script += "dry_run_command() { DRY_RUN_ARGV=(/w/python -B dry_run.py); }\n"
+    script += "write_config() { :; }\n"
+    script += 'wait_resources() { echo launched >> "$LAUNCHED"; exit 0; }\n'
+    for name in ("release_settings_key", "stage_done", "result_accepted", "run_stage"):
+        script += _function(name) + "\n"
+    script += source[start:end] + 'echo "KEY=$DRY_KEY"\n'
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+    return result, run
+
+
+def test_a_dry_run_an_earlier_supervisor_finished_counts_only_for_its_settings(
+    tmp_path: Path,
+) -> None:
+    """A dry run that the supervisor of an earlier, stopped driver finished
+    is kept only for the release settings it checked: with other settings it
+    is moved aside and the dry run starts again, and the key it records is
+    the settings now checked."""
+    changed, run = _dry_run_left_by_a_stopped_driver(
+        tmp_path / "changed", recorded_key="settings checked before"
+    )
+    assert changed.returncode == 0, changed.stdout + changed.stderr
+    launched = tmp_path / "changed" / "launched.txt"
+    assert launched.is_file(), changed.stdout
+    assert launched.read_text() == "launched\n"
+    assert len(list(run.glob("release-dry-run-sup.stale-*"))) == 1
+    key_now = re.search(r"^KEY=([0-9a-f]{64})$", changed.stdout, re.M)
+    assert key_now is not None
+    assert (run / "release-dry-run.key").read_text().strip() == key_now.group(1)
+
+    same, run = _dry_run_left_by_a_stopped_driver(
+        tmp_path / "same", recorded_key=key_now.group(1)
+    )
+    assert same.returncode == 0, same.stdout + same.stderr
+    assert not (tmp_path / "same" / "launched.txt").exists()
+    assert "release-dry-run finished earlier (rc 2); accepted" in same.stdout
+    assert not list(run.glob("release-dry-run-sup.stale-*"))
 
 
 @pytest.mark.parametrize("staging", ["1", "0"])
