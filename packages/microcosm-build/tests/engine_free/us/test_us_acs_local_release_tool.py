@@ -7303,7 +7303,9 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
             pass
 
     monkeypatch.setattr(
-        module, "_open_staging_for_calibrated_write", lambda path: StagingRead()
+        module,
+        "_open_staging_for_calibrated_write",
+        lambda path, **_kwargs: StagingRead(),
     )
     monkeypatch.setattr(
         module, "_staging_frame_for_calibrated_write", lambda staging: frame
@@ -8095,8 +8097,10 @@ def _write_calibrated(
     )
     if code is None:
         code = module._repo_code_identity(allow_dirty=True)
+    # The run identity materialize records for this staging H5.
+    identity = {"staging_sha256": module._sha256(args.staging_h5)}
     module._write_calibrated_artifact(
-        args, frame.weights_for("household").values.copy(), {}, {}, code=code
+        args, frame.weights_for("household").values.copy(), identity, {}, code=code
     )
     export = json.loads((args.checkpoint_dir / "consumer_export.json").read_text())
     assert export["code"] == code
