@@ -7302,11 +7302,13 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
         def close(self):
             pass
 
-    monkeypatch.setattr(
-        module,
-        "_open_staging_for_calibrated_write",
-        lambda path, **_kwargs: StagingRead(),
-    )
+    def open_staging(path, **kwargs):
+        # The write compares the staging H5 with the digest the run identity
+        # records, on the solve's path and the completed resume's alike.
+        assert kwargs == {"expected_sha256": identity["staging_sha256"]}
+        return StagingRead()
+
+    monkeypatch.setattr(module, "_open_staging_for_calibrated_write", open_staging)
     monkeypatch.setattr(
         module, "_staging_frame_for_calibrated_write", lambda staging: frame
     )

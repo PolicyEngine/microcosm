@@ -1069,6 +1069,7 @@ def test_a_staging_file_replaced_since_materialize_hashed_it_is_refused(
         )
     assert tables_read == []
     assert not (args.checkpoint_dir / "consumer_reviewed_null_fills.json").exists()
+    assert not (args.checkpoint_dir / "consumer_export.json").exists()
     assert not Path(args.out_h5).exists()
 
 
