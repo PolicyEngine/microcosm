@@ -37,7 +37,8 @@ Examples::
         --dense-default-dataset --qrf-tail-concentration-exclusions register.json
 
 Exit code: 1 on any certain failure, 2 on AT-RISK only, 0 clean, and 64 when
-the release tool wrote no report because its arguments did not parse. The
+the release tool wrote no report because its arguments did not parse or its
+``--memory-budget`` / ``--max-cores`` settings were refused. The
 report (JSON, plus a table on stdout) states what each verdict rests on. The
 certainty model and the evidence behind its default margins are in
 ``microcosm.build.us_runtime.release_gate_dry_run``.
@@ -47,7 +48,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -184,7 +184,8 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Release arguments can follow '--' instead of --release-config. "
             "Exit: 1 on any certain failure, 2 on AT-RISK only, 0 clean, 64 "
-            "when the release arguments did not parse (no report)."
+            "when the release arguments did not parse or their --memory-budget "
+            "or --max-cores was refused (no report)."
         ),
     )
     parser.add_argument(
@@ -256,19 +257,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     # The release, run in this process, checks that its --max-cores and
     # --memory-budget reached their variables, which its own start-up step
     # does only when it runs as a command: copy them now, before numpy and the
-    # release tool load. Under a cap that binds, set the thread variables now
-    # too, as the release command does before numpy; without a cap set none,
-    # as before (tracker task 1.8 · 1). A refused setting writes no report.
+    # release tool load. Under a cap that binds (one below the CPU count), set
+    # the thread variables now too, as the release command does before numpy;
+    # otherwise set none, as before (tracker task 1.8 · 1). A refused setting
+    # writes no report.
     from us_build_thread_environment import (
-        MAX_CORES_SETTING,
         apply_resource_options,
+        max_cores_binds,
         release_default_thread_count,
         set_build_thread_environment,
     )
 
     try:
         apply_resource_options(dry_run_argv)
-        if os.environ.get(MAX_CORES_SETTING, ""):
+        if max_cores_binds():
             set_build_thread_environment(
                 capped_default_count=release_default_thread_count()
             )

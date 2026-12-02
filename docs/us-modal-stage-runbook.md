@@ -575,13 +575,18 @@ lists, which do not include these two.
   machine's CPU count, because no library uses more threads than that: only
   then does a command with no count of its own fill N (the ACS local-release
   command and the release-gate dry run fill the release default, held to N),
-  a blank variable get filled, or a value that is not a count get refused. So
+  a blank variable (which leaves the library its own count) become N, or a
+  value that is not a count get refused. The CPU count is `os.cpu_count()`,
+  which Python 3.13 takes from `PYTHON_CPU_COUNT` when that is set; the
+  libraries do not, so with `PYTHON_CPU_COUNT` below N the cap binds nothing
+  although they may use more than N threads. So
   a cap at or above every count a build uses changes nothing, as without the
   option. A count below the one a build uses otherwise can change output bytes
   on Linux (above), so leave it unset for a build whose outputs must match an
-  earlier one. The post-export probe (`tools/probe_us_post_export.py`) loads
-  numpy before the release tool, so the cap reaches only the libraries it
-  loads afterwards and its worker count.
+  earlier one. Programs that are not build commands and load numpy before the
+  release tool, such as the post-export probe (`tools/probe_us_post_export.py`)
+  and the base preflight, get the cap only for the libraries they load
+  afterwards and, for the probe, its worker count.
 
 Total memory, free memory and the machine's CPU count are read through
 `microcosm.build.host_resources`, except three readings that stay as they were:

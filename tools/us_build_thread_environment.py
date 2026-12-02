@@ -22,8 +22,8 @@ setting or the release default, at most N; a variable already set above N is
 lowered to N, and a ``MICROCOSM_THREADS`` above N is refused. N binds only when
 it is below the machine's CPU count, since no library uses more threads than
 that: only then does a command with no count of its own fill N, a blank value
-get filled, or a value that is not a count get refused. A cap that binds
-nothing changes nothing, as without it.
+(the library's own count) become N, or a value that is not a count get
+refused. A cap that binds nothing changes nothing, as without it.
 
 On Linux the OpenBLAS thread count can change output bytes: OpenBLAS splits a
 large dot product between its threads, and the order of the additions moves
@@ -86,6 +86,7 @@ NUMEXPR_MAXIMUM_VARIABLE = "NUMEXPR_MAX_THREADS"
 
 __all__ = [
     "FILLED_VARIABLES",
+    "max_cores_binds",
     "MAX_CORES_SETTING",
     "NUMEXPR_DEFAULT_MAXIMUM",
     "NUMEXPR_MAXIMUM_VARIABLE",
@@ -138,6 +139,18 @@ def release_default_thread_count() -> int:
     return min(load_host_resources().machine_cpu_count() or 1, RELEASE_DEFAULT_MAXIMUM)
 
 
+def max_cores_binds(environment: Mapping[str, str] = os.environ) -> bool:
+    """Whether ``MICROCOSM_MAX_CORES`` is set below the machine's CPU count
+    (``os.cpu_count()``), which no library's own count exceeds, and so can
+    limit a thread count. An unknown CPU count counts as above any cap."""
+
+    host_resources = load_host_resources()
+    max_cores = host_resources.max_cores_setting(environment)
+    if max_cores is None:
+        return False
+    return max_cores < (host_resources.machine_cpu_count() or max_cores + 1)
+
+
 def _whole_number(text: str) -> int | None:
     if not (text.isascii() and text.isdigit()):
         return None
@@ -185,12 +198,13 @@ def set_build_thread_environment(
     becomes the smaller of it and the thread setting or ``default_count``; a
     variable already set above it is lowered to it; and a thread setting above
     it is refused. It binds only when it is below the machine's CPU count
-    (``os.cpu_count()``), which no library's own count exceeds. Only a cap
-    that binds fills a command with neither count, with the smaller of it and
-    ``capped_default_count`` (the ACS local-release command and the release
-    dry run pass the release default there), replaces a blank value, or
-    refuses a value that is not a count; each level of an OpenMP list is held
-    to it. So a cap that binds nothing changes nothing.
+    (:func:`max_cores_binds`), which no library's own count exceeds. Only a
+    cap that binds fills a command with neither count, with the smaller of it
+    and ``capped_default_count`` (the ACS local-release command and the
+    release dry run pass the release default there), replaces a blank value
+    (with the cap itself: a blank value stands for the library's own count),
+    or refuses a value that is not a count; each level of an OpenMP list is
+    held to it. So a cap that binds nothing changes nothing.
     """
 
     host_resources = load_host_resources()
@@ -203,10 +217,12 @@ def set_build_thread_environment(
     count = setting if setting is not None else default_count
     # A cap binds only below the machine's CPU count, which no library's own
     # count exceeds; one that binds nothing changes nothing.
-    cap_binds = max_cores is not None and max_cores < (
-        host_resources.machine_cpu_count() or max_cores + 1
-    )
-    replaces_blank_values = setting is not None or cap_binds
+    cap_binds = max_cores_binds(environment)
+    # A blank value stands for the library's own count: the thread setting
+    # replaces it, and so does a cap that binds, with the cap itself.
+    blank_count = setting
+    if blank_count is None and cap_binds:
+        blank_count = max_cores
     if max_cores is not None:
         if count is not None:
             count = min(count, max_cores)
@@ -219,9 +235,11 @@ def set_build_thread_environment(
         names.append(NUMEXPR_MAXIMUM_VARIABLE)
     for name in names:
         current = environment.get(name)
-        if count is not None and (
-            current is None or (replaces_blank_values and current == "")
-        ):
+        if count is not None and current is None:
             environment[name] = str(count)
+        elif current == "" and blank_count is not None:
+            environment[name] = str(
+                blank_count if max_cores is None else min(blank_count, max_cores)
+            )
         elif max_cores is not None and current and name in FILLED_VARIABLES:
             environment[name] = _held_to(name, current, max_cores, cap_binds=cap_binds)

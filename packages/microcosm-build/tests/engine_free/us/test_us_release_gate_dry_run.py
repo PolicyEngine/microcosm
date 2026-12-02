@@ -2055,34 +2055,34 @@ def test_the_dry_run_holds_its_own_libraries_to_a_cap_that_binds(
 
     monkeypatch.setattr(preflight, "_release_tool_module", lambda: FakeRelease)
     monkeypatch.setattr(os, "cpu_count", lambda: 10)
-    for name in (
-        "MICROCOSM_MAX_CORES",
-        "MICROCOSM_MEMORY_BUDGET",
-        "MICROCOSM_THREADS",
-        "OMP_NUM_THREADS",
-        "OPENBLAS_NUM_THREADS",
-        "MKL_NUM_THREADS",
-        "BLIS_NUM_THREADS",
-        "VECLIB_MAXIMUM_THREADS",
-        "NUMEXPR_NUM_THREADS",
-        "LOKY_MAX_CPU_COUNT",
-    ):
-        # Blank reads as unset; monkeypatch puts each back afterwards.
-        monkeypatch.setenv(name, "")
-    for cap in ((), ("--max-cores", "64"), ("--max-cores", "2")):
-        # Each run starts with no cap in force, as a fresh process would.
-        monkeypatch.setenv("MICROCOSM_MAX_CORES", "")
+
+    def run(cap: tuple[str, ...], thread_setting: str = "") -> None:
+        """One dry run, starting as a fresh process would: every variable
+        blank (blank reads as unset; monkeypatch puts each back afterwards)."""
+        for name in (
+            "MICROCOSM_MAX_CORES",
+            "MICROCOSM_MEMORY_BUDGET",
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "BLIS_NUM_THREADS",
+            "VECLIB_MAXIMUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+            "LOKY_MAX_CPU_COUNT",
+        ):
+            monkeypatch.setenv(name, "")
+        monkeypatch.setenv("MICROCOSM_THREADS", thread_setting)
         release = ["--base-h5", "b.h5", *cap]
         assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
+
+    run(())
+    run(("--max-cores", "64"))
+    run(("--max-cores", "2"))
     # A thread setting with a cap that binds nothing is applied when the
     # release tool loads, as without the cap, not before numpy (review
     # round 3).
-    monkeypatch.setenv("MICROCOSM_MAX_CORES", "")
-    monkeypatch.setenv("MICROCOSM_THREADS", "4")
-    release = ["--base-h5", "b.h5", "--max-cores", "64"]
-    assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
-    seen.append("then")
-    assert seen == ["", "", "2", "", "then"]
+    run(("--max-cores", "64"), thread_setting="4")
+    assert seen == ["", "", "2", ""]
 
 
 def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> None:
