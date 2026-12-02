@@ -342,14 +342,61 @@ def test_max_cores_lowers_a_variable_set_above_it_and_fills_a_blank_one(
     }
 
 
-def test_max_cores_refuses_a_variable_it_cannot_read_as_a_count(
-    helper: ModuleType,
+def test_max_cores_holds_each_level_of_an_openmp_list(
+    helper: ModuleType, monkeypatch
 ) -> None:
-    """OMP_NUM_THREADS may list a count per nesting level; it cannot be held
-    to N without reading it, so it is refused rather than left above N."""
+    """OMP_NUM_THREADS may list a count per nesting level: each is held to N,
+    and a list with none above N is kept as written."""
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
+
+    assert (
+        _filled(helper, {MAX_CORES: "3", OPENMP: "4,2"}, default_count=16)[OPENMP]
+        == "3,2"
+    )
+    assert (
+        _filled(helper, {MAX_CORES: "4", OPENMP: "4,2"}, default_count=16)[OPENMP]
+        == "4,2"
+    )
+
+
+def test_max_cores_refuses_a_variable_it_cannot_read_only_when_the_cap_binds(
+    helper: ModuleType, monkeypatch
+) -> None:
+    """A value that is not a count cannot be held to a cap below the CPU
+    count, so it is refused rather than left above it; a cap at or above the
+    CPU count binds nothing, so the value is kept (review round 2)."""
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
 
     with pytest.raises(ValueError, match=OPENMP):
-        helper.set_build_thread_environment({MAX_CORES: "4", OPENMP: "4,2"})
+        helper.set_build_thread_environment({MAX_CORES: "4", OPENMP: "auto"})
+    assert (
+        _filled(helper, {MAX_CORES: "64", OPENMP: "auto"}, default_count=16)[OPENMP]
+        == "auto"
+    )
+
+
+def test_a_cap_that_binds_nothing_keeps_a_blank_variable(
+    helper: ModuleType, monkeypatch
+) -> None:
+    """The release default keeps a blank value, and a blank OpenMP or MKL
+    variable leaves torch at its own count, which the calibration's exact
+    weights depend on: a cap at or above the CPU count keeps it too; one below
+    fills it (review round 2)."""
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
+
+    assert _filled(
+        helper, {MAX_CORES: "64", OPENMP: "", MKL: ""}, default_count=16
+    ) == {
+        MAX_CORES: "64",
+        **_every_variable("16", **{OPENMP: "", MKL: ""}),
+    }
+    assert _filled(helper, {MAX_CORES: "8", OPENMP: ""}, default_count=16) == {
+        MAX_CORES: "8",
+        **_every_variable("8"),
+    }
 
 
 @pytest.mark.parametrize("configured", ("0", "four", "4.0", " 4"))

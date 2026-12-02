@@ -1999,13 +1999,70 @@ def test_the_dry_run_copies_the_releases_resource_options_into_their_variables(
     release = ["--base-h5", "b.h5", "--max-cores", "3", "--memory-budget=0.5"]
     assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
     assert seen == [("3", "0.5")]
-    # A value the release would refuse stops the dry run before it loads it.
-    with pytest.raises(SystemExit) as refused:
+    # A value the release would refuse stops the dry run before it loads it,
+    # with the exit for "no report" (64), never AT-RISK's 2, and without a
+    # stale report left for Route A to read (review round 2).
+    report.write_text("stale")
+    assert (
         wrapper.main(
             ["--json-out", str(report), "--", "--base-h5", "b.h5", "--max-cores", "x"]
         )
-    assert refused.value.code == 2
+        == 64
+    )
+    assert not report.exists()
+    monkeypatch.setenv("MICROCOSM_MAX_CORES", "4")
+    assert (
+        wrapper.main(
+            ["--json-out", str(report), "--", "--base-h5", "b.h5", "--max-cores", "3"]
+        )
+        == 64
+    )
     assert len(seen) == 1
+
+
+def test_the_dry_run_holds_its_own_libraries_to_a_cap_that_binds(
+    wrapper, monkeypatch, tmp_path
+) -> None:
+    """The dry run loads numpy before the release tool, so it sets the thread
+    variables itself first, as the release command does, under a cap below
+    the CPU count; without one it sets none, as before (review round 2)."""
+
+    seen = []
+    report = tmp_path / "g.json"
+
+    class FakeRelease:
+        __file__ = "tools/build_us_fiscal_refresh_release.py"
+
+        @staticmethod
+        def main(argv):
+            seen.append(os.environ.get("OMP_NUM_THREADS"))
+            Path(argv[argv.index("--dry-run-gates-report") + 1]).write_text("{}")
+            raise SystemExit(0)
+
+    import microcosm.build.us_runtime.release_gate_preflight as preflight
+
+    monkeypatch.setattr(preflight, "_release_tool_module", lambda: FakeRelease)
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
+    for name in (
+        "MICROCOSM_MAX_CORES",
+        "MICROCOSM_MEMORY_BUDGET",
+        "MICROCOSM_THREADS",
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "BLIS_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "LOKY_MAX_CPU_COUNT",
+    ):
+        # Blank reads as unset; monkeypatch puts each back afterwards.
+        monkeypatch.setenv(name, "")
+    for cap in ((), ("--max-cores", "64"), ("--max-cores", "2")):
+        # Each run starts with no cap in force, as a fresh process would.
+        monkeypatch.setenv("MICROCOSM_MAX_CORES", "")
+        release = ["--base-h5", "b.h5", *cap]
+        assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
+    assert seen == ["", "", "2"]
 
 
 def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> None:
