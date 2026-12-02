@@ -654,16 +654,8 @@ def _thawed_metadata(value: Any) -> Any:
 
 
 def _without_person_column(frame: Frame, column: str) -> Frame:
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"] = tables["person"].drop(columns=[column])
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    # Shallow copies under copy-on-write: the full ACS spine is not duplicated.
+    return frame.replace_tables(person=frame.table("person").drop(columns=[column]))
 
 
 def _json_ready_mapping(value: Mapping[str, Any]) -> dict[str, Any]:
