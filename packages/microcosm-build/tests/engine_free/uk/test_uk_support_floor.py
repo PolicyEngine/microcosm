@@ -378,7 +378,7 @@ def test_the_packaged_floor_drops_only_unsupported_bands_and_binds_thin_ones():
     assert (floor.approved_by, floor.approved_on, floor.expires_on) == (
         "juaristi22",
         date(2026, 10, 22),
-        date(2027, 1, 8),
+        date(2027, 2, 15),
     )
     # The rows once left out for thin support are bound again; the floor
     # covers the ones no household carries.

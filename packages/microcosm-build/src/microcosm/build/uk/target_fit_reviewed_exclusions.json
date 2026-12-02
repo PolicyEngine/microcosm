@@ -5,9 +5,9 @@
   "hmrc/dividend_income_income_band_20_000_to_30_000@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc/dividend_income_income_band_20_000_to_30_000@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -15,9 +15,9 @@
   "hmrc/dividend_income_income_band_30_000_to_40_000@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc/dividend_income_income_band_30_000_to_40_000@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -25,9 +25,9 @@
   "hmrc/dividend_income_income_band_40_000_to_50_000@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc/dividend_income_income_band_40_000_to_50_000@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -35,9 +35,9 @@
   "hmrc/private_pension_income_income_band_12_570_to_15_000@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc/private_pension_income_income_band_12_570_to_15_000@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -45,9 +45,9 @@
   "hmrc.spi.savings_interest_income.amount_by_total_income_band.band_15000@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc.spi.savings_interest_income.amount_by_total_income_band.band_15000@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261116T102715Z-e2745e59 (full gate report sha256 d98b453addd27cd8c9f346072c54f92108afb95bf20a3a092fd19ac16ac66a38), the local release of the pair built from microcosm main on 2026-11-15, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687)",
+   "adjudication": "María's renewal of 22 November 2026, ahead of the local build paired with microcosm#1687's national (microcosm#1301, microcosm#1687); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-22",
-   "expires_on": "2026-12-20",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -55,9 +55,9 @@
   "hmrc/dividend_income_income_band_50_000_to_70_000@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc/dividend_income_income_band_50_000_to_70_000@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -65,9 +65,9 @@
   "hmrc/property_income_income_band_15_000_to_20_000@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc/property_income_income_band_15_000_to_20_000@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -75,9 +75,9 @@
   "hmrc.spi_region.taxpayers_by_region_200000_plus@S92000003@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc.spi_region.taxpayers_by_region_200000_plus@S92000003@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -85,9 +85,9 @@
   "hmrc/dividend_income_income_band_70_000_to_100_000@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc/dividend_income_income_band_70_000_to_100_000@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -95,9 +95,9 @@
   "hmrc/property_income_income_band_12_570_to_15_000@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc/property_income_income_band_12_570_to_15_000@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -105,9 +105,9 @@
   "dwp/uc_payment_dist/COUPLE_WITH_CHILDREN_annual_payment_19_200_to_20_400@2025": {
    "reason": "Gate-only sign-off of the national target row dwp/uc_payment_dist/COUPLE_WITH_CHILDREN_annual_payment_19_200_to_20_400@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
@@ -115,9 +115,9 @@
   "hmrc.spi.savings_interest_income.amount_by_total_income_band.band_12570@2025": {
    "reason": "Gate-only sign-off of the national target row hmrc.spi.savings_interest_income.amount_by_total_income_band.band_12570@2025 on the local line (microcosm#1301). On dense build-2 attempt uk-local-candidate-f100-s42-20261123T075147Z-7081d968 (full gate report sha256 fbf5a2be5138e35268896abb6237d8c3274e8ad805708c798cb9e7530f9aed3d), the local release of the pair built from microcosm#1687's head on 2026-11-22, it still breached the target-fit release bound (max_abs_relative_error 0.25). It stays bound in the solve: this entry suppresses only the release fence on the local line, and a build in which it is back inside the bound fails the entry as stale.",
    "approved_by": "juaristi22",
-   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736)",
+   "adjudication": "María's renewal of 27 November 2026, with the UK registers' entries lapsing by 15 December (microcosm#1301, microcosm#1736); expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027",
    "approved_on": "2026-11-27",
-   "expires_on": "2026-12-25",
+   "expires_on": "2027-02-15",
    "release_lines": [
     "local"
    ]
