@@ -1149,7 +1149,9 @@ def test_the_real_take_up_step_gives_the_same_result_on_the_narrow_load(
     whole, whole_receipt = with_acs_local_take_up_inputs(
         load_legacy_calibrated_us_h5(staging), seed=3
     )
-    read = module._open_staging_for_calibrated_write(staging)
+    read = module._open_staging_for_calibrated_write(
+        staging, expected_sha256=module._sha256(staging)
+    )
     try:
         narrow_frame = module._staging_frame_for_calibrated_write(read)
         assert "employment_income" not in set(narrow_frame.table("person").columns)
