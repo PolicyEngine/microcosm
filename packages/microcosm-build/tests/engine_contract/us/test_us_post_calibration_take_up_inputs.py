@@ -8,17 +8,23 @@ intersect each variable's static dependency graph in the installed engine
 branch and in any period) with the columns the stages between the two passes
 write.
 
-On policyengine-us 2.2.1:
+On policyengine-us 2.145.3:
 
-* No column written between the two SSI passes is a node of December
-  ``uncapped_ssi``'s graph, and the graph reads no weight and no population
-  aggregate.
-* Between the two Medicaid passes, the SNAP take-up stage's
-  ``takes_up_snap_if_eligible`` and three outputs of the other-health-insurance
-  stage are inputs of ``is_medicaid_eligible``. SNAP take-up reaches it only
-  through the Medicaid work-requirement formulas, which ``is_medicaid_eligible``
-  reads only when a work requirement applies, and none applies in 2024. The
-  other-health outputs also reach it through formulas that run in 2024.
+* December ``uncapped_ssi``'s graph reaches eleven columns that stages
+  between the two SSI passes write, all through one variable: the Social
+  Security COLA factors and calculated benefits read
+  ``social_security_cola_means_test_withheld``, and through it adjusted gross
+  income. That variable reads nothing while the COLA means test of
+  ``gov.contrib.ssa.benefit_levers.cola`` is off, as it is in the release
+  year. Without it the graph reaches no column written between the passes. The
+  graph reads no weight and no population aggregate. The reuse's digest
+  follows the full graph, so it reruns each household the stages write to.
+* Between the two Medicaid passes, the Medicaid and SNAP take-up stages' flags
+  and three outputs of the other-health-insurance stage are inputs of
+  ``is_medicaid_eligible``. Both flags reach it only through the Medicaid
+  work-requirement formulas, which ``is_medicaid_eligible`` reads only when a
+  work requirement applies, and none applies in 2024. The other-health outputs
+  also reach it through formulas that run in 2024.
 
 ``engine_workflow/us/test_us_post_calibration_take_up_inputs.py`` runs the
 release tool's passes on a small frame to confirm both results.
@@ -188,40 +194,80 @@ def test_release_tool_runs_these_stages_between_the_ssi_passes(builder) -> None:
     )
 
 
-def test_no_column_written_between_the_ssi_passes_reaches_december_uncapped_ssi(
+def test_stage_columns_reach_december_uncapped_ssi_only_through_the_cola_means_test(
     builder, metadata_index
 ) -> None:
+    """Each column written between the two SSI passes that December
+    ``uncapped_ssi``'s graph reaches, it reaches through
+    ``social_security_cola_means_test_withheld``, which reads nothing while
+    the COLA means test is off, as it is in the release year and the year
+    before."""
+
+    from policyengine_us import CountryTaxBenefitSystem
+
     closure = metadata_index.variable_dependency_closure(SSI_PASS_VARIABLE)
     # A new engine graph needs this review again.
     assert _closure_identity(closure) == (
-        "2.2.1",
-        53,
-        61,
-        183,
-        "703cfdf988d2fbecf05ea020f94d879e90f7553d449e165542afa070a86b6043",
+        "2.145.3",
+        689,
+        2372,
+        9188,
+        "aa491430881f284ed5b4621467bac902e5ebfad6212715ad695e8f17e1148004",
     )
 
+    expected = {
+        "ssi_take_up": ("takes_up_ssi_if_eligible",),
+        "scf_auto_loans": ("qualified_passenger_vehicle_loan_interest",),
+        "scf_education_debt": (),
+        "sipp_vehicles": ("household_vehicles_owned", "household_vehicles_value"),
+        "voluntary_filing": ("would_file_taxes_voluntarily",),
+        "sipp_tips": ("tip_income",),
+        "org_wages": ("fsla_overtime_premium", "is_military"),
+        "aca_marketplace": (),
+        "medicaid_take_up": (),
+        "snap_state_take_up": (),
+        "other_health_insurance": (
+            "health_insurance_premiums",
+            "health_insurance_premiums_without_medicare_part_b",
+            "is_self_employed",
+        ),
+    }
     stages = stages_between_ssi_passes(builder)
-    assert _graph_nodes_written(closure, stages) == {stage.name: () for stage in stages}
+    assert _graph_nodes_written(closure, stages) == expected
+    # The list also names the tipped-occupation code, which the tip
+    # deduction's occupation test reads.
     assert _listed_columns_written(SSI_PASS_VARIABLE, stages, metadata_index) == {
-        stage.name: () for stage in stages
+        **expected,
+        "sipp_tips": ("tip_income", "treasury_tipped_occupation_code"),
     }
 
+    means_test = "social_security_cola_means_test_withheld"
+    reached = _reachable(
+        closure,
+        without_edges={edge for edge in closure.edges if edge[1] == means_test},
+    )
+    assert "adjusted_gross_income" not in reached
+    assert all(not set(stage.columns) & reached for stage in stages)
+    parameters = CountryTaxBenefitSystem().parameters
+    for year in (builder.PERIOD - 1, builder.PERIOD):
+        cola = parameters(f"{year}-01-01").gov.contrib.ssa.benefit_levers.cola
+        assert not cola.means_test.enabled, year
 
-def test_snap_take_up_and_other_health_outputs_are_medicaid_eligibility_inputs(
+
+def test_take_up_and_other_health_outputs_are_medicaid_eligibility_inputs(
     metadata_index,
 ) -> None:
     closure = metadata_index.variable_dependency_closure(MEDICAID_PASS_VARIABLE)
     assert _closure_identity(closure) == (
-        "2.2.1",
-        481,
-        2179,
-        7733,
-        "f771a669de6b5e94310b44f249eb6ab09f93fe4e4bd854eb64257311af08f17a",
+        "2.145.3",
+        787,
+        2762,
+        10795,
+        "4d684b05836a8c9e5f57771f8645d7dcc57ed01c9a8f747afb3a6acc67c45ecc",
     )
 
     expected = {
-        "medicaid_take_up": (),
+        "medicaid_take_up": ("takes_up_medicaid_if_eligible",),
         "snap_state_take_up": ("takes_up_snap_if_eligible",),
         "other_health_insurance": (
             "health_insurance_premiums",
@@ -237,17 +283,18 @@ def test_snap_take_up_and_other_health_outputs_are_medicaid_eligibility_inputs(
     )
 
 
-def test_snap_take_up_reaches_medicaid_eligibility_only_through_work_requirements(
+def test_take_up_reaches_medicaid_eligibility_only_through_work_requirements(
     builder, metadata_index
 ) -> None:
-    """In 2024, SNAP take-up cannot change Medicaid eligibility; the
+    """In 2024, neither take-up flag can change Medicaid eligibility; the
     other-health outputs still can.
 
     ``is_medicaid_eligible`` reads the three work-requirement variables only
     inside ``if <work requirement>.applies:`` blocks, and both parameters are
     false in the release year. Without those three reads the graph no longer
-    reaches ``takes_up_snap_if_eligible``, and it still reaches every
-    other-health output that the full graph reaches.
+    reaches ``takes_up_medicaid_if_eligible`` or
+    ``takes_up_snap_if_eligible``, and it still reaches every other-health
+    output that the full graph reaches.
     """
 
     import policyengine_us
@@ -277,6 +324,7 @@ def test_snap_take_up_reaches_medicaid_eligibility_only_through_work_requirement
             (MEDICAID_PASS_VARIABLE, variable) for variable in _WORK_REQUIREMENT_READS
         },
     )
+    assert "takes_up_medicaid_if_eligible" not in reached
     assert "takes_up_snap_if_eligible" not in reached
     assert {
         "health_insurance_premiums",

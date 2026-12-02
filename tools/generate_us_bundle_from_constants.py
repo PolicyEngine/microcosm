@@ -62,6 +62,13 @@ DOMAIN_KINDS = (
     "take_up",
     "vintages",
 )
+#: Typed domains that are written by hand. The constants-era code never held
+#: them, so no extractor builds them and this tool does not write their YAML.
+#: The manifest declares them, and the bundle loader validates them.
+AUTHORED_DOMAIN_KINDS = (
+    # The declared target set of each US product (microcosm#1728).
+    "target_sets",
+)
 
 
 def _domain_builders() -> dict[str, Callable[[], object]]:
@@ -123,13 +130,13 @@ LEGACY_COMPATIBILITY_PROJECTIONS = {
 # frozen files, is the forward YAML -> legacy-payload path.
 FROZEN_LEGACY_RESOURCE_SHA256 = {
     "source_stages.json": (
-        "959214c437bfa59d43e32279b82f29a0987649cd7579ff87567c70f084eae66c"
+        "7ba871f1493c2cb5c4711f16e58be8e76dabfc9d0c1be0c738614ec695ec94e5"
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
     ),
     "take_up_contract.json": (
-        "282dbc4c31e30134d008152138a95dd1a84f4355b44ac83607760dcaeef35db5"
+        "d9e63334b57cb1a1f46c868b5649bf40ebab2da9c83745bb71f21f1b75f46eda"
     ),
 }
 
@@ -147,7 +154,11 @@ LEGACY_RESOURCE_PATHS = (
     "ecps_parity_reference.json",
     "federal_eitc_by_state.json",
     "fiscal_target_references.json",
+    # The reviewed registers of the US fiscal target compile (microcosm#1728).
+    "fiscal_target_registers.json",
     "gates.json",
+    # The ACS local release's declared target construction (microcosm#1728).
+    "local_target_construction.json",
     "obbba_reforms.json",
     "puf_aggregate_record_disaggregation.json",
     "release_input_coverage_manifest.json",
@@ -259,7 +270,7 @@ def country_manifest() -> dict[str, object]:
             "kind": kind,
             "schema_id": f"{kind}.schema.json",
         }
-        for kind in DOMAIN_KINDS
+        for kind in sorted((*DOMAIN_KINDS, *AUTHORED_DOMAIN_KINDS))
     ]
     legacy_rows = [
         {"path": path, "kind": "legacy_json", "schema_id": "legacy_json"}

@@ -33,8 +33,11 @@ __all__ = [
     "engine_tables",
     "materialize_nullable_booleans_for_pytables",
     "nullable_boolean_values_and_mask",
+    "frame_table_codec_text",
+    "frame_table_nullable_boolean_columns",
     "put_frame_table",
     "read_frame_table",
+    "restore_nullable_boolean_column",
 ]
 
 _WEIGHT_COLUMN_SUFFIX = "_weight"
@@ -179,36 +182,42 @@ def put_frame_table(
             **options,
         )
     if materialized.missing_columns:
-        codec = {
-            "codec_version": _PYTABLES_FRAME_TABLE_CODEC_VERSION,
-            "nullable_boolean_columns": list(materialized.missing_columns),
-        }
         setattr(
             store.get_storer(key).attrs,
             _PYTABLES_FRAME_TABLE_CODEC_ATTR,
-            json.dumps(codec, sort_keys=True, separators=(",", ":")),
+            frame_table_codec_text(materialized.missing_columns),
         )
     return materialized
 
 
-def read_frame_table(store: Any, key: str) -> pd.DataFrame:
-    """Read one Frame table and restore its versioned PyTables dtypes.
+def frame_table_codec_text(nullable_boolean_columns: Iterable[str]) -> str:
+    """The table attribute text naming a table's object-backed nullable Booleans.
 
-    The table-local codec attribute is absent from older artifacts and from
-    tables that needed no explicit nullable representation. When present it
-    identifies object-backed BooleanDtype columns whose exact null positions
-    PyTables preserves but which pandas may otherwise infer as strings when
-    every value is missing.
+    ``put_frame_table`` stores it on any table with a nullable Boolean column
+    that holds missing values; a writer that builds the same table another way
+    stores the same text so readers restore the same dtypes.
     """
 
-    table = store[key]
-    raw_codec = getattr(
-        store.get_storer(key).attrs,
-        _PYTABLES_FRAME_TABLE_CODEC_ATTR,
-        None,
-    )
+    codec = {
+        "codec_version": _PYTABLES_FRAME_TABLE_CODEC_VERSION,
+        "nullable_boolean_columns": list(nullable_boolean_columns),
+    }
+    return json.dumps(codec, sort_keys=True, separators=(",", ":"))
+
+
+def frame_table_nullable_boolean_columns(
+    attributes: Any, key: str, table_columns: Iterable[str]
+) -> tuple[str, ...]:
+    """The validated nullable-Boolean column list of a stored frame table.
+
+    ``attributes`` is the table group's PyTables attribute set. Returns ``()``
+    when the table carries no codec attribute; raises ``ValueError`` for a
+    malformed attribute or one naming a column the table lacks.
+    """
+
+    raw_codec = getattr(attributes, _PYTABLES_FRAME_TABLE_CODEC_ATTR, None)
     if raw_codec is None:
-        return table
+        return ()
     try:
         codec = json.loads(raw_codec)
     except (TypeError, ValueError) as exc:
@@ -238,31 +247,61 @@ def read_frame_table(store: Any, key: str) -> pd.DataFrame:
         raise ValueError(
             f"Frame table {key!r} has invalid nullable-boolean column metadata."
         )
-    missing_columns = sorted(set(columns) - set(table.columns))
+    missing_columns = sorted(set(columns) - set(table_columns))
     if missing_columns:
         raise ValueError(
             f"Frame table {key!r} dtype codec names absent column(s): "
             f"{missing_columns!r}."
         )
+    return tuple(columns)
 
+
+def restore_nullable_boolean_column(
+    series: pd.Series, *, key: str, column: str
+) -> pd.Series:
+    """One codec-listed column as object-backed Booleans with ``pd.NA`` nulls.
+
+    Raises ``ValueError`` when a non-missing value is not a Python ``bool``.
+    """
+
+    invalid = series.notna() & ~series.map(lambda value: isinstance(value, bool))
+    if invalid.any():
+        raise ValueError(
+            f"Frame table {key!r} nullable-boolean column {column!r} "
+            "contains a non-boolean value."
+        )
+    values = series.to_numpy(dtype=object, copy=True)
+    null_mask = series.isna().to_numpy(dtype=np.bool_, copy=False)
+    values[null_mask] = pd.NA
+    return pd.Series(
+        values,
+        index=series.index,
+        name=series.name,
+        dtype=object,
+        copy=False,
+    )
+
+
+def read_frame_table(store: Any, key: str) -> pd.DataFrame:
+    """Read one Frame table and restore its versioned PyTables dtypes.
+
+    The table-local codec attribute is absent from older artifacts and from
+    tables that needed no explicit nullable representation. When present it
+    identifies object-backed BooleanDtype columns whose exact null positions
+    PyTables preserves but which pandas may otherwise infer as strings when
+    every value is missing.
+    """
+
+    table = store[key]
+    columns = frame_table_nullable_boolean_columns(
+        store.get_storer(key).attrs, key, table.columns
+    )
+    if not columns:
+        return table
     restored = table.copy(deep=False)
     for column in columns:
-        series = table[column]
-        invalid = series.notna() & ~series.map(lambda value: isinstance(value, bool))
-        if invalid.any():
-            raise ValueError(
-                f"Frame table {key!r} nullable-boolean column {column!r} "
-                "contains a non-boolean value."
-            )
-        values = series.to_numpy(dtype=object, copy=True)
-        null_mask = series.isna().to_numpy(dtype=np.bool_, copy=False)
-        values[null_mask] = pd.NA
-        restored[column] = pd.Series(
-            values,
-            index=series.index,
-            name=series.name,
-            dtype=object,
-            copy=False,
+        restored[column] = restore_nullable_boolean_column(
+            table[column], key=key, column=column
         )
     return restored
 

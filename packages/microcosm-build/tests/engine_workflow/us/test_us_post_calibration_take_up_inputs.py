@@ -173,56 +173,69 @@ def test_calibrated_weights_and_household_selection_keep_both_arrays(
 def test_reused_december_ssi_equals_a_fresh_pass_on_the_export_frame(
     builder, system
 ) -> None:
-    """Every household keeps its inputs, so the post-calibration December SSI
-    pass takes every value from the first pass and runs one batch as a
-    check."""
+    """After calibration alone every household keeps its inputs, so the
+    post-calibration December SSI pass takes every value from the first pass
+    and runs one batch as a check.
+
+    On policyengine-us 2.145.3, December ``uncapped_ssi``'s graph reaches
+    eleven of the columns the stages between the passes write, through a COLA
+    means test that is off in 2024 (the engine-contract test). The stages'
+    outputs leave the values unchanged
+    (``test_columns_written_between_the_ssi_passes_leave_december_ssi_unchanged``)
+    but change the inputs of each household they write to: with them written,
+    all five households are rerun and none is left to check."""
 
     frame = take_up_pass_frame()
     record = builder._household_pass_record(
         frame, _december_uncapped_ssi(builder, frame), variable="uncapped_ssi"
     )
+    selection = SimpleNamespace(
+        weight_entity="household",
+        selected_entity_ids=np.asarray([1, 3, 4, 6, 7]),
+        weights=np.asarray([2.5, 8.0, 0.75, 4.0, 1.5]),
+    )
     staged = with_stage_outputs(
         frame, stages_between_ssi_passes(builder), variant=0, system=system
     )
-    export_frame = builder._with_l0_refit_weights(
-        staged,
-        SimpleNamespace(
-            weight_entity="household",
-            selected_entity_ids=np.asarray([1, 3, 4, 6, 7]),
-            weights=np.asarray([2.5, 8.0, 0.75, 4.0, 1.5]),
-        ),
-    )
+    for calibrated, counts, check in (
+        (frame, (5, 0), (_BATCH_SIZE, False)),
+        (staged, (0, 5), (0, False)),
+    ):
+        export_frame = builder._with_l0_refit_weights(calibrated, selection)
+        reuse = builder._reuse_household_pass(
+            record,
+            export_frame,
+            recompute=lambda run_frame: _december_uncapped_ssi(builder, run_frame),
+            maximum_microsim_batch_size=_BATCH_SIZE,
+            description="December SSI candidate amounts",
+        )
 
-    reuse = builder._reuse_household_pass(
-        record,
-        export_frame,
-        recompute=lambda run_frame: _december_uncapped_ssi(builder, run_frame),
-        maximum_microsim_batch_size=_BATCH_SIZE,
-        description="December SSI candidate amounts",
-    )
-
-    assert reuse.values.tobytes() == (
-        _december_uncapped_ssi(builder, export_frame).tobytes()
-    )
-    assert (reuse.reused_households, reuse.recomputed_households) == (5, 0)
-    assert (reuse.checked_households, reuse.check_failed) == (_BATCH_SIZE, False)
+        assert reuse.values.tobytes() == (
+            _december_uncapped_ssi(builder, export_frame).tobytes()
+        )
+        assert (reuse.reused_households, reuse.recomputed_households) == counts
+        assert (reuse.checked_households, reuse.check_failed) == check
 
 
 def test_reused_medicaid_eligibility_reruns_the_households_whose_inputs_changed(
     builder, system
 ) -> None:
-    """SNAP take-up flags that differ from the engine default and the
-    other-health stage's premium attribution change the inputs of three
-    households, which are rerun; the other four keep their first-pass
-    values."""
+    """Medicaid and SNAP take-up flags that differ from the engine default and
+    the other-health stage's premium attribution change the inputs of six
+    households, which are rerun; the seventh keeps its first-pass value.
+
+    Both flags are inputs of ``is_medicaid_eligible`` on policyengine-us
+    2.145.3, through work-requirement formulas that do not apply in 2024 (the
+    engine-contract test)."""
 
     frame = take_up_pass_frame()
     record = builder._household_pass_record(
         frame, _medicaid_eligibility(builder, frame), variable="is_medicaid_eligible"
     )
     medicaid_take_up, snap_state_take_up, _ = stages_between_medicaid_passes()
-    # Variant 0 sets every other SPM unit's flag to False (the engine default
-    # is True): households 2, 4 and 6. Attribution changes household 4.
+    # Variant 0 sets every other person's Medicaid flag and every other SPM
+    # unit's SNAP flag to False (both engine defaults are True): households 2
+    # to 7. Attribution changes household 4.
     staged = with_stage_outputs(
         frame, (medicaid_take_up, snap_state_take_up), variant=0, system=system
     )
@@ -246,8 +259,8 @@ def test_reused_medicaid_eligibility_reruns_the_households_whose_inputs_changed(
 
     fresh = _medicaid_eligibility(builder, export_frame)
     assert reuse.values.tobytes() == fresh.tobytes()
-    assert (reuse.reused_households, reuse.recomputed_households) == (4, 3)
-    assert (reuse.checked_households, reuse.check_failed) == (2, False)
+    assert (reuse.reused_households, reuse.recomputed_households) == (1, 6)
+    assert (reuse.checked_households, reuse.check_failed) == (1, False)
     # The self-employed adult's eligibility comes from the rerun, not the
     # first pass, which had it ineligible.
     assert by_person_id(export_frame, reuse.values)[SELF_EMPLOYED_PERSON_ID]
@@ -262,7 +275,10 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
 ) -> None:
     """Every variable policyengine-us calculates or looks up while it computes
     the pass variable is in the reuse's input list, except the household
-    weight, which only weights the returned array."""
+    weight, which only weights the returned array, and the ID and membership
+    columns, which every household's digest covers
+    (``household_input_digests``). policyengine-us 2.145.3 reads those while
+    it computes Medicaid eligibility."""
 
     from policyengine_core.simulations.simulation import Simulation
     from policyengine_us import Microsimulation
@@ -306,5 +322,9 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
             system=system,
         ).columns
     }
+    schema = frame.schema
+    structural = {schema.entity_id_column(entity) for entity in frame.entities} | {
+        schema.membership_column(group) for group in schema.group_entities
+    }
     assert len(reads) > 100
-    assert reads - listed == {"household_weight"}
+    assert reads - listed - structural == {"household_weight"}
