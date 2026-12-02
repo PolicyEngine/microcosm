@@ -806,14 +806,14 @@ def test_the_driver_waits_on_the_builds_one_reading_of_free_memory(
     """``avail_ram_bytes`` prints ``host_resources.available_memory_bytes``
     (through ``tools/load_host_resources.py``), which a container's limits
     also bound, not psutil's machine-wide figure alone. Inside a Modal
-    container that requested 1 MiB, with psutil reporting 5 GiB free of the
+    container that requested 1 MiB, with psutil reporting 1 KiB free of the
     machine's memory, the room left in the request is none."""
 
     fake = tmp_path / "fake"
     fake.mkdir()
     (fake / "psutil.py").write_text(
         "from types import SimpleNamespace\n"
-        "def virtual_memory():\n    return SimpleNamespace(available=5 * 2**30)\n",
+        "def virtual_memory():\n    return SimpleNamespace(available=1024)\n",
         encoding="utf-8",
     )
     script = (
@@ -842,7 +842,7 @@ def test_the_driver_waits_on_the_builds_one_reading_of_free_memory(
         assert completed.returncode == 0, completed.stderr.decode()
         return int(completed.stdout)
 
-    assert 0 <= available(None) <= 5 * 2**30
+    assert 0 <= available(None) <= 1024
     request = {"class": "check", "cpu": 2.0, "cpu_limit": None, "memory_mib": 1}
     assert available(request) == 0
 

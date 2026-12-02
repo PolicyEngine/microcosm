@@ -343,6 +343,33 @@ def test_max_cores_lowers_a_variable_set_above_it_and_fills_a_blank_one(
     }
 
 
+def test_a_cap_that_binds_fills_a_blank_variable_with_the_cap(
+    helper: ModuleType, monkeypatch
+) -> None:
+    """A blank variable stands for the library's own count, which on this
+    machine can reach the CPU count: a cap below that holds it to N, not to
+    the release default an unset variable takes (review round 3)."""
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 20)
+
+    assert _filled(
+        helper, {MAX_CORES: "18", OPENMP: "", MKL: ""}, default_count=16
+    ) == {MAX_CORES: "18", **_every_variable("16", **{OPENMP: "18", MKL: "18"})}
+    # The thread setting fills a blank variable with itself, as before.
+    assert _filled(
+        helper, {MAX_CORES: "18", THREAD_SETTING: "4", OPENMP: ""}, default_count=16
+    ) == {MAX_CORES: "18", THREAD_SETTING: "4", **_every_variable("4")}
+
+
+def test_whether_max_cores_binds(helper: ModuleType, monkeypatch) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
+
+    assert helper.max_cores_binds({MAX_CORES: "9"})
+    assert not helper.max_cores_binds({MAX_CORES: "10"})
+    assert not helper.max_cores_binds({MAX_CORES: ""})
+    assert not helper.max_cores_binds({})
+
+
 def test_max_cores_holds_each_level_of_an_openmp_list(
     helper: ModuleType, monkeypatch
 ) -> None:

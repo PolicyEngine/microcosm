@@ -2074,7 +2074,15 @@ def test_the_dry_run_holds_its_own_libraries_to_a_cap_that_binds(
         monkeypatch.setenv("MICROCOSM_MAX_CORES", "")
         release = ["--base-h5", "b.h5", *cap]
         assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
-    assert seen == ["", "", "2"]
+    # A thread setting with a cap that binds nothing is applied when the
+    # release tool loads, as without the cap, not before numpy (review
+    # round 3).
+    monkeypatch.setenv("MICROCOSM_MAX_CORES", "")
+    monkeypatch.setenv("MICROCOSM_THREADS", "4")
+    release = ["--base-h5", "b.h5", "--max-cores", "64"]
+    assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
+    seen.append("then")
+    assert seen == ["", "", "2", "", "then"]
 
 
 def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> None:
