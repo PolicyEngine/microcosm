@@ -127,15 +127,18 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from us_build_thread_environment import (
         apply_resource_options,
+        release_default_thread_count,
         set_build_thread_environment,
     )
 
     del sys.path[0]
     # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
     # MICROCOSM_MAX_CORES first, so every thread count, and every child
-    # process, is held to them (tracker task 1.8 · 1).
+    # process, is held to them (tracker task 1.8 · 1). Under a cap that binds,
+    # the release default this command applies on importing the release tool
+    # is the count from the start, held to the cap.
     apply_resource_options(sys.argv[1:])
-    set_build_thread_environment()
+    set_build_thread_environment(capped_default_count=release_default_thread_count())
 
 import argparse
 import gc

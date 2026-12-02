@@ -106,7 +106,7 @@ MEMORY_BUDGET_OPTION: Final = "--memory-budget"
 #: Decision 1.1 · 2: a build plans with 75% of memory unless told otherwise.
 DEFAULT_MEMORY_BUDGET: Final = "0.75"
 #: The most cores a build may use: the highest thread count of any library,
-#: and the most cores a worker pool plans for.
+#: and the most cores the post-export pool's formula plans for.
 MAX_CORES_VARIABLE: Final = "MICROCOSM_MAX_CORES"
 MAX_CORES_OPTION: Final = "--max-cores"
 
@@ -500,7 +500,10 @@ class MemoryBudget:
         if self.fraction is not None:
             return f"{float(self.fraction) * 100:g}% of memory"
         assert self.amount_bytes is not None
-        return f"{_gib(self.amount_bytes)} set by {MEMORY_BUDGET_OPTION}"
+        return (
+            f"{_gib(self.amount_bytes)} set by {MEMORY_BUDGET_OPTION} or "
+            f"{MEMORY_BUDGET_VARIABLE}"
+        )
 
 
 def parse_memory_budget(
@@ -737,10 +740,11 @@ def add_resource_arguments(parser: Any) -> None:
         default=None,
         metavar="N",
         help=(
-            "The most cores this build may use: no library thread count and no "
-            "worker pool plans above N (default: the usable cores). Below the "
-            "thread count used otherwise, it can change output bytes on Linux. "
-            f"Also {MAX_CORES_VARIABLE}, which child processes inherit."
+            "The most cores this build may use: no library thread count is "
+            "above N, and the post-export pool's formula plans at most N - 1 "
+            "workers (default: the usable cores). Below the thread count used "
+            "otherwise, it can change output bytes on Linux. Also "
+            f"{MAX_CORES_VARIABLE}, which child processes inherit."
         ),
     )
 

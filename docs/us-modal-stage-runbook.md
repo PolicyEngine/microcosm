@@ -557,7 +557,8 @@ The same commands take `--memory-budget` and `--max-cores` (tracker task
 1.8 · 1). Each copies a given option into `MICROCOSM_MEMORY_BUDGET` or
 `MICROCOSM_MAX_CORES` before numpy loads, so child processes and pool workers
 inherit it, and refuses an option that disagrees with its variable. A Modal plan
-may pass either as a tool argument or set either variable.
+sets either variable in its `env`; its `options` take only the flags each tool
+lists, which do not include these two.
 
 - `--memory-budget`: the memory a build may plan to use, a share of total memory
   from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
@@ -565,13 +566,18 @@ may pass either as a tool argument or set either variable.
   Today it sizes the post-export scoring pool only (`plan_post_export_workers`);
   task 2.6 · 2's planner will read it for every stage.
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  post-export pool plans for (at most N − 1 workers). The thread count becomes
-  the smaller of N and `MICROCOSM_THREADS` or the release default, N where a
-  command has neither; a variable already above N is lowered to N, and a
-  `MICROCOSM_THREADS` above N is refused. Without the option nothing changes. A
-  count below the one a build uses otherwise can change output bytes on Linux
-  (above), so leave it unset for a build whose outputs must match an earlier
-  one.
+  post-export pool's formula plans for (at most N − 1 workers; a count set in
+  `MICROCOSM_POST_EXPORT_WORKERS`, `POPULACE_FIT_N_JOBS` or
+  `POPULACE_FIT_PREDICT_WORKERS` is used as given). The thread count becomes
+  the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
+  already above N is lowered to N, and a `MICROCOSM_THREADS` above N is
+  refused. A command with no count of its own fills N only when N is below the
+  machine's CPU count, because no library uses more threads than that; the ACS
+  local-release command then starts from the release default it would apply
+  later, held to N. So a cap at or above every count a build uses changes
+  nothing, as without the option. A count below the one a build uses otherwise
+  can change output bytes on Linux (above), so leave it unset for a build whose
+  outputs must match an earlier one.
 
 Every reading of the machine goes through `microcosm.build.host_resources`.
 Total memory is physical memory, or a Linux cgroup memory limit where lower;

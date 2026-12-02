@@ -250,6 +250,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             overrides=overrides,
             margins=margins,
         )
+        # The release, run in this process, checks that its --max-cores and
+        # --memory-budget reached their variables, which its own start-up
+        # step does only when it runs as a command: copy them now, before the
+        # release tool and numpy load (tracker task 1.8 · 1).
+        from us_build_thread_environment import apply_resource_options
+
+        apply_resource_options(dry_run_argv)
     except ValueError as error:
         parser.error(str(error))
 

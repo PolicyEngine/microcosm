@@ -18,9 +18,11 @@ its own default instead, ``min(os.cpu_count(), 16)``
 ``--max-cores N`` (``MICROCOSM_MAX_CORES``, tracker task 1.8 · 1) is the most
 threads any library may use. Each command copies the option into the variable
 first (:func:`apply_resource_options`). With it, the count is the thread
-setting or the release default, at most N, and N where a command has neither;
-it also replaces a blank variable, lowers a variable already set above N, and
-a ``MICROCOSM_THREADS`` above N is refused. Without it nothing changes.
+setting or the release default, at most N; a variable already set above N is
+lowered to N, and a ``MICROCOSM_THREADS`` above N is refused. A command with no
+count of its own fills N only when N is below the machine's CPU count, since no
+library uses more threads than that: a cap that binds nothing changes nothing,
+as without it.
 
 On Linux the OpenBLAS thread count can change output bytes: OpenBLAS splits a
 large dot product between its threads, and the order of the additions moves
@@ -148,6 +150,7 @@ def set_build_thread_environment(
     environment: MutableMapping[str, str] = os.environ,
     *,
     default_count: int | None = None,
+    capped_default_count: int | None = None,
 ) -> None:
     """Copy the thread setting, or ``default_count``, into each unset variable.
 
@@ -158,31 +161,42 @@ def set_build_thread_environment(
     blank value, as the release tool's default always has.
 
     ``MICROCOSM_MAX_CORES`` holds every count at or below it: the count
-    becomes the smaller of it and the thread setting or ``default_count``, or
-    it alone when there is neither; it replaces a blank value; a variable
-    already set above it is lowered to it; and a thread setting above it is
-    refused.
+    becomes the smaller of it and the thread setting or ``default_count``; a
+    variable already set above it is lowered to it; and a thread setting above
+    it is refused. With neither count, it fills only when it is below the
+    machine's CPU count (``os.cpu_count()``), which no library's own count
+    exceeds, and then with the smaller of it and ``capped_default_count``:
+    the ACS local-release command passes the release default there, which
+    the release tool it imports later would otherwise apply. A count it sets
+    also replaces a blank value.
     """
 
+    host_resources = load_host_resources()
     count = thread_setting(environment)
-    max_cores = load_host_resources().max_cores_setting(environment)
+    max_cores = host_resources.max_cores_setting(environment)
     if max_cores is not None and count is not None and count > max_cores:
         raise ValueError(
             f"{THREAD_SETTING}={count} is above {MAX_CORES_SETTING}={max_cores}"
         )
-    replaces_blank_values = count is not None or max_cores is not None
+    replaces_blank_values = count is not None
     if count is None:
         count = default_count
     if max_cores is not None:
-        count = max_cores if count is None else min(count, max_cores)
-    if count is None:
+        if count is not None:
+            count = min(count, max_cores)
+        elif max_cores < (host_resources.machine_cpu_count() or max_cores + 1):
+            count = min(capped_default_count or max_cores, max_cores)
+        replaces_blank_values = count is not None
+    if count is None and max_cores is None:
         return
     names = list(FILLED_VARIABLES)
-    if count > NUMEXPR_DEFAULT_MAXIMUM:
+    if count is not None and count > NUMEXPR_DEFAULT_MAXIMUM:
         names.append(NUMEXPR_MAXIMUM_VARIABLE)
     for name in names:
         current = environment.get(name)
-        if current is None or (replaces_blank_values and current == ""):
+        if count is not None and (
+            current is None or (replaces_blank_values and current == "")
+        ):
             environment[name] = str(count)
-        elif max_cores is not None and name in FILLED_VARIABLES:
+        elif max_cores is not None and current and name in FILLED_VARIABLES:
             environment[name] = _lowered_to(name, current, max_cores)
