@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "6a9915f5f2a89102ce066763634aacda9bdcee9fca82752c967c6694472be25c",
+  "fingerprint": "91746e5470ad06b3acbc586c7080bdbd6e66a2f764678bbd4964536c4831ac91",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -29,7 +29,7 @@
     "staging_repo": "policyengine/populace-be-staging"
   },
   "resource_hashes": {
-    "axiom_input_closure.json": "99b4438fd885dca88c50e5613d3b1076666a4339429c8d9373e1e9c396e6e3ea",
+    "axiom_input_closure.json": "24e81fd1a675960185204cb48db4e86880a63052a7ab6d3e843f6a1466111a10",
     "axiom_rules_bindings.json": "352e3ba31151267d39a48e8b4629ade657acdb52eab391bc6437e7b72fb2db9d",
     "chronicle_feed.json": "291d9858510ec80baac4536bf4f821f85966f57f0a72be700889bbfeed0a4f4e",
     "country_package.json": "650fedc6bf788639ff24811c20e7ae17a2cd4bbde7175649389cc27035286f49",
