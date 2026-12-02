@@ -98,6 +98,8 @@ def test_the_keyed_series_map_every_tenure_and_region() -> None:
     # takes the same series, read off its household's region.
     person = frs_aging.uk_frs_aging_declaration("person").column_series
     assert person["council_tax_benefit_reported"] == household["council_tax_rebate"]
+    # Housing benefit pays rent, so it follows its household's rent series.
+    assert person["housing_benefit_reported"] == household["rent"]
 
 
 def test_council_tax_ages_by_each_nations_official_band_d() -> None:
@@ -282,6 +284,32 @@ def test_both_records_of_a_council_tax_reduction_take_one_factor() -> None:
         520.0 * _factor("council_tax_band_d_scotland", 2022)
     )
     assert "region" not in person.columns
+
+
+def test_housing_benefit_ages_with_its_households_rent() -> None:
+    """Housing benefit pays rent, so an older year's housing benefit takes
+    its household's rent factor, by tenure, and the benefit's share of the
+    rent is the one the survey year gave (Vahid Ahmadi's review of #1838)."""
+    pool = uk_frs_pool(_THREE)
+    frame = _pooled_frame(pool)
+    person = frame.table("person").copy()
+    person["housing_benefit_reported"] = np.tile([50.0, 80.0], 3)
+    frame = frame.replace_tables(person=person)
+
+    aged = frs_aging.UKFRSYearAgingStageTransform(
+        stage=_stages()[frs_aging.FRS_YEAR_AGING_STAGE], pool=pool
+    )(frame)
+
+    raw_rent = frame.table("household").set_index("household_id")["rent"]
+    rent = aged.table("household").set_index("household_id")["rent"]
+    person = aged.table("person")
+    households = person["person_household_id"]
+    rent_factor = (rent / raw_rent).reindex(households).to_numpy()
+    benefit_factor = person["housing_benefit_reported"].to_numpy() / np.tile(
+        [50.0, 80.0], 3
+    )
+    assert benefit_factor.tolist() == pytest.approx(rent_factor.tolist())
+    assert not {"region", "tenure_type"} & set(person.columns)
 
 
 def test_one_frs_year_is_returned_unchanged() -> None:

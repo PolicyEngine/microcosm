@@ -50,11 +50,11 @@
   },
   "social_rent": {
    "parameter": "gov.economic_assumptions.indices.obr.social_rent",
-   "follows": "social tenants' rent"
+   "follows": "social tenants' rent, and the housing benefit a social tenant reports"
   },
   "private_rent": {
    "parameter": "gov.economic_assumptions.indices.ons.private_rental_prices.UNITED_KINGDOM",
-   "follows": "private tenants' rent"
+   "follows": "private tenants' rent, and the housing benefit a private tenant reports"
   },
   "water_bills_england_and_wales": {
    "parameter": "gov.economic_assumptions.indices.ofwat.water_bills",
@@ -178,7 +178,16 @@
    "frs_company_car_contribution": "cpi",
    "child_benefit_reported": "september_cpi_uprating",
    "income_support_reported": "september_cpi_uprating",
-   "housing_benefit_reported": "cpi",
+   "housing_benefit_reported": {
+    "key_column": "tenure_type",
+    "series_by_key": {
+     "RENT_FROM_COUNCIL": "social_rent",
+     "RENT_FROM_HA": "social_rent",
+     "RENT_PRIVATELY": "private_rent",
+     "OWNED_OUTRIGHT": "cpi",
+     "OWNED_WITH_MORTGAGE": "cpi"
+    }
+   },
    "attendance_allowance_reported": "september_cpi_uprating",
    "dla_sc_reported": "september_cpi_uprating",
    "dla_m_reported": "september_cpi_uprating",
