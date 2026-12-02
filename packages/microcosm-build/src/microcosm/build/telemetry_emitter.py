@@ -913,25 +913,32 @@ class LocalTelemetryEmitter:
                     if self.stage_resources is None
                     else self.stage_resources.current_stage
                 )
-                self._end_recorded_stage(
-                    "failed",
-                    message=_error_text(error),
-                    details={
-                        "error_type": type(error).__name__,
-                        "failure_class": failure_class,
-                        "failed_during": failed_during or current,
-                        **(
-                            {"error_code": error_code} if error_code is not None else {}
-                        ),
-                    },
-                )
-                if (telemetry := self._telemetry()) is not None:
-                    telemetry.fail(
-                        error,
-                        failed_during=failed_during,
-                        failure_class=failure_class,
-                        error_code=error_code,
+                try:
+                    self._end_recorded_stage(
+                        "failed",
+                        message=_error_text(error),
+                        details={
+                            "error_type": type(error).__name__,
+                            "failure_class": failure_class,
+                            "failed_during": failed_during or current,
+                            **(
+                                {"error_code": error_code}
+                                if error_code is not None
+                                else {}
+                            ),
+                        },
                     )
+                finally:
+                    # An interrupt while the stage ends must not cost the run
+                    # its failure; the emitter then names the failing stage
+                    # itself, whether or not the stage's end went out.
+                    if (telemetry := self._telemetry()) is not None:
+                        telemetry.fail(
+                            error,
+                            failed_during=failed_during,
+                            failure_class=failure_class,
+                            error_code=error_code,
+                        )
         finally:
             self._finish()
 
