@@ -456,7 +456,13 @@ f001, f004, f010 or f025 (`tools/build_us_multispine_pool.py`; DESIGN.md
 - **Refusals.** `run_identity.json` records the rung, seed and selected-id
   digest. The calibrate stage re-draws the same households before attaching
   weights and refuses a mismatch, and `--stage package` refuses any rung but
-  f100.
+  f100. It also records the staging H5's SHA-256 (`staging_sha256`), hashed
+  before materialize reads the file. Every read of the staging H5 by
+  materialize, at every rung including f100, and calibrate's read for the
+  calibrated H5 refuse a file whose bytes, when the read opens it, are not
+  that digest, so a staging file replaced after it was hashed is refused
+  before any table is read for the run (the check against refused pool
+  files, which comes first, reads the stored household weights).
 - **Memory.** Materialize reads a rung's staging H5 in two parts: first the
   columns its hours and self-employment refusals, ACS take-up and the draw
   read, for every row, so those run on every household as at full size; then

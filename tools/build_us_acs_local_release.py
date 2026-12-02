@@ -2107,10 +2107,20 @@ def _staging_summary_path(args) -> Path:
     return Path(str(args.staging_h5)).with_suffix(".summary.json")
 
 
-def _load_staging_frame(path: Path):
-    from build_us_acs_multispine_base import _load_base_frame
+def _load_staging_frame(path: Path, *, expected_sha256: str | None = None):
+    """The whole staging H5, as the legacy calibrated loader loads it.
 
-    return _load_base_frame(Path(path))
+    With ``expected_sha256``, a file whose bytes are not those when the load
+    opens it is refused before any table is read for the frame (the check
+    against refused pool files before it reads the stored household
+    weights). Materialize passes the
+    digest it hashed for the run identity; a caller with no recorded digest
+    (``tools/check_us_acs_county_agi_support.py``) passes none.
+    """
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5
+
+    return load_legacy_calibrated_us_h5(Path(path), expected_sha256=expected_sha256)
 
 
 def _load_calibrated_columns(
@@ -2294,12 +2304,12 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
     columns the steps before the draw read (:func:`_materialize_columns_before_draw`)
     of every row, on which the refusals, ACS take-up and the draw run exactly
     as on the whole frame; then every column of the drawn households' rows
-    only (:func:`_with_drawn_households`). Each read refuses every file the
-    whole load refuses, including one that changes while that read runs, and
-    a file whose bytes when it opens it are not the ones hashed for the run
-    identity (``staging_sha256``). So a file replaced before the first read,
-    or between the two, is refused rather than mixed into one frame. A
-    full-size run loads the whole file without that comparison, as before.
+    only (:func:`_with_drawn_households`). Every read, the full-size load
+    among them, refuses every file the whole load refuses, including one that
+    changes while that read runs, and a file whose bytes when it opens it are
+    not the ones hashed for the run identity (``staging_sha256``). So a file
+    replaced before the first read, or between the two, is refused rather
+    than mixed into one frame or named wrongly by the run identity.
 
     Memory: the listed columns are held for every row while the steps before
     the draw run, and during the second read the household reader keeps
@@ -2315,7 +2325,9 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
 
     if cd_surface.rung_token(args.sample_fraction) == "f100":
         return _checked_staging_rung(
-            _load_staging_frame(args.staging_h5), args, staging_summary
+            _load_staging_frame(args.staging_h5, expected_sha256=staging_sha256),
+            args,
+            staging_summary,
         )
     drawn, take_up, sampling = _checked_staging_rung(
         _load_staging_columns(
@@ -4379,18 +4391,31 @@ class _StagingRead:
     """The staging H5 opened for the calibrated write and read in parts.
 
     Opening refuses a denied pool by its bytes and its content, as
-    ``load_legacy_calibrated_us_h5`` does; :meth:`require_unchanged` refuses a
-    file whose bytes changed since it was opened.
+    ``load_legacy_calibrated_us_h5`` does, and then a file whose bytes are not
+    ``expected_sha256``, the staging digest ``run_identity.json`` records, so
+    a staging file replaced since materialize hashed it is refused before the
+    store is opened for the write (the check against refused pool files
+    before it reads the stored household weights); :meth:`require_unchanged`
+    refuses a file whose bytes changed since it was opened.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, expected_sha256: str) -> None:
         from microcosm.build.fixed_frame_tables import FixedFrameTableReader
-        from microcosm.build.us_runtime.h5_io import refuse_denied_pool_h5
+        from microcosm.build.us_runtime.h5_io import (
+            refuse_denied_pool_h5,
+            refuse_unexpected_h5_digest,
+        )
         from microcosm.frame.units import US_SCHEMA
 
         self.path = Path(path)
         self.sha256 = refuse_denied_pool_h5(
             self.path, consumer=_CALIBRATED_EXPORT_CONSUMER
+        )
+        refuse_unexpected_h5_digest(
+            self.path,
+            self.sha256,
+            expected_sha256,
+            consumer=_CALIBRATED_EXPORT_CONSUMER,
         )
         self.store = pd.HDFStore(self.path, mode="r")
         try:
@@ -4423,8 +4448,10 @@ class _StagingRead:
         self.store.close()
 
 
-def _open_staging_for_calibrated_write(path: Path) -> _StagingRead:
-    return _StagingRead(path)
+def _open_staging_for_calibrated_write(
+    path: Path, *, expected_sha256: str
+) -> _StagingRead:
+    return _StagingRead(path, expected_sha256=expected_sha256)
 
 
 def _staging_frame_for_calibrated_write(staging: _StagingRead):
@@ -5021,7 +5048,9 @@ def _write_calibrated_artifact(
     person column is copied from the staging H5 in row ranges, with the same
     projection, reviewed-null fill and export conversions, by
     ``write_streamed_nullable_us_h5``, which verifies the written file before
-    it replaces ``--out-h5``. The staging H5 must not change until then.
+    it replaces ``--out-h5``. The staging H5 must be the file materialize
+    hashed (``identity["staging_sha256"]``) when it is opened here, not only
+    when the stage started, and must not change until then.
     """
 
     if args.out_h5 is None:
@@ -5041,7 +5070,9 @@ def _write_calibrated_artifact(
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
-    staging = _open_staging_for_calibrated_write(args.staging_h5)
+    staging = _open_staging_for_calibrated_write(
+        args.staging_h5, expected_sha256=identity["staging_sha256"]
+    )
     try:
         frame = _staging_frame_for_calibrated_write(staging)
         loaded_columns = {

@@ -885,6 +885,45 @@ def test_sampled_materialize_refuses_a_file_swapped_and_restored_between_its_rea
         _run_materialize(module, monkeypatch, staging, tmp_path / "checkpoint", 0.10)
 
 
+def test_full_size_materialize_refuses_a_file_swapped_and_restored_around_its_load(
+    module, monkeypatch, tmp_path
+) -> None:
+    """A full-size run refuses a staging file replaced after materialize
+    hashed it for the run identity, before any step reads the frame.
+
+    The file is put back as soon as the whole load returns, so the load is
+    consistent with itself and the run identity would name the bytes now on
+    disk: only a load that compares the file with that digest when it opens
+    it can refuse it.
+    """
+
+    staging, replacement = _replacement_staging(module, tmp_path)
+    original_bytes = staging.read_bytes()
+    load_whole = module._load_staging_frame
+
+    def replace_load_restore(path, **kwargs):
+        staging.write_bytes(replacement.read_bytes())
+        try:
+            return load_whole(path, **kwargs)
+        finally:
+            staging.write_bytes(original_bytes)
+
+    take_up_inputs: list[Frame] = []
+    take_up = module._with_local_take_up
+
+    def recorded_take_up(frame, **kwargs):
+        take_up_inputs.append(frame)
+        return take_up(frame, **kwargs)
+
+    monkeypatch.setattr(module, "_load_staging_frame", replace_load_restore)
+    monkeypatch.setattr(module, "_with_local_take_up", recorded_take_up)
+    checkpoint = tmp_path / "checkpoint"
+    with pytest.raises(ValueError, match=_NOT_THE_HASHED_FILE):
+        _run_materialize(module, monkeypatch, staging, checkpoint, 1.0)
+    assert take_up_inputs == []
+    assert not (checkpoint / "run_identity.json").exists()
+
+
 @pytest.mark.parametrize(
     ("fraction", "households_per_stratum", "error", "message"),
     [
