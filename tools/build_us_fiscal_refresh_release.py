@@ -116,6 +116,8 @@ from microcosm.build.household_pass_reuse import (
     reuse_household_pass,
 )
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+from microcosm.build.resource_plan import BatchSize
+from microcosm.build.resource_plan import resource_plan as run_resource_plan
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
 from microcosm.build.staging_storage import confirm_and_report_final_commit
@@ -7423,12 +7425,10 @@ class _PostExportPooling:
     replace, in every worker and for the scorer's own checks, the engine, the
     batch dataset and the reform builder; each must be importable by name in a
     spawned worker. ``None`` keeps policyengine-us's ``Microsimulation``,
-    :func:`_post_export_dataset` and ``build_post_export_reform``.
-    ``resources`` is the record of the plan the settings came from (the
-    machine's memory and cores, the batch size and each worker's planned
-    peak for it, the budget and the planned peak), which the execution
-    record carries. (A plain class, for the reason
-    :class:`_PostExportScoringPlan` gives.)
+    :func:`_post_export_dataset` and ``build_post_export_reform``. The plan
+    the settings came from is the run's resource plan's
+    (``post_export_workers``, tracker task 1.8 · 4), not this class's. (A
+    plain class, for the reason :class:`_PostExportScoringPlan` gives.)
     """
 
     def __init__(
@@ -7439,7 +7439,6 @@ class _PostExportPooling:
         microsimulation_cls=None,
         dataset_from_frame=None,
         reform_builder=None,
-        resources: Mapping[str, object] | None = None,
     ) -> None:
         if not isinstance(settings, WorkerPoolSettings):
             raise TypeError("Pooled post-export scoring needs WorkerPoolSettings.")
@@ -7450,7 +7449,6 @@ class _PostExportPooling:
         self.microsimulation_cls = microsimulation_cls
         self.dataset_from_frame = dataset_from_frame
         self.reform_builder = reform_builder
-        self.resources = None if resources is None else dict(resources)
 
 
 def _post_export_worker_plan_from_environment(
@@ -7460,18 +7458,19 @@ def _post_export_worker_plan_from_environment(
     usable_cores: int | None = None,
     maximum_batch_size: int | None = None,
 ) -> PostExportWorkerPlan:
-    """The post-export pool for this machine and ``MICROCOSM_POST_EXPORT_WORKERS``.
+    """The post-export worker plan for this machine and
+    ``MICROCOSM_POST_EXPORT_WORKERS``.
 
     Pooled scoring is the default, with the worker count and limits of
     ``plan_post_export_workers`` (tracker decision 1.4 · 6, with the memory
     figures Anthony set), each worker planned for batches of up to
-    ``maximum_batch_size`` households; ``serial`` returns ``None``, which
-    scores in this process. Prints the plan: the workers, the planned peak
-    beside the memory budget, each worker's cap. A value that is not a
-    setting, or a machine too small for one worker, stops the command, which
-    certification and the export probe do before they load the H5.
-    ``total_memory_bytes`` and ``usable_cores`` replace the machine's
-    readings, for tests.
+    ``maximum_batch_size`` households; ``serial`` scores in this process
+    (:func:`_post_export_pooling` starts no pool for it). Prints the plan:
+    the workers, the planned peak beside the memory budget, each worker's
+    cap. A value that is not a setting, or a machine too small for one
+    worker, stops the command, which certification and the export probe do
+    before they load the H5. ``total_memory_bytes`` and ``usable_cores``
+    replace the machine's readings, for tests.
     """
     try:
         plan = plan_post_export_workers(
@@ -7490,19 +7489,31 @@ def _post_export_pooling(plan: PostExportWorkerPlan) -> _PostExportPooling | Non
     """The post-export pool ``plan`` starts; ``None`` when it scores serially."""
     if plan.serial:
         return None
-    return _PostExportPooling(
-        plan.pool_settings(), chosen_by=plan.chosen_by, resources=plan.record()
-    )
+    return _PostExportPooling(plan.pool_settings(), chosen_by=plan.chosen_by)
 
 
 def _release_resource_plan(
-    budget,
+    budget: host_resources.ResourceBudget,
     *,
-    options,
+    options: object | None,
     maximum_microsim_batch_size: int | None,
     post_export_workers: PostExportWorkerPlan | None = None,
 ) -> dict[str, object]:
-    return {}
+    """One run's resource plan (tracker task 1.8 · 4): the build run's, which
+    its telemetry and its record carry, or certification's, with the
+    post-export workers it chose. ``options`` are the run's parsed arguments,
+    which tell ``--memory-budget`` and ``--max-cores`` from their variables;
+    certification takes neither option."""
+    return run_resource_plan(
+        budget,
+        options=options,
+        batch_size=BatchSize(
+            "--maximum-microsim-batch-size", maximum_microsim_batch_size
+        ),
+        post_export_workers=(
+            None if post_export_workers is None else post_export_workers.record()
+        ),
+    )
 
 
 def _recorded_maximum_batch_size(record) -> int | None:
@@ -8173,7 +8184,6 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             "certifying_process_footprint_bytes_at_pool_start": (
                 self._footprint_at_pool_start
             ),
-            "resources": self._pooling.resources,
             # Why the merged baseline pass fell back to each consumer's own
             # pass, if it did.
             "merged_baseline_fallback": self._merged_fallback_reason,
@@ -13619,6 +13629,9 @@ def _build_manifests(
         **({"certification": dict(certification)} if certification is not None else {}),
         "runtime": runtime,
         "timing": timing_payload,
+        # The build run's and certification's resource plans, run metadata
+        # (tracker task 1.8 · 4).
+        **({"resource_plan": dict(resource_plan)} if resource_plan is not None else {}),
         "ledger_artifact": dict(ledger_artifact) if ledger_artifact else None,
         **(
             {"exact_k_ladder": dict(exact_k_ladder)}
@@ -13880,6 +13893,11 @@ def _build_manifests(
                 "version": runtime["policyengine-us"],
             },
             "timing": timing_payload,
+            **(
+                {"resource_plan": dict(resource_plan)}
+                if resource_plan is not None
+                else {}
+            ),
             "ledger_artifact": dict(ledger_artifact) if ledger_artifact else None,
             **(
                 {"exact_k_ladder": dict(exact_k_ladder)}
@@ -16013,9 +16031,10 @@ US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: dropped the tier: a build has no release, no ``evidence_release`` setting
 #: and no owner patterns, and its own directory is ``layout.build_dir``; it
 #: lists the failures of the written H5's own checks apart, as
-#: ``artifact_integrity_failures`` (microcosm#1585 item 11). A record of
-#: another schema is certified with the code that built it.
-US_BUILD_RECORD_SCHEMA_VERSION = 3
+#: ``artifact_integrity_failures`` (microcosm#1585 item 11). Schema 4 added
+#: the build run's resource plan (``resource_plan``, tracker task 1.8 · 4).
+#: A record of another schema is certified with the code that built it.
+US_BUILD_RECORD_SCHEMA_VERSION = 4
 #: The options of the build that its post-export checks read. Certification
 #: takes them from the record, never from its own command line, so a build is
 #: certified exactly as it was configured. The tier is certification's own
@@ -16336,6 +16355,9 @@ def _us_build_record(
             "snap_state": snap_state_take_up_diagnostics,
         },
         "timing": dict(timing),
+        # The build run's resource plan: run metadata, which certification
+        # writes into the manifests beside its own (tracker task 1.8 · 4).
+        "resource_plan": dict(resource_plan),
         "staging": dict(staging),
         # Where the build staged, so certification stages there too.
         "staging_settings": dict(staging_settings),
@@ -16410,6 +16432,7 @@ class _USBuildRecord:
         )
         self.n_households = int(payload["n_households"])
         self.timing = dict(payload["timing"])
+        self.resource_plan = dict(payload["resource_plan"])
         self.staging = dict(payload["staging"])
         self.staging_settings = dict(payload["staging_settings"])
         self.manifest_inputs = dict(payload["manifest"])
@@ -17087,6 +17110,18 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         maximum_batch_size=_recorded_maximum_batch_size(record)
     )
     post_export_pooling = _post_export_pooling(post_export_workers)
+    # Certification's own resource plan, with the workers it chose, beside the
+    # build run's (tracker task 1.8 · 4). It reads the budget the worker plan
+    # read, and the batch size the build recorded.
+    resource_plans = {
+        "build": record.resource_plan,
+        "certification": _release_resource_plan(
+            post_export_workers.budget,
+            options=None,
+            maximum_microsim_batch_size=record.settings["maximum_microsim_batch_size"],
+            post_export_workers=post_export_workers,
+        ),
+    }
     certification = _Certification(
         evidence_release=args.evidence_release,
         owner_patterns=owner_patterns,
@@ -17112,6 +17147,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         candidate_id=record.build,
         release_id=certification.build,
         run_kind="certification",
+        resource_plan=resource_plans["certification"],
     )
     telemetry: _BuildProgress | None = None
     try:
@@ -17127,6 +17163,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
             certification=certification,
             telemetry=telemetry,
             post_export_pooling=post_export_pooling,
+            resource_plan=resource_plans,
         )
     except BaseException as error:
         try:
@@ -17736,7 +17773,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     _ACTIVE_EMITTER = None
     _ACTIVE_PROGRESS = None
     args = _parse_args(argv)
-    host_resources.report_resource_budget(args)
+    # The build run's resource plan (tracker task 1.8 · 4): its telemetry
+    # run's first event carries it, and its record hands it to certification.
+    build_resource_plan = _release_resource_plan(
+        host_resources.report_resource_budget(args),
+        options=args,
+        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+    )
     build_started = time.perf_counter()
     attempt_started_at = datetime.now(UTC)
     run_id = _telemetry_run_id(args, timestamp=attempt_started_at)
@@ -17748,6 +17791,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         candidate_id=args.release_id,
         release_id=args.release_id if not is_dry_run else None,
         run_kind="dry_run" if is_dry_run else "release",
+        resource_plan=build_resource_plan,
     )
     _ACTIVE_EMITTER.transition_stage(
         "preflight",
@@ -21623,7 +21667,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             medicaid_take_up_diagnostics=medicaid_take_up_diagnostics,
             snap_state_take_up_diagnostics=snap_state_take_up_diagnostics,
             timing=timing,
-            resource_plan={},
+            resource_plan=build_resource_plan,
             staging=_staging_manifest_block(telemetry),
             staging_settings={
                 "no_staging": bool(args.no_staging),
@@ -21716,6 +21760,7 @@ def _certify_us_build(
     certification: _Certification,
     telemetry: _BuildProgress | None = None,
     post_export_pooling: _PostExportPooling | None = None,
+    resource_plan: Mapping[str, object] | None = None,
 ) -> None:
     """Run a finished build's post-export checks and write its manifests.
 
@@ -21735,7 +21780,9 @@ def _certify_us_build(
     ``post_export_pooling`` the post-export stages' baseline passes run in
     this process and their reform passes in the shared worker pool
     (``_PooledPostExportScorer``); without it, every pass runs in this
-    process.
+    process. ``resource_plan`` holds the build run's and certification's
+    resource plans, which both manifests record as run metadata (tracker
+    task 1.8 · 4).
     """
 
     certify_started = time.perf_counter()
@@ -22214,6 +22261,7 @@ def _certify_us_build(
         built_at=record.built_at,
         runtime_versions=record.runtime,
         certification=certification.manifest_block(record),
+        resource_plan=resource_plan,
     )
     # Both manifests name the release and this build, in the build-folder
     # layout, before telemetry attaches them; the directory must then pass

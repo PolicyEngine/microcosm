@@ -1,12 +1,42 @@
-"""The resource plan a US build command runs under (tracker task 1.8 · 4).
+"""The resource plan a US build command runs under, recorded as run metadata.
 
-The interface only: every function records nothing yet.
+Tracker task 1.8 · 4. Each run of a US build command (the national release's
+build and certification, the local-area release, the base and the ACS staging
+command) records what it was allowed to use and the counts it set, once per
+run, so a later planner (tracker task 2.6) can size workers from measured
+costs and the plan they ran under:
+
+- ``machine``: the memory and cores the build may plan with
+  (:func:`microcosm.build.host_resources.resource_budget`), and where each
+  reading came from;
+- ``memory_budget`` and ``max_cores``: the ``--memory-budget`` and
+  ``--max-cores`` settings, each with its source (the option, its variable, or
+  the default), and ``cores``, the usable cores at most ``--max-cores``;
+- ``threads``: ``MICROCOSM_THREADS`` and the value of every thread variable the
+  build commands fill (``tools/us_build_thread_environment.py``), as the
+  libraries read them, ``None`` when unset;
+- ``qrf``: the QRF fit jobs and prediction workers, as the primary-QRF worker
+  would start with them, and how each was found;
+- ``batch_size``: the command's batch or chunk option and its value;
+- ``post_export_workers``: certification's post-export worker plan, when the
+  run scores the written H5.
+
+The plan is run metadata (decision 1.1 · 1): no output and no output
+comparison depends on it. It goes in the run's first telemetry event
+(``details.identity.resource_plan``), in the release's build record and
+manifests, and, for commands that write no manifest, in a file beside their
+outputs. A command whose stages can run in separate invocations keeps one
+entry per invocation in such a file (:func:`record_invocation_plan`).
 """
 
 from __future__ import annotations
 
+import json
+import os
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -27,17 +57,70 @@ __all__ = [
 
 RESOURCE_PLAN_SCHEMA_VERSION: Final = 1
 INVOCATION_PLANS_SCHEMA_VERSION: Final = 1
-THREAD_SETTING: Final = ""
-THREAD_VARIABLES: Final = ()
+
+#: The one thread count of the US build commands.
+THREAD_SETTING: Final = "MICROCOSM_THREADS"
+#: The variables the build commands fill from the thread count
+#: (``FILLED_VARIABLES`` in ``tools/us_build_thread_environment.py``, which a
+#: test holds this to), and numexpr's maximum, which a count above 64 fills.
+THREAD_VARIABLES: Final = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLIS_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "LOKY_MAX_CPU_COUNT",
+    "NUMEXPR_MAX_THREADS",
+)
+
+#: Where a setting came from when neither its option nor its variable is set.
+DEFAULT_SOURCE: Final = "default"
 
 
 @dataclass(frozen=True)
 class BatchSize:
+    """A command's batch or chunk option and the value its run uses.
+
+    Attributes:
+        option: The option's name, such as ``--hh-chunk``.
+        value: Its value; ``None`` when the option takes none.
+    """
+
     option: str
     value: int | None
 
     def record(self) -> dict[str, object]:
-        return {}
+        return {"option": self.option, "value": self.value}
+
+
+def _setting_source(
+    options: object | None,
+    attribute: str,
+    option: str,
+    variable: str,
+    environment: Mapping[str, str],
+) -> str:
+    """The option when the command was given it, else the variable when it is
+    set, else the default. A given option has already been copied into its
+    variable (``host_resources.apply_resource_options``)."""
+    if getattr(options, attribute, None) is not None:
+        return option
+    if environment.get(variable, "") != "":
+        return variable
+    return DEFAULT_SOURCE
+
+
+def _qrf_workers() -> dict[str, object]:
+    """The QRF fit jobs and prediction workers this process would start the
+    primary-QRF worker with; a setting the QRF would refuse is recorded as the
+    refusal, since the plan never stops a build."""
+    from microcosm.build.us_runtime.worker_identity import audit_thread_controls
+
+    try:
+        return audit_thread_controls()
+    except ValueError as error:
+        return {"error": str(error)}
 
 
 def resource_plan(
@@ -48,21 +131,136 @@ def resource_plan(
     batch_size: BatchSize | None = None,
     post_export_workers: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    return {}
+    """The plan of one run, as JSON-ready run metadata.
+
+    Args:
+        budget: The run's :class:`~microcosm.build.host_resources.ResourceBudget`.
+        options: The command's parsed arguments, to tell an option from its
+            variable; ``None`` for a run that takes no resource options.
+        environment: The environment the thread counts are read from; this
+            process's by default.
+        batch_size: The command's batch or chunk option, ``None`` for a
+            command that has none.
+        post_export_workers: The post-export worker plan
+            (``PostExportWorkerPlan.record()``), for a run that scores the
+            written H5.
+    """
+    environment = os.environ if environment is None else environment
+    plan: dict[str, object] = {
+        "schema_version": RESOURCE_PLAN_SCHEMA_VERSION,
+        "machine": {
+            "total_memory_bytes": budget.total_memory_bytes,
+            "memory_source": budget.memory_source,
+            "usable_cores": budget.usable_cores,
+            "cores_source": budget.cores_source,
+        },
+        "memory_budget": {
+            "setting": budget.memory_budget.text,
+            "bytes": budget.memory_budget_bytes,
+            "source": _setting_source(
+                options,
+                "memory_budget",
+                host_resources.MEMORY_BUDGET_OPTION,
+                host_resources.MEMORY_BUDGET_VARIABLE,
+                environment,
+            ),
+        },
+        "max_cores": {
+            "setting": budget.max_cores,
+            "source": _setting_source(
+                options,
+                "max_cores",
+                host_resources.MAX_CORES_OPTION,
+                host_resources.MAX_CORES_VARIABLE,
+                environment,
+            ),
+        },
+        "cores": budget.cores,
+        "threads": {
+            name: environment.get(name) for name in (THREAD_SETTING, *THREAD_VARIABLES)
+        },
+        "qrf": _qrf_workers(),
+        "batch_size": None if batch_size is None else batch_size.record(),
+    }
+    if post_export_workers is not None:
+        plan["post_export_workers"] = dict(post_export_workers)
+    return plan
+
+
+# --------------------------------------------------------------------------- #
+# One entry per invocation, for commands whose stages run separately           #
+# --------------------------------------------------------------------------- #
 
 
 def merged_invocations(
     earlier: Sequence[Mapping[str, Any]], latest: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
-    return [dict(entry) for entry in earlier]
+    """``earlier`` with ``latest`` added: a stage ``latest`` ran is taken from
+    the entry that ran it before, and an entry left with no stages is dropped,
+    so each stage keeps the plan of the invocation that ran it last."""
+    taken = set(latest["stages"])
+    kept: list[dict[str, Any]] = []
+    for entry in earlier:
+        stages = [stage for stage in entry["stages"] if stage not in taken]
+        if stages:
+            kept.append({**entry, "stages": stages})
+    kept.append(dict(latest))
+    return kept
+
+
+def _well_formed(entries: object) -> bool:
+    return isinstance(entries, list) and all(
+        isinstance(entry, dict)
+        and isinstance(entry.get("stages"), list)
+        and all(isinstance(stage, str) for stage in entry["stages"])
+        for entry in entries
+    )
 
 
 def read_invocation_plans(path: Path | str) -> list[dict[str, Any]]:
-    return []
+    """The entries ``path`` holds, in the order they were recorded; none when
+    it does not exist.
+
+    A file that cannot be read as entries is reported on standard error and
+    read as none, so a damaged record of run metadata never stops a build;
+    the next record replaces it.
+    """
+    path = Path(path)
+    if not path.exists():
+        return []
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(
+            f"warning: the resource plans in {path} cannot be read ({error}); "
+            "they are replaced.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return []
+    entries = (
+        document.get("invocations")
+        if isinstance(document, dict)
+        and document.get("schema_version") == INVOCATION_PLANS_SCHEMA_VERSION
+        else None
+    )
+    if not _well_formed(entries):
+        print(
+            f"warning: {path} does not hold resource plans of schema "
+            f"{INVOCATION_PLANS_SCHEMA_VERSION}; they are replaced.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return []
+    return entries
 
 
 def invocation_plans(entries: Sequence[Mapping[str, Any]]) -> dict[str, object]:
-    return {}
+    """The document a plans file holds, and the block a manifest carries."""
+    return {
+        "schema_version": INVOCATION_PLANS_SCHEMA_VERSION,
+        "invocations": [dict(entry) for entry in entries],
+    }
 
 
 def record_invocation_plan(
@@ -73,4 +271,27 @@ def record_invocation_plan(
     telemetry_run_id: str | None = None,
     started_at: str | None = None,
 ) -> list[dict[str, Any]]:
-    return []
+    """Add this invocation's ``plan`` to the plans file at ``path``, and
+    return the entries it then holds.
+
+    ``stages`` are the stages the invocation was asked to run, ``started_at``
+    its start (now by default) and ``telemetry_run_id`` the telemetry run its
+    figures went to. The file is replaced in one rename, so a reader never
+    sees part of it.
+    """
+    path = Path(path)
+    latest = {
+        "stages": [str(stage) for stage in stages],
+        "started_at": started_at or datetime.now(UTC).isoformat(),
+        "telemetry_run_id": telemetry_run_id,
+        "plan": dict(plan),
+    }
+    entries = merged_invocations(read_invocation_plans(path), latest)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_name(f".{path.name}.tmp")
+    staged.write_text(
+        json.dumps(invocation_plans(entries), indent=1, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(staged, path)
+    return entries

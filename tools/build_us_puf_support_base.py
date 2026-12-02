@@ -94,6 +94,7 @@ from microcosm.build.program_telemetry import (
     program_telemetry,
     telemetry_recorded_by_parent,
 )
+from microcosm.build.resource_plan import record_invocation_plan, resource_plan
 from microcosm.build.source_manifest import (
     SupportSpineSpec,
     load_support_spine_manifest,
@@ -974,6 +975,9 @@ def _verify_asec_source_digests(args: argparse.Namespace) -> dict[str, str]:
 
 #: The telemetry pipeline this builder reports under.
 TELEMETRY_PIPELINE = "us_puf_support_base"
+#: The run's resource plan, beside the summary (tracker task 1.8 · 4): one
+#: entry per invocation, with the stages it ran.
+RESOURCE_PLAN_FILENAME = "resource_plan.json"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -984,11 +988,24 @@ def main(argv: list[str] | None = None) -> None:
     """
 
     args = _parse_args() if argv is None else _parse_args(argv)
-    host_resources.report_resource_budget(args)
+    budget = host_resources.report_resource_budget(args)
     if telemetry_recorded_by_parent():
         _dispatch(args, None)
         return
-    with program_telemetry(pipeline=TELEMETRY_PIPELINE) as telemetry:
+    # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
+    # run's first event carries it, and --out keeps it beside the summary,
+    # which the resume check hashes and so must not hold it. A child stage
+    # leaves it to its parent.
+    plan = resource_plan(budget, options=args)
+    with program_telemetry(
+        pipeline=TELEMETRY_PIPELINE, resource_plan=plan
+    ) as telemetry:
+        record_invocation_plan(
+            Path(args.out) / RESOURCE_PLAN_FILENAME,
+            plan,
+            stages=[getattr(args, "stage", "all")],
+            telemetry_run_id=telemetry.run.run_id,
+        )
         _dispatch(args, telemetry)
 
 

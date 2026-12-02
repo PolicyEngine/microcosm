@@ -41,7 +41,9 @@ when the first stage opens, serves them all; with the release tool's
 ``_PostExportPooling`` (``ExportProbe(post_export_pooling=...)``) the baseline
 passes run in this process and the stages' recorded reform passes in the
 shared worker pool, as certification scores them. The command does so by default, with certification's worker
-settings, unless ``MICROCOSM_POST_EXPORT_WORKERS=serial``. The frame-based stages (1-3) run first,
+settings, unless ``MICROCOSM_POST_EXPORT_WORKERS=serial``, and the report
+records the probe's resource plan with the workers it chose
+(``ExportProbe(resource_plan=...)``, tracker task 1.8 · 4). The frame-based stages (1-3) run first,
 while the loaded frame is held, instead of after the scorer as in ``_main``:
 they read only the frame, so the order changes no verdict. Unlike the
 release, a stage that raises is recorded with its traceback and the next
@@ -548,8 +550,9 @@ _TOOL_SOURCE: dict[str, object] = {
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-#: Bump with any change to the report layout or the authority rules.
-PROBE_REPORT_SCHEMA_VERSION = 2
+#: Bump with any change to the report layout or the authority rules. 3 added
+#: the probe's resource plan (``resource_plan``, tracker task 1.8 · 4).
+PROBE_REPORT_SCHEMA_VERSION = 3
 REPORT_FILENAME = "probe_report.json"
 PASSES_FILENAME = "passes.jsonl"
 #: Route A's ``--maximum-microsim-batch-size``; the per-batch cost then
@@ -1967,6 +1970,7 @@ class ExportProbe:
                 "Give the engine in the pool settings instead."
             )
         self.post_export_pooling = post_export_pooling
+        self.resource_plan = None if resource_plan is None else dict(resource_plan)
         self.load_frame = load_frame
         self.measure_entity = measure_entity
         self.chunk_bytes = int(chunk_bytes or self.sampler.DEFAULT_CHUNK_BYTES)
@@ -2000,6 +2004,9 @@ class ExportProbe:
                 "platform": platform.platform(),
                 "python": sys.version.split()[0],
             },
+            # The plan the probe ran under: its budget, threads, batch size
+            # and post-export workers (tracker task 1.8 · 4).
+            "resource_plan": self.resource_plan,
             "classification": "probe diagnostics (not release evidence)",
             "export": str(self.export_path),
             "stages_requested": list(self.stages),
@@ -3414,7 +3421,28 @@ def post_export_pool_for(post_export_workers, builder=None):
 
 
 def probe_resource_plan(post_export_workers, *, batch_size: int | None) -> dict:
-    return {}
+    """The probe's resource plan, which its report records (tracker task
+    1.8 · 4): the budget its worker plan read, or this machine's for a probe
+    of the frame-based stages alone, its ``--batch-size`` and the post-export
+    workers it chose, if any. A budget setting that is not one stops the
+    command, as it stops certification."""
+    from microcosm.build import host_resources
+    from microcosm.build.resource_plan import BatchSize, resource_plan
+
+    if post_export_workers is None:
+        try:
+            budget = host_resources.resource_budget()
+        except host_resources.HostResourcesError as error:
+            raise SystemExit(str(error)) from None
+    else:
+        budget = post_export_workers.budget
+    return resource_plan(
+        budget,
+        batch_size=BatchSize("--batch-size", batch_size),
+        post_export_workers=(
+            None if post_export_workers is None else post_export_workers.record()
+        ),
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -3598,6 +3626,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         release_id=args.release_id,
         census=args.census,
         post_export_pooling=post_export_pooling,
+        resource_plan=probe_resource_plan(
+            post_export_workers, batch_size=args.batch_size
+        ),
     )
     summary = report["summary"]
     print(

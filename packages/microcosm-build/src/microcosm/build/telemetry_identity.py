@@ -31,6 +31,10 @@ def runtime_identity(
     ``modal_resources`` is the resource request of the Modal container a stage
     runs in (``host_resources.modal_resources``), and None for a build
     anywhere else.
+
+    ``resource_plan`` is the run's resource plan
+    (:mod:`microcosm.build.resource_plan`, tracker task 1.8 · 4), added as
+    given; a run without one sends the identity it always has.
     """
 
     try:
@@ -49,7 +53,7 @@ def runtime_identity(
             versions[distribution] = metadata.version(distribution)
         except metadata.PackageNotFoundError:
             continue
-    return {
+    identity: dict[str, Any] = {
         "git_commit": commit,
         "host": {
             "platform": platform(),
@@ -59,3 +63,6 @@ def runtime_identity(
         "runtime": versions,
         "modal_resources": host_resources.modal_resources(),
     }
+    if resource_plan is not None:
+        identity["resource_plan"] = dict(resource_plan)
+    return identity

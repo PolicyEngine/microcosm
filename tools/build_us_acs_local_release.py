@@ -161,6 +161,13 @@ import pandas as pd
 from microcosm.build import host_resources
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
+from microcosm.build.resource_plan import (
+    BatchSize,
+    invocation_plans,
+    read_invocation_plans,
+    record_invocation_plan,
+    resource_plan,
+)
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_hours import acs_local_hours_signal_gate
@@ -7181,6 +7188,9 @@ def do_package(args) -> dict:
 
     # Both manifests are written in the tagged shape and rewritten into the
     # build-folder layout below, by rewrite_release_dir.
+    resource_plans = invocation_plans(
+        read_invocation_plans(args.checkpoint_dir / RESOURCE_PLANS_FILENAME)
+    )
     build_manifest = {
         "build_id": build_id,
         "build_sha": code["sha"],
@@ -7194,6 +7204,9 @@ def do_package(args) -> dict:
             "policyengine_us": _version("policyengine-us"),
             "python": sys.version.split()[0],
         },
+        # Each invocation's resource plan, with the stages it ran: run
+        # metadata (tracker task 1.8 · 4).
+        "resource_plan": resource_plans,
         "dataset": {
             "kind": "acs_local_area_multispine",
             "staging_h5_sha256": (staging_summary.get("output", {}) or {}).get(
@@ -7376,6 +7389,7 @@ def do_package(args) -> dict:
                 "name": "policyengine-us",
                 "version": _version("policyengine-us"),
             },
+            "resource_plan": resource_plans,
         },
         "calibration_diagnostics": diagnostics_status,
         "artifacts": artifacts,
@@ -7804,6 +7818,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 #: The telemetry pipeline this tool reports under.
 TELEMETRY_PIPELINE = "us_acs_local_release"
+#: Each invocation's resource plan, with the stages it ran, in the checkpoint
+#: directory: stages can run in separate invocations on machines of their
+#: own, and the package stage writes every plan into the manifests (tracker
+#: task 1.8 · 4).
+RESOURCE_PLANS_FILENAME = "resource_plans.json"
 
 
 #: This tool's scope of us/gates.json, evaluated in shadow beside today's
@@ -7951,9 +7970,24 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    host_resources.report_resource_budget(args)
-    with program_telemetry(pipeline=TELEMETRY_PIPELINE) as telemetry:
+    # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
+    # run's first event carries it, and the checkpoint directory keeps it
+    # beside the other invocations' for the package stage's manifests.
+    plan = resource_plan(
+        host_resources.report_resource_budget(args),
+        options=args,
+        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
+    )
+    with program_telemetry(
+        pipeline=TELEMETRY_PIPELINE, resource_plan=plan
+    ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        record_invocation_plan(
+            args.checkpoint_dir / RESOURCE_PLANS_FILENAME,
+            plan,
+            stages=args.stages,
+            telemetry_run_id=telemetry.run.run_id,
+        )
         sampler = RssSampler()
         sampler.start()
         started = time.time()

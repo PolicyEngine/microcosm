@@ -694,6 +694,9 @@ class LocalTelemetryEmitter:
         is refused too. Whether the emitter later authenticates to the
         collector is not visible here: the interface has no call that reports
         it. Any value other than ``1``, ``0`` or unset raises ``ValueError``.
+
+        ``resource_plan`` is the run's resource plan, which the run's first
+        event carries in its identity (tracker task 1.8 · 4).
         """
         required = _telemetry_required()
         run = TelemetryRun(
@@ -707,7 +710,7 @@ class LocalTelemetryEmitter:
         setup_error: str | None = None
         try:
             path = Path(spool_path) if spool_path else default_spool_path()
-            identity = runtime_identity()
+            identity = runtime_identity(resource_plan=resource_plan)
         except Exception as error:
             # Only the type: the message can name private paths.
             setup_error = type(error).__name__

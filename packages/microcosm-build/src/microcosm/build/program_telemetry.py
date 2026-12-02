@@ -132,7 +132,8 @@ def program_telemetry(
     ``TelemetryRequiredError`` from the adapter, and ``ValueError`` for a
     run ID the collector would refuse, propagate before the body runs. A
     SIGTERM in the body ends it with ``SystemExit(143)`` after the
-    termination is recorded.
+    termination is recorded. ``resource_plan`` goes in the run's first event
+    (tracker task 1.8 · 4).
     """
 
     run_id, candidate_id = telemetry_run_identity(pipeline, environ=environ)
@@ -142,6 +143,7 @@ def program_telemetry(
         pipeline=pipeline,
         candidate_id=candidate_id,
         run_kind=run_kind,
+        resource_plan=resource_plan,
     )
     try:
         with raise_on_sigterm():
