@@ -125,9 +125,16 @@ if __name__ == "__main__":
     # not on the import path under ``python -m`` or ``python -P``. E402 is
     # ignored for this file in pyproject for this block.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from us_build_thread_environment import set_build_thread_environment
+    from us_build_thread_environment import (
+        apply_resource_options,
+        set_build_thread_environment,
+    )
 
     del sys.path[0]
+    # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES first, so every thread count, and every child
+    # process, is held to them (tracker task 1.8 · 1).
+    apply_resource_options(sys.argv[1:])
     set_build_thread_environment()
 
 import argparse
@@ -146,6 +153,7 @@ from datetime import UTC, datetime
 import numpy as np
 import pandas as pd
 
+from microcosm.build import host_resources
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
@@ -7714,6 +7722,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "manifest and the reviewed limitations, and passes."
         ),
     )
+    host_resources.add_resource_arguments(parser)
     args = parser.parse_args(argv)
     try:
         args.target_family_loss_multipliers = (
@@ -7937,6 +7946,7 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    host_resources.report_resource_budget(args)
     with program_telemetry(pipeline=TELEMETRY_PIPELINE) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         sampler = RssSampler()

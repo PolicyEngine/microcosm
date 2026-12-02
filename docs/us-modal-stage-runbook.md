@@ -551,6 +551,40 @@ record shows what Modal sets in the `acs-staging` class. The tools at `4b57d15a2
 and `74f5e6123`, the commits pinned by the historical base plan and the ACS
 staging plan, predate the setting and ignore it.
 
+## Memory budget and core limit
+
+The same commands take `--memory-budget` and `--max-cores` (tracker task
+1.8 · 1). Each copies a given option into `MICROCOSM_MEMORY_BUDGET` or
+`MICROCOSM_MAX_CORES` before numpy loads, so child processes and pool workers
+inherit it, and refuses an option that disagrees with its variable. A Modal plan
+may pass either as a tool argument or set either variable.
+
+- `--memory-budget`: the memory a build may plan to use, a share of total memory
+  from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
+  `24GiB`. A bare number above 1, and a budget above total memory, are refused.
+  Today it sizes the post-export scoring pool only (`plan_post_export_workers`);
+  task 2.6 · 2's planner will read it for every stage.
+- `--max-cores N`: the most threads any library may use, and the most cores the
+  post-export pool plans for (at most N − 1 workers). The thread count becomes
+  the smaller of N and `MICROCOSM_THREADS` or the release default, N where a
+  command has neither; a variable already above N is lowered to N, and a
+  `MICROCOSM_THREADS` above N is refused. Without the option nothing changes. A
+  count below the one a build uses otherwise can change output bytes on Linux
+  (above), so leave it unset for a build whose outputs must match an earlier
+  one.
+
+Every reading of the machine goes through `microcosm.build.host_resources`.
+Total memory is physical memory, or a Linux cgroup memory limit where lower;
+usable cores are `os.process_cpu_count()`, or a cgroup CPU quota rounded up
+where lower. Inside a Modal stage container both come from
+`MICROCOSM_MODAL_RESOURCES` instead (Anthony, 1 December 2026): total memory is
+the class's `memory_mib`, because no class sets a memory limit and gVisor
+reports the host's memory; usable cores are the class's `cpu_limit`, or its
+`cpu` request when it sets none, rounded up (4 for `heavy`, so its default
+budget is 96 GiB of 128 GiB). A value of that variable that is not the
+runner's request stops the command rather than letting it size itself from the
+host.
+
 ## Resources and cost
 
 The heavy and light classes are sized from the #974 measured peaks

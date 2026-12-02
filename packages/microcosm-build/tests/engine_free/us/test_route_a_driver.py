@@ -804,8 +804,10 @@ def test_the_driver_waits_on_the_builds_one_reading_of_free_memory(
     tmp_path: Path,
 ) -> None:
     """``avail_ram_bytes`` prints ``host_resources.available_memory_bytes``
-    (through ``tools/load_host_resources.py``), which a container's cgroup
-    limit also bounds, not psutil's machine-wide figure alone."""
+    (through ``tools/load_host_resources.py``), which a container's limits
+    also bound, not psutil's machine-wide figure alone. Inside a Modal
+    container that requested 1 MiB, with psutil reporting 5 GiB free of the
+    machine's memory, the room left in the request is none."""
 
     fake = tmp_path / "fake"
     fake.mkdir()
@@ -820,24 +822,29 @@ def test_the_driver_waits_on_the_builds_one_reading_of_free_memory(
         f"{_function('avail_ram_bytes')}\n"
         "avail_ram_bytes\n"
     )
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name != "MICROCOSM_MODAL_RESOURCES"
-    }
-    environment["PYTHONPATH"] = str(fake)
-    completed = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        env=environment,
-        check=False,
-        timeout=60,
-    )
-    assert completed.returncode == 0, completed.stderr.decode()
-    assert 0 <= int(completed.stdout) <= 5 * 2**30
-    assert "load_host_resources.py available-memory-bytes" in _function(
-        "avail_ram_bytes"
-    )
+
+    def available(modal_request: dict | None) -> int:
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if name != "MICROCOSM_MODAL_RESOURCES"
+        }
+        environment["PYTHONPATH"] = str(fake)
+        if modal_request is not None:
+            environment["MICROCOSM_MODAL_RESOURCES"] = json.dumps(modal_request)
+        completed = subprocess.run(
+            ["bash", "-c", script],
+            capture_output=True,
+            env=environment,
+            check=False,
+            timeout=60,
+        )
+        assert completed.returncode == 0, completed.stderr.decode()
+        return int(completed.stdout)
+
+    assert 0 <= available(None) <= 5 * 2**30
+    request = {"class": "check", "cpu": 2.0, "cpu_limit": None, "memory_mib": 1}
+    assert available(request) == 0
 
 
 def test_the_emitter_floor_is_read_at_the_requested_commit(tmp_path: Path) -> None:

@@ -1,4 +1,5 @@
-"""The one thread setting of the US build commands, ``MICROCOSM_THREADS``.
+"""The thread settings of the US build commands: ``MICROCOSM_THREADS`` and
+``MICROCOSM_MAX_CORES``.
 
 An operator who wants to set the thread count of the US release, base, ACS
 staging and ACS local-release commands sets ``MICROCOSM_THREADS`` to a positive
@@ -11,22 +12,43 @@ value keeps it.
 Without the setting, the base, ACS staging and ACS local-release commands set
 nothing, and each library chooses its own count as it always has, until the
 ACS local-release command imports the release tool. The release tool passes
-its own default instead, ``min(os.cpu_count(), 16)``, and also applies it when
-imported.
+its own default instead, ``min(os.cpu_count(), 16)``
+(:func:`release_default_thread_count`), and also applies it when imported.
+
+``--max-cores N`` (``MICROCOSM_MAX_CORES``, tracker task 1.8 · 1) is the most
+threads any library may use. Each command copies the option into the variable
+first (:func:`apply_resource_options`). With it, the count is the thread
+setting or the release default, at most N, and N where a command has neither;
+it also replaces a blank variable, lowers a variable already set above N, and
+a ``MICROCOSM_THREADS`` above N is refused. Without it nothing changes.
 
 On Linux the OpenBLAS thread count can change output bytes: OpenBLAS splits a
 large dot product between its threads, and the order of the additions moves
 the last bits of the sum. So a build's output can match one made without the
-setting only when the count equals the CPUs OpenBLAS would otherwise use.
+setting only when the count equals the CPUs OpenBLAS would otherwise use, and
+a ``--max-cores`` below that count can change output bytes.
+
+The machine's CPU count and the ``--max-cores`` rules come from
+``microcosm.build.host_resources``, loaded from its file by
+``load_host_resources.py`` in this folder, which must be on the import path
+when this module is imported, as the commands arrange.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Mapping, MutableMapping, Sequence
+
+from load_host_resources import load_host_resources
 
 #: The variable that holds the one thread count.
 THREAD_SETTING = "MICROCOSM_THREADS"
+
+#: The variable that holds the most cores, and so threads, a build may use.
+MAX_CORES_SETTING = "MICROCOSM_MAX_CORES"
+
+#: The release tool's default thread count is the machine's CPUs, at most this.
+RELEASE_DEFAULT_MAXIMUM = 16
 
 #: The variables the thread setting fills, with what reads each one.
 FILLED_VARIABLES = (
@@ -61,9 +83,13 @@ NUMEXPR_MAXIMUM_VARIABLE = "NUMEXPR_MAX_THREADS"
 
 __all__ = [
     "FILLED_VARIABLES",
+    "MAX_CORES_SETTING",
     "NUMEXPR_DEFAULT_MAXIMUM",
     "NUMEXPR_MAXIMUM_VARIABLE",
+    "RELEASE_DEFAULT_MAXIMUM",
     "THREAD_SETTING",
+    "apply_resource_options",
+    "release_default_thread_count",
     "set_build_thread_environment",
     "thread_setting",
 ]
@@ -91,6 +117,33 @@ def thread_setting(environment: Mapping[str, str] = os.environ) -> int | None:
     )
 
 
+def apply_resource_options(
+    argv: Sequence[str], environment: MutableMapping[str, str] = os.environ
+) -> None:
+    """Copy a command's ``--memory-budget`` and ``--max-cores`` into
+    ``MICROCOSM_MEMORY_BUDGET`` and ``MICROCOSM_MAX_CORES``
+    (``host_resources.apply_resource_options``), before the thread variables
+    are set and numpy loads."""
+
+    load_host_resources().apply_resource_options(argv, environment)
+
+
+def release_default_thread_count() -> int:
+    """The release tool's default thread count: the machine's CPUs
+    (``os.cpu_count()``), at most :data:`RELEASE_DEFAULT_MAXIMUM`."""
+
+    return min(load_host_resources().machine_cpu_count() or 1, RELEASE_DEFAULT_MAXIMUM)
+
+
+def _lowered_to(name: str, value: str, max_cores: int) -> str:
+    if not (value.isascii() and value.isdigit() and int(value) > 0):
+        raise ValueError(
+            f"{name}={value!r} is not a whole number of threads, so it cannot be "
+            f"held to {MAX_CORES_SETTING}={max_cores}"
+        )
+    return str(min(int(value), max_cores))
+
+
 def set_build_thread_environment(
     environment: MutableMapping[str, str] = os.environ,
     *,
@@ -98,17 +151,30 @@ def set_build_thread_environment(
 ) -> None:
     """Copy the thread setting, or ``default_count``, into each unset variable.
 
-    With neither, nothing changes. A variable in ``FILLED_VARIABLES`` that
-    already has a value keeps it. The thread setting also replaces a blank
-    value: most libraries ignore one, and joblib fails on a blank
-    ``LOKY_MAX_CPU_COUNT``. ``default_count`` keeps a blank value, as the release
-    tool's default always has.
+    With neither, nothing changes, unless ``MICROCOSM_MAX_CORES`` is set. A
+    variable in ``FILLED_VARIABLES`` that already has a value keeps it. The
+    thread setting also replaces a blank value: most libraries ignore one, and
+    joblib fails on a blank ``LOKY_MAX_CPU_COUNT``. ``default_count`` keeps a
+    blank value, as the release tool's default always has.
+
+    ``MICROCOSM_MAX_CORES`` holds every count at or below it: the count
+    becomes the smaller of it and the thread setting or ``default_count``, or
+    it alone when there is neither; it replaces a blank value; a variable
+    already set above it is lowered to it; and a thread setting above it is
+    refused.
     """
 
     count = thread_setting(environment)
-    replaces_blank_values = count is not None
+    max_cores = load_host_resources().max_cores_setting(environment)
+    if max_cores is not None and count is not None and count > max_cores:
+        raise ValueError(
+            f"{THREAD_SETTING}={count} is above {MAX_CORES_SETTING}={max_cores}"
+        )
+    replaces_blank_values = count is not None or max_cores is not None
     if count is None:
         count = default_count
+    if max_cores is not None:
+        count = max_cores if count is None else min(count, max_cores)
     if count is None:
         return
     names = list(FILLED_VARIABLES)
@@ -118,14 +184,5 @@ def set_build_thread_environment(
         current = environment.get(name)
         if current is None or (replaces_blank_values and current == ""):
             environment[name] = str(count)
-
-
-# Placeholders for tracker task 1.8 · 1; the next commit implements them.
-
-
-def apply_resource_options(argv, environment=os.environ) -> None:
-    return None
-
-
-def release_default_thread_count() -> int:
-    return 0
+        elif max_cores is not None and name in FILLED_VARIABLES:
+            environment[name] = _lowered_to(name, current, max_cores)

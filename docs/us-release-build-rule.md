@@ -538,17 +538,20 @@ one Microsimulation over the whole file.
   them (`plan_post_export_workers` in
   `microcosm.build.us_runtime.post_export_pool`):
   - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
-    min(usable cores − 1, ⌊(0.75 × memory − 6 GiB) ÷ W⌋) workers, at least
+    min(cores − 1, ⌊(budget − 6 GiB) ÷ W⌋) workers, at least
     one. W, one worker's planned peak, follows the largest household batch
     the build recorded (`--maximum-microsim-batch-size`, read from its
     scoring plan): 6 GiB for batches of up to 2,000 households, which Route
     A's builds use, and 8 GiB for larger batches, a whole-file batch or a
     size not recorded. At 2,000 that is 3 workers on a 32 GiB machine and 15
     on the 128 GiB build Mac; at the release tool's default 5,000, 2 and 11.
-    Usable cores are the CPUs the process may run on, limited by a cgroup
-    CPU quota; memory is the machine's, limited by a cgroup memory limit
-    (`microcosm.build.host_resources`). 0.75 is decision 1.1 · 2's budget
-    and 6 GiB the certifying process's planned peak. A machine under 16 GiB
+    Cores are the CPUs the process may run on, limited by a cgroup CPU
+    quota and by `--max-cores` (`MICROCOSM_MAX_CORES`); the budget is
+    `--memory-budget` (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by
+    default (decision 1.1 · 2), and memory is the machine's, limited by a
+    cgroup memory limit, or a Modal stage container's request
+    (`microcosm.build.host_resources`, tracker task 1.8 · 1). 6 GiB is the
+    certifying process's planned peak. With the default budget, a machine under 16 GiB
     (batches of up to 2,000 households) or about 18.7 GiB (larger batches)
     leaves no room for one worker, and certification refuses before it
     places the build or loads the H5.
@@ -557,7 +560,7 @@ one Microsimulation over the whole file.
     certifying process, as before. Anything else stops certification at the
     same point.
   - Each worker is replaced after 2 units and capped at
-    max(W, (0.75 × memory − 6 GiB) ÷ workers) of memory footprint; a
+    max(W, (budget − 6 GiB) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
   - Certification prints the plan: the workers, the batch size and W, the

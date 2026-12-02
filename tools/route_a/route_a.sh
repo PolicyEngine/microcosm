@@ -119,6 +119,11 @@ esac
 [ -z "${MICROCOSM_EMITTER_COMMAND+set}" ] || export MICROCOSM_EMITTER_COMMAND
 # Certification reads its post-export scoring workers from its environment.
 [ -z "${MICROCOSM_POST_EXPORT_WORKERS+set}" ] || export MICROCOSM_POST_EXPORT_WORKERS
+# Every build stage reads its memory budget and core limit from its environment
+# (tools/load_host_resources.py; the build commands' --memory-budget and
+# --max-cores).
+[ -z "${MICROCOSM_MEMORY_BUDGET+set}" ] || export MICROCOSM_MEMORY_BUDGET
+[ -z "${MICROCOSM_MAX_CORES+set}" ] || export MICROCOSM_MAX_CORES
 
 # ---------------------------------------------------------------------------
 # Inputs, resolved and hashed on this machine on 2026-09-23 (see status.md).
@@ -813,7 +818,9 @@ if [ "$CERTIFY_ONLY" != 1 ]; then
 fi
 
 # --- helpers for supervised stages ---
-avail_ram_bytes() { "$PY" -c 'import psutil; print(psutil.virtual_memory().available)'; }
+# Free memory as the build reads it (microcosm.build.host_resources, loaded from
+# its file): psutil's available memory, bounded by a cgroup limit.
+avail_ram_bytes() { "$PY" "$SCRIPT_DIR/../load_host_resources.py" available-memory-bytes; }
 wait_resources() {  # $1 RAM GiB, $2 disk GiB, $3 label, $4 disk hint
   local ram=$(( $1 * GIB )) disk=$(( $2 * GIB )) deadline=$(( $(date +%s) + RESOURCE_WAIT_HOURS * 3600 )) n=0
   while [ "$(avail_ram_bytes)" -lt "$ram" ] || [ "$(free_bytes)" -lt "$disk" ]; do
