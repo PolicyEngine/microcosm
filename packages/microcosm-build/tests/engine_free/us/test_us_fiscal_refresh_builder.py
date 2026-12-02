@@ -14291,7 +14291,6 @@ def test_build_manifests_selects_snap_caseload_composition_holdout_for_publicati
         _check_local_artifact_hashes,
         _check_release_manifest,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     builder = _load_builder_module()
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
@@ -14343,7 +14342,7 @@ def test_build_manifests_selects_snap_caseload_composition_holdout_for_publicati
         "revision": release_id,
         "sha256": hashlib.sha256(holdout_path.read_bytes()).hexdigest(),
     }
-    assert filename in _release_manifest_release_artifacts(release_dir)
+    assert filename in _declared_artifacts_in_build_directory(release_dir)
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
