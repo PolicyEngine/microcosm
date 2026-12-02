@@ -474,11 +474,16 @@ def test_the_commit_check_needs_the_sampler_and_the_release_s_receipt_flag(
 
 
 def _sample_stage(
-    root: Path, changes: dict[str, str] | None = None
+    root: Path,
+    changes: dict[str, str] | None = None,
+    *,
+    drivers_run_stage: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run the driver's base-or-sample section (its stage 4) in sample mode,
     with stages that record their configuration and a sampler stage that
-    writes a sample and its receipt."""
+    writes a sample and its receipt. With ``drivers_run_stage``, the driver's
+    own run_stage runs instead, which accepts an earlier supervisor's
+    result; a launch then only records that it would have started."""
     source = _driver_source()
     start = _position(source, "BASE_CKPT=$RUN/base-checkpoints\n")
     end = _position(source, "# --- 5.")
@@ -502,6 +507,7 @@ def _sample_stage(
         "SAMPLE_MEMORY_LIMIT_GIB": "28",
         "PRUNE_BASE_CHECKPOINTS": "1",
         "CONFIGURED": str(root / "configured.txt"),
+        "RESOURCE_WAIT_HOURS": "12",
         **(changes or {}),
     }
     stubs = r"""
@@ -523,7 +529,11 @@ run_stage() {
 }
 """
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers() + stubs
-    for name in ("stage_done", "stage_ran", "sample_command"):
+    names = ["stage_done", "stage_ran", "sample_command", "result_accepted"]
+    if drivers_run_stage:
+        names.append("run_stage")
+        script += 'wait_resources() { echo "launched $3" >> "$CONFIGURED"; exit 1; }\n'
+    for name in names:
         script += _function(name) + "\n"
     script += source[start:end]
     script += 'printf "BASE_H5=%s\\nBASE_SHA=%s\\n" "$BASE_H5" "$BASE_SHA"\n'
@@ -578,6 +588,66 @@ def test_an_accepted_sample_is_kept_only_for_the_settings_it_was_drawn_with(
     assert other_base.returncode == 1
     assert "drawn from a base H5 with sha256" in other_base.stdout
     assert configured.read_text() == ""
+
+
+def _finished_by_an_earlier_supervisor(root: Path) -> Path:
+    """Draw a sample, then leave it as a driver stopped during the sample
+    stage leaves it: its supervisor finished and recorded an accepted result,
+    but no driver marked the stage accepted."""
+    drawn = _sample_stage(root)
+    assert drawn.returncode == 0, drawn.stdout + drawn.stderr
+    supervisor = root / "run-root" / "sample-abc" / "sample-sup"
+    (supervisor / "ACCEPTED").unlink()
+    (supervisor / "RESULT.json").write_text(
+        json.dumps({"refusal": None, "returncode": 0}, indent=1) + "\n"
+    )
+    (root / "configured.txt").write_text("")
+    return supervisor
+
+
+def test_a_sample_an_earlier_supervisor_finished_is_kept_only_for_its_settings(
+    tmp_path: Path,
+) -> None:
+    """The driver's run_stage accepts a result an earlier supervisor left;
+    the sample is compared with the current settings before that, so a
+    changed fraction or base stops the run, without sampling, and leaves the
+    record of the base the sample was drawn from as it was."""
+    for case, changes, reason in (
+        ("fraction", {"SAMPLE_FRACTION": "0.1"}, "drawn with other settings"),
+        ("base", {"SAMPLE_BASE_SHA": "c" * 64}, "drawn from a base H5 with sha256"),
+    ):
+        root = tmp_path / case
+        supervisor = _finished_by_an_earlier_supervisor(root)
+        refused = _sample_stage(root, changes, drivers_run_stage=True)
+        assert refused.returncode == 1, refused.stdout + refused.stderr
+        assert reason in refused.stdout
+        assert not (supervisor / "ACCEPTED").exists()
+        assert (root / "configured.txt").read_text() == ""
+        recorded = root / "run-root" / "sample-abc" / "sample-base.sha256"
+        assert recorded.read_text().strip() == "a" * 64
+
+    root = tmp_path / "same"
+    supervisor = _finished_by_an_earlier_supervisor(root)
+    kept = _sample_stage(root, drivers_run_stage=True)
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert "sample finished earlier (rc 0); accepted" in kept.stdout
+    assert (supervisor / "ACCEPTED").is_file()
+    assert "launched" not in (root / "configured.txt").read_text()
+
+
+def test_a_fresh_draw_moves_an_earlier_attempt_s_sample_aside(tmp_path: Path) -> None:
+    """A sample stage that runs again after a failed or stopped attempt does
+    not draw into that attempt's files: they are moved aside, and kept."""
+    sample = tmp_path / "run-root" / "sample-abc" / "sample"
+    sample.mkdir(parents=True)
+    (sample / "partial.h5").write_text("an attempt that stopped")
+    result = _sample_stage(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (sample / "partial.h5").exists()
+    aside = list(sample.parent.glob("sample.failed-*"))
+    assert len(aside) == 1
+    assert (aside[0] / "partial.h5").read_text() == "an attempt that stopped"
+    assert (sample / "sample_receipt.json").is_file()
 
 
 def _after_the_sample_release(
