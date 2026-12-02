@@ -297,6 +297,8 @@ def read_sources(directory: Path) -> dict:
 
     import openpyxl
 
+    # NGI's file is the smallest, so it is verified and parsed first.
+    language = ngi_languages(_read_pinned(directory, "ngi-communes-2025"))
     statbel = []
     raw = _read_pinned(directory, "statbel-population-structure-2025")
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -331,7 +333,6 @@ def read_sources(directory: Path) -> dict:
         data_only=True,
     )
     labels = nuts_labels(list(book["NUTS2024"].iter_rows(values_only=True)))
-    language = ngi_languages(_read_pinned(directory, "ngi-communes-2025"))
     return {
         "statbel": statbel,
         "crosswalk": crosswalk,
@@ -387,12 +388,19 @@ def ngi_languages(data: bytes) -> list[tuple[str, str]]:
     """Read (2025 commune, official language) pairs from NGI's 2025 export.
 
     The export is UTF-8 with a byte order mark and CRLF line ends; the reader
-    takes either line end, with or without the mark. Every row must have the
-    header's six fields and the year 2025.
+    takes either line end, with or without the mark, and refuses malformed CSV
+    such as an unclosed quote. Every row must have the header's six fields and
+    the year 2025.
     """
 
     text = data.decode("utf-8-sig")
-    rows = list(csv.reader(io.StringIO(text, newline="")))
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+    try:
+        rows = list(reader)
+    except csv.Error as error:
+        raise ValueError(
+            f"NGI file is not valid CSV at line {reader.line_num}: {error}."
+        ) from error
     if not rows or tuple(rows[0]) != NGI_HEADER:
         raise ValueError(f"Unexpected NGI header {rows[0] if rows else None}.")
     pairs = []

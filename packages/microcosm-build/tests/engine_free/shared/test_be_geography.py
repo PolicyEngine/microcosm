@@ -1637,7 +1637,8 @@ def _add_language(commune: str, value: str):
         # one NUTS1, and each province its pinned NUTS2.
         (_swap_regions("02000", "03000"), "Rule 7"),
         # NGI's value must give the region BE336 and Statbel's region give. The
-        # first two differ from the real values only by case.
+        # first differs from the real value only by case; the second gives a
+        # Flemish commune the Brussels value.
         (_speak("21001", "NL-fr"), r"Rule 8: .* differs for \['21001'\]"),
         (_speak("11001", "NL-FR"), r"Rule 8: .* differs for \['11001'\]"),
         (_speak("63049", "DE-fr"), r"Rule 8: .* differs for \['63049'\]"),
@@ -1801,6 +1802,11 @@ def test_builder_reads_ngi_rows_and_refuses_a_header_width_or_year():
     # A blank line is a row without six fields, not one to skip.
     with pytest.raises(ValueError, match="has 0 fields"):
         builder.ngi_languages(_ngi_bytes([header, "", rows[0]]))
+    # An unclosed quote at the end of the file is malformed CSV, not a row.
+    with pytest.raises(ValueError, match="NGI file is not valid CSV at line 2"):
+        builder.ngi_languages(
+            _ngi_bytes([header, '11001,NL,2025,Aartselaar,Aartselaar,"Aartselaar'])
+        )
 
 
 def test_builder_refuses_precal_rows_that_differ_from_the_communes():
@@ -1838,11 +1844,38 @@ def test_builder_refuses_a_pinned_file_whose_bytes_differ(tmp_path, monkeypatch)
         (tmp_path / "fake.bin").write_bytes(changed)
         with pytest.raises(ValueError, match="fake.bin differs from its pin"):
             builder._read_pinned(tmp_path, "fake")
-    # The zip is read first, so a stand-in of its size is refused before
-    # anything is parsed.
+    # NGI's file is read first, through its pin: a copy with one byte changed
+    # (same length) is refused before any other file is read.
+    ngi = _NGI_FIXTURE.read_bytes()
+    tampered = ngi.replace(b"Aartselaar", b"Xartselaar", 1)
+    assert tampered != ngi and len(tampered) == len(ngi)
+    (tmp_path / "ngi_communes_2025.csv").write_bytes(tampered)
+    with pytest.raises(ValueError, match="ngi_communes_2025.csv differs from its pin"):
+        builder.read_sources(tmp_path)
+    # With NGI's pinned bytes, the zip is read next, so a stand-in of its size
+    # is refused before the zip is parsed.
+    (tmp_path / "ngi_communes_2025.csv").write_bytes(ngi)
     (tmp_path / "TF_SOC_POP_STRUCT_2025.zip").write_bytes(b"\0" * 2551751)
     with pytest.raises(ValueError, match="TF_SOC_POP_STRUCT_2025.zip differs"):
         builder.read_sources(tmp_path)
+
+
+def test_hierarchy_takes_community_code_from_rule_8(monkeypatch):
+    """The hierarchy's community_code is Rule 8's returned mapping, not a copy
+    of the reading Rule 8 checks it against."""
+
+    rule_8 = builder.ngi_language_regions
+    marked = "rule-8-return"
+
+    def marking(pairs, inferred):
+        regions = dict(rule_8(pairs, inferred))
+        regions["21001"] = marked
+        return regions
+
+    monkeypatch.setattr(builder, "ngi_language_regions", marking)
+    hierarchy = builder.hierarchy_from_sources(_synthetic_sources())
+    assert hierarchy["21001"]["community_code"] == marked
+    assert hierarchy["11001"]["community_code"] == "dutch"
 
 
 def _cli_out(tmp_path: Path, monkeypatch) -> tuple[Path, list[Path]]:

@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "fec938fbecc4818986457a8d5cde4b8f986dc2fd12cd55bba22b286d5aa2e335",
+  "fingerprint": "a126ef8d8f26793d2ec35d535d2e9fa2d48946d9bb82c265b71467a2313928fc",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -45,7 +45,7 @@
     "reference_intervals.json": "5c13dc32257d9d3c9b5cbbd14b79c229bbeb7037671778fdb8b09042693bb562",
     "reference_inventory.json": "c7edd4f7ced9150c14a33dc0d651035831d74a05ab8db8cbdb510435e8d316f1",
     "reference_profiles.json": "1f7eb7f7a5bde2484b423e12835c9ef5eb8351599c29d836e35a910897ead52a",
-    "release_contract.json": "ee9dc7854d0154f8147d0cb616bac3cf1202b28ca41168d4d7cea0f7a023fdb1",
+    "release_contract.json": "ae191021e9ffcf0722fc1d8a212a3947f58aef4a9079e17278998683e7d1e66a",
     "source_stages.json": "3d0a362345894dc6ea230ebed7fec7ff99a972879dc60c06001635c1b4a1ec47",
     "spec/bundle.yaml": "ef4d29818d814da508949eac7c1656aefe45b8cec8d46d2afe4a796940a2cc02",
     "spec/catalogs.yaml": "c1a17fde1597ca169bd48c6126b7170f14a40f12c7b8e57a24e9a034339f1940",
