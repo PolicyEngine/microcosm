@@ -465,8 +465,9 @@ f001, f004, f010 or f025 (`tools/build_us_multispine_pool.py`; DESIGN.md
   read, every string column, object column and nullable-Boolean column
   holding a missing value, for every row (they can only be decoded whole).
   The rest grows with the rung; read time does not. A full-size run
-  loads the whole staging frame. The calibrate stage still loads the whole
-  staging frame to re-draw the rung and write the calibrated H5.
+  loads the whole staging frame. The calibrate stage re-draws the rung from
+  its own read of the staging H5: the person columns its steps read and the
+  other tables whole, for every row.
 
 ## Target matrix storage
 
