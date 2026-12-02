@@ -465,6 +465,39 @@ def test_a_failure_s_given_stage_class_and_code_reach_the_failing_stage() -> Non
     }
 
 
+def test_an_interrupt_while_the_failing_stage_ends_still_records_the_failure() -> None:
+    """A SIGTERM or Ctrl-C during the stage's end must not cost the run its
+    failure: the emitter would otherwise record only an unexpected exit."""
+    readings = ChosenReadings()
+    interrupt = threading.Event()
+
+    def read_cpu() -> tuple[float, float]:
+        if interrupt.is_set():
+            raise KeyboardInterrupt
+        return readings.read_cpu()
+
+    emitter = _emitter_with(
+        StageResourceRecorder(
+            run_id="run-1",
+            read_footprints=readings.read_footprints,
+            read_cpu=read_cpu,
+            clock=readings.clock,
+        )
+    )
+    emitter.transition_stage("calibrate")
+
+    interrupt.set()
+    with pytest.raises(KeyboardInterrupt):
+        emitter.fail(RuntimeError("solver diverged"))
+
+    [run_failure] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "run" and event["status"] == "failed"
+    ]
+    assert run_failure["details"]["failed_during"] == "calibrate"
+
+
 def test_a_refusal_ends_the_open_stage_as_completed() -> None:
     emitter = _emitter_with(_recorder(ChosenReadings()))
 
