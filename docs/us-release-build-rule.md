@@ -898,6 +898,45 @@ things that do not depend on the data: the probe's baseline plans and reform
 pass counts equal the build manifest's, and the source export's QRF tail
 result equals the release's `qrf_tail_concentration.json`.
 
+## Sampling a base H5 for the 5% national run
+
+The 5% national run runs the national release on a sample of a full base H5
+(`tools/build_us_puf_support_base.py`'s output) instead of the whole base, so
+a change can be run, and compared with the release before it, in hours.
+`tools/sample_us_base_households.py` writes that sample and its receipt:
+
+```bash
+uv run --no-sync python tools/sample_us_base_households.py \
+  --base /path/to/base-out/base_populace_us_2024_puf_support.h5 \
+  --out /path/to/base-sample
+```
+
+It defaults to `--fraction 0.05` and `--seed 0`, keeps the base's file name
+unless `--dataset-filename` gives another, and writes `sample_receipt.json`
+beside the sample (receipt `kind` `us_base_source_household_sample`). It reuses
+the export sampler's reader, rules, draw and post-write check, with these
+differences:
+
+- A base holds each source household in two or three copies sharing
+  `household_source_id`: the ASEC record, its PUF tax-detail copy and, on
+  some, the capital-gains copy, told apart by `household_support_clone_index`.
+  The draw's unit is the source household, which enters with every copy.
+- Source households are grouped by `source_year` and by whether they have a
+  capital-gains copy. Every copy of a drawn source household is scaled by its
+  group's one factor, so each group's weight total is kept and the weight
+  ratios between its copies are unchanged.
+- The export sampler's two rules keep source households whole at their source
+  weights: every carrier of a probe expecting fewer than 30 sampled carriers,
+  and every carrier holding at least twice the weighted amount one sampled
+  carrier stands for. A copy's amount counts at that copy's own weight. The
+  second rule also checks `long_term_capital_gains_before_response` and
+  `short_term_capital_gains` together.
+- The base's root attributes are copied onto the sample. The release refuses
+  a base without the congressional-district crosswalk attributes, and the
+  writer sets none.
+
+The sample is diagnostic input, not a base to publish from.
+
 ## Measured stage times
 
 From the September attempt, on one 128 GiB machine, under policyengine-us

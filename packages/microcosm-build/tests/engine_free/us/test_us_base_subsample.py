@@ -202,7 +202,7 @@ def test_the_dominant_household_rule_weights_each_copy_by_its_own_weight(
         "long_term_capital_gains_before_response",
         "short_term_capital_gains",
     ]
-    assert gains["size_certainty"]["households"] >= 1
+    assert gains["size_certainty"]["source_households"] >= 1
     written_weights = household_weights(load_table_h5(path))
     base_weights = household_weights(frame)
     for copy_index in (0, 1):
