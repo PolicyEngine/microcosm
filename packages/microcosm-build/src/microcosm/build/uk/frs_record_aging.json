@@ -71,7 +71,7 @@
   "winter_fuel_payment_rate": {
    "parameter": "gov.dwp.winter_fuel_payment.amount.lower",
    "frozen": true,
-   "follows": "Winter Fuel Payment, whose rates did not change over these years; older years' receipt is kept as reported (María's ruling of 1 December 2026, microcosm#1765)"
+   "follows": "Winter Fuel Payment, whose rates did not change over these years; older years' receipt is kept as reported (María's ruling of 1 December 2026, microcosm#1765). The default build never computes with the reported amount: policyengine-uk works the payment out from its own rules, and only its disable_simulated_benefits mode reads the reported amount"
   },
   "sure_start_maternity_grant_rate": {
    "parameter": "gov.dwp.ssmg.rate",
