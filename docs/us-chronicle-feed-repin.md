@@ -206,6 +206,53 @@ The US feed and the county facts moved there together, on 30 November 2026.
   `national_state` then has 6,199 targets ([US target
   nesting](us-target-nesting.md), "Known gaps at the national level").
 
+### The compile change, by source
+
+A review of the change asked for this account, so that a reader can see that
+no row left by accident. It compares two compiled registries at the build
+year 2024: the code before the re-pin (`b4c276c23`) on the feed of `41b2fb2`,
+and the code of microcosm#1760 on the feed of `13294b93`. Rows are grouped by
+their source and their level.
+
+**The release compile (`full`): 31,748 to 28,116 at the re-pin.**
+
+| Source | Level | Before | After | Change | Reason |
+|---|---|---:|---:|---:|---|
+| District file | district | 22,672 | 21,800 | -872 | 52 measures to 50, for the same 436 districts. The two measures of the interest paid deduction left. The file's column A19300 is mortgage interest paid, so Chronicle now names it `mortgage_interest_paid_*`, and it binds no variable until its variable is decided |
+| District file | state | 2,601 | 0 | -2,601 | 51 measures for 51 states. chronicle#451 removes the district file's own state rows. The parent of a district row is the Historic Table 2 state row (ruled 27 Nov 2026) |
+| District file | country | 49 | 0 | -49 | chronicle#451 removes the district file's own US rows |
+| Historic Table 2 state rows that stood in for a district | district | 324 | 0 | -324 | 36 measures for 9 areas: Alaska, Delaware, the District of Columbia, North Dakota, South Dakota, Vermont, Wyoming and the two districts of Montana. The old district file had no district row for a state with one district in its plan, so the district translation made one from the Historic Table 2 state row. The file now holds these areas as district rows, and no stand-in is made |
+| Historic Table 2 | state | 2,397 | 2,601 | +204 | 4 measures for 51 states, new in Chronicle's state package: the charitable deduction and the QBI deduction, amounts and returns |
+| Historic Table 2 | country | 65 | 67 | +2 | The two US rows of the QBI deduction |
+| Publication 1304 Table 1.4 | country | 18 | 26 | +8 | Partnership and S corporation net income and net loss, amounts and returns, new in the package |
+| Every other source and level (36 groups) | | 3,622 | 3,622 | 0 | The same count in each group. 13 rows have a new id and the same value: 11 JCT rows (`cy2024` to `fy2024`), the Social Security tips row (stamped tax year 2020, its true year) and one `state_2022` EITC row (stamped 2022) |
+| **Total** | | **31,748** | **28,116** | **-3,632** | |
+
+The 14 deferred district measures (6,104 rows in the feed) are not a
+removal of 6,104 rows. Twelve of them are new in the district file (5,232
+rows): the old feed did not hold them, so they were never compiled, and they
+do not enter this count. The other two are the mortgage interest measures
+(872 rows), which are the -872 of the first line.
+
+**After the re-pin: 28,116 to 28,101.** The national-to-state pass stops 15
+national rows from binding: 14 Historic Table 2 US rows (67 to 53) and the
+`state_2022` copy of the US return count.
+
+**The production national mode (`national_state`): 6,102 to 6,199.** Rows
+are matched by their id.
+
+| | Targets | What they are |
+|---|---:|---|
+| The same id and the same value | 4,817 | |
+| A new id and the same value | 13 | The 11 JCT rows, the tips row and the `state_2022` EITC row above |
+| The same id and another value | 1,257 | 714 state rows of the 14 quantities of the national-to-state pass (0.978 to 1.122 of the old value); 408 state AGI band rows that follow their state total (1.004 to 1.006); 102 state SSI rows on SSA's own workbook (0.77 to 1.58); 28 state and 2 national SNAP rows, 2 BEA rows and 1 Z.1 row, with the source revisions of chronicle#449 |
+| New | 112 | 102 Historic Table 2 state rows of the QBI deduction, the 2 US rows of the QBI deduction and the 8 Table 1.4 rows |
+| Gone | 15 | The 15 national rows of the national-to-state pass |
+
+So 4,830 of the 6,102 targets of the old surface have the value they had.
+A comparison of a build on this feed with a build before it can use them to
+tell a side effect from the new feed.
+
 ## The 2026-11-03 re-pin: Federal Student Aid loan portfolio tables (microcosm#1074)
 
 microcosm#1357 binds Federal Student Aid's loan portfolio tables as

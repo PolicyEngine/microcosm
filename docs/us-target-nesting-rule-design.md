@@ -404,10 +404,10 @@ compile, because which variable column A19300 binds is a decision of its own.
 microcosm#1243 the level of the newer national row. The concept match of each
 of the 14 is checked on the pinned data, and the compile holds each pair to
 its publisher concept. [US target nesting](us-target-nesting.md) ("National
-to state") has the table. Two choices were made in the build and are open to
-a ruling: the pass runs in the compile, before the state AGI bands and before
-aging; and a district-file row of a paired measure takes the same factor
-there, so that it keeps its relation to its state row. One pass on one joint
+to state") has the table. Two choices were made in the build, and both were
+ruled to stand on 1 Dec 2026: the pass runs in the compile, before the state
+AGI bands and before aging; and a district-file row of a paired measure takes
+the same factor there, so that it keeps its relation to its state row. One pass on one joint
 surface is still not built: it needs the district pass in the compile, which
 changes the registry that the national release runs its gates on. It goes in
 a follow-up PR (ruled 1 Dec 2026).
