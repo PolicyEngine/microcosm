@@ -138,6 +138,11 @@ def test_each_group_draws_its_share_and_keeps_its_weight_total(
             float(source_weights.reindex(members).sum()),
             rel_tol=1e-9,
         )
+        # The receipt's group total is the written weights' total.
+        assert (
+            record["sampled_weight_total"]
+            == (receipt["verification"]["stratum_weight_totals"][label])
+        )
         # One factor for every copy of every drawn source household in the group.
         factors = written_weights.reindex(in_group) / base_weights.reindex(in_group)
         assert np.allclose(
@@ -335,21 +340,34 @@ def test_copies_that_disagree_on_source_year_are_refused(
         sample_base_file(base_sampler, source, tmp_path / "out")
 
 
-def test_the_copy_columns_match_the_provenance_module(base_sampler) -> None:
-    from microcosm.build.us_runtime.support_provenance import (
-        PUF_CAPITAL_GAINS_TAIL_CLONE_INDEX,
-        support_clone_index_column,
-        support_source_id_column,
-    )
+def _provenance_module():
+    """``microcosm.build.us_runtime.support_provenance``."""
+    import importlib
 
+    return importlib.import_module("microcosm.build.us_runtime.support_provenance")
+
+
+def test_the_copy_columns_match_the_provenance_module(base_sampler) -> None:
+    """The tool spells the provenance module's names, and this test reads them
+    without importing ``microcosm.build.us_runtime``, whose package init
+    builds the engine wherever policyengine-us is installed."""
+    before = set(sys.modules)
+    provenance = _provenance_module()
+    imported = sorted(
+        name
+        for name in set(sys.modules) - before
+        if name == "microcosm.build.us_runtime"
+        or name.startswith("microcosm.build.us_runtime.")
+    )
+    assert imported == []
     assert getattr(base_sampler, "SOURCE_ID_COLUMN", None) == (
-        support_source_id_column("household")
+        provenance.support_source_id_column("household")
     )
     assert getattr(base_sampler, "COPY_INDEX_COLUMN", None) == (
-        support_clone_index_column("household")
+        provenance.support_clone_index_column("household")
     )
     assert getattr(base_sampler, "CAPITAL_GAINS_COPY_INDEX", None) == (
-        PUF_CAPITAL_GAINS_TAIL_CLONE_INDEX
+        provenance.PUF_CAPITAL_GAINS_TAIL_CLONE_INDEX
     )
 
 
