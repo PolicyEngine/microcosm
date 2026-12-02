@@ -1638,6 +1638,24 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): education inputs after their stage. Raises at once today."
     },
     {
+      "id": "us_national_cps_educational_attainment",
+      "gate": "stage_health",
+      "phase": "assembled",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "cps_educational_attainment_signal",
+        "less_than_high_school_share_band": [
+          0.05,
+          0.16
+        ],
+        "bachelors_or_higher_share_band": [
+          0.25,
+          0.45
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): CPS educational attainment, with --cps-educational-attainment only. Raises at once today."
+    },
+    {
       "id": "us_national_pregnancy",
       "gate": "stage_health",
       "phase": "assembled",

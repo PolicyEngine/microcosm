@@ -17840,6 +17840,32 @@ def _asec_attainment_source_paths(entries: Sequence[str]) -> dict[int, Path]:
     return paths
 
 
+def _cps_educational_attainment_stage_if_requested(
+    base_frame: Frame,
+    *,
+    args: argparse.Namespace,
+    telemetry: Any,
+    receipt_path: Path | None,
+) -> Frame:
+    """Run the opt-in attainment stage, or record its gate not run (#297).
+
+    Without the call to ``shadow_not_run``, every national build that runs
+    without ``--cps-educational-attainment`` would leave the battery's entry
+    unobserved, and the Route A quick check's dry run would report it.
+    """
+
+    if not args.cps_educational_attainment:
+        shadow_not_run(
+            "us_national_cps_educational_attainment",
+            "the CPS educational-attainment stage runs only with "
+            "--cps-educational-attainment",
+        )
+        return base_frame
+    return _with_cps_educational_attainment_stage(
+        base_frame, args=args, telemetry=telemetry, receipt_path=receipt_path
+    )
+
+
 def _with_cps_educational_attainment_stage(
     base_frame: Frame,
     *,
@@ -17867,7 +17893,11 @@ def _with_cps_educational_attainment_stage(
         _asec_attainment_source_paths(args.asec_attainment_source),
     )
     base_frame, record = with_us_cps_educational_attainment(base_frame, sources=sources)
-    gate = us_cps_educational_attainment_signal_gate(base_frame)
+    gate = _shadow_frame_gate(
+        "us_national_cps_educational_attainment",
+        lambda: us_cps_educational_attainment_signal_gate(base_frame),
+        base_frame,
+    )
     if not gate.passed:
         if telemetry is not None:
             telemetry.stage(
@@ -19298,19 +19328,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 for failure in education_inputs_gate.failures
             )
         )
-    if args.cps_educational_attainment:
-        # microcosm#297: auxiliary attainment class for conditioning and the
-        # ACS S1501 state attainment targets; no rule reads it.
-        base_frame = _with_cps_educational_attainment_stage(
-            base_frame,
-            args=args,
-            telemetry=telemetry,
-            receipt_path=(
-                artifact_root / "us_cps_educational_attainment.json"
-                if dry_run is None
-                else None
-            ),
-        )
+    # microcosm#297: auxiliary attainment class for conditioning and the ACS
+    # S1501 state attainment targets; no rule reads it.
+    base_frame = _cps_educational_attainment_stage_if_requested(
+        base_frame,
+        args=args,
+        telemetry=telemetry,
+        receipt_path=(
+            artifact_root / "us_cps_educational_attainment.json"
+            if dry_run is None
+            else None
+        ),
+    )
     if telemetry is not None:
         telemetry.stage(
             "pregnancy_inputs",

@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from microcosm.build import GateResult
@@ -493,3 +494,78 @@ def test_every_degraded_mode_handler_records_a_gate_kept_from_running(
         "us_national_esi_premiums_anchor": (False, set()),
         "us_national_export_input_mass": (True, {"us_national_export_input_mass"}),
     }
+
+
+ATTAINMENT_ENTRY = "us_national_cps_educational_attainment"
+
+
+def test_a_build_without_the_attainment_flag_records_its_gate_not_run(
+    tmp_path, release
+) -> None:
+    # Review of #1356: without the not-run record, every national build that
+    # runs without --cps-educational-attainment leaves the entry unobserved,
+    # and the Route A quick check's dry run reports it.
+    release._start_national_gate_shadow(_args(tmp_path), release_id="microcosm-us-test")
+    frame = object()
+    assert (
+        release._cps_educational_attainment_stage_if_requested(
+            frame,
+            args=SimpleNamespace(cps_educational_attainment=False),
+            telemetry=None,
+            receipt_path=None,
+        )
+        is frame
+    )
+    shadow = current_gate_shadow(ATTAINMENT_ENTRY)
+    outcome = shadow.outcome(ATTAINMENT_ENTRY)
+    assert outcome is not None and outcome.status is GateStatus.EVIDENCE_ABSENT
+    assert shadow.differences() == ()
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_the_attainment_stage_gates_beside_its_battery_entry(
+    tmp_path, release, monkeypatch, passed
+) -> None:
+    frame = SimpleNamespace(
+        table=lambda entity: pd.DataFrame({"source_year": [2024, 2025]})
+    )
+    calls = []
+    monkeypatch.setattr(
+        release,
+        "load_asec_attainment_sources",
+        lambda years, paths: calls.append(sorted(years)) or "sources",
+    )
+    monkeypatch.setattr(
+        release,
+        "with_us_cps_educational_attainment",
+        lambda base_frame, *, sources: (base_frame, {"sources": sources}),
+    )
+    monkeypatch.setattr(
+        release,
+        "us_cps_educational_attainment_signal_gate",
+        lambda base_frame: GateResult(
+            name="cps_educational_attainment_signal",
+            passed=passed,
+            failures=() if passed else ("stand-in failure.",),
+        ),
+    )
+    release._start_national_gate_shadow(_args(tmp_path), release_id="microcosm-us-test")
+    args = SimpleNamespace(cps_educational_attainment=True, asec_attainment_source=[])
+    if passed:
+        assert (
+            release._cps_educational_attainment_stage_if_requested(
+                frame, args=args, telemetry=None, receipt_path=None
+            )
+            is frame
+        )
+    else:
+        with pytest.raises(RuntimeError, match="educational-attainment signal failed"):
+            release._cps_educational_attainment_stage_if_requested(
+                frame, args=args, telemetry=None, receipt_path=None
+            )
+    assert calls == [[2024, 2025]]
+    shadow = current_gate_shadow(ATTAINMENT_ENTRY)
+    outcome = shadow.outcome(ATTAINMENT_ENTRY)
+    expected = GateStatus.PASSED if passed else GateStatus.FAILED
+    assert outcome is not None and outcome.status is expected
+    assert shadow.differences() == ()

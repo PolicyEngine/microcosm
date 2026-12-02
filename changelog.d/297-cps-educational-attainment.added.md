@@ -6,4 +6,8 @@ Provenance. `microcosm.data.stored_inputs.US_AUXILIARY_STORED_COLUMNS` flags the
 
 Targets. The US target compiler binds ACS 1-year S1501 state cells for the population 25 and over (one per state and class) as person counts of the column (family `census_educational_attainment`, materializer `population_attainment`), and leaves the universe totals, the 18-to-24 universe and Puerto Rico unbound. The fiscal-refresh materializer counts them, and a frame without the column refuses rather than binding zeros. The pinned Chronicle feed carries no S1501 facts, so no release binds them until the US feed's scope adds the S1501 record sets PolicyEngine/chronicle#347 published and the feed is re-pinned (the pin took that pull request's Federal Student Aid packages only, microcosm#1506).
 
+Gate. `us/gates.json` declares the attainment signal gate as `us_national_cps_educational_attainment`, with the module's bands for the share of persons 25 and over with less than a high school diploma (0.05 to 0.16) and with a bachelor's degree or higher (0.25 to 0.45). The build runs it beside its battery entry in shadow, and a build without `--cps-educational-attainment` records the entry not run.
+
+ACS local area. The ACS multispine pool drops `A_HGA` and `cps_educational_attainment` from its base before it appends ACS rows, since no ACS transfer fills them, and lists them under `dropped_base_person_columns`.
+
 The receipt is `experiments/297-cps-educational-attainment-receipt.md`, run on Modal with `experiments/modal_297.py`.

@@ -96,6 +96,7 @@ __all__ = [
     "SOME_COLLEGE_NO_DEGREE",
     "US_ASEC_ATTAINMENT_SOURCE_COLUMN",
     "US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN",
+    "US_CPS_EDUCATIONAL_ATTAINMENT_STAGE_COLUMNS",
     "US_DEGREE_ROI_CLASSES",
     "US_EDUCATIONAL_ATTAINMENT_CLASSES",
     "US_EDUCATIONAL_ATTAINMENT_CLASSES_METADATA_KEY",
@@ -114,6 +115,7 @@ __all__ = [
     "us_cps_educational_attainment_signal_gate",
     "us_cps_educational_attainment_summary",
     "with_us_cps_educational_attainment",
+    "without_us_cps_educational_attainment_columns",
 ]
 
 
@@ -126,6 +128,13 @@ US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN = "cps_educational_attainment"
 #: The raw Census code, carried beside the class (uppercase Census fields pass
 #: the stored-input rule by convention; see microcosm.data.stored_inputs).
 US_ASEC_ATTAINMENT_SOURCE_COLUMN = "A_HGA"
+#: The person columns :func:`with_us_cps_educational_attainment` writes. Only
+#: ASEC rows carry them; a step that adds rows from another source drops them
+#: first (:func:`without_us_cps_educational_attainment_columns`).
+US_CPS_EDUCATIONAL_ATTAINMENT_STAGE_COLUMNS: tuple[str, ...] = (
+    US_ASEC_ATTAINMENT_SOURCE_COLUMN,
+    US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+)
 #: CPS ASEC asks attainment of persons 15 and over; ``A_HGA`` is 0
 #: ("Children") below that. The ACS asks from age 3; the column puts every
 #: person under 15 out of universe so both sources share one universe.
@@ -571,6 +580,35 @@ def with_us_cps_educational_attainment(
         metadata=frame.metadata,
     )
     return result, record
+
+
+def without_us_cps_educational_attainment_columns(frame: Frame) -> Frame:
+    """Return ``frame`` without the attainment stage's person columns.
+
+    Only ASEC rows carry ``A_HGA`` and the auxiliary class, and nothing fills
+    them for persons from another source. A step that adds such rows, like the
+    ACS local-area pooling, calls this first, so neither column ever holds a
+    missing value. It returns ``frame`` itself when the frame carries neither.
+    """
+
+    person = frame.table("person")
+    present = [
+        column
+        for column in US_CPS_EDUCATIONAL_ATTAINMENT_STAGE_COLUMNS
+        if column in person.columns
+    ]
+    if not present:
+        return frame
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = person.drop(columns=present)
+    return Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
+    )
 
 
 def attainment_classes_from_metadata(metadata: Mapping[str, str]) -> frozenset[str]:
