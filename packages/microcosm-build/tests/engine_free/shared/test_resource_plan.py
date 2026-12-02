@@ -378,3 +378,46 @@ def test_a_failed_rename_leaves_no_staged_file(tmp_path: Path, monkeypatch) -> N
     with pytest.raises(OSError, match="no space"):
         resource_plan.record_invocation_plan(path, {"cores": 6}, stages=["qa"])
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_plans_file_holding_a_non_finite_number_is_replaced(
+    tmp_path: Path, capsys
+) -> None:
+    """Strict JSON only: a file another program wrote with NaN would make the
+    next write refuse it, and the plan never stops a build (review round 3
+    of tracker task 1.8 · 4)."""
+    path = tmp_path / "resource_plans.json"
+    path.write_text(
+        '{"schema_version": 1, "invocations": '
+        '[{"stages": ["qa"], "plan": {"cores": NaN}}]}'
+    )
+    try:
+        resource_plan.InvocationPlans(path, {"cores": 6}).add(["calibrate"])
+    except ValueError as error:
+        pytest.fail(f"the plans file stopped the build: {error}")
+    entries = resource_plan.read_invocation_plans(path)
+    assert [entry["stages"] for entry in entries] == [["calibrate"]]
+    assert "replaced" in capsys.readouterr().err
+
+
+def test_an_interrupted_write_is_not_hidden_by_its_cleanup(
+    tmp_path: Path, monkeypatch
+) -> None:
+    def interrupt(source, destination):
+        raise KeyboardInterrupt
+
+    def refuse_unlink(self, missing_ok=False):
+        raise OSError("read-only file system")
+
+    path = tmp_path / "resource_plans.json"
+    with monkeypatch.context() as patched:
+        patched.setattr(resource_plan.os, "replace", interrupt)
+        patched.setattr(resource_plan.Path, "unlink", refuse_unlink)
+        try:
+            resource_plan.record_invocation_plan(path, {"cores": 6}, stages=["qa"])
+        except KeyboardInterrupt:
+            pass
+        except OSError as error:
+            pytest.fail(f"the cleanup's error hid the interrupt: {error}")
+        else:
+            pytest.fail("the interrupt did not propagate")

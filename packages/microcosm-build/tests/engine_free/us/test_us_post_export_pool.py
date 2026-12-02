@@ -367,7 +367,9 @@ def test_the_memory_budget_sets_the_formulas_memory_term(pool_module) -> None:
     # 24 GiB less this process's 6 GiB leaves 18 GiB: two 8 GiB workers.
     assert (amount.workers, amount.budget_bytes) == (2, 24 * GIB)
     assert amount.memory_cap_bytes == 9 * GIB
-    assert amount.record()["memory_budget"] == "24GiB"
+    # The run's resource plan records the budget beside the workers' figures
+    # (tracker task 1.8 · 4).
+    assert amount.budget.memory_budget.text == "24GiB"
     assert "24.00 GiB set by --memory-budget" in amount.describe()
     share = _build_mac_plan(pool_module, {BUDGET: "0.5"})
     # 64 GiB less 6 GiB: seven workers.
@@ -380,7 +382,7 @@ def test_max_cores_sets_the_formulas_core_term(pool_module) -> None:
     (Anthony, 2 December)."""
     capped = _build_mac_plan(pool_module, {MAX_CORES: "4"})
     assert capped.workers == 3
-    assert (capped.usable_cores, capped.record()["max_cores"]) == (18, 4)
+    assert (capped.usable_cores, capped.budget.max_cores) == (18, 4)
     assert _build_mac_plan(pool_module, {MAX_CORES: "64"}).workers == 11
     assert _build_mac_plan(pool_module, {MAX_CORES: "1"}).workers == 1
     # A count the operator names is not held to --max-cores.
