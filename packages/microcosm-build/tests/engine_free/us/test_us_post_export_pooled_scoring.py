@@ -1027,6 +1027,23 @@ def test_the_probe_s_resource_plan_holds_its_batch_size_and_workers(builder) -> 
     assert frames_only["batch_size"] == {"option": "--batch-size", "value": None}
 
 
+def test_a_frame_only_probe_records_a_budget_it_cannot_read(monkeypatch) -> None:
+    """A probe of the frame-based stages alone never read the budget before
+    tracker task 1.8 · 4, so a budget it cannot read is recorded in its plan
+    and stops nothing (review round 1)."""
+    from test_support.microcosm_build.us_export_subsample import _load_tool
+
+    probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
+    monkeypatch.setenv("MICROCOSM_MEMORY_BUDGET", "1000000GiB")
+    try:
+        plan = probe_tool.probe_resource_plan(None, batch_size=7)
+    except SystemExit as error:
+        pytest.fail(f"the frame-only probe stopped on its budget: {error}")
+    assert "memory budget" in plan.get("error", "")
+    assert plan["batch_size"] == {"option": "--batch-size", "value": 7}
+    assert "post_export_workers" not in plan
+
+
 # ---------------------------------------------------------------------------
 # Review round 1
 # ---------------------------------------------------------------------------

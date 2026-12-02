@@ -48,6 +48,7 @@ __all__ = [
     "THREAD_SETTING",
     "THREAD_VARIABLES",
     "BatchSize",
+    "InvocationPlans",
     "invocation_plans",
     "merged_invocations",
     "read_invocation_plans",
@@ -295,3 +296,20 @@ def record_invocation_plan(
     )
     os.replace(staged, path)
     return entries
+
+
+class InvocationPlans:
+    """Interface only: records nothing yet."""
+
+    def __init__(
+        self,
+        path: Path | str,
+        plan: Mapping[str, object],
+        *,
+        telemetry_run_id: str | None = None,
+        started_at: str | None = None,
+    ) -> None:
+        self.path = Path(path)
+
+    def add(self, stages: Sequence[str]) -> None:
+        return None

@@ -254,6 +254,7 @@ def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
             staging_run_id="observed-run",
             release_id="release-id",
             dry_run_gates_report=None,
+            maximum_microsim_batch_size=None,
         ),
     )
     monkeypatch.setattr(builder._ReleaseDryRun, "start", lambda args, argv: None)
@@ -21000,6 +21001,7 @@ def test_a_build_that_must_send_telemetry_stops_before_any_input_without_an_emit
             release_id="release-id",
             dry_run_gates_report=None,
             out=output,
+            maximum_microsim_batch_size=None,
         ),
     )
 

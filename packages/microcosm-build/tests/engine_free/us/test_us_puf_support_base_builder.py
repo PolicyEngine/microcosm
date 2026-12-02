@@ -1661,9 +1661,10 @@ def test_named_stage_requires_checkpoint_directory() -> None:
 
 def test_main_legacy_all_has_no_checkpoint_side_effects(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
-    args = SimpleNamespace(stage="all", checkpoint_dir=None)
+    args = SimpleNamespace(stage="all", checkpoint_dir=None, out=tmp_path / "out")
     calls: list[object] = []
     sentinel_frame = object()
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
@@ -1692,6 +1693,7 @@ def test_main_checkpointed_all_dispatches_fresh_process_supervisor(
         stage="all",
         checkpoint_dir=tmp_path,
         target_year=2024,
+        out=tmp_path / "out",
     )
     calls: list[object] = []
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
@@ -2224,6 +2226,7 @@ def test_staged_export_serializes_e01000_reconciliation(
 
 def test_direct_named_stage_requires_fixed_python_hash_seed(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
     monkeypatch.delenv("PYTHONHASHSEED", raising=False)
@@ -2231,7 +2234,9 @@ def test_direct_named_stage_requires_fixed_python_hash_seed(
         builder,
         "_parse_args",
         lambda _argv: SimpleNamespace(
-            stage="source_construction", checkpoint_dir=Path("checkpoints")
+            stage="source_construction",
+            checkpoint_dir=Path("checkpoints"),
+            out=tmp_path / "out",
         ),
     )
     monkeypatch.setattr(

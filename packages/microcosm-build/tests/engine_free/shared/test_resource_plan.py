@@ -264,3 +264,51 @@ def test_a_damaged_plans_file_is_replaced_with_a_warning(
     assert [entry["stages"] for entry in entries] == [["qa"]]
     assert "replaced" in capsys.readouterr().err
     assert json.loads(path.read_text())["invocations"] == entries
+
+
+def test_an_invocation_adds_each_stage_it_finishes_to_its_own_entry(
+    tmp_path: Path,
+) -> None:
+    """An entry lists the stages its invocation finished, added as each one
+    finishes (review round 1 of tracker task 1.8 · 4): a refused or failed
+    stage takes no stage from the run that finished it."""
+    path = tmp_path / "resource_plans.json"
+    first = resource_plan.InvocationPlans(
+        path,
+        {"cores": 6},
+        telemetry_run_id="first-run",
+        started_at="2026-12-03T10:00:00+00:00",
+    )
+    first.add(["materialize"])
+    first.add(["calibrate"])
+    second = resource_plan.InvocationPlans(
+        path,
+        {"cores": 2},
+        telemetry_run_id="first-run",
+        started_at="2026-12-03T11:00:00+00:00",
+    )
+    second.add(["calibrate"])
+    entries = resource_plan.read_invocation_plans(path)
+    assert [
+        (entry["started_at"], entry["stages"], entry["plan"]) for entry in entries
+    ] == [
+        ("2026-12-03T10:00:00+00:00", ["materialize"], {"cores": 6}),
+        ("2026-12-03T11:00:00+00:00", ["calibrate"], {"cores": 2}),
+    ]
+
+
+def test_an_invocation_that_finishes_nothing_leaves_no_entry(tmp_path: Path) -> None:
+    path = tmp_path / "resource_plans.json"
+    resource_plan.InvocationPlans(path, {"cores": 6}).add([])
+    assert not path.exists()
+
+
+def test_a_plans_file_that_cannot_be_written_never_stops_the_build(
+    tmp_path: Path, capsys
+) -> None:
+    blocker = tmp_path / "a-file"
+    blocker.write_text("")
+    resource_plan.InvocationPlans(blocker / "resource_plans.json", {"cores": 6}).add(
+        ["qa"]
+    )
+    assert "could not be written" in capsys.readouterr().err
