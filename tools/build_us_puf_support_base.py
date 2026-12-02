@@ -977,7 +977,7 @@ def _verify_asec_source_digests(args: argparse.Namespace) -> dict[str, str]:
 #: The telemetry pipeline this builder reports under.
 TELEMETRY_PIPELINE = "us_puf_support_base"
 #: The run's resource plan, beside the summary (tracker task 1.8 · 4): one
-#: entry per invocation, with the stages it ran.
+#: entry per invocation, with the steps it finished.
 RESOURCE_PLAN_FILENAME = "resource_plan.json"
 
 
@@ -1001,12 +1001,15 @@ def main(argv: list[str] | None = None) -> None:
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
     ) as telemetry:
+        finished_before = _finished_steps(args)
+        # A run with nothing finished yet builds anew, so once it finishes a
+        # step the earlier build's entries no longer describe --out.
         invocation = InvocationPlans(
             Path(args.out) / RESOURCE_PLAN_FILENAME,
             plan,
             telemetry_run_id=telemetry.run.run_id,
+            replaces_earlier=not finished_before,
         )
-        finished_before = _finished_steps(args)
         returned = False
         try:
             _dispatch(args, telemetry)

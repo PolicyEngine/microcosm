@@ -625,13 +625,16 @@ telemetry event carries it (`details.identity.resource_plan`), and:
   finished, in `resource_plans.json` in its checkpoint directory, so stages
   run on separate machines each keep theirs. A stage finished again moves to
   the later entry, and an invocation that finishes nothing (refused by its
-  own checks, say) leaves no entry. The package stage adds itself before it
-  runs and writes every plan into both manifests;
+  own checks, say) leaves no entry. The package stage writes every plan, its
+  own included, into both manifests, and the file takes the stage once it
+  returns;
 - the base and the ACS staging commands write `resource_plan.json` beside
   their summary, because the base's resume check hashes the summary: one
   entry per invocation, with the steps it finished. A resumed base run lists
-  the steps it added to the checkpoint run context, and a base child stage
-  leaves the file to its parent;
+  the steps it added to the checkpoint run context; a base run that starts
+  with nothing finished (a new checkpoint directory, or no checkpoint
+  directory) builds anew, so once it finishes a step the earlier build's
+  entries go; and a base child stage leaves the file to its parent;
 - the post-export probe's report holds its plan.
 
 ## Resources and cost

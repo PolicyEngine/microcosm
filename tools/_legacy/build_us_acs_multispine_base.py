@@ -505,7 +505,7 @@ def _donor_release_identity(
 #: The telemetry pipeline this builder reports under.
 TELEMETRY_PIPELINE = "us_acs_multispine_staging"
 #: The run's resource plan, beside the summary (tracker task 1.8 · 4): one
-#: entry per invocation, with the stages it ran.
+#: entry per invocation, with the stages it finished.
 RESOURCE_PLAN_FILENAME = "resource_plan.json"
 
 

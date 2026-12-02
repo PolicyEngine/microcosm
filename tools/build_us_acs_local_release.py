@@ -152,6 +152,7 @@ import subprocess
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
@@ -6813,7 +6814,16 @@ def _new_release_dir(args) -> Path:
     return release_dir
 
 
-def do_package(args) -> dict:
+def do_package(
+    args, *, resource_plans: Sequence[Mapping[str, object]] | None = None
+) -> dict:
+    """Write the release directory and its manifests.
+
+    ``resource_plans`` are the invocations' resource plans the manifests
+    record (tracker task 1.8 · 4): the command hands this stage the
+    checkpoint directory's entries with its own added, which the plans file
+    takes only once this stage returns; without them, the file's entries.
+    """
     release_dir = _new_release_dir(args)
     diagnostics = _load_json(args.checkpoint_dir / "calibration_summary.json")
     diagnostics_status = diagnostics.get("calibration_diagnostics")
@@ -7190,6 +7200,8 @@ def do_package(args) -> dict:
     # build-folder layout below, by rewrite_release_dir.
     resource_plans = invocation_plans(
         read_invocation_plans(args.checkpoint_dir / RESOURCE_PLANS_FILENAME)
+        if resource_plans is None
+        else resource_plans
     )
     build_manifest = {
         "build_id": build_id,
@@ -7204,7 +7216,7 @@ def do_package(args) -> dict:
             "policyengine_us": _version("policyengine-us"),
             "python": sys.version.split()[0],
         },
-        # Each invocation's resource plan, with the stages it ran: run
+        # Each invocation's resource plan, with the stages it finished: run
         # metadata (tracker task 1.8 · 4).
         "resource_plan": resource_plans,
         "dataset": {
@@ -7818,7 +7830,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 #: The telemetry pipeline this tool reports under.
 TELEMETRY_PIPELINE = "us_acs_local_release"
-#: Each invocation's resource plan, with the stages it ran, in the checkpoint
+#: Each invocation's resource plan, with the stages it finished, in the checkpoint
 #: directory: stages can run in separate invocations on machines of their
 #: own, and the package stage writes every plan into the manifests (tracker
 #: task 1.8 · 4).
@@ -8014,12 +8026,14 @@ def main(argv: list[str] | None = None) -> int:
                 invocation.add(["finalize"])
             if "package" in args.stages:
                 telemetry.transition_stage("package")
-                # Added before it runs: the manifests it writes hold its own
-                # plan with the others'. A package run that stops writes no
-                # manifest, and the next one takes the stage.
-                invocation.add(["package"])
+                # The manifests it writes hold its own plan with the others';
+                # the plans file takes the stage once it returns, so a package
+                # run refused before writing anything takes nothing.
                 with _local_gate_shadow_stage(args, "package"):
-                    do_package(args)
+                    do_package(
+                        args, resource_plans=invocation.entries_after(["package"])
+                    )
+                invocation.add(["package"])
         finally:
             sampler.stop()
             sampler.join(timeout=5)

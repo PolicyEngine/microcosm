@@ -284,6 +284,27 @@ def invocation_plans(entries: Sequence[Mapping[str, Any]]) -> dict[str, object]:
     }
 
 
+def _entries_with(
+    path: Path,
+    plan: Mapping[str, object],
+    *,
+    stages: Sequence[str],
+    telemetry_run_id: str | None,
+    started_at: str,
+    replaces_earlier: bool,
+) -> list[dict[str, Any]]:
+    latest = {
+        "stages": [str(stage) for stage in stages],
+        "started_at": started_at,
+        "telemetry_run_id": telemetry_run_id,
+        "plan": dict(plan),
+    }
+    earlier = read_invocation_plans(path)
+    if replaces_earlier:
+        earlier = [entry for entry in earlier if _same_invocation(entry, latest)]
+    return merged_invocations(earlier, latest)
+
+
 def record_invocation_plan(
     path: Path | str,
     plan: Mapping[str, object],
@@ -291,6 +312,7 @@ def record_invocation_plan(
     stages: Sequence[str],
     telemetry_run_id: str | None = None,
     started_at: str | None = None,
+    replaces_earlier: bool = False,
 ) -> list[dict[str, Any]]:
     """Add this invocation's ``plan`` to the plans file at ``path``, and
     return the entries it then holds.
@@ -298,24 +320,30 @@ def record_invocation_plan(
     ``stages`` are stages the invocation finished, ``started_at`` its start
     (now by default) and ``telemetry_run_id`` the telemetry run its figures
     went to; together they name the invocation, whose entry a later call adds
-    to. The file is replaced in one rename, so a reader never sees part of
-    it.
+    to. With ``replaces_earlier`` the other invocations' entries go: they
+    belong to an earlier build. The file is replaced in one rename, so a
+    reader never sees part of it, and a failed write leaves no staged file.
     """
     path = Path(path)
-    latest = {
-        "stages": [str(stage) for stage in stages],
-        "started_at": started_at or datetime.now(UTC).isoformat(),
-        "telemetry_run_id": telemetry_run_id,
-        "plan": dict(plan),
-    }
-    entries = merged_invocations(read_invocation_plans(path), latest)
+    entries = _entries_with(
+        path,
+        plan,
+        stages=stages,
+        telemetry_run_id=telemetry_run_id,
+        started_at=started_at or datetime.now(UTC).isoformat(),
+        replaces_earlier=replaces_earlier,
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_name(f".{path.name}.tmp")
-    staged.write_text(
-        json.dumps(invocation_plans(entries), indent=1, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-    os.replace(staged, path)
+    try:
+        staged.write_text(
+            json.dumps(invocation_plans(entries), indent=1, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(staged, path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
     return entries
 
 
@@ -325,8 +353,10 @@ class InvocationPlans:
 
     An invocation that finishes nothing, because its own checks refused it or
     its first stage failed, leaves no entry, and takes no stage from the run
-    that finished it. A file that cannot be written is reported on standard
-    error: the plan never stops a build.
+    that finished it. ``replaces_earlier`` marks an invocation that builds
+    anew (the base's run with nothing finished yet): once it finishes a
+    stage, the entries of the build before it go. A file that cannot be
+    written is reported on standard error: the plan never stops a build.
     """
 
     def __init__(
@@ -342,9 +372,21 @@ class InvocationPlans:
         self.plan = dict(plan)
         self.telemetry_run_id = telemetry_run_id
         self.started_at = started_at or datetime.now(UTC).isoformat()
+        self.replaces_earlier = replaces_earlier
 
     def entries_after(self, stages: Sequence[str]) -> list[dict[str, Any]]:
-        return []
+        """The entries the file would hold once this invocation adds
+        ``stages``, read without writing: for a stage whose own output
+        records them before it finishes (the local-area package stage's
+        manifests)."""
+        return _entries_with(
+            self.path,
+            self.plan,
+            stages=stages,
+            telemetry_run_id=self.telemetry_run_id,
+            started_at=self.started_at,
+            replaces_earlier=self.replaces_earlier,
+        )
 
     def add(self, stages: Sequence[str]) -> None:
         """Add ``stages`` to this invocation's entry; nothing for none."""
@@ -357,6 +399,7 @@ class InvocationPlans:
                 stages=stages,
                 telemetry_run_id=self.telemetry_run_id,
                 started_at=self.started_at,
+                replaces_earlier=self.replaces_earlier,
             )
         except OSError as error:
             print(
