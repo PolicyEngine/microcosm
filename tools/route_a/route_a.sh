@@ -95,10 +95,11 @@ RELEASE_RSS_LIMIT_GIB=110
 PREFETCH_RAM_GIB=12
 # --sample: the base H5 it samples, pinned by its sha256, the fraction of its
 # source households it draws and the draw's seed. A sample run stays within a
-# 32 GB machine: every stage it runs is stopped above SAMPLE_MEMORY_LIMIT_GIB
-# and waits for SAMPLE_RAM_GIB of free memory (8 by default), its own setting,
-# so a settings file's RELEASE_RAM_GIB for full builds does not apply. It never
-# stages and never certifies.
+# 32 GB machine: every stage it runs is stopped above SAMPLE_MEMORY_LIMIT_GIB.
+# The sampler, the dry run and the release wait for SAMPLE_RAM_GIB of free
+# memory (8 by default), its own setting, so a settings file's RELEASE_RAM_GIB
+# for full builds does not apply, and the prefetch waits for at most that. It
+# never stages and never certifies.
 SAMPLE_MEMORY_LIMIT_GIB=28
 if [ "$MODE" = sample ]; then
   [ -n "${SAMPLE_BASE_H5:-}" ] || { echo "--sample needs SAMPLE_BASE_H5, the base H5 it samples" >&2; exit 64; }
@@ -789,7 +790,7 @@ rm -f "$RUN_ROOT/ROUTE_A_FAILED"
 
 log "route A driver start (pid $$)"
 if [ "$MODE" = sample ]; then
-  log "--sample: draws $SAMPLE_FRACTION of $SAMPLE_BASE_H5 (seed $SAMPLE_SEED) and builds the release on it without staging; each stage waits for $SAMPLE_RAM_GIB GiB of free memory and is stopped above $SAMPLE_MEMORY_LIMIT_GIB GiB"
+  log "--sample: draws $SAMPLE_FRACTION of $SAMPLE_BASE_H5 (seed $SAMPLE_SEED) and builds the release on it without staging; the sampler, the dry run and the release wait for $SAMPLE_RAM_GIB GiB of free memory (the prefetch for $PREFETCH_RAM_GIB GiB), and every stage is stopped above $SAMPLE_MEMORY_LIMIT_GIB GiB"
 fi
 [ "$FETCH_OK" = 1 ] || log "warning: git fetch origin failed; checking pins against local refs"
 [ -n "$COMMIT" ] || fail "COMMIT is unset in route_a.env: choose a pushed commit carrying #959 (and the new-lineage preflight PR)"
@@ -1072,21 +1073,29 @@ if [ "$MODE" = sample ]; then
   # --- 4s. --sample: no base stage. The household sampler draws whole source
   # households from SAMPLE_BASE_H5 (hashed with the inputs above) into
   # SAMPLE_DIR, beside the receipt the release reads, and the release reads
-  # the sample as its base. An accepted sample is kept only for the sampler
-  # command and the base sha256 it was drawn with. ---
+  # the sample as its base. A sample already drawn, whether a driver accepted
+  # it or a supervisor an earlier, stopped driver left finished it (which
+  # run_stage accepts), is kept only for the sampler command and the base
+  # sha256 it was drawn with. A fresh draw moves an earlier attempt's files
+  # aside first. ---
   SAMPLE_DIR=$RUN/sample
   SAMPLE_RECEIPT=$SAMPLE_DIR/sample_receipt.json
   BASE_H5=$SAMPLE_DIR/${SAMPLE_BASE_H5##*/}
   sample_command
   wait_prior_supervisor sample
-  if stage_done sample; then
+  if stage_done sample || result_accepted "$RUN/sample-sup" 0 >/dev/null; then
     stage_ran sample "${SAMPLE_ARGV[@]}" \
       || fail "the sample in $SAMPLE_DIR was drawn with other settings than route_a.env gives now (its command is in $RUN/sample-sup/COMMAND.json): move $RUN aside to sample again with these, or restore them"
     drawn_from=$(cat "$RUN/sample-base.sha256" 2>/dev/null)
     [ "$drawn_from" = "$SAMPLE_BASE_SHA" ] \
       || fail "the sample in $SAMPLE_DIR was drawn from a base H5 with sha256 ${drawn_from:-unrecorded}, not SAMPLE_BASE_SHA $SAMPLE_BASE_SHA: move $RUN aside to sample again, or restore it"
-  else
-    echo "$SAMPLE_BASE_SHA" > "$RUN/sample-base.sha256"
+  elif [ -e "$SAMPLE_DIR" ]; then
+    mv "$SAMPLE_DIR" "$SAMPLE_DIR.failed-$(date +%s)"
+  fi
+  if ! stage_done sample; then
+    # Recorded before the draw, so a driver stopped during it leaves the
+    # digest of the base its supervisor is sampling.
+    result_accepted "$RUN/sample-sup" 0 >/dev/null || echo "$SAMPLE_BASE_SHA" > "$RUN/sample-base.sha256"
     write_config sample "$SAMPLE_MEMORY_LIMIT_GIB" "$SAMPLE_RAM_GIB" 10 7200 14400 "$W" "$BUILD_ENV" -- "${SAMPLE_ARGV[@]}"
     run_stage sample 0 "$SAMPLE_RAM_GIB" 10
   fi

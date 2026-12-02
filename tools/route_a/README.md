@@ -125,7 +125,7 @@ Its settings:
 | --- | --- |
 | `SAMPLE_BASE_H5`, `SAMPLE_BASE_SHA` | The base H5 to sample and its sha256, both required. The input check hashes it before any stage. |
 | `SAMPLE_FRACTION`, `SAMPLE_SEED` | The fraction of source households drawn (default `0.05`) and the draw's seed (default `0`). |
-| `SAMPLE_RAM_GIB` | The free memory each stage waits for, in GiB: 8 by default, from 1 to 28. It replaces `RELEASE_RAM_GIB`, which the example sets for full builds. |
+| `SAMPLE_RAM_GIB` | The free memory the sampler, the dry run and the release wait for, in GiB: 8 by default, from 1 to 28. It replaces `RELEASE_RAM_GIB`, which the example sets for full builds. The prefetch waits for the smaller of 12 GiB and this. |
 
 The run:
 
@@ -153,10 +153,12 @@ The run:
 
 The release records the sample in its build record, and certification refuses
 a build whose record names a sample, so a sample build is never published. A
-rerun keeps an accepted sample only for the sampler command and base sha256 it
-was drawn with, and an accepted build only for the release command and inputs
-it was built with; with other settings it stops and says to move the sample
-run directory aside, since `--rebuild` is a mode of its own.
+rerun keeps a sample already drawn (accepted by a driver, or finished by the
+supervisor of a driver that was stopped) only for the sampler command and base
+sha256 it was drawn with, and an accepted build only for the release command
+and inputs it was built with; with other settings it stops and says to move the
+sample run directory aside, since `--rebuild` is a mode of its own. A fresh
+draw first moves an earlier attempt's sample directory aside.
 
 ```bash
 # In route_a.env: SAMPLE_BASE_H5=<path to the base H5>, SAMPLE_BASE_SHA=<its sha256>
