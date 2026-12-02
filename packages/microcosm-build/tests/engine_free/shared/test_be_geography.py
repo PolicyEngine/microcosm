@@ -6,21 +6,24 @@ that the 565 ``atomic_geography_support`` pre-calibration rows name, and
 Statbel population, then derives the four layers geography.yaml lists. The
 package and transport spec loaders read and hash both files, but Belgium
 declares no transport graph, so no executable graph consumes them yet. Every
-number-shaping choice is a proposal under d1902 (METHOD-CARD-BE row BE-MC12).
+number-shaping choice is METHOD-CARD-BE row BE-MC12, adopted by Max under d1902
+(2026-11-28) with NGI's 2025 language file as the language-region source.
 
 The documents, their source strings and the NIS-code hierarchy are literals
 here, apart from tools/build_be_geography.py, so a change on either side shows
 up as a difference. The kernel test runs the shared support, assignment,
 derivation and gate kernels on a fixture of the pinned artifact's 583 Statbel
-population lines. Two tests need local inputs: ``BE_GEOGRAPHY_SOURCES`` names
-the builder's four pinned files, and ``BE_CHRONICLE_ARTIFACT`` the pinned
-artifact.
+population lines. A committed copy of NGI's 2025 commune file, the builder's
+fifth input, lets the language-region test check Rule 8 on all 565 communes.
+Two tests need local inputs: ``BE_GEOGRAPHY_SOURCES`` names the builder's five
+pinned files, and ``BE_CHRONICLE_ARTIFACT`` the pinned artifact.
 """
 
 from __future__ import annotations
 
 import builtins
 import copy
+import csv
 import gzip
 import hashlib
 import io
@@ -79,6 +82,7 @@ from tools import extract_be_geography_fixture as extractor
 _PACKAGE = paths_for("microcosm-build").package
 _BE = _PACKAGE / "src/microcosm/build/be"
 _FIXTURE = _PACKAGE / "tests/fixtures/be_statbel_commune_population_2025.jsonl.gz"
+_NGI_FIXTURE = _PACKAGE / "tests/fixtures/be_ngi_communes_2025.csv"
 _SUPPORT = "transport_atomic_geography_support.json"
 _ASSIGNMENT = "geography_assignment.json"
 _FILES = (_ASSIGNMENT, _SUPPORT)
@@ -90,15 +94,18 @@ _NUTS1_RECORD_SET = "statbel.population_structure.cy2025.people.by_nuts1_age_sex
 _TOTAL = 11825551
 _NUTS1_TOTALS = {"BE1": 1255795, "BE2": 6864766, "BE3": 3704990}
 _GZIP_HEADER = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff"
-# A support sha the shared kernel gave at 494d9613c0, on CPython 3.13 and 3.14
-# under macOS. The fixed first five draws are the independent draw under it,
-# which pins the uniform and the CDF. It is not compared with the sha of the
-# support bytes the kernel writes here, which can differ by platform
+# A support sha the shared kernel gave on c99dde399e with the NGI community_code
+# source (d1902), on CPython 3.14 under macOS. The fixed first five draws are
+# the independent draw under it, which pins the uniform and the CDF. They also
+# key on sha256(canonical_json(geography_assignment.json)), which carries every
+# layer's source string, and weight by the fixture's commune counts, so an edit
+# to either moves them. The sha is not compared with the sha of the support
+# bytes the kernel writes here, which can differ by platform
 # (ZipInfo.create_system), so a support edit, which re-draws every household,
 # leaves it as a record.
-_SUPPORT_SHA256 = "c9634636b82e5aeb8545cf592d89d093fbad8e905bf4c5b8842e89fd2b7e2b9d"
+_SUPPORT_SHA256 = "2f086f0a4c153926e7fcb515b0297096aeb0c20baad57fae2b8587046b15f53d"
 
-# The four pinned sources, as the committed strings name them.
+# The five pinned sources, as the committed strings name them.
 _Z = (
     "statbel-population-structure-2025@sha256:"
     "33910ea36437e39cfffd82ad82c759a2a8d1f2ab7662d45ce71c8ec9f336716c"
@@ -114,6 +121,10 @@ _L = (
 _N = (
     "eurostat-nuts-2021-2024@sha256:"
     "1c46016ce209e1cf61cfb66535374dba58851485a72006c6db72676d5dcd9623"
+)
+_G = (
+    "ngi-communes-2025@sha256:"
+    "9aad1cb0239b962dde14d647f134dea187f8a34a534b90b536f256c7e695f29b"
 )
 _F = (
     "Statbel registered population on 1 January 2025 by NIS 2025 commune, "
@@ -142,6 +153,36 @@ SOURCES = {
         "bytes": 399811,
         "url": "https://ec.europa.eu/eurostat/documents/345175/629341/NUTS2021-NUTS2024.xlsx",
     },
+    "ngi-communes-2025": {
+        "file": "ngi_communes_2025.csv",
+        "sha256": "9aad1cb0239b962dde14d647f134dea187f8a34a534b90b536f256c7e695f29b",
+        "bytes": 25354,
+        "url": (
+            "https://www.odwb.be/api/explore/v2.1/catalog/datasets/"
+            "communes-gemeente-vintage-millesime-belgium/exports/csv?select=mun_code,"
+            "mun_off_language,year,mun_name_fr,mun_name_nl,mun_name_de"
+            "&refine=year:2025&order_by=mun_code&timezone=UTC&delimiter=%2C"
+        ),
+    },
+}
+NGI_HEADER = (
+    "mun_code",
+    "mun_off_language",
+    "year",
+    "mun_name_fr",
+    "mun_name_nl",
+    "mun_name_de",
+)
+# Each NGI value maps as a whole, and case matters: NL-FR is Brussels-Capital,
+# NL-fr a Flemish commune with facilities for French speakers.
+NGI_LANGUAGE = {
+    "NL": "dutch",
+    "NL-fr": "dutch",
+    "FR": "french",
+    "FR-nl": "french",
+    "FR-de": "french",
+    "DE-fr": "german",
+    "NL-FR": "brussels_bilingual",
 }
 
 COLUMNS = {
@@ -174,15 +215,20 @@ COLUMNS = {
     "community_code": {
         "kind": "code",
         "source": (
-            "language region: german for the 9 communes in NUTS 2024 BE336 "
-            "'Bezirk Verviers — Deutschsprachige Gemeinschaft' (beside BE335 "
-            f"'Arr. Verviers — communes francophones') by {_L}#BE/NUTS3 via {_X}, "
-            f"labels {_N}#NUTS2024; otherwise from {_Z}#CD_RGN_REFNIS (02000 "
-            "dutch, 03000 french, 04000 brussels_bilingual); inferred, as no "
-            "pinned file states it: BE336's communes are the German-speaking "
-            "Community's territory, that territory is the German language region, "
-            "and each Region's territory is its language region or regions "
-            "(Constitution art. 4 names the four language regions)"
+            f"language region from {_G}#mun_off_language, the National "
+            "Geographic Institute's 2025 official language or language "
+            "combination of each commune (ODWB dataset "
+            "communes-gemeente-vintage-millesime-belgium; © NGI-IGN, 2025, "
+            "licence CC BY 4.0: https://creativecommons.org/licenses/by/4.0/), "
+            "each value read as a whole: NL dutch, NL-fr dutch, FR french, FR-nl "
+            "french, FR-de french, DE-fr german, NL-FR brussels_bilingual; a "
+            "lowercase second language, which the dataset does not define, does "
+            "not change the region. The builder refuses the file unless german is "
+            "exactly the 9 communes in NUTS 2024 BE336 'Bezirk Verviers — "
+            f"Deutschsprachige Gemeinschaft' by {_L}#BE/NUTS3 via {_X}, labels "
+            f"{_N}#NUTS2024, and every other commune takes its {_Z}#CD_RGN_REFNIS "
+            "region's language region (02000 dutch, 03000 french, 04000 "
+            "brussels_bilingual)"
         ),
         "vintage": "community_2025",
         "relation": "exact",
@@ -437,6 +483,58 @@ def test_language_region_is_the_region_except_nine_german_communes():
     assert len(by_language["french"]) == 252
     # Malmedy and Waimes sit in the Verviers arrondissement but are French-speaking.
     assert {"63049", "63080"} <= by_language["french"]
+
+
+def test_committed_ngi_file_gives_every_commune_its_language_region():
+    data = _NGI_FIXTURE.read_bytes()
+    pin = SOURCES["ngi-communes-2025"]
+    assert len(data) == pin["bytes"]
+    assert hashlib.sha256(data).hexdigest() == pin["sha256"]
+    # The export's byte order mark and CRLF line ends are kept as fetched.
+    assert data.startswith(b"\xef\xbb\xbf")
+    assert data.count(b"\r\n") == data.count(b"\n") == 566
+    provenance = json.loads(
+        _NGI_FIXTURE.with_name(_NGI_FIXTURE.name + ".provenance.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert provenance["modified"] is False
+    assert (provenance["sha256"], provenance["bytes"]) == (pin["sha256"], pin["bytes"])
+    assert provenance["source"]["url"] == pin["url"]
+    assert provenance["source"]["licence"] == "CC BY 4.0"
+    assert "© NGI-IGN, 2025" in provenance["credit"]
+    assert "https://creativecommons.org/licenses/by/4.0/" in provenance["credit"]
+    assert builder.NGI_HEADER == NGI_HEADER
+    assert builder.NGI_LANGUAGE == NGI_LANGUAGE
+    # Read here without the builder, then by the builder's parser.
+    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"), newline="")))
+    assert tuple(rows[0]) == NGI_HEADER
+    assert {len(row) for row in rows} == {6}
+    assert {row[2] for row in rows[1:]} == {"2025"}
+    pairs = [(row[0], row[1]) for row in rows[1:]]
+    assert builder.ngi_languages(data) == pairs
+    assert Counter(value for _, value in pairs) == {
+        "NL": 273,
+        "FR": 246,
+        "NL-FR": 19,
+        "NL-fr": 12,
+        "DE-fr": 9,
+        "FR-nl": 4,
+        "FR-de": 2,
+    }
+    # Every commune's NGI value gives the language region the NIS-code
+    # hierarchy here gives, and the committed support holds.
+    oracle = {
+        code: codes["community_code"]
+        for code, codes in _independent_hierarchy().items()
+    }
+    assert len(oracle) == 565
+    assert {code: NGI_LANGUAGE[value] for code, value in pairs} == oracle
+    assert builder.ngi_language_regions(pairs, oracle) == oracle
+    assert {
+        row["codes"]["area"]: row["codes"]["community_code"]
+        for row in _document(_SUPPORT)["rows"]
+    } == oracle
 
 
 # --- vintages and the typed spec --------------------------------------------
@@ -767,11 +865,11 @@ def test_committed_pair_runs_support_assign_derive_and_gate_on_the_fixture(chain
         chain, households, hashlib.sha256(chain.payload).hexdigest()
     )
     assert _independent_draws(chain, range(1, 6), _SUPPORT_SHA256) == [
-        "62063",
-        "36015",
-        "62032",
-        "55086",
-        "11002",
+        "52015",
+        "42003",
+        "23106",
+        "72018",
+        "24020",
     ]
     shares = frame["region_nuts1"].value_counts(normalize=True)
     for region, population in _NUTS1_TOTALS.items():
@@ -1263,6 +1361,18 @@ _SYNTHETIC_NUTS3 = (
 )
 
 
+# Each synthetic commune's real 2025 NGI value: Malmedy (63049) is FR-de.
+_SYNTHETIC_LANGUAGE = {
+    "11001": "NL",
+    "21001": "NL-FR",
+    "46029": "NL",
+    "46030": "NL",
+    "63049": "FR-de",
+    "71072": "NL",
+    **dict.fromkeys(GERMAN, "DE-fr"),
+}
+
+
 def _synthetic_sources() -> dict:
     statbel, crosswalk, lau = [], [], []
     for commune, province, region, parts in _SYNTHETIC:
@@ -1278,7 +1388,14 @@ def _synthetic_sources() -> dict:
         ("BE336", _BE336),
         *((code, f"Synthetic {code}") for code in _SYNTHETIC_NUTS3),
     ]
-    return {"statbel": statbel, "crosswalk": crosswalk, "lau": lau, "labels": labels}
+    language = [(commune, _SYNTHETIC_LANGUAGE[commune]) for commune, *_ in _SYNTHETIC]
+    return {
+        "statbel": statbel,
+        "crosswalk": crosswalk,
+        "lau": lau,
+        "labels": labels,
+        "language": language,
+    }
 
 
 def test_hierarchy_from_sources_on_synthetic_rows():
@@ -1425,6 +1542,32 @@ def _prepend(key: str, row: tuple):
     return change
 
 
+def _speak(commune: str, value: str):
+    """Give a commune another NGI value."""
+
+    def change(sources):
+        sources["language"] = [
+            (code, value if code == commune else old)
+            for code, old in sources["language"]
+        ]
+
+    return change
+
+
+def _drop_language(commune: str):
+    def change(sources):
+        sources["language"] = [row for row in sources["language"] if row[0] != commune]
+
+    return change
+
+
+def _add_language(commune: str, value: str):
+    def change(sources):
+        sources["language"].append((commune, value))
+
+    return change
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -1493,6 +1636,22 @@ def _prepend(key: str, row: tuple):
         # Statbel's Flemish and Walloon region codes swap: each region still has
         # one NUTS1, and each province its pinned NUTS2.
         (_swap_regions("02000", "03000"), "Rule 7"),
+        # NGI's value must give the region BE336 and Statbel's region give. The
+        # first two differ from the real values only by case.
+        (_speak("21001", "NL-fr"), r"Rule 8: .* differs for \['21001'\]"),
+        (_speak("11001", "NL-FR"), r"Rule 8: .* differs for \['11001'\]"),
+        (_speak("63049", "DE-fr"), r"Rule 8: .* differs for \['63049'\]"),
+        (_speak("63001", "FR-de"), r"Rule 8: .* differs for \['63001'\]"),
+        (_speak("11001", "nl,fr"), r"Rule 8: NGI gives languages \['nl,fr'\]"),
+        (_speak("11001", "nl"), r"Rule 8: NGI gives languages \['nl'\]"),
+        (_drop_language("11001"), r"Rule 8: .* \(missing \['11001'\], extra \[\]\)"),
+        (
+            _add_language("99999", "NL"),
+            r"Rule 8: .* \(missing \[\], extra \['99999'\]\)",
+        ),
+        (_add_language("11001", "NL"), "Rule 8: NGI lists commune 11001 twice"),
+        (_prepend("language", ("11001", "FR")), "Rule 8: NGI lists commune 11001"),
+        (_prepend("language", ("63001", "FR-de")), "Rule 8: NGI lists commune 63001"),
     ],
     ids=[
         "statbel-two-provinces",
@@ -1531,6 +1690,17 @@ def _prepend(key: str, row: tuple):
         "rule7-unknown-region",
         "rule4-brussels-moves-to-another-nuts1",
         "rule7-regions-swap-nuts1",
+        "rule8-brussels-commune-read-as-flemish-with-facilities",
+        "rule8-flemish-commune-read-as-brussels",
+        "rule8-malmedy-read-as-german",
+        "rule8-german-commune-read-as-french",
+        "rule8-value-with-a-comma-not-in-the-table",
+        "rule8-lowercase-value-not-in-the-table",
+        "rule8-ngi-misses-a-commune",
+        "rule8-ngi-names-another-commune",
+        "rule8-ngi-repeats-an-identical-row",
+        "rule8-conflicting-ngi-row-before-the-valid-one",
+        "rule8-conflicting-german-row-before-the-valid-one",
     ],
 )
 def test_builder_refuses_each_source_inconsistency(change, message):
@@ -1589,6 +1759,48 @@ def test_builder_reads_nuts_labels_and_refuses_a_level_its_code_does_not_give():
     ):
         with pytest.raises(ValueError, match="Unexpected NUTS 2024 header"):
             builder.nuts_labels([wrong, ("BE", "BE", "Belgique/België", 0)])
+
+
+def _ngi_bytes(lines: list[str], *, bom: bool = True, end: str = "\r\n") -> bytes:
+    return (("﻿" if bom else "") + end.join(lines) + end).encode("utf-8")
+
+
+def test_builder_reads_ngi_rows_and_refuses_a_header_width_or_year():
+    header = ",".join(NGI_HEADER)
+    rows = [
+        "11001,NL,2025,Aartselaar,Aartselaar,Aartselaar",
+        "21004,NL-FR,2025,Bruxelles,Brussel,Brüssel",
+        "63001,DE-fr,2025,Amblève,Amel,Amel",
+    ]
+    expected = [("11001", "NL"), ("21004", "NL-FR"), ("63001", "DE-fr")]
+    # As fetched (a byte order mark and CRLF), and without either.
+    for bom in (True, False):
+        for end in ("\r\n", "\n"):
+            data = _ngi_bytes([header, *rows], bom=bom, end=end)
+            assert builder.ngi_languages(data) == expected, (bom, end)
+    for wrong in (
+        "mun_code,year,mun_off_language,mun_name_fr,mun_name_nl,mun_name_de",
+        "mun_code,mun_off_language,year,mun_name_fr,mun_name_nl",
+        "mun_code,mun_off_language,year,mun_name_fr,mun_name_nl,mun_name_de,x",
+    ):
+        with pytest.raises(ValueError, match="Unexpected NGI header"):
+            builder.ngi_languages(_ngi_bytes([wrong, *rows]))
+    with pytest.raises(ValueError, match="Unexpected NGI header None"):
+        builder.ngi_languages(b"")
+    with pytest.raises(ValueError, match=r"NGI gives 11001 the year '2024'"):
+        builder.ngi_languages(
+            _ngi_bytes([header, "11001,NL,2024,Aartselaar,Aartselaar,Aartselaar"])
+        )
+    for row, width in (
+        ("11001,NL,2025,Aartselaar,Aartselaar", 5),
+        ("11001,NL,2025,Aartselaar,Aartselaar,Aartselaar,", 7),
+        ('11001,"NL,FR",2025,Aartselaar,Aartselaar', 5),
+    ):
+        with pytest.raises(ValueError, match=f"has {width} fields, not six"):
+            builder.ngi_languages(_ngi_bytes([header, row]))
+    # A blank line is a row without six fields, not one to skip.
+    with pytest.raises(ValueError, match="has 0 fields"):
+        builder.ngi_languages(_ngi_bytes([header, "", rows[0]]))
 
 
 def test_builder_refuses_precal_rows_that_differ_from_the_communes():
