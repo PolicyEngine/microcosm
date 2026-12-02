@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build import host_resources
 from test_support.microcosm_build.us_modal_stage_plan_tool import (
     COMMIT,
     ROOT,
@@ -134,6 +135,9 @@ def _parse_function(source: str):
         # block_location's rule names (importing it would load us_runtime).
         "US_LOCATION_RULE_CHOICES": ("legacy", "block_v1"),
         "US_LOCATION_RULE_LEGACY": "legacy",
+        # The parser adds --memory-budget and --max-cores from this module,
+        # which imports only the standard library (tracker task 1.8 · 1).
+        "host_resources": host_resources,
     }
     # Every tuning value is supplied explicitly below; synthetic default
     # paths are never used. No executable engine or build code is extracted.
@@ -304,6 +308,10 @@ def test_local_builder_parser_accepts_every_allowlisted_option() -> None:
     )
     for key, value in OPTIONS.items():
         assert getattr(parsed, key) == value
+    # A plan passes neither resource option: it sets MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES in its env, so they are neither tuning nor runner-owned
+    # flags (tracker task 1.8 · 1).
+    assert (parsed.memory_budget, parsed.max_cores) == (None, None)
     assert parsed.inputs_dir == Path("/work/acs-pums")
     assert parsed.source_manifest == (
         Path(plan_lib.IMAGE_REPO_ROOT) / plan_lib.ACS_MULTISPINE_SOURCE_MANIFEST.path
