@@ -39,14 +39,17 @@ descendant still running: on Linux its ``utime`` and ``stime`` and the
 ``ri_system_time`` (``proc_pid_rusage``, in Mach time units). macOS reports no
 running process's waited-for children, so the CPU time of a grandchild that
 exits while its parent still runs is counted only once that parent exits and
-is waited for, in the stage in which that happens. A process that exits
-between the reading of ``RUSAGE_CHILDREN`` and the reading of the descendants
-is missing from that one total.
+is waited for, in the stage in which that happens. A process waited for
+while a total is read, after ``RUSAGE_CHILDREN`` and before its own reading,
+is missing from that total: missing from a stage's start total, all its CPU
+time counts in that stage; missing from its end total, its time in the stage
+counts in the next.
 
 The descendants include the telemetry emitter, which the build starts as its
-child, and the processes of every worker pool. Readings are taken on macOS
-and Linux; elsewhere no footprint is read and the CPU total is this process's
-and its waited-for children's only.
+child, and the processes of every worker pool. The module needs a Unix
+system (it reads ``resource``). Footprints and running descendants are read
+on macOS and Linux; on another Unix system no footprint is read and the CPU
+total is this process's and its waited-for children's only.
 """
 
 from __future__ import annotations
@@ -550,7 +553,14 @@ class StageResourceRecorder:
             self._stage = None
             listeners = list(self._listeners)
         for listener in listeners:
-            listener(dict(entry))
+            try:
+                listener(dict(entry))
+            except Exception as error:  # bookkeeping must never stop the build
+                print(
+                    f"warning: the entry of stage {stage.stage_id!r} could not be "
+                    f"kept ({type(error).__name__}: {error}); the build goes on.",
+                    file=sys.stderr,
+                )
         return figures
 
     def figures_so_far(self, serial: int | None) -> dict[str, Any] | None:

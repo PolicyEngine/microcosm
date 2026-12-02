@@ -8017,9 +8017,27 @@ _STAGES_IN_ORDER = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
 def _stage_resource_entries(checkpoint_dir: Path) -> list[dict]:
-    """The checkpoint's stage entries, in the order the stages ended."""
+    """The checkpoint's stage entries, in the order the stages ended.
+
+    They are run metadata: a file that can't be read, or holds anything but
+    a list of entries, warns and counts as none, and no stage stops for it.
+    """
     path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    return json.loads(path.read_text()) if path.is_file() else []
+    if not path.is_file():
+        return []
+    try:
+        entries = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        entries = error
+    if isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries):
+        return entries
+    print(
+        f"warning: {path} holds no list of stage entries "
+        f"({type(entries).__name__}: {entries}); the stages ended before this "
+        "run are not recorded.",
+        file=sys.stderr,
+    )
+    return []
 
 
 def _write_stage_resource_entries(checkpoint_dir: Path, entries: list[dict]) -> None:
@@ -8047,7 +8065,14 @@ def _start_local_stage(telemetry, args, stage: str) -> None:
     entries = _stage_resource_entries(args.checkpoint_dir)
     kept = [entry for entry in entries if entry.get("stage_id") not in replaced]
     if kept != entries:
-        _write_stage_resource_entries(args.checkpoint_dir, kept)
+        try:
+            _write_stage_resource_entries(args.checkpoint_dir, kept)
+        except OSError as error:
+            print(
+                f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
+                f"({type(error).__name__}: {error}); the stage runs.",
+                file=sys.stderr,
+            )
     telemetry.transition_stage(stage)
 
 

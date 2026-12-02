@@ -237,7 +237,9 @@ A US national build and its certification are two steps (microcosm#1585 item
   event that ends each stage carries these figures, and a running stage sends
   them so far every 60 seconds. The build record keeps the build run's stages,
   and both manifests' `stage_resource_use` block lists the build run's stages
-  and then certification's, up to the stage that writes the manifests. The
+  and then certification's. The build run's last stage (`write_calibration_npz`,
+  open while the record is written) and certification's `manifests` stage end
+  after what they write, so their figures are in telemetry only. The
   local-area tool (`tools/build_us_acs_local_release.py`) records its stages
   the same way, keeps them in its checkpoint's `stage_resource_use.json`, and
   `package` writes them to both manifests. They are run metadata, like

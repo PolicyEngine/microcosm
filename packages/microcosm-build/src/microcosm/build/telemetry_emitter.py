@@ -901,7 +901,25 @@ class LocalTelemetryEmitter:
     ) -> None:
         try:
             with self._requests:
-                self._end_recorded_stage("failed")
+                # The failure's text and details, which the emitter attaches
+                # to the stage it ends when the run fails.
+                current = (
+                    None
+                    if self.stage_resources is None
+                    else self.stage_resources.current_stage
+                )
+                self._end_recorded_stage(
+                    "failed",
+                    message=_error_text(error),
+                    details={
+                        "error_type": type(error).__name__,
+                        "failure_class": failure_class,
+                        "failed_during": failed_during or current,
+                        **(
+                            {"error_code": error_code} if error_code is not None else {}
+                        ),
+                    },
+                )
                 if (telemetry := self._telemetry()) is not None:
                     telemetry.fail(
                         error,
@@ -969,8 +987,14 @@ class LocalTelemetryEmitter:
             return {}
         return self._record(lambda: recorder.end_stage(status)) or {}
 
-    def _end_recorded_stage(self, status: str) -> None:
-        """End the open stage with ``status``, sending its figures.
+    def _end_recorded_stage(
+        self,
+        status: str,
+        *,
+        message: str | None = None,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        """End the open stage with ``status``, sending its figures and ``details``.
 
         The caller holds the request lock. Nothing is sent without a
         recorder or an open stage.
@@ -981,7 +1005,9 @@ class LocalTelemetryEmitter:
             return
         figures = self._recorded_stage_end(status)
         if (telemetry := self._telemetry()) is not None:
-            telemetry.transition_stage(stage_id, status=status, **figures)
+            telemetry.transition_stage(
+                stage_id, status=status, message=message, **figures, **(details or {})
+            )
 
     def _report_stage_progress(
         self, stage_id: str, serial: int, figures: Mapping[str, Any]
@@ -1021,6 +1047,14 @@ class LocalTelemetryEmitter:
         self._closed = True
         if self.client is not None:
             self.client.close()
+
+
+def _error_text(error: BaseException) -> str | None:
+    """``error``'s text as the interface sends a failure's, ``None`` if ``str`` raises."""
+    try:
+        return str(error)
+    except Exception:
+        return None
 
 
 #: How the emitter reads a transition's status: these end the current stage,
