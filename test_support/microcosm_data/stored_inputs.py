@@ -224,19 +224,21 @@ def _inventory_verdicts_sha256(inventories) -> str:
 
 
 #: K = 1 goldens, computed on the tree before the location-clone entries
-#: existed (main at 1d8b9b8dd6) by
+#: existed (main at 2baa35ef3a) by
 #: running :func:`_inventory_verdicts_sha256`'s body there on
 #: ``fixtures/stored_input_inventories.json``, and by reading that tree's
 #: ``register_sha256()`` and register size. None of the examined files
 #: stores a location column, so their verdicts must not move; the register
-#: must be that register plus exactly the six location entries.
+#: must be that register plus exactly the six location entries. (Main at
+#: 1d8b9b8dd6 gave 56 entries; policyengine-us 2.145.3 then defined seven of
+#: them as inputs, which moved all three values.)
 _K1_INVENTORY_VERDICTS_SHA256 = (
-    "3723b1ddc6080db10d4a5d0d8dbaaf7ac742fdf94020ea3efb88c6fdfabfad71"
+    "7352f3d56dd7a31b98641a7385fc76e1958ab8452150630f9cc2735141a5c7aa"
 )
 _PRE_LOCATION_REGISTER_SHA256 = (
-    "f211da96d7beb2b1d034ac8bc85d798052dd51626bd6b0eb9bbb1ff35ee1ba54"
+    "df9155e2622743b9a4f46290f2966130814d9bba068a601b5d395f5598d71bd5"
 )
-_PRE_LOCATION_REGISTER_SIZE = 56
+_PRE_LOCATION_REGISTER_SIZE = 49
 
 
 #: The role columns policyengine-core's ``build_from_dataset`` reads to build

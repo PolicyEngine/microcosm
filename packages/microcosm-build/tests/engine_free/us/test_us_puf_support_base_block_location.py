@@ -342,7 +342,8 @@ def test_block_v1_refuses_location_clones_naming_the_route_a_checks(
         "household_location_assignment stage",
         "build_us_fiscal_refresh_release.py:_qrf_tail_concentration_gate",
         "source_runtime.py:_stable_draws",
-        "SCF wealth, SIPP vehicle values, auto loans and education debt",
+        "SCF wealth, SIPP vehicle values, auto loans and, with "
+        "--scf-education-debt, education debt",
     ):
         assert blocker in message
     # None of these checks blocks K > 1, so the refusal names none of them.
