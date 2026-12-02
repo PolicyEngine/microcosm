@@ -235,7 +235,10 @@ A US national build and its certification are two steps (microcosm#1585 item
   `tree_cpu_system_seconds`), the number of footprint readings
   (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). The
   event that ends each stage carries these figures, and a running stage sends
-  them so far every 60 seconds. The build record keeps the build run's stages,
+  them so far every 60 seconds. The tool ends each stage itself to attach
+  them, so the emitter records every stage end's `stage_span.closed_by` as
+  null (the build ended the stage) rather than naming what ended it. The build
+  record keeps the build run's stages,
   and both manifests' `stage_resource_use` block lists the build run's stages
   and then certification's. The build run's last stage (`write_calibration_npz`,
   open while the record is written) and certification's `manifests` stage end

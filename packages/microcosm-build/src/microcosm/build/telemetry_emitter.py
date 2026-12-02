@@ -46,8 +46,13 @@ each stage's memory footprint and CPU time over the build's process tree
 (:mod:`microcosm.build.stage_resource_use`). The adapter then ends every stage
 itself before the next one starts, or before the run's outcome, so that the
 event ending the stage carries the stage's figures; the emitter would
-otherwise end it without them. The figures are recorded whether or not an
-emitter runs, so the build's manifests have them either way.
+otherwise end it without them. The emitter then records every such end's
+``stage_span.closed_by`` as null, its value for a stage the build ended,
+where it would have named what ended the stage (``next_stage_started``,
+``run_completed``, ``run_failed`` and so on). A failing stage's end carries the
+failure's text and details, as the emitter's own end of it would. The figures
+are recorded whether or not an emitter runs, so the build's manifests have
+them either way.
 """
 
 from __future__ import annotations
