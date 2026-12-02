@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 7ba871f1493c2cb5c4711f16e58be8e76dabfc9d0c1be0c738614ec695ec94e5
+  sha256: 4d84cecde75ce9de64998b91d6e99782a50d2f31d4323039dfc0109e60615f60
 stage_manifest:
   version: 1
   country: us
@@ -2386,8 +2386,9 @@ stages:
     deliberately carries no eligibility mask: off-domain units keep a draw-based propensity so eligibility-expanding
     reforms do not inherit a hard-coded zero response. States whose FNS count meets or exceeds modeled
     eligible weight saturate (all eligible units take up) and are recorded as saturated in diagnostics,
-    not failed. Persons caseloads are deliberately untargeted: the SNAP assistance unit is often a subset
-    of the SPM unit, so member counts overcount FNS participants by roughly half.'
+    not failed. The stage fills to household counts only; FNS average monthly persons is a weight-calibration
+    target (snap_persons, microcosm #1843) over the SNAP-unit members of these units, so it moves weight
+    between taker units rather than choosing them.'
 - stage: relationship_inputs
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html

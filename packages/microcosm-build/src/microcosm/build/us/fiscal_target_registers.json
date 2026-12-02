@@ -1366,11 +1366,39 @@
             "units vs the 22.20M FY2024 FNS national average (-1.4%) with no",
             "calibration pressure on counts.",
             "",
-            "average_monthly_persons is deliberately NOT mapped: the real SNAP",
-            "assistance unit is often a subset of the SPM unit (FY2024 FNS persons",
-            "per household is 1.88 vs 2.82 members per simulated taker unit), and",
-            "PolicyEngine-US does not model sub-unit participation, so a person",
-            "indicator overcounts by ~50% and would fight the household target."
+            "average_monthly_persons counts the members of these same units",
+            "(the entry below), so the two targets share one unit definition."
+          ]
+        },
+        {
+          "source": "usda_snap",
+          "measure_id": "average_monthly_persons",
+          "base_variables": "is_snap_excluded_member",
+          "family": "usda_snap",
+          "metadata": {
+            "target_role": "snap_persons",
+            "fact_aggregation": "time_mean",
+            "measure_mode": "less_than_indicator_sum",
+            "indicator_less_than": "1.0",
+            "indicator_map_to": "person",
+            "indicator_filter_variable": "snap"
+          },
+          "note": [
+            "FNS average monthly persons (microcosm#1843). The count is the",
+            "people in SPM units with positive annual snap who are not excluded",
+            "from the SNAP unit (is_snap_excluded_member false: ineligible",
+            "students, ineligible immigrants, people failing the work",
+            "requirements), which is the sum of snap_unit_size over the units",
+            "the household target counts. snap is projected to person grain",
+            "(indicator_map_to), the pattern of the CMS APTC rows.",
+            "",
+            "PolicyEngine-US does not split an SPM unit into several SNAP",
+            "households, so where FNS counts adults sharing a home as separate",
+            "households the target is met by weight on small SPM units instead.",
+            "Before this target, the 27 November 2026 build had 2.53 SNAP-unit",
+            "members per recipient unit in January 2026 against 1.88 FNS persons",
+            "per household in FY2024; most of that gap is households with",
+            "children, which SNAP cannot split."
           ]
         },
         {

@@ -2404,11 +2404,10 @@ def test_state_snap_household_caseload_fact_compiles_with_state_fips() -> None:
     assert spec.metadata["state_fips"] == "36"
 
 
-def test_snap_person_caseload_fact_is_not_compiled() -> None:
-    # The SNAP assistance unit is often a subset of the SPM unit, so a person
-    # indicator over taker-unit members overcounts FNS participants by ~50%.
-    # The persons measure must stay unmapped until sub-unit participation is
-    # modeled.
+def test_snap_person_caseload_fact_counts_snap_unit_members() -> None:
+    # microcosm#1843: FNS average monthly persons counts the people in SPM
+    # units with positive annual snap who are not excluded from the SNAP
+    # unit, so the persons target shares the household target's units.
     registry = compile_us_fiscal_target_registry(
         [
             *packaged_reference_facts(),
@@ -2421,9 +2420,59 @@ def test_snap_person_caseload_fact_is_not_compiled() -> None:
         ]
     )
 
-    assert not [
-        spec for spec in registry.specs if "average_monthly_persons" in spec.name
+    specs = [spec for spec in registry.specs if "average_monthly_persons" in spec.name]
+    assert len(specs) == 1
+    spec = specs[0]
+    assert spec.family == "usda_snap"
+    assert spec.value == 41_690_000
+    assert spec.metadata["target_role"] == "snap_persons"
+    assert spec.metadata["base_variable"] == "is_snap_excluded_member"
+    assert spec.metadata["measure_mode"] == "less_than_indicator_sum"
+    assert spec.metadata["indicator_less_than"] == "1.0"
+    assert spec.metadata["indicator_map_to"] == "person"
+    assert spec.metadata["indicator_filter_variable"] == "snap"
+    assert "state_fips" not in spec.metadata
+
+
+def test_state_snap_person_caseload_fact_compiles_with_state_fips() -> None:
+    registry = compile_us_fiscal_target_registry(
+        [
+            *packaged_reference_facts(),
+            _usda_snap_caseload_fact(
+                measure_id="average_monthly_persons",
+                value=2_890_000,
+                record_set_slug="state_average_monthly_persons.nero",
+                value_id="ny",
+                geography_level="state",
+                geography_id="0400000US36",
+                entity_name="person",
+            ),
+            _usda_snap_caseload_fact(
+                measure_id="average_monthly_households",
+                value=1_507_000,
+                record_set_slug="state_average_monthly_households.nero",
+                value_id="ny",
+                geography_level="state",
+                geography_id="0400000US36",
+            ),
+        ]
+    )
+
+    specs = {spec.name: spec for spec in registry.specs}
+    persons = specs[
+        "usda_snap.fy2024.state_average_monthly_persons.nero.ny.average_monthly_persons"
     ]
+    households = specs[
+        "usda_snap.fy2024.state_average_monthly_households.nero.ny"
+        ".average_monthly_households"
+    ]
+    assert persons.value == 2_890_000
+    assert persons.metadata["target_role"] == "snap_persons"
+    assert persons.metadata["state_fips"] == "36"
+    # Both rows compile: distinct roles and measures keep them from
+    # collapsing into one model target.
+    assert households.metadata["target_role"] == "snap_households"
+    assert households.metadata["state_fips"] == "36"
 
 
 def test_ssa_ssi_recipients_national_fact_is_a_nonbinding_reference() -> None:
