@@ -931,9 +931,14 @@ differences:
   carrier stands for. A copy's amount counts at that copy's own weight. The
   second rule also checks `long_term_capital_gains_before_response` and
   `short_term_capital_gains` together.
-- The base's root attributes are copied onto the sample. The release refuses
-  a base without the congressional-district crosswalk attributes, and the
-  writer sets none.
+- The base's root attributes are copied onto the sample. The release checks
+  the congressional-district crosswalk attributes on every run (against the
+  packaged crosswalk unless `--congressional-district-vintage-crosswalk`
+  names another) and refuses a base without them, and the writer sets none.
+- The receipt keeps the export sampler's layout where the meaning is the
+  same: `strata` holds the groups and `certainty` the kept source households.
+  A count named `source_households` counts source households, and one named
+  `households` counts base households.
 
 The sample is diagnostic input, not a base to publish from.
 

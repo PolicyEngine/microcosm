@@ -172,6 +172,75 @@ def test_rare_input_source_households_are_kept_whole_at_source_weight(
                 f"copy {copy_index} of kept source household {source_id} is missing"
             )
             assert written_weights[household_id] == base_weights[household_id]
+    # A group holding both kept and drawn source households keeps its weight
+    # total; its kept copies keep their weights and its drawn copies take the
+    # group's factor.
+    labels = _source_labels(frame)
+    source_weights = _source_weights(frame)
+    written = load_table_h5(path)
+    written_source = pd.Series(
+        written.table("household")["household_source_id"].to_numpy(),
+        index=written.table("household")["household_id"].to_numpy(),
+    )
+    for kept_source in (5, 42):
+        label = labels[kept_source]
+        record = receipt["strata"][label]
+        assert record["certainty_source_households"] >= 1
+        assert record["drawn_noncertainty_source_households"] >= 1
+        members = labels.index[labels.to_numpy() == label]
+        in_group = written_source.index[written_source.isin(members).to_numpy()]
+        assert math.isclose(
+            float(written_weights.reindex(in_group).sum()),
+            float(source_weights.reindex(members).sum()),
+            rel_tol=1e-9,
+        )
+        drawn = in_group[~written_source.reindex(in_group).isin([5, 42]).to_numpy()]
+        factors = written_weights.reindex(drawn) / base_weights.reindex(drawn)
+        assert np.allclose(
+            factors.to_numpy(), record["noncertainty_weight_factor"], rtol=1e-12
+        )
+
+
+def test_the_default_path_checks_the_base_against_the_deny_list(
+    base_sampler, tmp_path, monkeypatch
+) -> None:
+    """``refuse_denied=True`` (the command's default) hashes the base through
+    ``h5_io.refuse_denied_pool_h5`` and checks it again with
+    ``assert_h5_unchanged`` after the reads, under the tool's consumer label.
+    A stub module stands in for ``h5_io`` so the engine is not built."""
+    import types
+
+    frame = synthetic_base_frame(20, seed=4)
+    source = write_synthetic_base(tmp_path, frame)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    calls: list[tuple[str, str]] = []
+
+    def refuse_denied_pool_h5(path, *, consumer):
+        calls.append(("refuse", consumer))
+        assert Path(path) == source.resolve()
+        return digest
+
+    def assert_h5_unchanged(path, sha256, *, consumer):
+        calls.append(("unchanged", consumer))
+        assert Path(path) == source.resolve()
+        assert sha256 == digest
+
+    stub = types.ModuleType("microcosm.build.us_runtime.h5_io")
+    stub.refuse_denied_pool_h5 = refuse_denied_pool_h5
+    stub.assert_h5_unchanged = assert_h5_unchanged
+    monkeypatch.setitem(sys.modules, "microcosm.build.us_runtime.h5_io", stub)
+    receipt = base_sampler.sample_base(
+        source,
+        tmp_path / "out",
+        fraction=0.5,
+        probes=base_fixture_probes(),
+        write_dataset=write_table_h5,
+    )
+    assert [kind for kind, _ in calls] == ["refuse", "unchanged"]
+    assert {consumer for _, consumer in calls} == {
+        "US base source-household sampler (tools/sample_us_base_households.py)"
+    }
+    assert receipt["source"]["sha256"] == digest
 
 
 def test_the_dominant_household_rule_weights_each_copy_by_its_own_weight(
@@ -341,10 +410,19 @@ def test_copies_that_disagree_on_source_year_are_refused(
 
 
 def _provenance_module():
-    """``microcosm.build.us_runtime.support_provenance``."""
-    import importlib
+    """``microcosm.build.us_runtime.support_provenance``, loaded from its file
+    under a private name, so its package's init does not run."""
+    import importlib.util
 
-    return importlib.import_module("microcosm.build.us_runtime.support_provenance")
+    path = (
+        paths_for("microcosm-build").repository
+        / "packages/microcosm-build/src/microcosm/build/us_runtime/support_provenance.py"
+    )
+    spec = importlib.util.spec_from_file_location("_base_sampler_provenance", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_the_copy_columns_match_the_provenance_module(base_sampler) -> None:

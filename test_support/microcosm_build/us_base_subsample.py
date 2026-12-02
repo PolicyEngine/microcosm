@@ -209,10 +209,12 @@ def synthetic_base_frame(
 
 
 def write_root_attributes(path: Path, attributes: Mapping[str, object]) -> None:
-    with pd.HDFStore(str(path), mode="a") as store:
-        root = store.get_node("/")._v_attrs
+    """Write root attributes with h5py, as the base stage does."""
+    import h5py
+
+    with h5py.File(path, "a") as h5:
         for name, value in attributes.items():
-            root[name] = value
+            h5.attrs[name] = value
 
 
 def read_root_attributes(path: Path) -> dict[str, str]:

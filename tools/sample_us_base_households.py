@@ -64,6 +64,13 @@ Usage::
 
 writes ``<dir>/<the base's file name>`` and ``<dir>/sample_receipt.json``, at
 ``--fraction 0.05`` and ``--seed 0`` unless given.
+
+The receipt (``kind`` :data:`RECEIPT_KIND`) keeps the export sampler's layout
+where the meaning is the same: ``strata`` holds the groups, keyed by label,
+and ``certainty`` the kept source households with their reasons. A count
+named ``source_households`` counts source households and one named
+``households`` counts base households (copies). Each group's
+``sampled_weight_total`` is the total of the weights written.
 """
 
 from __future__ import annotations
@@ -186,6 +193,15 @@ SIZE_CERTAINTY_RULE = (
     "with amount >= multiplier * residual amount / (fraction * residual "
     "carriers) is kept with every copy at its source weights, repeated on the "
     "rest until none qualifies"
+)
+NONCERTAINTY_COUNT_RULE = (
+    "min(N, max(2, floor(fraction * N))) of a group's N source households not "
+    "kept (N when N < 2); 0 for a group whose source households are all kept"
+)
+DRAW_RULE = (
+    "numpy.random.default_rng(seed).choice(sorted IDs of a group's source "
+    "households not kept, size, replace=False) per group, groups in sorted "
+    "label order; a group that takes all of them consumes no draws"
 )
 WEIGHT_RULE = (
     "every copy of a kept source household keeps its weight; every copy of a "
@@ -792,8 +808,19 @@ def sample_base(
     strata = {}
     for label, record in draw.strata.items():
         members = by_source.index[by_source["label"].to_numpy() == label]
+        # The group's total as written (every copy at its written weight),
+        # not the draw's per-source-household vector: they differ by rounding.
+        written_total = float(verification["stratum_weight_totals"][label])
+        source_total = float(record["source_weight_total"])
         strata[label] = {
             **_source_keys(record),
+            "sampled_weight_total": written_total,
+            "conservation_abs_error": written_total - source_total,
+            "conservation_rel_error": (
+                0.0
+                if source_total == 0.0
+                else (written_total - source_total) / source_total
+            ),
             "households": int(households_per_source.reindex(members).sum()),
             "sampled_households": int((copy_labels == label).sum()),
         }
@@ -841,12 +868,8 @@ def sample_base(
             "certainty_rule": CERTAINTY_RULE,
             "size_certainty_multiplier": float(size_certainty_multiplier),
             "size_certainty_rule": SIZE_CERTAINTY_RULE,
-            "noncertainty_count_rule": export_sampler.NONCERTAINTY_COUNT_RULE.replace(
-                "households", "source households"
-            ),
-            "draw_rule": export_sampler.DRAW_RULE.replace(
-                "household ids", "source household ids"
-            ),
+            "noncertainty_count_rule": NONCERTAINTY_COUNT_RULE,
+            "draw_rule": DRAW_RULE,
             "weight_rule": WEIGHT_RULE,
             "conservation_rtol": export_sampler.CONSERVATION_RTOL,
         },
