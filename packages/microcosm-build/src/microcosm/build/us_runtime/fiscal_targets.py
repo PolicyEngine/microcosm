@@ -29,14 +29,27 @@ from microcosm.build.ledger_targets import (
 from microcosm.build.us_runtime.congressional_district_vintage import (
     translate_congressional_district_facts_to_current_vintage,
 )
+from microcosm.build.us_runtime.fiscal_target_registers import (
+    us_fiscal_target_register,
+)
 from microcosm.build.us_runtime.fsa_student_loan_targets import (
     FSA_SOURCE_NAME,
     apply_fsa_student_loan_plan,
     plan_fsa_student_loan_targets,
 )
+from microcosm.build.us_runtime.source_vintage import (
+    RestampShadowsNewerVintageError,
+    SourceVintageCorrection,
+    apply_source_vintage_corrections,
+    check_restamps_stay_out_of_aging_indexes,
+    source_vintage_corrections,
+)
 from microcosm.build.us_runtime.target_aging import (
     age_us_dollar_targets,
     enforce_period_contract,
+)
+from microcosm.build.us_runtime.target_sets import (
+    require_declared_us_target_levels,
 )
 from microcosm.calibrate import (
     CalibrationHierarchy,
@@ -51,6 +64,7 @@ from microcosm.calibrate import (
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
 
 __all__ = [
+    "AmbiguousSoiCapitalGainsControlError",
     "US_FISCAL_MACRO_REALISM_BANDS",
     "US_FISCAL_TARGET_REGISTRY",
     "US_FISCAL_TARGET_SPECS",
@@ -60,6 +74,7 @@ __all__ = [
     "US_FISCAL_TARGET_SUPPORT_EXCLUSIONS",
     "US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS",
     "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
+    "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
     "US_FISCAL_LEDGER_PARITY_REGISTRY",
     "US_FISCAL_LEDGER_PARITY_REPORT",
     "US_JCT_TAX_EXPENDITURE_REFORMS",
@@ -115,250 +130,25 @@ def _us_hierarchy_seed(
     )
 
 
-SOI_AMOUNT_MEASURE_VARIABLES: dict[str, str] = {
-    "adjusted_gross_income": "adjusted_gross_income",
-    "actc_amount": "refundable_ctc",
-    "ctc_amount": "ctc",
-    "eitc_amount": "eitc",
-    "eitc_no_children_amount": "eitc",
-    "eitc_one_child_amount": "eitc",
-    "eitc_three_or_more_children_amount": "eitc",
-    "eitc_total": "eitc",
-    "eitc_two_children_amount": "eitc",
-    "income_tax_before_credits_amount": "income_tax_before_credits",
-    "income_tax_liability_amount": "income_tax",
-    "interest_paid_deduction_amount": "interest_deduction",
-    "itemized_deductions_amount": "itemized_taxable_income_deductions",
-    "limited_state_local_taxes_amount": "salt_deduction",
-    "medical_dental_expense_amount": "medical_expense_deduction",
-    "net_capital_gains_amount": "capital_gains_gross",
-    "ordinary_dividends_amount": "ordinary_dividends",
-    "partnership_scorp_income_amount": "partnership_and_s_corp_income",
-    "premium_tax_credit_amount": "assigned_aca_ptc",
-    "qualified_business_income_deduction_amount": (
-        "qualified_business_income_deduction"
-    ),
-    "qualified_dividends_amount": "qualified_dividends",
-    "real_estate_taxes_amount": "real_estate_taxes",
-    "rental_royalty_income_amount": "rent_and_royalty_net_income",
-    "schedule_c_income_amount": "business_net_profits",
-    "tax_exempt_interest_amount": "tax_exempt_interest_income",
-    "tax_filer_individual_count": "tax_filer_individual_count",
-    "taxable_income_amount": "taxable_income",
-    "taxable_interest_amount": "taxable_interest_income",
-    "taxable_ira_distributions_amount": "ira_distributions",
-    "taxable_pension_income_amount": "taxable_pension_income",
-    "taxable_social_security_amount": "taxable_social_security",
-    "total_itemized_deductions_amount": "itemized_taxable_income_deductions",
-    "total_earned_income_credit_amount": "eitc",
-    "unemployment_compensation_amount": "unemployment_compensation",
-    "wages_salaries_amount": "employment_income",
-    "charitable_amount": "charitable_deduction",
-    # Build H (microcosm#299): SOI Table 1.4 income/loss lines that identify the
-    # floating export-input columns. Income legs sum the positive part of the
-    # signed model variable, loss legs the negative-part magnitude
-    # (see _signed_component), matching SOI's returns-with-net-income vs
-    # returns-with-net-loss split. estate_income and miscellaneous_income are
-    # export columns with reviewed exclusions in
-    # US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
-    # (tools/build_us_fiscal_refresh_release.py), so the export-mass gate does
-    # not check their drift. The estate rows pin estate_income to SOI. The
-    # other-income rows compile to no target at any vintage
-    # (US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS, microcosm#393), so no
-    # SOI line pins miscellaneous_income today. Both move federal income tax.
-    # In policyengine-us 2.2.1 and 2.23.2 a non-dependent's positive
-    # miscellaneous_income is gross income; loss_ald deducts estate_income
-    # losses above the line, subject to the section 461(l) limit; and
-    # estate_income counts toward qualified business income while
-    # estate_income_would_be_qualified is true (the default). From 2.23.2
-    # (PolicyEngine/policyengine-us#9633) a non-dependent's positive
-    # estate_income is also gross income, and so AGI, and a non-dependent's
-    # signed estate_income plus the Schedule K-1 (Form 1041) box 14 code H
-    # adjustment enters net investment income.
-    "estate_trust_net_income_amount": "estate_income",
-    "estate_trust_net_loss_amount": "estate_losses",
-    "other_income_net_income_amount": "miscellaneous_income",
-    "other_income_net_loss_amount": "miscellaneous_losses",
-    # SOI Table 1.4 publishes partnership and S corporation net income and net
-    # loss separately from TY2021 (Chronicle's table_1_4 measure ids; losses
-    # are positive magnitudes). Each entity leg binds that entity's own Schedule
-    # E line-32 leaf, summed to the return, positive part for net income and
-    # negative-part magnitude for net loss (microcosm#1258).
-    "partnership_net_income_amount": "partnership_income",
-    "partnership_net_loss_amount": "partnership_losses",
-    "s_corporation_net_income_amount": "s_corp_income",
-    "s_corporation_net_loss_amount": "s_corp_losses",
-    # SOI Table 1.4 "capital gain distributions reported on Form 1040" ==
-    # PUF E01100 == PolicyEngine-US non_sch_d_capital_gains (Form 1040 line 7
-    # when Schedule D is not required); concept-confirmed against pe-us source.
-    "capital_gain_distributions_amount": "non_sch_d_capital_gains",
-    # Build H (microcosm#299): SOI Table 2.1 "Home mortgage interest" itemized-
-    # deduction total (financial-institution + personal-seller legs summed;
-    # TY2023 $171,364,787,000 / 11,644,348 returns; CBO-aged ~$186.3B@2024).
-    # The record set irs_soi.ty2023.table_2_1.itemized_all_returns makes
-    # _soi_return_universe_from_record_set_id -> "itemized_returns", so
-    # _soi_reference_from_fact auto-stamps itemized_only=true and the target
-    # sums the model variable over ITEMIZERS ONLY -- the correct universe for a
-    # Schedule-A line. Only the CW/CX "Total" measure is mapped; the two leg
-    # measures (mortgage_interest_paid_*, home_mortgage_personal_seller_*) stay
-    # unmapped to avoid double-counting.
-    #
-    # microcosm#511: the SOI line is the amount DEDUCTED on Schedule A, i.e.
-    # after the section 163(h)(3) acquisition-debt caps, so the target maps to
-    # the engine's capped deductible_mortgage_interest_tax_unit rather than the
-    # gross home_mortgage_interest export input Build H used. On certified O-1
-    # the gross column summed $241.3B over itemizers (+29.5%) while the capped
-    # concept summed $214.2B (+15.0%) against the $186.3B aged fact -- the cap
-    # haircut alone was a $27.1B pure concept gap. The capped formula is linear
-    # in the person-level home_mortgage_interest and
-    # second_residence_mortgage_interest inputs (policyengine-us#9605; balances
-    # and origination years only set the deductible share), so calibration keeps
-    # the same pull-through to the export mass that Build H wanted. A
-    # positive-balance unit's deductible share is always positive; gross and
-    # structural carriers are independently imputed, so equality is a data
-    # property, verified on O-1 post-itemizer-mask (identical weighted carrier
-    # totals; the only gross-vs-structural divergent units are non-itemizers).
-    # The residual overshoot is the donor-side E19200 total-interest lineage
-    # (microcosm#515, #487-adjacent).
-    "home_mortgage_interest_amount": "deductible_mortgage_interest",
-}
+#: Declared in ``us/fiscal_target_registers.json`` (``soi_amount_measure_variables``), with the notes on its entries.
+SOI_AMOUNT_MEASURE_VARIABLES: dict[str, str] = us_fiscal_target_register(
+    "soi_amount_measure_variables"
+)
 
 
-SOI_RETURN_MEASURE_VARIABLES: dict[str, str] = {
-    "actc_claims": "refundable_ctc",
-    "ctc_claims": "ctc",
-    "eitc_claims": "eitc",
-    "eitc_no_children_claims": "eitc",
-    "eitc_one_child_claims": "eitc",
-    "eitc_returns": "eitc",
-    "eitc_three_or_more_children_claims": "eitc",
-    "eitc_two_children_claims": "eitc",
-    "income_tax_before_credits_returns": "income_tax_before_credits",
-    "income_tax_liability_returns": "income_tax",
-    "interest_paid_deduction_returns": "interest_deduction",
-    "limited_state_local_taxes_returns": "salt_deduction",
-    "medical_dental_expense_returns": "medical_expense_deduction",
-    "net_capital_gains_returns": "capital_gains_gross",
-    "ordinary_dividends_returns": "ordinary_dividends",
-    "partnership_scorp_income_returns": "partnership_and_s_corp_income",
-    "premium_tax_credit_returns": "assigned_aca_ptc",
-    "qualified_business_income_deduction_returns": (
-        "qualified_business_income_deduction"
-    ),
-    "qualified_dividends_returns": "qualified_dividends",
-    "real_estate_taxes_claims": "real_estate_taxes",
-    "rental_royalty_income_returns": "rent_and_royalty_net_income",
-    "return_count": "count",
-    "schedule_c_income_returns": "business_net_profits",
-    "tax_exempt_interest_returns": "tax_exempt_interest_income",
-    "taxable_income_returns": "taxable_income",
-    "taxable_interest_returns": "taxable_interest_income",
-    "taxable_ira_distributions_returns": "ira_distributions",
-    "taxable_pension_income_returns": "taxable_pension_income",
-    "taxable_social_security_returns": "taxable_social_security",
-    "total_earned_income_credit_returns": "eitc",
-    "unemployment_compensation_returns": "unemployment_compensation",
-    "wages_salaries_returns": "employment_income",
-    "charitable_returns": "charitable_deduction",
-    # Build H (microcosm#299): return counts paired with the Table 1.4 income/
-    # loss amount lines above (indicator sums of the signed model variable's
-    # positive / negative part).
-    "estate_trust_net_income_returns": "estate_income",
-    "estate_trust_net_loss_returns": "estate_losses",
-    "other_income_net_income_returns": "miscellaneous_income",
-    "other_income_net_loss_returns": "miscellaneous_losses",
-    # microcosm#1258: return counts paired with the Table 1.4 partnership and
-    # S corporation legs above.
-    "partnership_net_income_returns": "partnership_income",
-    "partnership_net_loss_returns": "partnership_losses",
-    "s_corporation_net_income_returns": "s_corp_income",
-    "s_corporation_net_loss_returns": "s_corp_losses",
-    "capital_gain_distributions_returns": "non_sch_d_capital_gains",
-    # Build H (microcosm#299): return count paired with the Table 2.1 home
-    # mortgage interest amount above (indicator sum over itemizers claiming a
-    # home mortgage interest deduction). microcosm#511: indicator over the same
-    # capped concept as the amount row. The deductible share is positive
-    # wherever a positive mortgage balance backs positive interest; carrier
-    # equality with the old gross indicator is a data property (independently
-    # imputed columns), verified on O-1 post-itemizer-mask.
-    "home_mortgage_interest_returns": "deductible_mortgage_interest",
-}
+#: Declared in ``us/fiscal_target_registers.json`` (``soi_return_measure_variables``), with the notes on its entries.
+SOI_RETURN_MEASURE_VARIABLES: dict[str, str] = us_fiscal_target_register(
+    "soi_return_measure_variables"
+)
 
 
-SOI_VARIABLE_MAP: dict[str, str] = {
-    "adjusted_gross_income": "adjusted_gross_income",
-    "business_net_profits": "self_employment_income",
-    "business_net_losses": "self_employment_income",
-    "capital_gains_distributions": "capital_gains",
-    "capital_gains_gross": "capital_gains",
-    "capital_gains_losses": "capital_losses",
-    "charitable_deduction": "charitable_deduction",
-    "ctc": "ctc",
-    "employment_income": "employment_income",
-    "eitc": "eitc",
-    "estate_income": "estate_income",
-    "estate_losses": "estate_income",
-    # Build H (microcosm#299): concept -> signed model column for the export
-    # dimensions identified by SOI Table 1.4. income/loss concept pairs share
-    # one signed column (same pattern as business/rent/partnership above);
-    # _signed_component takes the positive part for the income concept and the
-    # negative-part magnitude for the "_losses" concept.
-    "miscellaneous_income": "miscellaneous_income",
-    "miscellaneous_losses": "miscellaneous_income",
-    "non_sch_d_capital_gains": "non_sch_d_capital_gains",
-    # microcosm#511 (supersedes the Build H gross mapping): SOI Table 2.1 home
-    # mortgage interest is the amount deducted on Schedule A, post the section
-    # 163(h)(3) acquisition-debt caps, so the concept maps to the engine's
-    # capped tax-unit aggregate. itemized_only masking (auto from the
-    # itemized_all_returns record set, plus the concept's membership in
-    # _SOI_ITEMIZED_ONLY_VARIABLES) restricts the sum to itemizers, matching
-    # the Schedule-A universe.
-    "deductible_mortgage_interest": "deductible_mortgage_interest_tax_unit",
-    "exempt_interest": "tax_exempt_interest_income",
-    "income_tax": "income_tax",
-    "income_tax_before_credits": "income_tax_before_credits",
-    "interest_deduction": "interest_deduction",
-    "ira_distributions": "taxable_ira_distributions",
-    "itemized_taxable_income_deductions": "itemized_taxable_income_deductions",
-    "medical_expense_deduction": "medical_expense_deduction",
-    "ordinary_dividends": "ordinary_dividend_income",
-    "partnership_and_s_corp_income": "tax_unit_partnership_s_corp_income",
-    "partnership_and_s_corp_losses": "tax_unit_partnership_s_corp_income",
-    # microcosm#1258: Table 1.4's entity legs read each entity's own person
-    # leaf; the materializer sums it to the tax unit before taking the part.
-    "partnership_income": "partnership_income",
-    "partnership_losses": "partnership_income",
-    "s_corp_income": "s_corp_income",
-    "s_corp_losses": "s_corp_income",
-    "assigned_aca_ptc": "assigned_aca_ptc",
-    "qualified_business_income_deduction": "qualified_business_income_deduction",
-    "qualified_dividends": "qualified_dividend_income",
-    "real_estate_taxes": "real_estate_taxes",
-    "rent_and_royalty_net_income": "rent_and_royalty_net_income",
-    "rent_and_royalty_net_losses": "rent_and_royalty_net_income",
-    "refundable_ctc": "refundable_ctc",
-    "salt_deduction": "salt_deduction",
-    "tax_exempt_interest_income": "tax_exempt_interest_income",
-    "taxable_income": "taxable_income",
-    "taxable_interest_income": "taxable_interest_income",
-    "tax_filer_individual_count": "tax_unit_size",
-    "taxable_pension_income": "taxable_pension_income",
-    "taxable_social_security": "tax_unit_taxable_social_security",
-    "tip_income": "tip_income",
-    "total_pension_income": "pension_income",
-    "total_social_security": "tax_unit_social_security",
-    "unemployment_compensation": "unemployment_compensation",
-}
+#: Declared in ``us/fiscal_target_registers.json`` (``soi_variables``), with the notes on its entries.
+SOI_VARIABLE_MAP: dict[str, str] = us_fiscal_target_register("soi_variables")
 
-_SOI_BASE_VARIABLE_OVERRIDES: dict[str, tuple[str, ...]] = {
-    "ctc": ("ctc", "ctc_limiting_tax_liability"),
-    "ordinary_dividends": (
-        "qualified_dividend_income",
-        "non_qualified_dividend_income",
-    ),
-    "rent_and_royalty_net_income": ("rental_income", "farm_rent_income"),
-    "rent_and_royalty_net_losses": ("rental_income", "farm_rent_income"),
-}
+#: Declared in ``us/fiscal_target_registers.json`` (``soi_base_variable_overrides``).
+_SOI_BASE_VARIABLE_OVERRIDES: dict[str, tuple[str, ...]] = us_fiscal_target_register(
+    "soi_base_variable_overrides"
+)
 
 _SOI_EITC_CHILD_COUNT_LAYOUT_DIMENSIONS = frozenset(
     {
@@ -410,512 +200,41 @@ _SOI_ITEMIZED_ONLY_VARIABLES = frozenset(
 )
 
 
+#: Declared in ``us/fiscal_target_registers.json`` (``direct_targets``), with the notes on its entries.
 DIRECT_LEDGER_TARGETS: dict[
     tuple[str, str, str | None], tuple[str, str, dict[str, str]]
-] = {
-    ("cbo", "projected_amount", "adjusted_gross_income"): (
-        "adjusted_gross_income",
-        "cbo",
-        {"target_role": "cbo_adjusted_gross_income"},
-    ),
-    ("cbo", "projected_amount", "wages_and_salaries"): (
-        "employment_income",
-        "cbo",
-        {"target_role": "cbo_wages_and_salaries"},
-    ),
-    ("cbo", "projected_amount", "qualified_dividend_income"): (
-        "qualified_dividend_income",
-        "cbo",
-        {"target_role": "cbo_qualified_dividend_income"},
-    ),
-    ("cbo", "projected_amount", "net_capital_gain"): (
-        "capital_gains",
-        "cbo",
-        {"target_role": "cbo_net_capital_gain"},
-    ),
-    ("cbo", "projected_amount", "net_business_income"): (
-        "cbo_net_business_income",
-        "cbo",
-        {"target_role": "cbo_net_business_income"},
-    ),
-    ("ssa", "payment_amount", "social_security_benefits"): (
-        "social_security",
-        "ssa",
-        {"target_role": "social_security_total"},
-    ),
-    ("ssa", "payment_amount", "social_security_retirement_benefits"): (
-        "social_security_retirement",
-        "ssa",
-        {"target_role": "ssa_retirement_total"},
-    ),
-    ("ssa", "payment_amount", "social_security_disability_benefits"): (
-        "social_security_disability",
-        "ssa",
-        {"target_role": "ssa_disability_total"},
-    ),
-    ("ssa", "payment_amount", "social_security_survivors_benefits"): (
-        "social_security_survivors",
-        "ssa",
-        {"target_role": "ssa_survivors_total"},
-    ),
-    ("ssa", "payment_amount", "social_security_dependents_benefits"): (
-        "social_security_dependents",
-        "ssa",
-        {"target_role": "ssa_dependents_total"},
-    ),
-    ("ssa", "payment_amount", "ssi_payments"): (
-        "ssi",
-        "ssa",
-        {"target_role": "ssi_total"},
-    ),
-    ("usda_snap", "total_benefits", None): (
-        "snap",
-        "usda_snap",
-        {"target_role": "snap_total"},
-    ),
-    ("hhs_acf_tanf", "all_funds", None): (
-        "tanf",
-        "hhs_acf_tanf",
-        {"target_role": "tanf_total"},
-    ),
-    ("cms_nhe", "expenditure_amount", "medicaid_title_xix"): (
-        "medicaid",
-        "cms_medicaid",
-        {
-            "target_role": "medicaid_spending",
-            "calibration_role": "validation_only",
-            "exclusion_reason": (
-                "PolicyEngine-US allocates medicaid spending from state totals "
-                "through person_weight-dependent denominators. Reweighting then "
-                "recomputes per-person medicaid costs, so this is not a linear "
-                "calibration row."
-            ),
-        },
-    ),
-    # 2025 Trustees Report Table III.C3 Part B premiums from enrollees.
-    # gross_medicare_part_b_premium is defined for is_medicare_eligible, so
-    # it also charges eligible people who never enrolled. PolicyEngine-US
-    # documents the enrollment-gated gross_medicare_part_b_premium_if_enrolled
-    # for CMS premiums-from-enrollees targets (microcosm#1206).
-    # The target includes income-related premiums (IRMAA). On the locked
-    # policyengine-us 2.2.1 a 2024 release has none, because IRMAA rests on
-    # income two years earlier and the H5 carries 2024 inputs only, so this
-    # row reads the standard premium alone until Microcosm's engine includes
-    # PolicyEngine/policyengine-us#10106 (see microcosm#1206 for the sums).
-    ("cms_medicare", "actual_amount", "premiums_from_enrollees"): (
-        "gross_medicare_part_b_premium_if_enrolled",
-        "cms_medicare",
-        {"target_role": "medicare_part_b_premium_total"},
-    ),
-    # Household net worth: the retired us-data/eCPS pipeline calibrated a
-    # national wealth control (loss.py "net_worth", PR #282). Per-household
-    # net_worth is SCF-imputed and fixed, so the weighted sum is linear in the
-    # reweighting weights — a valid direct-sum target that pins the post-reweight
-    # aggregate the input-stage SCF imputation does not. Federal Reserve Z.1
-    # series BOGZ1FL192090005Q (households & nonprofits net worth).
-    ("federal_reserve", "amount_outstanding", "fl152090005"): (
-        "net_worth",
-        "federal_reserve",
-        {"target_role": "household_net_worth"},
-    ),
-}
+] = us_fiscal_target_register("direct_targets")
 
 
 IndicatorBaseVariables = str | tuple[str, ...]
 IndicatorLedgerTarget = tuple[IndicatorBaseVariables, str, dict[str, str]]
 
 
-INDICATOR_LEDGER_TARGETS: dict[tuple[str, str], IndicatorLedgerTarget] = {
-    ("cms_aca", "marketplace_enrollment"): (
-        "has_marketplace_health_coverage_at_interview",
-        "cms_aca",
-        {"target_role": "aca_enrollment"},
-    ),
-    # CMS reports APTC recipients as people. We proxy this as an indicator-sum
-    # over eligible people in tax units with positive assigned PTC: the tax-unit
-    # assigned_aca_ptc is projected to person grain (indicator_map_to) and
-    # filtered to is_aca_ptc_eligible. Validated at 20.24M vs the 19.74M CMS
-    # target (+2.5%); see PR #68.
-    ("cms_aca", "aptc_recipients"): (
-        "assigned_aca_ptc",
-        "cms_aca",
-        {
-            "target_role": "aca_ptc_recipients",
-            "indicator_map_to": "person",
-            "indicator_filter_variable": "is_aca_ptc_eligible",
-        },
-    ),
-    ("cms_aca", "bronze_aptc_consumers"): (
-        "selected_marketplace_plan_benchmark_ratio",
-        "cms_aca",
-        {
-            "target_role": "aca_bronze_aptc_consumers",
-            "measure_mode": "less_than_indicator_sum",
-            "indicator_less_than": "1.0",
-            "indicator_filter_variable": "assigned_aca_ptc",
-        },
-    ),
-    ("cms_medicaid", "total_medicaid_enrollment"): (
-        "medicaid_enrolled",
-        "cms_medicaid",
-        {"target_role": "medicaid_enrollment"},
-    ),
-    ("cms_medicaid", "chip_enrollment"): (
-        "chip_enrolled",
-        "cms_medicaid",
-        {"target_role": "chip_enrollment"},
-    ),
-    ("cms_medicaid", "total_chip_enrollment"): (
-        "chip_enrolled",
-        "cms_medicaid",
-        {"target_role": "chip_enrollment"},
-    ),
-    ("cms_medicaid", "total_medicaid_chip_enrollment"): (
-        ("medicaid_enrolled", "chip_enrolled"),
-        "cms_medicaid",
-        {"target_role": "medicaid_chip_enrollment"},
-    ),
-    # FNS reports fiscal-year average monthly caseloads. We proxy the
-    # household caseload as an indicator sum over SPM units with positive
-    # annual snap. The take-up assignment seeds takers to reproduce the FNS
-    # participation rate, so the taker set is the model counterpart of the
-    # average monthly caseload rather than an annual-ever count. Validated
-    # on populace-us-2024-buildi-sparse-rmloss100: 21.89M weighted taker
-    # units vs the 22.20M FY2024 FNS national average (-1.4%) with no
-    # calibration pressure on counts.
-    #
-    # average_monthly_persons is deliberately NOT mapped: the real SNAP
-    # assistance unit is often a subset of the SPM unit (FY2024 FNS persons
-    # per household is 1.88 vs 2.82 members per simulated taker unit), and
-    # PolicyEngine-US does not model sub-unit participation, so a person
-    # indicator overcounts by ~50% and would fight the household target.
-    ("usda_snap", "average_monthly_households"): (
-        "snap",
-        "usda_snap",
-        {
-            "target_role": "snap_households",
-            "fact_aggregation": "time_mean",
-        },
-    ),
-    # LIHEAP recipient households: the retired us-data/eCPS pipeline calibrated
-    # the ACF national recipient-household count (loss.py
-    # _add_liheap_targets_from_db, PR #688) as an indicator sum of the model's
-    # energy-subsidy receipt over SPM units — the exact SNAP-caseload pattern.
-    # Only the recipient COUNT is targeted; LIHEAP dollars stay deferred (the
-    # ACF component split is not a clean model concept, us-data PR #688).
-    ("hhs_acf_liheap", "households_served"): (
-        "spm_unit_energy_subsidy",
-        "hhs_acf_liheap",
-        {"target_role": "liheap_households"},
-    ),
-}
-
-
-US_FISCAL_TARGET_SUPPORT_EXCLUSIONS: dict[str, str] = {
-    "irs_soi.ty2023.table_1_4.all.other_income_net_loss_amount": (
-        "The PUF pipeline maps miscellaneous_income = E01200 (policyengine-us- "
-        "data datasets/puf/puf.py), but E01200 is Form 4797 / Form 1040 line 14 "
-        "business-property net gain or loss (IRS Research Bulletin 2017 Table "
-        "A1), not the 'other income' line concept SOI Table 1.4 reports (Form "
-        "1040 line 21 in ty2015; Schedule 1 in later years) — microcosm#393's "
-        "remedy experiments reached this final "
-        "determination and the export-parity registry already carries it for the "
-        "miscellaneous_income column. Both signs are therefore concept- "
-        "mismatched, and the measured legs bear the 4797 reading: ty2015 E01200 "
-        "as the pipeline ingests it (aggregate records removed) is two-sided "
-        "($22.84B positive on 1.09M returns vs $21.55B negative on 1.18M; "
-        "$33.42B/$21.95B on the full raw file) while SOI ty2015 other income "
-        "is heavily positive "
-        "($46.77B on 6.12M income returns vs $6.69B on 332,708 loss returns, "
-        "with NOL a separate item at $197.5B on 1,138,112 returns; ty2023 keeps "
-        "the concepts separate as items 91-94 vs 95-96, raw loss $12.21B on "
-        "318,839 returns before feed aging). Build P attempts 9/10 "
-        "(microcosm#507) measured the consequence: the solve must crush truthful "
-        "business-property loss mass to fit the loss rows ($34.3B design-weight "
-        "truth vs $13.3B aged target), and the income row's historical +0.005% "
-        "fit was free reweighting, not concept agreement. All four rows are "
-        "excluded until the microcosm#393 remedy lands in full: remap E01200 to "
-        "other_net_gain AND separately source or impute true miscellaneous "
-        "income — a remap-only rebuild leaves miscellaneous_income "
-        "zero/absent, so these exclusions lift only when both halves land."
-    ),
-    "irs_soi.ty2023.table_1_4.all.other_income_net_loss_returns": (
-        "Same Form 4797 concept mismatch as the other_income_net_loss_amount "
-        "entry: E01200 carries Form 1040 line-14 business-property net "
-        "gain/loss, not the SOI Table 1.4 line-21 'other income' concept, so "
-        "this row compares incompatible concepts regardless of sign. Excluded "
-        "until the microcosm#393 remedy lands in full (remap E01200 to "
-        "other_net_gain AND separately source true miscellaneous income); "
-        "see the loss-amount entry for the full adjudication."
-    ),
-    "irs_soi.ty2023.table_1_4.all.other_income_net_income_amount": (
-        "Same Form 4797 concept mismatch as the other_income_net_loss_amount "
-        "entry: E01200 carries Form 1040 line-14 business-property net "
-        "gain/loss, not the SOI Table 1.4 line-21 'other income' concept, so "
-        "this row compares incompatible concepts regardless of sign. Excluded "
-        "until the microcosm#393 remedy lands in full (remap E01200 to "
-        "other_net_gain AND separately source true miscellaneous income); "
-        "see the loss-amount entry for the full adjudication."
-    ),
-    "irs_soi.ty2023.table_1_4.all.other_income_net_income_returns": (
-        "Same Form 4797 concept mismatch as the other_income_net_loss_amount "
-        "entry: E01200 carries Form 1040 line-14 business-property net "
-        "gain/loss, not the SOI Table 1.4 line-21 'other income' concept, so "
-        "this row compares incompatible concepts regardless of sign. Excluded "
-        "until the microcosm#393 remedy lands in full (remap E01200 to "
-        "other_net_gain AND separately source true miscellaneous income); "
-        "see the loss-amount entry for the full adjudication."
-    ),
-    "census_stc.fy2023.individual_income_tax_collections.tn.t40.collections": (
-        "Tennessee has no modeled 2024 state individual income tax support in "
-        "PolicyEngine-US; this STC residual collection row cannot be estimated "
-        "from the current state_income_tax variable."
-    ),
-    "census_stc.fy2024.individual_income_tax_collections.tn.t40.collections": (
-        "Tennessee has no modeled 2024 state individual income tax support in "
-        "PolicyEngine-US; this STC residual collection row cannot be estimated "
-        "from the current state_income_tax variable."
-    ),
-    "irs_soi.ty2022.historic_table_2.state_agi.vt.under_1.taxable_interest_amount": (
-        "Current national CPS+PUF support has zero Vermont taxable-interest "
-        "support in the under-$1 AGI slice; this narrow offset-income cell needs "
-        "richer state/tail support before it can be calibrated. MEASURED on the "
-        "Build P2 dense frame (base-P2 fca79b42, FULL 337,704-household pool, no "
-        "selection, frame identity b54feb926c6e5396…, release "
-        "populace-us-2024-buildp-dense-cae8640-20260728T050443Z): registry "
-        "aggregates "
-        "exactly 0.0 initial and final for both rows, household weights strictly "
-        "positive (min 19.58), taxable_interest_income nonnegative with 201,242 "
-        "positive person records (122,852 unique carrier households) pool-wide — the cell is unexpressible from the pool "
-        "itself, not a sparse-selection artifact, which is the ia/nd class. A "
-        "legacy Build P sparse-only register carried a redundant VT pair; this "
-        "standing entry is now the sole surface-wide exclusion."
-    ),
-    "irs_soi.ty2022.historic_table_2.state_agi.vt.under_1.taxable_interest_returns": (
-        "Current national CPS+PUF support has zero Vermont taxable-interest "
-        "support in the under-$1 AGI slice; this narrow offset-income cell needs "
-        "richer state/tail support before it can be calibrated. MEASURED on the "
-        "Build P2 dense frame (base-P2 fca79b42, FULL 337,704-household pool, no "
-        "selection, frame identity b54feb926c6e5396…, release "
-        "populace-us-2024-buildp-dense-cae8640-20260728T050443Z): registry "
-        "aggregates "
-        "exactly 0.0 initial and final for both rows, household weights strictly "
-        "positive (min 19.58), taxable_interest_income nonnegative with 201,242 "
-        "positive person records (122,852 unique carrier households) pool-wide — the cell is unexpressible from the pool "
-        "itself, not a sparse-selection artifact, which is the ia/nd class. A "
-        "legacy Build P sparse-only register carried a redundant VT pair; this "
-        "standing entry is now the sole surface-wide exclusion."
-    ),
-    "irs_soi.ty2022.historic_table_2.state_agi.ia.under_1.taxable_interest_amount": (
-        "Current national CPS+PUF support has zero Iowa taxable-interest support "
-        "in the under-$1 AGI slice; this narrow offset-income cell needs richer "
-        "state/tail support before it can be calibrated."
-    ),
-    "irs_soi.ty2022.historic_table_2.state_agi.ia.under_1.taxable_interest_returns": (
-        "Current national CPS+PUF support has zero Iowa taxable-interest support "
-        "in the under-$1 AGI slice; this narrow offset-income cell needs richer "
-        "state/tail support before it can be calibrated."
-    ),
-    "irs_soi.ty2022.historic_table_2.state_agi.nd.under_1.taxable_interest_amount": (
-        "Current national CPS+PUF support has zero North Dakota taxable-interest "
-        "support in the under-$1 AGI slice; this narrow offset-income cell needs "
-        "richer state/tail support before it can be calibrated."
-    ),
-    "irs_soi.ty2022.historic_table_2.state_agi.nd.under_1.taxable_interest_returns": (
-        "Current national CPS+PUF support has zero North Dakota taxable-interest "
-        "support in the under-$1 AGI slice; this narrow offset-income cell needs "
-        "richer state/tail support before it can be calibrated."
-    ),
-    "irs_soi.ty2023.form_w2_social_security_tips.box_7_social_security_tips.return_count": (
-        "The SIPP tip stage now materializes tip_income (549 carriers, $9.9B "
-        "weighted on certified Build M), but that support is under 1% of the "
-        "6.04M-return W-2 Box 7 class, so binding the return-count target "
-        "would demand ~600x weight concentration on those carriers. The "
-        "dollar-amount target binds first; the count target waits for tip "
-        "support widening (PolicyEngine/microcosm#451 item 3). Every vintage "
-        "of the cell is excluded (decision d179)."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.ar.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Arkansas under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.az.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Arizona under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.co.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Colorado under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.ct.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Connecticut under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.de.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Delaware under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.ga.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Georgia under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.id.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Idaho under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.in.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Indiana under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.ks.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Kansas under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.ky.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Kentucky under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.me.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Maine under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.mi.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Michigan under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.mt.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Montana under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.nm.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in New Mexico under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.nv.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Nevada under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.ok.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Oklahoma under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.or.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Oregon under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.pa.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Pennsylvania under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.sd.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in South Dakota under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.tx.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Texas under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.vt.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in Vermont under PolicyEngine-US state TANF formulas."
-    ),
-    "hhs_acf_tanf.fy2024.cash_assistance.wv.basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds": (
-        "Current 2024 base microdata have zero positive TANF benefit support "
-        "in West Virginia under PolicyEngine-US state TANF formulas."
-    ),
-    "irs_soi.ty2022.historic_table_2.state_agi.ak.under_1.return_count": (
-        "Current 2024 base microdata have zero Alaska return-count support in "
-        "the SOI under-$1 AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_before_credits_returns": (
-        "Current 2024 base microdata have zero positive income-tax-before-"
-        "credits support in the SOI under-$1 AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_before_credits_amount": (
-        "Current 2024 base microdata have zero income-tax-before-credits "
-        "amount support in the SOI under-$1 AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_liability_returns": (
-        "Current 2024 base microdata have zero positive income-tax-liability "
-        "support in the SOI under-$1 AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_liability_amount": (
-        "Current 2024 base microdata have zero income-tax-liability amount "
-        "support in the SOI under-$1 AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.1_to_10k.taxable_income_returns": (
-        "Current 2024 base microdata have zero positive taxable-income support "
-        "in this SOI AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.1_to_10k.taxable_income_amount": (
-        "Current 2024 base microdata have zero taxable-income amount support "
-        "in this SOI AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.500k_to_1m.actc_claims": (
-        "Current-law PolicyEngine-US refundable CTC support is zero in this "
-        "high-income SOI AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.500k_to_1m.actc_amount": (
-        "Current-law PolicyEngine-US refundable CTC amount support is zero in "
-        "this high-income SOI AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.500k_to_1m.medical_dental_expense_returns": (
-        "Current 2024 base microdata have zero positive medical-expense "
-        "deduction support in this SOI AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.500k_to_1m.medical_dental_expense_amount": (
-        "Current 2024 base microdata have zero medical-expense deduction "
-        "amount support in this SOI AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.1m_plus.medical_dental_expense_returns": (
-        "Current 2024 base microdata have zero positive medical-expense "
-        "deduction support in this SOI AGI bin."
-    ),
-    "irs_soi.ty2022.historic_table_2.us.1m_plus.medical_dental_expense_amount": (
-        "Current 2024 base microdata have zero medical-expense deduction "
-        "amount support in this SOI AGI bin."
-    ),
-}
-
-# The register above is keyed by exact source_record_id, and latest-vintage
-# selection activates the newest remaining fact for each target shape, so
-# excluding one vintage of a cell hands its key to the next vintage the feed
-# carries. The 2026-09-18 feed re-pin (docs/us-chronicle-feed-repin.md) added
-# SOI Table 1.4 cells for ty2020-2022, and the ty2022 other-income rows then
-# calibrated in place of the excluded ty2023 rows (microcosm#956). A fact
-# matches an entry here when its source_record_id equals the entry's once
-# period tokens are stripped (_period_free_source_record_id), so each entry
-# drops every vintage of its cell:
-#
-# - the four #564 other-income rows: the Form 4797 concept mismatch does not
-#   depend on the tax year;
-# - the #451 W-2 Box 7 tips return count: tip support is thin at every
-#   vintage, and the ty2020 fact carries the same 6,038,613 returns as the
-#   excluded ty2023 row (the pinned feed's ty2023 W-2 record sets come from
-#   the soi-w2-statistics-2020 package, chronicle_feed_scope.json). The July
-#   feed (consumer_facts_buildn_v9_4, facts b3c0835...) carried only the
-#   ty2020 vintage, so the ty2023-keyed exclusion matched nothing and the
-#   row calibrated (-52% in experiments/replacement_scorecard/
-#   incumbent_48b9d479.md). The pinned feed carries both, latest-vintage
-#   fallback selected ty2020, and #1016 kept it as the one reviewed vintage
-#   bypass until decision d179 ruled to enforce #451 at every vintage.
-US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS: frozenset[str] = frozenset(
-    {
-        "irs_soi.ty2023.table_1_4.all.other_income_net_loss_amount",
-        "irs_soi.ty2023.table_1_4.all.other_income_net_loss_returns",
-        "irs_soi.ty2023.table_1_4.all.other_income_net_income_amount",
-        "irs_soi.ty2023.table_1_4.all.other_income_net_income_returns",
-        "irs_soi.ty2023.form_w2_social_security_tips.box_7_social_security_tips.return_count",
-    }
+#: Declared in ``us/fiscal_target_registers.json`` (``indicator_targets``), with the notes on its entries.
+INDICATOR_LEDGER_TARGETS: dict[tuple[str, str], IndicatorLedgerTarget] = (
+    us_fiscal_target_register("indicator_targets")
 )
 
-# Reviewed vintage bypasses. Every other exclusion stays keyed to its exact
-# vintage, and the compile refuses a selected fact that is another vintage of
-# an excluded cell (_check_exclusion_vintage_scope) unless its id is listed
-# here with a reason. Removing an entry is mechanical; adding one needs review.
-# Empty since decision d179 scoped the ty2020 tips return count's exclusion to
-# every vintage.
-US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES: dict[str, str] = {}
+
+#: Declared in ``us/fiscal_target_registers.json`` (``support_exclusions``), each entry with its reason.
+US_FISCAL_TARGET_SUPPORT_EXCLUSIONS: dict[str, str] = us_fiscal_target_register(
+    "support_exclusions"
+)
+
+#: Declared in ``us/fiscal_target_registers.json`` (``all_vintage_support_exclusions``); its description says how a fact matches an entry at every vintage.
+US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS: frozenset[str] = (
+    us_fiscal_target_register("all_vintage_support_exclusions")
+)
+
+#: Declared in ``us/fiscal_target_registers.json`` (``exclusion_vintage_bypasses``); adding an entry needs review.
+US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES: dict[str, str] = us_fiscal_target_register(
+    "exclusion_vintage_bypasses"
+)
+
+#: Declared in ``us/fiscal_target_registers.json`` (``source_column_exclusions``); its description gives the IRS column definitions (microcosm#1038).
+US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS: dict[tuple[str, str], str] = (
+    us_fiscal_target_register("source_column_exclusions")
+)
 
 
 @dataclass(frozen=True)
@@ -1081,7 +400,7 @@ def compile_us_fiscal_target_registry(
             so the release tool sets this with ``--scf-education-debt``;
             otherwise the facts are inert.
     """
-    materialized_facts = tuple(facts)
+    materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
     if congressional_district_vintage_crosswalk is not None:
         materialized_facts = translate_congressional_district_facts_to_current_vintage(
             materialized_facts,
@@ -1092,10 +411,17 @@ def compile_us_fiscal_target_registry(
         if student_loan_targets
         else None
     )
+    # Restamped Chronicle facts (a pinned artifact labelled with a later
+    # build year, PolicyEngine/chronicle#117). Refuses a restamp that is not
+    # in the reviewed register, or one an aging index would read at its stamp.
+    restamps = source_vintage_corrections(materialized_facts)
+    if age_targets:
+        check_restamps_stay_out_of_aging_indexes(materialized_facts, restamps)
     references = (
         *_dynamic_us_fiscal_target_references(
             materialized_facts,
             target_period=target_period,
+            restamps=restamps,
         ),
         *_references_for_target_period(
             US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES,
@@ -1137,6 +463,10 @@ def compile_us_fiscal_target_registry(
             "target_period": target_period,
         },
     )
+    # From here on restamped facts are read at their data year: aging starts
+    # from it and the period contract checks it. Selection and the rebase
+    # controls above still saw the stamp.
+    registry = apply_source_vintage_corrections(registry, restamps)
     if age_targets:
         # Final nominal transform: age dollar amounts from their source period
         # to the build period on the fully within-surface-aligned registry
@@ -1147,11 +477,17 @@ def compile_us_fiscal_target_registry(
             materialized_facts,
             target_period=target_period,
         )
-    return enforce_period_contract(
+    registry = enforce_period_contract(
         registry,
         target_period=target_period,
         allow_unaged_dollar_targets=allow_unaged_dollar_targets,
     )
+    # The level contract: every compiled target has a level that the US level
+    # rule declares (us/spec/target_sets.yaml). It runs here, where the targets
+    # are compiled, so a new level in a feed stops a build before the build
+    # loads a frame or runs the engine (microcosm#1728).
+    require_declared_us_target_levels(registry.specs)
+    return registry
 
 
 def us_fiscal_target_exclusion_receipt(
@@ -1175,6 +511,10 @@ def us_fiscal_target_exclusion_receipt(
       vintage included (dropped).
     - ``m_chip_state_chip_enrollment``: CMS CHIP enrollment facts for an
       ``_M_CHIP_STATE_FIPS`` state, at every period (dropped).
+    - ``source_column_concept_exclusion``: SOI facts read from an IRS column
+      that ``US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS`` lists for their
+      measure id, at every vintage, as the feed carries them, before the
+      congressional-district crosswalk (dropped).
     - ``allowlisted_vintage_bypass``: facts latest-vintage selection activates
       at ``target_period`` that are another vintage of an excluded cell and
       carry a reviewed ``US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES`` entry
@@ -1185,7 +525,13 @@ def us_fiscal_target_exclusion_receipt(
     it raises on a vintage bypass nobody reviewed.
     """
 
-    materialized_facts = tuple(facts)
+    raw_facts = tuple(facts)
+    source_column = {
+        _source_record_id(fact)
+        for fact in raw_facts
+        if _is_source_column_concept_exclusion(fact) and _source_record_id(fact)
+    }
+    materialized_facts = _without_source_column_concept_exclusions(raw_facts)
     if congressional_district_vintage_crosswalk is not None:
         materialized_facts = translate_congressional_district_facts_to_current_vintage(
             materialized_facts,
@@ -1229,6 +575,22 @@ def us_fiscal_target_exclusion_receipt(
                 "entries": sorted(US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS),
                 "source_record_ids": sorted(all_vintage),
             },
+            "source_column_concept_exclusion": {
+                "action": "dropped",
+                "scope": "SOI facts read from a listed column under a listed "
+                "measure id, every vintage",
+                "entries": [
+                    {
+                        "measure_id": measure_id,
+                        "source_column_id": source_column_id,
+                        "reason": reason,
+                    }
+                    for (measure_id, source_column_id), reason in sorted(
+                        US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS.items()
+                    )
+                ],
+                "source_record_ids": sorted(source_column),
+            },
             "m_chip_state_chip_enrollment": {
                 "action": "dropped",
                 "scope": "CMS CHIP enrollment rows for these states, every period",
@@ -1254,47 +616,8 @@ def us_fiscal_target_exclusion_receipt(
     }
 
 
-# Medicaid-expansion-CHIP (M-CHIP) states whose CMS CHIP enrollment rows never
-# calibrate (PolicyEngine/microcosm#321). PolicyEngine-US 2.2.1 sets
-# gov.hhs.chip.child.income_limit to -inf in all twenty (and in Rhode Island,
-# which sits outside the set), covering their children through the Medicaid
-# child limits, so chip_enrolled there can come only from the pregnant-person
-# paths. The reason differs by state:
-# - AK DC HI NC ND NH NM OH SC VT WY: the child, pregnant and FCEP limits are
-#   all -inf, so the model has no CHIP path and the rows have no support.
-# - CA IL KY MD ME MI NE OK: the CMS count is mostly M-CHIP children (PE-US's
-#   MACPAC enrollment parameters), a concept only a pregnant or FCEP path could
-#   stand in for.
-# - MN: most of its count is separate CHIP (884 M-CHIP vs 4,285 separate in
-#   the same parameters), so the concept argument does not hold; MN is
-#   excluded because it is in the #321 state set.
-# _without_m_chip_state_chip_enrollment_targets drops these states' direct and
-# derived CHIP rows at every period, after latest-vintage selection, and the
-# derivation below never builds a derived row for them.
-_M_CHIP_STATE_FIPS = frozenset(
-    {
-        "02",
-        "06",
-        "11",
-        "15",
-        "17",
-        "21",
-        "23",
-        "24",
-        "26",
-        "27",
-        "31",
-        "33",
-        "35",
-        "37",
-        "38",
-        "39",
-        "40",
-        "45",
-        "50",
-        "56",
-    }
-)
+#: Declared in ``us/fiscal_target_registers.json`` (``m_chip_state_fips``); its description gives the M-CHIP reasons (microcosm#321).
+_M_CHIP_STATE_FIPS: frozenset[str] = us_fiscal_target_register("m_chip_state_fips")
 
 
 def _with_derived_chip_enrollment_targets(registry: TargetRegistry) -> TargetRegistry:
@@ -1452,6 +775,13 @@ def _derived_chip_enrollment_metadata(
     state_fips = combined_spec.metadata.get("state_fips")
     if state_fips:
         metadata["state_fips"] = state_fips
+    # The derived row is at the level of the two rows it is derived from. The
+    # compile's level contract needs a level on every compiled target
+    # (require_declared_us_target_levels); before it, this row had none and
+    # read as "unspecified".
+    level = combined_spec.metadata.get("ledger_geography_level")
+    if level:
+        metadata["ledger_geography_level"] = level
     return metadata
 
 
@@ -1557,44 +887,105 @@ class _SoiTotalControl:
     period_key: tuple[int, int, str]
 
 
+#: What an SOI record-set family's ``net_capital_gains_*`` columns count, read
+#: from the published IRS workbooks and documentation guides, TY2020-TY2023
+#: (microcosm#1035):
+#:
+#: - Table 1.4 cols 37/38, "Sales of capital assets reported on Form 1040,
+#:   Schedule D: Taxable net gain", cover Schedule D returns that net to a
+#:   gain. Returns reporting only capital gain distributions on Form 1040
+#:   (col 35) and Schedule D loss returns (col 39) are outside them: Table 1.3
+#:   row 18 "Sales of capital assets net gain" equals col 35 + col 37 exactly.
+#: - Historic Table 2 and the congressional-district file carry N01000/A01000,
+#:   which both documentation guides define as "Number of returns with net
+#:   capital gain (less loss)" / "Net capital gain (less loss) amount" at Form
+#:   1040 line 7: a Schedule D gain, a loss-limited Schedule D loss, or
+#:   distributions only. HT2 US N01000 equals Table 1.4 col 35 + col 37 +
+#:   col 39 within 0.25% in each of TY2020-TY2023, and is 2.36x col 37 in
+#:   TY2022. Its amount, net of losses, is 1.4% below col 38 in TY2022.
+#:
+#: A family absent from this register has no reviewed concept and is never a
+#: capital-gains control. A registered family whose concept is not the
+#: model's supplies shares only (``_soi_capital_gains_share_family``).
+_SOI_SCHEDULE_D_TAXABLE_NET_GAIN = "schedule_d_taxable_net_gain"
+_SOI_FORM_1040_LINE_7_NET_GAIN_OR_LOSS = "form_1040_line_7_net_gain_or_loss"
+_SOI_CAPITAL_GAINS_FAMILY_CONCEPTS: dict[str, str] = {
+    "table_1_4": _SOI_SCHEDULE_D_TAXABLE_NET_GAIN,
+    "historic_table_2": _SOI_FORM_1040_LINE_7_NET_GAIN_OR_LOSS,
+    "congressional_district": _SOI_FORM_1040_LINE_7_NET_GAIN_OR_LOSS,
+}
+#: The concept ``capital_gains_gross`` measures. It is the positive part of
+#: PE-US ``capital_gains`` (short-term plus long-term, i.e. Schedule D, before
+#: the loss limit); distributions reported without Schedule D are the separate
+#: ``non_sch_d_capital_gains``. Its indicator therefore counts Table 1.4 col 37
+#: returns and its sum is col 38; a line-7 count, which also counts losses and
+#: distributions-only returns, is a different population. (PE-US allows
+#: negative gains, but the Build P release data carries no tax unit with a
+#: net loss, so it could not reach a line-7 count at any level.)
+_SOI_CAPITAL_GAINS_MODEL_CONCEPT = _SOI_SCHEDULE_D_TAXABLE_NET_GAIN
+
+
+class AmbiguousSoiCapitalGainsControlError(ValueError):
+    """Two different concept-matched records tie for one capital-gains control."""
+
+
 def _rebase_stale_soi_capital_gains_distributions(
     registry: TargetRegistry,
     facts: tuple[object, ...],
     *,
     target_period: int | str,
 ) -> TargetRegistry:
-    """Use stale SOI capital-gains rows as shares, not hard old-year totals."""
+    """Use line-7 capital-gains rows as shares of a Table 1.4 level.
+
+    Historic Table 2 and congressional-district rows count Form 1040 line 7
+    (gain or loss), a population ``capital_gains_gross`` cannot measure, so
+    they never ship as levels. Each one ships as its share of its own family's
+    national total at its own period (an HT2 row of the HT2 US row, a
+    congressional-district state or district row of that file's US row),
+    scaled to the concept-matched control of ``_soi_capital_gains_active_totals``
+    at or after that period, and declares the bridge in ``soi_source_concept``
+    / ``soi_control_concept``. Without such a control or a nonzero national
+    row of its own family the row is dropped, never shipped as a line-7 level.
+    Each family's national all-AGI row retires because the control's own row
+    owns the national concept.
+
+    One factor per family, quantity and period scales a family's state and
+    district rows alike, so the district-to-state hierarchy reconciliation that
+    runs next sees the same proportions. The congressional-district file's
+    states sum exactly to its US row, so on the full surface its states and
+    its districts each sum to the control. Before this, they shipped as
+    line-7 levels, 2.41x the Table 1.4 return count (microcosm#1038).
+    """
 
     controls = _soi_capital_gains_active_totals(
         facts,
         target_period=target_period,
     )
-    stale_national_totals = _soi_capital_gains_stale_national_totals(facts)
+    share_totals = _soi_capital_gains_share_national_totals(facts)
     specs: list[TargetSpec] = []
     for spec in registry.specs:
         kind = _soi_capital_gains_kind(spec)
-        if kind is None or not _is_stale_soi_historic_capital_gains_spec(spec):
+        family = _soi_capital_gains_share_family_from_spec(spec) if kind else None
+        if kind is None or family is None:
             specs.append(spec)
             continue
 
         key = _soi_capital_gains_control_key_from_spec(spec)
         control = controls.get(key)
-        source_total = stale_national_totals.get((*key, spec.metadata["source_period"]))
-        if control is None:
-            specs.append(spec)
-            continue
-        if source_total in (None, 0):
-            continue
-        if not _period_not_before(
+        source_total = share_totals.get((family, *key, spec.metadata["source_period"]))
+        if control is None or not _period_not_before(
             control.period_key, _period_key_from_value(spec.metadata["source_period"])
         ):
-            specs.append(spec)
+            continue
+        if source_total is None or source_total.value == 0:
+            # Unanchored: a share needs its own family's national row. Never
+            # divided by another family's total, never shipped as a level.
             continue
 
         if _is_national_all_agi_spec(spec):
             continue
 
-        factor = control.value / source_total
+        factor = control.value / source_total.value
         specs.append(
             replace(
                 spec,
@@ -1611,6 +1002,11 @@ def _rebase_stale_soi_capital_gains_distributions(
                     "uprating_index_source_record_id": control.source_record_id,
                     "uprating_factor": _format_float(factor),
                     "stale_distribution_rebased_to_active_total": "true",
+                    "soi_source_concept": _SOI_CAPITAL_GAINS_FAMILY_CONCEPTS[family],
+                    "soi_control_concept": _SOI_CAPITAL_GAINS_MODEL_CONCEPT,
+                    # The share's denominator: this family's own national
+                    # row, from the same release as the row itself.
+                    "soi_share_total_source_record_id": source_total.source_record_id,
                 },
             )
         )
@@ -1622,13 +1018,26 @@ def _soi_capital_gains_active_totals(
     *,
     target_period: int | str,
 ) -> dict[tuple[str, str, str], _SoiTotalControl]:
+    """The capital-gains control per (measure, filing status, universe).
+
+    Only a national full-AGI fact whose family counts what
+    ``capital_gains_gross`` measures qualifies, so HT2 and
+    congressional-district rows never do, whatever their period stamp. The
+    latest qualifying period not after the build period wins, and the choice
+    depends on the fact set alone: two different candidates at the winning
+    period (different records, or one record with different values or period
+    labels) refuse the compile. Feed order used to break that tie, and the
+    September re-pin, which re-sorted the feed by content hash, handed the
+    returns control to the congressional-district US row (microcosm#1035).
+    """
     controls: dict[tuple[str, str, str], _SoiTotalControl] = {}
+    tied: dict[tuple[str, str, str], set[tuple[str, float, str]]] = {}
     target_period_key = _period_key_from_value(target_period)
     for fact in facts:
         key = _soi_capital_gains_control_key_from_fact(fact)
         if key is None:
             continue
-        if _is_stale_soi_historic_capital_gains_fact(fact):
+        if _soi_capital_gains_concept(fact) != _SOI_CAPITAL_GAINS_MODEL_CONCEPT:
             continue
         period_key = _period_key(fact)
         if not _not_after_target_period(period_key, target_period_key):
@@ -1642,25 +1051,108 @@ def _soi_capital_gains_active_totals(
             source_record_id=source_record_id,
             period_key=period_key,
         )
+        identity = (source_record_id, candidate.value, candidate.source_period)
         current = controls.get(key)
-        if current is None or _prefer_candidate(
-            candidate.period_key,
-            current.period_key,
-            target_period_key=target_period_key,
-        ):
+        if current is not None and period_key[:2] == current.period_key[:2]:
+            tied[key].add(identity)
+            continue
+        if current is None or period_key[:2] > current.period_key[:2]:
             controls[key] = candidate
+            tied[key] = {identity}
+    ambiguous = {
+        key: sorted(candidates)
+        for key, candidates in tied.items()
+        if len(candidates) > 1
+    }
+    if ambiguous:
+        raise AmbiguousSoiCapitalGainsControlError(
+            "SOI capital-gains control is ambiguous: different candidates tie at "
+            f"the latest period for {ambiguous}. Deduplicate them upstream; "
+            "feed order must not pick a rebase control (microcosm#1035)."
+        )
     return controls
 
 
-def _soi_capital_gains_stale_national_totals(
+def _soi_capital_gains_concept(fact: object) -> str | None:
+    """The reviewed IRS concept of a capital-gains fact's family, if any."""
+    return _SOI_CAPITAL_GAINS_FAMILY_CONCEPTS.get(
+        _soi_record_set_family(_str_at(fact, "layout", "record_set_id"))
+    )
+
+
+def _soi_capital_gains_share_family(record_set_id: str) -> str | None:
+    """The family of a capital-gains row that may ship only as a share.
+
+    A registered family whose columns count something other than what
+    ``capital_gains_gross`` measures (Historic Table 2 and the
+    congressional-district file, both Form 1040 line 7) supplies shares, never
+    levels. The model's own family and unregistered families return ``None``.
+    """
+    family = _soi_record_set_family(record_set_id)
+    concept = _SOI_CAPITAL_GAINS_FAMILY_CONCEPTS.get(family)
+    if concept is None or concept == _SOI_CAPITAL_GAINS_MODEL_CONCEPT:
+        return None
+    return family
+
+
+def _soi_capital_gains_share_family_from_spec(spec: TargetSpec) -> str | None:
+    if spec.family != "irs_soi":
+        return None
+    return _soi_capital_gains_share_family(
+        spec.metadata.get("ledger_layout_record_set_id", "")
+    )
+
+
+class AmbiguousSoiCapitalGainsShareTotalError(ValueError):
+    """One share family carries two different national totals for one period."""
+
+
+@dataclass(frozen=True)
+class _SoiShareTotal:
+    value: float
+    source_record_id: str
+
+
+def _soi_capital_gains_share_national_totals(
     facts: tuple[object, ...],
-) -> dict[tuple[str, str, str, str], float]:
-    totals: dict[tuple[str, str, str, str], float] = {}
+) -> dict[tuple[str, str, str, str, str], _SoiShareTotal]:
+    """Each share family's national all-AGI total, the denominator of its shares.
+
+    Keyed by (family, measure, filing status, universe, period), so an HT2 row
+    divides by the HT2 US row and a congressional-district row by that file's
+    US row, never by another family's. Two different values under one key
+    refuse the compile instead of letting feed order pick the denominator;
+    equal values under two record ids keep the smaller id, so the named
+    denominator does not depend on feed order either. Congressional-district
+    packages of different boundary vintages for one tax year share the
+    ``congressional_district`` family, so their US rows must agree or the
+    compile refuses.
+    """
+    totals: dict[tuple[str, str, str, str, str], _SoiShareTotal] = {}
     for fact in facts:
         key = _soi_capital_gains_control_key_from_fact(fact)
-        if key is None or not _is_stale_soi_historic_capital_gains_fact(fact):
+        if key is None:
             continue
-        totals[(*key, str(_period_value(fact)))] = _numeric_value(fact)
+        family = _soi_capital_gains_share_family(
+            _str_at(fact, "layout", "record_set_id")
+        )
+        if family is None:
+            continue
+        source_record_id = _source_record_id(fact)
+        if not source_record_id:
+            continue
+        total_key = (family, *key, str(_period_value(fact)))
+        candidate = _SoiShareTotal(_numeric_value(fact), source_record_id)
+        current = totals.get(total_key)
+        if current is not None and current.value != candidate.value:
+            raise AmbiguousSoiCapitalGainsShareTotalError(
+                "SOI capital-gains share family has two national totals for "
+                f"{total_key}: {current.value!r} ({current.source_record_id}) "
+                f"and {candidate.value!r} ({candidate.source_record_id}). "
+                "Deduplicate them upstream."
+            )
+        if current is None or candidate.source_record_id < current.source_record_id:
+            totals[total_key] = candidate
     return totals
 
 
@@ -1676,22 +1168,6 @@ def _soi_capital_gains_kind_from_measure(measure_id: str) -> str | None:
     if measure_id == "net_capital_gains_returns":
         return "returns"
     return None
-
-
-def _is_stale_soi_historic_capital_gains_spec(spec: TargetSpec) -> bool:
-    if spec.family != "irs_soi":
-        return False
-    if _soi_capital_gains_kind(spec) is None:
-        return False
-    return ".historic_table_2." in spec.metadata.get("ledger_layout_record_set_id", "")
-
-
-def _is_stale_soi_historic_capital_gains_fact(fact: object) -> bool:
-    if _source_name(fact) != "irs_soi":
-        return False
-    if _soi_capital_gains_kind_from_measure(_measure_id(fact)) is None:
-        return False
-    return ".historic_table_2." in _str_at(fact, "layout", "record_set_id")
 
 
 def _soi_capital_gains_control_key_from_fact(
@@ -2765,8 +2241,13 @@ def _dynamic_us_fiscal_target_references(
     facts: tuple[object, ...],
     *,
     target_period: int | str,
+    restamps: Mapping[str, SourceVintageCorrection] | None = None,
 ) -> tuple[LedgerTargetReference, ...]:
-    selected = _latest_dynamic_target_references(facts, target_period=target_period)
+    selected = _latest_dynamic_target_references(
+        facts,
+        target_period=target_period,
+        restamps=restamps,
+    )
     _check_exclusion_vintage_scope(source_record_id for source_record_id, _ in selected)
     return tuple(reference for _, reference in selected)
 
@@ -2775,6 +2256,7 @@ def _latest_dynamic_target_references(
     facts: Iterable[object],
     *,
     target_period: int | str,
+    restamps: Mapping[str, SourceVintageCorrection] | None = None,
 ) -> tuple[tuple[str, LedgerTargetReference], ...]:
     """Select one fact per model target shape: the latest eligible period.
 
@@ -2783,6 +2265,11 @@ def _latest_dynamic_target_references(
     the one family selected by vintage rather than per key: every eligible
     vintage is a candidate, and :func:`_with_one_state_agi_band_vintage` keeps one per
     state and measure (microcosm#940).
+
+    Selection compares stamped periods. With ``restamps`` (the compile's
+    :func:`source_vintage_corrections`), it refuses a key where a restamped
+    fact competes with a truthful fact dated after the restamp's data year:
+    the stamp would pick the older data (microcosm#1030 review).
     """
 
     facts = tuple(facts)
@@ -2821,6 +2308,12 @@ def _latest_dynamic_target_references(
                     reference,
                 )
             )
+    if restamps:
+        _refuse_restamps_that_shadow_newer_vintages(
+            candidates,
+            restamps,
+            target_period_key=_period_key_from_value(target_period),
+        )
     keys_with_positive_observations = {
         key for key, _, value, _, _ in candidates if value > 0
     }
@@ -2856,6 +2349,68 @@ def _latest_dynamic_target_references(
         facts,
         band_vintages,
     )
+
+
+def _refuse_restamps_that_shadow_newer_vintages(
+    candidates: Iterable[
+        tuple[tuple[str, ...], tuple[int, int, str], float, str, object]
+    ],
+    restamps: Mapping[str, SourceVintageCorrection],
+    *,
+    target_period_key: tuple[int, int, str],
+) -> None:
+    """Refuse a restamped candidate that would outrank newer truthful data.
+
+    A TY2020 cell stamped 2023 beats a truthful TY2021 fact of the same
+    target shape on the stamp alone, and the newer data would drop silently.
+    A truthful fact dated from the year after the restamp's data year up to
+    its stamp is shadowed; only candidates eligible at the target period
+    count. None exists on the pinned feed: the ty2020 W-2 twins sit at the
+    data year, not after it. State AGI bands carry their period in the
+    selection key and compete as whole vintages per state and measure
+    (microcosm#940), so they are compared at that grain.
+    """
+
+    eligible = [
+        (_restamp_shadow_key(key, reference), period_key, source_record_id)
+        for key, period_key, _, source_record_id, reference in candidates
+        if _not_after_target_period(period_key, target_period_key)
+    ]
+    restamped_keys: dict[tuple[str, ...], list[SourceVintageCorrection]] = {}
+    for key, _, source_record_id in eligible:
+        restamp = restamps.get(source_record_id)
+        if restamp is not None:
+            restamped_keys.setdefault(key, []).append(restamp)
+    if not restamped_keys:
+        return
+    conflicts: list[str] = []
+    for key, period_key, source_record_id in eligible:
+        if source_record_id in restamps or not period_key[0]:
+            continue
+        year = period_key[1] // 100
+        for restamp in restamped_keys.get(key, ()):
+            if restamp.data_year < year <= restamp.stamped_year:
+                conflicts.append(
+                    f"{restamp.source_record_id} ({restamp.label}) would outrank "
+                    f"{source_record_id} ({year})"
+                )
+    if conflicts:
+        raise RestampShadowsNewerVintageError(tuple(sorted(conflicts)))
+
+
+def _restamp_shadow_key(key: tuple[str, ...], reference: object) -> tuple[str, ...]:
+    """The key two candidates must share for one to shadow the other.
+
+    Latest-vintage selection compares candidates per key. A state AGI band's
+    key ends in its period, and :func:`_with_one_state_agi_band_vintage` then
+    keeps one whole vintage per state and measure, so a restamped band can
+    displace a truthful band of another period and other bounds.
+    """
+
+    metadata = getattr(reference, "metadata", None) or {}
+    if metadata.get(_SOI_STATE_AGI_BAND_REBASE_FLAG) == "true":
+        return ("state_agi_band", *_state_agi_band_key(metadata))
+    return key
 
 
 def _exclusion_vintage_bypasses(
@@ -3014,6 +2569,56 @@ def _period_free_source_record_id(source_record_id: str) -> str:
     return _normalized_record_set_id(source_record_id)
 
 
+class MissingSoiSourceColumnError(ValueError):
+    """A congressional-district fact of a listed measure names no IRS column."""
+
+
+def _is_source_column_concept_exclusion(fact: object) -> bool:
+    """Whether an SOI fact reads a column its measure id does not mean.
+
+    A congressional-district fact of a measure the register lists must name
+    its column: without one the exclusion could not tell a mislabeled column
+    from a corrected one, so the compile refuses instead of guessing.
+    """
+    if _source_name(fact) != "irs_soi":
+        return False
+    measure_id = _measure_id(fact)
+    if measure_id not in {
+        measure for measure, _ in US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS
+    }:
+        return False
+    column = _str_at(fact, "layout", "source_column_id")
+    if not column:
+        # Any congressional-district package, whatever its data vintage: the
+        # same family match as every other district guard (microcosm#1244).
+        if _is_soi_congressional_district_record_set(fact):
+            raise MissingSoiSourceColumnError(
+                f"{_source_record_id(fact)} is a congressional-district "
+                f"{measure_id} fact with no layout.source_column_id, so "
+                "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS cannot tell which "
+                "IRS column it reads (microcosm#1038)."
+            )
+        return False
+    return (measure_id, column) in US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS
+
+
+def _without_source_column_concept_exclusions(
+    facts: tuple[object, ...],
+) -> tuple[object, ...]:
+    """Drop facts read from a listed column, before the district crosswalk.
+
+    The crosswalk sums several source districts into one current district and
+    keeps one contributor's layout, so the column check must see each source
+    fact: afterwards an excluded contribution could inherit a corrected
+    column, and a fact with no column could hide behind one that has it.
+    Raises ``MissingSoiSourceColumnError`` for a listed district fact with no
+    column.
+    """
+    return tuple(
+        fact for fact in facts if not _is_source_column_concept_exclusion(fact)
+    )
+
+
 def _is_all_vintage_support_exclusion(source_record_id: str) -> bool:
     return _period_free_source_record_id(source_record_id) in (
         _period_free_source_record_ids(US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS)
@@ -3074,18 +2679,6 @@ def _is_soi_congressional_district_record_set(fact: object) -> bool:
     return (
         _soi_record_set_family(_str_at(fact, "layout", "record_set_id"))
         == "congressional_district"
-    )
-
-
-def _is_soi_cd_premium_tax_credit_amount_conflict(
-    fact: object, *, measure_id: str
-) -> bool:
-    # The SOI CD A85530 amount is not the same gross annual PTC control used by
-    # assigned_aca_ptc. Keep Historic Table 2 national/state PTC amount controls
-    # until Ledger has an explicit CD reconciliation for this concept.
-    return (
-        measure_id == "premium_tax_credit_amount"
-        and _is_soi_congressional_district_record_set(fact)
     )
 
 
@@ -3155,6 +2748,8 @@ def _reference_from_ledger_fact(
         return None
     if _is_all_vintage_support_exclusion(source_record_id):
         return None
+    if _is_source_column_concept_exclusion(fact):
+        return None
     source_name = _source_name(fact)
     if source_name == "irs_soi":
         return _soi_reference_from_fact(
@@ -3216,8 +2811,6 @@ def _soi_reference_from_fact(
         measure_id == "tax_filer_individual_count"
         and geography_level != "congressional_district"
     ):
-        return None
-    if _is_soi_cd_premium_tax_credit_amount_conflict(fact, measure_id=measure_id):
         return None
     variable = SOI_AMOUNT_MEASURE_VARIABLES.get(measure_id)
     is_count = False
@@ -3989,9 +3582,11 @@ def _references_for_target_period(
 def _soi_target_role(fact: object, measure_id: str) -> str:
     # W-2 item facts (generic "amount" measure id, layout-routed via the
     # form_w2_item override) get a named role so target aging can pin them
-    # to the wages series: tips are a W-2 wage component, and the feed's
-    # TY2020 vintage needs the SOI wages actuals as its chain bridge into
-    # the CBO projection years (microcosm#451 item 3).
+    # to the wages series: tips are a W-2 wage component, and the data are
+    # TY2020 (the newest IRS W-2 table), so the SOI wages actuals are the
+    # chain bridge into the CBO projection years (microcosm#451 item 3).
+    # The feed's ty2023 rows restamp the same TY2020 cells; source_vintage
+    # reads them at 2020 before aging.
     if (
         measure_id == "amount"
         and _str_at(fact, "layout", "groupby_dimension")

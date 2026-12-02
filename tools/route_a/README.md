@@ -312,6 +312,35 @@ Every stage runs through the supervisor's admission check and limits:
 | certify | 110 | `RELEASE_RAM_GIB` (example: 50) | 45 | `CERTIFY_WALL_SECONDS` (default: 345600) | 2000000 |
 | publisher preflight | 24 | 16 | 22 | 7200 | 14400 |
 
+The certify stage runs the post-export stages' baseline passes itself and
+their reform passes in a pool of worker processes sized from the machine;
+`MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a number of workers, or
+`serial`) overrides it, and the driver exports it. Each worker is planned
+for the build's recorded batch size: 6 GiB for the 2,000-household batches
+this config sets (`--maximum-microsim-batch-size 2000`), 8 GiB for larger
+ones. On a machine under 16 GiB, certification of such a build refuses to
+start without the variable. The stage's 110 GiB RSS cap counts the workers
+too, and the worker plan is not sized to it. The plan's peak is 6 GiB for
+the certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
+128 GiB build Mac; 16 workers plan 102 GiB, 17 plan 108 GiB). Each worker's
+cap, though, is (0.75 × memory − 6 GiB) ÷ workers, at least 6 GiB, so the
+certifying process's 6 GiB and the workers' caps together come to 75% of the
+machine's memory whatever the worker count. On a machine over about 147 GiB
+that is more than 110 GiB (144 GiB on a 192 GiB machine). Setting
+`MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the formula gives more
+(about 144 GiB and 18 usable cores or more) keeps the plan at 102 GiB or
+less, leaving 8 GiB of the limit for what the plan does not count (17
+workers, at 108 GiB, would leave 2 GiB); workers that grow toward their caps
+can still reach the limit, and the supervisor then stops the stage. Sizing the plan to the stage's limit is
+task 2.6 · 4. The 6 GiB for the certifying process is a plan, not a
+full-size measurement (a 12% subsample at 5,000-household batches gave 4.05
+GiB): the certifying process runs every
+baseline pass before the workers start, and nothing has yet measured what
+those passes leave resident at full size (after a failed shared baseline pass
+it also holds every stage's own baseline values). Each run's manifests record
+it: the `post_export_scoring` `execution` record holds the process's
+footprint when the workers started.
+
 The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for admission and
 retries a supervisor admission race every five minutes. Every config includes
 a 20 GiB disk floor that must persist for 180 seconds before `DISK_FLOOR` kills
@@ -458,9 +487,9 @@ staging run and the build's inside it, so the publisher's staging check reads
 the run that scored what it publishes.
 
 Telemetry is written locally under
-`<release-out>/staging/runs/<run-id>/` and uploaded under `runs/<run-id>/`,
-with `run_manifest.json`, `latest_staging.json` and `runs.json` allowing
-discovery. The base, donor prefetch, offline preflights
+`<release-out>/staging/runs/<run-id>/` and uploaded under `runs/<run-id>/` as
+version 2 staging run files (microcosm#1135); the run's folder and its
+`run_manifest.json` are how it is found. The base, donor prefetch, offline preflights
 and supervisor resource series do not emit these staging records. If uploads
 fail, dashboard visibility is not guaranteed. A staging upload does not publish
 the build or change `releases.json` in `policyengine/populace-us`.

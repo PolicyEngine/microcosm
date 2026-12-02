@@ -13,13 +13,24 @@ import pandas as pd
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.trace import sha256_file
+from microcosm.build.uk_runtime import copy_id_table
+from microcosm.build.uk_runtime.annuity_trust_column import (
+    ANNUITY_AND_TRUST_INCOME_COLUMN,
+)
 from microcosm.build.uk_runtime.birth_month import (
     UK_BIRTH_MONTH_COLUMN,
     uk_months_since_last_birthday,
 )
 from microcosm.build.uk_runtime.council_tax_constants import (
     UK_COUNCIL_TAX_BANDS,
+    UK_COUNCIL_TAX_BANDS_BY_REGION,
     UK_COUNCIL_TAX_PLACEHOLDER_BAND,
+    UK_NATION_BY_REGION,
+)
+from microcosm.build.uk_runtime.frs_area_draw_columns import (
+    FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN,
+    FRS_IMD_DECILE_COLUMN,
+    FRS_IMD_DECILE_UNOBSERVED,
 )
 from microcosm.build.uk_runtime.national_frame import (
     uk_national_frame,
@@ -40,11 +51,15 @@ from microcosm.build.uk_runtime.uc_relationships import frs_uc_claimant_mask
 from microcosm.frame import Frame, WeightKind
 
 __all__ = [
+    "FRS_AREA_CONDITIONING_COLUMNS",
     "FRS_CARE_HELPER_BIT",
     "FRS_CARE_LINE_HOURS",
     "FRS_CARE_RECIPIENTS_COLUMN",
+    "FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN",
+    "FRS_IMD_DECILE_COLUMN",
     "FRS_SPINE_TABLES",
     "FRS_UC_CARER_ELEMENT_COLUMN",
+    "FRS_UC_HOUSING_ELEMENT_COLUMN",
     "OUTPUT_COLUMNS",
     "REGION_MAP",
     "TIME_PERIOD",
@@ -152,6 +167,36 @@ ACCOMMODATION_MAP = {
 COUNCIL_TAX_BAND_MAP = {
     code: band for code, band in enumerate(UK_COUNCIL_TAX_BANDS, start=1)
 }
+
+#: The two household carriers the clone-first spine's area assignment
+#: conditions on (microcosm#931): each household's IMD decile within its own
+#: nation, and whether its council_tax_band is a band the FRS gives it that
+#: its region uses. The root writes them typed (an int64 decile, 0 where none
+#: is observed, since the root refuses NaN; a bool flag); neither is an engine
+#: input, so they leave at the release boundary
+#: (``national_frame.UK_RELEASE_EXPORT_DROPPED_COLUMNS``), and they stay out
+#: of every receipt and of the spine sidecar's nonzero shares. The area
+#: draw reads both here; the conditioned supports carry each area's decile in
+#: a code column of their own (``atomic_area_support.IMD_DECILE_COLUMN``).
+#: The two names live in ``frs_area_draw_columns``, which holds nothing else.
+FRS_AREA_CONDITIONING_COLUMNS = (
+    FRS_IMD_DECILE_COLUMN,
+    FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN,
+)
+#: Each nation's FRS household IMD decile variable (HOUSEHOL IMDE, IMDW, IMDS
+#: and IMDN), by the nation names of ``council_tax_constants``: the
+#: deprivation tenth of the address within that nation's own index, 1 the
+#: most deprived. A household reads its own nation's variable only.
+FRS_IMD_DECILE_COLUMN_BY_NATION: Mapping[str, str] = MappingProxyType(
+    {
+        "ENGLAND": "imde",
+        "WALES": "imdw",
+        "SCOTLAND": "imds",
+        "NORTHERN_IRELAND": "imdn",
+    }
+)
+#: The decile codes; anything else, a blank included, is no observed decile.
+FRS_IMD_DECILES = tuple(range(1, 11))
 
 MARITAL_MAP = {
     1: "MARRIED",
@@ -382,6 +427,16 @@ FRS_CONDITION_LIMITS_COLUMN = "frs_condition_limits_activities"
 FRS_CONDITION_LIMITS_CODES = {1: "A_LOT", 2: "A_LITTLE", 3: "NOT_AT_ALL"}
 FRS_CONDITION_NONE = "NO_CONDITION"
 FRS_CONDITION_NOT_ASKED = "NOT_ASKED"
+
+#: How recent a benefit unit's linked Universal Credit claim is: the completed
+#: calendar months from DWP's claim start (BENEFITS.UCSTART on the claim's UC
+#: row) to the interview (HOUSEHOL.INTDATE), as the start-up period counts
+#: them, or -1 where the unit has no linked claim start (no UC row, or UCSTART
+#: blank). The uc_new_claimant_draw stage orders the new-claimant health
+#: element draw by it (microcosm#1095); it is no engine input and leaves at
+#: the release boundary.
+FRS_UC_CLAIM_MONTHS_COLUMN = "frs_uc_claim_months"
+FRS_UC_CLAIM_MONTHS_NOT_LINKED = -1.0
 #: DWP's carer element on a benefit unit's linked Universal Credit claim:
 #: BENEFITS.UCCAREEL on the UC row, "Weekly Carer Element Amount (Admin UC)"
 #: in SN 9563's UKDA data dictionary, which gives it no value labels. The
@@ -396,6 +451,20 @@ FRS_CONDITION_NOT_ASKED = "NOT_ASKED"
 #: is no engine input and leaves at the release boundary.
 FRS_UC_CARER_ELEMENT_COLUMN = "frs_uc_carer_element"
 FRS_UC_CARER_ELEMENT_CODES = {0: "NONE", 1: "CARER"}
+#: DWP's housing costs element on a benefit unit's linked Universal Credit
+#: claim: BENEFITS.UCHOUSEL on the UC row, "Weekly Housing Element Amount
+#: (Admin UC)" in SN 9563's variable listing, the element in DWP's award
+#: statement for the assessment period that contains the interview (DWP,
+#: Family Resources Survey transformation: integrating administrative data
+#: for benefits, section 4.3.2). It is read only where the claim has a linked
+#: record (UCSTART present), as the carer element is, and gives whether the
+#: statement carries the element: PAID where the amount is positive, NONE
+#: where it is zero. Any other claim is NOT_LINKED, whatever the column
+#: holds. It is the claim's, on the UC row's person, every other person
+#: carrying NOT_LINKED. The uc_housing_costs_claim stage reads it (B1 of
+#: microcosm#1710); it is no engine input and leaves at the release boundary.
+FRS_UC_HOUSING_ELEMENT_COLUMN = "frs_uc_housing_element_status"
+FRS_UC_HOUSING_ELEMENT_CODES = {0: "NONE", 1: "PAID"}
 #: B3 of the November event-data plan's PR3 (microcosm#1095; María's ruling of
 #: 2026-11-11): DWP pays the Universal Credit carer element only for caring at
 #: least 35 hours a week for a severely disabled person, so a linked claim whose
@@ -449,11 +518,11 @@ OWNER_MANAGER_COLUMNS = (
 #: (ITTOIA 2005 s. 717). SPI Table 3.7 counts both as other income (note 6),
 #: so the part they make of private_pension_income is stored apart, in
 #: ANNUITY_AND_TRUST_INCOME_COLUMN, a calibration-only descriptor that the
-#: Table 3.7 other-income measure adds (microcosm#1428 review, finding 1).
+#: Table 3.7 other-income measure adds (microcosm#1428 review, finding 1). The
+#: descriptor's name lives in annuity_trust_column, which holds nothing else,
+#: so the dense measures and the national problem, which read it, key on it
+#: without keying on this module (microcosm#931, ruled 9 Nov (late)).
 FRS_ANNUITY_AND_TRUST_PENSION_TYPES = (4, 5)
-#: The descriptor: each person's annual annuity and trust payments, already
-#: inside private_pension_income. No engine input reads it.
-ANNUITY_AND_TRUST_INCOME_COLUMN = "annuity_and_trust_income"
 #: Each person's company car from the FRS job tab, the four carriers the
 #: company_cars stage reads to set policyengine-uk's company car inputs
 #: (PolicyEngine/uk-autumn-budget-dashboard-2026#316); see
@@ -489,6 +558,7 @@ OUTPUT_COLUMNS = (
     FRS_UC_LCW_STATUS_COLUMN,
     FRS_CONDITION_LIMITS_COLUMN,
     FRS_UC_CARER_ELEMENT_COLUMN,
+    FRS_UC_HOUSING_ELEMENT_COLUMN,
     "uc_is_in_gainful_self_employment",
     "rent_paid_as_boarder",
     "rent_paid_as_lodger",
@@ -563,16 +633,19 @@ OUTPUT_COLUMNS = (
     "widowed_parents_allowance_reported",
     "benunit_id",
     "frs_benunit_capital",
+    FRS_UC_CLAIM_MONTHS_COLUMN,
     "is_married",
     "dependent_children",
     "liable_for_share_of_household_rent",
     "household_id",
     "region",
+    FRS_IMD_DECILE_COLUMN,
     "tenure_type",
     "accommodation_type",
     "num_bedrooms",
     "council_tax_reported",
     "council_tax_band",
+    FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN,
     "council_tax_rebate",
     "council_tax_single_adult_raw",
     "water_and_sewerage_charges",
@@ -691,7 +764,30 @@ def build_uk_frs_spine_frame(
     normalized = {name: _normalize_ids(table) for name, table in tables.items()}
     frame = _assemble_frame(normalized, evidence=evidence)
     validate_uk_national_frame(frame)
+    _require_raw_ids_below_copy_fields(frame)
     return frame
+
+
+def _require_raw_ids_below_copy_fields(frame: Frame) -> None:
+    """Refuse raw ids that reach the first copy-id field (microcosm#931).
+
+    Every copy layer adds its ordinal times a declared radix to its copies'
+    ids, the lowest radix being the reserved ``vintage`` field's, so a raw
+    id (person_id is sernum x 1000 + p) must sit below it.
+    """
+
+    person = frame.table("person")
+    for entity, column in (
+        ("person", "person_id"),
+        ("person", "person_household_id"),
+        ("person", "person_benunit_id"),
+        ("benunit", "benunit_id"),
+        ("household", "household_id"),
+    ):
+        table = person if entity == "person" else frame.table(entity)
+        copy_id_table.require_below(
+            table[column], "vintage", what=f"raw FRS {column} values"
+        )
 
 
 def _artifact_by_table(stage: SourceStageSpec) -> dict[str, Mapping[str, Any]]:
@@ -991,11 +1087,17 @@ def _assemble_frame(
         job=frs["job"],
         benefits=frs["benefits"],
     )
+    pe_benunit[FRS_UC_CLAIM_MONTHS_COLUMN] = frs_uc_claim_months(
+        frs["benefits"], pe_benunit, household
+    )
     pe_person[FRS_UC_LCW_STATUS_COLUMN] = frs_uc_lcw_status(frs["benefits"], pe_person)
     pe_person[FRS_CONDITION_LIMITS_COLUMN] = frs_condition_limits_activities(
         person, adult_record
     )
     pe_person[FRS_UC_CARER_ELEMENT_COLUMN] = frs_uc_carer_element(
+        frs["benefits"], pe_person
+    )
+    pe_person[FRS_UC_HOUSING_ELEMENT_COLUMN] = frs_uc_housing_element_status(
         frs["benefits"], pe_person
     )
     # Every column the LCWRA proxy reads is here after _add_benefits: strict,
@@ -1865,6 +1967,7 @@ def _add_household_columns(
     pe_household["region"] = _map_dictionary_codes(
         household, "gvtregno", REGION_MAP, blank="UNKNOWN"
     )
+    pe_household[FRS_IMD_DECILE_COLUMN] = frs_imd_decile(household)
     pe_household["tenure_type"] = _map_dictionary_codes(
         household, "ptentyp2", TENURE_MAP, blank="RENT_PRIVATELY"
     )
@@ -1876,6 +1979,9 @@ def _add_household_columns(
     pe_household["num_bedrooms"] = _number(household, "bedroom6")
     pe_household["council_tax_reported"] = _positive(household, "ctannual")
     pe_household["council_tax_band"] = frs_council_tax_band(household)
+    pe_household[FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN] = frs_council_tax_band_observed(
+        household
+    )
     pe_household["council_tax_rebate"] = (
         _positive(household, "ctrebamt") * WEEKS_IN_YEAR
     )
@@ -1973,6 +2079,70 @@ def frs_council_tax_band(household: pd.DataFrame) -> pd.Series:
     )
     region = _map_dictionary_codes(household, "gvtregno", REGION_MAP, blank="UNKNOWN")
     return band.mask(region == "NORTHERN_IRELAND", UK_COUNCIL_TAX_PLACEHOLDER_BAND)
+
+
+def frs_council_tax_band_observed(household: pd.DataFrame) -> pd.Series:
+    """Whether each household's ``council_tax_band`` is a band the FRS gives it
+    that its region uses.
+
+    True where ``ctband`` codes a band, as ``frs_council_tax_band`` maps the
+    codes 1-9, that the household's region uses
+    (``UK_COUNCIL_TAX_BANDS_BY_REGION``: A-H in England and Scotland, A-I in
+    Wales). False in Northern Ireland, which pays domestic rates, for any
+    other code, which takes the placeholder band, for a band the region does
+    not use (band I outside Wales), and for a household of no known region
+    (microcosm#931). The band itself is unchanged; the flag tells the
+    survey's band from the placeholder and from a band its region does not
+    hold.
+    """
+
+    # The band each code maps to, by the band's own mapping; an unmapped code
+    # takes the empty string, which no region uses.
+    bands = _map_codes(household, "ctband", COUNCIL_TAX_BAND_MAP, "")
+    region = _map_dictionary_codes(household, "gvtregno", REGION_MAP, blank="UNKNOWN")
+    region_bands = region.map(lambda name: UK_COUNCIL_TAX_BANDS_BY_REGION.get(name, ()))
+    in_region = np.fromiter(
+        (
+            band in allowed
+            for band, allowed in zip(bands.tolist(), region_bands.tolist(), strict=True)
+        ),
+        dtype=bool,
+        count=len(household),
+    )
+    observed = in_region & (region != "NORTHERN_IRELAND").to_numpy(dtype=bool)
+    return pd.Series(observed, index=household.index, dtype=bool)
+
+
+def frs_imd_decile(household: pd.DataFrame) -> pd.Series:
+    """Each household's IMD decile within its own nation: 1-10, else 0.
+
+    The FRS gives the decile of each address on its own nation's index, one
+    variable per nation (``FRS_IMD_DECILE_COLUMN_BY_NATION``); a household
+    reads its own nation's variable, its nation coming from its region. A
+    code outside 1-10, a blank, and a household of no known region carry 0,
+    no observed decile, since the root refuses NaN (microcosm#931). A tab
+    without any of the four variables refuses, naming them, rather than read
+    an absent variable as zeros and so give nobody a decile.
+    """
+
+    missing = [
+        column.upper()
+        for column in FRS_IMD_DECILE_COLUMN_BY_NATION.values()
+        if column not in household.columns
+    ]
+    if missing:
+        raise KeyError(
+            f"The FRS household tab has no {missing} column(s), so the IMD "
+            "decile cannot be set."
+        )
+    region = _map_dictionary_codes(household, "gvtregno", REGION_MAP, blank="UNKNOWN")
+    nation = region.map(UK_NATION_BY_REGION)
+    decile = np.full(len(household), FRS_IMD_DECILE_UNOBSERVED, dtype=np.int64)
+    for name, column in FRS_IMD_DECILE_COLUMN_BY_NATION.items():
+        codes = _raw_number(household, column)
+        rows = ((nation == name) & codes.isin(FRS_IMD_DECILES)).to_numpy(dtype=bool)
+        decile[rows] = codes.to_numpy(dtype=np.float64)[rows].astype(np.int64)
+    return pd.Series(decile, index=household.index, dtype="int64")
 
 
 def _map_codes(
@@ -2569,6 +2739,54 @@ def frs_uc_start_up_period(
     return self_employed & (claim_in_window[person_benunit] | (trade_years < 1))
 
 
+def frs_uc_claim_months(
+    benefits: pd.DataFrame, pe_benunit: pd.DataFrame, household: pd.DataFrame
+) -> np.ndarray:
+    """How recent each benefit unit's linked UC claim is (``FRS_UC_CLAIM_MONTHS_COLUMN``).
+
+    The completed calendar months from DWP's claim start (BENEFITS.UCSTART,
+    kept as ``ucstart_raw``) on the unit's UC row to its interview (INTDATE),
+    as :func:`frs_uc_start_up_period` counts them, and
+    ``FRS_UC_CLAIM_MONTHS_NOT_LINKED`` where the unit has no UC row or its
+    UCSTART is blank. A second UC row on one benefit unit, a UC row whose unit
+    isn't on the spine, and a claim that starts after the interview are
+    refused rather than guessed (microcosm#1095).
+    """
+
+    if "ucstart_raw" not in benefits.columns:
+        raise KeyError(
+            "The UC claim recency carrier needs the FRS column benefits.ucstart."
+        )
+    uc_rows = benefits.loc[
+        _number(benefits, "benefit").isin(BENEFIT_CODES["universal_credit"])
+    ]
+    if uc_rows["benunit_id"].duplicated().any():
+        raise ValueError(
+            "A benefit unit has two FRS UC rows; UCSTART is read as one claim's start."
+        )
+    interview = frs_interview_dates(household)
+    months = completed_months(
+        interview.reindex(uc_rows["household_id"].to_numpy()),
+        parse_frs_uc_claim_start(uc_rows["ucstart_raw"]),
+    )
+    if (months < 0).any():
+        raise ValueError(
+            f"{int((months < 0).sum())} FRS UC claim(s) start after the interview."
+        )
+    benunit_ids = pe_benunit["benunit_id"].to_numpy()
+    absent = ~np.isin(uc_rows["benunit_id"].to_numpy(), benunit_ids)
+    if absent.any():
+        raise ValueError(
+            f"{int(absent.sum())} FRS UC row(s) name a benefit unit the spine does not hold."
+        )
+    by_unit = (
+        pd.Series(months, index=uc_rows["benunit_id"].to_numpy())
+        .reindex(benunit_ids)
+        .to_numpy(dtype=np.float64)
+    )
+    return np.where(np.isnan(by_unit), FRS_UC_CLAIM_MONTHS_NOT_LINKED, by_unit)
+
+
 def frs_uc_lcw_status(benefits: pd.DataFrame, pe_person: pd.DataFrame) -> np.ndarray:
     """Each person's carrier of DWP's limited capability status on a linked UC claim.
 
@@ -2662,6 +2880,52 @@ def frs_uc_carer_element(benefits: pd.DataFrame, pe_person: pd.DataFrame) -> np.
         codes=FRS_UC_CARER_ELEMENT_CODES,
         carrier="UC carer element",
         known="the 0 and 1 the carrier reads",
+        linked_by_start=True,
+    )
+
+
+def frs_uc_housing_element_status(
+    benefits: pd.DataFrame, pe_person: pd.DataFrame
+) -> np.ndarray:
+    """Each person's carrier of DWP's housing costs element on a linked UC claim.
+
+    BENEFITS.UCHOUSEL (``FRS_UC_HOUSING_ELEMENT_COLUMN``) is the weekly housing
+    element in the claim's award statement, on the claim's single UC row, read
+    only where the claim has a linked record (UCSTART, kept as ``ucstart_raw``,
+    present). The UC row's person carries PAID for a positive amount, NONE for
+    zero, or NOT_LINKED for a claim without a linked record or without an
+    amount, as the other admin UC carriers read a blank (the 2024-25 file
+    records one on every linked claim), and every other person NOT_LINKED.
+    A negative amount on a linked claim, a second UC row on one benefit
+    unit, or a UC row whose person isn't on the spine is refused rather
+    than guessed (B1 of microcosm#1710). The refusals count the rows, never
+    naming one.
+    """
+
+    for column in ("uchousel", "ucstart_raw"):
+        if column not in benefits.columns:
+            raise KeyError(
+                "The UC housing element carrier needs the FRS column "
+                f"benefits.{column.removesuffix('_raw')}."
+            )
+    uc_rows = benefits.loc[
+        _number(benefits, "benefit").isin(BENEFIT_CODES["universal_credit"])
+    ]
+    start = pd.Series(uc_rows["ucstart_raw"], dtype="string").str.strip()
+    linked = (start.notna() & (start != "")).to_numpy()
+    amounts = _raw_number(uc_rows, "uchousel").to_numpy(dtype=float)
+    negative = int((linked & (amounts < 0)).sum())
+    if negative:
+        raise ValueError(f"{negative} linked UC claim(s) carry a negative UCHOUSEL.")
+    all_amounts = _raw_number(benefits, "uchousel")
+    paid = all_amounts.where(all_amounts.isna(), (all_amounts > 0).astype(float))
+    return _frs_uc_admin_claim_status(
+        benefits.assign(uchousel_paid=paid),
+        pe_person,
+        column="uchousel_paid",
+        codes=FRS_UC_HOUSING_ELEMENT_CODES,
+        carrier="UC housing element",
+        known="NONE and PAID",
         linked_by_start=True,
     )
 

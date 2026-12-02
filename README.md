@@ -46,15 +46,18 @@ until you restart the kernel, load it by path with
 
 ## Build progress and staging run files
 
-UK build completion automatically exports Orrery execution graphs for viewing
-offline and uploads none. Its staged dataset bundle hands the graph's inputs
-to the emitter for the collector, which builds the Orrery graph files; see
-[graph publication](docs/orrery-publication.md) and
+UK builds write their graph's Orrery inputs (the compiler schema, the
+execution overlay and the upstream files they link) and upload no graph.
+Microcosm makes no Orrery document: the staged dataset bundle hands the
+inputs to the emitter for the collector, which builds the Orrery graph files,
+and staff view them through the run viewer. A build staged only locally has
+no Orrery document until its inputs are submitted; see
+[UK graph inputs](docs/orrery-publication.md) and
 [its status](docs/orrery-publication.md#status).
 
 Supported US and UK build commands start the local emitter as the build's
-child process, with its telemetry, graph-publication and Hugging Face
-hand-over modules. Microcosm depends only on `microcosm-emitter-interface`,
+child process, with its telemetry and Hugging Face hand-over modules.
+Microcosm depends only on `microcosm-emitter-interface`,
 the typed calls a build makes; the emitter itself is installed on its own,
 outside the workspace environment, so an emitter release needs no Microcosm
 change:
@@ -62,7 +65,7 @@ change:
 ```bash
 uv tool install microcosm-emitter   # once per machine
 uv tool upgrade microcosm-emitter   # to take a new release
-microcosm-emitter version           # the installed release; builds need 0.16.0 or later
+microcosm-emitter version           # the installed release; builds need 0.17.0 or later
 ```
 
 The build finds the `microcosm-emitter` command through
@@ -70,13 +73,17 @@ The build finds the `microcosm-emitter` command through
 environment variables and user, so it uses the build's Hugging Face
 credential (`HF_TOKEN`, then `HUGGINGFACE_TOKEN`, then the `hf auth login`
 token). Without the command the build continues with no hosted telemetry and
-no remote staging, and measures no Orrery publication inventory; a UK build given
+no remote staging; a UK build given
 `--staging-read-back` fails at the read-back, and a UK build asked to stage
 its dataset bundle remotely, as it is by default, is refused before it
 starts, since the emitter uploads the bundle. Before it starts the emitter,
 the build reads its version from `microcosm-emitter version` and does not
-start one older than 0.16.0. That release adds collector provenance on a
-promotion or withdrawal, so the emitter submits the `releases.json` the
+start one older than 0.17.0. That release includes
+`parent_build_manifest.json` and `reform_validation.json`, which a release
+publication hands over when the release has them (only some US releases do),
+in the build's `calibration-diagnostics` submission to the collector; 0.16.0
+leaves both out. 0.16.0 added collector provenance
+on a promotion or withdrawal, so the emitter submits the `releases.json` the
 change wrote once it lands; 0.15.0 accepts that provenance but drops it.
 0.15.0 added the setting that switches the Hugging Face module's collector
 submissions on, which every emitter a build starts sets, so staged bundles
@@ -93,20 +100,21 @@ added `microcosm-emitter status`, which the US Modal stage runner runs after
 each stage to record how many telemetry events the stage's emitter left
 undelivered. The release is
 written once, in `packages/microcosm-build/src/microcosm/build/minimum_emitter_version.json`,
-which builds read as package data and the Modal image's install step reads
+which builds read as package data and the install steps of the Modal images
+(the US stage runner's and the UK launcher's, `tools/modal_uk_cut.py`) read
 from the launching checkout. Releases before 0.10.0 send telemetry to the
 collector's Cloud Run address, which changes when the collector moves to
 another Google Cloud project; from 0.10.0 on, releases send to the
-collector's hostname, which stays the same. 0.13.0, 0.14.0, 0.15.0 and 0.16.0
-were each the newest release when practically no machine ran the emitter yet, so
-requiring them cost nothing (see
-[graph publication](docs/orrery-publication.md#emitter-dependency)). The
+collector's hostname, which stays the same. 0.13.0, 0.14.0, 0.15.0, 0.16.0
+and 0.17.0 were each the newest release when practically no machine ran the
+emitter yet, so requiring them cost nothing (see
+[UK graph inputs](docs/orrery-publication.md#emitter-dependency)). The
 build prints the installed and required versions, what it loses and the
-upgrade command, `uv tool install --upgrade 'microcosm-emitter>=0.16.0'`,
+upgrade command, `uv tool install --upgrade 'microcosm-emitter>=0.17.0'`,
 and continues as it does without the command. `uv tool upgrade` keeps any
 version constraint given at install time, such as `==0.7.0`; that
 `uv tool install --upgrade` command replaces it. Microcosm supplies build
-metadata, graph files, staging run files and staged dataset bundles; the
+metadata, the graph's Orrery inputs, staging run files and staged dataset bundles; the
 emitter owns authentication, durable queues and delivery.
 The telemetry module reports live progress to the hosted collector when the
 operator's Hugging Face login is accepted; otherwise it retains the events
@@ -125,7 +133,7 @@ if the emitter cannot be prepared or is missing, its
 `microcosm-emitter version` times out or fails, it is older than the
 minimum, it lists no protocol version 1, its `hello` fails, it exits or
 times out before it is ready, or it starts without its telemetry module.
-Every emitter a build starts (0.16.0 and later, the minimum) reads a given
+Every emitter a build starts (0.17.0 and later, the minimum) reads a given
 collector token, and exits at that point when the collector-token
 variables it inherits (`MICROCOSM_COLLECTOR_TOKEN`,
 `MICROCOSM_COLLECTOR_TOKEN_EXPIRES_AT`, `MICROCOSM_COLLECTOR_ORIGIN`) are set
@@ -147,20 +155,42 @@ make their own attempt ID (see
 [the Modal stage runbook](docs/us-modal-stage-runbook.md#how-a-run-works),
 item 6).
 
-US fiscal refresh builds also write pre-release staging run files **by
-default**. The build hands its progress JSON to the emitter, which commits it
-to `policyengine/populace-us-staging` while the build runs, one commit per
-upload interval (best-effort: no emitter, a missing token or a failed commit
-never fails the build), so every candidate shows up on the staging dashboard
-before it is published. Disable these files with `--no-staging`, or point them
-elsewhere with `--staging-repo-id` / `POPULACE_STAGING_REPO_ID`. An *empty*
-`POPULACE_STAGING_REPO_ID` is ignored rather than read as off, and staging with
-no destination at all is an argparse error. `--no-staging` does not disable
-the local telemetry emitter service.
+US fiscal refresh builds, exact-count builds among them, and their
+certifications also write pre-release staging run files **by default**, in the
+same version 2 format as UK builds (microcosm#1135). The build hands its run
+files to the emitter, which commits them
+to `policyengine/populace-us-staging` when the run starts, when each result
+file is produced and when the run ends; the build's hosted telemetry carries
+its progress in between. Before the build reports how it ended, the emitter
+reads the final commit back (after a SIGTERM or Ctrl-C, only its receipts)
+and the build reports the result to its hosted telemetry as a progress event
+whose details name the check `staging_final_commit` (best-effort: no
+emitter, a missing token, a failed commit or a failed read-back never fails
+the build), so every candidate shows up on the staging dashboard before it is
+published. A SIGTERM during the build closes the staging run as failed and
+the build exits 143; one that arrives while a failing build closes its run, or
+during that final check, only ends that step, and the build keeps its own exit
+status. A build whose release checks fail once its record is written (exit 3)
+closes its run as `blocked`. Disable these files with `--no-staging`, or point
+them elsewhere with `--staging-repo-id` / `POPULACE_STAGING_REPO_ID`. An
+*empty* `POPULACE_STAGING_REPO_ID` is ignored rather than read as off, and
+staging with no destination at all is an argparse error. `--staging-dir` is
+the local root (`<out>/staging` by default): the run's files go to
+`<dir>/runs/<run_id>/`, and without a repository the run is local-only.
+`--no-staging` does not disable the local telemetry emitter service, and a
+staging error only warns: it never stops the build or its hosted telemetry.
 
-The build manifest records what staging did: the run id, the destination, and
-how many files actually reached it, or an explicit `enabled: false` for a
-declared opt-out. `microcosm-publish-release-build` **refuses** a build that
+Each result file the build attaches is one the US build reviewed against
+version 2's content rules (`US_STAGING_RESULT_FILES`): it is staged at
+`runs/<run_id>/artifacts/<name>.json`, and those that hold rows of aggregates
+(per state, age band, program, reform or target) may, within their own size
+limit, up to the emitter's 32 MiB for `calibration_diagnostics`. A file the
+checks refuse stays in the build directory, with a warning.
+
+The build manifest records the run's version 2 delivery summary: the run id,
+the destination, how many files the emitter attempted and committed, and the
+last error, or a disabled summary with its reason for a declared opt-out.
+`microcosm-publish-release-build` **refuses** a build that
 meant to stage and delivered nothing (`--allow-missing-staging` overrides); a
 declared `--no-staging` build publishes without the flag:
 
@@ -170,8 +200,9 @@ python tools/build_us_fiscal_refresh_release.py \
   --out /tmp/microcosm-build
 ```
 
-This writes `progress.json`, `events.ndjson`, `calibration_progress.json`, and
-final candidate diagnostics under `runs/<run_id>/` in the staging repository.
+This writes `run_manifest.json`, `progress.json`, `events.ndjson`,
+`calibration_progress.json` and the candidate's result files under
+`runs/<run_id>/` in the staging repository.
 The build stops once its H5 and its own gates' verdicts are written, at
 `<out>/build_record.json`, so it can be evaluated first; nothing it writes is
 publishable. To publish it, certify it with
@@ -190,7 +221,7 @@ version 2 staging run files to `policyengine/populace-uk-staging` under the
 same switch. The build command also **stages the finished dataset bundle** it built,
 national, dense or exact-count, under `staged/<run_id>/` in the
 private `policyengine/populace-uk-private` repository so the team can inspect
-it without publishing it (the build's emitter uploads it): `releases/` and `latest.json` are untouched, the
+it without publishing it (the build's emitter uploads it): `releases/` and `releases.json` are untouched, the
 release contract is not consulted, and a `releasable: false` size run stages
 like any other. Fetch a bundle with `tools/fetch_uk_staged_dataset.py`;
 re-stage a finished run directory with `tools/stage_uk_rowwise_candidate.py`.
@@ -531,17 +562,21 @@ side of this holds from the US repository's switch commit: Microcosm's US
 change (microcosm#1570) merges straight after that commit.
 
 **Each build is published into its own folder.** The UK national and dense
-releases, each UK local-area release that the registry names, and the US
-releases below
+releases, each UK local-area release that the registry names, the US
+releases below and BE's two releases, `microcosm-be-2025-national` and
+`microcosm-be-2026-national`
 (`microcosm.data.contract.publishes_to_build_folder`) hand each build to the
 separately installed emitter, whose release writer puts it in
 `releases/<release>/<build>/` and records it in the repository's
 `releases.json`, the only record of each release's builds and which one is
 current, in one commit. A UK build is the calibration attempt id; a US build
-keeps its `populace-us-2024-…` build ID. Both manifests name the release and
+keeps its `populace-us-2024-…` build ID; a BE build keeps the ID BE's builder
+gives it (`microcosm-be-<year>-chronicle-<commit>-<time>`). Both manifests name the release and
 the build as strings; the release manifest records `built_at`,
-`built_with_model_package` and `built_with_core_package` at its top level and
-each file's `role`, and pins no revision. Nothing is tagged and no pointer
+`built_with_model_package` and `built_with_core_package` at its top level
+(a BE build, which runs on the Axiom rules engine and EUROMOD, records its
+engines in its build manifest instead) and each file's `role`, and pins no
+revision. Nothing is tagged and no pointer
 file is written:
 
 ```bash
@@ -551,8 +586,9 @@ uv run microcosm-publish-release-build releases/<release> \
   --repo-id <repository> --promote
 ```
 
-`<repository>` is `policyengine/populace-uk-private` or
-`policyengine/populace-us`. The first command publishes a build, and makes it
+`<repository>` is `policyengine/populace-uk-private`,
+`policyengine/populace-us`, or BE's private release repository, which BE's
+`release_contract.json` names. The first command publishes a build, and makes it
 current with `--make-current`; the second makes a published build current. A
 build counts as current only when the emitter's receipt is `published` and
 names it as `current`. The emitter changes no current build while any
@@ -686,17 +722,18 @@ only its tag, so existing builds' references keep working.
 read: at `main` from `releases/<release>/<build>/`, or at the tag from
 `releases/<id>/`.
 
-**No release publishes with tags.** `microcosm-publish-release` (and
-`tools/publish_release.sh`, a thin wrapper that passes every argument straight
-through) refuses every release that publishes into build folders and any
-repository that has `releases.json`, so it publishes no UK or US release.
-The UK repository's switch moved the June 2023 build, which `latest.json`
-named, into its own folder as the only and current build of release
-`populace-uk-2023`; `microcosm.data.load("uk", 2023)` reads it there, and no
-new builds publish to that release. `populace-uk-<year>-<tier>-k<N>` releases
-have no publication path in the UK repository since its switch: the emitter
-command takes only the releases above, and the tagged publisher refuses
-a repository that has `releases.json`. A US annual-projection build publishes
+**No release publishes with tags.** Every release that
+`publishes_to_build_folder` names publishes each build into its own folder
+with `microcosm-publish-release-build`, and no other release publishes. The
+tagged publisher,
+`microcosm-publish-release`, which committed, tagged and wrote `latest*.json`
+pointer files on the Hub directly, has been removed, with
+`tools/publish_release.sh`. The UK repository's switch moved the June 2023
+build, which `latest.json` named, into its own folder as the only and current
+build of release `populace-uk-2023`; `microcosm.data.load("uk", 2023)` reads it
+there, and no new builds publish to that release.
+`populace-uk-<year>-<tier>-k<N>` releases have no publication path: the
+emitter command takes only the releases above. A US annual-projection build publishes
 into `microcosm-us-2024-annual`, carrying its base national build's files
 ([the annual guide](docs/us-annual-static-aging.md)); its base is a
 calibrated national build, not yet a source enrichment. An annual projection
@@ -704,76 +741,26 @@ of an ACS local-area build publishes into `microcosm-us-2024-local-annual`,
 carrying its base local build's files
 ([the local projection guide](docs/us-local-annual-projection.md)).
 
-**The switch.** `microcosm.build.build_folder_switch` moves a repository over,
-once, in two steps, and a third step later deletes what the old layout left
-on `main`. Each step only reads the repository and prints, as JSON, what it
-would do, unless given `--write`:
-
-```bash
-# 1. Copy each tagged build into its folder, one commit per build; run it
-#    again later to copy builds published since. Hugging Face copies the
-#    large (LFS) files on its own servers.
-uv run python -m microcosm.build.build_folder_switch copy <owner/repository> \
-  [--include <tag>=<release>] [--exclude <tag>] [--write]
-# 2. In one commit, write releases.json and delete every latest*.json file.
-uv run python -m microcosm.build.build_folder_switch switch <owner/repository> \
-  [--include <tag>=<release>] [--exclude <tag>] \
-  [--retire-pointer <latest file>] [--current <release>=<build>] \
-  [--default <release>] [--finished-branch <release-staging/ branch>] [--write]
-# 3. Later, in one commit, delete the old layout's files from main.
-uv run python -m microcosm.build.build_folder_switch delete-old-layout \
-  <owner/repository> [--write]
-```
-
-Run the switch step only while nobody publishes to the repository, and give
-it the same `--include` and `--exclude` options as the copy step.
-
-The copy step moves every tag of a release that publishes into build folders
-whose manifest names that tag, and each release-per-build tag that
-`--include` names (the June 2023 UK release, or a US release), and refuses a
-build any of whose files does not match its manifest, or whose release, build
-or role the emitter interface refuses; it reports both without `--write`. It
-also copies the files a build's checksum ledger records but its manifest
-doesn't declare (each US ACS local-area build has six), checked against the
-ledger, and a manifest that declares its own `build_manifest.json` (the US
-SPM builds') declares the rewritten one. The
-switch refuses unless every such build's folder holds exactly its copied
-files, every pointer file's build moves or `--retire-pointer` deletes that
-pointer file, no other build folder is on `main`, the repository's tags did
-not change while it read them, no `release-staging/` branch shows a tagged
-publication in progress, and the emitter interface's checks pass. A
-`release-staging/` branch that a finished publication left behind is
-accepted when `--finished-branch` names it, its build is tagged and the commit
-it names is on `main`; the branch stays where it is. The publisher makes no
-branch for a build that is already tagged, but one older than 2026-09-23
-(`7053b9173`) did when retrying such a build, which looks the same while it
-runs (the US leftover branch is one), so name a branch only while nobody
-publishes. Each build keeps the date of its
-tagged commit as `published_at`, and each pointer file's build becomes its
-release's current build.
-
-After the switch, `main` still holds the tagged layout's files: those each
-tagged build overwrote directly in `releases/<release>/`, each
-release-per-build tag's `releases/<tag>/` folder (every US build, the June
-2023 UK build and builds the switch did not move), and the dataset files
-(`.h5`, `.hdf5`, `.npz`) at the repository's root. The `delete-old-layout`
-step deletes all of them in one commit, so build folders and `releases.json`
-are the only layout. It keeps `releases.json`, every build folder it lists,
-the other root files (`.gitattributes`, `README.md`) and every directory
-outside `releases/`, such as the UK repository's `staged/`. It refuses a
-repository without `releases.json` or with a `latest*.json` file, and a build
-folder `releases.json` does not list, which it never deletes. It runs the
-emitter interface's repository check on what remains, and takes none of the
-other steps' options. Every tagged build stays readable at its tag, which is
-where Microcosm's tag references read it, and every deleted file stays in
-`main`'s history at the head the report names; the report lists any deleted
-release-per-build folder that no tag names (`untagged_folders`). Anything
-that reads those paths from `main` stops finding them, so run it only once
-nothing does (the example notebook reads the US dataset through
-`releases.json`).
-The commit removes the files from `main` only: their large (LFS) objects stay
-in the repository's history. A second run finds nothing to delete. The
-module's docstring describes all three steps in full.
+**The switch.** The US, UK and BE repositories each moved once to build
+folders, with a one-time tool: the US and UK repositories' builds from tags,
+BE's from untagged folders on `main`, and all three from `latest*.json`
+pointer files. It copied each build it moved into its folder, then in one
+commit wrote `releases.json` and deleted every pointer file, and later
+deleted the old layout's files from `main`: the files each tagged build
+overwrote directly in
+`releases/<release>/`, each release-per-build or untagged folder
+`releases/<folder>/`, and the dataset files (`.h5`, `.hdf5`, `.npz`) at the
+repository's root. The tool was removed once BE had moved; its last version
+is in Git history at `d3b7f4b4a`. Build folders and `releases.json` are now
+the only layout on each repository's `main`. Every tagged build stays
+readable at its tag, which is where Microcosm's tag references read it, and
+every deleted file stays in `main`'s history, with its large (LFS) objects.
+A moved build's release manifest names where it came from in
+`migrated_from`: its tag, or BE's old untagged folder, with the commit it
+was copied from and the SHA-256 of the manifest it was rewritten from. A
+moved BE build's folder holds no dataset; its manifest lists the files the
+folder holds and keeps its old `artifacts` map as `unpublished_artifacts`
+([the release contract](docs/release-contract.md), C1).
 
 `microcosm-publish-release-build` publishes only the two manifests, the
 artifacts the release manifest declares and the checksum ledger. The US
@@ -881,8 +868,9 @@ which writes the build's own files to `<out>/build/`, and records in
 directory certification places it in, `<out>/releases/microcosm-us-2024-national/`,
 the command that certifies it, `publish_command`, `promote_command` and
 `promotion`, a sentence saying that promoting makes the build the US default. The launcher runs
-neither command (`automatic_publish: false`, `makes_current: false`), and it
-forces `--no-staging`, so the build sends no staging run files.
+neither command (`automatic_publish: false`, `makes_current: false`). The
+build and its certification stage like any other US build, under the build's
+ID; the launcher's `--no-staging` passes the opt-out on.
 `publish_command` lists the build in the national release without making it
 current; until `promote_command` makes it current, it loads only by name,
 with `microcosm.data.load("us", build="<build>")`.
@@ -901,19 +889,13 @@ with the evidence contract, which refuses a build in the certified shape; the
 certified contract refuses the evidence shape, so an evidence build can't be
 published into the national release. The evidence release is never the
 repository's default, so `microcosm.data.load("us")` never loads its builds.
-Its current build in `releases.json` takes the place of `latest-evidence.json`.
-The US switch deleted every `latest*.json` file, so
-`microcosm.data.latest_evidence_release`, which still reads
-`latest-evidence.json`, finds no pointer in the US repository.
+Its current build in `releases.json` took the place of `latest-evidence.json`,
+which the US switch deleted with every other `latest*.json` file.
 
-The tagged publisher posts a Slack alert when it moves `latest.json`, and only
-when the channel's incoming-webhook URL is set (`SLACK_WEBHOOK_POPULACE_US`,
-`SLACK_WEBHOOK_POPULACE_UK`), which `tools/publish_release.sh` loads from
-`tools/release.env` and warns about when neither is set. It publishes no UK or
-US release since the two repositories' switches, so no publication reads
-either variable: the calibration diagnostics dashboard posts every UK and US
-release alert from changes to `releases.json`. `tools/release.env` still
-holds the UK release key below; create it once on the build machine:
+No release command posts a Slack alert: `microcosm-publish-release-build`
+sends none, and the calibration diagnostics dashboard posts release alerts
+from changes to `releases.json`. `tools/release.env` holds the UK release key
+below; create it once on the build machine:
 
 ```bash
 cp tools/release.env.example tools/release.env   # then fill in the values

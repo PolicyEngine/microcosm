@@ -106,7 +106,16 @@ and its own WAS financial draws before the LISA draw.
    weight each person carries. Predictors: five age groups (the public file has
    five-year age bands only), the logarithm of the person's earnings, household
    net income, gross financial wealth, cash ISA, stocks-and-shares ISA and
-   savings, private renting, sex and the number of children. The intercept is
+   savings, private renting, sex and the number of children. Household net
+   income is the `was_wealth` predictor: WAS `DVTotinc_bhcR8` (net regular
+   income before housing costs, less council tax) on the donor, and on the
+   recipient the engine's closest concept, policyengine-uk's HBAI net income
+   before housing costs and before negative incomes are reset to zero
+   (microcosm#931). The two are close but not the same: the recipient's also
+   counts HBAI's in-kind items, such as free school meals and the free TV
+   licence's value, and the Warm Home Discount, and how WAS treats pension
+   contributions, maintenance paid and negative incomes is not verified.
+   The intercept is
    unpenalised, so the model's weighted mean probability on the donor equals the
    donor's weighted ownership share. A recipient aged 18 or over holds when a
    uniform keyed on the person id falls below their probability, so adding or
@@ -139,7 +148,7 @@ financial wealth. LISAs are not inside `savings` (savings accounts),
 `cash_isa`, `stocks_and_shares_isa` or `corporate_wealth`. The LISA columns are
 a detail of gross financial wealth: they must never be added to it, to
 `savings`, or to the ISA columns. The engine's `total_wealth` does not read
-`gross_financial_wealth`. On policyengine-uk 2.177.7 the means tests of
+`gross_financial_wealth`. On policyengine-uk 2.180.0 the means tests of
 Universal Credit, Housing Benefit, Pension Credit, income-based ESA and JSA and
 Income Support count a LISA at its surrender value
 (`lifetime_isa_countable_capital`: the balance less the withdrawal charge below

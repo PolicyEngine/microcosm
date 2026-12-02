@@ -6,8 +6,11 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import time
+import weakref
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +24,7 @@ import pytest
 from hypothesis import strategies as st
 
 from microcosm.build.gates import single_record_concentration, tail_concentration_gate
+from microcosm.build.staging_v2 import disabled_staging_delivery
 from microcosm.build.us_runtime import h5_io as builder_h5_io
 from microcosm.build.us_runtime.input_mass import UsLine32Carriers
 from microcosm.calibrate import (
@@ -33,7 +37,13 @@ from microcosm.calibrate import (
     calibrate,
 )
 from microcosm.data.stored_inputs import register_sha256
-from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+from microcosm.frame import (
+    EntitySchema,
+    Frame,
+    SharedColumnChangedError,
+    WeightKind,
+    Weights,
+)
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
     published_json_schema_errors,
@@ -41,6 +51,17 @@ from test_support.microcosm_diagnostics.json_schema import (
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
+
+
+@pytest.fixture(autouse=True)
+def _serial_post_export_scoring(monkeypatch):
+    """Certification here runs with the post-export scorer stood in for, or
+    with its body stubbed, so none of these tests sizes a worker pool from
+    the machine it runs on: certification refuses a machine with no room for
+    one worker unless MICROCOSM_POST_EXPORT_WORKERS names a count or serial,
+    and the stand-in scorer is the serial one (pooled scoring is the default,
+    tracker task 1.4 · 7)."""
+    monkeypatch.setenv("MICROCOSM_POST_EXPORT_WORKERS", "serial")
 
 
 def _load_builder_module():
@@ -775,7 +796,7 @@ def test_a_build_that_failed_its_release_gates_exits_3(monkeypatch, capsys) -> N
     assert issubclass(builder._BuildFailedReleaseGatesError, RuntimeError)
 
     def failed(argv=None):
-        raise builder._BuildFailedReleaseGatesError("Release gates failed: ctc failed")
+        raise builder._BuildFailedReleaseGatesError(["ctc failed"])
 
     monkeypatch.setattr(builder, "main", failed)
     with pytest.raises(SystemExit) as exited:
@@ -2821,15 +2842,19 @@ def test_builder_gate_failed_base_pool_override_is_explicit(capsys) -> None:
     assert "requires --base-h5" in capsys.readouterr().err
 
 
-def test_builder_exact_k_requires_pointer_suppression(capsys) -> None:
+def test_builder_exact_k_stages_unless_opted_out() -> None:
+    """Version 2 runs write no pointer file, so --exact-k needs no --no-staging."""
     builder = _load_builder_module()
     argv = _exact_k_builder_argv("20000")
+    assert builder._parse_args(argv).no_staging is True
     argv.remove("--no-staging")
 
-    with pytest.raises(SystemExit):
-        builder._parse_args(argv)
+    try:
+        parsed = builder._parse_args(argv)
+    except SystemExit:
+        pytest.fail("--exact-k still requires --no-staging")
 
-    assert "ExactKPointerSuppressionError" in capsys.readouterr().err
+    assert parsed.no_staging is False
 
 
 def test_builder_pool_release_identity_is_manifest_authenticated() -> None:
@@ -3281,6 +3306,22 @@ def test_frozen_support_selection_is_followed_by_weeks_unemployed_regate() -> No
     assert "Post-selection weeks-unemployed input signal failed" in source
 
 
+def test_sipp_person_file_read_covers_every_donor_table_column() -> None:
+    builder = _load_builder_module()
+
+    columns = builder._SIPP_2023_DONOR_SOURCE_COLUMNS
+
+    assert len(columns) == len(set(columns))
+    for donor_columns in (
+        builder.SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
+        builder.SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
+        builder.SIPP_HEAD_START_SOURCE_COLUMNS,
+        builder.SIPP_VEHICLE_SOURCE_COLUMNS,
+        builder.SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+    ):
+        assert set(donor_columns) <= set(columns)
+
+
 def test_sipp_vehicle_donor_override_parses(monkeypatch) -> None:
     builder = _load_builder_module()
     monkeypatch.setattr(
@@ -3587,7 +3628,6 @@ def test_maximum_microsim_batch_size_defaults_and_overrides(monkeypatch) -> None
 def test_staging_repo_can_default_from_environment(monkeypatch) -> None:
     builder = _load_builder_module()
     monkeypatch.setenv("POPULACE_STAGING_REPO_ID", "policyengine/populace-us-canary")
-    monkeypatch.setenv("POPULACE_STAGING_PREFIX", "candidate-runs")
     monkeypatch.setattr(
         sys,
         "argv",
@@ -3603,13 +3643,13 @@ def test_staging_repo_can_default_from_environment(monkeypatch) -> None:
     args = builder._parse_args()
 
     assert args.staging_repo_id == "policyengine/populace-us-canary"
-    assert args.staging_prefix == "candidate-runs"
+    # Version 2 runs are always under runs/, so no prefix is read.
+    assert not hasattr(args, "staging_prefix")
 
 
 def test_empty_staging_environment_does_not_disable_staging(monkeypatch) -> None:
     builder = _load_builder_module()
     monkeypatch.setenv("POPULACE_STAGING_REPO_ID", "")
-    monkeypatch.setenv("POPULACE_STAGING_PREFIX", "   ")
     monkeypatch.setattr(
         sys,
         "argv",
@@ -3625,7 +3665,6 @@ def test_empty_staging_environment_does_not_disable_staging(monkeypatch) -> None
     args = builder._parse_args()
 
     assert args.staging_repo_id == builder.STAGING_REPO_ID
-    assert args.staging_prefix == builder.DEFAULT_STAGING_PREFIX
 
 
 def test_env_default_treats_blank_as_unset_and_trims(monkeypatch) -> None:
@@ -4072,7 +4111,9 @@ def test_restated_eitc_child_upper_bounds_are_refused_outright() -> None:
         builder._assert_supported_ledger_filter_metadata(specs[:1])
 
 
-def test_restated_eitc_child_comparison_never_guesses_an_upper_reading() -> None:
+def test_restated_eitc_child_comparison_never_guesses_an_upper_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Dropping ``upper`` from the refused sides must not reopen a guess.
 
     The comparison reads only lower and exact restatements. If a later edit
@@ -4082,8 +4123,14 @@ def test_restated_eitc_child_comparison_never_guesses_an_upper_reading() -> None
     compiled ``0``).
     """
 
+    from microcosm.build.us_runtime import ledger_filter_rules
+
     builder = _load_builder_module()
-    builder.RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES = frozenset()
+    # The comparison reads the refused sides where the rules live
+    # (us_runtime.ledger_filter_rules, microcosm#1728), so the edit goes there.
+    monkeypatch.setattr(
+        ledger_filter_rules, "RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES", frozenset()
+    )
     metadata = _soi_band_metadata(
         ledger_filter_eitc_child_count="0",
         **{_RESTATED_EITC_CHILDREN_UPPER: "0"},
@@ -4275,7 +4322,9 @@ def _ssa_age_band_metadata(**overrides: str | None) -> dict[str, str]:
     return metadata
 
 
-def test_restated_age_bounds_pass_the_guard_only_where_they_agree() -> None:
+def test_restated_age_bounds_pass_the_guard_only_where_they_agree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A restated age bound equal to the compiled one is ignorable, so accepted.
 
     The Ledger stamp restates a fact's ``age >= a`` / ``age < b`` rows as
@@ -4325,8 +4374,10 @@ def test_restated_age_bounds_pass_the_guard_only_where_they_agree() -> None:
         assert builder._unsupported_soi_ledger_filters(spec.metadata) == ()
 
     # Non-vacuity: with the concept unnamed, the same specs get the bare-key
-    # refusal every one of them got before this rule.
-    del builder.RESTATED_LEDGER_FILTER_CONCEPTS["age"]
+    # refusal every one of them got before this rule. The rules live in
+    # us_runtime.ledger_filter_rules, which every load of the tool shares, so
+    # the entry is removed for this test only (microcosm#1728).
+    monkeypatch.delitem(builder.RESTATED_LEDGER_FILTER_CONCEPTS, "age")
     refused = builder._unsupported_ledger_filter_metadata(specs)
     assert set(refused) == {spec.name for spec in specs}
     assert refused[specs[0].name] == (_RESTATED_AGE_LOWER, _RESTATED_AGE_UPPER)
@@ -7138,7 +7189,6 @@ def _run_green_register_release(
         _check_us_stored_input_evidence,
         stored_input_evidence_manifest_block,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     release_dir = out / "releases" / builder.US_NATIONAL_RELEASE_ID
     # The build's own directory: a build has no tier, so certification places
@@ -7283,7 +7333,12 @@ def _run_green_register_release(
                 def simulate(reform):
                     return SimpleNamespace(calculate=calculate)
 
-            return SimpleNamespace(name=name, simulate=simulate, record=lambda: record)
+            return SimpleNamespace(
+                name=name,
+                simulate=simulate,
+                record=lambda: record,
+                baseline_from_merged_pass=False,
+            )
 
         def finish_consumer(self, scoring):
             captured.setdefault("finished_consumers", []).append(scoring.name)
@@ -7496,9 +7551,8 @@ def _run_green_register_release(
     # not stage, so neither did its certification; the build's block rides
     # inside.
     assert build_manifest["staging"] == {
-        "enabled": False,
-        "reason": "the build did not stage (--no-staging)",
-        "build": {"enabled": False, "reason": "--no-staging"},
+        **disabled_staging_delivery("the build did not stage (--no-staging)"),
+        "build": disabled_staging_delivery("--no-staging"),
     }
     # Beside the build's code, the certification that chose the tier, its
     # commit and what changed since the build's (microcosm#1585 item 11).
@@ -7726,7 +7780,9 @@ def _run_green_register_release(
         evidence_tier=False,
     )
     assert failures == []
-    assert set(bound.values()) <= set(_release_manifest_release_artifacts(release_dir))
+    assert set(bound.values()) <= set(
+        _declared_artifacts_in_build_directory(release_dir)
+    )
     assert not list(release_dir.glob("final_household_weight*"))
 
 
@@ -8142,7 +8198,20 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             run_id = "live-telemetry-test"
             repo_id = "policyengine/populace-us-staging"
             uploads_succeeded = 3
-            staging_bundle = object()
+            staging_bundle = SimpleNamespace(
+                delivery_summary={
+                    "contract_version": 2,
+                    "enabled": True,
+                    "mode": "local_and_remote",
+                    "run_id": "live-telemetry-test",
+                    "configured_repository": "policyengine/populace-us-staging",
+                    "upload_attempts": 3,
+                    "upload_successes": 3,
+                    "read_back": "not_requested",
+                    "last_error_code": None,
+                    "opt_out_reason": None,
+                }
+            )
             staging_opt_out_reason = None
 
             def stage(self, stage, **details):
@@ -9054,16 +9123,40 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         lambda path: pd.DataFrame(),
     )
 
-    def fake_load_sipp_financial_asset_donor(
+    class FakeSippDecemberPersonRows:
+        pass
+
+    def fake_read_sipp_december_person_rows(
         path,
         *,
+        columns,
         expected_sha256=None,
         expected_size_bytes=None,
     ):
-        captured["sipp_financial_asset_donor_path"] = path
-        captured["sipp_financial_asset_donor_sha256"] = expected_sha256
-        captured["sipp_financial_asset_donor_size_bytes"] = expected_size_bytes
-        return pd.DataFrame()
+        captured.setdefault("sipp_person_file_reads", []).append(
+            {
+                "path": path,
+                "columns": tuple(columns),
+                "sha256": expected_sha256,
+                "size_bytes": expected_size_bytes,
+            }
+        )
+        person_rows = FakeSippDecemberPersonRows()
+        captured["sipp_person_rows_reference"] = weakref.ref(person_rows)
+        return person_rows
+
+    def fake_sipp_donor_builder(donor_name):
+        def build_donor(person_rows, **options):
+            captured.setdefault("sipp_donor_builds", []).append(
+                (
+                    donor_name,
+                    person_rows is captured["sipp_person_rows_reference"](),
+                    options,
+                )
+            )
+            return pd.DataFrame()
+
+        return build_donor
 
     monkeypatch.setattr(
         builder,
@@ -9072,9 +9165,21 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
     monkeypatch.setattr(
         builder,
-        "load_sipp_2023_financial_asset_donor",
-        fake_load_sipp_financial_asset_donor,
+        "read_sipp_december_person_rows",
+        fake_read_sipp_december_person_rows,
     )
+    for builder_name, donor_name in (
+        ("build_sipp_2023_financial_asset_donor", "financial_assets"),
+        ("build_sipp_2023_ssi_disability_donor", "ssi_disability"),
+        ("build_sipp_2023_head_start_donor", "head_start"),
+        ("build_sipp_2023_vehicle_donor", "vehicles"),
+        ("build_sipp_2023_voluntary_filing_donor", "voluntary_filing"),
+    ):
+        monkeypatch.setattr(
+            builder,
+            builder_name,
+            fake_sipp_donor_builder(donor_name),
+        )
 
     def fake_with_scf_wealth_inputs(
         frame, *, seed, time_period, scf_donor, sipp_donor=None
@@ -9139,17 +9244,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ),
     )
 
-    def fake_load_sipp_vehicle_donor(
-        path,
-        *,
-        expected_sha256=None,
-        expected_size_bytes=None,
-    ):
-        captured["sipp_vehicle_donor_path"] = path
-        captured["sipp_vehicle_donor_sha256"] = expected_sha256
-        captured["sipp_vehicle_donor_size_bytes"] = expected_size_bytes
-        return pd.DataFrame()
-
     def fake_with_sipp_vehicle_inputs(frame, *, seed, time_period, sipp_donor):
         captured["sipp_vehicle_stage_called"] = True
         captured["sipp_vehicle_seed"] = seed
@@ -9165,11 +9259,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     monkeypatch.setattr(
         builder,
-        "load_sipp_2023_vehicle_donor",
-        fake_load_sipp_vehicle_donor,
-    )
-    monkeypatch.setattr(
-        builder,
         "with_us_sipp_vehicle_inputs",
         fake_with_sipp_vehicle_inputs,
     )
@@ -9178,19 +9267,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "us_sipp_vehicles_signal_gate",
         fake_sipp_vehicles_signal_gate,
     )
-
-    def fake_load_ssi_disability_donor(
-        path,
-        *,
-        expected_sha256=None,
-        expected_size_bytes=None,
-        time_period=2024,
-    ):
-        captured["ssi_disability_donor_path"] = path
-        captured["ssi_disability_donor_sha256"] = expected_sha256
-        captured["ssi_disability_donor_size_bytes"] = expected_size_bytes
-        captured["ssi_disability_donor_period"] = time_period
-        return pd.DataFrame()
 
     def fake_with_ssi_disability_criteria(frame, *, seed, time_period, sipp_donor):
         captured["ssi_disability_stage_called"] = True
@@ -9207,11 +9283,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     monkeypatch.setattr(
         builder,
-        "load_sipp_2023_ssi_disability_donor",
-        fake_load_ssi_disability_donor,
-    )
-    monkeypatch.setattr(
-        builder,
         "with_us_ssi_disability_criteria",
         fake_with_ssi_disability_criteria,
     )
@@ -9220,17 +9291,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "us_ssi_disability_criteria_signal_gate",
         fake_ssi_disability_signal_gate,
     )
-
-    def fake_load_sipp_head_start_donor(
-        path,
-        *,
-        expected_sha256=None,
-        expected_size_bytes=None,
-    ):
-        captured["sipp_head_start_donor_path"] = path
-        captured["sipp_head_start_donor_sha256"] = expected_sha256
-        captured["sipp_head_start_donor_size_bytes"] = expected_size_bytes
-        return pd.DataFrame()
 
     def fake_with_sipp_head_start_input(
         frame,
@@ -9255,11 +9315,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     monkeypatch.setattr(
         builder,
-        "load_sipp_2023_head_start_donor",
-        fake_load_sipp_head_start_donor,
-    )
-    monkeypatch.setattr(
-        builder,
         "with_us_sipp_head_start_input",
         fake_with_sipp_head_start_input,
     )
@@ -9274,10 +9329,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         *,
         simulation=None,
         maximum_microsim_batch_size=None,
+        refuse_population_aggregates=None,
     ):
+        captured.setdefault("ssi_uncapped_refusals", []).append(
+            refuse_population_aggregates
+        )
         captured["ssi_uncapped_stage_called"] = True
         captured["ssi_uncapped_batch_size"] = maximum_microsim_batch_size
-        return np.zeros(4, dtype=np.float64)
+        values = np.zeros(4, dtype=np.float64)
+        captured.setdefault("ssi_uncapped_calls", []).append((frame, values))
+        return values
 
     fake_band_targets = {
         "under_18": 1_001_922.0,
@@ -9357,6 +9418,74 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "_ssi_person_uncapped_amount",
         fake_ssi_uncapped_amount,
     )
+
+    # The post-calibration passes reuse the pre-calibration pass records. The
+    # stand-ins keep the frame and values each record was made from, and the
+    # reuse runs its recompute on the frame it was given, as a real reuse
+    # does for changed households, so the assertions below can check which
+    # frame, values and pass function main() wired to each variable.
+    def fake_household_pass_record(frame, values, *, variable, reuse_refused=None):
+        captured.setdefault("household_pass_records", []).append(
+            (variable, frame, values, reuse_refused)
+        )
+        return SimpleNamespace(variable=variable)
+
+    def fake_reuse_household_pass(
+        record,
+        frame,
+        *,
+        recompute,
+        maximum_microsim_batch_size,
+        description,
+        telemetry=None,
+        telemetry_stage="take_up_final_diagnostics",
+        reuse_refused=None,
+    ):
+        captured.setdefault("household_pass_reuses", []).append(
+            (
+                record.variable,
+                frame,
+                maximum_microsim_batch_size,
+                telemetry_stage,
+                reuse_refused,
+            )
+        )
+        values = recompute(frame)
+        # A real reuse also hands the pass a selection of some households.
+        recompute(rerun_selection)
+        captured.setdefault("household_pass_values", {})[record.variable] = values
+        return SimpleNamespace(values=values)
+
+    rerun_selection = SimpleNamespace(name="selection of rerun households")
+
+    def fake_medicaid_person_eligibility(
+        frame,
+        *,
+        simulation=None,
+        maximum_microsim_batch_size=None,
+        refuse_population_aggregates=None,
+    ):
+        values = np.zeros(4, dtype=bool)
+        captured.setdefault("medicaid_eligibility_calls", []).append(
+            (frame, maximum_microsim_batch_size, refuse_population_aggregates)
+        )
+        return values
+
+    monkeypatch.setattr(
+        builder, "_medicaid_person_eligibility", fake_medicaid_person_eligibility
+    )
+
+    # A reason per frame, so the assertions can check which frame's claiming
+    # links each Medicaid record and reuse was judged on.
+    def fake_medicaid_claim_crossing(frame):
+        return f"claim-crossing:{id(frame)}"
+
+    monkeypatch.setattr(
+        builder, "_medicaid_claim_crossing", fake_medicaid_claim_crossing
+    )
+
+    monkeypatch.setattr(builder, "_household_pass_record", fake_household_pass_record)
+    monkeypatch.setattr(builder, "_reuse_household_pass", fake_reuse_household_pass)
     monkeypatch.setattr(builder, "with_us_ssi_take_up", fake_with_ssi_take_up)
     monkeypatch.setattr(builder, "us_ssi_take_up_gate", fake_ssi_take_up_gate)
     # The digest reads the persisted flag column, which the stub above never
@@ -9367,17 +9496,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "_ssi_take_up_assignment_digest",
         lambda frame, *, assignment_priors, prior_basis: "ssi-digest-sentinel",
     )
-
-    def fake_load_voluntary_filing_donor(
-        path,
-        *,
-        expected_sha256=None,
-        expected_size_bytes=None,
-    ):
-        captured["voluntary_filing_donor_path"] = path
-        captured["voluntary_filing_donor_sha256"] = expected_sha256
-        captured["voluntary_filing_donor_size_bytes"] = expected_size_bytes
-        return pd.DataFrame()
 
     def fake_with_voluntary_filing_input(frame, *, seed, time_period, sipp_donor):
         captured["voluntary_filing_stage_called"] = True
@@ -9392,11 +9510,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             details={"checked": True},
         )
 
-    monkeypatch.setattr(
-        builder,
-        "load_sipp_2023_voluntary_filing_donor",
-        fake_load_voluntary_filing_donor,
-    )
     monkeypatch.setattr(
         builder,
         "with_us_voluntary_filing_input",
@@ -9420,6 +9533,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     def fake_with_sipp_tip_inputs(frame, *, seed, time_period, sipp_donor):
         captured["sipp_tip_stage_called"] = True
+        captured["sipp_person_rows_alive_at_tip_stage"] = (
+            captured["sipp_person_rows_reference"]() is not None
+        )
         return frame
 
     def fake_sipp_tips_signal_gate(frame):
@@ -9523,8 +9639,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         seed,
         substitutions=(),
         maximum_microsim_batch_size=None,
+        eligibility_recorder=None,
     ):
         captured["health_stage_events"].append("medicaid")
+        captured["medicaid_first_pass_frame"] = frame
+        if eligibility_recorder is not None:
+            eligibility = np.zeros(4, dtype=bool)
+            captured["medicaid_first_pass_eligibility"] = eligibility
+            eligibility_recorder(frame, eligibility)
         return frame, {}
 
     def fake_medicaid_gate(diagnostics):
@@ -9824,6 +9946,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         reporter_source_ids,
     ):
         captured["final_ssi_diagnostics_called"] = True
+        captured["final_ssi_frame"] = frame
+        captured["ssi_final_uncapped"] = uncapped_ssi
         captured["final_ssi_diagnostics_targets"] = dict(targets)
         captured["final_ssi_diagnostics_assignment_priors"] = dict(assignment_priors)
         captured["final_ssi_diagnostics_prior_basis"] = prior_basis
@@ -9837,8 +9961,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         seed,
         substitutions,
         maximum_microsim_batch_size=None,
+        eligibility=None,
     ):
         captured["final_medicaid_diagnostics_called"] = True
+        captured["final_medicaid_frame"] = frame
+        captured["final_medicaid_eligibility"] = eligibility
         return {}
 
     monkeypatch.setattr(builder, "_with_l0_refit_weights", fake_l0_refit_weights)
@@ -10450,50 +10577,30 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     assert captured["sipp_tip_donor_sha256"] == builder.SIPP_2023_TIP_DONOR_SHA256
     assert captured["sipp_tip_stage_called"] is True
     assert captured["sipp_tip_gate_called"] is True
-    assert captured["sipp_financial_asset_donor_path"] == Path("pu2023.csv")
-    assert (
-        captured["sipp_financial_asset_donor_sha256"]
-        == builder.SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256
-    )
-    assert (
-        captured["sipp_financial_asset_donor_size_bytes"]
-        == builder.SIPP_2023_FINANCIAL_ASSET_DONOR_SIZE_BYTES
-    )
+    assert captured["sipp_person_file_reads"] == [
+        {
+            "path": Path("pu2023.csv"),
+            "columns": builder._SIPP_2023_DONOR_SOURCE_COLUMNS,
+            "sha256": builder.SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
+            "size_bytes": builder.SIPP_2023_FINANCIAL_ASSET_DONOR_SIZE_BYTES,
+        }
+    ]
+    assert captured["sipp_donor_builds"] == [
+        ("financial_assets", True, {}),
+        ("ssi_disability", True, {"time_period": builder.PERIOD}),
+        ("head_start", True, {}),
+        ("vehicles", True, {}),
+        ("voluntary_filing", True, {}),
+    ]
+    assert captured["sipp_person_rows_alive_at_tip_stage"] is False
     assert captured["sipp_scf_wealth_blend_called"] is True
     assert captured["sipp_scf_wealth_blend_gate_required"] is True
-    assert captured["sipp_vehicle_donor_path"] == Path("pu2023.csv")
-    assert (
-        captured["sipp_vehicle_donor_sha256"] == builder.SIPP_2023_VEHICLE_DONOR_SHA256
-    )
-    assert (
-        captured["sipp_vehicle_donor_size_bytes"]
-        == builder.SIPP_2023_VEHICLE_DONOR_SIZE_BYTES
-    )
     assert captured["sipp_vehicle_stage_called"] is True
     assert captured["sipp_vehicle_seed"] == 42
     assert captured["sipp_vehicle_gate_called"] is True
-    assert captured["ssi_disability_donor_path"] == Path("pu2023.csv")
-    assert (
-        captured["ssi_disability_donor_sha256"]
-        == builder.SIPP_2023_SSI_DISABILITY_DONOR_SHA256
-    )
-    assert (
-        captured["ssi_disability_donor_size_bytes"]
-        == builder.SIPP_2023_SSI_DISABILITY_DONOR_SIZE_BYTES
-    )
-    assert captured["ssi_disability_donor_period"] == builder.PERIOD
     assert captured["ssi_disability_stage_called"] is True
     assert captured["ssi_disability_seed"] == 42
     assert captured["ssi_disability_gate_called"] is True
-    assert captured["sipp_head_start_donor_path"] == Path("pu2023.csv")
-    assert (
-        captured["sipp_head_start_donor_sha256"]
-        == builder.SIPP_2023_HEAD_START_DONOR_SHA256
-    )
-    assert (
-        captured["sipp_head_start_donor_size_bytes"]
-        == builder.SIPP_2023_HEAD_START_DONOR_SIZE_BYTES
-    )
     assert captured["sipp_head_start_stage_called"] is True
     assert captured["sipp_head_start_seed"] == 0
     assert captured["sipp_head_start_period"] == builder.PERIOD
@@ -10620,15 +10727,63 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert "final_medicaid_diagnostics_called" not in captured
     else:
         assert captured["final_medicaid_diagnostics_called"] is True
-    assert captured["voluntary_filing_donor_path"] == Path("pu2023.csv")
-    assert (
-        captured["voluntary_filing_donor_sha256"]
-        == builder.SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256
+    # Both pre-calibration passes leave a record of the frame they ran on and
+    # the values they returned; the post-calibration values come from reusing
+    # them on the export frame with the matching pass function; a quarantined
+    # Medicaid evaluation reuses nothing.
+    batch_size = builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
+    (first_ssi_frame, first_ssi_values), *later_ssi_calls = captured[
+        "ssi_uncapped_calls"
+    ]
+    (ssi_record, medicaid_record) = captured["household_pass_records"]
+    assert ssi_record[0] == "uncapped_ssi"
+    assert ssi_record[1] is first_ssi_frame
+    assert ssi_record[2] is first_ssi_values
+    assert ssi_record[3] is None
+    assert medicaid_record[0] == "is_medicaid_eligible"
+    assert medicaid_record[1] is captured["medicaid_first_pass_frame"]
+    assert medicaid_record[2] is captured["medicaid_first_pass_eligibility"]
+    assert medicaid_record[3] == (
+        f"claim-crossing:{id(captured['medicaid_first_pass_frame'])}"
     )
+    export_frame = captured["final_ssi_frame"]
+    reuses = captured["household_pass_reuses"]
+    assert reuses[0][0] == "uncapped_ssi"
+    assert reuses[0][1] is export_frame
+    assert reuses[0][2:] == (batch_size, "take_up_final_diagnostics", None)
+    # The SSI recompute is the SSI pass, run on the export frame.
+    assert len(later_ssi_calls) == 2
+    assert later_ssi_calls[0][0] is export_frame
+    assert later_ssi_calls[1][0] is rerun_selection
+    # The whole export frame keeps the pass's own refusal rule; a selection
+    # of households holds part of the population and refuses aggregates.
+    assert captured["ssi_uncapped_refusals"] == [None, None, True]
     assert (
-        captured["voluntary_filing_donor_size_bytes"]
-        == builder.SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES
+        captured["ssi_final_uncapped"]
+        is captured["household_pass_values"]["uncapped_ssi"]
     )
+    if terminal_mode == "integrity":
+        assert len(reuses) == 1
+        assert "medicaid_eligibility_calls" not in captured
+    else:
+        assert captured["final_medicaid_frame"] is export_frame
+        assert reuses[1][0] == "is_medicaid_eligible"
+        assert reuses[1][1] is export_frame
+        assert reuses[1][2:] == (
+            batch_size,
+            "medicaid_final_diagnostics",
+            f"claim-crossing:{id(export_frame)}",
+        )
+        # The Medicaid recompute is the Medicaid pass, run on the export frame.
+        (export_call, selection_call) = captured["medicaid_eligibility_calls"]
+        assert export_call[0] is export_frame
+        assert export_call[1:] == (batch_size, None)
+        assert selection_call[0] is rerun_selection
+        assert selection_call[1:] == (batch_size, True)
+        assert (
+            captured["final_medicaid_eligibility"]
+            is captured["household_pass_values"]["is_medicaid_eligible"]
+        )
     assert captured["voluntary_filing_stage_called"] is True
     assert captured["voluntary_filing_seed"] == 0
     assert captured["voluntary_filing_gate_called"] is True
@@ -11588,6 +11743,11 @@ def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> N
         def _invalidate_all_caches(self):
             pass
 
+        def get_holder(self, variable):
+            # The batches are checked for population aggregates; this
+            # stand-in computes none.
+            return SimpleNamespace(get_known_periods=lambda: [])
+
     def fake_calculate_array(simulation, variable, *, map_to=None):
         if map_to == "person":
             return np.asarray(
@@ -11912,6 +12072,8 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     simulations = []
     reform_systems = []
     formula_owned_assertions: list[int] = []
+    behavioral_response_checks: list[tuple[object, object, int]] = []
+    shared_baseline_system = SimpleNamespace(name="shared baseline system")
 
     class FakeVariable:
         entity = SimpleNamespace(key="tax_unit")
@@ -11928,6 +12090,7 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
 
     class FakeMicrosimulation:
         default_tax_benefit_system = FakeSystem
+        default_tax_benefit_system_instance = shared_baseline_system
 
         def __init__(self, *, dataset, reform=None, tax_benefit_system=None):
             self.dataset = dataset
@@ -11941,7 +12104,9 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
             tax_unit_ids = (
                 self.dataset["frame"].table("tax_unit")["tax_unit_id"].to_numpy()
             )
-            if self.reform is not None:
+            # A reform engine computes under the reform its system was built
+            # with, as policyengine-us does when given that system alone.
+            if getattr(self.tax_benefit_system, "reform", None) is not None:
                 assert variable == "income_tax"
                 assert kwargs == {}
                 reform_income_tax_by_id = {10: 90.0, 20: 25.0, 30: 40.0}
@@ -11994,6 +12159,12 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     def fake_assert_no_formula_owned_columns(frame_arg):
         formula_owned_assertions.append(frame_arg.n("household"))
 
+    def fake_moved_behavioral_response_parameters(
+        reform_system, baseline_system, period
+    ):
+        behavioral_response_checks.append((reform_system, baseline_system, period))
+        return []
+
     monkeypatch.setitem(
         sys.modules,
         "policyengine_us",
@@ -12010,6 +12181,11 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     monkeypatch.setattr(builder, "_dataset_from_frame", fake_dataset_from_frame)
     monkeypatch.setattr(
         builder, "_make_zero_variable_reform", fake_make_zero_variable_reform
+    )
+    monkeypatch.setattr(
+        builder,
+        "_moved_behavioral_response_parameters",
+        fake_moved_behavioral_response_parameters,
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", (reform_spec,))
     monkeypatch.setattr(builder, "SOI_VARIABLE_MAP", {})
@@ -12076,6 +12252,12 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
         reform_systems[1],
         reform_systems[1],
     ]
+    # Each reform batch engine gets the family system alone, not ``reform=``
+    # as well, which would make policyengine-us clone that system per batch.
+    assert [simulation.reform for simulation in simulations] == [None] * 4
+    assert behavioral_response_checks == [
+        (reform_systems[1], shared_baseline_system, builder.PERIOD)
+    ]
     # Each simulation was released (dataset reference severed), not merely
     # cache-invalidated.
     assert [simulation.dataset for simulation in simulations] == [None] * 4
@@ -12124,6 +12306,7 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
         True,
         False,
     ]
+    assert len(behavioral_response_checks) == 1
     assert [simulation.dataset for simulation in simulations] == [None] * 6
     assert [simulation.cache_invalidations for simulation in simulations] == [0] * 6
     assert (
@@ -13984,7 +14167,6 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
         _check_local_artifact_hashes,
         _check_release_manifest,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     builder = _load_builder_module()
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
@@ -14026,7 +14208,7 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
         "revision": release_id,
         "sha256": hashlib.sha256(holdout_path.read_bytes()).hexdigest(),
     }
-    assert filename in _release_manifest_release_artifacts(release_dir)
+    assert filename in _declared_artifacts_in_build_directory(release_dir)
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
@@ -14046,7 +14228,6 @@ def test_build_manifests_selects_medicare_irmaa_holdout_for_publication(
         _check_local_artifact_hashes,
         _check_release_manifest,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     builder = _load_builder_module()
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
@@ -14089,7 +14270,7 @@ def test_build_manifests_selects_medicare_irmaa_holdout_for_publication(
         "revision": release_id,
         "sha256": hashlib.sha256(holdout_path.read_bytes()).hexdigest(),
     }
-    assert filename in _release_manifest_release_artifacts(release_dir)
+    assert filename in _declared_artifacts_in_build_directory(release_dir)
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
@@ -14181,6 +14362,29 @@ def _write_scf_education_debt_fits(builder, monkeypatch, release_dir, filenames)
         )
 
 
+def _declared_artifacts_in_build_directory(release_dir: Path) -> set[str]:
+    """The files a build's release manifest declares that are in the build's
+    own directory, from which build-folder publication reads them."""
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    return {
+        entry["path"]
+        for entry in manifest["artifacts"].values()
+        if (release_dir / entry["path"]).is_file()
+    }
+
+
+def _declared_artifacts_outside_build_directory(release_dir: Path) -> set[str]:
+    """The files a build's release manifest declares that are not in the
+    build's own directory, which build-folder publication reads from the
+    artifact root."""
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    return {
+        entry["path"]
+        for entry in manifest["artifacts"].values()
+        if not (release_dir / entry["path"]).is_file()
+    }
+
+
 SCF_EDUCATION_DEBT_FIT_ARTIFACT_PATHS = {
     "us_scf_education_debt_fit": "us_scf_education_debt_fit.json",
     "us_scf_education_debt_calibrated_fit": "us_scf_education_debt_calibrated_fit.json",
@@ -14198,10 +14402,6 @@ def test_build_manifests_lists_scf_education_debt_fits_only_with_the_flag(
     from microcosm.data.contract import (
         _check_local_artifact_hashes,
         _check_release_manifest,
-    )
-    from microcosm.data.release import (
-        _release_manifest_release_artifacts,
-        _release_manifest_root_artifacts,
     )
 
     builder = _load_builder_module()
@@ -14224,8 +14424,8 @@ def test_build_manifests_lists_scf_education_debt_fits_only_with_the_flag(
         for key, entry in manifest["artifacts"].items()
         if entry["path"] in filenames
     }
-    published = set(_release_manifest_release_artifacts(release_dir))
-    assert not filenames & set(_release_manifest_root_artifacts(release_dir))
+    published = set(_declared_artifacts_in_build_directory(release_dir))
+    assert not filenames & set(_declared_artifacts_outside_build_directory(release_dir))
     if not flag:
         assert listed == {}
         assert not filenames & published
@@ -14413,7 +14613,6 @@ def test_build_manifests_selects_population_structure_holdout_for_publication(
         _check_local_artifact_hashes,
         _check_release_manifest,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     builder = _load_builder_module()
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
@@ -14467,7 +14666,7 @@ def test_build_manifests_selects_population_structure_holdout_for_publication(
         "revision": release_id,
         "sha256": hashlib.sha256(holdout_path.read_bytes()).hexdigest(),
     }
-    assert filename in _release_manifest_release_artifacts(release_dir)
+    assert filename in _declared_artifacts_in_build_directory(release_dir)
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
@@ -14511,7 +14710,6 @@ def test_build_manifests_binds_gate_evidence_and_the_qrf_tail_register(
         _check_us_stored_input_evidence,
         stored_input_evidence_manifest_block,
     )
-    from microcosm.data.release import _release_manifest_release_artifacts
 
     builder = _load_builder_module()
     receipt = {
@@ -14635,7 +14833,7 @@ def test_build_manifests_binds_gate_evidence_and_the_qrf_tail_register(
     )
     assert contract_failures == []
     assert set(builder.US_RELEASE_GATE_EVIDENCE_FILES.values()) <= set(
-        _release_manifest_release_artifacts(release_dir)
+        _declared_artifacts_in_build_directory(release_dir)
     )
     # ...and its local hash check covers each file: an edited verdict fails.
     for key, filename in builder.US_RELEASE_GATE_EVIDENCE_FILES.items():
@@ -14981,7 +15179,7 @@ def test_gate_evidence_files_are_the_files_their_gates_write() -> None:
         and node.func.id
         in {
             "us_release_input_coverage_gate",
-            "_export_input_mass_gate",
+            "_record_export_input_mass_gate",
             "_record_qrf_tail_concentration_gate",
             "us_reform_coverage_smoke_gate",
             "_record_stored_inputs_gate_evidence",
@@ -15734,9 +15932,7 @@ def test_a_run_without_base_h5_reads_the_national_release_s_current_build(
     monkeypatch, tmp_path
 ) -> None:
     """Without --base-h5 a run starts from the US national release's current
-    build, SHA-verified by the loader: from releases.json once the repository
-    has one, from latest.json until then. The root file stops changing at the
-    switch, since builds in folders write no root files (microcosm#1570)."""
+    build in releases.json, SHA-verified by the loader (microcosm#1570)."""
     import microcosm.data
 
     builder = _load_builder_module()
@@ -15805,8 +16001,6 @@ def test_staging_bundle_defaults_on_and_no_staging_disables_files(
             staging_dir=tmp_path / "stage",
             staging_repo_id=None,
             staging_run_id=None,
-            staging_prefix=args.staging_prefix,
-            staging_upload_interval_seconds=60.0,
             epochs=module.DEFAULT_US_FISCAL_CALIBRATION_EPOCHS,
             dense_default_dataset=False,
         )
@@ -15851,8 +16045,6 @@ def test_build_progress_hands_staging_files_to_the_build_emitter(
         staging_dir=tmp_path / "stage",
         staging_repo_id="policyengine/populace-us-staging",
         staging_run_id=None,
-        staging_prefix="runs",
-        staging_upload_interval_seconds=60.0,
         epochs=module.DEFAULT_US_FISCAL_CALIBRATION_EPOCHS,
         dense_default_dataset=False,
     )
@@ -15860,7 +16052,7 @@ def test_build_progress_hands_staging_files_to_the_build_emitter(
     progress = module._build_progress(
         args, release_root=tmp_path, release_id="rel-1", emitter=emitter
     )
-    progress.stage("target_compilation", force_upload=True)
+    progress.stage("target_compilation")
     progress.fail(RuntimeError("build exploded"))
 
     client = emitter.client
@@ -15881,32 +16073,6 @@ def test_build_progress_hands_staging_files_to_the_build_emitter(
     assert [
         event["status"] for event in emitter.events if event["event_type"] == "run"
     ] == ["failed"]
-
-
-def test_hosted_progress_survives_staging_bundle_failure() -> None:
-    module = _load_builder_module()
-    emitter = _TestEmitter()
-
-    class FailingBundle:
-        def stage(self, *args, **kwargs):
-            raise OSError("staging disk unavailable")
-
-    progress = module._BuildProgress(
-        run_id="rel-1",
-        emitter=emitter,
-        staging_bundle=FailingBundle(),
-    )
-
-    with pytest.raises(OSError, match="staging disk unavailable"):
-        progress.stage("target_compilation", batches=4)
-
-    assert emitter.events == [
-        (
-            "stage",
-            "target_compilation",
-            {"status": "running", "message": None, "batches": 4},
-        )
-    ]
 
 
 def _solver_epoch_events(phase: str, epochs: int) -> list[dict[str, object]]:
@@ -15941,16 +16107,22 @@ def test_us_build_progress_forwards_each_solve_first_final_and_every_tenth_epoch
 
     module = _load_builder_module()
     emitter = _TestEmitter()
-    run_dir = tmp_path / "stage"
-    progress = module._BuildProgress(
-        run_id="rel-1",
-        emitter=emitter,
-        staging_bundle=module.StagingRunBundleWriter(
-            run_id="rel-1",
-            candidate_release_id="rel-1",
-            run_dir=run_dir,
-        ),
-    )
+    try:
+        progress = module._build_progress(
+            SimpleNamespace(
+                no_staging=False,
+                staging_dir=tmp_path / "stage",
+                staging_repo_id=None,
+                staging_run_id=None,
+            ),
+            release_root=tmp_path,
+            release_id="rel-1",
+            emitter=emitter,
+            epoch_every=module.CALIBRATION_EPOCH_EVERY,
+        )
+    except AttributeError as missing:
+        pytest.fail(f"opening a staging run reads a removed option: {missing}")
+    run_dir = tmp_path / "stage" / "runs" / "rel-1"
     solver_reports = [
         *_solver_epoch_events("l0_selection", 25),
         {"kind": "budget_probe", "budget_iteration": 1},
@@ -15976,7 +16148,7 @@ def test_us_build_progress_forwards_each_solve_first_final_and_every_tenth_epoch
     assert [(row["epoch"], row["epochs"], row["loss"]) for row in staged_rows] == [
         (epoch, 25, loss) for _phase, epoch, loss in expected_rows
     ]
-    latest = json.loads((run_dir / "progress.json").read_text())["calibration"]
+    latest = json.loads((run_dir / "progress.json").read_text())["details"]
     assert (latest["epoch"], latest["epochs"], latest["loss"]) == (25, 25, 4.0)
 
 
@@ -16008,8 +16180,6 @@ def test_us_short_run_forwards_each_solve_first_epoch_so_the_epoch_falls_at_the_
         staging_dir=run_dir,
         staging_repo_id=None,
         staging_run_id=None,
-        staging_prefix=module.DEFAULT_STAGING_PREFIX,
-        staging_upload_interval_seconds=60.0,
         epochs=epochs,
         dense_default_dataset=False,
     )
@@ -16030,9 +16200,9 @@ def test_us_short_run_forwards_each_solve_first_epoch_so_the_epoch_falls_at_the_
     ] == [(phase, epoch) for phase in solve_phases for epoch in (1, epochs)]
     staged_epochs = [
         row["epoch"]
-        for row in json.loads((run_dir / "calibration_progress.json").read_text())[
-            "events"
-        ]
+        for row in json.loads(
+            (run_dir / "runs" / "rel-1" / "calibration_progress.json").read_text()
+        )["events"]
     ]
     assert staged_epochs == [1, epochs, 1, epochs]
     refit_first_row = 2
@@ -16066,8 +16236,6 @@ def test_us_build_progress_stride_keeps_long_runs_under_the_row_cap(
         staging_dir=None,
         staging_repo_id=None,
         staging_run_id=None,
-        staging_prefix=module.DEFAULT_STAGING_PREFIX,
-        staging_upload_interval_seconds=60.0,
         epochs=epochs,
         dense_default_dataset=dense_default_dataset,
     )
@@ -16154,6 +16322,319 @@ def test_a_crashed_build_marks_its_staging_run_failed(monkeypatch) -> None:
     assert [str(error) for error in recorded] == ["build exploded"]
 
 
+class _SigtermReachedTheTestError(Exception):
+    """The test's own SIGTERM handler ran: the build installed none."""
+
+
+def test_a_sigterm_closes_the_staging_run_as_failed_and_exits_143(monkeypatch) -> None:
+    """SIGTERM reaches the build's failure path instead of killing it outright.
+
+    The test installs its own handler first, so a build that handles no SIGTERM
+    fails this test instead of ending the test process.
+    """
+    module = _load_builder_module()
+    recorded: list[BaseException] = []
+
+    class Telemetry:
+        def fail(self, error):
+            recorded.append(error)
+
+    def terminated_build(argv=None):
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+        pytest.fail("SIGTERM did not interrupt the build")
+
+    def test_handler(signum, frame):
+        raise _SigtermReachedTheTestError()
+
+    monkeypatch.setattr(module, "_ACTIVE_PROGRESS", Telemetry())
+    monkeypatch.setattr(module, "_main", terminated_build)
+    previous_handler = signal.signal(signal.SIGTERM, test_handler)
+    try:
+        with pytest.raises(BaseException) as raised:
+            module.main()
+        handler_after_build = signal.getsignal(signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+
+    assert isinstance(raised.value, SystemExit)
+    assert raised.value.code == 143
+    assert [type(error).__name__ for error in recorded] == ["BuildTerminatedError"]
+    # The build puts back the handler it found.
+    assert handler_after_build is test_handler
+
+
+def _remote_build_progress(module, tmp_path, client=None):
+    """A build's progress with remote staging, on one in-memory emitter."""
+    from microcosm.build.telemetry_emitter import TelemetryRun
+    from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+
+    emitter = FakeTelemetryEmitter(
+        TelemetryRun("rel-1", "US", "us_fiscal_refresh"), client=client
+    )
+    args = SimpleNamespace(
+        no_staging=False,
+        staging_dir=tmp_path / "stage",
+        staging_repo_id="policyengine/populace-us-staging",
+        staging_run_id=None,
+        epochs=module.DEFAULT_US_FISCAL_CALIBRATION_EPOCHS,
+        dense_default_dataset=False,
+    )
+    progress = module._build_progress(
+        args, release_root=tmp_path, release_id="rel-1", emitter=emitter
+    )
+    return progress, emitter
+
+
+def _final_commit_events(emitter) -> list[tuple[str, dict]]:
+    """The final-commit check's reports: progress events outside any stage."""
+    events = [
+        event
+        for event in emitter.events
+        if event["details"].get("check") == "staging_final_commit"
+    ]
+    assert all(
+        (event["event_type"], event["stage_id"]) == ("progress", None)
+        for event in events
+    )
+    return [(event["status"], event["details"]) for event in events]
+
+
+def _run_events(emitter) -> list[dict]:
+    return [event for event in emitter.events if event["event_type"] == "run"]
+
+
+def test_a_completed_build_confirms_its_final_staging_commit(tmp_path) -> None:
+    """The read-back runs before the emitter closes, and the collector hears it."""
+    module = _load_builder_module()
+    progress, emitter = _remote_build_progress(module, tmp_path)
+
+    progress.complete()
+
+    client = emitter.client
+    assert client.read_back_waits == [120.0]
+    assert client.calls.index("read_back_run_files") < client.calls.index("close")
+    events = _final_commit_events(emitter)
+    assert [status for status, _ in events] == ["completed"]
+    assert events[-1][1]["confirmed"] is True
+    assert events[-1][1]["method"] == "read_back"
+    assert [
+        event["status"] for event in emitter.events if event["event_type"] == "run"
+    ] == ["completed"]
+
+
+def test_an_unconfirmed_final_commit_still_completes_the_build(
+    tmp_path, capsys
+) -> None:
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+
+    module = _load_builder_module()
+    client = FakeEmitterClient()
+    client.read_back_answer = {
+        "status": "pending",
+        "files": 0,
+        "mismatched_paths": [],
+        "error_code": None,
+    }
+    progress, emitter = _remote_build_progress(module, tmp_path, client=client)
+
+    progress.complete()
+
+    events = _final_commit_events(emitter)
+    assert [status for status, _ in events] == ["failed"]
+    assert events[-1][1]["confirmed"] is False
+    assert events[-1][1]["reason"] == "pending"
+    assert [
+        event["status"] for event in emitter.events if event["event_type"] == "run"
+    ] == ["completed"]
+    assert "not confirmed" in capsys.readouterr().err
+
+
+def test_a_failed_build_confirms_its_final_staging_commit(tmp_path) -> None:
+    module = _load_builder_module()
+    progress, emitter = _remote_build_progress(module, tmp_path)
+
+    progress.fail(RuntimeError("build exploded"))
+
+    assert emitter.client.read_back_waits == [120.0]
+    assert [status for status, _ in _final_commit_events(emitter)] == ["completed"]
+    assert [
+        event["status"] for event in emitter.events if event["event_type"] == "run"
+    ] == ["failed"]
+
+
+def test_a_terminated_build_checks_its_final_commit_by_receipt_only(
+    tmp_path,
+) -> None:
+    """The Modal runner sends SIGKILL 60 seconds after SIGTERM, so the check
+    skips the Hub comparison (a request of up to 60 seconds) and reads the
+    receipt."""
+    from microcosm.build.termination import BuildTerminatedError
+
+    module = _load_builder_module()
+    progress, emitter = _remote_build_progress(module, tmp_path)
+
+    progress.fail(BuildTerminatedError())
+
+    assert "read_back_run_files" not in emitter.client.calls
+    events = _final_commit_events(emitter)
+    assert [status for status, _ in events] == ["completed"]
+    assert events[-1][1]["method"] == "receipt"
+    run_events = [event for event in emitter.events if event["event_type"] == "run"]
+    assert [event["status"] for event in run_events] == ["failed"]
+    assert run_events[0]["details"]["error_code"] == "TERMINATED"
+
+
+def test_a_failed_build_keeps_the_stage_it_failed_in(tmp_path) -> None:
+    """The check's report must not end the build's stage or take its place."""
+    module = _load_builder_module()
+    progress, emitter = _remote_build_progress(module, tmp_path)
+    progress.stage("export_dataset", message="Exporting the dataset.")
+
+    progress.fail(RuntimeError("export failed"))
+
+    (failure,) = _run_events(emitter)
+    assert failure["details"]["failed_during"] == "export_dataset"
+    assert [
+        event["status"]
+        for event in emitter.events
+        if event["stage_id"] == "export_dataset"
+    ] == ["started", "failed"]
+
+
+def test_an_interrupt_during_the_check_keeps_the_builds_own_failure(
+    tmp_path, capsys
+) -> None:
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+
+    class InterruptedReadBack(FakeEmitterClient):
+        def read_back_run_files(self, repository, run_id, *, wait_seconds=30.0):
+            raise KeyboardInterrupt
+
+    module = _load_builder_module()
+    progress, emitter = _remote_build_progress(
+        module, tmp_path, client=InterruptedReadBack()
+    )
+
+    try:
+        progress.fail(RuntimeError("export failed"))
+    except KeyboardInterrupt:
+        pytest.fail("the interrupt escaped the build's close-out")
+
+    (failure,) = _run_events(emitter)
+    assert failure["status"] == "failed"
+    assert failure["message"] == "export failed"
+    events = _final_commit_events(emitter)
+    assert [details["reason"] for _, details in events] == ["interrupted"]
+    assert "not confirmed" in capsys.readouterr().err
+
+
+def test_an_operator_interrupt_checks_the_final_commit_by_receipt_only(
+    tmp_path,
+) -> None:
+    module = _load_builder_module()
+    progress, emitter = _remote_build_progress(module, tmp_path)
+
+    progress.fail(KeyboardInterrupt())
+
+    assert "read_back_run_files" not in emitter.client.calls
+    assert [details["method"] for _, details in _final_commit_events(emitter)] == [
+        "receipt"
+    ]
+
+
+def test_a_sigterm_during_certification_exits_143(monkeypatch) -> None:
+    """Certification opens a staging run too, so it handles SIGTERM as a build does.
+
+    The test installs its own handler first, so a command that handles no
+    SIGTERM fails this test instead of ending the test process.
+    """
+    module = _load_builder_module()
+
+    def terminated_parser():
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+        pytest.fail("SIGTERM did not interrupt certification")
+
+    def test_handler(signum, frame):
+        raise _SigtermReachedTheTestError()
+
+    monkeypatch.setattr(module, "_certify_parser", terminated_parser)
+    previous_handler = signal.signal(signal.SIGTERM, test_handler)
+    try:
+        with pytest.raises(BaseException) as raised:
+            module.certify_main(["build"])
+        handler_after_certification = signal.getsignal(signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+
+    assert isinstance(raised.value, SystemExit)
+    assert raised.value.code == 143
+    assert handler_after_certification is test_handler
+
+
+def test_a_failure_caused_by_a_sigterm_is_recorded_as_a_termination(
+    tmp_path,
+) -> None:
+    """An error raised while a SIGTERM unwinds is still the build's termination."""
+    from microcosm.build.termination import BuildTerminatedError
+
+    module = _load_builder_module()
+    progress, emitter = _remote_build_progress(module, tmp_path)
+    error = RuntimeError("cleanup failed")
+    error.__cause__ = BuildTerminatedError()
+
+    progress.fail(error)
+
+    (failure,) = _run_events(emitter)
+    assert failure["details"].get("error_code") == "TERMINATED"
+    assert "read_back_run_files" not in emitter.client.calls
+
+
+def test_an_interrupt_during_the_success_check_still_completes_the_build(
+    tmp_path,
+) -> None:
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+
+    class InterruptedReadBack(FakeEmitterClient):
+        def read_back_run_files(self, repository, run_id, *, wait_seconds=30.0):
+            raise KeyboardInterrupt
+
+    module = _load_builder_module()
+    progress, emitter = _remote_build_progress(
+        module, tmp_path, client=InterruptedReadBack()
+    )
+
+    try:
+        progress.complete()
+    except KeyboardInterrupt:
+        pytest.fail("the interrupt escaped the build's close-out")
+
+    assert [event["status"] for event in _run_events(emitter)] == ["completed"]
+    assert [details["reason"] for _, details in _final_commit_events(emitter)] == [
+        "interrupted"
+    ]
+
+
+def test_the_release_parser_has_no_staging_upload_interval() -> None:
+    builder = _load_builder_module()
+
+    with pytest.raises(SystemExit):
+        builder._parse_args(
+            [
+                "--ledger-facts",
+                "facts.jsonl",
+                "--out",
+                "release",
+                "--staging-upload-interval-seconds",
+                "30",
+            ]
+        )
+    assert (
+        "force_upload" not in inspect.signature(builder._BuildProgress.stage).parameters
+    )
+
+
 def test_crash_reporting_never_replaces_the_real_traceback(monkeypatch, capsys) -> None:
     module = _load_builder_module()
 
@@ -16181,8 +16662,6 @@ def test_build_progress_replaces_any_previous_active_run(tmp_path) -> None:
         staging_dir=tmp_path / "stage",
         staging_repo_id=None,
         staging_run_id=None,
-        staging_prefix=module.DEFAULT_STAGING_PREFIX,
-        staging_upload_interval_seconds=60.0,
         epochs=module.DEFAULT_US_FISCAL_CALIBRATION_EPOCHS,
         dense_default_dataset=False,
     )
@@ -16209,36 +16688,36 @@ def test_build_progress_replaces_any_previous_active_run(tmp_path) -> None:
 def test_staging_manifest_block_distinguishes_opt_out_from_delivery() -> None:
     module = _load_builder_module()
 
-    assert module._staging_manifest_block(None) == {
-        "enabled": False,
-        "reason": "--no-staging",
-    }
+    assert module._staging_manifest_block(None) == disabled_staging_delivery(
+        "--no-staging"
+    )
+    assert module._staging_manifest_block(
+        SimpleNamespace(staging_bundle=None, staging_opt_out_reason="dry run")
+    ) == disabled_staging_delivery("dry run")
 
-    class Delivered:
-        run_id = "rel-1"
-        repo_id = "policyengine/populace-us-staging"
-        uploads_succeeded = 7
-        staging_bundle = object()
-        staging_opt_out_reason = None
-
-    assert module._staging_manifest_block(Delivered()) == {
+    delivery = {
+        "contract_version": 2,
         "enabled": True,
+        "mode": "local_and_remote",
         "run_id": "rel-1",
-        "repo_id": "policyengine/populace-us-staging",
-        "uploads_succeeded": 7,
+        "configured_repository": "policyengine/populace-us-staging",
+        "upload_attempts": 7,
+        "upload_successes": 0,
+        "read_back": "not_requested",
+        "last_error_code": "UPLOAD_FAILED",
+        "opt_out_reason": None,
     }
-
-    class Undelivered:
-        run_id = "rel-2"
-        repo_id = None
-        uploads_succeeded = 0
-        staging_bundle = object()
-        staging_opt_out_reason = None
-
-    block = module._staging_manifest_block(Undelivered())
-    assert block["enabled"] is True
-    assert block["uploads_succeeded"] == 0
-    assert block["repo_id"] is None
+    # A run that meant to stage records what reached its repository, so the
+    # publisher can tell it from an opt-out.
+    assert (
+        module._staging_manifest_block(
+            SimpleNamespace(
+                staging_bundle=SimpleNamespace(delivery_summary=delivery),
+                staging_opt_out_reason=None,
+            )
+        )
+        == delivery
+    )
 
 
 def test_staging_bundle_refuses_a_destinationless_namespace(tmp_path) -> None:
@@ -16248,8 +16727,6 @@ def test_staging_bundle_refuses_a_destinationless_namespace(tmp_path) -> None:
         staging_dir=None,
         staging_repo_id="",
         staging_run_id=None,
-        staging_prefix=module.DEFAULT_STAGING_PREFIX,
-        staging_upload_interval_seconds=60.0,
         epochs=module.DEFAULT_US_FISCAL_CALIBRATION_EPOCHS,
         dense_default_dataset=False,
     )
@@ -16358,6 +16835,9 @@ def _install_multi_reform_fakes(
 
     class FakeMicrosimulation:
         default_tax_benefit_system = FakeSystem
+        default_tax_benefit_system_instance = SimpleNamespace(
+            name="shared baseline system"
+        )
 
         def __init__(self, *, dataset, reform=None, tax_benefit_system=None):
             self.dataset = dataset
@@ -16370,9 +16850,12 @@ def _install_multi_reform_fakes(
             tax_unit_ids = (
                 self.dataset["frame"].table("tax_unit")["tax_unit_id"].to_numpy()
             )
-            if self.reform is not None:
+            # A reform engine computes under the reform its system was built
+            # with, as policyengine-us does when given that system alone.
+            policy_reform = getattr(self.tax_benefit_system, "reform", None)
+            if policy_reform is not None:
                 assert variable == "income_tax"
-                lookup = reform_income_tax_by_id[self.reform]
+                lookup = reform_income_tax_by_id[policy_reform]
                 return np.asarray([lookup[id_] for id_ in tax_unit_ids])
             arrays_by_id = {
                 "income_tax": base_income_tax_by_id,
@@ -16422,6 +16905,12 @@ def _install_multi_reform_fakes(
     monkeypatch.setattr(builder, "_dataset_from_frame", fake_dataset_from_frame)
     monkeypatch.setattr(
         builder, "_make_zero_variable_reform", fake_make_zero_variable_reform
+    )
+    # No fake reform moves a behavioral-response parameter.
+    monkeypatch.setattr(
+        builder,
+        "_moved_behavioral_response_parameters",
+        lambda reform_system, baseline_system, period: [],
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", reform_specs)
     monkeypatch.setattr(builder, "SOI_VARIABLE_MAP", {})
@@ -18609,15 +19098,26 @@ def test_qrf_tail_register_refusal_is_wired_into_the_evidence_certification() ->
         for node in ast.walk(main_fn)
         if isinstance(node, ast.Assign)
         and ast.unparse(node.targets[0]) == "build_refusal"
-        and "Release gates failed: " in (ast.get_source_segment(source, node) or "")
+        and any(
+            refusal_text in (ast.get_source_segment(source, node) or "")
+            # The refusal writes its own "Release gates failed: " message
+            # from its failures (microcosm#1135).
+            for refusal_text in (
+                "Release gates failed: ",
+                "_BuildFailedReleaseGatesError(",
+            )
+        )
     ]
-    assert refusals and sidecar.lineno < min(node.lineno for node in refusals)
+    # Both assignments: the batched pre-export one and the final one.
+    assert len(refusals) == 2
+    assert sidecar.lineno < min(node.lineno for node in refusals)
 
     gate = _builder_function(builder, "_refuse_an_unowned_evidence_certification")
     [owner_check] = _calls_named(gate, "_evidence_known_failures")
     [register_refusal] = _calls_named(gate, "_qrf_tail_register_evidence_refusal")
     assert ast.unparse(register_refusal.args[0]) == "failures"
-    certify = _builder_function(builder, "certify_main")
+    # certify_main runs this body under its SIGTERM handler.
+    certify = _builder_function(builder, "_certify_main_with_close_out")
     [checked] = _calls_named(certify, "_refuse_an_unowned_evidence_certification")
     [placed] = _calls_named(certify, "_place_build_for_certification")
     [scored] = _calls_named(certify, "_certify_us_build")
@@ -20635,6 +21135,27 @@ def test_a_build_that_must_send_telemetry_stops_before_any_input_without_an_emit
     assert not output.exists()
 
 
+def test__given_changed_shared_column__then_target_frame_checkpoint_is_refused(
+    tmp_path,
+    small_frame,
+) -> None:
+    builder = _load_builder_module()
+    shared = small_frame.replace_tables()
+    np.add.at(small_frame.table("person")["income"].to_numpy(), [0], 1.0)
+
+    with pytest.raises(SharedColumnChangedError) as raised:
+        builder._write_target_frame_checkpoint(
+            tmp_path / "target_frame_checkpoint.h5",
+            frame=shared,
+            identity={},
+            compilation={},
+            build_commit="fixture-commit",
+        )
+
+    assert raised.value.changed_columns == (("person", "income"),)
+    assert list(tmp_path.iterdir()) == []
+
+
 # ---------------------------------------------------------------------------
 # Build, then certify (microcosm#1585 item 11, PR 4a): the build ends with its
 # record; certification runs from it.
@@ -20748,13 +21269,11 @@ def _build_record_fixture(
         medicaid_take_up_diagnostics={"states": []},
         snap_state_take_up_diagnostics={"states": []},
         timing={"calibration_seconds": 1.0, "build_seconds": 3.0},
-        staging=staging or {"enabled": False, "reason": "--no-staging"},
+        staging=staging or disabled_staging_delivery("--no-staging"),
         staging_settings=staging_settings
         or {
             "no_staging": True,
             "repo_id": None,
-            "prefix": "runs",
-            "upload_interval_seconds": 30.0,
         },
     )
     path = builder._write_us_build_record(release_root, payload)
@@ -20946,7 +21465,7 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(
+        lambda record, *, certification, telemetry, **options: certified.append(
             (record, certification, telemetry)
         ),
     )
@@ -21047,7 +21566,9 @@ def test_certification_chooses_the_tier_of_a_failed_build(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(certification),
+        lambda record, *, certification, telemetry, **options: certified.append(
+            certification
+        ),
     )
 
     with pytest.raises(
@@ -21138,7 +21659,9 @@ def test_an_evidence_certification_refuses_what_no_owner_can_ship(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(certification),
+        lambda record, *, certification, telemetry, **options: certified.append(
+            certification
+        ),
     )
     owners = tmp_path / "owners.json"
     owners.write_text(
@@ -21198,7 +21721,9 @@ def test_no_tier_certifies_a_written_h5_that_failed_its_own_checks(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(certification),
+        lambda record, *, certification, telemetry, **options: certified.append(
+            certification
+        ),
     )
     owners = tmp_path / "owners.json"
     owners.write_text(json.dumps({"Export audit failed:": "PolicyEngine/microcosm#1"}))
@@ -21235,7 +21760,7 @@ def test_certify_main_refuses_a_build_that_wrote_failed_weight_evidence(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(record),
+        lambda record, *, certification, telemetry, **options: certified.append(record),
     )
     build_dir = path.parent / builder.US_BUILD_FILES_DIRECTORY
     (build_dir / builder.FINAL_HOUSEHOLD_WEIGHTS_FILENAME).write_bytes(b"w")
@@ -21275,7 +21800,7 @@ def test_certify_main_marks_its_staging_run_failed(tmp_path: Path, monkeypatch) 
     seen = _stub_certify_telemetry(builder, monkeypatch)
     error = RuntimeError("Release gates failed: the smoke failed")
 
-    def failing_certification(record, *, certification, telemetry):
+    def failing_certification(record, *, certification, telemetry, **options):
         raise error
 
     monkeypatch.setattr(builder, "_certify_us_build", failing_certification)
@@ -21309,8 +21834,8 @@ def test_certification_stages_where_its_build_staged(
     builder = _load_builder_module()
     emitter = SimpleNamespace(client=None, available=False)
 
-    # A build that did not stage (--exact-k requires that) is certified
-    # without staging, with --no-staging or without it.
+    # A build that did not stage (--no-staging) is certified without
+    # staging, with --no-staging or without it.
     path, _ = _build_record_fixture(builder, tmp_path)
     record = builder._read_us_build_record(path)
     for argv in ([str(path.parent)], [str(path.parent), "--no-staging"]):
@@ -21322,13 +21847,14 @@ def test_certification_stages_where_its_build_staged(
         assert (
             progress.staging_opt_out_reason == "the build did not stage (--no-staging)"
         )
-    assert builder._staging_manifest_block(progress) == {
-        "enabled": False,
-        "reason": "the build did not stage (--no-staging)",
-    }
+    assert builder._staging_manifest_block(progress) == disabled_staging_delivery(
+        "the build did not stage (--no-staging)"
+    )
 
     staged = tmp_path / "staged"
     staged.mkdir()
+    # A record written before the upload interval was removed still carries
+    # it; certification ignores it.
     path, _ = _build_record_fixture(
         builder,
         staged,
@@ -21356,11 +21882,12 @@ def test_certification_stages_where_its_build_staged(
         emitter=emitter,
     )
     assert opted_out.staging_bundle is None
-    assert builder._staging_manifest_block(opted_out) == {
-        "enabled": False,
-        "reason": "--no-staging at certification; the build staged (run build-run)",
-    }
-    # A build that staged is certified into the same repository and prefix.
+    assert builder._staging_manifest_block(opted_out) == disabled_staging_delivery(
+        "--no-staging at certification; the build staged (run build-run)"
+    )
+    # A build that staged is certified into the same repository, in a
+    # version 2 run of the certification's own; a record's old prefix setting
+    # changes nothing.
     built: dict[str, object] = {}
 
     def build_progress(staging_args, **kwargs):
@@ -21383,13 +21910,14 @@ def test_certification_stages_where_its_build_staged(
         "staging_run_id": "b-certify",
         "staging_dir": None,
         "staging_repo_id": "policyengine/populace-us-staging",
-        "staging_prefix": "builds",
-        "staging_upload_interval_seconds": 12.0,
         "release_root": record.release_root,
         "release_id": record.build,
         "run_id": "b-certify",
         "emitter": emitter,
         "epoch_every": builder.CALIBRATION_EPOCH_EVERY,
+        "candidate_id": record.build,
+        "operation_id": "us_fiscal_refresh_certification",
+        "run_kind": "certification",
     }
 
 
@@ -22056,7 +22584,7 @@ def test_certify_main_refuses_packages_other_than_the_builds(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(record),
+        lambda record, *, certification, telemetry, **options: certified.append(record),
     )
     built_with = payload["runtime"]["policyengine-us"]
     monkeypatch.setattr(
@@ -22176,7 +22704,9 @@ def test_certification_and_the_build_refuse_another_checkouts_packages(
     monkeypatch.setattr(
         builder,
         "_certify_us_build",
-        lambda record, *, certification, telemetry: certified.append(certification),
+        lambda record, *, certification, telemetry, **options: certified.append(
+            certification
+        ),
     )
     with pytest.raises(SystemExit, match="Refusing to certify a build with packages"):
         builder.certify_main([str(path.parent)])

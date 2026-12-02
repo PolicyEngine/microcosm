@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +35,7 @@ __all__ = [
     "StageRunContext",
     "StageRuntime",
     "assert_clone_expansion",
+    "assert_expected_identity",
     "assert_unchanged_identity",
     "frame_identity",
 ]
@@ -222,7 +223,12 @@ class LoadedStageCheckpoint:
 
 
 class StageRuntime:
-    """Advance and resume one exact prefix of an immutable stage pipeline."""
+    """Advance and resume one exact prefix of an immutable stage pipeline.
+
+    ``resume_ignored_run_config_paths`` names values inside ``run_config``, each
+    as its sequence of nested keys, that the first run records and a resume
+    does not compare. The recorded run config keeps the first run's values.
+    """
 
     def __init__(
         self,
@@ -230,11 +236,13 @@ class StageRuntime:
         pipeline: StagePipeline,
         *,
         run_config: Mapping[str, object] | None = None,
+        resume_ignored_run_config_paths: Iterable[tuple[str, ...]] = (),
     ) -> None:
         if not isinstance(pipeline, StagePipeline):
             raise TypeError("pipeline must be a StagePipeline.")
         self._root = Path(checkpoint_dir)
         self._pipeline = pipeline
+        self._resume_ignored_run_config_paths = tuple(resume_ignored_run_config_paths)
         self._context_path = self._root / OUTER_STAGE_CONTEXT_FILENAME
         requested_config = (
             None
@@ -269,17 +277,35 @@ class StageRuntime:
         return self.context.metadata
 
     def require_run_config(self, expected: Mapping[str, object]) -> dict[str, object]:
-        """Require the resume arguments to equal the locked first-run config."""
+        """Require the resume arguments to equal the first-run config.
 
-        normalized = _normalize_json_mapping(expected, label="run_config")
+        Values named by ``resume_ignored_run_config_paths`` are not compared.
+        """
+
         context = self._load_context()
-        if normalized != context.run_config:
+        if self._resume_compared_run_config(
+            expected
+        ) != self._resume_compared_run_config(context.run_config):
             raise ValueError(
                 "outer-stage run_config differs from the locked run context; "
                 "start a new checkpoint directory for changed build inputs."
             )
         self._context = context
         return _normalize_json_mapping(context.run_config, label="run_config")
+
+    def _resume_compared_run_config(
+        self, run_config: Mapping[str, object]
+    ) -> dict[str, object]:
+        """Return a copy of ``run_config`` without the values a resume skips."""
+
+        compared = _normalize_json_mapping(run_config, label="run_config")
+        for *parent_keys, final_key in self._resume_ignored_run_config_paths:
+            parent: object = compared
+            for key in parent_keys:
+                parent = parent.get(key) if isinstance(parent, dict) else None
+            if isinstance(parent, dict):
+                parent.pop(final_key, None)
+        return compared
 
     def require_ready(self, stage_name: str) -> None:
         """Require that exactly the named stage's predecessor prefix completed."""
@@ -302,14 +328,34 @@ class StageRuntime:
         frame: Frame,
         *,
         metadata: Mapping[str, object] | None = None,
+        expected_identity: FrameIdentity | None = None,
     ) -> LoadedStageCheckpoint:
-        """Write a lossless Frame checkpoint, then atomically complete a stage."""
+        """Write a lossless Frame checkpoint, then atomically complete a stage.
+
+        With ``expected_identity``, a frame whose identity differs from it is
+        refused (:func:`assert_expected_identity`) before the checkpoint is
+        written or the stage recorded. The frame's identity is computed once
+        and serves both the check and the stage record.
+        """
 
         self.require_ready(stage_name)
         if not isinstance(frame, Frame):
             raise TypeError(f"frame must be a Frame, got {type(frame).__name__}.")
         stage_index = self._pipeline.index(stage_name)
-        identity = frame_identity(frame)
+        if expected_identity is None:
+            identity = frame_identity(frame)
+        else:
+            try:
+                identity = assert_expected_identity(
+                    expected_identity, frame, stage=stage_name
+                )
+            except AssertionError:
+                # A raw write into column memory the frame shares with another
+                # frame can change its identity. The shared-column check names
+                # the changed column, and the checkpoint writer would raise
+                # that error on its own, so it runs before the identity error.
+                frame.check_shared_columns()
+                raise
         stage_metadata = _normalize_json_mapping(metadata or {}, label="metadata")
         checkpoint_path = self._checkpoint_path(stage_index, stage_name)
         write_frame_checkpoint(
@@ -651,6 +697,37 @@ def frame_identity(frame: Frame) -> FrameIdentity:
     return FrameIdentity(digest.hexdigest(), row_counts, columns)
 
 
+def assert_expected_identity(
+    expected: FrameIdentity,
+    frame: Frame,
+    *,
+    stage: str,
+) -> FrameIdentity:
+    """Assert ``frame`` has the ``expected`` identity; return the identity.
+
+    ``expected`` is typically the identity recorded when a stage's input was
+    loaded, so the input frame need not be kept to check a non-clone
+    transform. Only ``frame`` is compared with that record. So a stage that
+    rewrote its input's identity columns in place and carried the rewritten
+    values into its result is refused, which hashing the changed input again
+    would miss. A stage that rewrote its input but returns a result with the
+    recorded identity is accepted, since the result is what gets written.
+    """
+
+    if not isinstance(expected, FrameIdentity):
+        raise TypeError(
+            f"expected must be a FrameIdentity, got {type(expected).__name__}."
+        )
+    actual = frame_identity(frame)
+    if actual != expected:
+        raise AssertionError(
+            f"stage {stage!r} changed Frame identity or row order: "
+            f"{expected.sha256} -> {actual.sha256}; "
+            f"row counts {expected.row_counts} -> {actual.row_counts}."
+        )
+    return actual
+
+
 def assert_unchanged_identity(
     before: Frame,
     after: Frame,
@@ -659,14 +736,7 @@ def assert_unchanged_identity(
 ) -> None:
     """Assert a non-clone transform preserved structural identity and row order."""
 
-    before_identity = frame_identity(before)
-    after_identity = frame_identity(after)
-    if after_identity != before_identity:
-        raise AssertionError(
-            f"stage {stage!r} changed Frame identity or row order: "
-            f"{before_identity.sha256} -> {after_identity.sha256}; "
-            f"row counts {before_identity.row_counts} -> {after_identity.row_counts}."
-        )
+    assert_expected_identity(frame_identity(before), after, stage=stage)
 
 
 def assert_clone_expansion(
