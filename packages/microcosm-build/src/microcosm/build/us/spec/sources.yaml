@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: aa4cf0854f01ab9fd75c58c292ba6c44e9ed42381ad1d3c3966291baa17e9d34
+  sha256: 3727de9aa33933a2db392f6624178e80ae72562f9db1527922313741a15eec66
 stage_manifest:
   version: 1
   country: us
@@ -1020,6 +1020,7 @@ stages:
     - SSUID
     - PNUM
     - MONTHCODE
+    - ERESIDENCEID
     - WPFINWGT
     - TAGE
     - ESEX
@@ -1191,7 +1192,7 @@ stages:
       count_under_18: household count(TAGE < 18)
       count_under_6: household count(TAGE < 6)
       household_size: household count(PNUM)
-      snap_reported: household any(RSNAP_YRYN == 1)
+      snap_reported: December household (SSUID, ERESIDENCEID) any(RSNAP_YRYN == 1)
     targets:
       bank_account_assets: TVAL_BANK
       stock_assets: TVAL_STMF

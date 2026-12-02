@@ -34,8 +34,10 @@ Within an income band, SIPP households that received SNAP hold far less in
 liquid assets than those that did not, and without the flag a reported
 recipient drew a non-recipient's assets.  It is reported receipt on both
 sides, an observed attribute rather than the resource limit, so the draw stays
-policy-invariant: on the donor, any member of the SIPP household (``SSUID``)
-with ``RSNAP_YRYN == 1``, receipt in at least one month of the reference year;
+policy-invariant: on the donor, any member of the December SIPP household
+(``SSUID`` with ``ERESIDENCEID``: people keep their ``SSUID`` when they move,
+so the residence separates the households a sample unit split into) with
+``RSNAP_YRYN == 1``, receipt in at least one month of the reference year;
 on the recipient, any member of the CPS household in an SPM unit whose annual
 ``SPM_SNAPSUB`` is positive, through the same reading the SNAP take-up anchor
 uses (:func:`~microcosm.build.us_runtime.cps_carried.reported_snap_receipt_by_spm_unit`).
@@ -67,6 +69,7 @@ __all__ = [
     "SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS",
     "SIPP_FINANCIAL_ASSET_TARGET_ALLOCATION_COLUMNS",
     "SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS",
+    "SIPP_RESIDENCE_COLUMN",
     "SIPP_SNAP_RECEIPT_COLUMN",
     "build_sipp_2023_financial_asset_donor",
     "fetch_sipp_2023_financial_asset_donor",
@@ -156,6 +159,7 @@ SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS: tuple[str, ...] = (
     "SSUID",
     "PNUM",
     "MONTHCODE",
+    "ERESIDENCEID",
     "WPFINWGT",
     "TAGE",
     "ESEX",
@@ -178,6 +182,10 @@ SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS: tuple[str, ...] = (
 #: least one month of the reference year, 2 when not.
 SIPP_SNAP_RECEIPT_COLUMN = "RSNAP_YRYN"
 SIPP_SNAP_RECEIPT_YES = 1.0
+
+#: The month's residence within a sample unit. A December household is
+#: ``SSUID`` plus ``ERESIDENCEID`` (2023 SIPP Users' Guide, section 3.5.2).
+SIPP_RESIDENCE_COLUMN = "ERESIDENCEID"
 
 SIPP_FINANCIAL_ASSET_MODEL_PREDICTORS: tuple[str, ...] = (
     "employment_income",
@@ -492,8 +500,11 @@ def build_sipp_2023_financial_asset_donor(
     donor["count_under_6"] = under_6.groupby(raw["SSUID"]).transform("sum")
     donor["household_size"] = raw["PNUM"].groupby(raw["SSUID"]).transform("count")
     received_snap = raw[SIPP_SNAP_RECEIPT_COLUMN].eq(SIPP_SNAP_RECEIPT_YES)
+    december_household = [raw["SSUID"], raw[SIPP_RESIDENCE_COLUMN]]
     donor["snap_reported"] = (
-        received_snap.groupby(raw["SSUID"]).transform("max").astype(np.float64)
+        received_snap.groupby(december_household, dropna=False)
+        .transform("max")
+        .astype(np.float64)
     )
     donor[SIPP_FINANCIAL_ASSET_DONOR_WEIGHT_COLUMN] = raw["WPFINWGT"]
 

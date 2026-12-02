@@ -25,6 +25,7 @@ from microcosm.build.us_runtime.sipp_financial_assets import (
     SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
     SIPP_FINANCIAL_ASSET_TARGET_ALLOCATION_COLUMNS,
     SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS,
+    SIPP_RESIDENCE_COLUMN,
     SIPP_SNAP_RECEIPT_COLUMN,
     _target_balanced_cap,
     build_sipp_2023_financial_asset_donor,
@@ -50,6 +51,7 @@ def _raw_sipp() -> pd.DataFrame:
                     "SSUID": ssuid,
                     "PNUM": pnum,
                     "MONTHCODE": month,
+                    "ERESIDENCEID": 1.0,
                     "WPFINWGT": 100.0 + position,
                     "TAGE": age,
                     "ESEX": sex,
@@ -189,11 +191,36 @@ def test_pinned_sipp_source_and_final_archived_predictor_contract() -> None:
     )
     assert SIPP_SNAP_RECEIPT_COLUMN == "RSNAP_YRYN"
     assert SIPP_SNAP_RECEIPT_COLUMN in SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS
+    assert SIPP_RESIDENCE_COLUMN == "ERESIDENCEID"
+    assert SIPP_RESIDENCE_COLUMN in SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS
     assert SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS == {
         "bank_account_assets": "TVAL_BANK",
         "stock_assets": "TVAL_STMF",
         "bond_assets": "TVAL_BOND",
     }
+
+
+def test_donor_snap_flag_keys_on_the_december_residence(tmp_path) -> None:
+    # A sample unit that split: both people keep SSUID 001, but in December
+    # they live at two residences, and only the one at residence 2 received
+    # SNAP. The flag is a December-household attribute, so it must not cross
+    # residences (2023 SIPP Users' Guide, section 3.5.2).
+    raw = _raw_sipp()
+    december_household_001 = raw["SSUID"].eq("001") & raw["MONTHCODE"].eq(12)
+    raw.loc[december_household_001 & raw["PNUM"].eq(101), "ERESIDENCEID"] = 1.0
+    raw.loc[december_household_001 & raw["PNUM"].eq(102), "ERESIDENCEID"] = 2.0
+    path = tmp_path / "pu2023.csv"
+    raw.to_csv(path, sep="|", index=False)
+    donor = build_sipp_2023_financial_asset_donor(
+        read_sipp_december_person_rows(
+            path,
+            columns=SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
+        ),
+        max_train_samples=None,
+    )
+
+    assert donor.loc[donor["age"].eq(4), "snap_reported"].iloc[0] == 1.0
+    assert donor.loc[donor["age"].eq(42), "snap_reported"].iloc[0] == 0.0
 
 
 def test_donor_keeps_december_rows_and_matches_archived_transforms(tmp_path) -> None:

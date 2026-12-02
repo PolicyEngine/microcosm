@@ -934,6 +934,7 @@
             "SSUID",
             "PNUM",
             "MONTHCODE",
+            "ERESIDENCEID",
             "WPFINWGT",
             "TAGE",
             "ESEX",
@@ -1133,7 +1134,7 @@
             "count_under_18": "household count(TAGE < 18)",
             "count_under_6": "household count(TAGE < 6)",
             "household_size": "household count(PNUM)",
-            "snap_reported": "household any(RSNAP_YRYN == 1)"
+            "snap_reported": "December household (SSUID, ERESIDENCEID) any(RSNAP_YRYN == 1)"
           },
           "targets": {
             "bank_account_assets": "TVAL_BANK",
