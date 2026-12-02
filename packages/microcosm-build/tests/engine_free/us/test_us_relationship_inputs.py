@@ -15,6 +15,7 @@ class TestManifestAndPlan:
             "PH_SEQ",
             "P_SEQ",
             "A_MARITL",
+            "PERRP",
         )
         assert tuple(spec.outputs) == _OUTPUTS
         assert [operation.kind for operation in spec.operations] == [
@@ -25,6 +26,8 @@ class TestManifestAndPlan:
         assert "P_SEQ == 1" in spec.notes
         assert "A_MARITL == 6" in spec.notes
         assert "A_MARITL == 4" in spec.notes
+        assert "PERRP in {43, 44, 46, 47}" in spec.notes
+        assert "A missing PERRP is refused" in spec.notes
 
     def test_handler_and_plan_are_wired_before_puf_support(self) -> None:
         handlers = us_source_operation_handlers()
@@ -42,17 +45,35 @@ class TestDerivation:
     def test_maps_exact_asec_codes(self) -> None:
         source = _person(
             [
-                {"PH_SEQ": 1, "P_SEQ": 1, "A_MARITL": 4},
-                {"PH_SEQ": 1, "P_SEQ": 2, "A_MARITL": 6},
-                {"PH_SEQ": 2, "P_SEQ": 1, "A_MARITL": 7},
+                {"PH_SEQ": 1, "P_SEQ": 1, "A_MARITL": 4, "PERRP": 40},
+                {"PH_SEQ": 1, "P_SEQ": 2, "A_MARITL": 6, "PERRP": 43},
+                {"PH_SEQ": 2, "P_SEQ": 1, "A_MARITL": 7, "PERRP": 41},
+                {"PH_SEQ": 2, "P_SEQ": 2, "A_MARITL": 7, "PERRP": 44},
+                {"PH_SEQ": 3, "P_SEQ": 1, "A_MARITL": 7, "PERRP": 40},
+                {"PH_SEQ": 3, "P_SEQ": 2, "A_MARITL": 7, "PERRP": 46},
+                {"PH_SEQ": 4, "P_SEQ": 1, "A_MARITL": 7, "PERRP": 41},
+                {"PH_SEQ": 4, "P_SEQ": 2, "A_MARITL": 7, "PERRP": 47},
+                {"PH_SEQ": 5, "P_SEQ": 1, "A_MARITL": 1, "PERRP": 40},
+                {"PH_SEQ": 5, "P_SEQ": 2, "A_MARITL": 1, "PERRP": 42},
+                {"PH_SEQ": 5, "P_SEQ": 3, "A_MARITL": 7, "PERRP": 55},
+                {"PH_SEQ": 5, "P_SEQ": 4, "A_MARITL": 7, "PERRP": 54},
             ]
         )
 
         result = derive_us_relationship_inputs_from_manifest(source, _operation(), None)
 
-        assert result[_HEAD].tolist() == [True, False, True]
-        assert result[_SEPARATED].tolist() == [False, True, False]
-        assert result[_SURVIVING].tolist() == [True, False, False]
+        assert result[_HEAD].tolist() == [
+            True, False, True, False, True, False, True, False,
+            True, False, False, False,
+        ]  # fmt: skip
+        assert result[_SEPARATED].tolist() == [False, True] + [False] * 10
+        assert result[_SURVIVING].tolist() == [True] + [False] * 11
+        # 43, 44, 46, 47 are partners; a spouse (42) and housemates (54,
+        # 55, which A_EXPRRP folds into its partner codes 12 and 13) are not.
+        assert result[_UNMARRIED_PARTNER].tolist() == [
+            False, True, False, True, False, True, False, True,
+            False, False, False, False,
+        ]  # fmt: skip
         assert all(result[column].dtype == bool for column in _OUTPUTS)
 
     @pytest.mark.parametrize("missing", US_RELATIONSHIP_INPUTS_REQUIRED_SOURCE_COLUMNS)
@@ -63,7 +84,16 @@ class TestDerivation:
 
     @pytest.mark.parametrize(
         ("column", "value"),
-        [("PH_SEQ", np.nan), ("P_SEQ", 0), ("P_SEQ", 1.5), ("A_MARITL", 0)],
+        [
+            ("PH_SEQ", np.nan),
+            ("P_SEQ", 0),
+            ("P_SEQ", 1.5),
+            ("A_MARITL", 0),
+            ("PERRP", np.nan),
+            ("PERRP", 39),
+            ("PERRP", 60),
+            ("PERRP", 40.5),
+        ],
     )
     def test_invalid_source_values_fail_closed(self, column: str, value: float) -> None:
         source = _person([{}, {}])
@@ -82,17 +112,57 @@ class TestDerivation:
         with pytest.raises(SourceRuntimeError, match="exactly one P_SEQ == 1"):
             derive_us_relationship_inputs_from_manifest(source, _operation(), None)
 
+    @pytest.mark.parametrize(
+        ("rows", "bad_row"),
+        [
+            # The P_SEQ == 1 row is not a PERRP reference person.
+            ([{"PH_SEQ": 1, "P_SEQ": 1, "PERRP": 48}], 0),
+            # A PERRP reference person off the P_SEQ == 1 row.
+            (
+                [
+                    {"PH_SEQ": 1, "P_SEQ": 1, "PERRP": 40},
+                    {"PH_SEQ": 1, "P_SEQ": 2, "PERRP": 41},
+                ],
+                1,
+            ),
+        ],
+    )
+    def test_refuses_reference_person_disagreeing_with_p_seq(
+        self, rows: list[dict[str, object]], bad_row: int
+    ) -> None:
+        with pytest.raises(SourceRuntimeError, match=rf"e\.g\. \[{bad_row}\]"):
+            derive_us_relationship_inputs_from_manifest(
+                _person(rows), _operation(), None
+            )
+
+    def test_refuses_two_unmarried_partners_in_one_household(self) -> None:
+        source = _person(
+            [
+                {"PH_SEQ": 1, "P_SEQ": 1, "PERRP": 40},
+                {"PH_SEQ": 1, "P_SEQ": 2, "PERRP": 43},
+                {"PH_SEQ": 1, "P_SEQ": 3, "PERRP": 44},
+                {"PH_SEQ": 2, "P_SEQ": 1, "PERRP": 41},
+                {"PH_SEQ": 2, "P_SEQ": 2, "PERRP": 47},
+            ]
+        )
+        with pytest.raises(
+            SourceRuntimeError, match=r"at most one PERRP .* household\(s\): \[1\]"
+        ):
+            derive_us_relationship_inputs_from_manifest(source, _operation(), None)
+
     def test_support_clones_group_by_frame_household_not_raw_ph_seq(self) -> None:
         source = _person(
             [
                 {"PH_SEQ": 1, "person_household_id": 10, "P_SEQ": 1},
-                {"PH_SEQ": 1, "person_household_id": 10, "P_SEQ": 2},
+                {"PH_SEQ": 1, "person_household_id": 10, "P_SEQ": 2, "PERRP": 44},
                 {"PH_SEQ": 1, "person_household_id": 20, "P_SEQ": 1},
-                {"PH_SEQ": 1, "person_household_id": 20, "P_SEQ": 2},
+                {"PH_SEQ": 1, "person_household_id": 20, "P_SEQ": 2, "PERRP": 44},
             ]
         )
         result = derive_us_relationship_inputs_from_manifest(source, _operation(), None)
         assert result[_HEAD].tolist() == [True, False, True, False]
+        # Two support clones of one ASEC household each keep one partner.
+        assert result[_UNMARRIED_PARTNER].tolist() == [False, True, False, True]
 
     def test_rejects_wrong_operation_and_missing_table(self) -> None:
         with pytest.raises(SourceRuntimeError, match="unexpected operation"):
@@ -119,7 +189,7 @@ class TestFrameAndGate:
         frame = _frame(
             [
                 {"PH_SEQ": 1, "P_SEQ": 1, "A_MARITL": 4},
-                {"PH_SEQ": 1, "P_SEQ": 2, "A_MARITL": 6},
+                {"PH_SEQ": 1, "P_SEQ": 2, "A_MARITL": 6, "PERRP": 44},
                 {"PH_SEQ": 2, "P_SEQ": 1, "A_MARITL": 7},
             ],
             weights=[2.0, 1.0],
@@ -127,6 +197,11 @@ class TestFrameAndGate:
         result = with_us_relationship_inputs(frame, seed=0, time_period=2024)
 
         assert result.table("person")[_HEAD].tolist() == [True, False, True]
+        assert result.table("person")[_UNMARRIED_PARTNER].tolist() == [
+            False,
+            True,
+            False,
+        ]
         assert with_us_relationship_inputs(result, seed=0, time_period=2024) is result
 
     def test_summary_and_gate_require_plausible_signal_and_one_head(self) -> None:
@@ -143,6 +218,7 @@ class TestFrameAndGate:
                         "PH_SEQ": household,
                         "P_SEQ": 2,
                         "A_MARITL": 6 if household <= 2 else 7,
+                        "PERRP": 43 if 3 <= household <= 5 else 48,
                     },
                 ]
             )
@@ -152,13 +228,53 @@ class TestFrameAndGate:
         assert summary["household_head_share"] == pytest.approx(0.5)
         assert summary["separated_share"] == pytest.approx(0.02)
         assert summary["surviving_spouse_share"] == pytest.approx(0.05)
+        assert summary["unmarried_partner_share"] == pytest.approx(0.03)
         assert summary["households_without_exactly_one_head"] == 0
+        assert summary["head_and_unmarried_partner"] == 0
+        assert summary["households_with_more_than_one_unmarried_partner"] == 0
         assert us_relationship_inputs_signal_gate(result).passed
 
         result.table("person").loc[1, _HEAD] = True
         gate = us_relationship_inputs_signal_gate(result)
         assert not gate.passed
         assert any("exactly one" in failure for failure in gate.failures)
+
+    def test_gate_rejects_partner_share_and_structure_violations(self) -> None:
+        rows: list[dict[str, object]] = []
+        for household in range(1, 51):
+            rows.extend(
+                [
+                    {
+                        "PH_SEQ": household,
+                        "P_SEQ": 1,
+                        "A_MARITL": 4 if household <= 5 else 7,
+                    },
+                    {
+                        "PH_SEQ": household,
+                        "P_SEQ": 2,
+                        "A_MARITL": 6 if household <= 2 else 7,
+                        "PERRP": 43 if 3 <= household <= 5 else 48,
+                    },
+                ]
+            )
+        result = with_us_relationship_inputs(_frame(rows), seed=0, time_period=2024)
+        person = result.table("person")
+
+        # Marking household 3's head (row 4) as a partner makes a head who is
+        # also a partner and a household with two partners; both fail.
+        person.loc[4, _UNMARRIED_PARTNER] = True
+        gate = us_relationship_inputs_signal_gate(result)
+        assert not gate.passed
+        assert any("also marked as the unmarried" in f for f in gate.failures)
+        assert any("more than one unmarried partner" in f for f in gate.failures)
+
+        # Ten partners in 100 people is outside the 1-5% band.
+        person[_UNMARRIED_PARTNER] = False
+        person.loc[list(range(1, 20, 2)), _UNMARRIED_PARTNER] = True
+        gate = us_relationship_inputs_signal_gate(result)
+        assert not gate.passed
+        assert gate.details["unmarried_partner_share"] == pytest.approx(0.10)
+        assert any("unmarried-partner weighted share" in f for f in gate.failures)
 
     def test_gate_rejects_missing_output(self) -> None:
         gate = us_relationship_inputs_signal_gate(_frame([{}]))

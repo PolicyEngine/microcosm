@@ -322,6 +322,7 @@ def _real_pre_clone_source_frame() -> Frame:
             "PH_SEQ": [10, 10, 20, 20],
             "P_SEQ": [1, 2, 1, 2],
             "A_MARITL": [7, 7, 7, 7],
+            "PERRP": [40, 48, 41, 48],
             "A_LINENO": [1, 2, 1, 2],
             "PEPAR1": [-1, 1, -1, 1],
             "PEPAR2": [-1, -1, -1, -1],

@@ -368,8 +368,8 @@ is asserted.
 """
 
 POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
-    ("assembled_native_engine_input", 7),
-    ("declared_absent_engine_input", 1165),
+    ("assembled_native_engine_input", 8),
+    ("declared_absent_engine_input", 1164),
     ("declared_deferred_null_input", 3),
     ("derived_schedule_d_input", 1),
     ("frame_structural_engine_input", 10),
@@ -385,7 +385,7 @@ tool re-derives every engine-pinned quantity this module carries.
 """
 
 POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
-    "3bd50a8db708f3c08aecf14277a549d82c85fd9c88fc60b441ab8750de531879"
+    "a3a76a5f9cda325b98a1bb25a06a73871a6084f4f0f58c4010b835cf8d4f55e7"
 )
 """Pinned content digest of all 2,106 post-transfer consumer/input rows."""
 
@@ -678,6 +678,10 @@ _POOL_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
             "age",
             "is_female",
             "is_household_head",
+            # ACS RELSHIPP 22/24 report the unmarried partner of the reference
+            # person directly, so ACS rows map it natively instead of taking
+            # a QRF draw from ASEC donors (#38).
+            "is_unmarried_partner_of_household_head",
             # The parent ids are complete on both arms without a transfer:
             # the eligibility operator resolves them on the CPS projection
             # and ``map_acs_native_inputs`` writes the ACS spine's declared

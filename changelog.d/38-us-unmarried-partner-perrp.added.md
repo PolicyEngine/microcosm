@@ -1,0 +1,5 @@
+Restore the US `is_unmarried_partner_of_household_head` input from Census `PERRP` (microcosm #38).
+
+The `relationship_inputs` stage now sets the flag where `PERRP` is 43, 44, 46 or 47: an opposite-sex or same-sex unmarried partner of the reference person, with or without relatives. This is the retired derivation (archived `cps.py` lines 1214-1221). The Census person-column restore now appends `PERRP` to every pooled vintage from its pinned Census member. The stage refuses a frame that lacks `PERRP`, has a code outside 40-59, puts reference-person codes 40/41 anywhere but the `P_SEQ == 1` row, or gives a household more than one partner. Its gate keeps the weighted partner share between 1% and 5%. ACS rows in the multispine pool map PUMS `RELSHIPP` 22 and 24 to the flag natively.
+
+The flag leaves the eCPS parity known-gap register and is now a required release input. Frames built before this change, including the pinned `asec_raw_stage` checkpoint and older `--base-h5` bases, lack `PERRP`, and the stage refuses them. A fresh base carries the flag.
