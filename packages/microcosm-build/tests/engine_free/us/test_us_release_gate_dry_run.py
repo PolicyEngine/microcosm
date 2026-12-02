@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1960,6 +1961,51 @@ def test_wrapper_refuses_foreign_configs(wrapper) -> None:
             overrides={},
             margins={},
         )
+
+
+def test_the_dry_run_copies_the_releases_resource_options_into_their_variables(
+    wrapper, monkeypatch, tmp_path
+) -> None:
+    """The release checks, right after parsing, that ``--max-cores`` and
+    ``--memory-budget`` reached ``MICROCOSM_MAX_CORES`` and
+    ``MICROCOSM_MEMORY_BUDGET`` (tracker task 1.8 · 1). Run in this process,
+    it never ran its own start-up step, so the dry run copies them before the
+    release tool loads; otherwise Route A's dry-run stage refuses an argv the
+    release accepts."""
+
+    seen = []
+    report = tmp_path / "g.json"
+
+    class FakeRelease:
+        __file__ = "tools/build_us_fiscal_refresh_release.py"
+
+        @staticmethod
+        def main(argv):
+            seen.append(
+                (
+                    os.environ.get("MICROCOSM_MAX_CORES"),
+                    os.environ.get("MICROCOSM_MEMORY_BUDGET"),
+                )
+            )
+            Path(argv[argv.index("--dry-run-gates-report") + 1]).write_text("{}")
+            raise SystemExit(0)
+
+    import microcosm.build.us_runtime.release_gate_preflight as preflight
+
+    monkeypatch.setattr(preflight, "_release_tool_module", lambda: FakeRelease)
+    # Blank reads as unset; monkeypatch puts the variables back afterwards.
+    monkeypatch.setenv("MICROCOSM_MAX_CORES", "")
+    monkeypatch.setenv("MICROCOSM_MEMORY_BUDGET", "")
+    release = ["--base-h5", "b.h5", "--max-cores", "3", "--memory-budget=0.5"]
+    assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
+    assert seen == [("3", "0.5")]
+    # A value the release would refuse stops the dry run before it loads it.
+    with pytest.raises(SystemExit) as refused:
+        wrapper.main(
+            ["--json-out", str(report), "--", "--base-h5", "b.h5", "--max-cores", "x"]
+        )
+    assert refused.value.code == 2
+    assert len(seen) == 1
 
 
 def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> None:

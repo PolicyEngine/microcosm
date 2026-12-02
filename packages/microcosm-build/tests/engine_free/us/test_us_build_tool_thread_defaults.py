@@ -122,9 +122,12 @@ def _filled(
     settings: Mapping[str, str] = {},
     *,
     default_count: int | None = None,
+    **counts: int,
 ) -> dict[str, str]:
     environment = dict(settings)
-    helper.set_build_thread_environment(environment, default_count=default_count)
+    helper.set_build_thread_environment(
+        environment, default_count=default_count, **counts
+    )
     return environment
 
 
@@ -262,12 +265,56 @@ def test_max_cores_above_the_default_count_changes_nothing(
     assert environment == {MAX_CORES: "32", **_every_variable("16")}
 
 
-def test_max_cores_alone_fills_every_variable(helper: ModuleType) -> None:
-    """The base and ACS commands pass no default: N is the count."""
+def test_max_cores_alone_fills_every_variable(helper: ModuleType, monkeypatch) -> None:
+    """The base and ACS commands pass no default: N, below the machine's CPU
+    count, is the count."""
 
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
     environment = _filled(helper, {MAX_CORES: "3"})
 
     assert environment == {MAX_CORES: "3", **_every_variable("3")}
+
+
+def test_max_cores_at_or_above_every_cpu_fills_nothing(
+    helper: ModuleType, monkeypatch
+) -> None:
+    """No library uses more threads than the machine has CPUs, so a cap at or
+    above that count binds nothing: a command with no count of its own sets
+    nothing, as without the cap, and only a value set above the cap is
+    lowered."""
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
+
+    assert _filled(helper, {MAX_CORES: "10"}) == {MAX_CORES: "10"}
+    assert _filled(helper, {MAX_CORES: "64", OPENMP: "128"}) == {
+        MAX_CORES: "64",
+        OPENMP: "64",
+    }
+    assert _filled(helper, {MAX_CORES: "9"}) == {MAX_CORES: "9", **_every_variable("9")}
+
+
+def test_a_capped_default_applies_only_when_the_cap_binds(
+    helper: ModuleType, monkeypatch
+) -> None:
+    """The ACS local-release command imports the release tool later, whose
+    default then fills what is unset. Under a cap below the CPU count its
+    start-up uses that default too, held to the cap, so the default is not
+    pre-empted by N; otherwise it sets nothing, as before."""
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 18)
+
+    assert _filled(helper, {MAX_CORES: "17"}, capped_default_count=16) == {
+        MAX_CORES: "17",
+        **_every_variable("16"),
+    }
+    assert _filled(helper, {MAX_CORES: "8"}, capped_default_count=16) == {
+        MAX_CORES: "8",
+        **_every_variable("8"),
+    }
+    assert _filled(helper, {MAX_CORES: "32"}, capped_default_count=16) == {
+        MAX_CORES: "32"
+    }
+    assert _filled(helper, {}, capped_default_count=16) == {}
 
 
 def test_max_cores_holds_the_thread_setting_and_refuses_one_above_it(
@@ -570,6 +617,31 @@ def test_importing_a_command_takes_no_option_from_the_arguments(tool: str) -> No
     )["environment"]
 
     assert _thread_variables_in(environment) == {}
+
+
+@pytest.mark.parametrize("tool", BUILD_COMMANDS)
+def test_a_started_command_fills_nothing_for_a_cap_above_every_cpu(tool: str) -> None:
+    environment = _state_at_first_numerical_import(
+        tool, cpu_count=32, arguments=("--max-cores", "64")
+    )["environment"]
+
+    assert _thread_variables_in(environment) == {MAX_CORES: "64"}
+
+
+def test_the_acs_local_release_command_starts_with_the_release_default_under_a_cap() -> (
+    None
+):
+    """With 16 < N < CPUs it fills 16, which the release tool's default gives
+    the libraries it loads later, rather than N."""
+
+    environment = _state_at_first_numerical_import(
+        ACS_LOCAL_RELEASE, cpu_count=18, arguments=("--max-cores", "17")
+    )["environment"]
+
+    assert _thread_variables_in(environment) == {
+        MAX_CORES: "17",
+        **_every_variable("16"),
+    }
 
 
 def test_importing_the_release_tool_holds_its_default_to_max_cores() -> None:
