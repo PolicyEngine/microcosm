@@ -21408,6 +21408,8 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
         "candidate_id": "populace-us-2024-test-build",
         "release_id": "populace-us-2024-test-build",
         "run_kind": "certification",
+        # Certification records each stage's memory and CPU time.
+        "record_stage_resources": True,
     }
     assert seen_telemetry["progress_run_id"] == "populace-us-2024-test-build-certify"
     assert seen_telemetry["progress_build"] == "populace-us-2024-test-build"
