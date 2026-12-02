@@ -46,7 +46,8 @@ Uniqueness and ambiguity are then checked on the effective key. A base must
 also carry every copy ``0..K-1`` of each identity, as
 ``clone_frame_for_location`` writes it. ``K`` is one more than the base's
 largest index. For a base H5 that is not a stacked pool, the release build and
-its preflight first compare that index with the ``K`` the H5 declares
+its preflight first require the largest index on each non-empty entity table
+to be ``K - 1``, for the ``K`` the H5 declares
 (``h5_io.require_declared_location_clones``). On a frame with no location
 column, a requested key that does not name ``household_location_clone_index``
 takes exactly the pre-location path: same key, same checks, same messages. An

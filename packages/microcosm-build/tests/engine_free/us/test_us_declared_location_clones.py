@@ -1,4 +1,5 @@
-"""A located base's largest location clone index must match its H5's K (#1814)."""
+"""On each non-empty entity table of a located base, the largest location
+clone index must be K - 1, for the K its H5 declares (#1814)."""
 
 from __future__ import annotations
 

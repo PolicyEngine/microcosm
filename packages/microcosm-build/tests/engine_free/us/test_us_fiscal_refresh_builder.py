@@ -8449,7 +8449,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # ``test_us_declared_location_clones.py``.
         assert isinstance(frame, FakeFrame)
         assert path.resolve() == base_h5.resolve()
-        assert expected_sha256 == hashlib.sha256(base_h5.read_bytes()).hexdigest()
+        assert expected_sha256 == fake_sha256(base_h5)
 
     monkeypatch.setattr(
         builder,
