@@ -1160,13 +1160,29 @@ def test_county_hooks_materialize_a_fixture_and_preserve_configured_geography(
 def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     """Run the consumer export on a materialized fixture, its heavy steps stubbed.
 
-    Staging reloads as the fixture's original frame, so the export sees the
-    counties staging stores, not the ones materialize moved.
+    The fixture's original frame is written as the staging H5 the export
+    reads, so the export sees the counties staging stores, not the ones
+    materialize moved.
     """
-    monkeypatch.setattr(
-        module, "project_input_only", lambda base, period=None: (base, {})
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
     )
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *a, **k: ([], None))
+
+    write_nullable_us_h5(
+        run.frame,
+        run.args.staging_h5,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
+    monkeypatch.setattr(
+        module, "_formula_owned_column_names", lambda columns_by_entity: set()
+    )
+    monkeypatch.setattr(
+        module,
+        "_reviewed_null_context",
+        lambda *a, **k: module._ReviewedNullContext({}, frozenset(), set(), None),
+    )
     # The fixture's take-up stub records the digest "stub" for every seed.
     monkeypatch.setattr(
         module,
