@@ -251,7 +251,7 @@ def build_optional_acs_multispine(
     # which refuses the package only after every fit has run.
     withheld_native_inputs: dict[str, str] = {}
     if (
-        US_UNMARRIED_PARTNER_FLAG in mapped_frame.table("person").columns
+        US_UNMARRIED_PARTNER_FLAG in native_provenance
         and US_UNMARRIED_PARTNER_FLAG not in base.table("person").columns
     ):
         mapped_frame = _without_person_column(mapped_frame, US_UNMARRIED_PARTNER_FLAG)
