@@ -17,7 +17,7 @@
 # it. Release and certification staging telemetry is enabled unless
 # ROUTE_A_STAGING=0.
 #
-# Usage: ./route_a.sh [--resolve|--rebuild|--probe|--certify]
+# Usage: ./route_a.sh [--resolve|--rebuild|--probe|--certify|--sample]
 #   (none)     builds: the base, its preflight, the release-gate dry run and
 #              the release, which calibrates, exports and checks the build,
 #              then stops with ROUTE_A_BUILT.json. Accepted stages are skipped.
@@ -29,6 +29,13 @@
 #              stops. It certifies nothing.
 # --certify    runs every stage, certification included; accepted stages are
 #              skipped, so after a build it certifies that build.
+# --sample     builds no base: draws a household sample (5% by default) of
+#              the base H5 SAMPLE_BASE_H5 names, which SAMPLE_BASE_SHA pins,
+#              with tools/sample_us_base_households.py, dry-runs the release's
+#              gates on it, and builds the release on it with --sample-receipt,
+#              without staging, each stage stopped above 28 GiB of memory.
+#              It stops at the build record with ROUTE_A_SAMPLED.json and
+#              certifies nothing.
 # Settings come from ROUTE_A_ENV, defaulting to route_a.env beside this script.
 # Accepted stages are skipped on restart. Live supervisors are waited for;
 # failed attempts are moved aside. Releases use fresh IDs and shared caches.
@@ -45,12 +52,13 @@ GIB=1073741824
 MODE=run
 CERTIFY_FLAG=0
 REBUILD=0
-USAGE="usage: $0 [--resolve|--rebuild|--probe|--certify]"
+USAGE="usage: $0 [--resolve|--rebuild|--probe|--certify|--sample]"
 case "${1:-}" in
   --resolve|--dry-run) MODE=resolve ;;
   --certify) CERTIFY_FLAG=1 ;;
   --rebuild) REBUILD=1 ;;
   --probe) MODE=probe ;;
+  --sample) MODE=sample ;;
   "") ;;
   -h|--help) sed -n '2,/^set +x$/p' "$0"; exit 0 ;;
   *) echo "$USAGE" >&2; exit 64 ;;
@@ -79,6 +87,33 @@ case "$ROUTE_A_CERTIFY_TIER" in certified|evidence) ;; *) echo "ROUTE_A_CERTIFY_
 if [ -n "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ]; then
   [ "$ROUTE_A_CERTIFY_TIER" = evidence ] || { echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS needs ROUTE_A_CERTIFY_TIER=evidence" >&2; exit 64; }
   case "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" in /*) ;; *) echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS must be an absolute path" >&2; exit 64 ;; esac
+fi
+# The release and its dry run run under a memory limit (the supervisor stops a
+# stage whose processes' resident memory passes it), and wait for free memory
+# before they start; the prefetch waits for its own amount.
+RELEASE_RSS_LIMIT_GIB=110
+PREFETCH_RAM_GIB=12
+# --sample: the base H5 it samples, pinned by its sha256, the fraction of its
+# source households it draws and the draw's seed. A sample run stays within a
+# 32 GB machine: every stage it runs is stopped above SAMPLE_MEMORY_LIMIT_GIB
+# and waits for SAMPLE_RAM_GIB of free memory (8 by default), its own setting,
+# so a settings file's RELEASE_RAM_GIB for full builds does not apply. It never
+# stages and never certifies.
+SAMPLE_MEMORY_LIMIT_GIB=28
+if [ "$MODE" = sample ]; then
+  [ -n "${SAMPLE_BASE_H5:-}" ] || { echo "--sample needs SAMPLE_BASE_H5, the base H5 it samples" >&2; exit 64; }
+  [[ ${SAMPLE_BASE_SHA:-} =~ ^[0-9a-f]{64}$ ]] || { echo "--sample needs SAMPLE_BASE_SHA, the sha256 of SAMPLE_BASE_H5 in 64 lowercase hexadecimal digits" >&2; exit 64; }
+  : "${SAMPLE_FRACTION:=0.05}" "${SAMPLE_SEED:=0}" "${SAMPLE_RAM_GIB:=8}"
+  [[ $SAMPLE_FRACTION =~ ^(0?\.[0-9]*[1-9][0-9]*|1(\.0+)?)$ ]] || { echo "SAMPLE_FRACTION must be a decimal above 0 and at most 1, such as 0.05" >&2; exit 64; }
+  [[ $SAMPLE_SEED =~ ^[0-9]+$ ]] || { echo "SAMPLE_SEED must be a whole number" >&2; exit 64; }
+  if ! [[ $SAMPLE_RAM_GIB =~ ^[1-9][0-9]?$ ]] || [ "$SAMPLE_RAM_GIB" -gt "$SAMPLE_MEMORY_LIMIT_GIB" ]; then
+    echo "SAMPLE_RAM_GIB must be a whole number of GiB from 1 to $SAMPLE_MEMORY_LIMIT_GIB" >&2; exit 64
+  fi
+  [ "$ROUTE_A_CERTIFY" = 0 ] || { echo "--sample stops at the build record and certifies nothing: set ROUTE_A_CERTIFY=0" >&2; exit 64; }
+  ROUTE_A_STAGING=0
+  RELEASE_RAM_GIB=$SAMPLE_RAM_GIB
+  RELEASE_RSS_LIMIT_GIB=$SAMPLE_MEMORY_LIMIT_GIB
+  [ "$SAMPLE_RAM_GIB" -lt "$PREFETCH_RAM_GIB" ] && PREFETCH_RAM_GIB=$SAMPLE_RAM_GIB
 fi
 mkdir -p "$RUN_ROOT"
 LOG=$RUN_ROOT/route_a.log
@@ -180,6 +215,11 @@ BASE_FLAGS="--stage --checkpoint-dir --asec-h5 --asec-h5-sha256 --puf-h5 --puf-s
 [ "$LOCATION_RULE" = block_v1 ] && BASE_FLAGS="$BASE_FLAGS --location-rule --location-seed"
 RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --out --release-id --checkpoint-root --seed"
 [ "$ROUTE_A_STAGING" = 0 ] && RELEASE_FLAGS="$RELEASE_FLAGS --no-staging"
+[ "$MODE" = sample ] && RELEASE_FLAGS="$RELEASE_FLAGS --sample-receipt"
+# --sample's household sampler, and the flags the driver passes it, which its
+# copy at the build commit must declare.
+HOUSEHOLD_SAMPLER=tools/sample_us_base_households.py
+HOUSEHOLD_SAMPLER_FLAGS="--base --fraction --seed --out"
 for extra in $RELEASE_EXTRA_ARGS; do
   case "$extra" in --*) RELEASE_FLAGS="$RELEASE_FLAGS ${extra%%=*}" ;; esac
 done
@@ -217,6 +257,13 @@ ssi_take_up_prior_basis|$SSI|$SSI_SHA|4782|--ssi-take-up-prior-weight-basis-sha2
 scf_summary_extract|$SCF|6ff73d5206ed9344a955ba66f8edee2d9f74297188f03e823346413cfacfc4e0|34487960|us/source_stages.json, us_runtime/scf_wealth.py (the Fed's 2026-10-09 republication, microcosm#1368)
 ${EXPORT_MASS_REF_H5:+export_input_mass_reference|$EXPORT_MASS_REF_H5|-|-|no pin: read here so the rerun key can hash it (release_inputs_key)}
 EOF
+}
+
+# What --sample reads: the base H5 it samples, then the release's own inputs.
+# It builds no base, so the base stage's raw inputs are not hashed.
+sample_input_rows() {
+  printf 'sample_base_h5|%s|%s|-|SAMPLE_BASE_SHA\n' "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA"
+  input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" || $1 == "export_input_mass_reference"'
 }
 
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
@@ -264,10 +311,10 @@ verify_inputs() {  # fills INPUT_PROBLEMS; writes $RUN_ROOT/inputs.resolved.json
     first=0
     printf '  {"role": "%s", "path": "%s", "expected_sha256": "%s", "observed_sha256": "%s", "bytes": "%s", "status": "%s", "pinned_by": "%s"}' \
       "$role" "$path" "$sha" "$actual" "$asize" "$status" "$pin" >> "$json"
-  done < <(input_rows)
+  done < <(if [ "$MODE" = sample ]; then sample_input_rows; else input_rows; fi)
   printf '\n ]\n}\n' >> "$json"
   mv "$json" "$RUN_ROOT/inputs.resolved.json"
-  if [ "$LOCATION_RULE" = block_v1 ] && [ -f "$LADDER" ]; then
+  if [ "$MODE" != sample ] && [ "$LOCATION_RULE" = block_v1 ] && [ -f "$LADDER" ]; then
     ladder_has_puma "$LADDER"
     case $? in
       0) ;;
@@ -408,6 +455,19 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
         || COMMIT_BLOCKERS+=("$tok is absent at $full, so --probe cannot run")
     done
   fi
+  # --sample runs the commit's household sampler with these flags; the
+  # release's --sample-receipt is in RELEASE_FLAGS, checked above.
+  if [ "$MODE" = sample ]; then
+    # shellcheck disable=SC2086 # flags are a whitespace-separated option list
+    if ! git -C "$MAIN" cat-file -e "$full:$HOUSEHOLD_SAMPLER" 2>/dev/null; then
+      COMMIT_BLOCKERS+=("$HOUSEHOLD_SAMPLER is absent at $full, so --sample cannot run")
+    elif git -C "$MAIN" show "$full:$HOUSEHOLD_SAMPLER" | \
+        "$PYTHON" "$SCRIPT_DIR/check_flags.py" $HOUSEHOLD_SAMPLER_FLAGS 2>/dev/null; then
+      COMMIT_NOTES+=("$HOUSEHOLD_SAMPLER at $full declares every flag the driver passes")
+    else
+      COMMIT_BLOCKERS+=("$HOUSEHOLD_SAMPLER at $full does not declare every flag the driver passes ($HOUSEHOLD_SAMPLER_FLAGS)")
+    fi
+  fi
   if git -C "$MAIN" cat-file -e "$full:$SPM_ROLE_REL" 2>/dev/null; then
     COMMIT_NOTES+=("SPM independence role stage (#959) present at $full")
   elif [ "$REQUIRE_SPM_ROLE" = 1 ]; then
@@ -469,7 +529,8 @@ refuse_bad_release_args() {
       --skip-reform-validation|--allow-unpinned-feed|--selection-source-*|\
       --selection-mass-protection|--evidence-release|--evidence-failure-owners|--allow-*|\
       --skip-reform-coverage-smoke|--skip-out-of-sample-reforms|--no-target-materialization-cache|\
-      --exact-k*|--pool-manifest*|--staging-*|--no-staging|--release-id|--out|--checkpoint-root|--base-h5|--ledger-facts*)
+      --exact-k*|--pool-manifest*|--staging-*|--no-staging|--release-id|--out|--checkpoint-root|--base-h5|--ledger-facts*|\
+      --sample-receipt)
         fail "RELEASE_EXTRA_ARGS may not carry $a (it would make the run not a release, or it is set by the driver)" ;;
     esac
   done
@@ -501,9 +562,14 @@ base_location_args() {
 }
 
 release_command() {
-  local -a extra=() staging=() launcher=()
+  local -a extra=() staging=() launcher=() sample=()
   # shellcheck disable=SC2206 # retain the driver's word-split extra-args contract
   extra=($RELEASE_EXTRA_ARGS)
+  # --sample: the release reads the sample as its base, with the sampler's
+  # receipt, which its build record then names.
+  if [ "${MODE-}" = sample ]; then
+    sample=(--sample-receipt "$SAMPLE_RECEIPT")
+  fi
   case "${ROUTE_A_STAGING-1}" in
   0)
     staging=(--no-staging)
@@ -521,7 +587,16 @@ release_command() {
     --ssi-take-up-prior-weight-basis "$SSI" --ssi-take-up-prior-weight-basis-sha256 "$SSI_SHA"
     --scf-summary-extract "$SCF"
     --out "$REL_OUT" --release-id "$RID" --checkpoint-root "$REL_CKPT" --seed 0
-    ${staging[@]+"${staging[@]}"} ${extra[@]+"${extra[@]}"})
+    ${sample[@]+"${sample[@]}"} ${staging[@]+"${staging[@]}"} ${extra[@]+"${extra[@]}"})
+}
+
+# --sample's sampler: whole source households drawn from SAMPLE_BASE_H5 into
+# SAMPLE_DIR, beside the receipt the release reads. It reads a local file and
+# stages nothing, so it runs as the probe does, without the HF credentials.
+sample_command() {
+  SAMPLE_ARGV=("${PROBE_LAUNCHER[@]}" "$PY" -B "$HOUSEHOLD_SAMPLER"
+    --base "$SAMPLE_BASE_H5" --fraction "$SAMPLE_FRACTION" --seed "$SAMPLE_SEED"
+    --out "$SAMPLE_DIR")
 }
 
 certify_command() {
@@ -585,9 +660,9 @@ print(hashlib.sha256(json.dumps(named).encode()).hexdigest())
 EOF
 }
 
-# 0 when the accepted release ran exactly the given release command.
-release_ran() {  # the release argv
-  "$PY" - "$RUN/release-sup/COMMAND.json" "$@" <<'EOF'
+# 0 when the accepted stage $1 ran exactly the command that follows it.
+stage_ran() {  # $1 = stage name, then its argv
+  "$PY" - "$RUN/$1-sup/COMMAND.json" "${@:2}" <<'EOF'
 import json
 import sys
 
@@ -595,6 +670,11 @@ recorded, *argv = sys.argv[1:]
 with open(recorded, encoding="utf-8") as handle:
     sys.exit(0 if json.load(handle).get("argv") == argv else 1)
 EOF
+}
+
+# 0 when the accepted release ran exactly the given release command.
+release_ran() {  # the release argv
+  stage_ran release "$@"
 }
 
 # The digest of what the release reads by path, beside its command: the
@@ -704,8 +784,13 @@ fi
 echo $$ > "$LOCK/pid"
 trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null' EXIT
 rm -f "$RUN_ROOT/ROUTE_A_FAILED"
+# A sample run's hand-over holds only for the run that wrote it.
+[ "$MODE" = sample ] && rm -f "$RUN_ROOT/ROUTE_A_SAMPLED.json"
 
 log "route A driver start (pid $$)"
+if [ "$MODE" = sample ]; then
+  log "--sample: draws $SAMPLE_FRACTION of $SAMPLE_BASE_H5 (seed $SAMPLE_SEED) and builds the release on it without staging; each stage waits for $SAMPLE_RAM_GIB GiB of free memory and is stopped above $SAMPLE_MEMORY_LIMIT_GIB GiB"
+fi
 [ "$FETCH_OK" = 1 ] || log "warning: git fetch origin failed; checking pins against local refs"
 [ -n "$COMMIT" ] || fail "COMMIT is unset in route_a.env: choose a pushed commit carrying #959 (and the new-lineage preflight PR)"
 C=$(git -C "$MAIN" rev-parse --verify --quiet "$COMMIT^{commit}") || fail "COMMIT $COMMIT not found after git fetch origin"
@@ -736,6 +821,8 @@ report_resolution "$C"
 [ ${#COMMIT_BLOCKERS[@]} = 0 ] || fail "commit blockers (see above)"
 
 RUN=$RUN_ROOT/run-${C:0:12}
+# A sample run keeps its stages apart from a full build's at the same commit.
+if [ "$MODE" = sample ]; then RUN=$RUN_ROOT/sample-${C:0:12}; fi
 mkdir -p "$RUN"
 
 # --- 1. Clean worktree(s) at pushed commits, with a locked environment. Light
@@ -904,7 +991,8 @@ BUILD_ENV='{"PYTHONUNBUFFERED": "1"}'
 NOSECRETS=(/usr/bin/env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HUGGINGFACE_HUB_TOKEN -u HUGGING_FACE_TOKEN_MAX
            -u SLACK_WEBHOOK_POPULACE_US -u SLACK_WEBHOOK_POPULACE_UK POPULACE_RELEASE_ENV=/dev/null HF_HUB_OFFLINE=1)
 # The probe reads the written build and stages nothing, so no credential
-# reaches it; it runs online, as certification without staging does.
+# reaches it; it runs online, as certification without staging does. So does
+# --sample's household sampler, which reads the base H5 SAMPLE_BASE_H5 names.
 PROBE_LAUNCHER=(/usr/bin/env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HUGGINGFACE_HUB_TOKEN -u HUGGING_FACE_TOKEN_MAX
                 -u SLACK_WEBHOOK_POPULACE_US -u SLACK_WEBHOOK_POPULACE_UK)
 # Certification's post-export checks, the probe's stages. Its QRF tail stage
@@ -943,7 +1031,7 @@ fi
 # not hours into the release. Each fetch helper verifies its pinned digest per
 # its module docstring; results land in ~/.cache/microcosm. ---
 if ! stage_done prefetch; then
-  write_config prefetch 16 12 26 10800 20000 "$W" "$BUILD_ENV" -- "$PY" -B -c '
+  write_config prefetch 16 "$PREFETCH_RAM_GIB" 26 10800 20000 "$W" "$BUILD_ENV" -- "$PY" -B -c '
 import json
 from microcosm.build.us_runtime import (
     fetch_asec_2023_weeks_unemployed_source, fetch_org_2024_donor,
@@ -960,7 +1048,7 @@ print(json.dumps(paths, indent=1))
   # Non-fatal here. Of these, the base reads only the LKWEEKS archive, and it
   # fetches that one itself, so a failure here recurs there. The release stage
   # below requires the prefetch to pass.
-  if ! ( run_stage prefetch 0 12 26 ); then
+  if ! ( run_stage prefetch 0 "$PREFETCH_RAM_GIB" 26 ); then
     rm -f "$RUN_ROOT/ROUTE_A_FAILED"
     log "prefetch failed (see $RUN/prefetch-sup/run.log); the base proceeds and the release retries the prefetch"
   fi
@@ -980,7 +1068,30 @@ fi
 BASE_CKPT=$RUN/base-checkpoints
 BASE_OUT=$RUN/base-out
 BASE_H5=$BASE_OUT/base_populace_us_2024_puf_support.h5
-if ! stage_done base; then
+if [ "$MODE" = sample ]; then
+  # --- 4s. --sample: no base stage. The household sampler draws whole source
+  # households from SAMPLE_BASE_H5 (hashed with the inputs above) into
+  # SAMPLE_DIR, beside the receipt the release reads, and the release reads
+  # the sample as its base. An accepted sample is kept only for the sampler
+  # command and the base sha256 it was drawn with. ---
+  SAMPLE_DIR=$RUN/sample
+  SAMPLE_RECEIPT=$SAMPLE_DIR/sample_receipt.json
+  BASE_H5=$SAMPLE_DIR/${SAMPLE_BASE_H5##*/}
+  sample_command
+  wait_prior_supervisor sample
+  if stage_done sample; then
+    stage_ran sample "${SAMPLE_ARGV[@]}" \
+      || fail "the sample in $SAMPLE_DIR was drawn with other settings than route_a.env gives now (its command is in $RUN/sample-sup/COMMAND.json): move $RUN aside to sample again with these, or restore them"
+    drawn_from=$(cat "$RUN/sample-base.sha256" 2>/dev/null)
+    [ "$drawn_from" = "$SAMPLE_BASE_SHA" ] \
+      || fail "the sample in $SAMPLE_DIR was drawn from a base H5 with sha256 ${drawn_from:-unrecorded}, not SAMPLE_BASE_SHA $SAMPLE_BASE_SHA: move $RUN aside to sample again, or restore it"
+  else
+    echo "$SAMPLE_BASE_SHA" > "$RUN/sample-base.sha256"
+    write_config sample "$SAMPLE_MEMORY_LIMIT_GIB" "$SAMPLE_RAM_GIB" 10 7200 14400 "$W" "$BUILD_ENV" -- "${SAMPLE_ARGV[@]}"
+    run_stage sample 0 "$SAMPLE_RAM_GIB" 10
+  fi
+  [ -f "$SAMPLE_RECEIPT" ] || fail "sample stage accepted but $SAMPLE_RECEIPT is missing"
+elif ! stage_done base; then
   mkdir -p "$BASE_CKPT"
   have_ckpt=$(( $(du -sk "$BASE_CKPT" | cut -f1) / 1048576 ))
   base_disk=$(( 20 + 50 - have_ckpt )); [ $base_disk -lt 26 ] && base_disk=26
@@ -1016,7 +1127,9 @@ fi
 PF_BLOCKED=0
 PF_COMMON=(--base-h5 "$BASE_H5" --ledger-facts "$FEED" --ledger-facts-sha256 "$FEED_SHA")
 [ -n "$EXPORT_MASS_REF_H5" ] && PF_COMMON+=(--export-input-mass-reference-h5 "$EXPORT_MASS_REF_H5")
-if [ -z "$PREFLIGHT_NEW_LINEAGE_ARGS" ]; then
+if [ "$MODE" = sample ]; then
+  log "preflight-base: not run (--sample runs no release-gate preflight; the dry run below checks the release's gates on the sample)"
+elif [ -z "$PREFLIGHT_NEW_LINEAGE_ARGS" ]; then
   PF_BLOCKED=1
   log "preflight-base BLOCKED: PREFLIGHT_NEW_LINEAGE_ARGS is empty (new-lineage preflight PR not landed); the release still runs"
   echo "BLOCKED $(date '+%F %T'): no new-lineage preflight mode" > "$RUN/preflight-base.BLOCKED"
@@ -1037,9 +1150,10 @@ fi
 # materializes PolicyEngine over the whole ~353k-household base
 # (build_us_fiscal_refresh_release.py:9500-9506 on origin/main); July's 57k
 # household run took 2 h 42 min at 85 GB. Limits are sized to the machine:
-# 110 GiB RSS, configurable wall and available-RAM admission. ---
+# 110 GiB RSS (28 GiB with --sample), configurable wall and available-RAM
+# admission. ---
 refuse_bad_release_args
-stage_done prefetch || run_stage prefetch 0 12 26
+stage_done prefetch || run_stage prefetch 0 "$PREFETCH_RAM_GIB" 26
 REL_CKPT=$RUN/release-checkpoints
 wait_prior_supervisor release
 RELEASE_PENDING=0
@@ -1048,7 +1162,7 @@ if ! stage_done release && ! result_accepted "$RUN/release-sup" "0 $BUILT_FAILED
   RID=populace-us-2024-${BASE_SHA:0:7}-${C:0:12}-$(date -u +%Y%m%dT%H%M%SZ)
   REL_OUT=$RUN/release-out/$RID
   release_command
-  write_config release 110 "$RELEASE_RAM_GIB" 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
+  write_config release "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
   INPUTS_KEY=$(release_inputs_key) || fail "cannot digest the release's inputs"
   echo "$INPUTS_KEY" > "$RUN/release-inputs.key"
 fi
@@ -1068,7 +1182,7 @@ if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then
   fi
   if ! stage_done release-dry-run; then
     dry_run_command
-    write_config release-dry-run 110 "$RELEASE_RAM_GIB" 22 14400 50000 "$W" "$BUILD_ENV" -- "${DRY_RUN_ARGV[@]}"
+    write_config release-dry-run "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 22 14400 50000 "$W" "$BUILD_ENV" -- "${DRY_RUN_ARGV[@]}"
     ( run_stage release-dry-run "0 2" "$RELEASE_RAM_GIB" 22 ) \
       || fail "the release-gate dry run found a certain failure or did not finish (stop point S1): read $RUN/release-dry-run.json and $RUN/release-dry-run-sup/run.log. Once that is decided, ROUTE_A_DRY_RUN=0 builds without it"
     echo "$DRY_KEY" > "$RUN/release-dry-run.key"
@@ -1093,15 +1207,21 @@ RID=$("$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; print(a
 REL_OUT=$RUN/release-out/$RID
 # A rerun to build keeps an accepted build only for the settings it was built
 # with; with other settings it would otherwise keep that build without a word
-# (review of #1681).
-if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" != 1 ] && [ "$RELEASE_PENDING" = 0 ]; then
+# (review of #1681). So does a sample rerun, which builds again in a sample
+# run directory of its own, since --rebuild is a mode of its own.
+if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$ROUTE_A_CERTIFY" != 1 ] && [ "$RELEASE_PENDING" = 0 ]; then
+  if [ "$MODE" = sample ]; then
+    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
+  else
+    REBUILD_ADVICE="rerun with --rebuild to build again with these"
+  fi
   release_command
   release_ran "${RELEASE_ARGV[@]}" \
-    || fail "build $RID was accepted with other release settings than route_a.env gives now (its command is in $RUN/release-sup/COMMAND.json): rerun with --rebuild to build again with these, or restore them"
+    || fail "build $RID was accepted with other release settings than route_a.env gives now (its command is in $RUN/release-sup/COMMAND.json): $REBUILD_ADVICE, or restore them"
   if [ -f "$RUN/release-inputs.key" ]; then
     inputs_now=$(release_inputs_key) || fail "cannot digest the release's inputs"
     [ "$inputs_now" = "$(cat "$RUN/release-inputs.key")" ] \
-      || fail "build $RID was accepted with other release inputs than it would read now: the base H5, a pinned release input or the export input-mass reference changed in place since. Rerun with --rebuild to build again with these, or restore them"
+      || fail "build $RID was accepted with other release inputs than it would read now: the base H5, a pinned release input or the export input-mass reference changed in place since: $REBUILD_ADVICE, or restore them"
   else
     log "release inputs not compared: $RUN/release-inputs.key predates this driver"
   fi
@@ -1115,6 +1235,57 @@ fi
 REL_RC=$(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\) .*/\1/p' "$RUN/release-sup/ACCEPTED")
 BUILD_FAILED_GATES=0
 [ "$REL_RC" = "$BUILT_FAILED_GATES_RC" ] && BUILD_FAILED_GATES=1
+
+# --- 6s. --sample stops here, at the build record. A sample build is a
+# diagnostic: it is never probed or certified (certification refuses a build
+# whose record names a sample), so nothing can publish it. ROUTE_A_SAMPLED.json
+# names the sampled base, the sample and the build. ---
+if [ "$MODE" = sample ]; then
+  "$PY" - "$RUN_ROOT/ROUTE_A_SAMPLED.json" "$C" "$PEUS" "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA" \
+    "$SAMPLE_FRACTION" "$SAMPLE_SEED" "$BASE_H5" "$BASE_SHA" "$SAMPLE_RECEIPT" "$RID" "$REL_OUT" \
+    "$BUILD_FAILED_GATES" "$(cat "$RUN/release-dry-run-sup/ACCEPTED" 2>/dev/null || echo "not run")" \
+    "$SAMPLE_RAM_GIB" "$SAMPLE_MEMORY_LIMIT_GIB" <<'EOF' || fail "could not write $RUN_ROOT/ROUTE_A_SAMPLED.json"
+import hashlib, json, sys
+from pathlib import Path
+(out, commit, peus, base_h5, base_sha, fraction, seed, sample_h5, sample_sha, receipt,
+ rid, rel_out, failed, dry, wait_gib, limit_gib) = sys.argv[1:]
+json.dump({
+    "state": "sampled",
+    "certified": False,
+    "published": False,
+    "staging": False,
+    "build_commit": commit,
+    "policyengine_us": peus,
+    "sampled_base_h5": base_h5,
+    "sampled_base_sha256": base_sha,
+    "sample_fraction": float(fraction),
+    "sample_seed": int(seed),
+    "sample_h5": sample_h5,
+    "sample_sha256": sample_sha,
+    "sample_receipt": receipt,
+    "sample_receipt_sha256": hashlib.sha256(Path(receipt).read_bytes()).hexdigest(),
+    "release_id": rid,
+    "build_dir": rel_out,
+    "build_record": rel_out + "/build_record.json",
+    "release_gates_failed": failed == "1",
+    "release_dry_run": dry,
+    "memory_wait_gib": int(wait_gib),
+    "memory_limit_gib": int(limit_gib),
+    "next": (
+        "A sample build is a diagnostic: certification refuses it, so it is "
+        "never published. Its build record and files are in build_dir. Compare "
+        "it with another commit's build on the same sample; to sample or build "
+        "again with other settings, move this run's directory aside."
+    ),
+}, open(out, "w"), indent=1)
+EOF
+  if [ "$BUILD_FAILED_GATES" = 1 ]; then
+    log "ROUTE A SAMPLED, RELEASE GATES FAILED: build $RID at $REL_OUT on the sample $BASE_H5 (exit $REL_RC); its build record lists the failures; nothing published"
+    exit 3
+  fi
+  log "ROUTE A SAMPLED: build $RID at $REL_OUT on the sample $BASE_H5; nothing published"
+  exit 0
+fi
 if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
   REL_RELEASE=microcosm-us-2024-evidence
 else

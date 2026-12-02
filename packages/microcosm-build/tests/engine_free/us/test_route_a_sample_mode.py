@@ -197,12 +197,16 @@ def test_the_sample_mode_hashes_only_what_the_sampler_and_release_read(
     base.write_bytes(b"base household tables")
     feed = inputs / "feed.jsonl"
     feed.write_bytes(b'{"fact": 1}\n')
+    # A block_v1 build would refuse this ladder, which no NPZ reader can open.
+    ladder = inputs / "us_block_ladder_2020.npz"
+    ladder.write_bytes(b"not an NPZ archive")
     overrides = {
         "SAMPLE_BASE_H5": str(base),
         "FEED": str(feed),
         "FEED_SHA": _sha256(feed),
         "FEED_BYTES": str(feed.stat().st_size),
         "LOCATION_RULE": "block_v1",
+        "LADDER": str(ladder),
     }
     commands = (
         "\nverify_inputs\n"
@@ -235,7 +239,7 @@ def test_the_sample_mode_hashes_only_what_the_sampler_and_release_read(
     assert statuses["release_ledger_facts"] == "ok"
     assert rows[0]["path"] == str(base)
     assert "asec" not in printed
-    assert "puma" not in printed
+    assert "block_ladder_npz" not in printed
 
     rows, printed = resolved("other", "b" * 64)
     assert {row["role"]: row["status"] for row in rows}["sample_base_h5"] == (
@@ -540,7 +544,11 @@ def test_the_sample_stage_takes_the_base_stage_s_place(tmp_path: Path) -> None:
     assert len(configured) == 2
     sample = tmp_path / "run-root" / "sample-abc" / "sample"
     sample_h5 = sample / "base_populace_us_2024_puf_support.h5"
-    printed = dict(line.split("=", 1) for line in result.stdout.splitlines())
+    printed = dict(
+        line.split("=", 1)
+        for line in result.stdout.splitlines()
+        if line.startswith("BASE_")
+    )
     assert printed["BASE_H5"] == str(sample_h5)
     assert printed["BASE_SHA"] == _sha256(sample_h5)
     assert (sample / "sample_receipt.json").is_file()

@@ -458,6 +458,11 @@ build at the tier `ROUTE_A_CERTIFY_TIER` chooses and looks for it in that
 tier's `releases/<release>/`, runs only
 `microcosm-publish-release-build --preflight-only`, which checks the build
 offline, and leaves publication to Max.
+`route_a.sh --sample` builds no base: it draws a household sample of the base
+H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
+on it with `--sample-receipt`, without staging and with every stage stopped
+above 28 GiB of memory, then stops at the build record with
+`ROUTE_A_SAMPLED.json`. Certification refuses such a build.
 
 The US fiscal-refresh builder scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless
