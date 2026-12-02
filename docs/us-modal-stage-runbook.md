@@ -621,13 +621,17 @@ telemetry event carries it (`details.identity.resource_plan`), and:
   (schema 4; certification refuses a schema 3 record and names the code that
   built it), and certification writes it, with its own plan, into both
   manifests as `resource_plan` (`build` and `certification`);
-- the local-area release keeps each invocation's plan, with the stages it ran,
-  in `resource_plans.json` in its checkpoint directory, so stages run on
-  separate machines each keep theirs; a stage run again keeps only its latest
-  plan, and the package stage writes every plan into both manifests;
+- the local-area release keeps each invocation's plan, with the stages it
+  finished, in `resource_plans.json` in its checkpoint directory, so stages
+  run on separate machines each keep theirs. A stage finished again moves to
+  the later entry, and an invocation that finishes nothing (refused by its
+  own checks, say) leaves no entry. The package stage adds itself before it
+  runs and writes every plan into both manifests;
 - the base and the ACS staging commands write `resource_plan.json` beside
-  their summary, one entry per invocation, because the base's resume check
-  hashes the summary. A base child stage leaves it to its parent;
+  their summary, because the base's resume check hashes the summary: one
+  entry per invocation, with the steps it finished. A resumed base run lists
+  the steps it added to the checkpoint run context, and a base child stage
+  leaves the file to its parent;
 - the post-export probe's report holds its plan.
 
 ## Resources and cost

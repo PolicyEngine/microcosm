@@ -26,7 +26,9 @@ comparison depends on it. It goes in the run's first telemetry event
 (``details.identity.resource_plan``), in the release's build record and
 manifests, and, for commands that write no manifest, in a file beside their
 outputs. A command whose stages can run in separate invocations keeps one
-entry per invocation in such a file (:func:`record_invocation_plan`).
+entry per invocation in such a file (:class:`InvocationPlans`), listing the
+stages that invocation finished, so each stage keeps the plan of the
+invocation that produced its results.
 """
 
 from __future__ import annotations
@@ -138,8 +140,9 @@ def resource_plan(
         budget: The run's :class:`~microcosm.build.host_resources.ResourceBudget`.
         options: The command's parsed arguments, to tell an option from its
             variable; ``None`` for a run that takes no resource options.
-        environment: The environment the thread counts are read from; this
-            process's by default.
+        environment: The environment the thread counts and the settings'
+            sources are read from; this process's by default. The QRF's
+            figures are always this process's, as the QRF reads them.
         batch_size: The command's batch or chunk option, ``None`` for a
             command that has none.
         post_export_workers: The post-export worker plan
@@ -193,20 +196,37 @@ def resource_plan(
 # --------------------------------------------------------------------------- #
 
 
+def _same_invocation(entry: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
+    return (entry.get("started_at"), entry.get("telemetry_run_id")) == (
+        other.get("started_at"),
+        other.get("telemetry_run_id"),
+    )
+
+
 def merged_invocations(
     earlier: Sequence[Mapping[str, Any]], latest: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
-    """``earlier`` with ``latest`` added: a stage ``latest`` ran is taken from
-    the entry that ran it before, and an entry left with no stages is dropped,
-    so each stage keeps the plan of the invocation that ran it last."""
-    taken = set(latest["stages"])
-    kept: list[dict[str, Any]] = []
+    """``earlier`` with ``latest``'s stages added: to its own invocation's
+    entry (the same start and telemetry run) when there is one, else as a new
+    entry at the end. A stage ``latest`` finished is taken from any other
+    entry that finished it before, and an entry left with no stages is
+    dropped, so each stage keeps the plan of the invocation that finished it
+    last."""
+    taken = list(dict.fromkeys(latest["stages"]))
+    merged: list[dict[str, Any]] = []
+    added = False
     for entry in earlier:
+        if _same_invocation(entry, latest):
+            stages = [*entry["stages"], *(s for s in taken if s not in entry["stages"])]
+            merged.append({**entry, "stages": stages})
+            added = True
+            continue
         stages = [stage for stage in entry["stages"] if stage not in taken]
         if stages:
-            kept.append({**entry, "stages": stages})
-    kept.append(dict(latest))
-    return kept
+            merged.append({**entry, "stages": stages})
+    if not added:
+        merged.append({**latest, "stages": taken})
+    return merged
 
 
 def _well_formed(entries: object) -> bool:
@@ -275,10 +295,11 @@ def record_invocation_plan(
     """Add this invocation's ``plan`` to the plans file at ``path``, and
     return the entries it then holds.
 
-    ``stages`` are the stages the invocation was asked to run, ``started_at``
-    its start (now by default) and ``telemetry_run_id`` the telemetry run its
-    figures went to. The file is replaced in one rename, so a reader never
-    sees part of it.
+    ``stages`` are stages the invocation finished, ``started_at`` its start
+    (now by default) and ``telemetry_run_id`` the telemetry run its figures
+    went to; together they name the invocation, whose entry a later call adds
+    to. The file is replaced in one rename, so a reader never sees part of
+    it.
     """
     path = Path(path)
     latest = {
@@ -299,7 +320,14 @@ def record_invocation_plan(
 
 
 class InvocationPlans:
-    """Interface only: records nothing yet."""
+    """One invocation's entry in a plans file, added to as the invocation
+    finishes each stage (:func:`record_invocation_plan`).
+
+    An invocation that finishes nothing, because its own checks refused it or
+    its first stage failed, leaves no entry, and takes no stage from the run
+    that finished it. A file that cannot be written is reported on standard
+    error: the plan never stops a build.
+    """
 
     def __init__(
         self,
@@ -310,6 +338,26 @@ class InvocationPlans:
         started_at: str | None = None,
     ) -> None:
         self.path = Path(path)
+        self.plan = dict(plan)
+        self.telemetry_run_id = telemetry_run_id
+        self.started_at = started_at or datetime.now(UTC).isoformat()
 
     def add(self, stages: Sequence[str]) -> None:
-        return None
+        """Add ``stages`` to this invocation's entry; nothing for none."""
+        if not stages:
+            return
+        try:
+            record_invocation_plan(
+                self.path,
+                self.plan,
+                stages=stages,
+                telemetry_run_id=self.telemetry_run_id,
+                started_at=self.started_at,
+            )
+        except OSError as error:
+            print(
+                f"warning: the resource plan could not be written to {self.path} "
+                f"({error}); the build goes on without it.",
+                file=sys.stderr,
+                flush=True,
+            )

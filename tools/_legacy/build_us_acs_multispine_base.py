@@ -82,11 +82,7 @@ from microcosm.build import (
     weights_audit_gate,
 )
 from microcosm.build.program_telemetry import program_telemetry
-from microcosm.build.resource_plan import (
-    BatchSize,
-    record_invocation_plan,
-    resource_plan,
-)
+from microcosm.build.resource_plan import BatchSize, InvocationPlans, resource_plan
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -575,7 +571,8 @@ def _attribute_text(value: object) -> str:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     # The run's resource plan (tracker task 1.8 · 4): its telemetry run's
-    # first event carries it, and a file beside the summary keeps it.
+    # first event carries it, and a file beside the summary keeps it once the
+    # run has finished.
     plan = resource_plan(
         host_resources.report_resource_budget(args),
         options=args,
@@ -585,13 +582,15 @@ def main(argv: list[str] | None = None) -> int:
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
     ) as telemetry:
         summary_path = args.summary or args.out_h5.with_suffix(".summary.json")
-        record_invocation_plan(
+        invocation = InvocationPlans(
             Path(summary_path).parent / RESOURCE_PLAN_FILENAME,
             plan,
-            stages=["all"],
             telemetry_run_id=telemetry.run.run_id,
         )
-        return _build(args, telemetry)
+        result = _build(args, telemetry)
+        if result == 0:
+            invocation.add(["all"])
+        return result
 
 
 def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:

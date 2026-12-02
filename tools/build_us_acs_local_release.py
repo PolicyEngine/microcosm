@@ -163,9 +163,9 @@ from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
     BatchSize,
+    InvocationPlans,
     invocation_plans,
     read_invocation_plans,
-    record_invocation_plan,
     resource_plan,
 )
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
@@ -7971,8 +7971,9 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
-    # run's first event carries it, and the checkpoint directory keeps it
-    # beside the other invocations' for the package stage's manifests.
+    # run's first event carries it, and the checkpoint directory keeps it,
+    # with the stages this invocation finished, beside the other invocations'
+    # for the package stage's manifests.
     plan = resource_plan(
         host_resources.report_resource_budget(args),
         options=args,
@@ -7982,10 +7983,9 @@ def main(argv: list[str] | None = None) -> int:
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
     ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        record_invocation_plan(
+        invocation = InvocationPlans(
             args.checkpoint_dir / RESOURCE_PLANS_FILENAME,
             plan,
-            stages=args.stages,
             telemetry_run_id=telemetry.run.run_id,
         )
         sampler = RssSampler()
@@ -7996,20 +7996,28 @@ def main(argv: list[str] | None = None) -> int:
                 telemetry.transition_stage("materialize")
                 with _local_gate_shadow_stage(args, "materialize"):
                     do_materialize(args)
+                invocation.add(["materialize"])
             if "calibrate" in args.stages:
                 telemetry.transition_stage("calibrate")
                 with _local_gate_shadow_stage(args, "calibrate"):
                     do_calibrate(args)
+                invocation.add(["calibrate"])
             if "qa" in args.stages:
                 telemetry.transition_stage("qa")
                 with _local_gate_shadow_stage(args, "qa"):
                     do_qa(args)
+                invocation.add(["qa"])
             if "finalize" in args.stages:
                 telemetry.transition_stage("finalize")
                 with _local_gate_shadow_stage(args, "finalize"):
                     do_finalize(args)
+                invocation.add(["finalize"])
             if "package" in args.stages:
                 telemetry.transition_stage("package")
+                # Added before it runs: the manifests it writes hold its own
+                # plan with the others'. A package run that stops writes no
+                # manifest, and the next one takes the stage.
+                invocation.add(["package"])
                 with _local_gate_shadow_stage(args, "package"):
                     do_package(args)
         finally:

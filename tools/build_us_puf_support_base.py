@@ -81,6 +81,7 @@ from microcosm.build.frame_checkpoint import write_frame_checkpoint
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.outer_stage_runtime import (
+    OUTER_STAGE_CONTEXT_FILENAME,
     FrameIdentity,
     LoadedStageCheckpoint,
     Stage,
@@ -94,7 +95,7 @@ from microcosm.build.program_telemetry import (
     program_telemetry,
     telemetry_recorded_by_parent,
 )
-from microcosm.build.resource_plan import record_invocation_plan, resource_plan
+from microcosm.build.resource_plan import InvocationPlans, resource_plan
 from microcosm.build.source_manifest import (
     SupportSpineSpec,
     load_support_spine_manifest,
@@ -993,20 +994,67 @@ def main(argv: list[str] | None = None) -> None:
         _dispatch(args, None)
         return
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
-    # run's first event carries it, and --out keeps it beside the summary,
-    # which the resume check hashes and so must not hold it. A child stage
-    # leaves it to its parent.
+    # run's first event carries it, and --out keeps it, with the steps this
+    # invocation finished, beside the summary, which the resume check hashes
+    # and so must not hold it. A child stage leaves it to its parent.
     plan = resource_plan(budget, options=args)
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
     ) as telemetry:
-        record_invocation_plan(
+        invocation = InvocationPlans(
             Path(args.out) / RESOURCE_PLAN_FILENAME,
             plan,
-            stages=[getattr(args, "stage", "all")],
             telemetry_run_id=telemetry.run.run_id,
         )
-        _dispatch(args, telemetry)
+        finished_before = _finished_steps(args)
+        returned = False
+        try:
+            _dispatch(args, telemetry)
+            returned = True
+        finally:
+            invocation.add(
+                _steps_finished_since(args, finished_before, returned=returned)
+            )
+
+
+def _finished_steps(args: argparse.Namespace) -> tuple[str, ...]:
+    """The steps the checkpoint run context lists as finished: none without a
+    checkpoint directory, or when the context is absent or cannot be read."""
+
+    checkpoint_dir = getattr(args, "checkpoint_dir", None)
+    if checkpoint_dir is None:
+        return ()
+    try:
+        document = json.loads(
+            (Path(checkpoint_dir) / OUTER_STAGE_CONTEXT_FILENAME).read_text(
+                encoding="utf-8"
+            )
+        )
+    except (OSError, ValueError):
+        return ()
+    completed = document.get("completed") if isinstance(document, dict) else None
+    if not isinstance(completed, list) or not all(
+        isinstance(step, str) for step in completed
+    ):
+        return ()
+    return tuple(completed)
+
+
+def _steps_finished_since(
+    args: argparse.Namespace, finished_before: Sequence[str], *, returned: bool
+) -> list[str]:
+    """The steps this invocation finished, for its resource plan's entry.
+
+    With a checkpoint directory, the steps it added to the run context: a
+    resumed ``--stage all`` run skips the steps an earlier run finished, and
+    a failed run keeps the ones it finished. Without one (the compatibility
+    path), the stage it was asked to run, if it returned.
+    """
+
+    if getattr(args, "checkpoint_dir", None) is None:
+        return [getattr(args, "stage", "all")] if returned else []
+    earlier = set(finished_before)
+    return [step for step in _finished_steps(args) if step not in earlier]
 
 
 def _dispatch(
@@ -1035,9 +1083,10 @@ def _dispatch(
     if checkpoint_dir is None:
         # This is intentionally a direct call with no profiler, checkpoint
         # directory creation, or other side effect, except telemetry (the
-        # emitter started in main() and the one stage change below) and the
-        # gate battery's shadow files beside the outputs, none of which
-        # changes an output byte. It is the pre-refactor pipeline and remains
+        # emitter started in main() and the one stage change below), the
+        # gate battery's shadow files beside the outputs and, once it returns,
+        # main()'s resource_plan.json in --out, none of which changes an
+        # output byte. It is the pre-refactor pipeline and remains
         # the byte-for-byte compatibility path.
         if telemetry is not None:
             telemetry.transition_stage("all")

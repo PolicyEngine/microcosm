@@ -3424,21 +3424,35 @@ def probe_resource_plan(post_export_workers, *, batch_size: int | None) -> dict:
     """The probe's resource plan, which its report records (tracker task
     1.8 · 4): the budget its worker plan read, or this machine's for a probe
     of the frame-based stages alone, its ``--batch-size`` and the post-export
-    workers it chose, if any. A budget setting that is not one stops the
-    command, as it stops certification."""
-    from microcosm.build import host_resources
-    from microcosm.build.resource_plan import BatchSize, resource_plan
+    workers it chose, if any.
 
+    A probe of the frame-based stages alone reads no budget for its work, so
+    a budget it cannot read (a setting above the machine's memory, say) is
+    recorded as the plan's ``error`` and stops nothing; one with an engine
+    stage has already stopped on it, as certification does.
+    """
+    from microcosm.build import host_resources
+    from microcosm.build.resource_plan import (
+        RESOURCE_PLAN_SCHEMA_VERSION,
+        BatchSize,
+        resource_plan,
+    )
+
+    batch = BatchSize("--batch-size", batch_size)
     if post_export_workers is None:
         try:
             budget = host_resources.resource_budget()
         except host_resources.HostResourcesError as error:
-            raise SystemExit(str(error)) from None
+            return {
+                "schema_version": RESOURCE_PLAN_SCHEMA_VERSION,
+                "error": str(error),
+                "batch_size": batch.record(),
+            }
     else:
         budget = post_export_workers.budget
     return resource_plan(
         budget,
-        batch_size=BatchSize("--batch-size", batch_size),
+        batch_size=batch,
         post_export_workers=(
             None if post_export_workers is None else post_export_workers.record()
         ),
