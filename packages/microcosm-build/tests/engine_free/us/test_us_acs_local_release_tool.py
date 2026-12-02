@@ -8792,3 +8792,46 @@ def test_package_without_recorded_stages_records_an_empty_list(
         (Path(result["release_dir"]) / "build_manifest.json").read_text()
     )
     assert build_manifest.get("stage_resource_use", {}).get("stages") == []
+
+
+def test_a_malformed_checkpoint_entry_file_stops_no_stage(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters, capsys
+) -> None:
+    """The entries are run metadata: a file that can't be read warns, and the
+    stage runs and records its entry afresh."""
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    (checkpoint / _STAGE_RESOURCE_USE_FILE).write_text("{not json")
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize"]
+        )
+        == 0
+    )
+
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [entry["stage_id"] for entry in entries] == ["materialize"]
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err
+
+
+def test_package_with_a_malformed_entry_file_records_no_stages(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    (args.checkpoint_dir / _STAGE_RESOURCE_USE_FILE).write_text("[1, 2")
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest["stage_resource_use"]["stages"] == []
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err

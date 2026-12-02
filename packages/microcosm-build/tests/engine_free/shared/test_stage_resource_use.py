@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -220,6 +221,22 @@ def test_a_stage_end_listener_receives_each_completed_entry() -> None:
     assert received == recorder.completed_stages()
 
 
+def test_a_failing_stage_end_listener_leaves_the_figures_in_place(capsys) -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+
+    def refuse(entry) -> None:
+        raise OSError("checkpoint disk full")
+
+    recorder.add_stage_end_listener(refuse)
+    recorder.start_stage("materialize")
+    figures = recorder.end_stage("completed")
+
+    assert figures is not None and set(figures) == set(FIGURE_NAMES)
+    assert recorder.completed_stages()[0]["stage_id"] == "materialize"
+    assert "checkpoint disk full" in capsys.readouterr().err
+
+
 def test_no_stage_starts_once_recording_finished() -> None:
     readings = ChosenReadings()
     recorder = _recorder(readings)
@@ -402,7 +419,19 @@ def test_failure_ends_the_open_stage_as_failed_and_names_it() -> None:
     emitter.transition_stage("calibrate")
     emitter.fail(RuntimeError("solver diverged"))
 
-    assert set(FIGURE_NAMES) <= set(_event(emitter, "calibrate", "failed")["details"])
+    ended = _event(emitter, "calibrate", "failed")
+    assert set(FIGURE_NAMES) <= set(ended["details"])
+    # The failure's text and details, which the emitter carries to the stage
+    # it ends when the run fails, stay on the failing stage's end.
+    assert ended["message"] == "solver diverged"
+    assert {
+        key: ended["details"][key]
+        for key in ("error_type", "failure_class", "failed_during")
+    } == {
+        "error_type": "RuntimeError",
+        "failure_class": "build_failure",
+        "failed_during": "calibrate",
+    }
     [run_failure] = [
         event
         for event in emitter.events
@@ -410,6 +439,30 @@ def test_failure_ends_the_open_stage_as_failed_and_names_it() -> None:
     ]
     assert run_failure["details"]["failed_during"] == "calibrate"
     assert emitter.completed_stage_resource_use()[0]["status"] == "failed"
+
+
+def test_a_failure_s_given_stage_class_and_code_reach_the_failing_stage() -> None:
+    emitter = _emitter_with(_recorder(ChosenReadings()))
+
+    emitter.transition_stage("reform_coverage_smoke")
+    emitter.fail(
+        SystemExit(143),
+        failed_during="post_export",
+        failure_class="terminated",
+        error_code="SIGTERM",
+    )
+
+    ended = _event(emitter, "reform_coverage_smoke", "failed")
+    assert ended["message"] == "143"
+    assert {
+        key: ended["details"].get(key)
+        for key in ("error_type", "failure_class", "failed_during", "error_code")
+    } == {
+        "error_type": "SystemExit",
+        "failure_class": "terminated",
+        "failed_during": "post_export",
+        "error_code": "SIGTERM",
+    }
 
 
 def test_a_refusal_ends_the_open_stage_as_completed() -> None:
@@ -443,6 +496,37 @@ def test_a_progress_report_reaches_only_the_stage_it_was_read_for() -> None:
         ("export", "started"),
     ]
     assert _event(emitter, "calibrating", "progress")["details"] == figures
+
+
+def test_the_reading_thread_reports_the_open_stage_and_never_one_that_ended() -> None:
+    readings = ChosenReadings()
+    recorder = StageResourceRecorder(
+        run_id="run-1",
+        read_footprints=readings.read_footprints,
+        read_cpu=readings.read_cpu,
+        reading_interval_seconds=0.01,
+        report_interval_seconds=0.03,
+    )
+    emitter = _emitter_with(recorder)
+    emitter.transition_stage("calibrating")
+    recorder.start_background_readings(report=emitter._report_stage_progress)
+    try:
+        deadline = time.monotonic() + 5
+        while ("calibrating", "progress") not in _stage_events(emitter):
+            assert time.monotonic() < deadline, "no report within 5 seconds"
+            time.sleep(0.01)
+        emitter.transition_stage("export")
+        # Several report intervals while export runs.
+        time.sleep(0.15)
+    finally:
+        recorder.stop()
+
+    events = _stage_events(emitter)
+    calibrating_ended = events.index(("calibrating", "completed"))
+    assert ("calibrating", "progress") in events[:calibrating_ended]
+    assert all(stage != "calibrating" for stage, _ in events[calibrating_ended + 1 :])
+    assert ("export", "completed") not in events
+    assert recorder.current_stage == "export"
 
 
 def test_figures_are_recorded_when_no_emitter_runs() -> None:
@@ -670,11 +754,15 @@ def test_this_process_s_tree_includes_a_running_child_and_its_cpu_time() -> None
         assert footprints.main_process_bytes > 0
         assert footprints.largest_child_bytes > 0
         running_user, running_system = resource_use.tree_cpu_seconds()
-        assert (running_user + running_system) - (before_user + before_system) >= 0.25
+        running = (running_user + running_system) - (before_user + before_system)
+        # The child spun for 0.3 s after starting; a wrong time-unit
+        # conversion would make this many times larger or smaller.
+        assert 0.25 <= running < 5.0
     finally:
         child.kill()
         child.wait()
     after_user, after_system = resource_use.tree_cpu_seconds()
 
     assert child.pid not in resource_use.descendant_pids(os.getpid())
-    assert (after_user + after_system) - (before_user + before_system) >= 0.25
+    after = (after_user + after_system) - (before_user + before_system)
+    assert 0.25 <= after < 5.0
