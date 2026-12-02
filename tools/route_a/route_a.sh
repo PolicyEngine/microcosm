@@ -1185,16 +1185,21 @@ fi
 if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then
   wait_prior_supervisor release-dry-run
   DRY_KEY=$(release_settings_key "$RID" "${RELEASE_ARGV[@]}" "inputs=$INPUTS_KEY") || fail "cannot digest the release settings"
-  if stage_done release-dry-run && [ "$(cat "$RUN/release-dry-run.key" 2>/dev/null)" != "$DRY_KEY" ]; then
+  # A dry run counts only for the settings it checked, whether a driver
+  # accepted it or the supervisor of an earlier, stopped driver finished it
+  # (which run_stage accepts). Its key is recorded as it starts, so either
+  # carries the key of the settings it checked.
+  if { stage_done release-dry-run || result_accepted "$RUN/release-dry-run-sup" "0 2" >/dev/null; } \
+      && [ "$(cat "$RUN/release-dry-run.key" 2>/dev/null)" != "$DRY_KEY" ]; then
     mv "$RUN/release-dry-run-sup" "$RUN/release-dry-run-sup.stale-$(date +%s)"
     log "release-dry-run: the release settings changed since it ran; dry-running them again"
   fi
   if ! stage_done release-dry-run; then
     dry_run_command
     write_config release-dry-run "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 22 14400 50000 "$W" "$BUILD_ENV" -- "${DRY_RUN_ARGV[@]}"
+    result_accepted "$RUN/release-dry-run-sup" "0 2" >/dev/null || echo "$DRY_KEY" > "$RUN/release-dry-run.key"
     ( run_stage release-dry-run "0 2" "$RELEASE_RAM_GIB" 22 ) \
       || fail "the release-gate dry run found a certain failure or did not finish (stop point S1): read $RUN/release-dry-run.json and $RUN/release-dry-run-sup/run.log. Once that is decided, ROUTE_A_DRY_RUN=0 builds without it"
-    echo "$DRY_KEY" > "$RUN/release-dry-run.key"
   fi
   log "release-dry-run: $(cat "$RUN/release-dry-run-sup/ACCEPTED") (0 clean, 2 AT-RISK only); report $RUN/release-dry-run.json"
 fi
@@ -1250,9 +1255,16 @@ BUILD_FAILED_GATES=0
 # whose record names a sample), so nothing can publish it. ROUTE_A_SAMPLED.json
 # names the sampled base, the sample and the build. ---
 if [ "$MODE" = sample ]; then
+  # What checked the build before it started: with ROUTE_A_DRY_RUN=0 no dry
+  # run did, whatever an earlier one left.
+  if [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+    SAMPLE_DRY_RUN=$(cat "$RUN/release-dry-run-sup/ACCEPTED" 2>/dev/null || echo "not run")
+  else
+    SAMPLE_DRY_RUN="not run (ROUTE_A_DRY_RUN=0)"
+  fi
   "$PY" - "$RUN_ROOT/ROUTE_A_SAMPLED.json" "$C" "$PEUS" "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA" \
     "$SAMPLE_FRACTION" "$SAMPLE_SEED" "$BASE_H5" "$BASE_SHA" "$SAMPLE_RECEIPT" "$RID" "$REL_OUT" \
-    "$BUILD_FAILED_GATES" "$(cat "$RUN/release-dry-run-sup/ACCEPTED" 2>/dev/null || echo "not run")" \
+    "$BUILD_FAILED_GATES" "$SAMPLE_DRY_RUN" \
     "$SAMPLE_RAM_GIB" "$SAMPLE_MEMORY_LIMIT_GIB" <<'EOF' || fail "could not write $RUN_ROOT/ROUTE_A_SAMPLED.json"
 import hashlib, json, sys
 from pathlib import Path
