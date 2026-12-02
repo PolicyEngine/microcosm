@@ -457,8 +457,17 @@ f001, f004, f010 or f025 (`tools/build_us_multispine_pool.py`; DESIGN.md
   digest. The calibrate stage re-draws the same households before attaching
   weights and refuses a mismatch, and `--stage package` refuses any rung but
   f100.
-- **Memory.** The staging frame is still loaded in full before sampling, so a
-  rung lowers the engine pass and the solve, not the load.
+- **Memory.** Materialize reads a rung's staging H5 in two parts: first the
+  columns its hours and self-employment refusals, ACS take-up and the draw
+  read, for every row, so those run on every household as at full size; then
+  every column of the drawn households only. Part of its memory does not
+  shrink with the rung: those columns for every row, and, during the second
+  read, every string column, object column and nullable-Boolean column
+  holding a missing value, for every row (they can only be decoded whole).
+  The rest grows with the rung; read time does not. A full-size run
+  loads the whole staging frame. The calibrate stage re-draws the rung from
+  its own read of the staging H5: the person columns its steps read and the
+  other tables whole, for every row.
 
 ## Target matrix storage
 
