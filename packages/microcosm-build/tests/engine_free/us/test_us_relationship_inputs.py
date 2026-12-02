@@ -68,8 +68,10 @@ class TestDerivation:
         ]  # fmt: skip
         assert result[_SEPARATED].tolist() == [False, True] + [False] * 10
         assert result[_SURVIVING].tolist() == [True] + [False] * 11
-        # 43, 44, 46, 47 are partners; a spouse (42) and housemates (54,
-        # 55, which A_EXPRRP folds into its partner codes 12 and 13) are not.
+        # 43, 44, 46, 47 are partners; a spouse (42) and housemates (54, 55)
+        # are not. A_EXPRRP cannot tell them apart: in the pinned members its
+        # 13 ("Partner/roommate") holds PERRP 44, 47 and 55, and its 12 holds
+        # 43 and 46 along with 54, 56 and 58.
         assert result[_UNMARRIED_PARTNER].tolist() == [
             False, True, False, True, False, True, False, True,
             False, False, False, False,

@@ -1040,11 +1040,11 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
             "materialized_pool_input_surface": 121,
             "seed_stage_program_contract": 21,
             "declared_deferred_null_input": 3,
-            "assembled_native_engine_input": 7,
+            "assembled_native_engine_input": 8,
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1165,
+            "declared_absent_engine_input": 1164,
             "unprovisioned_source_input": 1,
         }
     )

@@ -17,12 +17,14 @@ carries ``PERRP``; the pooling tools restore it for every vintage from that
 vintage's pinned Census person file
 (:data:`.asec_census_person_columns.ASEC_CENSUS_PERSON_COLUMNS`, microcosm
 #38). Census codes 40 and 41 are the reference person, so ``PERRP`` must mark
-exactly the ``P_SEQ == 1`` person of each household; the stage checks this,
-which also catches a ``PERRP`` column joined to the wrong people. Nothing is
-imputed, and the stage fails closed if a source column is missing, malformed,
-or does not identify exactly one household head per source household. Unlike
-the retired construction, a missing ``PERRP`` is refused, never read as "no
-partner".
+exactly the ``P_SEQ == 1`` person of each household, and the stage checks
+this. That check catches a ``PERRP`` column joined to the wrong people only
+where the mis-join moves a 40 or 41. The restore's exact ``PERIDNUM`` join and
+its ``PH_SEQ``/``P_SEQ``/``A_LINENO``/``A_AGE`` checks guard the rest. Nothing
+is imputed, and the stage fails closed if a source column is missing,
+malformed, or does not identify exactly one household head per source
+household. Unlike the retired construction, a missing ``PERRP`` is refused,
+never read as "no partner".
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ __all__ = [
     "US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS",
     "US_RELATIONSHIP_INPUTS_REQUIRED_SOURCE_COLUMNS",
     "US_RELATIONSHIP_INPUTS_STAGE_NAME",
+    "US_UNMARRIED_PARTNER_FLAG",
     "derive_us_relationship_inputs_from_manifest",
     "us_relationship_inputs_signal_gate",
     "us_relationship_inputs_stage_spec",
@@ -61,11 +64,14 @@ __all__ = [
 
 US_RELATIONSHIP_INPUTS_STAGE_NAME = "relationship_inputs"
 
+#: Read from Census PERRP here and from ACS RELSHIPP on ACS spines (#38).
+US_UNMARRIED_PARTNER_FLAG = "is_unmarried_partner_of_household_head"
+
 US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS: tuple[str, ...] = (
     "is_household_head",
     "is_separated",
     "is_surviving_spouse",
-    "is_unmarried_partner_of_household_head",
+    US_UNMARRIED_PARTNER_FLAG,
 )
 
 US_RELATIONSHIP_INPUTS_NONCONSTANT_PERSON_COLUMNS = (
@@ -224,9 +230,7 @@ def derive_us_relationship_inputs_from_manifest(
             f"{len(disagree)} row(s), e.g. {disagree[:5].tolist()}."
         )
     is_partner = np.isin(relationship, sorted(_PERRP_UNMARRIED_PARTNER_CODES))
-    partner_counts = (
-        pd.Series(is_partner).groupby(grouping_household, sort=False).sum()
-    )
+    partner_counts = pd.Series(is_partner).groupby(grouping_household, sort=False).sum()
     crowded = partner_counts.index[partner_counts.to_numpy() > 1]
     if len(crowded):
         raise SourceRuntimeError(
@@ -323,9 +327,7 @@ def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
     surviving = person["is_surviving_spouse"].fillna(False).astype(bool).to_numpy()
     head = person["is_household_head"].fillna(False).astype(bool).to_numpy()
     partner = (
-        person["is_unmarried_partner_of_household_head"]
-        .fillna(False)
-        .astype(bool)
+        person["is_unmarried_partner_of_household_head"].fillna(False).astype(bool)
     )
     partner_counts = partner.groupby(person[household_column], sort=False).sum()
     return {
@@ -339,9 +341,7 @@ def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
         "unmarried_partner_share_band": list(_UNMARRIED_PARTNER_SHARE_BAND),
         "households_without_exactly_one_head": int((head_counts != 1).sum()),
         "separated_and_surviving": int(np.count_nonzero(separated & surviving)),
-        "head_and_unmarried_partner": int(
-            np.count_nonzero(head & partner.to_numpy())
-        ),
+        "head_and_unmarried_partner": int(np.count_nonzero(head & partner.to_numpy())),
         "households_with_more_than_one_unmarried_partner": int(
             (partner_counts > 1).sum()
         ),

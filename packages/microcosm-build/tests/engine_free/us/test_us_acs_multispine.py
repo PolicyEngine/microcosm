@@ -20,6 +20,7 @@ from microcosm.build.us_runtime.acs_transfer import (
 )
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.puma_ladder import UsPumaLadder
+from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
@@ -217,6 +218,7 @@ def test__given_source__then_stages_run_in_order_and_provenance_is_json_ready(
                 "source_columns": ["AGEP"],
             }
         },
+        "withheld_native_inputs": {},
         "spm_independence_role": None,
         "acs_group_quarters_children": None,
         "imputed_inputs": [
@@ -426,6 +428,81 @@ def test__given_a_role_bearing_base__then_the_acs_spine_derives_the_role(
         item["column"] for item in result.provenance["imputed_inputs"]
     }
     json.dumps(result.provenance, allow_nan=False)
+
+
+def test__given_a_partner_free_base__then_the_acs_spine_withholds_the_flag(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    """A base from before #38 leaves the flag off both spines, not half null."""
+
+    raw = _raw_acs_frame()
+    raw.person["AGEP"] = [40, 38]
+    raw.person["RELSHIPP"] = [20, 22]
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda actual_source, *, chunksize: (raw, {}),
+    )
+
+    result = acs_multispine.build_optional_acs_multispine(
+        _base_donor_frame(),
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        chunksize=2,
+        acs_share=0.25,
+        target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+        seed=4,
+        n_estimators=2,
+    )
+
+    assert US_UNMARRIED_PARTNER_FLAG not in result.frame.table("person")
+    assert US_UNMARRIED_PARTNER_FLAG not in result.provenance["native_inputs"]
+    assert result.provenance["withheld_native_inputs"] == {
+        US_UNMARRIED_PARTNER_FLAG: "the base carries no such column"
+    }
+    json.dumps(result.provenance, allow_nan=False)
+
+
+def test__given_a_partner_bearing_base__then_the_flag_is_complete_on_both_spines(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    """RELSHIPP 22 marks the ACS partner; the base keeps its own values."""
+
+    base = _base_donor_frame()
+    base.person[US_UNMARRIED_PARTNER_FLAG] = [False, True, False, False]
+    raw = _raw_acs_frame()
+    raw.person["AGEP"] = [40, 38]
+    raw.person["RELSHIPP"] = [20, 22]
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda actual_source, *, chunksize: (raw, {}),
+    )
+
+    result = acs_multispine.build_optional_acs_multispine(
+        base,
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        chunksize=2,
+        acs_share=0.25,
+        target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+        seed=4,
+        n_estimators=2,
+    )
+
+    person = result.frame.table("person")
+    flag = person[US_UNMARRIED_PARTNER_FLAG]
+    assert not flag.isna().any()
+    acs = person[spine_column("person")].eq("acs_2024_1yr")
+    assert flag[acs].astype(bool).tolist() == [False, True]
+    assert flag[~acs].astype(bool).tolist() == [False, True, False, False]
+    assert result.provenance["withheld_native_inputs"] == {}
+    assert result.provenance["native_inputs"][US_UNMARRIED_PARTNER_FLAG][
+        "source_columns"
+    ] == ["RELSHIPP"]
+    assert US_UNMARRIED_PARTNER_FLAG not in {
+        item["column"] for item in result.provenance["imputed_inputs"]
+    }
 
 
 def _load_staging_builder():

@@ -292,6 +292,11 @@ flag natively, as they map `RELSHIPP` 20 to `is_household_head`.
 
 A frame built before this change lacks `PERRP`. That includes the
 `asec_raw_stage` checkpoint the US spec has pinned since 2026-08-17 and any
-`--base-h5` base exported before #38. The stage now refuses such a frame. A
-fresh base built from the pinned inputs and Census members, as Route A builds
-for each commit, carries the flag.
+`--base-h5` base exported before #38. The stage refuses such a frame wherever
+it runs on it: the PUF support-base builder and the national release rerun it
+on a `--base-h5` base that lacks the flag. The ACS local lane loads its base
+without rerunning the stage. When that base lacks the flag, the lane leaves
+the ACS spine's `RELSHIPP` flag off too (`withheld_native_inputs` in its
+provenance), so neither spine carries the column, as before #38. A fresh base
+built from the pinned inputs and Census members, as Route A builds for each
+commit, carries the flag.
