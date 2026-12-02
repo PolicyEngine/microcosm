@@ -377,11 +377,14 @@ and `graph-evidence/execution.evidence.json`, and the same store. The spine
 sidecar identifies its native index under the checkpoint directory; use that
 directory's `graph.schema.json` and `node-graph` store.
 
-The command uploads nothing and starts no emitter. A later emitter command,
-`microcosm-emitter backfill-orrery <dir>`, is planned
-to run it and submit the result as an `orrery-inputs` submission. Without
-`--evidence`, the directory has no execution overlay, which today's emitter
-and collector both require for that submission. The Python function is
+The command uploads nothing and starts no emitter; the emitter's
+`microcosm-emitter backfill-orrery <dir>` command runs it and submits the
+result as an `orrery-inputs` submission (see
+[Submitting a saved build's inputs](#submitting-a-saved-builds-inputs)).
+Without `--evidence`, the directory has no execution overlay. The collector
+makes no document from a schema without an overlay unless the schema is
+reconstructed, so the emitter command refuses a build that has a schema but
+no evidence. The Python function is
 `write_orrery_inputs(schema_path, output, *, evidence=None, store=None)`,
 which returns the names it wrote.
 
@@ -575,12 +578,75 @@ report.
 
 Output is deterministic: reconstructing the same build twice from the same
 code revision gives identical bytes. The command uploads nothing and starts
-no emitter. The collector can make the Orrery document from the schema as it
-does from a build's, but the schema has no execution overlay, which today's
-emitter and collector both require for an `orrery-inputs` submission.
-Submitting it therefore waits for planned collector work, to accept a marked
-schema without an overlay and record it as reconstructed, and for the
-planned emitter command.
+no emitter. The collector accepts the marked schema without an execution
+overlay as an `orrery-inputs` submission, makes the Orrery document from it as
+it does from a build's, and records the document as reconstructed. The
+emitter's `microcosm-emitter backfill-orrery <dir>` command runs this command
+for such a build and submits the schema (see
+[Submitting a saved build's inputs](#submitting-a-saved-builds-inputs)).
+
+## Submitting a saved build's inputs
+
+The emitter's `microcosm-emitter backfill-orrery` command submits the Orrery
+inputs of a UK build whose files exist only on the machine it runs on. It
+needs microcosm-emitter 0.19.0 or later
+(`uv tool install --upgrade 'microcosm-emitter>=0.19.0'`). It runs one of the
+two commands above
+and sends what that command wrote to the collector as one `orrery-inputs`
+submission:
+
+```sh
+microcosm-emitter backfill-orrery path/to/build \
+  --python path/to/microcosm/.venv/bin/python
+```
+
+- **`--python`:** the Python interpreter of a Microcosm checkout's
+  environment, such as a clone's `.venv/bin/python` after
+  `uv sync --all-packages` (a plain `uv sync` installs no workspace
+  package, so the command would fail). The
+  emitter is installed on its own, without Microcosm; it runs Microcosm's
+  command with this interpreter and installs or syncs nothing. Use a git
+  checkout rather than an installed Microcosm: the reconstruction command
+  records the code that rebuilt a schema from the checkout it runs from.
+- **One build per call:** the argument is one build's output directory. With
+  `graph.schema.json` and `execution.evidence.json`, the emitter runs
+  `orrery_inputs` with the content store `<dir>/.graph-store`. With neither
+  `graph.schema.json` nor `execution.evidence.json`, it runs
+  `orrery_reconstruction`. A schema without evidence, a schema without its
+  content store, and evidence without a schema beside it are refused before
+  anything runs.
+  `--schema`, `--evidence` and `--store` name other paths, for an interrupted
+  build, a spine checkpoint or a build given `--graph-store`, as
+  [Writing inputs for a saved build](#writing-inputs-for-a-saved-build)
+  describes.
+- **No Hugging Face location:** the submission's provenance has `huggingface`
+  set to `null`, and the files go straight to the collector. Only the schema,
+  the overlay where there is one, and the upstream files are sent; the
+  reconstruction report and the build's evidence files are not. The country
+  is `UK` and `licensed_data` is true, so the collector keeps the graph
+  private. The machine still needs a Hugging Face login, which the emitter
+  exchanges for a collector credential; with a telemetry-only collector token
+  set (`MICROCOSM_COLLECTOR_TOKEN`), the login is not used and the command
+  stops.
+- **Identity:** the build ID is read from the build's `build.json` or
+  `rowwise_candidate_manifest.json`, or given with `--build-id` for a build
+  that recorded none. With `--schema` or `--evidence`, those files are not
+  read and `--build-id` is required: an interrupted UK full or national
+  build records its build and run IDs in its attempt directory's
+  `request.json`, as
+  `attempt.build_id` and `attempt.run_id`. The run ID is `--run-id`, by
+  default the build ID.
+- **A build already on Hugging Face:** the command does not check whether the
+  collector already has the build's document. Running it on a build the
+  collector already has from Hugging Face adds a second document beside the
+  first, and the new one becomes the current one.
+
+The command waits for the collector's final receipt, up to `--timeout`
+seconds (an hour by default), and prints it as JSON; `--dry-run` prints the
+planned submission and sends nothing.
+The emitter's README, under
+[Builds that exist only on one machine](https://github.com/PolicyEngine/microcosm-emitter#builds-that-exist-only-on-one-machine),
+lists every option and exit code.
 
 ## Evidence and limits
 

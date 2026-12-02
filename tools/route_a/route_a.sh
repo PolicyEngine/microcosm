@@ -117,6 +117,8 @@ esac
 # value so the stages see what --resolve checked.
 [ -z "${MICROCOSM_TELEMETRY_REQUIRED+set}" ] || export MICROCOSM_TELEMETRY_REQUIRED
 [ -z "${MICROCOSM_EMITTER_COMMAND+set}" ] || export MICROCOSM_EMITTER_COMMAND
+# Certification reads its post-export scoring workers from its environment.
+[ -z "${MICROCOSM_POST_EXPORT_WORKERS+set}" ] || export MICROCOSM_POST_EXPORT_WORKERS
 
 # ---------------------------------------------------------------------------
 # Inputs, resolved and hashed on this machine on 2026-09-23 (see status.md).
@@ -307,9 +309,8 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
   fi
   # The driver loads itself and its helpers from the checkout it was started
   # in, so that copy must be the build commit's own: another commit's driver
-  # runs other stages under these settings (main's, for example, has no
-  # STOP_BEFORE_RELEASE and no --probe; review of #1676). The untracked
-  # settings file is not compared.
+  # can run other stages under these settings. The untracked settings file is
+  # not compared.
   local driver_differs='' driver_file driver_files
   driver_files=$(git -C "$MAIN" ls-tree --name-only "$full" tools/route_a/ 2>/dev/null)
   if [ -z "$driver_files" ]; then

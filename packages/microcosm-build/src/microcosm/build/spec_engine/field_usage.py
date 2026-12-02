@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 32638
+EXPECTED_AUTHORED_FIELD_COUNT = 32811
 EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18204
-EXPECTED_CONFIGURATION_FIELD_COUNT = 50842
+EXPECTED_CONFIGURATION_FIELD_COUNT = 51015
 
 
 class FieldUsageError(AssertionError):
@@ -369,8 +369,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "962869de3839c446df5bae610a522460e24586c8f48a4d21d7f416d5a55ce971",
     ),
     "country_manifest": (
-        113,
-        "11b70807bf06832e71367643c7d0e09891c1d4923fe574b471d6632562129897",
+        122,
+        "5887af82b9909867a4f39af35d63d857174c22509a036a5c94cdeeb7f5d27ac3",
     ),
     "generated_authorities": (
         17032,
@@ -527,6 +527,10 @@ _PINS: dict[str, tuple[int, str]] = {
     "take_up": (
         364,
         "499f61d37fba43fe1dda622ef0206cd10dba2c85975f6a22640509b9e39739b1",
+    ),
+    "target_sets": (
+        164,
+        "c1a9245821b6dd9abc1e16c2a9548ab4e7b5dd160fbc948dcf4830256deba0e0",
     ),
     "vintage_records": (
         120,
@@ -954,6 +958,17 @@ def default_usage_claims() -> tuple[UsageClaim, ...]:
                     "/stacked_checkpoint_static_components",
                 ),
             ),
+            # The release tools read this typed domain themselves
+            # (us_runtime.target_sets); the constants-era code never held it,
+            # so it does not pass through the legacy adapter.
+            _claim(
+                "target_sets",
+                f"{_A}/spec~1target_sets.yaml",
+                UsageMode.FRONT_END_VALIDATION,
+                _NO_EFFECT,
+                "country_spec.declared_target_sets.us_runtime_target_sets",
+                "target_sets",
+            ),
             _claim(
                 "vintage_records",
                 f"{_A}/spec~1vintages.yaml",
@@ -1238,6 +1253,34 @@ def _verify_spine_assembly_validation(
         )
 
 
+def _verify_target_sets(context: _VerificationContext, claim: UsageClaim) -> None:
+    """The typed domain is valid, and it is what the release tools select by."""
+
+    document = _verify_domain_schema(
+        context,
+        kind=ResourceKind.TARGET_SETS,
+        schema_id="target_sets.schema.json",
+        claim_id=claim.id,
+    )
+    _, source = _pointer_value(context.sources, claim.source_prefix)
+    if not _semantic_subset(source, document):
+        raise FieldUsageError(f"{claim.id}: typed domain binding differs")
+    # Imported here: only this claim needs the calibration reader.
+    from microcosm.calibrate.target_sets import (
+        TargetSetDeclarationError,
+        load_target_set_declarations,
+    )
+
+    try:
+        declarations = load_target_set_declarations(document)
+    except TargetSetDeclarationError as error:
+        raise FieldUsageError(
+            f"{claim.id}: the declarations reader refuses the domain: {error}"
+        ) from error
+    if declarations.country != context.spec.country:
+        raise FieldUsageError(f"{claim.id}: declared country differs")
+
+
 def _verify_compiled_domain(context: _VerificationContext, claim: UsageClaim) -> None:
     kind = ResourceKind(_domain_kind(claim))
     _, source = _pointer_value(context.sources, claim.source_prefix)
@@ -1448,6 +1491,7 @@ def _verify_claim(context: _VerificationContext, claim: UsageClaim) -> None:
         "seed_protocol": lambda: _verify_seed_protocol(context, claim),
         "seed_bindings": lambda: _verify_seed_bindings(context, claim),
         "vintages": lambda: _verify_vintages(context, claim),
+        "target_sets": lambda: _verify_target_sets(context, claim),
         "authorities": lambda: _verify_authorities(context, claim),
     }
     verifier = verifiers.get(claim.verifier)

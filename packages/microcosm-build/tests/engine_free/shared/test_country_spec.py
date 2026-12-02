@@ -509,6 +509,24 @@ class TestArmenianPackage:
         assert load_country_spec("am").fingerprint == spec.fingerprint
 
 
+@pytest.mark.parametrize("country", ["am", "nz"])
+def test_an_unpublished_country_contract_names_build_folders_and_releases_json(
+    country: str,
+) -> None:
+    """Armenia and New Zealand have no release repository yet. Their builds
+    will publish into ``releases/<release>/<build>/`` folders that
+    ``releases.json`` lists, as BE's do, so their contracts name no pointer
+    file and no Hugging Face revision as a build's identity."""
+    contract = load_country_spec(country).release_contract
+    assert "latest.json" not in contract.public_artifacts
+    assert "releases.json" in contract.public_artifacts
+    assert "releases/<release>/<build>/" in contract.policy
+    assert "releases.json" in contract.policy
+    assert "Hugging Face revision" not in contract.policy
+    assert "latest.json" not in contract.notes
+    assert "no pointer file names a build" in contract.notes
+
+
 class TestBelgianPackage:
     @pytest.fixture(scope="class")
     def spec(self):
@@ -1137,8 +1155,6 @@ class TestUKCountryPackage:
             "obr_savings_income_growth_facts.json",
             "hmrc_spi_table_3_7_savings_rows.json",
             "slc_liable_stocks.json",
-            "hmrc_income_release_gate_report.json",
-            "hmrc_income_replay_report.json",
             "ofgem_region_crosswalk.json",
             "etb_policy_anchors.json",
             "etb_services_anchors.json",
@@ -1183,7 +1199,6 @@ class TestUKCountryPackage:
             "spine_candidate_acceptance.json",
             "ledger_compile_parity_incumbent_2025_signed_differences.json",
             "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
-            "national_staging_build_record.json",
             "release_input_coverage_manifest.json",
             "registry_parity_fixture_2025.json",
             "local_registry_parity_fixture_2025.json",
@@ -1302,6 +1317,9 @@ class TestExistingPackagesGeneralize:
             "spec/geography.yaml",
             "spec/sources.yaml",
             "spec/spine.yaml",
+            # microcosm#1759: the UK level rule, the full build's selection
+            # by level and the calibration lines, as a typed resource.
+            "spec/target_sets.yaml",
             "spec/vintages.yaml",
             "degenerate_reviewed_exclusions.json",
             "target_fit_reviewed_exclusions.json",
@@ -1346,8 +1364,6 @@ class TestExistingPackagesGeneralize:
             "obr_savings_income_growth_facts.json",
             "hmrc_spi_table_3_7_savings_rows.json",
             "slc_liable_stocks.json",
-            "hmrc_income_release_gate_report.json",
-            "hmrc_income_replay_report.json",
             "ofgem_region_crosswalk.json",
             "etb_policy_anchors.json",
             "etb_services_anchors.json",
@@ -1392,7 +1408,6 @@ class TestExistingPackagesGeneralize:
             "spine_candidate_acceptance.json",
             "ledger_compile_parity_incumbent_2025_signed_differences.json",
             "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
-            "national_staging_build_record.json",
             "release_input_coverage_manifest.json",
             "registry_parity_fixture_2025.json",
             "local_registry_parity_fixture_2025.json",

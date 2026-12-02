@@ -2551,6 +2551,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.bounded_amounts",
     "microcosm.build.chronicle_epoch",
     "microcosm.build.copy_agreement",
+    "microcosm.build.declared_registers",
     "microcosm.build.gate_battery",
     "microcosm.build.gates",
     "microcosm.build.input_mass",

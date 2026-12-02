@@ -400,13 +400,18 @@ chooses the tier (certified, or `--evidence-release`), runs the release's
 post-export checks, places the build in that tier's release directory, writes
 the manifests and prints both commands (microcosm#1585 item 11). The ACS
 package stage prints both commands itself.
+A spec country's transport build (BE's releases) goes through
+`tools/assemble_spec_release_dir.py`, which reads the build's `--out` folder,
+writes the release directory with the files the country's release contract
+lists and prints both commands (microcosm#1800).
 `tools/preflight_us_release_gates.py` runs the US national release checks that
 need no calibration on the base before a build, and again with the finished
 build's `--release-manifest`. The emitter changes
-no current build while any `latest*.json` pointer file exists; the UK and US
-repositories' switches to `releases.json` deleted them. No release publishes
-with tags: the tagged publisher (`microcosm-publish-release`) has been
-removed, and `microcosm-publish-release-build` takes only the releases that
+no current build while any `latest*.json` pointer file exists; each
+repository's switch to `releases.json` deleted them, and Microcosm neither
+reads nor writes them. No release publishes with tags: the tagged publisher
+(`microcosm-publish-release`) has been removed, and
+`microcosm-publish-release-build` takes only the releases that
 `publishes_to_build_folder` names. The UK repository's switch moved the June
 2023 UK build into release `populace-uk-2023`, which takes no new builds, and
 `populace-uk-<year>-<tier>-k<N>` releases have no publication path. Tests hand release changes to the
@@ -436,8 +441,8 @@ register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A
 UK rowwise run's **staged** bundle
 (`staged/<run_id>/` in the private repository, written by the build itself)
-is inspection evidence, not a release: it never moves `releases/` or
-`latest.json` and is not loadable through the certified loader. The build's
+is inspection evidence, not a release: it never changes `releases/` or
+`releases.json` and is not loadable through the certified loader. The build's
 default is to upload that bundle (hundreds of megabytes of licensed microdata)
 to the private repository; when you run `microcosm-build-uk`
 (`tools/build_uk_full.py`, or its stub `tools/build_uk_rowwise_candidate.py`)
@@ -454,7 +459,10 @@ tier's `releases/<release>/`, runs only
 `microcosm-publish-release-build --preflight-only`, which checks the build
 offline, and leaves publication to Max.
 
-The US fiscal-refresh builder scores its written H5 in household batches.
+The US fiscal-refresh builder scores its written H5 in household batches,
+with the reform passes in the shared worker pool unless
+`MICROCOSM_POST_EXPORT_WORKERS=serial`
+(see [the release build rule](us-release-build-rule.md#post-export-scoring)).
 Alongside its out-of-sample reports, it writes
 `us_ssi_social_security_holdout.json`: the household-weighted share of SSI
 recipients also receiving Social Security at ages 18–64 and 65+, compared with
@@ -747,7 +755,10 @@ The transport build driver (`tools/build_transport.py`, a shim over
 `microcosm.build.transport.cli`) composes a country's graph from its
 `transport_graph.json` spec resource and runs it locally: every file it
 writes, including its `.graph-store`, lies under `--out`, and it has no
-upload or staging path. Before it opens the store it refuses any link in an
+upload or staging path. Its `build-status.json` records the Microcosm
+commit, whether a tracked file differed from it, the Python and package
+versions and the digest of each JSON spec resource the build ran on, which the
+release step reads. Before it opens the store it refuses any link in an
 existing store tree (the root, `objects`, `tmp` or a shard), because the
 store creates those directories by following links; it does not guard
 against links planted while a build is running. Activation checks run before

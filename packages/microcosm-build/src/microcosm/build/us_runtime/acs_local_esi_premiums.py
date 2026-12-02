@@ -96,6 +96,8 @@ from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
     "ACS_LOCAL_ESI_PREMIUM_FAMILY",
+    "ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS",
+    "ACS_LOCAL_ESI_PREMIUM_GATE_PERSON_COLUMNS",
     "acs_local_esi_premium_anchor_gate",
     "acs_local_esi_premium_gate_payload",
     "acs_local_esi_premium_gates",
@@ -164,6 +166,10 @@ _GATE_PERSON_COLUMNS: tuple[str, ...] = tuple(
     )
 )
 _GATE_HOUSEHOLD_COLUMNS: tuple[str, ...] = (_STATE_COLUMN,)
+#: The columns the two gates read, for a caller that loads only some columns
+#: of the calibrated file (R2's finalize).
+ACS_LOCAL_ESI_PREMIUM_GATE_PERSON_COLUMNS: tuple[str, ...] = _GATE_PERSON_COLUMNS
+ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS: tuple[str, ...] = _GATE_HOUSEHOLD_COLUMNS
 
 
 def acs_local_esi_premium_transfer_target_families() -> TargetFamilies:
