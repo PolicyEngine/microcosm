@@ -15,7 +15,7 @@ import os
 import re
 import shutil
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +28,7 @@ from microcosm.build.fixed_frame_tables import (
     FixedFrameTableReader,
     checked_row_positions,
     with_unloaded_columns,
+    write_fixed_frame_table,
 )
 from microcosm.build.serialization_dtypes import (
     CANONICAL_STRING_DTYPE,
@@ -116,8 +117,10 @@ __all__ = [
     "load_simulation_ready_us_multispine_pool_manifest",
     "read_nullable_us_h5_metadata",
     "require_authenticated_us_multispine_pool_h5",
+    "StreamedEntityTable",
     "us_multispine_pool_release_receipt",
     "write_nullable_us_h5",
+    "write_streamed_nullable_us_h5",
 ]
 
 LEGACY_NULLABLE_STAGING_ARTIFACT_KIND = "nullable_precalibration_staging_h5"
@@ -3737,6 +3740,209 @@ def write_nullable_us_h5(
         raise
 
 
+@dataclass(frozen=True)
+class StreamedEntityTable:
+    """One entity table :func:`write_streamed_nullable_us_h5` writes in parts.
+
+    ``columns`` lists each stored column in order with the dtype it is stored
+    as (see :func:`microcosm.build.fixed_frame_tables.write_fixed_frame_table`);
+    ``index`` is the row labels. ``row_values(names, start, stop)`` returns the
+    named number or Boolean columns' values for rows ``start`` to ``stop``;
+    ``whole_columns(names)`` returns the named string and object columns
+    whole. Both are called again, with the same arguments, to verify the
+    written file, so they must return the same values each time.
+    ``nullable_boolean_columns`` are the object columns holding nullable
+    Booleans that ``put_frame_table`` would record in its codec attribute;
+    ``columns_name`` is the column labels' name (``DataFrame.columns.name``).
+    """
+
+    columns: tuple[tuple[str, object], ...]
+    index: pd.Index
+    row_values: Callable[[Sequence[str], int, int], Mapping[str, np.ndarray]]
+    whole_columns: Callable[[Sequence[str]], Mapping[str, object]]
+    nullable_boolean_columns: tuple[str, ...] = ()
+    columns_name: object = None
+
+
+def write_streamed_nullable_us_h5(
+    tables: Mapping[str, StreamedEntityTable],
+    path: str | Path,
+    *,
+    period: int,
+    artifact_kind: str,
+    household_weight_kind: str,
+    chunk_rows: int,
+    root_attributes: Mapping[str, str] | None = None,
+    before_replace: Callable[[], None] | None = None,
+) -> None:
+    """:func:`write_nullable_us_h5` for tables too large to hold whole.
+
+    Writes the same file ``write_nullable_us_h5`` writes from a frame with
+    these tables: each entity table in the pandas fixed-format layout, the
+    period table, the artifact metadata row and the root attributes. The
+    tables are written in parts, a row range of the number and Boolean
+    columns or one string column or object block at a time, through
+    :func:`microcosm.build.fixed_frame_tables.write_fixed_frame_table`.
+
+    The destination is replaced only after a temporary sibling has been
+    reopened and verified: every column's stored values against the table's
+    callbacks (number and Boolean values bit for bit, string and object
+    columns as decoded and canonicalized, as ``write_nullable_us_h5``
+    compares them), the row labels, column order, codec attribute, period,
+    metadata and root attributes. The stored tables are decoded with
+    :class:`~microcosm.build.fixed_frame_tables.FixedFrameTableReader`, which
+    reads the labels with pandas' own code and decodes each array as pandas'
+    fixed-format reader does. ``before_replace`` runs after verification and
+    before the replace; an exception there, as anywhere, leaves any existing
+    destination untouched.
+    """
+
+    if not isinstance(artifact_kind, str) or not artifact_kind.strip():
+        raise ValueError("artifact_kind must be a non-empty string.")
+    unknown = sorted(set(tables) - set(US_SCHEMA.entities))
+    if unknown:
+        raise ValueError(f"Streamed US H5 tables name unknown entities {unknown}.")
+    normalized_root_attributes = _validated_root_attributes(root_attributes)
+    metadata = _artifact_metadata_fields(
+        household_weight_kind=household_weight_kind,
+        artifact_kind=artifact_kind,
+        publication_run_id=None,
+        materializer_version=None,
+    )
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_name(f".{output.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with pd.HDFStore(temporary, mode="w") as store:
+            for entity in US_SCHEMA.entities:
+                if entity not in tables:
+                    continue
+                table = tables[entity]
+                write_fixed_frame_table(
+                    store,
+                    entity,
+                    table.columns,
+                    index=table.index,
+                    row_values=table.row_values,
+                    whole_columns=table.whole_columns,
+                    nullable_boolean_columns=table.nullable_boolean_columns,
+                    chunk_rows=chunk_rows,
+                    columns_name=table.columns_name,
+                )
+            _write_nullable_us_h5_trailer(
+                store,
+                period=int(period),
+                metadata=metadata,
+                root_attributes=normalized_root_attributes,
+            )
+        with pd.HDFStore(temporary, mode="r") as store:
+            for entity in US_SCHEMA.entities:
+                if entity in tables:
+                    _verify_streamed_table(
+                        store, entity, tables[entity], chunk_rows=chunk_rows
+                    )
+            _verify_nullable_us_h5_trailer(
+                store,
+                period=int(period),
+                expected_metadata=metadata,
+                root_attributes=normalized_root_attributes,
+            )
+        if before_replace is not None:
+            before_replace()
+        os.replace(temporary, output)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _verify_streamed_table(
+    store: pd.HDFStore, entity: str, table: StreamedEntityTable, *, chunk_rows: int
+) -> None:
+    """Compare one written table with the values it was written from."""
+
+    def refuse(detail: str) -> RuntimeError:
+        return RuntimeError(
+            f"Streamed US H5 round trip changed entity {entity!r}: {detail}"
+        )
+
+    if store.get_storer(entity).is_table:
+        raise refuse("it is stored in table format")
+    reader = FixedFrameTableReader(store, entity)
+    names = [column for column, _ in table.columns]
+    if list(reader.columns) != names:
+        raise refuse(f"columns {list(reader.columns)}, expected {names}")
+    if reader.columns_name != table.columns_name:
+        raise refuse(
+            f"column labels named {reader.columns_name!r}, expected "
+            f"{table.columns_name!r}"
+        )
+    try:
+        # As write_nullable_us_h5's verification compares them: a RangeIndex
+        # is stored as integers and read back as an integer Index.
+        pd.testing.assert_index_equal(reader.index(), table.index, exact="equiv")
+    except AssertionError as exc:
+        raise refuse(f"row labels: {exc}") from exc
+    if reader.nullable_boolean_columns != frozenset(table.nullable_boolean_columns):
+        raise refuse(
+            f"nullable Boolean columns {sorted(reader.nullable_boolean_columns)}, "
+            f"expected {sorted(table.nullable_boolean_columns)}"
+        )
+    rows = len(table.index)
+    by_dtype: dict[str, list[str]] = {}
+    pickled: list[str] = []
+    for column, dtype in table.columns:
+        if reader.is_row_readable(column):
+            if reader.dtype(column) != dtype:
+                raise refuse(f"column {column!r} stored as {reader.dtype(column)}")
+            by_dtype.setdefault(np.dtype(dtype).name, []).append(column)
+        else:
+            pickled.append(column)
+    for block_columns in by_dtype.values():
+        for start in range(0, rows, chunk_rows):
+            stop = min(start + chunk_rows, rows)
+            stored = reader.read_rows(block_columns, start, stop)
+            expected = table.row_values(block_columns, start, stop)
+            for column in block_columns:
+                written = np.ascontiguousarray(expected[column])
+                if stored[column].dtype != written.dtype or (
+                    stored[column].tobytes() != written.tobytes()
+                ):
+                    raise refuse(f"column {column!r} rows {start}:{stop} differ")
+            del stored, expected
+    string_columns = [
+        column for column in pickled if dict(table.columns)[column] != np.dtype(object)
+    ]
+    object_columns = [column for column in pickled if column not in string_columns]
+    for group in [[column] for column in string_columns] + (
+        [object_columns] if object_columns else []
+    ):
+        stored = reader.read_columns(group)
+        expected = table.whole_columns(group)
+        for column in group:
+            stored_column = canonical_string_series(
+                stored[column],
+                boundary="nullable US H5 verification load",
+                table_name=entity,
+                column=column,
+            )
+            expected_values = expected[column]
+            expected_column = pd.Series(
+                expected_values.array
+                if isinstance(expected_values, pd.Series)
+                else expected_values,
+                index=table.index,
+                name=column,
+                copy=False,
+            )
+            try:
+                pd.testing.assert_series_equal(
+                    stored_column, expected_column, check_exact=True
+                )
+            except AssertionError as exc:
+                raise refuse(f"column {column!r}: {exc}") from exc
+        del stored, expected
+
+
 def _write_nullable_us_h5_file(
     frame: Frame,
     path: Path,
@@ -3758,31 +3964,41 @@ def _write_nullable_us_h5_file(
                 table,
                 preferred_format="fixed",
             )
-        store.put(
-            _TIME_PERIOD_KEY,
-            pd.Series([period]),
-            format="table",
-        )
-        store.put(
-            _METADATA_KEY,
-            pd.Series(
-                [
-                    json.dumps(
-                        _artifact_metadata(
-                            frame,
-                            artifact_kind=artifact_kind,
-                            publication_run_id=publication_run_id,
-                            materializer_version=materializer_version,
-                        ),
-                        sort_keys=True,
-                    )
-                ]
+        _write_nullable_us_h5_trailer(
+            store,
+            period=period,
+            metadata=_artifact_metadata(
+                frame,
+                artifact_kind=artifact_kind,
+                publication_run_id=publication_run_id,
+                materializer_version=materializer_version,
             ),
-            format="table",
+            root_attributes=root_attributes,
         )
-        root_node_attributes = store.get_node("/")._v_attrs
-        for key, value in root_attributes:
-            root_node_attributes[key] = value
+
+
+def _write_nullable_us_h5_trailer(
+    store: pd.HDFStore,
+    *,
+    period: int,
+    metadata: Mapping[str, object],
+    root_attributes: tuple[tuple[str, str], ...],
+) -> None:
+    """The period table, the artifact metadata row and the root attributes."""
+
+    store.put(
+        _TIME_PERIOD_KEY,
+        pd.Series([period]),
+        format="table",
+    )
+    store.put(
+        _METADATA_KEY,
+        pd.Series([json.dumps(metadata, sort_keys=True)]),
+        format="table",
+    )
+    root_node_attributes = store.get_node("/")._v_attrs
+    for key, value in root_attributes:
+        root_node_attributes[key] = value
 
 
 def _verify_nullable_us_h5(
@@ -3826,48 +4042,62 @@ def _verify_nullable_us_h5(
                     f"Nullable US H5 stored entity {entity!r} in table format."
                 )
 
-        stored_period = store[_TIME_PERIOD_KEY]
-        if stored_period.tolist() != [period]:
-            raise RuntimeError(
-                "Nullable US H5 round trip changed the time period: "
-                f"expected {period}, got {stored_period.tolist()}."
-            )
-        raw_metadata = store[_METADATA_KEY]
-        if len(raw_metadata) != 1:
-            raise RuntimeError(
-                "Nullable US H5 must carry exactly one artifact metadata row."
-            )
-        try:
-            stored_metadata = json.loads(str(raw_metadata.iloc[0]))
-        except (TypeError, ValueError) as exc:
-            raise RuntimeError(
-                "Nullable US H5 artifact metadata is not valid JSON."
-            ) from exc
-        expected_metadata = _artifact_metadata(
-            frame,
-            artifact_kind=artifact_kind,
-            publication_run_id=publication_run_id,
-            materializer_version=materializer_version,
+        _verify_nullable_us_h5_trailer(
+            store,
+            period=period,
+            expected_metadata=_artifact_metadata(
+                frame,
+                artifact_kind=artifact_kind,
+                publication_run_id=publication_run_id,
+                materializer_version=materializer_version,
+            ),
+            root_attributes=root_attributes,
         )
-        if stored_metadata != expected_metadata:
+
+
+def _verify_nullable_us_h5_trailer(
+    store: pd.HDFStore,
+    *,
+    period: int,
+    expected_metadata: Mapping[str, object],
+    root_attributes: tuple[tuple[str, str], ...],
+) -> None:
+    stored_period = store[_TIME_PERIOD_KEY]
+    if stored_period.tolist() != [period]:
+        raise RuntimeError(
+            "Nullable US H5 round trip changed the time period: "
+            f"expected {period}, got {stored_period.tolist()}."
+        )
+    raw_metadata = store[_METADATA_KEY]
+    if len(raw_metadata) != 1:
+        raise RuntimeError(
+            "Nullable US H5 must carry exactly one artifact metadata row."
+        )
+    try:
+        stored_metadata = json.loads(str(raw_metadata.iloc[0]))
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(
+            "Nullable US H5 artifact metadata is not valid JSON."
+        ) from exc
+    if stored_metadata != expected_metadata:
+        raise RuntimeError(
+            "Nullable US H5 round trip changed artifact metadata: "
+            f"expected {expected_metadata}, got {stored_metadata}."
+        )
+    stored_root_attributes = store.get_node("/")._v_attrs
+    for key, expected_value in root_attributes:
+        try:
+            stored_value = stored_root_attributes[key]
+        except KeyError as exc:
             raise RuntimeError(
-                "Nullable US H5 round trip changed artifact metadata: "
-                f"expected {expected_metadata}, got {stored_metadata}."
+                f"Nullable US H5 round trip omitted root attribute {key!r}."
+            ) from exc
+        actual_value = _h5_root_attribute_text(stored_value)
+        if actual_value != expected_value:
+            raise RuntimeError(
+                "Nullable US H5 round trip changed root attribute "
+                f"{key!r}: expected {expected_value!r}, got {actual_value!r}."
             )
-        stored_root_attributes = store.get_node("/")._v_attrs
-        for key, expected_value in root_attributes:
-            try:
-                stored_value = stored_root_attributes[key]
-            except KeyError as exc:
-                raise RuntimeError(
-                    f"Nullable US H5 round trip omitted root attribute {key!r}."
-                ) from exc
-            actual_value = _h5_root_attribute_text(stored_value)
-            if actual_value != expected_value:
-                raise RuntimeError(
-                    "Nullable US H5 round trip changed root attribute "
-                    f"{key!r}: expected {expected_value!r}, got {actual_value!r}."
-                )
 
 
 def _validated_root_attributes(
@@ -3935,10 +4165,25 @@ def _artifact_metadata(
     publication_run_id: str | None,
     materializer_version: int | None,
 ) -> dict[str, object]:
+    return _artifact_metadata_fields(
+        household_weight_kind=frame.weights_for("household").kind.value,
+        artifact_kind=artifact_kind,
+        publication_run_id=publication_run_id,
+        materializer_version=materializer_version,
+    )
+
+
+def _artifact_metadata_fields(
+    *,
+    household_weight_kind: str,
+    artifact_kind: str,
+    publication_run_id: str | None,
+    materializer_version: int | None,
+) -> dict[str, object]:
     metadata = {
         "artifact_kind": artifact_kind,
         "entity_hdf_format": "fixed_nullable",
-        "household_weight_kind": frame.weights_for("household").kind.value,
+        "household_weight_kind": household_weight_kind,
     }
     if publication_run_id is not None:
         metadata["publication_run_id"] = publication_run_id

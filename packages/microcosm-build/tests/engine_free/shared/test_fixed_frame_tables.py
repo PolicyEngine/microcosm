@@ -1,9 +1,11 @@
-"""Reading one pandas fixed-format frame table without holding it whole.
+"""Reading and writing one pandas fixed-format frame table without holding it whole.
 
 ``microcosm.build.fixed_frame_tables`` reads selected columns, row ranges or
 scattered rows of the number and Boolean arrays, from a table that
-``put_frame_table`` wrote. These tests compare it with pandas itself, through
-``read_frame_table``. The reader and most of these tests come from
+``put_frame_table`` wrote, and writes a table in the same layout one array at a
+time. These tests compare both with pandas itself: the reader against
+``read_frame_table`` and the writer against ``put_frame_table``, node for node.
+The reader, the writer and most of these tests come from
 PolicyEngine/microcosm#1822; the scattered-row reads and the unloaded-column
 table were added for the ACS local-area qa, finalize and package stages.
 """
@@ -11,6 +13,7 @@ table were added for the ACS local-area qa, finalize and package stages.
 from __future__ import annotations
 
 import importlib.util
+import pickle
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +21,11 @@ import pandas as pd
 import pytest
 
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
-from microcosm.frame.materialize import put_frame_table, read_frame_table
+from microcosm.frame.materialize import (
+    materialize_nullable_booleans_for_pytables,
+    put_frame_table,
+    read_frame_table,
+)
 
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("tables") is None,
@@ -553,3 +560,182 @@ def test_unloaded_columns_raise_instead_of_reading_as_absent() -> None:
     assert assigned["weeks_worked"].tolist() == [52.0, 10.0]
     table["weeks_worked"] = [1.0, 2.0]
     assert table.get("weeks_worked").tolist() == [1.0, 2.0]
+
+
+# --- Writer ------------------------------------------------------
+
+
+def _hdf_nodes(path: Path) -> dict[str, tuple[str, dict[str, str], bytes | None]]:
+    """Every HDF5 node: its PyTables class, user attributes and stored data."""
+
+    import tables
+
+    nodes = {}
+    with tables.open_file(path, mode="r") as handle:
+        for node in handle.walk_nodes("/"):
+            attributes = {
+                name: repr(node._v_attrs[name])
+                for name in node._v_attrs._f_list("user")
+            }
+            data = None
+            if isinstance(node, tables.Leaf):
+                data = pickle.dumps(node.read())
+            nodes[node._v_pathname] = (type(node).__name__, attributes, data)
+    return nodes
+
+
+def _streamed_write(path: Path, table: pd.DataFrame, *, chunk_rows: int) -> list:
+    """Write ``table`` through ``write_fixed_frame_table``; return every call
+    the writer made for row ranges."""
+
+    from microcosm.build.fixed_frame_tables import write_fixed_frame_table
+
+    materialized = materialize_nullable_booleans_for_pytables(table)
+    exported = materialized.table
+    row_requests = []
+
+    def row_values(columns, start, stop):
+        row_requests.append((tuple(columns), start, stop))
+        return {column: exported[column].to_numpy()[start:stop] for column in columns}
+
+    def whole_columns(columns):
+        return {column: exported[column].array for column in columns}
+
+    with pd.HDFStore(path, mode="w") as store:
+        write_fixed_frame_table(
+            store,
+            "person",
+            [(column, exported[column].dtype) for column in exported.columns],
+            index=exported.index,
+            columns_name=exported.columns.name,
+            row_values=row_values,
+            whole_columns=whole_columns,
+            nullable_boolean_columns=materialized.missing_columns,
+            chunk_rows=chunk_rows,
+        )
+    return row_requests
+
+
+@pytest.mark.parametrize("chunk_rows", [1, 7, ROWS, 1000])
+def test_streamed_table_matches_pandas_node_for_node(tmp_path, chunk_rows) -> None:
+    table = _mixed_table()
+    with pd.HDFStore(tmp_path / "pandas.h5", mode="w") as store:
+        put_frame_table(store, "person", table, preferred_format="fixed")
+    requests = _streamed_write(tmp_path / "streamed.h5", table, chunk_rows=chunk_rows)
+
+    assert _hdf_nodes(tmp_path / "streamed.h5") == _hdf_nodes(tmp_path / "pandas.h5")
+    assert (tmp_path / "streamed.h5").stat().st_size == (
+        tmp_path / "pandas.h5"
+    ).stat().st_size
+    # Number and Boolean arrays are asked for in row ranges no longer than
+    # chunk_rows, covering every row once per array.
+    assert requests
+    assert all(0 < stop - start <= chunk_rows for _, start, stop in requests)
+    for columns in {columns for columns, _, _ in requests}:
+        covered = sorted(
+            (start, stop) for named, start, stop in requests if named == columns
+        )
+        assert covered[0][0] == 0
+        assert covered[-1][1] == ROWS
+        assert all(
+            previous[1] == following[0]
+            for previous, following in zip(covered, covered[1:], strict=False)
+        )
+
+
+def test_streamed_table_reads_back_like_the_pandas_table(tmp_path) -> None:
+    table = _mixed_table()
+    with pd.HDFStore(tmp_path / "pandas.h5", mode="w") as store:
+        put_frame_table(store, "person", table, preferred_format="fixed")
+    _streamed_write(tmp_path / "streamed.h5", table, chunk_rows=10)
+    with (
+        pd.HDFStore(tmp_path / "pandas.h5", mode="r") as expected_store,
+        pd.HDFStore(tmp_path / "streamed.h5", mode="r") as streamed_store,
+    ):
+        pd.testing.assert_frame_equal(
+            read_frame_table(streamed_store, "person"),
+            read_frame_table(expected_store, "person"),
+            check_exact=True,
+        )
+
+
+def test_writer_refuses_a_row_range_of_another_dtype(tmp_path) -> None:
+    from microcosm.build.fixed_frame_tables import write_fixed_frame_table
+
+    table = pd.DataFrame({"income": np.arange(5, dtype=np.float64)})
+    with (
+        pd.HDFStore(tmp_path / "out.h5", mode="w") as store,
+        pytest.raises(TypeError, match="income"),
+    ):
+        write_fixed_frame_table(
+            store,
+            "person",
+            [("income", np.dtype(np.float64))],
+            index=table.index,
+            row_values=lambda columns, start, stop: {
+                "income": np.arange(start, stop, dtype=np.int64)
+            },
+            whole_columns=lambda columns: {},
+            chunk_rows=2,
+        )
+
+
+def test_writer_refuses_a_row_range_of_the_wrong_length(tmp_path) -> None:
+    from microcosm.build.fixed_frame_tables import write_fixed_frame_table
+
+    with (
+        pd.HDFStore(tmp_path / "out.h5", mode="w") as store,
+        pytest.raises(ValueError, match="income"),
+    ):
+        write_fixed_frame_table(
+            store,
+            "person",
+            [("income", np.dtype(np.float64))],
+            index=pd.RangeIndex(5),
+            row_values=lambda columns, start, stop: {
+                "income": np.zeros(1, dtype=np.float64)
+            },
+            whole_columns=lambda columns: {},
+            chunk_rows=2,
+        )
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        np.dtype("datetime64[ns]"),
+        pd.CategoricalDtype(["a"]),
+        pd.Int64Dtype(),
+        pd.BooleanDtype(),
+        pd.StringDtype(storage="pyarrow", na_value=np.nan),
+    ],
+    ids=["datetime", "category", "nullable-int", "nullable-boolean", "arrow-string"],
+)
+def test_writer_refuses_dtypes_it_does_not_store(tmp_path, dtype) -> None:
+    from microcosm.build.fixed_frame_tables import write_fixed_frame_table
+
+    with (
+        pd.HDFStore(tmp_path / "out.h5", mode="w") as store,
+        pytest.raises(TypeError, match="column 'odd'"),
+    ):
+        write_fixed_frame_table(
+            store,
+            "person",
+            [("odd", dtype)],
+            index=pd.RangeIndex(3),
+            row_values=lambda columns, start, stop: {},
+            whole_columns=lambda columns: {},
+            chunk_rows=2,
+        )
+
+
+def test_column_labels_name_round_trips(tmp_path) -> None:
+    from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+
+    table = _mixed_table()
+    table.columns.name = "variable"
+    path = _pandas_table_file(tmp_path, table)
+    with pd.HDFStore(path, mode="r") as store:
+        assert FixedFrameTableReader(store, "person").columns_name == "variable"
+    _streamed_write(tmp_path / "streamed.h5", table, chunk_rows=10)
+    assert _hdf_nodes(tmp_path / "streamed.h5") == _hdf_nodes(path)

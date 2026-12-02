@@ -68,9 +68,19 @@ FRAME_TABLE_SERIALIZERS = (
         routes=(
             "stacked terminal pool publication",
             "current legacy two-spine publication facade",
-            "US ACS calibrated release",
             "US L0 refit export",
         ),
+        version_owner="US_MULTISPINE_POOL_H5_MATERIALIZER_VERSION",
+        nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
+    ),
+    FrameSerializerSpec(
+        serializer_id="streamed_nullable_us_h5",
+        writer=HdfWriteSite(
+            "packages/microcosm-build/src/microcosm/build/us_runtime/h5_io.py",
+            "write_streamed_nullable_us_h5",
+        ),
+        backend="pandas.HDFStore fixed, written in row ranges",
+        routes=("US ACS calibrated release",),
         version_owner="US_MULTISPINE_POOL_H5_MATERIALIZER_VERSION",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
     ),
