@@ -107,7 +107,7 @@ def _run_acs_release(
         monkeypatch.setattr(
             module,
             f"do_{stage}",
-            lambda parsed, stage=stage: ran.append(stage),
+            lambda parsed, stage=stage, **options: ran.append(stage),
         )
     return (lambda: module.main([])), ran
 
@@ -330,20 +330,56 @@ def test_a_refused_local_area_stage_keeps_the_plan_of_the_run_that_finished_it(
 def test_the_package_stage_writes_its_own_plan_with_the_others(
     monkeypatch, tmp_path, fake_telemetry_emitters
 ) -> None:
+    """The package stage's manifests hold its own plan, which it is handed;
+    the plans file takes the stage only once it returns (review round 2 of
+    tracker task 1.8 · 4)."""
     module = _acs_release()
     run, _ran = _run_acs_release(monkeypatch, tmp_path, stages=("finalize", "package"))
-    seen: list[list[dict]] = []
+    path = tmp_path / PLAN_FILES["us_acs_local_release"]
+    handed: list[object] = []
+    on_file: list[list[str]] = []
 
-    def package(parsed) -> None:
-        path = tmp_path / PLAN_FILES["us_acs_local_release"]
-        seen.append(json.loads(path.read_text())["invocations"])
+    def package(parsed, **options) -> None:
+        handed.append(options.get("resource_plans"))
+        on_file.append(
+            [
+                stage
+                for entry in json.loads(path.read_text())["invocations"]
+                for stage in entry["stages"]
+            ]
+        )
 
     monkeypatch.setattr(module, "do_package", package)
     run()
-    [entries] = seen
+    [entries] = handed
     [emitter] = fake_telemetry_emitters
+    assert entries is not None
     assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
         (emitter.run.run_id, ["finalize", "package"])
+    ]
+    assert on_file == [["finalize"]]
+    final = json.loads(path.read_text())["invocations"]
+    assert [entry["stages"] for entry in final] == [["finalize", "package"]]
+
+
+def test_a_refused_package_stage_takes_nothing_from_the_run_that_packaged(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    module = _acs_release()
+    run, _ran = _run_acs_release(monkeypatch, tmp_path)
+    run()
+    run_again, _ran = _run_acs_release(monkeypatch, tmp_path, stages=("package",))
+
+    def refuse(parsed, **options) -> None:
+        raise SystemExit("the release directory already exists")
+
+    monkeypatch.setattr(module, "do_package", refuse)
+    with pytest.raises(SystemExit, match="already exists"):
+        run_again()
+    path = tmp_path / PLAN_FILES["us_acs_local_release"]
+    entries = json.loads(path.read_text())["invocations"]
+    assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
+        (fake_telemetry_emitters[0].run.run_id, list(ACS_RELEASE_STAGES))
     ]
 
 
@@ -403,6 +439,53 @@ def test_each_base_run_keeps_the_plan_of_the_steps_it_finished(
     assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
         (fake_telemetry_emitters[0].run.run_id, ["acs_enrichment", "puf_imputation"]),
         (fake_telemetry_emitters[1].run.run_id, ["household_location"]),
+    ]
+
+
+def test_a_new_base_build_replaces_the_earlier_build_s_entries(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    """A run that starts with nothing finished, in a new checkpoint
+    directory or on the compatibility path, builds anew: once it finishes a
+    step, the entries of the build before it go. One refused before any step
+    leaves them (review round 2 of tracker task 1.8 · 4)."""
+    module = _puf_support_base()
+    out = tmp_path / "base-out"
+    runs = iter(
+        [
+            (tmp_path / "first", ["source_construction", "acs_enrichment"], None),
+            (None, None, None),
+            (tmp_path / "second", ["source_construction"], None),
+            (tmp_path / "third", None, SystemExit("ASEC source digests differ")),
+        ]
+    )
+    current: dict[str, object] = {}
+
+    def parse(argv):
+        checkpoints, finished, error = next(runs)
+        current.update(checkpoints=checkpoints, finished=finished, error=error)
+        return SimpleNamespace(stage="all", checkpoint_dir=checkpoints, out=out)
+
+    def dispatch(parsed, telemetry) -> None:
+        if current["finished"] is not None:
+            _write_finished_steps(current["checkpoints"], current["finished"])
+        if current["error"] is not None:
+            raise current["error"]
+
+    monkeypatch.setattr(module, "_parse_args", parse)
+    monkeypatch.setattr(module, "_dispatch", dispatch)
+    path = out / "resource_plan.json"
+    module.main([])
+    module.main([])
+    assert [
+        entry["stages"] for entry in json.loads(path.read_text())["invocations"]
+    ] == [["all"]]
+    module.main([])
+    with pytest.raises(SystemExit, match="digests"):
+        module.main([])
+    entries = json.loads(path.read_text())["invocations"]
+    assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
+        (fake_telemetry_emitters[2].run.run_id, ["source_construction"])
     ]
 
 

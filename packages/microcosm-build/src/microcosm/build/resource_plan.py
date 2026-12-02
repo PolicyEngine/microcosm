@@ -336,11 +336,15 @@ class InvocationPlans:
         *,
         telemetry_run_id: str | None = None,
         started_at: str | None = None,
+        replaces_earlier: bool = False,
     ) -> None:
         self.path = Path(path)
         self.plan = dict(plan)
         self.telemetry_run_id = telemetry_run_id
         self.started_at = started_at or datetime.now(UTC).isoformat()
+
+    def entries_after(self, stages: Sequence[str]) -> list[dict[str, Any]]:
+        return []
 
     def add(self, stages: Sequence[str]) -> None:
         """Add ``stages`` to this invocation's entry; nothing for none."""

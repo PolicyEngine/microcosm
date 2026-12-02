@@ -312,3 +312,69 @@ def test_a_plans_file_that_cannot_be_written_never_stops_the_build(
         ["qa"]
     )
     assert "could not be written" in capsys.readouterr().err
+
+
+def test_a_new_build_replaces_the_entries_of_the_build_before_it(
+    tmp_path: Path,
+) -> None:
+    """A base run that starts with nothing finished builds anew, so once it
+    finishes a step the earlier build's entries no longer describe the
+    outputs beside the file (review round 2 of tracker task 1.8 · 4)."""
+    path = tmp_path / "resource_plan.json"
+    earlier = resource_plan.InvocationPlans(
+        path, {"cores": 6}, telemetry_run_id="earlier", started_at="1"
+    )
+    earlier.add(["source_construction", "acs_enrichment", "puf_imputation"])
+    refused = resource_plan.InvocationPlans(
+        path,
+        {"cores": 4},
+        telemetry_run_id="refused",
+        started_at="2",
+        replaces_earlier=True,
+    )
+    refused.add([])
+    assert [
+        entry["telemetry_run_id"] for entry in resource_plan.read_invocation_plans(path)
+    ] == ["earlier"]
+    anew = resource_plan.InvocationPlans(
+        path,
+        {"cores": 2},
+        telemetry_run_id="anew",
+        started_at="3",
+        replaces_earlier=True,
+    )
+    anew.add(["source_construction"])
+    anew.add(["acs_enrichment"])
+    entries = resource_plan.read_invocation_plans(path)
+    assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
+        ("anew", ["source_construction", "acs_enrichment"])
+    ]
+
+
+def test_the_entries_after_a_stage_are_read_without_writing(tmp_path: Path) -> None:
+    path = tmp_path / "resource_plans.json"
+    finished = resource_plan.InvocationPlans(
+        path, {"cores": 6}, telemetry_run_id="finished", started_at="1"
+    )
+    finished.add(["materialize", "package"])
+    packaging = resource_plan.InvocationPlans(
+        path, {"cores": 2}, telemetry_run_id="packaging", started_at="2"
+    )
+    before = path.read_text()
+    entries = packaging.entries_after(["package"])
+    assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
+        ("finished", ["materialize"]),
+        ("packaging", ["package"]),
+    ]
+    assert path.read_text() == before
+
+
+def test_a_failed_rename_leaves_no_staged_file(tmp_path: Path, monkeypatch) -> None:
+    def refuse(source, destination):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(resource_plan.os, "replace", refuse)
+    path = tmp_path / "resource_plans.json"
+    with pytest.raises(OSError, match="no space"):
+        resource_plan.record_invocation_plan(path, {"cores": 6}, stages=["qa"])
+    assert list(tmp_path.iterdir()) == []
