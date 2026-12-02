@@ -2111,7 +2111,9 @@ def _load_staging_frame(path: Path, *, expected_sha256: str | None = None):
     """The whole staging H5, as the legacy calibrated loader loads it.
 
     With ``expected_sha256``, a file whose bytes are not those when the load
-    opens it is refused before any table is read. Materialize passes the
+    opens it is refused before any table is read for the frame (the check
+    against refused pool files before it reads the stored household
+    weights). Materialize passes the
     digest it hashed for the run identity; a caller with no recorded digest
     (``tools/check_us_acs_county_agi_support.py``) passes none.
     """
@@ -4391,9 +4393,10 @@ class _StagingRead:
     Opening refuses a denied pool by its bytes and its content, as
     ``load_legacy_calibrated_us_h5`` does, and then a file whose bytes are not
     ``expected_sha256``, the staging digest ``run_identity.json`` records, so
-    a staging file replaced since materialize hashed it is refused before any
-    table is read; :meth:`require_unchanged` refuses a file whose bytes
-    changed since it was opened.
+    a staging file replaced since materialize hashed it is refused before the
+    store is opened for the write (the check against refused pool files
+    before it reads the stored household weights); :meth:`require_unchanged`
+    refuses a file whose bytes changed since it was opened.
     """
 
     def __init__(self, path: Path, *, expected_sha256: str) -> None:

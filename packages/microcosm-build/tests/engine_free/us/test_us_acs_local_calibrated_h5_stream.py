@@ -1025,7 +1025,7 @@ def test_a_staging_file_replaced_since_materialize_hashed_it_is_refused(
     tmp_path, monkeypatch
 ) -> None:
     """Calibrate's staging read compares the file with the staging digest
-    run_identity.json records, before any table is read.
+    run_identity.json records, before any table is read for the write.
 
     The replacement is a valid staging H5 with the same households and other
     values, so it is consistent with itself while it is read: only a read

@@ -461,7 +461,8 @@ f001, f004, f010 or f025 (`tools/build_us_multispine_pool.py`; DESIGN.md
   materialize, at every rung including f100, and calibrate's read for the
   calibrated H5 refuse a file whose bytes, when the read opens it, are not
   that digest, so a staging file replaced after it was hashed is refused
-  before any table is read.
+  before any table is read for the run (the check against refused pool
+  files, which comes first, reads the stored household weights).
 - **Memory.** Materialize reads a rung's staging H5 in two parts: first the
   columns its hours and self-employment refusals, ACS take-up and the draw
   read, for every row, so those run on every household as at full size; then
