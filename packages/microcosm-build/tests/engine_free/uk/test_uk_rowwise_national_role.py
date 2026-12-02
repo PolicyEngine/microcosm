@@ -16,12 +16,14 @@ import argparse
 import hashlib
 import json
 import shutil
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from microcosm.build.country_spec import load_country_spec
 from microcosm.build.logbook import load_spool_rows
 from microcosm.build.staging_v2 import validate_v2_bundle
 from microcosm.build.uk_runtime import (
@@ -44,6 +46,7 @@ from microcosm.build.uk_runtime.cut_reference import (
     UKCutReference,
     write_uk_cut_reference,
 )
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.national_calibration import (
     CalibrationFrameAdapter,
     national_calibration_mass_reason,
@@ -71,6 +74,19 @@ from test_support.microcosm_build.uk_calibration_run import (  # noqa: F401
     _cgt_projection,
     _signing_key,
 )
+from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
+from test_support.microcosm_build.uk_full_build_cli import (
+    committed_registers_review_date,
+    geography_first_sidecar_fields,
+    stand_in_signed_national_exclusion,
+    use_national_exclusion_register,
+    write_national_exclusion_register,
+)
+
+#: The review date the national graph's targets and gates evaluate the
+#: committed registers on: the latest approval across them, so every entry
+#: is in force and no test reads the wall clock (microcosm#931).
+_REVIEW_DATE = committed_registers_review_date()
 
 
 def _sha(path: Path) -> str:
@@ -78,15 +94,20 @@ def _sha(path: Path) -> str:
 
 
 def _bound_spine(tmp_path: Path, frame) -> Path:
-    """The seam fixture frame as a bound checkpoint: H5, sidecar, gate report."""
+    """The seam fixture frame as a bound checkpoint: H5, sidecar, gate report.
+
+    The sidecar records the stand-in geography-first roster and block at one
+    clone, as a spine the national line builds on does (microcosm#931).
+    """
     input_h5 = tmp_path / "spine.h5"
     write_uk_national_frame(frame, input_h5)
     report = {
         **calibration_run.uk_spine_checkpoint_gate_digests(),
         "blocked_at_phase": None,
         "gates": {
-            gate_id: {"status": "passed", "criticality": "release_blocking"}
-            for gate_id in calibration_run.UK_SPINE_GATE_SCOPE
+            entry.id: {"status": "passed", "criticality": entry.criticality}
+            for entry in load_country_spec("uk").gates.gates
+            if entry.id in calibration_run.UK_SPINE_GATE_SCOPE
         },
     }
     report_path = input_h5.with_suffix(".spine_gates.json")
@@ -122,6 +143,8 @@ def _bound_spine(tmp_path: Path, frame) -> Path:
         "uk_frame_content_identity": uk_frame_content_identity(frame),
         "spine_gate_report": {"sha256": _sha(report_path)},
         "fit_weight_records": {},
+        **geography_first_sidecar_fields("frs_spine", "was_wealth"),
+        "geographic_clone_count": 1,
     }
     input_h5.with_suffix(".build.json").write_text(
         json.dumps(sidecar, indent=2, sort_keys=True) + "\n"
@@ -129,10 +152,11 @@ def _bound_spine(tmp_path: Path, frame) -> Path:
     return input_h5
 
 
-def _national_inputs(monkeypatch, tmp_path: Path, *, registry=None):
-    """The synthetic national build: bound frame, stood-in Chronicle artifact,
-    no engine (the register materialises from the frame's own columns)."""
-    frame = seam._frame()
+def _national_inputs(monkeypatch, tmp_path: Path, *, registry=None, frame=None):
+    """The synthetic national build: bound frame (``frame``, the seam's by
+    default), stood-in Chronicle artifact, no engine (the register
+    materialises from the frame's own columns)."""
+    frame = seam._frame() if frame is None else frame
     input_h5 = _bound_spine(tmp_path, frame)
     registry = seam._registry() if registry is None else registry
     ledger_dir = tmp_path / "ledger"
@@ -205,6 +229,11 @@ def _national_inputs(monkeypatch, tmp_path: Path, *, registry=None):
         lambda frame, manifest: (seam._admin_anchor_values(), []),
     )
     monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", seam.SIGNING_KEY)
+    # The build as it runs once the area-basis exclusion is signed for the
+    # national line (microcosm#931); the check's refusals are tested on test
+    # registers at explicit dates (test_uk_spine_posture, test_uk_full_build_cli,
+    # and the refused build and dry run below).
+    stand_in_signed_national_exclusion(monkeypatch)
     return input_h5, registry, artifact, pin
 
 
@@ -224,6 +253,8 @@ def _argv(input_h5: Path, out: Path, *extra: str) -> list[str]:
         "2" * 64,
         "--out",
         str(out),
+        "--review-date",
+        _REVIEW_DATE,
         *extra,
     ]
 
@@ -256,7 +287,11 @@ def _seam_weights(frame, registry, doctrine: UKNationalSolveDoctrine) -> np.ndar
         l0_lambda=doctrine.l0_lambda,
         target_loss_cap=doctrine.target_loss_cap,
         target_loss_weights=uk_national_target_loss_weights(
-            families, rule=doctrine.target_weight_rule
+            families,
+            rule=doctrine.target_weight_rule,
+            contract_target_ids=[
+                spec.metadata.get("contract_target_id") for spec in registry.specs
+            ],
         ),
     )
     return result.weights
@@ -311,7 +346,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
         collect_execution_evidence,
         load_run_evidence,
     )
-    from microcosm.graph.orrery import orrery_document_from_schema
+    from microcosm.graph.execution_overlay import load_execution_overlay
 
     schema = json.loads((out / "graph.schema.json").read_bytes())
     inventory = json.loads((out / "operations.json").read_bytes())
@@ -322,12 +357,12 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     store = ContentStore(out / ".graph-store", create=False)
     runs = load_run_evidence(out / "execution.evidence.json", store=store)
     evidence = collect_execution_evidence(schema, runs=runs, store=store)
-    document = orrery_document_from_schema(schema, execution=evidence)
     assert any(
-        json.loads(node["id"]) == ["operation", "uk.full.national.readback"]
-        for node in document["nodes"]
+        "uk.full.national.readback" in phase["operations"]
+        for phase in evidence["phases"]
     )
-    assert (out / "graph.orrery.json").is_file()
+    # The build wrote the same overlay beside the schema for the collector.
+    assert load_execution_overlay(out / "graph.execution.json") == evidence
 
     # The build record the release-cut certifier reads: the seam's schema.
     record = json.loads((out / "build_record.json").read_text())
@@ -344,7 +379,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert run_config["doctrine_overrides"] == {
         "epochs": {"default": 1500, "effective": 5}
     }
-    assert run_config["doctrine"]["target_weight_rule"] == "family_equal"
+    assert run_config["doctrine"]["target_weight_rule"] == "loss_family_equal"
     assert run_config["doctrine"]["seed"] == 0
     assert run_config["allow_unpinned_feed"] is False
     assert run_config["chronicle_feed_pin"] == pin.to_dict()
@@ -374,7 +409,13 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert provenance["spine_gate_report"]["sha256"] == _sha(
         input_h5.with_suffix(".spine_gates.json")
     )
-    assert provenance["stages"] == ["frs_spine", "was_wealth"]
+    # The bound spine's own roster, the geography-first one the national line
+    # builds on (microcosm#931).
+    assert (
+        provenance["stages"]
+        == json.loads(input_h5.with_suffix(".build.json").read_text())["stages"]
+    )
+    assert provenance["stages"][:2] == ["frs_spine", "was_wealth"]
     assert provenance["artifact_pins"] == {"person": "a" * 64}
     calibration = record["calibration"]
     assert calibration["solve"]["n_targets"] == 1
@@ -485,7 +526,9 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     )
     assert manifest["parameters"]["n_clones"] is None
     assert manifest["parameters"]["doctrine"]["clone_count"] is None
-    assert manifest["parameters"]["doctrine"]["target_weight_rule"] == "family_equal"
+    assert (
+        manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_equal"
+    )
     assert manifest["fit"]["national_by_family"][0]["family"] == "dwp_universal_credit"
     assert manifest["gate"]["scope"] == list(UK_CALIBRATION_GATE_SCOPE)
     assert manifest["gate"]["posture"] == "calibration_seam"
@@ -568,6 +611,59 @@ def test_uk_national_role_solve_is_the_seam_solve(monkeypatch, tmp_path):
     )
 
 
+def _one_clone_spine_frame():
+    """The seam's frame as a clone-first spine of one geographic clone, with
+    each entity's clone index at zero, as geographic_expand writes them
+    (microcosm#931); ``clone_first_frame`` writes the household's alone."""
+    from microcosm.build.uk_runtime.national_frame import (
+        uk_national_frame,
+        uk_time_period,
+    )
+
+    frame = clone_first_frame(seam._frame(), 1)
+    tables = {}
+    for entity in ("person", "benunit", "household"):
+        table = frame.table(entity).copy()
+        table[ladder_clone_index_column(entity)] = np.zeros(len(table), dtype=np.int64)
+        tables[entity] = table
+    weights = frame.weights_for("household")
+    return uk_national_frame(
+        **tables,
+        household_weights=np.asarray(weights.values, dtype=float),
+        weight_kind=weights.kind,
+        time_period=uk_time_period(frame),
+    )
+
+
+def test_uk_national_role_writes_a_one_clone_spine_without_its_clone_indices(
+    monkeypatch, tmp_path
+):
+    """The national line end to end on a one-clone clone-first spine
+    (microcosm#931): every entity of the bound frame carries its geographic
+    clone index, constant at zero. The build solves, the national writer
+    writes its release without the three indices (the national line's
+    export), and the graph's readback of the written H5, which expects that
+    export, passes."""
+    pytest.importorskip("tables")
+    builder = candidate._load_builder_module()
+    input_h5, _registry, _artifact, _pin = _national_inputs(
+        monkeypatch, tmp_path, frame=_one_clone_spine_frame()
+    )
+    entities = ("person", "benunit", "household")
+    bound, _ = load_uk_national_frame(input_h5)
+    for entity in entities:
+        assert set(bound.table(entity)[ladder_clone_index_column(entity)]) == {0}
+    out = tmp_path / "national"
+
+    assert builder.main(_argv(input_h5, out, "--no-staging", "--epochs", "5")) == 0
+
+    written, _ = load_uk_national_frame(out / "microcosm_uk_2024_25.h5")
+    for entity in entities:
+        assert ladder_clone_index_column(entity) not in written.table(entity).columns
+    record = json.loads((out / "build_record.json").read_text())
+    assert record["graph"]["readback"]["passed"] is True
+
+
 def test_uk_national_role_records_doctrine_overrides(monkeypatch, tmp_path):
     pytest.importorskip("tables")
     builder = candidate._load_builder_module()
@@ -595,14 +691,14 @@ def test_uk_national_role_records_doctrine_overrides(monkeypatch, tmp_path):
     assert record["run_config"]["doctrine_overrides"] == {
         "epochs": {"default": 1500, "effective": 5},
         "target_loss_cap": {"default": 10.0, "effective": 4.0},
-        "target_weight_rule": {"default": "family_equal", "effective": "uniform"},
+        "target_weight_rule": {"default": "loss_family_equal", "effective": "uniform"},
     }
     assert record["run_config"]["doctrine"]["target_weight_rule"] == "uniform"
     assert record["run_config"]["doctrine"]["target_loss_cap"] == 4.0
     manifest = json.loads((out / builder.MANIFEST_FILENAME).read_text())
     assert manifest["solve"]["target_weight_rule"] == "uniform"
     assert manifest["solve"]["target_weight_rule_override"] == {
-        "default": "family_equal",
+        "default": "loss_family_equal",
         "effective": "uniform",
     }
     operations = json.loads((out / "operations.json").read_text())
@@ -623,14 +719,7 @@ def test_uk_national_role_publishes_telemetry_and_the_bundle_to_the_hub(
     share_fake_hub(monkeypatch, hub)
     out = tmp_path / "national"
 
-    assert (
-        builder.main(
-            _argv(
-                input_h5, out, "--epochs", "5", "--staging-upload-interval-seconds", "0"
-            )
-        )
-        == 0
-    )
+    assert builder.main(_argv(input_h5, out, "--epochs", "5")) == 0
 
     manifest = json.loads((out / builder.MANIFEST_FILENAME).read_text())
     run_id = manifest["build_id"]
@@ -1085,7 +1174,7 @@ def test_uk_national_dry_run_prints_the_plan_and_writes_nothing(
     assert plan["targets"]["active"] == plan["targets"]["compiled"] == 1
     assert plan["targets"]["register_sha256"] == registry.version
     assert plan["doctrine"]["epochs"] == 1500
-    assert plan["doctrine"]["target_weight_rule"] == "family_equal"
+    assert plan["doctrine"]["target_weight_rule"] == "loss_family_equal"
     assert plan["doctrine_overrides"] == {}
     assert plan["parameters"]["release_role"] == "national"
     assert plan["engine"] == "not_run"
@@ -1130,6 +1219,62 @@ def test_uk_national_role_marks_the_staging_run_failed_on_a_refusal(
     assert len(rows) == 1
     assert rows[0].disposition == "failed"
     assert rows[0].pipeline == "uk-frs-calibration"
+
+
+def test_uk_national_role_refuses_every_build_until_the_exclusion_is_signed(
+    monkeypatch, tmp_path
+):
+    """Until the degenerate-surface register's area-basis exclusion is signed
+    for the national line, a national build is refused before it reads its
+    input (microcosm#931): on a test register whose entry lists the local
+    line alone, as the committed entry does, the driver records the failure
+    sidecar with the refusal as its message, the failed row and the failed
+    run, and writes no build record."""
+    pytest.importorskip("tables")
+    builder = candidate._load_builder_module()
+    input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
+    evaluated = use_national_exclusion_register(
+        monkeypatch,
+        write_national_exclusion_register(
+            tmp_path / "register.json", release_lines=("local",)
+        ),
+    )
+    out = tmp_path / "national"
+    assert builder.main(_argv(input_h5, out, "--staging-local-only")) == 1
+    assert evaluated == [date.fromisoformat(_REVIEW_DATE)]
+    failure = json.loads((out / "failure.json").read_text())
+    assert "does not list the national line" in failure["message"]
+    runs = sorted(path.name for path in (out / "staging" / "runs").iterdir())
+    assert len(runs) == 1
+    bundle = validate_v2_bundle(out / "staging", runs[0])
+    assert bundle["progress"]["status"] == "failed"
+    assert not (out / "build_record.json").exists()
+    rows = load_spool_rows(out / "logbook-spool")
+    assert [row.disposition for row in rows] == ["failed"]
+
+
+def test_uk_national_dry_run_is_refused_until_the_exclusion_is_signed(
+    monkeypatch, tmp_path, capsys
+):
+    """A dry run takes its graph inventory from the national preparation, so
+    an exclusion not signed for the national line refuses it there, after the
+    dry run's own reads of the input and the targets, and no plan is printed
+    (microcosm#931)."""
+    pytest.importorskip("tables")
+    builder = candidate._load_builder_module()
+    input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
+    evaluated = use_national_exclusion_register(
+        monkeypatch,
+        write_national_exclusion_register(
+            tmp_path / "register.json", release_lines=("local",)
+        ),
+    )
+    out = tmp_path / "national"
+    with pytest.raises(ValueError, match="does not list the national line"):
+        builder.main(_argv(input_h5, out, "--dry-run"))
+    assert evaluated == [date.fromisoformat(_REVIEW_DATE)]
+    assert capsys.readouterr().out == ""
+    assert not out.exists()
 
 
 def test_uk_national_role_refuses_an_occupied_output_directory(monkeypatch, tmp_path):

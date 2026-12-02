@@ -478,6 +478,87 @@
       ]
     },
     {
+      "resource": "ons_family_spending_income_decile_facts.json",
+      "purpose": "ONS Family Spending, financial year ending 2025 (workbook 1, Table 3.1E, released 11 June 2026), UK private households from the Living Costs and Food Survey: mean weekly household expenditure on each COICOP division and on the twelve together, by equivalised disposable income decile group on the updated OECD-modified scale (2-adult reference), and for all households. The official reference the lcfs_consumption decile_fit receipt sets beside its frame-against-donor comparison (microcosm#1717, PolicyEngine/chronicle#446). ONS suppresses Education in every decile, so those cells have no row.",
+      "consumers": [
+        "uk_runtime.lcfs_consumption"
+      ],
+      "planned_consumers": [],
+      "licence": {
+        "licence": "Open Government Licence v3.0",
+        "attribution": [
+          "Source: Office for National Statistics licensed under the Open Government Licence v3.0 (Family spending workbook 1: detailed expenditure and trends, financial year ending 2025)."
+        ]
+      },
+      "selections": [
+        {
+          "label": "ons_family_spending_equivalised_deciles_fye2025",
+          "selector": {
+            "source_name": "ons",
+            "source_concept": "ons.family_spending.mean_weekly_household_expenditure",
+            "geography_id": "K02000001",
+            "period_type": "fiscal_year",
+            "period_value": [
+              2024
+            ],
+            "dimension_values": {
+              "income_decile_basis": "equivalised_disposable_income",
+              "equivalence_scale": "updated_oecd_modified_2_adult_reference",
+              "expenditure_group": [
+                "coicop_01",
+                "coicop_02",
+                "coicop_03",
+                "coicop_04",
+                "coicop_05",
+                "coicop_06",
+                "coicop_07",
+                "coicop_08",
+                "coicop_09",
+                "coicop_10",
+                "coicop_11",
+                "coicop_12",
+                "coicop_01_to_12"
+              ]
+            }
+          },
+          "expected_row_count": 120
+        },
+        {
+          "label": "ons_family_spending_all_households_fye2025",
+          "selector": {
+            "source_name": "ons",
+            "source_concept": "ons.family_spending.mean_weekly_household_expenditure",
+            "geography_id": "K02000001",
+            "period_type": "fiscal_year",
+            "period_value": [
+              2024
+            ],
+            "dimensions": [
+              "expenditure_group"
+            ],
+            "dimension_values": {
+              "expenditure_group": [
+                "coicop_01",
+                "coicop_02",
+                "coicop_03",
+                "coicop_04",
+                "coicop_05",
+                "coicop_06",
+                "coicop_07",
+                "coicop_08",
+                "coicop_09",
+                "coicop_10",
+                "coicop_11",
+                "coicop_12",
+                "coicop_01_to_12"
+              ]
+            }
+          },
+          "expected_row_count": 13
+        }
+      ]
+    },
+    {
       "resource": "desnz_road_fuel_by_vehicle.json",
       "purpose": "DESNZ sub-national road transport fuel consumption (25 June 2026 workbook), UK totals by vehicle type and fuel in ktoe, calendar years 2022 to 2024: the cars share of each fuel's road use for the LCFS litres audit's per-fuel benchmark (microcosm#1113, PolicyEngine/chronicle#322).",
       "consumers": [
@@ -2142,9 +2223,9 @@
     },
     {
       "resource": "scotgov_chargeable_dwellings_by_band.json",
-      "purpose": "The Scottish Government's chargeable dwellings by council-tax band, A to H, for each of the 32 council areas at September 2025 (CTAXBASE 2025). Consumed by the post-geography band node, which draws each Scottish owner clone's band from its council area's mix at the clone's rank among Scotland's owners (microcosm#1095 B12).",
+      "purpose": "The Scottish Government's chargeable dwellings by council-tax band, A to H, for each of the 32 council areas at September 2025 (CTAXBASE 2025). The stock-cell build (tools/build_uk_stock_cells.py) reads its all-band totals for Scotland, which uk_runtime.stock_cell_declarations names as the Scotland part of the UK dwelling split. No spine stage reads it.",
       "consumers": [
-        "uk_runtime.property_localisation"
+        "uk_runtime.stock_cell_declarations"
       ],
       "planned_consumers": [],
       "selections": [
@@ -2251,6 +2332,39 @@
           "expected_row_count": 1
         }
       ]
+    },
+    {
+      "resource": "scotgov_band_d_council_tax_2024_25.json",
+      "purpose": "The Scottish Government's average Band D council tax for 2024-25 in each of the 32 council areas, from CTAS 2026 Council Tax Assumptions (the record set scotgov.ctas2026.band_d.fy2024; the local_authority level leaves out its Scotland row). Read through uk_runtime.council_tax_band_d, which merges it with England's and Wales's 2024-25 Band D (council_tax_band_d_england_wales_2024_25.json) over the Great Britain codes of local_authority_names.json for council-tax localisation (microcosm#931).",
+      "consumers": [
+        "uk_runtime.council_tax_band_d"
+      ],
+      "planned_consumers": [],
+      "selections": [
+        {
+          "label": "ctas_2026_average_band_d_2024_25",
+          "selector": {
+            "source_name": "scotgov",
+            "source_concept": [
+              "scotgov.council_tax.average_band_d"
+            ],
+            "period_type": "fiscal_year",
+            "period_value": [
+              "2024"
+            ],
+            "geography_level": [
+              "local_authority"
+            ]
+          },
+          "expected_row_count": 32
+        }
+      ],
+      "licence": {
+        "licence": "Open Government Licence v3.0",
+        "attribution": [
+          "Contains public sector information licensed under the Open Government Licence v3.0 (Scottish Government, CTAS 2026 Council Tax Assumptions: Band D council tax rates by year, 1996-97 to 2026-27)."
+        ]
+      }
     }
   ]
 }

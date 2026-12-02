@@ -14,8 +14,8 @@ def test_operational_free_digest_ignores_the_worker_execution_binding() -> None:
     stripped before digesting, as are audit aliases and receipt self-hashes.
     """
 
-    def receipt(worker_execution: object) -> dict[str, object]:
-        binding: dict[str, object] = {"clone_attachment": {"seed": 991}}
+    def receipt(worker_execution: object, *, seed: int = 991) -> dict[str, object]:
+        binding: dict[str, object] = {"clone_attachment": {"seed": seed}}
         if worker_execution is not None:
             binding["worker_execution"] = worker_execution
         return {
@@ -63,6 +63,10 @@ def test_operational_free_digest_ignores_the_worker_execution_binding() -> None:
     }
 
     assert len(digests) == 1
+    assert (
+        inventory_coverage_module._operational_free_sha256(receipt(None, seed=992))
+        not in digests
+    )
     stripped = inventory_coverage_module._without_operational_bindings(macos)
     resource = stripped["producers"][0]["resources"][
         "tax_unit.@primary_puf_execution_config"

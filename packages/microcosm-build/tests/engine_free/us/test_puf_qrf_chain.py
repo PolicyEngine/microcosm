@@ -167,8 +167,10 @@ def test_primary_qrf_production_target_order_is_locked() -> None:
         *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     )
     assert PRIMARY_QRF_TARGET_ORDER == expected
-    # microcosm#1251 adds passive_partnership_s_corp_income after s_corp_income.
-    assert len(PRIMARY_QRF_TARGET_ORDER) == 66
+    # microcosm#1251 adds passive_partnership_s_corp_income after s_corp_income;
+    # policyengine-us 2.145.3 retires the tax-unit first/second home mortgage
+    # interest legs (policyengine-us#9605), so the chain no longer imputes them.
+    assert len(PRIMARY_QRF_TARGET_ORDER) == 64
     assert "investment_interest_expense" in PRIMARY_QRF_TARGET_ORDER
     digest = hashlib.sha256(
         json.dumps(list(PRIMARY_QRF_TARGET_ORDER), separators=(",", ":")).encode()
@@ -505,6 +507,53 @@ def test_target_subprocess_chain_matches_monolith_raw_bits_and_final_frame(
             staged_raw[target].to_numpy().view(np.uint64),
         )
     run_primary_puf_qrf_chain(checkpoint_dir)
+
+
+def test_primary_qrf_chain_resumes_under_changed_thread_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A resume under other counts is accepted and rewrites the same files.
+
+    The fixture is too small for the counts to change the draw's chunks; the
+    byte-identity tests with real thread pools are in ``microcosm-fit``'s
+    ``test_qrf_worker_counts.py``.
+    """
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    checkpoint_dir = tmp_path / "primary_qrf"
+    initialize_primary_puf_qrf_chain(
+        _expanded_frame(),
+        _donor(),
+        checkpoint_dir,
+        predictors=_PREDICTORS,
+        person_outputs=_PERSON_OUTPUTS,
+        tax_unit_outputs=_TAX_UNIT_OUTPUTS,
+        n_estimators=2,
+        seed=3,
+    )
+    run_primary_puf_qrf_chain(
+        checkpoint_dir,
+        environment={
+            "POPULACE_FIT_N_JOBS": "1",
+            "POPULACE_FIT_PREDICT_WORKERS": "1",
+        },
+    )
+    later_targets = sorted((checkpoint_dir / "targets").glob("*.h5"))[1:]
+    assert later_targets
+    original_bytes = {path: path.read_bytes() for path in later_targets}
+    for path in later_targets:
+        path.unlink()
+
+    run_primary_puf_qrf_chain(
+        checkpoint_dir,
+        environment={
+            "POPULACE_FIT_N_JOBS": "2",
+            "POPULACE_FIT_PREDICT_WORKERS": "3",
+        },
+    )
+
+    assert {path: path.read_bytes() for path in later_targets} == original_bytes
 
 
 def test_resumed_earnings_chain_keeps_children_out_of_allocation(

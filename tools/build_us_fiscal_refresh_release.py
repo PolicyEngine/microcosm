@@ -30,49 +30,52 @@ the release's current build.
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
 
 # microcosm#456 (#447 ops note): bound the default BLAS/OpenMP/joblib thread
 # pools instead of inheriting machine geometry — per-thread scratch buffers
 # scale the resident set with core count (measured 125 GB anon-RSS at 16 vCPU
 # vs 249 GB at 32 vCPU for the same build). OpenBLAS and torch read these at
-# library load, so this must precede the numpy/torch imports below; operator-
-# set values always win (setdefault only). E402 is ignored for this file in
-# pyproject for exactly this block.
-_THREAD_POOL_DEFAULT = str(min(os.cpu_count() or 1, 16))
-for _thread_pool_variable in (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-    "VECLIB_MAXIMUM_THREADS",
-    "LOKY_MAX_CPU_COUNT",
-):
-    os.environ.setdefault(_thread_pool_variable, _THREAD_POOL_DEFAULT)
+# library load, so this must precede the numpy/torch imports below. The one
+# thread setting of the US build commands, MICROCOSM_THREADS, replaces the
+# default of min(os.cpu_count(), 16), and variables already set keep their
+# values (tools/us_build_thread_environment.py). This also runs on import, as
+# it always has. The helper is loaded from this file's folder, which an import
+# does not always have on its path. E402 is ignored for this file in pyproject
+# for exactly this block.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from us_build_thread_environment import set_build_thread_environment
+
+del sys.path[0]
+set_build_thread_environment(default_count=min(os.cpu_count() or 1, 16))
 
 import argparse
 import dataclasses
-import gc
 import hashlib
 import importlib.metadata
 import importlib.util
 import json
 import math
+import pickle
 import platform
 import re
 import shlex
 import shutil
 import subprocess
-import sys
+import tempfile
 import time
 import tomllib
 import traceback
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
+import weakref
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import nullcontext
 from datetime import UTC, datetime
+from functools import partial
 from importlib.resources import files as package_files
-from pathlib import Path, PurePosixPath
-from types import MethodType, SimpleNamespace
+from pathlib import PurePosixPath
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -97,13 +100,29 @@ from microcosm.build.gates import (
     target_fit_gate,
     target_profile_coverage_gate,
 )
+from microcosm.build.household_pass_reuse import (
+    HouseholdPassRecord,
+    HouseholdPassReuse,
+    record_household_pass,
+    reuse_household_pass,
+)
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
-from microcosm.build.staging import DEFAULT_STAGING_PREFIX, StagingRunBundleWriter
+from microcosm.build.staging_storage import confirm_and_report_final_commit
+from microcosm.build.staging_v2 import (
+    EMITTER_MAX_FILE_BYTES,
+    MAX_MESSAGE_CHARACTERS,
+    EventStatus,
+    StagingContentPolicy,
+    StagingRunBundleWriterV2,
+    disabled_staging_delivery,
+)
 from microcosm.build.telemetry_emitter import (
     LocalTelemetryEmitter,
     start_local_telemetry_emitter_service,
 )
+from microcosm.build.termination import BuildTerminatedError, raise_on_sigterm
 from microcosm.build.us_runtime import (
     ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256,
     CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR,
@@ -114,17 +133,15 @@ from microcosm.build.us_runtime import (
     SCF_2025_SUMMARY_EXTRACT,
     SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
     SIPP_2023_FINANCIAL_ASSET_DONOR_SIZE_BYTES,
-    SIPP_2023_HEAD_START_DONOR_SHA256,
-    SIPP_2023_HEAD_START_DONOR_SIZE_BYTES,
-    SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
-    SIPP_2023_SSI_DISABILITY_DONOR_SIZE_BYTES,
     SIPP_2023_TIP_DONOR_SHA256,
-    SIPP_2023_VEHICLE_DONOR_SHA256,
-    SIPP_2023_VEHICLE_DONOR_SIZE_BYTES,
-    SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256,
-    SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES,
+    SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
+    SIPP_HEAD_START_SOURCE_COLUMNS,
+    SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
+    SIPP_VEHICLE_SOURCE_COLUMNS,
+    SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
     SOI_VARIABLE_MAP,
     US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
+    US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS,
     US_FISCAL_TARGET_SUPPORT_EXCLUSIONS,
     US_JCT_TAX_EXPENDITURE_REFORMS,
     US_MEDICAID_ENROLLMENT_TARGET_TABLE,
@@ -136,6 +153,11 @@ from microcosm.build.us_runtime import (
     assert_take_up_treatments_consistent,
     assert_target_parity_manifest_current,
     assert_validation_leaf_registry_current,
+    build_sipp_2023_financial_asset_donor,
+    build_sipp_2023_head_start_donor,
+    build_sipp_2023_ssi_disability_donor,
+    build_sipp_2023_vehicle_donor,
+    build_sipp_2023_voluntary_filing_donor,
     compile_us_fiscal_target_registry,
     default_congressional_district_vintage_crosswalk_path,
     fetch_asec_2023_weeks_unemployed_source,
@@ -152,12 +174,8 @@ from microcosm.build.us_runtime import (
     load_scf_2022_auto_loan_donor,
     load_scf_2022_financial_asset_donor,
     load_scf_2025_education_debt_donor,
-    load_sipp_2023_financial_asset_donor,
-    load_sipp_2023_head_start_donor,
-    load_sipp_2023_ssi_disability_donor,
     load_sipp_2023_tip_donor,
-    load_sipp_2023_vehicle_donor,
-    load_sipp_2023_voluntary_filing_donor,
+    read_sipp_december_person_rows,
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
     us_alimony_signal_gate,
@@ -269,6 +287,13 @@ from microcosm.build.us_runtime.battery_bindings import (
     us_gate_registry,
     us_gate_specs,
 )
+from microcosm.build.us_runtime.block_location import (
+    POPULACE_BLOCK_LADDER_SHA256_ATTR,
+    POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
+    POPULACE_LOCATION_CLONES_ATTR,
+    POPULACE_LOCATION_RULE_ATTR,
+    POPULACE_LOCATION_SEED_ATTR,
+)
 from microcosm.build.us_runtime.chronicle_feed import (
     USChronicleFeed,
     load_us_chronicle_feed,
@@ -289,21 +314,24 @@ from microcosm.build.us_runtime.educational_attainment import (
     us_cps_educational_attainment_signal_gate,
     with_us_cps_educational_attainment,
 )
-from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
+from microcosm.build.us_runtime.engine_lifecycle import (
+    EngineVariableModuleScope,
+    release_engine_simulation,
+)
 from microcosm.build.us_runtime.exact_k_ladder import (
     ExactKLadderCalibration,
     assert_exact_k_realized_count,
     calibrate_exact_k_ladder,
     exact_k_ladder_manifest_payload,
 )
-from microcosm.build.us_runtime.fiscal_targets import (
+from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
+    # The age-stamp keys are read by the ledger filter rules now (microcosm#1728);
+    # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
 )
 from microcosm.build.us_runtime.fsa_student_loan_targets import (
-    FSA_BALANCE_LOWER_BOUND_KEY,
-    FSA_BALANCE_UPPER_BOUND_KEY,
     FSA_BOUND_TABLES,
     FSA_MATERIALIZER,
     FSA_SOURCE_NAME,
@@ -339,6 +367,25 @@ from microcosm.build.us_runtime.h5_io import (
     require_authenticated_us_multispine_pool_h5,
     us_multispine_pool_release_receipt,
 )
+from microcosm.build.us_runtime.household_batches import (
+    INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    assert_group_entities_nest_in_households,
+    assert_medicaid_claiming_tax_units_local,
+    automatic_gc_suspended,
+    checked_batch_engine,
+    collect_batch_garbage,
+    collect_pass_garbage,
+    group_to_household_positions,
+    household_batch_plan,
+    household_position_batches,
+    one_pass_garbage_collection,
+    record_engine_branches,
+    refuse_batch_population_aggregates,
+    select_households_by_position,
+)
+from microcosm.build.us_runtime.household_pass_inputs import (
+    us_household_pass_inputs,
+)
 from microcosm.build.us_runtime.input_mass import (
     us_input_mass_parity_gate,
     us_input_mass_totals,
@@ -348,6 +395,37 @@ from microcosm.build.us_runtime.input_mass import (
 from microcosm.build.us_runtime.l0_refit_export import (
     attach_l0_refit_entity_weights,
     load_us_frame,
+)
+
+# The ledger filter rules moved to us_runtime (microcosm#1728). The tool keeps
+# every name: the materializer and the filter guard call them, and tests and
+# tools/bakeoff_us_support_mix.py read them from this module.
+from microcosm.build.us_runtime.ledger_filter_rules import (  # noqa: F401
+    RESTATED_AGE_BAND_COMPILED_KEYS,
+    RESTATED_AGE_BAND_MATERIALIZERS,
+    RESTATED_AGE_DIMENSION_KEY,
+    RESTATED_AGI_BAND_COMPILED_KEYS,
+    RESTATED_EITC_CHILD_COUNT_PROBE_MAX,
+    RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES,
+    RESTATED_LEDGER_FILTER_BOUND_SIDES,
+    RESTATED_LEDGER_FILTER_CONCEPTS,
+    RESTATED_STUDENT_LOAN_BALANCE_BAND_COMPILED_KEYS,
+    SUPPORTED_SOI_LEDGER_FILTERS,
+    _as_bound,
+    _eitc_child_count_mask,
+    _is_noop_ledger_filter_value,
+    _restated_age_band_refusal,
+    _restated_agi_band_refusal,
+    _restated_band_edge_refusal,
+    _restated_bound_value,
+    _restated_count_value,
+    _restated_eitc_child_count_refusal,
+    _restated_ledger_filter_concept,
+    _restated_ledger_filter_refusal,
+    _restated_student_loan_balance_band_refusal,
+    _soi_eitc_child_count_filter,
+    _soi_requires_positive_eitc_filter,
+    _unsupported_soi_ledger_filters,
 )
 from microcosm.build.us_runtime.medicare_irmaa_holdout import (
     medicare_irmaa_holdout_from_sim,
@@ -366,10 +444,28 @@ from microcosm.build.us_runtime.population_structure_holdout import (
     population_structure_holdout_unavailable,
     write_population_structure_holdout,
 )
+from microcosm.build.us_runtime.post_export_pool import (
+    PostExportPass,
+    PostExportPassTiming,
+    PostExportPassValues,
+    PostExportUnit,
+    PostExportUnitFailure,
+    PostExportUnitResult,
+    PostExportWorkersError,
+    plan_post_export_workers,
+    score_post_export_unit,
+    start_post_export_worker,
+)
+from microcosm.build.us_runtime.post_export_requests import (
+    RECORDS_REQUESTS_ONLY,
+    PostExportRequest,
+    build_post_export_reform,
+    check_post_export_reform,
+    reform_description,
+)
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     assert_puf_capital_gains_tail_survives_selection,
 )
-from microcosm.build.us_runtime.reform_coverage_smoke import RECORDS_REQUESTS_ONLY
 from microcosm.build.us_runtime.reform_validation import (
     US_RELEASE_SPM_SELECTION,
     default_baseline_level_specs,
@@ -406,6 +502,8 @@ from microcosm.build.us_runtime.release_gate_preflight import (  # noqa: TC001
 )
 from microcosm.build.us_runtime.release_input_coverage import (
     REFERENCE_ECPS_LAYER_RENAMES,
+    REFERENCE_ECPS_RETIRED_LAYERS,
+    clear_installed_list_parameter_baseline_cache,
     project_ecps_parity_known_gap_names,
     us_release_input_coverage_signal_counts,
 )
@@ -443,6 +541,14 @@ from microcosm.build.us_runtime.warm_start_selection import (
     load_selection_source_from_manifest,
     select_frozen_support,
 )
+from microcosm.build.worker_pool import (
+    WorkerPool,
+    WorkerPoolError,
+    WorkerPoolReport,
+    WorkerPoolSettings,
+    WorkerPoolUnitError,
+    process_memory_bytes,
+)
 from microcosm.calibrate import (
     CalibrationResult,
     L0RefitResult,
@@ -451,6 +557,7 @@ from microcosm.calibrate import (
     calibrate,
     calibrate_l0_refit,
     relative_error_loss,
+    without_constraint_matrix,
 )
 from microcosm.calibrate.diagnostics import (
     target_surface_payload,
@@ -708,41 +815,6 @@ DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
 
 
-def _collect_batch_garbage() -> None:
-    """Keep batch loops tidy without traversing the full object graph."""
-
-    gc.collect(0)
-
-
-def _collect_family_garbage() -> None:
-    """Full collection at target-family boundaries (microcosm#456).
-
-    ``release_engine_simulation`` frees each batch's array mass by refcount,
-    but the residual simulation skeletons are cyclic, and anything promoted
-    past generation 0 is invisible to ``_collect_batch_garbage`` forever —
-    CPython's own full collections are throttled against the build's multi-GB
-    long-lived heap, so without an explicit sweep the skeletons accumulate
-    for the run's lifetime. One full collection per materialized family is
-    cheap next to the family's engine work.
-    """
-
-    gc.collect()
-
-
-@contextmanager
-def _automatic_gc_suspended():
-    """Avoid surprise full-graph cyclic GC inside memory-heavy PE batches."""
-
-    was_enabled = gc.isenabled()
-    if was_enabled:
-        gc.disable()
-    try:
-        yield
-    finally:
-        if was_enabled:
-            gc.enable()
-
-
 US_BASE_PERSON_POPULATION_BENCHMARK = float(sum(CENSUS_NATIONAL_AGE_BENCHMARK.values()))
 US_BASE_PERSON_POPULATION_MAX_ABS_RELATIVE_ERROR = 0.25
 US_BASE_PERSON_POPULATION_REPAIR_REASON = (
@@ -872,145 +944,6 @@ IDENTITY_LEDGER_FILTER_METADATA_KEYS = frozenset(
     }
 )
 
-#: Restated constraints, a third class distinct from both sets above: a
-#: labelled feed re-expresses a fact's universe constraint in the Ledger's own
-#: concept vocabulary (``us:statutes/26/62#adjusted_gross_income_lower_bound``)
-#: alongside the compiled metadata the materializer actually slices on
-#: (``agi_lower_bound``). These keys are NOT inert — they restrict the
-#: microdata — so they can never join the supported set outright: a future
-#: feed whose labelled bound disagreed with the compiled one would then be
-#: silently ignored, materializing a wider population than the published cell
-#: covers, which is the failure the guard exists to stop. Each key here is
-#: accepted only per spec, and only when that spec also carries the filter the
-#: materializer applies and the two select the same population; a restatement
-#: that disagrees, or that has no compiled counterpart, stays fatal and the
-#: refusal names the values. Values are the restated-constraint rule that
-#: decides the comparison (see ``_restated_ledger_filter_refusal``).
-RESTATED_LEDGER_FILTER_CONCEPTS = {
-    "us:statutes/26/62#adjusted_gross_income": "agi_band",
-    "us.tax.earned_income_credit_qualifying_children": "eitc_child_count",
-    "age": "age_band",
-    "federal_student_loan_balance": "student_loan_balance_band",
-}
-
-#: Bound-side suffixes a restated constraint key may carry. A key with no
-#: suffix restates an exact value of the concept.
-RESTATED_LEDGER_FILTER_BOUND_SIDES = (
-    ("_lower_bound", "lower"),
-    ("_upper_bound", "upper"),
-)
-
-#: Compiled metadata the materializer slices the AGI band on, by bound
-#: side: the ``irs_soi`` loop in :func:`_materialize_target_frame` reads
-#: both through :func:`_as_bound` into one half-open mask. A restated AGI
-#: bound is accepted only against its own side; the sibling side is judged
-#: by its own key.
-RESTATED_AGI_BAND_COMPILED_KEYS = {
-    "lower": "agi_lower_bound",
-    "upper": "agi_upper_bound",
-}
-
-#: Qualifying-child counts probed when deciding whether a restated EITC
-#: child-count bound selects the same returns as the compiled filter.
-#: :func:`_eitc_child_count_mask` resolves every compiled value to ``== 0``,
-#: ``== 1``, ``== 2`` or ``>= 3``, and a compared restatement is ``>= n`` or
-#: ``== n`` (an upper bound is refused before any comparison; see
-#: :data:`RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES`); evaluating both over
-#: 0..16 separates every such pair, so equal masks over the probe mean equal
-#: populations. Counts above the probe are refused rather than compared.
-RESTATED_EITC_CHILD_COUNT_PROBE_MAX = 16
-
-#: Bound sides on which a restated EITC qualifying-child key is refused
-#: outright, whatever its value and whatever the spec compiles. What an upper
-#: bound selects turns on the Ledger's operator — ``< 1`` is the childless
-#: returns, ``<= 1`` adds the one-child returns — and that operator is
-#: unconfirmed for count constraints. The metadata key does not settle it:
-#: :func:`microcosm.build.ledger_targets._constraint_bound_filters` stamps a
-#: ``<`` row as ``_upper_bound`` (``<=`` becomes ``_upper_bound_inclusive``,
-#: which no restated concept names, so it is refused by bare key), but the
-#: dimension stamp in ``_ledger_metadata`` runs first and wins through
-#: ``setdefault``, and can carry the same key with no operator at all. So no
-#: reading is guessed until the Ledger confirms one (Max, 2026-09-22). Lower
-#: and exact restatements stay under the agreement rule.
-RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES = frozenset({"upper"})
-
-#: Compiled metadata the materializer slices a person-age band on, by bound
-#: side. Both age paths in :func:`_materialize_target_frame` read these
-#: through :func:`_as_bound` into one half-open mask ``lower <= age < upper``
-#: — the ``population_age`` loop in :func:`_population_age_household_values`
-#: and the age-banded ``policyengine_variable`` branch (the SSA SSI
-#: recipients-by-age counts) — so a restated age bound is judged, like an AGI
-#: bound, against its own side only.
-#:
-#: Numeric equality of the edges is equality of populations only for a
-#: restated key whose operator is the mask's: ``age < 10`` and ``age <= 10``
-#: differ by everyone aged exactly ten, so the operator decides.
-#: :func:`microcosm.build.ledger_targets._constraint_bound_filters` writes
-#: ``age_lower_bound`` only for a ``>=`` row and ``age_upper_bound`` only for
-#: a ``<`` row, the two operators of the materializer's mask. A ``>`` or
-#: ``<=`` row is stamped ``age_lower_bound_exclusive`` /
-#: ``age_upper_bound_inclusive``, which no restated concept names, so it stays
-#: refused by bare key — as it must, because the compiled bound comes from
-#: ``us_runtime.fiscal_targets._age_bounds``, which drops the operator: a
-#: ``<= 4`` row compiles to ``age_upper_bound=4`` and the materializer's
-#: ``age < 4`` would leave out the four-year-olds the published cell counts.
-#: But the same ``ledger_filter_age_{lower,upper}_bound`` key can also be a
-#: dimension's, which carries no operator (the ambiguity that keeps restated
-#: qualifying-child upper bounds refused), so the key name alone does not
-#: settle it; the compile's attestation does
-#: (:data:`microcosm.build.us_runtime.fiscal_targets.AGE_BOUND_STAMP_SOURCE_KEY`).
-RESTATED_AGE_BAND_COMPILED_KEYS = {
-    "lower": "age_lower_bound",
-    "upper": "age_upper_bound",
-}
-
-#: Materializers that apply the compiled age band, and so the only ones for
-#: which ignoring an agreeing age restatement changes nothing. All three are
-#: read in :func:`_materialize_target_frame`: ``population_age`` through
-#: :func:`_population_age_household_values`, ``policyengine_variable``
-#: through its age-banded branch, entered whenever either compiled age key is
-#: present, and the ACS S1501 attainment counts (``population_attainment``,
-#: microcosm#297) through :func:`_population_attainment_household_values`,
-#: which applies the same half-open band. Every other materializer (the ``irs_soi`` slice, the direct
-#: household-variable measures) never reads an age bound, so a restated age
-#: bound there would be silently ignored however well it agreed with metadata
-#: the materializer also ignores; it is refused instead.
-RESTATED_AGE_BAND_MATERIALIZERS = frozenset(
-    {
-        "population_age",
-        "policyengine_variable",
-        FSA_MATERIALIZER,
-        US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
-    }
-)
-
-#: Compiled edges of a Federal Student Aid debt-size band, by bound side, and
-#: the one materializer that slices on them
-#: (:func:`microcosm.build.us_runtime.fsa_student_loan_targets.fsa_student_loan_household_values`,
-#: ``lower <= balance < upper`` on the person's own plus Parent PLUS balance,
-#: microcosm#1074). A restated ``federal_student_loan_balance`` bound on any
-#: other materializer would be ignored, so it refuses.
-RESTATED_STUDENT_LOAN_BALANCE_BAND_COMPILED_KEYS = {
-    "lower": FSA_BALANCE_LOWER_BOUND_KEY,
-    "upper": FSA_BALANCE_UPPER_BOUND_KEY,
-}
-
-#: The exact-value age key the dimension stamp writes when ``age`` is itself
-#: a dimension of the fact.
-#: :func:`microcosm.build.ledger_targets._constraint_bound_filters` skips
-#: every constraint row whose variable is already a dimension key, so on
-#: such a fact an ``age_{lower,upper}_bound`` restatement cannot have come
-#: from an operator-checked ``>=``/``<`` row — only from a dimension of that
-#: name, which carries no operator at all. A restated age bound on a spec
-#: carrying this key is refused, whatever its value, including ``all``.
-#: ``_ledger_metadata`` stamps a dimension only when its value is not
-#: ``None`` and then drops empty values, so an ``age`` dimension valued
-#: ``None`` or ``""`` leaves no key here; the compile's attestation
-#: (:data:`AGE_BOUND_STAMP_SOURCE_KEY`, which checks dimension keys whatever
-#: their value) is what refuses that case. The pinned feeds have no age
-#: dimension of any kind.
-RESTATED_AGE_DIMENSION_KEY = "ledger_filter_age"
-
 FISCAL_TARGET_SOURCE_KEYS = {
     "cbo": "Congressional Budget Office revenue projections",
     "cms_aca": "CMS ACA marketplace enrollment public use files",
@@ -1036,10 +969,6 @@ US_HEALTH_INPUT_NONCONSTANT_COLUMNS = (
 US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS = {
     "takes_up_dc_ptc": ("DC PTC take-up imputation backlog; constant True."),
     "second_home_mortgage_balance": (
-        "Second-home mortgage decomposition not imputed; constant at the"
-        " engine default (PolicyEngine/microcosm#38)."
-    ),
-    "second_home_mortgage_interest": (
         "Second-home mortgage decomposition not imputed; constant at the"
         " engine default (PolicyEngine/microcosm#38)."
     ),
@@ -1184,14 +1113,6 @@ FILING_STATUS_MAP = {
     "Single": "SINGLE",
 }
 
-SUPPORTED_SOI_LEDGER_FILTERS = frozenset(
-    {
-        "ledger_filter_income_range",
-        "ledger_filter_filing_status",
-        "ledger_filter_eitc_child_count",
-    }
-)
-
 
 def _parse_ratified_exact_k(value: str) -> str | int:
     if value == "N":
@@ -1236,7 +1157,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--base-h5",
         type=Path,
-        help="Existing Microcosm US H5 to recalibrate. Defaults to HF latest.",
+        help=(
+            "Existing Microcosm US H5 to recalibrate. Defaults to the current "
+            "build of microcosm-us-2024-national in releases.json."
+        ),
     )
     parser.add_argument(
         "--pool-manifest",
@@ -1342,7 +1266,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional JSON object of export column -> reason for sparse "
             "QRF-imputed columns allowed past the tail-concentration "
-            "top-share threshold (microcosm#464 gate). Stale entries fail the "
+            "top-share threshold (microcosm#464 gate), measured at base "
+            "(pre-calibration) weights. Stale entries fail the "
             "gate; the file path, sha256, entries and any mismatch are "
             "recorded in qrf_tail_concentration.json and bound into both "
             "manifests as qrf_tail_register, with that file a release "
@@ -1862,7 +1787,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional local path to the sha-pinned SIPP 2023 slim CSV that "
             "feeds tip_income and Treasury tipped-occupation coverage. When "
-            "omitted the immutable donor revision is fetched and verified."
+            "omitted the donor is fetched from tag 1.115.5 and verified."
         ),
     )
     parser.add_argument(
@@ -1872,7 +1797,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "Optional local path to the sha-pinned full SIPP 2023 public-use "
             "file that feeds financial assets, SSI disability criteria, "
             "household vehicle count/value, and measured voluntary tax filing. "
-            "When omitted the immutable donor revision is fetched and verified."
+            "When omitted the donor is fetched from tag 1.115.5 and verified."
         ),
     )
     parser.add_argument(
@@ -2028,8 +1953,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--staging-dir",
         type=Path,
         help=(
-            "Optional local directory for staging run files. Defaults "
-            "to <out>/staging/runs/<run_id> when --staging-repo-id is set."
+            "Local root for the build's version 2 staging run files, which go "
+            "to <dir>/runs/<run_id>/. Defaults to <out>/staging when "
+            "--staging-repo-id is set; without a repository, it makes a "
+            "local-only run."
         ),
     )
     parser.add_argument(
@@ -2071,22 +1998,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--staging-prefix",
-        default=_env_default("POPULACE_STAGING_PREFIX", DEFAULT_STAGING_PREFIX),
-        help=(
-            "Repo prefix for staging run artifacts. Defaults to "
-            "POPULACE_STAGING_PREFIX or runs."
-        ),
-    )
-    parser.add_argument(
         "--staging-run-id",
         help="Override the staging run id. Defaults to the candidate release id.",
-    )
-    parser.add_argument(
-        "--staging-upload-interval-seconds",
-        type=float,
-        default=30.0,
-        help="Minimum seconds between progress uploads to the staging repo.",
     )
     parser.add_argument(
         _DRY_RUN_REPORT_FLAG,
@@ -2230,10 +2143,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 "ExactKExplicitSeedError: --exact-k requires an explicit "
                 "non-negative --seed."
             )
-        if not args.no_staging:
-            parser.error(
-                "ExactKPointerSuppressionError: --exact-k requires --no-staging."
-            )
         if not math.isfinite(args.exact_k_pi_hi) or not (
             0.0 <= args.exact_k_pi_hi <= 1.0
         ):
@@ -2306,6 +2215,19 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error(
                 f"{flag} {path} belongs to {failed}. A failed build is never "
                 "the reference a gate judges this build against."
+            )
+    # Without an export input-mass reference, the export input-mass gate
+    # judges the export against the base frame (_export_input_mass_gate), so
+    # a failed build's H5 starts a build only beside one (review of #1681).
+    if args.base_h5 is not None and args.export_input_mass_reference_h5 is None:
+        failed = _failed_build_holding(args.base_h5)
+        if failed is not None:
+            parser.error(
+                f"--base-h5 {args.base_h5} belongs to {failed}. Without "
+                "--export-input-mass-reference-h5 the export input-mass gate "
+                "judges this build against its base, and a failed build is "
+                "never the reference a gate judges a build against: pass the "
+                "reference too."
             )
     return args
 
@@ -2826,11 +2748,103 @@ US_FAILED_BUILD_WEIGHT_EVIDENCE = (
 #: As a starting point (--base-h5, --selection-source-h5,
 #: --warm-start-calibration-npz) they are allowed: they can cut a rerun's
 #: time while its data is fixed, and the build's own gates judge its result.
+#: A failed build's H5 starts a build as --base-h5 only beside an
+#: --export-input-mass-reference-h5, since without one the export input-mass
+#: gate judges the export against its base (review of #1681).
 _REFERENCE_OPTIONS = (
     ("input_mass_reference_h5", "--input-mass-reference-h5"),
     ("export_input_mass_reference_h5", "--export-input-mass-reference-h5"),
     ("incumbent_diagnostics", "--incumbent-diagnostics"),
 )
+
+#: Written in a build's --out as the build creates it, before any file the
+#: build writes there, and removed once its record is written. A build that
+#: stopped between the two, at a full disk during the calibration NPZ write
+#: or the base copy for example, leaves diagnostics or an H5 no record pins,
+#: and this file marks them as no reference (:func:`_failed_build_holding`,
+#: review of #1681).
+US_BUILD_INCOMPLETE_FILENAME = "build_incomplete.json"
+US_BUILD_INCOMPLETE_KIND = "microcosm_us_national_build_incomplete"
+
+#: Where certification adds the gate failures it finds (the reform-coverage
+#: smoke, source coverage, a stale count-calibrated take-up column), beside
+#: the build's record, at either tier. A build that passed its own release
+#: gates and then failed certification's is no reference either
+#: (:func:`_failed_build_holding`, review of #1681).
+US_CERTIFICATION_FAILURES_FILENAME = "certification_failures.json"
+US_CERTIFICATION_FAILURES_KIND = "microcosm_us_certification_failures"
+
+
+def _recorded_certification_failures(
+    release_root: Path, record_sha256: object
+) -> list[str] | None:
+    """The gate failures certifications of this build in ``release_root`` found.
+
+    Only the attempts on the build whose record has ``record_sha256`` count:
+    a build into the same --out writes a new record, and an earlier build's
+    attempts are not its own (review of #1681). An attempt that names no
+    record counts. None when no attempt on this build recorded a failure. A
+    register that does not read counts as one failure, as a record that
+    does not read counts its build as failed.
+    """
+
+    path = Path(release_root) / US_CERTIFICATION_FAILURES_FILENAME
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        failures = [
+            str(failure)
+            for attempt in payload["attempts"]
+            if attempt.get("record_sha256") in (None, record_sha256)
+            for failure in attempt["failures"]
+        ]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return [f"{path} does not read"]
+    return failures or None
+
+
+def _mark_build_incomplete(release_root: Path, *, build: str) -> Path:
+    """Write :data:`US_BUILD_INCOMPLETE_FILENAME` in the build's --out.
+
+    The build writes it as it creates its --out, before any file there, and
+    removes it once its record is written, so neither its diagnostics nor
+    its H5 is taken for a finished build's before the record pins them.
+    """
+
+    path = Path(release_root) / US_BUILD_INCOMPLETE_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_name(f".{path.name}.tmp")
+    staged.write_text(
+        json.dumps(
+            {
+                "kind": US_BUILD_INCOMPLETE_KIND,
+                "build": build,
+                "writing_since": datetime.now(UTC).isoformat(),
+                "note": (
+                    "The build writes this before any file under its --out "
+                    f"and removes it once its {US_BUILD_RECORD_FILENAME} is "
+                    "written. Left here, the build stopped in between: its "
+                    "files are no build's, and no gate takes them as a "
+                    "reference."
+                ),
+            },
+            indent=1,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    staged.replace(path)
+    return path
+
+
+def _build_certified_at_the_certified_tier(release_root: Path) -> bool:
+    """Whether a certification finished the build into the national release."""
+
+    manifest = _finished_release_manifest(
+        _certification_release_dir(release_root, evidence_release=False)
+    )
+    return manifest is not None and manifest.get("tier") != "evidence"
 
 
 def _failed_build_holding(path: Path) -> str | None:
@@ -2840,24 +2854,34 @@ def _failed_build_holding(path: Path) -> str | None:
     weights and its record, so it can be evaluated (microcosm#1585 item 11,
     PR 4a), and its files may start a later build. No gate judges against
     it: a later build refuses its files as an input-mass reference or as the
-    incumbent diagnostics (:data:`_REFERENCE_OPTIONS`), the release-gate
+    incumbent diagnostics (:data:`_REFERENCE_OPTIONS`), and its H5 as its
+    --base-h5 without an export input-mass reference, the release-gate
     preflight refuses them as its export input-mass reference, and the
     post-export probe refuses its directories as the reference. A path
     belongs to the build whose record sits in the nearest directory above
     it. That build failed if its record carries release-gate failures
-    (:func:`_build_failed`), or if its own directory holds the #568 weight
-    evidence, unless an evidence-tier certification has made it an evidence
-    release. A record that does not read cannot be certified, so its build
-    counts as failed, as the --out refusal counts it
-    (:func:`_refuse_overwriting_a_build_awaiting_certification`). Like the
-    record's digest, this stops a mistake, not an edit, until certification
-    signs (PR 4b).
+    (:func:`_build_failed`), if a certification of it found gates failing
+    (:data:`US_CERTIFICATION_FAILURES_FILENAME`) and none has certified it,
+    or if its own directory holds the #568 weight evidence, unless an
+    evidence-tier certification has made it an evidence release. A record
+    that does not read cannot be certified, so its build counts as failed,
+    as the --out refusal counts it
+    (:func:`_refuse_overwriting_a_build_awaiting_certification`), and so
+    does a build that wrote its H5 and stopped before its record
+    (:data:`US_BUILD_INCOMPLETE_FILENAME`). Like the record's digest, this
+    stops a mistake, not an edit, until certification signs (PR 4b).
     """
 
     target = Path(path).resolve()
     for release_root in (target, *target.parents):
         record_path = release_root / US_BUILD_RECORD_FILENAME
         if not record_path.is_file():
+            incomplete = release_root / US_BUILD_INCOMPLETE_FILENAME
+            if incomplete.is_file():
+                return (
+                    f"the build in {release_root}, which stopped before writing "
+                    f"its record ({incomplete})"
+                )
             continue
         try:
             payload = json.loads(record_path.read_text(encoding="utf-8"))
@@ -2873,6 +2897,17 @@ def _failed_build_holding(path: Path) -> str | None:
             return (
                 f"{build}, which failed {len(failures)} release gate(s) when it "
                 "was built"
+            )
+        certification_failures = _recorded_certification_failures(
+            release_root, payload.get("record_sha256")
+        )
+        if certification_failures is not None and not (
+            _build_certified_at_the_certified_tier(release_root)
+        ):
+            return (
+                f"{build}, which failed {len(certification_failures)} gate(s) "
+                "of its certification "
+                f"({release_root / US_CERTIFICATION_FAILURES_FILENAME})"
             )
         try:
             layout = payload["layout"]
@@ -3300,6 +3335,7 @@ def _write_target_frame_checkpoint(
 ) -> dict[str, object]:
     import h5py
 
+    frame.check_shared_columns()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f"{path.name}.tmp")
     if tmp_path.exists():
@@ -3734,9 +3770,8 @@ def _download_base_h5() -> Path:
     """The base a run without ``--base-h5`` starts from: the US national
     release's current build, SHA-verified by the loader (microcosm#1570).
 
-    It is read from ``releases.json`` once the repository has one and from
-    ``latest.json`` until then. The repository's root file stops changing at
-    the switch, since builds published into folders write no root files.
+    It is read from ``releases.json``. The repository's root file stopped
+    changing at the US switch, which deleted it with ``latest.json``.
     """
     from microcosm.data import download
 
@@ -3961,6 +3996,63 @@ def _h5_attr_text(attrs: object, key: str) -> str | None:
     if isinstance(value, np.bytes_):
         return value.decode()
     return str(value)
+
+
+#: The base's household-location root attributes the release carries onto its
+#: own H5 (microcosm#1047, #1647). A base built under ``block_v1`` records all
+#: five; a legacy base records none, and the release then writes none.
+US_RELEASE_CARRIED_LOCATION_ATTRS = (
+    POPULACE_LOCATION_RULE_ATTR,
+    POPULACE_LOCATION_SEED_ATTR,
+    POPULACE_LOCATION_CLONES_ATTR,
+    POPULACE_BLOCK_LADDER_SHA256_ATTR,
+    POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
+)
+
+
+def _read_base_location_attributes(h5_path: Path) -> dict[str, str]:
+    """The base H5's household-location root attributes, as text.
+
+    The release writes its H5 through the engine adapter, which sets no root
+    attributes, so without this carry a ``block_v1`` national file reads as
+    ``legacy`` to every consumer (ACS staging refuses such a donor). A base
+    records either all of :data:`US_RELEASE_CARRIED_LOCATION_ATTRS` or none.
+    """
+
+    with pd.HDFStore(h5_path, mode="r") as store:
+        attributes = store.get_node("/")._v_attrs
+        names = set(attributes._v_attrnames)
+        recorded = {
+            key: str(_h5_attr_text(attributes, key))
+            for key in US_RELEASE_CARRIED_LOCATION_ATTRS
+            if key in names
+        }
+    if recorded and set(recorded) != set(US_RELEASE_CARRIED_LOCATION_ATTRS):
+        missing = sorted(set(US_RELEASE_CARRIED_LOCATION_ATTRS) - set(recorded))
+        raise ValueError(
+            f"Base H5 {h5_path} records a household-location rule without "
+            f"{missing}; a located base records all of them."
+        )
+    return recorded
+
+
+def _write_release_location_attributes(
+    dataset_path: Path, attributes: Mapping[str, str]
+) -> None:
+    """Carry the base's household-location attributes onto the release H5."""
+
+    if not attributes:
+        return
+    with pd.HDFStore(dataset_path, mode="a") as store:
+        root = store.get_node("/")._v_attrs
+        for key in US_RELEASE_CARRIED_LOCATION_ATTRS:
+            root[key] = str(attributes[key])
+    written = _read_base_location_attributes(dataset_path)
+    if written != dict(attributes):
+        raise RuntimeError(
+            f"Release H5 {dataset_path} household-location attributes "
+            f"{written!r} differ from the base's {dict(attributes)!r}."
+        )
 
 
 def _load_incumbent_diagnostics_payload(path: Path | None) -> dict[str, object]:
@@ -4291,12 +4383,26 @@ def _aca_source_tax_unit_table_from_simulation(
     return _with_state_take_up_rates(tax_unit, target_tables)
 
 
+# The input-stage passes below run policyengine-us over household batches
+# (``household_batch_plan``). Each batch engine runs in
+# ``checked_batch_engine``: with more than one batch, or when a caller that
+# hands over only part of the population passes
+# ``refuse_population_aggregates=True``, an engine that computed a
+# population-aggregate variable is refused, and every engine is released
+# before the next one is built, also when its batch raised.
+_ACA_SOURCE_INPUT_PASS = "The ACA source-input pass"
+_MEDICAID_ELIGIBILITY_PASS = "The Medicaid eligibility pass"
+_DECEMBER_SSI_PASS = "The December SSI pass"
+_SNAP_ELIGIBILITY_PASS = "The SNAP eligibility pass"
+
+
 def _aca_source_tax_unit_table_batched(
     frame: Frame,
     target_tables: Mapping[str, pd.DataFrame],
     *,
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
+    refuse_population_aggregates: bool | None = None,
 ) -> pd.DataFrame:
     _assert_no_formula_owned_columns(frame)
     tax_unit = frame.table("tax_unit").copy()
@@ -4328,9 +4434,13 @@ def _aca_source_tax_unit_table_batched(
         index=tax_unit["tax_unit_id"].to_numpy(),
     )
     n_households = frame.n("household")
-    batches = tuple(
-        _household_position_batches(n_households, maximum_microsim_batch_size)
+    plan = household_batch_plan(
+        frame,
+        maximum_microsim_batch_size,
+        refuse_population_aggregates=refuse_population_aggregates,
+        work=_ACA_SOURCE_INPUT_PASS,
     )
+    batches = plan.batches
     if len(batches) > 1:
         print(
             "Materializing ACA source inputs in "
@@ -4339,13 +4449,13 @@ def _aca_source_tax_unit_table_batched(
             flush=True,
         )
 
-    for household_positions in batches:
-        with _automatic_gc_suspended():
+    for batch, household_positions in enumerate(batches, start=1):
+        with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
             batch_frame = (
                 frame
                 if full_batch
-                else _select_households_by_position(frame, household_positions)
+                else select_households_by_position(frame, household_positions)
             )
             batch_simulation = microsimulation_cls(
                 dataset=_dataset_from_frame(
@@ -4354,11 +4464,19 @@ def _aca_source_tax_unit_table_batched(
                     period_only=True,
                 )
             )
-            batch_tax_unit = _aca_source_tax_unit_table_from_simulation(
-                batch_frame,
-                target_tables,
-                simulation=batch_simulation,
-            )
+            with checked_batch_engine(
+                batch_simulation,
+                refuse_population_aggregates=plan.refuse_population_aggregates,
+                batch=batch,
+                batches=len(batches),
+                work=_ACA_SOURCE_INPUT_PASS,
+                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+            ):
+                batch_tax_unit = _aca_source_tax_unit_table_from_simulation(
+                    batch_frame,
+                    target_tables,
+                    simulation=batch_simulation,
+                )
             full_positions = tax_unit_positions.reindex(
                 batch_tax_unit["tax_unit_id"].to_numpy()
             ).to_numpy()
@@ -4373,10 +4491,9 @@ def _aca_source_tax_unit_table_batched(
                     full_positions,
                     tax_unit.columns.get_loc(column),
                 ] = batch_tax_unit[column].to_numpy()
-            release_engine_simulation(batch_simulation)
             del batch_tax_unit, batch_simulation, batch_frame
-        _collect_batch_garbage()
-    _collect_family_garbage()
+        collect_batch_garbage()
+    collect_pass_garbage()
     return _with_state_take_up_rates(tax_unit, target_tables)
 
 
@@ -4532,6 +4649,7 @@ def _medicaid_person_eligibility(
     *,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    refuse_population_aggregates: bool | None = None,
 ) -> np.ndarray:
     """Engine-computed person-level ``is_medicaid_eligible``, batched like ACA."""
     if simulation is not None:
@@ -4544,9 +4662,13 @@ def _medicaid_person_eligibility(
         np.arange(len(person_ids), dtype=np.int64), index=person_ids
     )
     n_households = frame.n("household")
-    batches = tuple(
-        _household_position_batches(n_households, maximum_microsim_batch_size)
+    plan = household_batch_plan(
+        frame,
+        maximum_microsim_batch_size,
+        refuse_population_aggregates=refuse_population_aggregates,
+        work=_MEDICAID_ELIGIBILITY_PASS,
     )
+    batches = plan.batches
     if len(batches) > 1:
         print(
             "Materializing Medicaid eligibility in "
@@ -4554,13 +4676,13 @@ def _medicaid_person_eligibility(
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
-    for household_positions in batches:
-        with _automatic_gc_suspended():
+    for batch, household_positions in enumerate(batches, start=1):
+        with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
             batch_frame = (
                 frame
                 if full_batch
-                else _select_households_by_position(frame, household_positions)
+                else select_households_by_position(frame, household_positions)
             )
             batch_simulation = Microsimulation(
                 dataset=_dataset_from_frame(
@@ -4569,12 +4691,20 @@ def _medicaid_person_eligibility(
                     period_only=True,
                 )
             )
-            batch_eligible = (
-                _calculate_array(
-                    batch_simulation, "is_medicaid_eligible", map_to="person"
+            with checked_batch_engine(
+                batch_simulation,
+                refuse_population_aggregates=plan.refuse_population_aggregates,
+                batch=batch,
+                batches=len(batches),
+                work=_MEDICAID_ELIGIBILITY_PASS,
+                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+            ):
+                batch_eligible = (
+                    _calculate_array(
+                        batch_simulation, "is_medicaid_eligible", map_to="person"
+                    )
+                    > 0
                 )
-                > 0
-            )
             positions = person_positions.reindex(
                 batch_frame.table("person")["person_id"].to_numpy()
             ).to_numpy()
@@ -4584,10 +4714,9 @@ def _medicaid_person_eligibility(
                     "present in the full person table."
                 )
             eligibility[positions.astype(np.int64)] = batch_eligible
-            release_engine_simulation(batch_simulation)
             del batch_frame, batch_simulation
-        _collect_batch_garbage()
-    _collect_family_garbage()
+        collect_batch_garbage()
+    collect_pass_garbage()
     return eligibility
 
 
@@ -4596,6 +4725,7 @@ def _ssi_person_uncapped_amount(
     *,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    refuse_population_aggregates: bool | None = None,
 ) -> np.ndarray:
     """December person-level potential federal SSI, batched like Medicaid.
 
@@ -4632,9 +4762,13 @@ def _ssi_person_uncapped_amount(
         np.arange(len(person_ids), dtype=np.int64), index=person_ids
     )
     n_households = frame.n("household")
-    batches = tuple(
-        _household_position_batches(n_households, maximum_microsim_batch_size)
+    plan = household_batch_plan(
+        frame,
+        maximum_microsim_batch_size,
+        refuse_population_aggregates=refuse_population_aggregates,
+        work=_DECEMBER_SSI_PASS,
     )
+    batches = plan.batches
     if len(batches) > 1:
         print(
             "Materializing December SSI candidate amounts in "
@@ -4642,13 +4776,13 @@ def _ssi_person_uncapped_amount(
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
-    for household_positions in batches:
-        with _automatic_gc_suspended():
+    for batch, household_positions in enumerate(batches, start=1):
+        with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
             batch_frame = (
                 frame
                 if full_batch
-                else _select_households_by_position(frame, household_positions)
+                else select_households_by_position(frame, household_positions)
             )
             batch_simulation = Microsimulation(
                 dataset=_dataset_from_frame(
@@ -4657,7 +4791,15 @@ def _ssi_person_uncapped_amount(
                     period_only=True,
                 )
             )
-            batch_uncapped = calculate(batch_simulation)
+            with checked_batch_engine(
+                batch_simulation,
+                refuse_population_aggregates=plan.refuse_population_aggregates,
+                batch=batch,
+                batches=len(batches),
+                work=_DECEMBER_SSI_PASS,
+                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+            ):
+                batch_uncapped = calculate(batch_simulation)
             positions = person_positions.reindex(
                 batch_frame.table("person")["person_id"].to_numpy()
             ).to_numpy()
@@ -4667,10 +4809,9 @@ def _ssi_person_uncapped_amount(
                     "in the full person table."
                 )
             uncapped[positions.astype(np.int64)] = batch_uncapped
-            release_engine_simulation(batch_simulation)
             del batch_frame, batch_simulation
-        _collect_batch_garbage()
-    _collect_family_garbage()
+        collect_batch_garbage()
+    collect_pass_garbage()
     return uncapped
 
 
@@ -4682,6 +4823,7 @@ def _with_medicaid_take_up_outputs(
     substitutions: Sequence[dict[str, object]] = (),
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    eligibility_recorder: Callable[[Frame, np.ndarray], None] | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign Medicaid take-up (microcosm #331) and return frame + diagnostics.
 
@@ -4690,6 +4832,8 @@ def _with_medicaid_take_up_outputs(
     they ride the take-up diagnostics so the gate can rot-check a backfilled
     substitution and the ``us_medicaid_take_up.json`` release artifact records
     exactly which states shipped a substituted point-in-time count.
+    ``eligibility_recorder``, when given, receives the frame and the
+    eligibility array computed on it, before the take-up assignment.
     """
     target_table = _medicaid_source_target_table(target_specs)
     if target_table.empty:
@@ -4703,6 +4847,8 @@ def _with_medicaid_take_up_outputs(
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
     )
+    if eligibility_recorder is not None:
+        eligibility_recorder(frame, eligibility)
     return with_us_medicaid_take_up(
         frame,
         is_medicaid_eligible=eligibility,
@@ -4713,6 +4859,150 @@ def _with_medicaid_take_up_outputs(
     )
 
 
+def _medicaid_claim_crossing(frame: Frame) -> str | None:
+    """Why ``frame``'s households are not independent for Medicaid, if they are not.
+
+    ``is_medicaid_eligible`` reads each person's claiming tax unit through
+    joins over every person in the simulation. A positive
+    ``medicaid_claiming_tax_unit_id`` that does not resolve within the
+    person's own household links two households, so neither can reuse a
+    value computed without the other.
+    """
+
+    try:
+        assert_medicaid_claiming_tax_units_local(frame, work="Medicaid eligibility")
+    except ValueError:
+        return (
+            "a positive medicaid_claiming_tax_unit_id does not resolve within "
+            "the person's own household"
+        )
+    return None
+
+
+def _household_pass_record(
+    frame: Frame,
+    values: np.ndarray,
+    *,
+    variable: str,
+    reuse_refused: str | None = None,
+) -> HouseholdPassRecord:
+    """Keep one pre-calibration pass of ``variable`` for reuse after calibration.
+
+    The record holds the values, the person IDs and a digest of each
+    household's rows over every column the installed policyengine-us can
+    read for ``variable`` (``us_household_pass_inputs``: its static
+    dependency graph plus the reads that graph does not follow); it holds no
+    frame.
+    """
+
+    from policyengine_us.system import system
+
+    inputs = us_household_pass_inputs(
+        variable,
+        metadata_index=_formula_owned_gate_adapter(),
+        system=system,
+    )
+    return record_household_pass(frame, values, inputs, reuse_refused=reuse_refused)
+
+
+def _reuse_household_pass(
+    record: HouseholdPassRecord,
+    frame: Frame,
+    *,
+    recompute: Callable[[Frame], np.ndarray],
+    maximum_microsim_batch_size: int | None,
+    description: str,
+    telemetry: _BuildProgress | None = None,
+    telemetry_stage: str = "take_up_final_diagnostics",
+    reuse_refused: str | None = None,
+) -> HouseholdPassReuse:
+    """The pass's values on ``frame``, running policyengine-us only where needed.
+
+    Households whose digest matches the record take their recorded values.
+    ``recompute`` runs the pass on the others, together with one batch of
+    unchanged households spread over the frame as a check, in selections of
+    one batch at most; if that check disagrees with the record, ``recompute``
+    runs on the whole frame (see
+    :func:`microcosm.build.household_pass_reuse.reuse_household_pass`). The
+    passes inside share one full garbage collection, as a full pass has.
+    With ``telemetry``, ``telemetry_stage`` is reported running before the
+    reuse and again with the counts after it; the counts are also printed.
+    No release file records them. ``reuse_refused`` (a reason) runs the whole
+    frame, as does a record made with one. Without a positive batch size the
+    reruns take one selection, as the unbatched pass does.
+    """
+
+    def report(message: str, **details: object) -> None:
+        if telemetry is None:
+            return
+        # Reporting only: a telemetry failure must not stop the build here
+        # or mask an earlier failure (microcosm#547).
+        try:
+            telemetry.stage(telemetry_stage, message=message, **details)
+        except Exception as error:
+            print(
+                f"WARNING: the {description} reuse report did not reach "
+                f"telemetry: {error}",
+                flush=True,
+            )
+
+    batched = (
+        maximum_microsim_batch_size is not None and maximum_microsim_batch_size > 0
+    )
+    checked_households = (
+        maximum_microsim_batch_size if batched else DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
+    )
+    batch_households = maximum_microsim_batch_size if batched else frame.n("household")
+    report(
+        f"Reusing pre-calibration {description} for households whose inputs "
+        "are unchanged."
+    )
+    with one_pass_garbage_collection():
+        reuse = reuse_household_pass(
+            record,
+            frame,
+            recompute=recompute,
+            checked_household_count=checked_households,
+            batch_household_count=batch_households,
+            reuse_refused=reuse_refused,
+        )
+    total = reuse.reused_households + reuse.recomputed_households
+    if reuse.reuse_refused is not None:
+        message = (
+            f"{description} recomputed for all {total:,} households without "
+            f"reuse: {reuse.reuse_refused}."
+        )
+    elif reuse.check_failed:
+        message = (
+            f"WARNING: {description} recomputed for all {total:,} households. "
+            f"On {reuse.checked_households:,} households whose inputs did not "
+            "change, policyengine-us gave at least one person a value that "
+            "differs from the pre-calibration pass, so the input list misses "
+            f"something the engine reads ({record.inputs.description})."
+        )
+    else:
+        message = (
+            f"Reused pre-calibration {description} for "
+            f"{reuse.reused_households:,} of {total:,} households; ran "
+            f"policyengine-us on {reuse.recomputed_households:,} households "
+            f"whose inputs changed and on {reuse.checked_households:,} "
+            "unchanged households as a check."
+        )
+    print(message, flush=True)
+    report(
+        message,
+        household_pass_reuse={
+            "variable": record.inputs.variable,
+            "reused_households": reuse.reused_households,
+            "recomputed_households": reuse.recomputed_households,
+            "checked_households": reuse.checked_households,
+            "check_failed": reuse.check_failed,
+            "reuse_refused": reuse.reuse_refused,
+        },
+    )
+    return reuse
+
+
 def _medicaid_diagnostics_for_existing_output(
     frame: Frame,
     target_specs: tuple,
@@ -4720,18 +5010,30 @@ def _medicaid_diagnostics_for_existing_output(
     seed: int,
     substitutions: Sequence[dict[str, object]] = (),
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    eligibility: np.ndarray | None = None,
 ) -> dict[str, object]:
-    """Diagnose persisted Medicaid flags on actual release weights."""
+    """Diagnose persisted Medicaid flags on actual release weights.
+
+    ``eligibility`` is the person-aligned ``is_medicaid_eligible`` of
+    ``frame`` when the caller already has it (the post-calibration reuse of
+    the first pass); otherwise this runs the pass.
+    """
 
     target_table = _medicaid_source_target_table(target_specs)
     if target_table.empty:
         raise RuntimeError(
             "Final Medicaid take-up diagnostics require CMS state targets."
         )
-    eligibility = _medicaid_person_eligibility(
-        frame,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-    )
+    if eligibility is None:
+        eligibility = _medicaid_person_eligibility(
+            frame,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+        )
+    elif np.shape(eligibility) != (frame.n("person"),):
+        raise ValueError(
+            "Final Medicaid eligibility must hold one value per export person: "
+            f"{frame.n('person')} people, shape {np.shape(eligibility)}."
+        )
     assigned = us_medicaid_source_person_table(
         frame,
         is_medicaid_eligible=eligibility,
@@ -4836,6 +5138,7 @@ def _snap_spm_unit_eligibility(
     *,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    refuse_population_aggregates: bool | None = None,
 ) -> np.ndarray:
     """Engine-computed SPM-unit ``is_snap_eligible``, batched like Medicaid."""
     if simulation is not None:
@@ -4848,9 +5151,13 @@ def _snap_spm_unit_eligibility(
         np.arange(len(spm_unit_ids), dtype=np.int64), index=spm_unit_ids
     )
     n_households = frame.n("household")
-    batches = tuple(
-        _household_position_batches(n_households, maximum_microsim_batch_size)
+    plan = household_batch_plan(
+        frame,
+        maximum_microsim_batch_size,
+        refuse_population_aggregates=refuse_population_aggregates,
+        work=_SNAP_ELIGIBILITY_PASS,
     )
+    batches = plan.batches
     if len(batches) > 1:
         print(
             "Materializing SNAP eligibility in "
@@ -4858,13 +5165,13 @@ def _snap_spm_unit_eligibility(
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
-    for household_positions in batches:
-        with _automatic_gc_suspended():
+    for batch, household_positions in enumerate(batches, start=1):
+        with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
             batch_frame = (
                 frame
                 if full_batch
-                else _select_households_by_position(frame, household_positions)
+                else select_households_by_position(frame, household_positions)
             )
             batch_simulation = Microsimulation(
                 dataset=_dataset_from_frame(
@@ -4873,12 +5180,20 @@ def _snap_spm_unit_eligibility(
                     period_only=True,
                 )
             )
-            batch_eligible = (
-                _calculate_array(
-                    batch_simulation, "is_snap_eligible", map_to="spm_unit"
+            with checked_batch_engine(
+                batch_simulation,
+                refuse_population_aggregates=plan.refuse_population_aggregates,
+                batch=batch,
+                batches=len(batches),
+                work=_SNAP_ELIGIBILITY_PASS,
+                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+            ):
+                batch_eligible = (
+                    _calculate_array(
+                        batch_simulation, "is_snap_eligible", map_to="spm_unit"
+                    )
+                    > 0
                 )
-                > 0
-            )
             positions = unit_positions.reindex(
                 batch_frame.table("spm_unit")["spm_unit_id"].to_numpy()
             ).to_numpy()
@@ -4888,10 +5203,9 @@ def _snap_spm_unit_eligibility(
                     "present in the full spm_unit table."
                 )
             eligibility[positions.astype(np.int64)] = batch_eligible
-            release_engine_simulation(batch_simulation)
             del batch_frame, batch_simulation
-        _collect_batch_garbage()
-    _collect_family_garbage()
+        collect_batch_garbage()
+    collect_pass_garbage()
     return eligibility
 
 
@@ -5010,40 +5324,7 @@ def _calculate_array(
 
 
 def _tax_unit_to_household_positions(frame: Frame) -> np.ndarray:
-    return _group_to_household_positions(frame, "tax_unit")
-
-
-def _group_to_household_positions(frame: Frame, group_entity: str) -> np.ndarray:
-    person = frame.table("person")
-    household_ids = frame.table("household")["household_id"].to_numpy()
-    group_ids = frame.table(group_entity)[f"{group_entity}_id"].to_numpy()
-    person_group_column = f"person_{group_entity}_id"
-
-    membership = person[[person_group_column, "person_household_id"]].drop_duplicates()
-    counts = membership.groupby(person_group_column)["person_household_id"].nunique()
-    ambiguous = counts[counts != 1]
-    if not ambiguous.empty:
-        raise ValueError(
-            f"{group_entity} units must be nested in households; ambiguous ids "
-            f"examples: {ambiguous.index[:5].tolist()}."
-        )
-    group_to_household = (
-        membership.drop_duplicates(person_group_column)
-        .set_index(person_group_column)["person_household_id"]
-        .reindex(group_ids)
-    )
-    if group_to_household.isna().any():
-        missing = group_ids[group_to_household.isna().to_numpy()][:5].tolist()
-        raise ValueError(f"{group_entity} units with no person membership: {missing}.")
-    household_positions = pd.Series(
-        np.arange(len(household_ids), dtype=np.int64), index=household_ids
-    )
-    positions = household_positions.reindex(group_to_household.to_numpy()).to_numpy()
-    if np.isnan(positions).any():
-        raise ValueError(
-            f"{group_entity} household ids are not present in household table."
-        )
-    return positions.astype(np.int64)
+    return group_to_household_positions(frame, "tax_unit")
 
 
 def _collapse_tax_unit(
@@ -5074,25 +5355,6 @@ def _collapse_person(frame: Frame, values: np.ndarray) -> np.ndarray:
     return out
 
 
-def _household_position_batches(
-    n_households: int, batch_size: int | None
-) -> Iterable[np.ndarray]:
-    if n_households <= 0:
-        return
-    if batch_size is None or batch_size <= 0 or batch_size >= n_households:
-        yield np.arange(n_households, dtype=np.int64)
-        return
-    for start in range(0, n_households, batch_size):
-        stop = min(start + batch_size, n_households)
-        yield np.arange(start, stop, dtype=np.int64)
-
-
-def _select_households_by_position(frame: Frame, positions: np.ndarray) -> Frame:
-    household_ids = frame.table("household")["household_id"].to_numpy()[positions]
-    person_mask = frame.table("person")["person_household_id"].isin(household_ids)
-    return frame.select(person_mask)
-
-
 # ---------------------------------------------------------------------------
 # Household-batched post-export scoring (route A remediation, microcosm#956)
 # ---------------------------------------------------------------------------
@@ -5108,13 +5370,23 @@ def _select_households_by_position(frame: Frame, positions: np.ndarray) -> Frame
 # * the WRITTEN H5 is loaded once (its sha256 bound to the bytes read) and
 #   split once into household batches; every group entity must nest in one
 #   household and the batches must partition every entity, or the scorer
-#   refuses before any engine exists;
+#   refuses before any engine exists. Each batch is then written to its own
+#   file, with the sha256 of its bytes recorded, and the frames are freed; a
+#   pass reads each batch back from its file and refuses one whose bytes
+#   changed, so the process that scores holds no frame of the H5 between
+#   batches (``_PostExportBatchFiles``);
 # * every construction declares ``spm=US_RELEASE_SPM_SELECTION``;
-# * a consumer's baseline requests are learned by an engine-free recording
-#   dry run and scored in ONE batch-outer pass, in ascending period order;
-#   the served baseline refuses any key outside that recorded plan;
-# * each reform builds ONE tax-benefit system (microcosm#456) and scores its
-#   keys batch by batch; every batch engine is released before the next;
+# * each consumer's baseline requests are learned by an engine-free recording
+#   dry run; the scorer registers the recorded plans and scores their union
+#   in ONE batch-outer pass, in ascending period order, serving each consumer
+#   its own keys (microcosm#1595). A consumer without a registered plan, and
+#   every consumer once that pass has failed, scores its own plan in a pass
+#   of its own; a refused batch file (``PostExportBatchFileError``) is raised
+#   at once instead. The served baseline refuses any key outside the
+#   consumer's recorded plan;
+# * each reform builds ONE tax-benefit system (microcosm#456) and scores each
+#   key, or each set of keys it is asked to ``prefetch``, in one pass, batch
+#   by batch; every batch engine is released before the next;
 # * a batch reform engine gets that system alone, not ``reform=`` too (see
 #   ``_HouseholdBatchedPostExportScorer._construct``), so it carries no
 #   ``baseline`` branch; it refuses the formulas that read one
@@ -5133,9 +5405,14 @@ def _select_households_by_position(frame: Frame, positions: np.ndarray) -> Frame
 # so a measure that reaches such a formula fails the stage instead of scoring
 # a batch-local aggregate.
 
-#: Recorded in ``post_export_scoring`` blocks; bump with any change to how the
-#: written H5 is scored.
-POST_EXPORT_SCORING_METHOD = "household_batched_written_h5"
+#: Recorded in ``post_export_scoring`` blocks. Version 2 covers the merged
+#: baseline pass and the shared pre-OBBBA pass (microcosm#1595) and scoring in
+#: the shared worker pool with each consumer run again over the results
+#: (``_PooledPostExportScorer``), which leave every scored value byte-identical
+#: to version 1's; decision 1.1 · 1 raises the label once for all of them.
+#: Raise it again with any change to how the written H5 is scored that can
+#: change a scored value.
+POST_EXPORT_SCORING_METHOD = "household_batched_written_h5_v2"
 
 #: One scored request: (variable, period, map_to).
 PostExportKey = tuple[str, int, str | None]
@@ -5148,23 +5425,37 @@ PostExportKey = tuple[str, int, str | None]
 #: (``sum_by_state``) and feed ``medicaid_cost_if_enrolled``, and through it
 #: ``medicaid_cost``, ``medicaid`` and ``household_health_benefits``; the two
 #: income deciles are weighted ranks over every household or SPM unit. Batched
-#: target materialization (``_refuse_batch_population_aggregates``) and
-#: multi-batch post-export scoring
-#: (``_assert_post_export_scoring_is_batch_invariant``) refuse an engine that
-#: computed any of them. ``test_us_batched_target_materialization.py`` pins
-#: this list against the installed engine's variable sources; that pattern
-#: scan is a drift detector, not a proof of household locality
-#: (microcosm#956). ``test_us_post_export_scoring.py`` exercises the
-#: post-export Medicaid refusal on a written fixture H5. Shared with the
-#: recertification tool (microcosm#1585).
+#: target materialization and the input-stage passes (through
+#: ``household_batches.refuse_batch_population_aggregates``) and multi-batch
+#: post-export scoring (``_assert_post_export_scoring_is_batch_invariant``)
+#: refuse an engine that computed any of them.
+#: ``test_us_batched_target_materialization.py`` pins this list against the
+#: installed engine's variable sources; that pattern scan is a drift
+#: detector, not a proof of household locality (microcosm#956).
+#: ``test_us_post_export_scoring.py`` exercises the post-export Medicaid
+#: refusal on a written fixture H5, and ``test_us_input_batch_loops.py`` the
+#: input-stage refusals. Shared with the recertification tool
+#: (microcosm#1585).
 US_POPULATION_AGGREGATE_VARIABLES = recert.POPULATION_AGGREGATE_VARIABLES
+
+#: The pass that target compilation's refusals name, and how its
+#: population-aggregate refusal ends.
+TARGET_MATERIALIZATION_PASS = "Target materialization"
+TARGET_POPULATION_AGGREGATE_REMEDY = (
+    "so a target that reaches them cannot be materialized in household "
+    "batches. Drop the target from the surface, or run the whole pool "
+    "unbatched in one simulation with one slice or chunk. Disabling only "
+    "inner batching still leaves slice- or chunk-local aggregates."
+)
 
 #: policyengine-us formulas whose value reads the engine's ``baseline`` branch,
 #: which a batch reform engine does not have. ``medicaid_slcsp_state_denominator``
 #: holds a reform at the baseline's denominator; the others reach
 #: ``get_behavioral_response_measurements``, which measures a reform against
 #: ``get_branch("baseline")`` and would measure it against itself here. A reform
-#: pass refuses an engine that computed any of them, whatever its batch count.
+#: pass refuses an engine that computed any of them, whatever its batch count;
+#: so does each JCT reform batch of target compilation, whose engines also get
+#: the reform's system alone (``_refuse_batch_baseline_branch_readers``).
 #: Pinned in ``test_us_post_export_scoring.py``.
 POST_EXPORT_BASELINE_BRANCH_READERS = (
     "income_elasticity_lsr",
@@ -5177,9 +5468,10 @@ POST_EXPORT_BASELINE_BRANCH_READERS = (
 
 #: The other two formulas that read ``simulation.baseline``, and the parameter
 #: subtree each response is computed from. Without a baseline branch both
-#: return 0; with one they return 0 at zero elasticities. Every reform pass
-#: requires these parameters to remain at their baseline values before it
-#: builds a batch engine.
+#: return 0; with one they return 0 at zero elasticities. Every reform pass, and
+#: each JCT reform of target compilation
+#: (``_refuse_reform_moving_behavioral_responses``), requires these parameters
+#: to remain at their baseline values before it builds a batch engine.
 POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS = {
     "capital_gains_behavioral_response": "gov.simulation.capital_gains_responses",
     "labor_supply_behavioral_response": "gov.simulation.labor_supply_responses",
@@ -5299,50 +5591,194 @@ def _post_export_values_and_weights(result, key: PostExportKey):
 
 
 class _RecordingPostExportSimulation:
-    """Engine-free stand-in that records the baseline keys a consumer asks for."""
+    """Engine-free stand-in that records each key one simulation is asked for.
 
-    def __init__(self, keys: dict[PostExportKey, None] | None) -> None:
-        self._keys = keys
+    ``asked`` is shared by every recorder of one dry run: it collects
+    ``(simulation, key)`` in the order the serial scorer computes them, where
+    ``simulation`` is the reformed simulation's number, or ``None`` for the
+    baseline. ``reforms`` is the dry run's list of the reforms opened so far,
+    also shared, so a reformed simulation's recorder refuses every key once a
+    later one is opened, as the scorer refuses a finished
+    ``_BatchedPostExportReform``. ``reform_passes``, also shared, gets one
+    ``(simulation, keys)`` entry per batched reform pass: when the consumer
+    runs for real, each ``calculate`` or ``prefetch`` that asks a reformed
+    simulation for a key it was not asked before is one pass of
+    ``_BatchedPostExportReform``, which computes the new keys in ascending
+    period order.
+    """
+
+    def __init__(
+        self,
+        asked: dict[tuple[int | None, PostExportKey], None],
+        simulation: int | None,
+        reforms: Sequence[object],
+        reform_passes: list[tuple[int, tuple[PostExportKey, ...]]],
+    ) -> None:
+        self._asked = asked
+        self._simulation = simulation
+        self._reforms = reforms
+        self._reform_passes = reform_passes
 
     def calculate(self, variable, period=None, map_to=None) -> _PostExportValues:
-        key = _post_export_key(variable, period, map_to)
-        if self._keys is not None:
-            self._keys.setdefault(key, None)
+        self._record((_post_export_key(variable, period, map_to),))
         return _PostExportValues(np.zeros(0), np.zeros(0))
+
+    def prefetch(self, requests) -> None:
+        """Record ``requests`` as ``_BatchedPostExportReform.prefetch`` scores them."""
+        self._record(tuple(_post_export_key(*request) for request in requests))
+
+    def _record(self, keys: Sequence[PostExportKey]) -> None:
+        latest = len(self._reforms) - 1
+        if self._simulation is not None and self._simulation != latest:
+            asked_for = keys[0] if len(keys) == 1 else tuple(keys)
+            raise RuntimeError(
+                f"A post-export consumer asked reformed simulation "
+                f"{self._simulation} for {asked_for} after opening reformed "
+                f"simulation {latest}. The scorer finishes a reformed simulation "
+                "when the consumer opens the next one and refuses it further "
+                "keys, so a consumer asks each reformed simulation for all its "
+                "keys before opening the next."
+            )
+        new_keys = _ascending_period_plan(
+            key for key in keys if (self._simulation, key) not in self._asked
+        )
+        self._asked.update(dict.fromkeys((self._simulation, key) for key in new_keys))
+        if new_keys and self._simulation is not None:
+            self._reform_passes.append((self._simulation, new_keys))
+
+
+def _dry_run_post_export_requests(
+    consumer: Callable[[Callable[[Any], Any]], object],
+) -> tuple[tuple[int | None, object, PostExportKey], ...]:
+    """Every request ``consumer`` makes, learned from engine-free recorders.
+
+    Returns ``(simulation, reform, key)`` for each request, in the order the
+    serial scorer runs them: the baseline plan first (``reform`` and
+    ``simulation`` None; ``_ascending_period_plan`` order), then the reform
+    requests. When the consumer runs for real, each ``calculate`` or
+    ``prefetch`` that asks a reformed simulation for keys it was not asked
+    before is one batched pass (``_BatchedPostExportReform``), which computes
+    those keys in ascending period order, so the reform requests follow that
+    order; ``simulation`` numbers the consumer's ``simulate(reform)`` calls
+    from 0. ``_dry_run_post_export`` also counts the passes.
+
+    No engine is constructed: ``simulate(None)`` returns a recorder that logs
+    every baseline request, and each ``simulate(reform)`` a recorder of its
+    own. The consumers ask for the same keys whatever values they get back,
+    and the served baseline refuses any key this dry run did not see, so a
+    value-dependent request cannot slip past the plan. ``simulate`` carries
+    ``RECORDS_REQUESTS_ONLY``, so each consumer hands it the description it
+    builds a reform from instead of building the reform (the reform-coverage
+    smoke check's probe, a reform-validation spec or a cumulative OBBBA
+    state's parameter changes), and the dry run resolves no list edit against
+    an engine. A reform given as anything else is refused
+    (``check_post_export_reform``): a worker process could not rebuild it.
+    So is a key asked of a reformed simulation after the consumer opened the
+    next one, which the scorer refuses too (``_BatchedPostExportReform``).
+    """
+    return _dry_run_post_export(consumer)[0]
+
+
+def _dry_run_post_export(
+    consumer: Callable[[Callable[[Any], Any]], object],
+) -> tuple[
+    tuple[tuple[int | None, object, PostExportKey], ...],
+    tuple[tuple[int, tuple[PostExportKey, ...]], ...],
+]:
+    """``_dry_run_post_export_requests``'s requests and the batched reform
+    passes the scorer runs for them, as ``(simulation, keys)`` in run order:
+    one per ``calculate`` or ``prefetch`` that asks a reformed simulation for
+    a key not asked of it before, so a ``prefetch`` of several keys is one
+    pass, whose keys are in ascending period order."""
+    requests, reform_passes, _ = _dry_run_post_export_with_reforms(consumer)
+    return requests, reform_passes
+
+
+def _dry_run_post_export_with_reforms(
+    consumer: Callable[[Callable[[Any], Any]], object],
+) -> tuple[
+    tuple[tuple[int | None, object, PostExportKey], ...],
+    tuple[tuple[int, tuple[PostExportKey, ...]], ...],
+    tuple[object, ...],
+]:
+    """``_dry_run_post_export``'s requests and passes, and the description of
+    every reform the consumer opened, in the order it opened them (asked or
+    not)."""
+    asked: dict[tuple[int | None, PostExportKey], None] = {}
+    reforms: list[object] = []
+    reform_passes: list[tuple[int, tuple[PostExportKey, ...]]] = []
+
+    def simulate(reform):
+        if reform is None:
+            return _RecordingPostExportSimulation(asked, None, reforms, reform_passes)
+        check_post_export_reform(reform)
+        reforms.append(reform)
+        return _RecordingPostExportSimulation(
+            asked, len(reforms) - 1, reforms, reform_passes
+        )
+
+    setattr(simulate, RECORDS_REQUESTS_ONLY, True)
+    consumer(simulate)
+    baseline = _ascending_period_plan(
+        key for simulation, key in asked if simulation is None
+    )
+    requests = (
+        *((None, None, key) for key in baseline),
+        *(
+            (simulation, reforms[simulation], key)
+            for simulation, key in asked
+            if simulation is not None
+        ),
+    )
+    return requests, tuple(reform_passes), tuple(reforms)
+
+
+def _record_post_export_request_descriptors(
+    name: str, consumer: Callable[[Callable[[Any], Any]], object]
+) -> tuple[PostExportRequest, ...]:
+    """Every request of the consumer ``name`` as a picklable descriptor.
+
+    One ``PostExportRequest`` per request of the engine-free dry run
+    (``_dry_run_post_export_requests``), in the order the serial scorer runs
+    them, so a spawned worker process can run each request. The results are
+    the values each request calculates; a consumer's output also holds what
+    it reads off the reforms it builds itself (the smoke check records each
+    list-edit probe's resolved lists from its built reform), so rebuilding an
+    output means running the consumer again over the results. Nothing records
+    the descriptors: the plan in ``calibration_diagnostics.json`` keeps its
+    keys only.
+    """
+    return tuple(
+        PostExportRequest(
+            consumer=name,
+            position=position,
+            variable=variable,
+            period=period,
+            map_to=map_to,
+            reform=reform,
+            reformed_simulation=simulation,
+        )
+        for position, (simulation, reform, (variable, period, map_to)) in enumerate(
+            _dry_run_post_export_requests(consumer)
+        )
+    )
 
 
 def _record_post_export_requests(
     consumer: Callable[[Callable[[Any], Any]], object],
 ) -> tuple[tuple[PostExportKey, ...], int]:
-    """Learn a consumer's baseline keys and reform pass count from recorders.
+    """Learn a consumer's baseline keys and reform pass count from its dry run.
 
-    No engine is constructed: ``simulate(None)`` returns a recorder that
-    logs every baseline request, and each ``simulate(reform)`` a recorder of
-    its own. The consumers ask for the same keys whatever values they get
-    back, and the served baseline refuses any key this dry run did not see,
-    so a value-dependent request cannot slip past the plan. ``simulate``
-    carries ``RECORDS_REQUESTS_ONLY``, so the reform-coverage smoke gate hands
-    it each probe instead of building the probe's reform, and the dry run
-    resolves no list edit against an engine.
-
-    When the consumer runs for real, each key a reformed simulation is first
-    asked for is one batched pass (``_BatchedPostExportReform``), so the pass
-    count is the distinct keys asked of each reformed simulation, summed.
-    Progress reporting alone uses it: a consumer that runs more passes than
-    counted reports no outer counter on the extra ones.
+    The baseline keys are the plan the served baseline scores. The pass count
+    is the batched reform passes the scorer runs for the dry run's reform
+    requests (``_dry_run_post_export``): a ``prefetch`` of several keys of one
+    reformed simulation is one pass. Progress reporting alone uses the count:
+    a consumer that runs more passes than counted reports no outer counter on
+    the extra ones.
     """
-    keys: dict[PostExportKey, None] = {}
-    reform_keys: list[dict[PostExportKey, None]] = []
-
-    def simulate(reform):
-        if reform is None:
-            return _RecordingPostExportSimulation(keys)
-        reform_keys.append({})
-        return _RecordingPostExportSimulation(reform_keys[-1])
-
-    setattr(simulate, RECORDS_REQUESTS_ONLY, True)
-    consumer(simulate)
-    return _ascending_period_plan(keys), sum(len(asked) for asked in reform_keys)
+    requests, reform_passes = _dry_run_post_export(consumer)
+    baseline = tuple(key for simulation, _, key in requests if simulation is None)
+    return baseline, len(reform_passes)
 
 
 def _record_post_export_baseline_plan(
@@ -5350,6 +5786,104 @@ def _record_post_export_baseline_plan(
 ) -> tuple[PostExportKey, ...]:
     """Learn a consumer's baseline keys (``_record_post_export_requests``)."""
     return _record_post_export_requests(consumer)[0]
+
+
+class _PostExportConsumerRequests:
+    """Every request one consumer's engine-free dry run made, and its passes.
+
+    ``descriptors`` are the consumer's requests as picklable
+    ``PostExportRequest`` descriptors, in the order the serial scorer runs
+    them; ``baseline_plan`` their baseline keys; ``reform_passes`` the
+    batched reform passes the serial scorer runs for the rest, as
+    ``(reformed simulation, keys)`` in run order. Pooled scoring sends these
+    passes to workers and serves the consumer, when it runs again, exactly
+    these requests (``_PooledPostExportScorer``). (A plain class, for the
+    reason :class:`_PostExportScoringPlan` gives.)
+    """
+
+    def __init__(
+        self,
+        name: str,
+        descriptors: Sequence[PostExportRequest],
+        reform_passes: Sequence[tuple[int, tuple[PostExportKey, ...]]],
+        opened_reforms: Sequence[object] | None = None,
+    ) -> None:
+        """``opened_reforms`` are the descriptions of every reform the dry run
+        opened, in order, including any never asked for a key; without them,
+        those of the reformed simulations that were asked."""
+        self.name = str(name)
+        self.descriptors = tuple(descriptors)
+        self.baseline_plan = tuple(
+            request.key for request in self.descriptors if request.reform is None
+        )
+        self.reform_passes = tuple(
+            (int(simulation), tuple(keys)) for simulation, keys in reform_passes
+        )
+        self.reforms: dict[int, object] = {}
+        asked: dict[int, list[PostExportKey]] = {}
+        for request in self.descriptors:
+            if request.reform is not None:
+                self.reforms.setdefault(request.reformed_simulation, request.reform)
+                asked.setdefault(request.reformed_simulation, []).append(request.key)
+        passed: dict[int, list[PostExportKey]] = {}
+        for simulation, keys in self.reform_passes:
+            passed.setdefault(simulation, []).extend(keys)
+        if {simulation: tuple(keys) for simulation, keys in passed.items()} != {
+            simulation: tuple(keys) for simulation, keys in asked.items()
+        }:
+            raise ValueError(
+                f"{self.name}: the dry run's reform passes do not hold exactly "
+                "its reform requests, in their order."
+            )
+        if opened_reforms is None:
+            opened = {**self.reforms}
+            opened_reforms = [
+                opened.get(number) for number in range(max(opened, default=-1) + 1)
+            ]
+        self.opened_reforms = tuple(opened_reforms)
+        if any(
+            simulation >= len(self.opened_reforms)
+            or self.opened_reforms[simulation] is not reform
+            for simulation, reform in self.reforms.items()
+        ):
+            raise ValueError(
+                f"{self.name}: the dry run's opened reforms do not hold the "
+                "reform of every reform request."
+            )
+        self.simulations = tuple(dict.fromkeys(sim for sim, _ in self.reform_passes))
+        if list(self.simulations) != sorted(self.simulations):
+            raise ValueError(
+                f"{self.name}: a reformed simulation's passes must all come "
+                "before the next simulation's."
+            )
+
+    def passes_of(self, simulation: int) -> tuple[tuple[PostExportKey, ...], ...]:
+        """The keys of each reform pass of one reformed simulation, in order."""
+        return tuple(
+            keys for number, keys in self.reform_passes if number == simulation
+        )
+
+
+def _record_post_export_consumer_requests(
+    name: str, consumer: Callable[[Callable[[Any], Any]], object]
+) -> _PostExportConsumerRequests:
+    """Every request and reform pass of ``consumer``, from one engine-free dry run."""
+    requests, reform_passes, opened = _dry_run_post_export_with_reforms(consumer)
+    descriptors = tuple(
+        PostExportRequest(
+            consumer=name,
+            position=position,
+            variable=variable,
+            period=period,
+            map_to=map_to,
+            reform=reform,
+            reformed_simulation=simulation,
+        )
+        for position, (simulation, reform, (variable, period, map_to)) in enumerate(
+            requests
+        )
+    )
+    return _PostExportConsumerRequests(name, descriptors, reform_passes, opened)
 
 
 class _AscendingPeriodEngine:
@@ -5471,7 +6005,7 @@ def _assert_post_export_batching_premises(
     for entity in US_SCHEMA.group_entities:
         if entity != "household":
             # Raises when a unit's persons sit in more than one household.
-            _group_to_household_positions(frame, entity)
+            group_to_household_positions(frame, entity)
     for entity in frame.entities:
         batched = sum(batch.n(entity) for batch in batch_frames)
         if batched != frame.n(entity):
@@ -5516,21 +6050,26 @@ class _PostExportScoringPlan:
         maximum_batch_size: int | None,
         baseline_plans: Mapping[str, tuple[PostExportKey, ...]],
         reform_passes: Mapping[str, int] | None = None,
+        consumer_requests: Mapping[str, _PostExportConsumerRequests] | None = None,
         error: str | None = None,
     ) -> None:
+        """``consumer_requests`` holds every request of each consumer's dry
+        run, whose reform passes pooled scoring sends to workers; the record
+        of the plan leaves it out, as it does the reform pass counts."""
         self.n_households = int(n_households)
         self.maximum_batch_size = maximum_batch_size
         self.baseline_plans = {
             consumer: tuple(plan) for consumer, plan in baseline_plans.items()
         }
         self.reform_passes = dict(reform_passes or {})
+        self.consumer_requests = dict(consumer_requests or {})
         self.error = error
 
     @property
     def n_batches(self) -> int:
         return sum(
             1
-            for _ in _household_position_batches(
+            for _ in household_position_batches(
                 self.n_households, self.maximum_batch_size
             )
         )
@@ -5586,14 +6125,19 @@ def _post_export_scoring_plan(
     consumers: Mapping[str, Callable[[Callable[[Any], Any]], object]],
 ) -> _PostExportScoringPlan:
     requests = {
-        name: _record_post_export_requests(consumer)
+        name: _record_post_export_consumer_requests(name, consumer)
         for name, consumer in consumers.items()
     }
     return _PostExportScoringPlan(
         n_households=int(n_households),
         maximum_batch_size=maximum_microsim_batch_size,
-        baseline_plans={name: plan for name, (plan, _) in requests.items()},
-        reform_passes={name: passes for name, (_, passes) in requests.items()},
+        baseline_plans={
+            name: recorded.baseline_plan for name, recorded in requests.items()
+        },
+        reform_passes={
+            name: len(recorded.reform_passes) for name, recorded in requests.items()
+        },
+        consumer_requests=requests,
     )
 
 
@@ -5675,6 +6219,18 @@ def _reform_validation_consumer(
     return payload_for
 
 
+def _post_export_holdout_consumers() -> dict[
+    str, Callable[[Callable[[Any], Any]], object]
+]:
+    """The held-out reports' consumers, which every build registers after its
+    post-export stages. Built at each call, so a consumer replaced on this
+    module is the one returned."""
+    return {
+        "ssi_social_security_holdout": _ssi_social_security_holdout_consumer,
+        "medicare_irmaa_holdout": _medicare_irmaa_holdout_consumer,
+    }
+
+
 def _post_export_consumers(
     args: argparse.Namespace, *, result, release_id: str
 ) -> dict[str, Callable[[Callable[[Any], Any]], object]]:
@@ -5688,9 +6244,141 @@ def _post_export_consumers(
         )
     if not args.skip_demographics:
         consumers["demographics"] = _demographics_consumer
-    consumers["ssi_social_security_holdout"] = _ssi_social_security_holdout_consumer
-    consumers["medicare_irmaa_holdout"] = _medicare_irmaa_holdout_consumer
+    consumers.update(_post_export_holdout_consumers())
     return consumers
+
+
+#: The directory in a build's ``--out`` in which certification's post-export
+#: scorer makes its own directory for its household batch files while it
+#: scores. The scorer removes its directory, and this one once empty if it
+#: made it, when it closes or is freed; placing a build for certification
+#: removes the scorer directories an attempt that was killed left there
+#: (``_place_build_for_certification``).
+US_POST_EXPORT_BATCH_DIRECTORY = "post_export_batches"
+
+#: The start of the name of each scorer's own batch directory.
+_POST_EXPORT_BATCH_DIRECTORY_PREFIX = "post-export-batches-"
+
+
+class PostExportBatchFileError(RuntimeError):
+    """A post-export batch file changed or cannot be read; the batch is refused.
+
+    Not a measurement that cannot be made: the held-out reports, which record
+    those as unavailable, raise this (``_write_ssi_social_security_holdout``,
+    ``_write_medicare_irmaa_holdout``).
+    """
+
+
+def _new_post_export_batch_directory(
+    batch_parent: Path | None,
+) -> tuple[Path, Path | None]:
+    """A new directory for one scorer's batch files, and the parent it made.
+
+    The directory is new and uniquely named inside ``batch_parent`` (the
+    system's temporary directory without one), so a scorer only ever removes
+    files it wrote, even when an earlier scorer used the same parent. The
+    parent is made if it does not exist, and is then returned, so that the
+    scorer can remove it again once it is empty.
+    """
+    made_parent = None
+    if batch_parent is not None:
+        batch_parent = Path(batch_parent)
+        try:
+            batch_parent.mkdir(parents=True)
+        except FileExistsError:
+            pass
+        else:
+            made_parent = batch_parent
+    directory = Path(
+        tempfile.mkdtemp(prefix=_POST_EXPORT_BATCH_DIRECTORY_PREFIX, dir=batch_parent)
+    )
+    return directory, made_parent
+
+
+def _remove_post_export_batch_files(directory: Path, made_parent: Path | None) -> None:
+    """Remove a scorer's batch directory, and the parent it made once empty."""
+    shutil.rmtree(directory, ignore_errors=True)
+    if made_parent is not None:
+        try:
+            made_parent.rmdir()
+        except OSError:
+            # Not empty: another scorer's directory, or files someone else
+            # put there, which this scorer did not write.
+            pass
+
+
+class _PostExportBatchFiles(Sequence):
+    """The written H5's household batches, each kept in its own file.
+
+    Built from the batch frames the scorer selected from the H5 it loaded
+    once, bound to the H5's sha256: each frame is pickled to its own file in
+    ``directory`` and the sha256 of the bytes written is recorded. Indexing
+    reads one batch back as a new frame, which the caller frees once it has
+    scored the batch, so between batches only the files' paths and digests
+    are held. A file's bytes must hash to the recorded digest before they are
+    unpickled, so only bytes this process wrote are loaded and a batch file
+    that changed is refused. Unpickling gives back the same tables, dtypes,
+    index, values, weights and strata, so every batch scores the values the
+    in-memory batch did. (A plain class, for the reason
+    :class:`_PostExportScoringPlan` gives.)
+    """
+
+    def __init__(self, directory: Path, batch_frames: Sequence[Frame]) -> None:
+        self.directory = Path(directory)
+        files: list[tuple[Path, str]] = []
+        for number, batch_frame in enumerate(batch_frames):
+            payload = pickle.dumps(batch_frame, protocol=pickle.HIGHEST_PROTOCOL)
+            path = self.directory / f"batch-{number:05d}.pickle"
+            path.write_bytes(payload)
+            files.append((path, hashlib.sha256(payload).hexdigest()))
+            del payload
+        self._files = tuple(files)
+
+    @property
+    def files(self) -> tuple[tuple[str, str], ...]:
+        """Each batch's file and the SHA-256 written for it, in batch order."""
+        return tuple((str(path), sha256) for path, sha256 in self._files)
+
+    @classmethod
+    def written(cls, files: Sequence[tuple[str, str]]) -> _PostExportBatchFiles:
+        """Batches another process wrote, from its :attr:`files`.
+
+        A pool worker reads its batches this way: each file is still refused
+        unless its bytes hash to the digest the scorer recorded.
+        """
+        batches = cls.__new__(cls)
+        batches._files = tuple((Path(path), str(sha256)) for path, sha256 in files)
+        batches.directory = batches._files[0][0].parent if batches._files else Path(".")
+        return batches
+
+    def __len__(self) -> int:
+        return len(self._files)
+
+    def __iter__(self) -> Iterator[Frame]:
+        # By position, not the Sequence default, which ends at the first
+        # IndexError: one raised while reading a batch would end the pass
+        # early, leaving later batches unscored.
+        for position in range(len(self._files)):
+            yield self[position]
+
+    def __getitem__(self, position: int) -> Frame:
+        if isinstance(position, slice):
+            raise TypeError("Post-export batches are read one at a time.")
+        path, sha256 = self._files[position]
+        try:
+            payload = path.read_bytes()
+        except OSError as error:
+            raise PostExportBatchFileError(
+                f"Post-export batch file {path} cannot be read ({error}); the "
+                "batch is refused."
+            ) from error
+        observed = hashlib.sha256(payload).hexdigest()
+        if observed != sha256:
+            raise PostExportBatchFileError(
+                f"Post-export batch file {path} has SHA-256 {observed}, not the "
+                f"{sha256} the scorer wrote; the batch is refused."
+            )
+        return pickle.loads(payload)
 
 
 class _HouseholdBatchedPostExportScorer:
@@ -5703,10 +6391,16 @@ class _HouseholdBatchedPostExportScorer:
         *,
         maximum_microsim_batch_size: int | None,
         expected_n_households: int | None = None,
+        batch_parent: Path | None = None,
         microsimulation_cls=None,
         dataset_from_frame=None,
         load_frame=None,
+        baseline_plans: Mapping[str, Sequence[PostExportKey]] | None = None,
     ) -> None:
+        """``baseline_plans`` registers consumers' recorded baseline plans by
+        name: the first of them opened scores the union of every registered
+        plan in one batch-outer pass, and each is served its own keys from it
+        (``_baseline_for``)."""
         self.dataset_path = Path(dataset_path)
         self.maximum_batch_size = maximum_microsim_batch_size
         # The scored bytes are bound to this digest: the loader refuses a file
@@ -5728,38 +6422,65 @@ class _HouseholdBatchedPostExportScorer:
         batch_frames = tuple(
             frame
             if len(positions) == self.n_households
-            else _select_households_by_position(frame, positions)
-            for positions in _household_position_batches(
+            else select_households_by_position(frame, positions)
+            for positions in household_position_batches(
                 self.n_households, maximum_microsim_batch_size
             )
         )
         _assert_post_export_batching_premises(frame, batch_frames)
         del frame
-        self._batch_frames: tuple[Frame, ...] | None = batch_frames
         self.n_batches = len(batch_frames)
         self.max_batch_households = max(
             (batch.n("household") for batch in batch_frames), default=0
         )
+        # The batches go to files in a new directory of this scorer's own,
+        # made inside ``batch_parent`` (or the system's temporary directory),
+        # and the frames are freed; ``_batches()`` reads each back when a pass
+        # scores it. The directory is removed when the scorer closes, is freed
+        # or the interpreter exits.
+        self.batch_directory, made_parent = _new_post_export_batch_directory(
+            batch_parent
+        )
+        self._remove_batch_files = weakref.finalize(
+            self, _remove_post_export_batch_files, self.batch_directory, made_parent
+        )
+        try:
+            self._batch_frames: _PostExportBatchFiles | None = _PostExportBatchFiles(
+                self.batch_directory, batch_frames
+            )
+        except BaseException:
+            self._remove_batch_files()
+            raise
+        del batch_frames
         if microsimulation_cls is None:
             from policyengine_us import Microsimulation
 
             microsimulation_cls = Microsimulation
         self._microsimulation_cls = microsimulation_cls
         if dataset_from_frame is None:
-
-            def dataset_from_frame(batch_frame: Frame):
-                # Consumer plans read years after PERIOD (reform validation
-                # reaches past 2025), so the scorer keeps the engine's
-                # projection: it does not ask for PERIOD alone.
-                return _dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                )
-
+            dataset_from_frame = _post_export_dataset
         self._dataset_from_frame = dataset_from_frame
         # Each finished consumer's scoring record, for the manifests' block.
         # Records, not consumers: a finished consumer's arrays must be freed.
         self.consumer_records: dict[str, dict[str, object]] = {}
+        # Every registered plan, which an opened consumer must match; the
+        # non-empty ones not yet served; and the merged pass's values of the
+        # keys those still need (None until that pass runs).
+        self._registered_baseline_plans: dict[str, tuple[PostExportKey, ...]] = {
+            name: tuple(plan) for name, plan in (baseline_plans or {}).items()
+        }
+        self._unserved_baseline_plans = {
+            name: plan for name, plan in self._registered_baseline_plans.items() if plan
+        }
+        self._merged_baseline: dict[PostExportKey, _PostExportValues] | None = None
+        self._merged_baseline_failed = False
+        # Why the merged pass fell back to each consumer's own pass, if it did.
+        self._merged_fallback_reason: str | None = None
+        # The reform last handed to any consumer. Consumers run one after
+        # another, so at most one reform's system and rule modules are held;
+        # opening the next reform, finishing its consumer or closing the scorer
+        # releases it.
+        self._open_reform: _BatchedPostExportReform | None = None
 
     def open_consumer(
         self,
@@ -5767,7 +6488,8 @@ class _HouseholdBatchedPostExportScorer:
         baseline_plan: Sequence[PostExportKey],
         planned_reform_passes: int | None = None,
     ) -> _PostExportConsumer:
-        """Score ``baseline_plan`` now; return the consumer's simulate seam.
+        """Score or serve ``baseline_plan`` now (``_baseline_for``); return the
+        consumer's simulate seam.
 
         With ``planned_reform_passes``, each reform pass reports its number of
         that count as its progress's outer counter.
@@ -5785,6 +6507,8 @@ class _HouseholdBatchedPostExportScorer:
             raise ValueError(f"{scoring.name} was not opened on this scorer.")
         if scoring.name in self.consumer_records:
             raise ValueError(f"{scoring.name} already finished on this scorer.")
+        if self._open_reform is not None and self._open_reform._consumer is scoring:
+            self._finish_open_reform()
         record = scoring.record()
         self.consumer_records[scoring.name] = record
         return record
@@ -5817,64 +6541,145 @@ class _HouseholdBatchedPostExportScorer:
                 }
                 for name, record in self.consumer_records.items()
             },
+            "execution": self.execution_record(),
         }
 
-    def close(self) -> None:
-        self._batch_frames = None
-        _collect_family_garbage()
+    def execution_record(self) -> dict[str, object]:
+        """How this scorer ran: run metadata, outside every output comparison
+        (decision 1.1 · 1). This scorer runs every pass in its own process."""
+        return {"mode": "serial"}
 
-    def _batches(self) -> tuple[Frame, ...]:
+    def close(self) -> None:
+        self._finish_open_reform()
+        self._batch_frames = None
+        self._merged_baseline = None
+        collect_pass_garbage()
+        self._remove_batch_files()
+
+    def _open_reform_for(
+        self, consumer: _PostExportConsumer, reform
+    ) -> _BatchedPostExportReform:
+        """Hand ``consumer`` a reform, finishing the one handed out before.
+
+        Each shipped consumer scores one reform completely before it opens the
+        next, and consumers run one after another.
+        """
+        self._finish_open_reform()
+        self._open_reform = _BatchedPostExportReform(consumer, reform)
+        return self._open_reform
+
+    def _finish_open_reform(self) -> None:
+        reform, self._open_reform = self._open_reform, None
+        if reform is not None:
+            reform.finish()
+
+    def _batches(self) -> _PostExportBatchFiles:
+        """The batches, each read from its file when it is indexed."""
         if self._batch_frames is None:
             raise RuntimeError("The post-export scorer is closed.")
         return self._batch_frames
 
-    def _construct(self, batch_frame: Frame, *, reform_system):
-        dataset = self._dataset_from_frame(batch_frame)
-        if reform_system is None:
-            return self._microsimulation_cls(
-                dataset=dataset, spm=dict(US_RELEASE_SPM_SELECTION)
+    def _baseline_for(
+        self, name: str, baseline_plan: tuple[PostExportKey, ...]
+    ) -> tuple[dict[PostExportKey, _PostExportValues], bool]:
+        """Score ``name``'s baseline plan, or serve it from the merged pass.
+
+        Returns the plan's values and whether they came from the merged pass.
+        A registered consumer opened with any plan but its registered one is
+        refused. The first registered consumer opened scores the union of
+        every unserved registered plan in one batch-outer pass, in ascending
+        period order; each registered consumer is then served exactly its own
+        keys, once, and the merged values are dropped once no unserved
+        registered plan holds them. A consumer without a registered plan, or
+        opened again, scores its own plan in a pass of its own. If the merged
+        pass raises, every consumer scores its own plan, so a key that only
+        one consumer planned fails that consumer alone, with the error it
+        raised before the merge (the holdout reports catch it). A refused
+        batch file (:class:`PostExportBatchFileError`) is the exception: it
+        propagates at once, as it does from every other post-export pass, so
+        it stops certification (or the guard sweep's baseline worker) and no
+        consumer scores its own plan.
+        """
+        registered = self._registered_baseline_plans.get(name)
+        if registered is not None and registered != baseline_plan:
+            raise ValueError(
+                f"{name}: opened with a baseline plan other than its registered "
+                "baseline plan; a registered consumer is served the plan recorded "
+                "before export."
             )
-        # The reform's system alone, not ``reform=`` as well. Given both,
-        # policyengine-us 2.2.1 clones the supplied system on every
-        # construction (``SPMSimulationMixin._prepare_spm_system`` ->
-        # ``clone_spm_system``: the whole parameter tree rebuilt and every
-        # variable deep-copied, so each batch starts on cold caches), core
-        # applies the reform again to the clone, and core adds a ``baseline``
-        # branch whose holders copy every input array. Given the system alone
-        # it shares the system's policy (``share_spm_policy``).
-        # ``POST_EXPORT_BASELINE_BRANCH_READERS`` and
-        # ``POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS`` list formulas that
-        # read the baseline branch, and the scorer guards those uses.
-        return self._microsimulation_cls(
-            tax_benefit_system=reform_system,
-            dataset=dataset,
-            spm=dict(US_RELEASE_SPM_SELECTION),
+        if not baseline_plan:
+            return {}, False
+        self._batches()
+        if name not in self._unserved_baseline_plans or self._merged_baseline_failed:
+            return self._score(baseline_plan, label=f"{name} baseline plan"), False
+        if self._merged_baseline is None:
+            self._run_merged_baseline_pass()
+            if self._merged_baseline_failed:
+                return self._score(baseline_plan, label=f"{name} baseline plan"), False
+        del self._unserved_baseline_plans[name]
+        served = {key: self._merged_baseline[key] for key in baseline_plan}
+        still_planned = {
+            key for plan in self._unserved_baseline_plans.values() for key in plan
+        }
+        for key in tuple(self._merged_baseline):
+            if key not in still_planned:
+                del self._merged_baseline[key]
+        return served, True
+
+    def _run_merged_baseline_pass(self) -> None:
+        """Score the union of every unserved registered plan in one
+        batch-outer pass, in ascending period order, into ``_merged_baseline``.
+
+        If the pass raises, ``_merged_baseline_failed`` is set and every
+        registered consumer then scores its own plan. A refused batch file
+        (:class:`PostExportBatchFileError`), or an error raised while the
+        build is being interrupted or terminated, propagates instead.
+        """
+        union = _ascending_period_plan(
+            key for plan in self._unserved_baseline_plans.values() for key in plan
+        )
+        try:
+            self._merged_baseline = self._score(union, label="merged baseline plan")
+        except PostExportBatchFileError:
+            # The scored file's integrity, not a key one consumer planned:
+            # it stops certification.
+            raise
+        except Exception as error:
+            if _raised_while_interrupted(error):
+                # The build is stopping: no consumer's own pass runs.
+                raise
+            self._merged_baseline_failed = True
+            self._merged_fallback_reason = _post_export_error_text(error)
+            print(
+                "Post-export merged baseline plan failed "
+                f"({self._merged_fallback_reason}); each consumer scores its own "
+                "baseline plan instead.",
+                flush=True,
+            )
+        if self._merged_baseline_failed:
+            # Outside the handler, so the failed pass's traceback and the
+            # per-batch values its frame collected are no longer referenced; a
+            # full collection frees any held in a cycle.
+            collect_pass_garbage()
+
+    def _construct(self, batch_frame: Frame, *, reform_system):
+        return _construct_post_export_engine(
+            self._microsimulation_cls,
+            self._dataset_from_frame(batch_frame),
+            reform_system=reform_system,
         )
 
     def _assert_reform_keeps_baseline_responses(
         self, reform_system, key: PostExportKey, *, label: str
     ) -> None:
-        """Refuse a reform that moves a behavioral-response parameter.
-
-        A batch reform engine has no ``baseline`` branch, so policyengine-us
-        scores its labor-supply and capital-gains responses as 0. A whole-file
-        reform engine has one and scores them from these parameters, as 0 at
-        the engine's zero default elasticities. The guard requires these
-        parameters to stay at baseline before building a batch reform engine.
-        """
-        moved = _moved_behavioral_response_parameters(
+        """Refuse a reform that moves a behavioral-response parameter
+        (``_refuse_moved_behavioral_responses``)."""
+        _refuse_moved_behavioral_responses(
             reform_system,
             self._microsimulation_cls.default_tax_benefit_system_instance,
-            key[1],
+            key,
+            label=label,
         )
-        if moved:
-            raise RuntimeError(
-                f"Post-export scoring ({label}) refuses a reform that sets "
-                f"behavioral-response parameters off baseline at {key[1]}: "
-                f"{', '.join(moved)}. Batch reform engines carry no baseline "
-                "branch, so policyengine-us would score these responses as zero "
-                "(microcosm#956)."
-            )
 
     def _score(
         self,
@@ -5891,9 +6696,6 @@ class _HouseholdBatchedPostExportScorer:
         """
         batches = self._batches()
         batched = len(batches) > 1
-        watched = _post_export_watched_variables(
-            batched=batched, reform=reform_system is not None
-        )
         if batched:
             print(
                 f"Scoring post-export {label} ({len(keys)} key(s)) in "
@@ -5901,63 +6703,279 @@ class _HouseholdBatchedPostExportScorer:
                 "households.",
                 flush=True,
             )
-        parts: dict[PostExportKey, list[tuple[np.ndarray, np.ndarray]]] = {
-            key: [] for key in keys
-        }
         sweep = _WorkCounter(
             stage_id="post_export_scoring",
             unit="scoring_batch",
             total=len(batches),
             outer=outer,
         )
-        for batch, batch_frame in enumerate(batches, start=1):
-            with _automatic_gc_suspended():
-                simulation = self._construct(batch_frame, reform_system=reform_system)
-                try:
-                    known_at_load = _engine_known_periods(simulation, watched)
-                    engine = _AscendingPeriodEngine(simulation, label=label)
-                    for key in keys:
-                        parts[key].append(
-                            _post_export_values_and_weights(engine.calculate(key), key)
-                        )
-                    # Before the release below drops the engine's holders.
-                    _assert_post_export_scoring_is_batch_invariant(
-                        simulation,
-                        watched,
-                        known_at_load,
-                        label=label,
-                        batched=batched,
-                        reform=reform_system is not None,
-                    )
-                finally:
-                    # microcosm#456: free this batch engine's array mass by
-                    # refcount before the next batch builds its own, also
-                    # when a key raises.
-                    release_engine_simulation(simulation)
-                del simulation, engine
-            _collect_batch_garbage()
-            sweep.advance(pass_name=label, batch=batch, batches=len(batches))
-        _collect_family_garbage()
+        parts = _score_post_export_batches(
+            batches,
+            range(len(batches)),
+            keys,
+            label=label,
+            construct=self._construct,
+            reform_system=reform_system,
+            batched=batched,
+            advance=lambda position: sweep.advance(
+                pass_name=label, batch=position + 1, batches=len(batches)
+            ),
+        )
         return {
             key: _concatenate_post_export_parts(key_parts)
             for key, key_parts in parts.items()
         }
 
 
+def _post_export_error_text(error: BaseException) -> str:
+    """``"<class name>: <message>"``, or the class name alone when the
+    message cannot be formatted."""
+    try:
+        return f"{type(error).__name__}: {error}"
+    except Exception:
+        return type(error).__name__
+
+
+def _exception_chain(error: BaseException) -> Iterator[BaseException]:
+    """``error`` and every exception it was raised from or while handling,
+    each once."""
+    pending, seen = [error], set()
+    while pending:
+        linked = pending.pop()
+        if id(linked) in seen:
+            continue
+        seen.add(id(linked))
+        yield linked
+        pending.extend(
+            chained
+            for chained in (linked.__cause__, linked.__context__)
+            if chained is not None
+        )
+
+
+def _raised_while_interrupted(error: BaseException) -> bool:
+    """Whether ``error`` was raised from, or while handling, an interrupt
+    (``KeyboardInterrupt``, or SIGTERM's ``BuildTerminatedError``)."""
+    return any(
+        isinstance(linked, KeyboardInterrupt) for linked in _exception_chain(error)
+    )
+
+
+def _without_traceback_frames(
+    error: BaseException,
+    *,
+    note: str,
+    callers_exception: BaseException | None = None,
+) -> BaseException:
+    """``error``, kept to raise later, holding no frames of the pass it ended.
+
+    Its formatted traceback, with those of the exceptions it was raised from
+    or while handling, is added as a note after ``note`` (a short note says
+    so if formatting runs out of memory). Then the traceback of ``error`` and
+    of each exception in its chain is dropped, except ``callers_exception``,
+    the exception the caller was handling when the pass ran, and that
+    exception's own chain, which are left unchanged. The links stay, so the
+    build's run outcome still reads the chain (a MemoryError). An error raised
+    later inside a handler gets that handler's exception as its context in
+    place of its own, as Python sets it; no stage is opened inside one.
+    Exception attributes, such as ``AttributeError.obj``, are kept.
+    """
+    try:
+        formatted = "".join(traceback.format_exception(error))
+    except MemoryError:
+        formatted = "(Its traceback could not be formatted: out of memory.)\n"
+    error.add_note(note + "\n" + formatted)
+    pending, seen = [error], set()
+    while pending:
+        linked = pending.pop()
+        if linked is callers_exception or id(linked) in seen:
+            continue
+        seen.add(id(linked))
+        linked.__traceback__ = None
+        pending.extend(
+            chained
+            for chained in (linked.__cause__, linked.__context__)
+            if chained is not None
+        )
+    return error
+
+
+def _construct_post_export_engine(microsimulation_cls, dataset, *, reform_system):
+    """One batch engine, for the serial scorer and pool workers alike.
+
+    A reform engine gets the reform's system alone, not ``reform=`` as well.
+    Given both, policyengine-us 2.2.1 clones the supplied system on every
+    construction (``SPMSimulationMixin._prepare_spm_system`` ->
+    ``clone_spm_system``: the whole parameter tree rebuilt and every variable
+    deep-copied, so each batch starts on cold caches), core applies the reform
+    again to the clone, and core adds a ``baseline`` branch whose holders copy
+    every input array. Given the system alone it shares the system's policy
+    (``share_spm_policy``). ``POST_EXPORT_BASELINE_BRANCH_READERS`` and
+    ``POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS`` list formulas that read the
+    baseline branch, and the scorer guards those uses.
+    """
+    if reform_system is None:
+        return microsimulation_cls(dataset=dataset, spm=dict(US_RELEASE_SPM_SELECTION))
+    return microsimulation_cls(
+        tax_benefit_system=reform_system,
+        dataset=dataset,
+        spm=dict(US_RELEASE_SPM_SELECTION),
+    )
+
+
+def _post_export_reform_pass_label(consumer: str, keys: Sequence[PostExportKey]) -> str:
+    """A reform pass's name in errors and progress, serial or pooled."""
+    return f"{consumer} reform " + ", ".join(
+        f"{variable}@{period}" for variable, period, _ in keys
+    )
+
+
+def _score_post_export_batches(
+    batches: Sequence[Frame],
+    positions: Iterable[int],
+    keys: Sequence[PostExportKey],
+    *,
+    label: str,
+    construct: Callable[..., Any],
+    reform_system,
+    batched: bool,
+    advance: Callable[[int], None] | None = None,
+) -> dict[PostExportKey, list[tuple[np.ndarray, np.ndarray]]]:
+    """Score ``keys`` on one engine per batch at ``positions``, in that order.
+
+    The serial scorer's pass (``_HouseholdBatchedPostExportScorer._score``)
+    and a pool worker's (``_PostExportWorker``) both run this, so a key's
+    values for a batch come from the same engine construction and the same
+    calls in either. Each engine computes the keys in their order (ascending
+    periods), refuses the formulas batching would score wrongly, and is
+    released before the next batch is read. ``batched`` says whether the H5
+    has more than one batch, whichever of its batches are scored here.
+    Returns each key's ``(values, weights)`` per batch, in batch order;
+    ``advance(position)`` runs after each batch.
+    """
+    watched = _post_export_watched_variables(
+        batched=batched, reform=reform_system is not None
+    )
+    parts: dict[PostExportKey, list[tuple[np.ndarray, np.ndarray]]] = {
+        key: [] for key in keys
+    }
+    for position in positions:
+        # Read by position: ``enumerate`` keeps its last item, so the
+        # previous batch's frame would stay alive while the next is read.
+        batch_frame = batches[position]
+        with automatic_gc_suspended():
+            simulation = construct(batch_frame, reform_system=reform_system)
+            # The engine holds its own copy of the batch; the frame read from
+            # the batch's file is freed before the next one is read.
+            del batch_frame
+            try:
+                known_at_load = _engine_known_periods(simulation, watched)
+                engine = _AscendingPeriodEngine(simulation, label=label)
+                for key in keys:
+                    parts[key].append(
+                        _post_export_values_and_weights(engine.calculate(key), key)
+                    )
+                # Before the release below drops the engine's holders.
+                _assert_post_export_scoring_is_batch_invariant(
+                    simulation,
+                    watched,
+                    known_at_load,
+                    label=label,
+                    batched=batched,
+                    reform=reform_system is not None,
+                )
+            finally:
+                # microcosm#456: free this batch engine's array mass by
+                # refcount before the next batch builds its own, also when a
+                # key raises.
+                release_engine_simulation(simulation)
+            del simulation, engine
+        collect_batch_garbage()
+        if advance is not None:
+            advance(position)
+    collect_pass_garbage()
+    return parts
+
+
+def _refuse_moved_behavioral_responses(
+    reform_system, baseline_system, key: PostExportKey, *, label: str
+) -> None:
+    """Refuse a reform that moves a behavioral-response parameter.
+
+    A batch reform engine has no ``baseline`` branch, so policyengine-us
+    scores its labor-supply and capital-gains responses as 0. A whole-file
+    reform engine has one and scores them from these parameters, as 0 at the
+    engine's zero default elasticities. The guard requires these parameters
+    to stay at baseline before building a batch reform engine.
+    """
+    moved = _moved_behavioral_response_parameters(
+        reform_system, baseline_system, key[1]
+    )
+    if moved:
+        raise RuntimeError(
+            f"Post-export scoring ({label}) refuses a reform that sets "
+            f"behavioral-response parameters off baseline at {key[1]}: "
+            f"{', '.join(moved)}. Batch reform engines carry no baseline "
+            "branch, so policyengine-us would score these responses as zero "
+            "(microcosm#956)."
+        )
+
+
+def _post_export_dataset(batch_frame: Frame):
+    """The dataset a batch engine scores (``_HouseholdBatchedPostExportScorer``).
+
+    Consumer plans read years after PERIOD (reform validation reaches past
+    2025), so the scorer keeps the engine's projection: it does not ask for
+    PERIOD alone.
+    """
+    return _dataset_from_frame(batch_frame, assert_no_formula_owned_columns=False)
+
+
 def _open_post_export_scorer(
-    plan: _PostExportScoringPlan, dataset_path: Path
+    plan: _PostExportScoringPlan,
+    dataset_path: Path,
+    *,
+    batch_parent: Path | None = None,
+    pooling: _PostExportPooling | None = None,
 ) -> _HouseholdBatchedPostExportScorer | None:
-    """Open the scorer the plan recorded before export, or None if no stage runs."""
+    """Open the scorer the plan recorded before export, or None if no stage runs.
+
+    With ``pooling`` the scorer runs the baseline passes in this process and
+    the plan's recorded reform passes in the shared worker pool
+    (``_PooledPostExportScorer``); without it, every pass runs in this
+    process. The scorer keeps its household batch files in a new
+    directory of its own inside ``batch_parent`` (the system's temporary
+    directory without one).
+    """
     if plan.error is not None:
         raise RuntimeError(
             f"The post-export scoring plan was not built before export: {plan.error}"
         )
     if not plan.baseline_plans:
         return None
+    if pooling is not None:
+        missing = sorted(set(plan.baseline_plans) - set(plan.consumer_requests))
+        if missing:
+            raise RuntimeError(
+                "Pooled post-export scoring needs every consumer's recorded "
+                f"requests; the plan holds none for {', '.join(missing)}."
+            )
+        return _PooledPostExportScorer(
+            dataset_path,
+            maximum_microsim_batch_size=plan.maximum_batch_size,
+            batch_parent=batch_parent,
+            expected_n_households=plan.n_households,
+            consumer_requests={
+                name: plan.consumer_requests[name] for name in plan.baseline_plans
+            },
+            pooling=pooling,
+        )
     return _HouseholdBatchedPostExportScorer(
         dataset_path,
         maximum_microsim_batch_size=plan.maximum_batch_size,
+        batch_parent=batch_parent,
         expected_n_households=plan.n_households,
+        baseline_plans=plan.baseline_plans,
     )
 
 
@@ -5978,6 +6996,54 @@ def _close_post_export_scorer(
         return None
     scorer.close()
     return scorer.dataset_sha256
+
+
+def _close_post_export_scorer_after_error(
+    scorer: _HouseholdBatchedPostExportScorer | None,
+) -> None:
+    """Close the scorer after an error that stops certification.
+
+    A pooled scorer kills the workers still running a unit and tells idle
+    ones to exit (killing any that has not within 10 seconds); every scorer
+    removes its batch files. ``close()`` removes them last, so they are
+    removed again here: after a close that failed before that step, they are
+    still removed now rather than when the process exits (after one that
+    succeeded, this does nothing). An ``Exception`` from closing or from that
+    removal is printed, not raised (nor is one from printing it), so the
+    error that stopped certification is the one raised. An interrupt while
+    closing (Ctrl-C, or a first SIGTERM) is raised instead, with that error
+    as its context, once the batch files are removed.
+    """
+    if scorer is None:
+        return
+    try:
+        scorer.close()
+    except Exception as close_error:
+        _print_post_export_scorer_warning(
+            "could not close the post-export scorer after an error", close_error
+        )
+    finally:
+        try:
+            scorer._remove_batch_files()
+        except Exception as removal_error:
+            _print_post_export_scorer_warning(
+                "could not remove the post-export batch files after an error",
+                removal_error,
+            )
+
+
+def _print_post_export_scorer_warning(message: str, error: Exception) -> None:
+    """Print ``message`` and ``error`` to standard error, raising nothing."""
+    try:
+        detail = f"{type(error).__name__}: {error}"
+    except Exception:
+        # Its text cannot be made; its class still names it.
+        detail = type(error).__name__
+    try:
+        print(f"warning: {message}: {detail}", file=sys.stderr)
+    except Exception:
+        # Standard error is gone too; the first error is still raised.
+        pass
 
 
 class _PostExportConsumer:
@@ -6004,16 +7070,14 @@ class _PostExportConsumer:
         self.reform_passes = 0
         self.planned_reform_passes = planned_reform_passes
         self.reform_systems = 0
-        self._baseline = (
-            scorer._score(baseline_plan, label=f"{name} baseline plan")
-            if baseline_plan
-            else {}
+        self._baseline, self.baseline_from_merged_pass = scorer._baseline_for(
+            name, baseline_plan
         )
 
     def simulate(self, reform):
         if reform is None:
             return _PlannedPostExportBaseline(self)
-        return _BatchedPostExportReform(self, reform)
+        return self._scorer._open_reform_for(self, reform)
 
     def record(self) -> dict[str, object]:
         scorer = self._scorer
@@ -6041,22 +7105,30 @@ class _PostExportConsumer:
                 "baseline request, so nothing is scored off-plan."
             ) from None
 
-    def _reform_values(self, reform_system, key: PostExportKey):
-        label = f"{self.name} reform {key[0]}@{key[1]}"
-        self._scorer._assert_reform_keeps_baseline_responses(
-            reform_system, key, label=label
+    def _reform_values(
+        self, reform_system, keys: tuple[PostExportKey, ...]
+    ) -> dict[PostExportKey, _PostExportValues]:
+        """One batched reform pass over ``keys`` (ascending period order)."""
+        label = _post_export_reform_pass_label(self.name, keys)
+        checked_periods: set[int] = set()
+        for key in keys:
+            if key[1] not in checked_periods:
+                checked_periods.add(key[1])
+                self._scorer._assert_reform_keeps_baseline_responses(
+                    reform_system, key, label=label
+                )
+        outer = self._count_reform_pass()
+        return self._scorer._score(
+            keys, label=label, reform_system=reform_system, outer=outer
         )
+
+    def _count_reform_pass(self) -> OuterProgress | None:
+        """Count one reform pass; return its place among the planned passes."""
         self.reform_passes += 1
         planned = self.planned_reform_passes
-        outer = (
-            OuterProgress(self.reform_passes, planned, "reform_pass")
-            if planned is not None and self.reform_passes <= planned
-            else None
-        )
-        scored = self._scorer._score(
-            (key,), label=label, reform_system=reform_system, outer=outer
-        )
-        return scored[key]
+        if planned is not None and self.reform_passes <= planned:
+            return OuterProgress(self.reform_passes, planned, "reform_pass")
+        return None
 
 
 class _PlannedPostExportBaseline:
@@ -6070,13 +7142,28 @@ class _PlannedPostExportBaseline:
             _post_export_key(variable, period, map_to)
         )
 
+    def prefetch(self, requests) -> None:
+        """Nothing to score: refuse any request outside the served plan, as
+        ``calculate`` would (the dry run's recorder takes ``prefetch`` too)."""
+        for request in requests:
+            self._consumer._baseline_values(_post_export_key(*request))
+
 
 class _BatchedPostExportReform:
-    """A reformed simulation a consumer sees: each key is one batched pass.
+    """A reformed simulation a consumer sees: each key not yet scored, or each
+    ``prefetch`` of several such keys, is one batched pass.
 
-    The reform's tax-benefit system is built once, on the first key, and
+    The reform's tax-benefit system is built once, on the first pass, and
     handed to every batch engine (microcosm#456). The engines get that system
     alone (see ``_HouseholdBatchedPostExportScorer._construct``).
+
+    Building the system makes policyengine-core add every variable module of
+    it to ``sys.modules`` (about 6,000 entries) under names it never removes;
+    on the eight-household guard fixture they hold about 0.04 GiB per reform.
+    The build opens an ``EngineVariableModuleScope``, which stays open until
+    the scorer hands out its next reform, the consumer finishes or the scorer
+    closes (:meth:`finish`), and then removes those modules. A finished reform
+    refuses further keys.
     """
 
     def __init__(self, consumer: _PostExportConsumer, reform) -> None:
@@ -6084,18 +7171,1166 @@ class _BatchedPostExportReform:
         self._reform = reform
         self._system = None
         self._results: dict[PostExportKey, _PostExportValues] = {}
+        self._rule_modules: EngineVariableModuleScope | None = None
+        self._finished = False
 
     def calculate(self, variable, period=None, map_to=None) -> _PostExportValues:
         key = _post_export_key(variable, period, map_to)
-        if key not in self._results:
-            if self._system is None:
-                scorer = self._consumer._scorer
+        self._score_new((key,))
+        return self._results[key]
+
+    def prefetch(self, requests) -> None:
+        """Score every requested key not yet scored in one batched pass.
+
+        ``requests`` are ``(variable, period)`` or ``(variable, period,
+        map_to)`` tuples. Each batch engine computes them in ascending period
+        order, and later ``calculate`` calls for them are served from the
+        pass. The dry run counts it as one pass
+        (``_RecordingPostExportSimulation.prefetch``).
+        """
+        self._score_new(tuple(_post_export_key(*request) for request in requests))
+
+    def _score_new(self, keys: Sequence[PostExportKey]) -> None:
+        if self._finished:
+            asked = keys[0] if len(keys) == 1 else tuple(keys)
+            raise RuntimeError(
+                f"{self._consumer.name} asked a finished reform for {asked}. A "
+                "post-export consumer scores each reform completely before it "
+                "opens the next one, which finishes and releases the earlier."
+            )
+        new_keys = _ascending_period_plan(
+            key for key in keys if key not in self._results
+        )
+        if not new_keys:
+            return
+        if self._system is None:
+            scorer = self._consumer._scorer
+            rule_modules = EngineVariableModuleScope().open()
+            try:
                 self._system = scorer._microsimulation_cls.default_tax_benefit_system(
                     reform=self._reform
                 )
-                self._consumer.reform_systems += 1
-            self._results[key] = self._consumer._reform_values(self._system, key)
+            except BaseException:
+                rule_modules.close()
+                raise
+            self._rule_modules = rule_modules
+            self._consumer.reform_systems += 1
+        self._results.update(self._consumer._reform_values(self._system, new_keys))
+
+    def finish(self) -> None:
+        """Drop the reform's system and remove the modules its build added."""
+        if self._finished:
+            return
+        self._finished = True
+        self._system = None
+        self._results = {}
+        rule_modules, self._rule_modules = self._rule_modules, None
+        if rule_modules is not None:
+            rule_modules.close()
+
+
+# ---------------------------------------------------------------------------
+# Pooled post-export scoring (tracker task 1.4 · 7)
+# ---------------------------------------------------------------------------
+#
+# The serial scorer runs every pass in its own process, one after another.
+# The pooled scorer (``_PooledPostExportScorer``) runs the baseline passes
+# the same way, then the reform passes in the shared worker pool
+# (``microcosm.build.worker_pool``), and serves each consumer from their
+# results:
+#
+# * The plan's engine-free dry run recorded every request of every consumer
+#   and the reform passes the serial scorer runs for them
+#   (``_PostExportConsumerRequests``).
+# * When the first consumer opens, every baseline pass runs in this process
+#   with the serial scorer's code: the merged baseline plan, and, if that
+#   raises, each consumer's own plan, all before any worker starts
+#   (Anthony's decision of 27 November: each worker's memory cap is sized for
+#   reform passes, and in the 5% export probe a baseline pass over one batch
+#   of 2,000 households went over it on every attempt). Each batch engine is
+#   released before the next, so none is held here while workers run.
+# * The pool then runs one unit per reformed simulation, with every recorded
+#   pass of it over every batch, in the order the consumers run: a worker
+#   builds the reform's rules once for the unit, as the serial scorer builds
+#   them once per reformed simulation.
+# * A worker reads each batch from the scorer's batch file (refusing one
+#   whose bytes changed), builds one engine per batch and scores the pass's
+#   keys on it exactly as the serial scorer does
+#   (``_score_post_export_batches``): ascending periods, the
+#   population-aggregate refusal of a pass over a multi-batch H5, the
+#   baseline-branch refusal and the behavioral-response check. A failure is
+#   returned with the unit, not raised.
+# * The consumers then run in this process, as in the serial path, and build
+#   their own reforms (the smoke check records each list edit's resolved
+#   lists from its own). Each baseline is served the consumer's recorded
+#   plan and refuses any other key. Each reformed simulation must be opened
+#   with the reform the dry run recorded at that place (the consumers'
+#   builders mark each reform with its description) and is served its
+#   recorded passes in order, refusing any other request, so a consumer whose
+#   requests depend on the values it gets back cannot be scored with values
+#   computed for another request or another reform. Each key's parts are
+#   joined in
+#   batch order (``_concatenate_post_export_parts``), so every value, total
+#   and output is byte-identical to the serial scorer's. A pass that failed
+#   in a worker raises an error with the worker's exception's class name and
+#   message when the consumer asks for it, where the serial scorer would
+#   have raised.
+
+
+def _peak_rss_bytes() -> int:
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # ru_maxrss is bytes on macOS and kilobytes on Linux.
+    return int(peak if sys.platform == "darwin" else peak * 1024)
+
+
+def _post_export_unit_failure(
+    stage: str, error: BaseException
+) -> PostExportUnitFailure:
+    return PostExportUnitFailure.from_exception(
+        stage, error, batch_file_error=isinstance(error, PostExportBatchFileError)
+    )
+
+
+class PostExportPoolStoppedError(WorkerPoolError):
+    """Pooled post-export scoring stopped earlier, so this request is not
+    served. The error it stopped on is the cause.
+
+    Either scoring could not start, and every later stage is refused: a
+    baseline pass in the certifying process stopped (a changed batch file,
+    an interrupt) or the pool could not be built. Or the pool's workers
+    stopped serving (none could start, or the scorer closed), and every later
+    request that needs them is refused; baseline values scored in the
+    certifying process are still served.
+
+    A ``WorkerPoolError``, so the held-out reports stop certification on it,
+    as on the pool failure itself, instead of recording a measurement as
+    unavailable.
+    """
+
+
+#: The SHA-256 of the release tool's bytes this process runs. Each pool worker
+#: refuses to start with a tool whose bytes differ (``release_tool``), so a
+#: file changed while a run is under way cannot mix two versions' results.
+#: The export probe executes the bytes it hashed (``__loaded_sha256__``).
+_RELEASE_TOOL_SHA256 = (
+    globals().get("__loaded_sha256__")
+    or hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+)
+
+
+class _PostExportWorkerTracebackError(Exception):
+    """The traceback of an exception a pool worker returned."""
+
+    def __str__(self) -> str:
+        return f"in a pool worker:\n{self.args[0]}"
+
+
+def _raise_post_export_worker_failure(failure: PostExportUnitFailure):
+    """Raise what a worker's pass raised, chained to the worker's traceback.
+
+    A changed or unreadable batch file raises this tool's own
+    :class:`PostExportBatchFileError`, which the held-out reports re-raise.
+    """
+    if failure.batch_file_error:
+        error: BaseException = PostExportBatchFileError(failure.message)
+    else:
+        error = failure.exception()
+    raise error from _PostExportWorkerTracebackError(failure.traceback)
+
+
+class _PostExportWorker:
+    """A pool worker's side of pooled post-export scoring.
+
+    The pool's initializer (``start_post_export_worker``) builds one in each
+    worker from the batch files the parent's scorer wrote; each unit is then
+    one :meth:`score`. ``microsimulation_cls``, ``dataset_from_frame`` and
+    ``reform_builder`` are policyengine-us's ``Microsimulation``,
+    :func:`_post_export_dataset` and ``build_post_export_reform`` unless the
+    parent passed others (tests do).
+    """
+
+    def __init__(
+        self,
+        batch_files: Sequence[tuple[str, str]],
+        n_batches: int,
+        microsimulation_cls=None,
+        dataset_from_frame=None,
+        reform_builder=None,
+    ) -> None:
+        self._batches = _PostExportBatchFiles.written(batch_files)
+        if len(self._batches) != int(n_batches):
+            raise ValueError(
+                f"A post-export worker got {len(self._batches)} batch files for "
+                f"an H5 of {n_batches} batches."
+            )
+        if microsimulation_cls is None:
+            from policyengine_us import Microsimulation
+
+            microsimulation_cls = Microsimulation
+        self._microsimulation_cls = microsimulation_cls
+        self._dataset_from_frame = dataset_from_frame or _post_export_dataset
+        self._build_reform = reform_builder or build_post_export_reform
+
+    def _construct(self, batch_frame: Frame, *, reform_system):
+        return _construct_post_export_engine(
+            self._microsimulation_cls,
+            self._dataset_from_frame(batch_frame),
+            reform_system=reform_system,
+        )
+
+    def score(self, unit: PostExportUnit) -> PostExportUnitResult:
+        """Run each pass of ``unit``; return its values or its failure.
+
+        A reform unit's rules are built once, before its first pass (whose
+        timing includes them), and the modules their build added are removed
+        when the unit ends. A failure to build them is every pass's failure.
+        """
+        if unit.n_batches != len(self._batches):
+            raise ValueError(
+                f"{unit.describe()} names an H5 of {unit.n_batches} batches; "
+                f"this worker has {len(self._batches)}."
+            )
+        outcomes: list[PostExportPassValues | PostExportUnitFailure] = []
+        timings: list[PostExportPassTiming] = []
+        wall, cpu = time.perf_counter(), time.process_time()
+        system = None
+        rules_failure: PostExportUnitFailure | None = None
+        rule_modules: EngineVariableModuleScope | None = None
+        try:
+            if unit.reform is not None:
+                rule_modules = EngineVariableModuleScope().open()
+                try:
+                    system = self._microsimulation_cls.default_tax_benefit_system(
+                        reform=self._build_reform(unit.reform)
+                    )
+                except MemoryError:
+                    raise
+                except Exception as error:
+                    rules_failure = _post_export_unit_failure("rules", error)
+            for scoring_pass in unit.passes:
+                outcomes.append(
+                    rules_failure
+                    if rules_failure is not None
+                    else self._score_pass(unit, scoring_pass, system)
+                )
+                timings.append(
+                    PostExportPassTiming(
+                        wall_seconds=time.perf_counter() - wall,
+                        cpu_seconds=time.process_time() - cpu,
+                        footprint_bytes=process_memory_bytes(os.getpid()),
+                        peak_rss_bytes=_peak_rss_bytes(),
+                    )
+                )
+                wall, cpu = time.perf_counter(), time.process_time()
+        finally:
+            system = None
+            if rule_modules is not None:
+                rule_modules.close()
+        return PostExportUnitResult(
+            outcomes=tuple(outcomes), timings=tuple(timings), worker_pid=os.getpid()
+        )
+
+    def _score_pass(
+        self, unit: PostExportUnit, scoring_pass: PostExportPass, system
+    ) -> PostExportPassValues | PostExportUnitFailure:
+        label = scoring_pass.label
+        if system is not None:
+            # The serial reform pass checks each of its periods once, in key
+            # order, before it builds a batch engine.
+            try:
+                checked: set[int] = set()
+                for key in scoring_pass.keys:
+                    if key[1] not in checked:
+                        checked.add(key[1])
+                        _refuse_moved_behavioral_responses(
+                            system,
+                            self._microsimulation_cls.default_tax_benefit_system_instance,
+                            key,
+                            label=label,
+                        )
+            except MemoryError:
+                raise
+            except Exception as error:
+                return _post_export_unit_failure("responses", error)
+        try:
+            parts = _score_post_export_batches(
+                self._batches,
+                range(unit.batch_start, unit.batch_stop),
+                scoring_pass.keys,
+                label=label,
+                construct=self._construct,
+                reform_system=system,
+                batched=unit.n_batches > 1,
+            )
+        except MemoryError:
+            raise
+        except Exception as error:
+            return _post_export_unit_failure("scoring", error)
+        return PostExportPassValues(
+            parts=tuple(tuple(parts[key]) for key in scoring_pass.keys)
+        )
+
+
+def _describe_post_export_unit(index: int, unit: PostExportUnit) -> str:
+    return unit.describe()
+
+
+class _PostExportPooling:
+    """How pooled post-export scoring runs.
+
+    ``settings`` are the shared pool's: the most workers, the per-worker
+    memory cap, the replacement interval, the attempts per unit and the
+    environment each worker gets. The scorer starts no more workers than a
+    pool run has units, and adds this process's policyengine-us lock-check
+    record to each worker's environment (``_post_export_worker_settings``).
+    ``chosen_by`` says how the worker count was chosen; the manifests record
+    it with the settings as run metadata.
+
+    ``microsimulation_cls``, ``dataset_from_frame`` and ``reform_builder``
+    replace, in every worker and for the scorer's own checks, the engine, the
+    batch dataset and the reform builder; each must be importable by name in a
+    spawned worker. ``None`` keeps policyengine-us's ``Microsimulation``,
+    :func:`_post_export_dataset` and ``build_post_export_reform``.
+    ``resources`` is the record of the plan the settings came from (the
+    machine's memory and cores, the batch size and each worker's planned
+    peak for it, the budget and the planned peak), which the execution
+    record carries. (A plain class, for the reason
+    :class:`_PostExportScoringPlan` gives.)
+    """
+
+    def __init__(
+        self,
+        settings: WorkerPoolSettings,
+        *,
+        chosen_by: str,
+        microsimulation_cls=None,
+        dataset_from_frame=None,
+        reform_builder=None,
+        resources: Mapping[str, object] | None = None,
+    ) -> None:
+        if not isinstance(settings, WorkerPoolSettings):
+            raise TypeError("Pooled post-export scoring needs WorkerPoolSettings.")
+        if not isinstance(chosen_by, str) or not chosen_by:
+            raise ValueError("Say how the post-export worker count was chosen.")
+        self.settings = settings
+        self.chosen_by = chosen_by
+        self.microsimulation_cls = microsimulation_cls
+        self.dataset_from_frame = dataset_from_frame
+        self.reform_builder = reform_builder
+        self.resources = None if resources is None else dict(resources)
+
+
+def _post_export_pooling_from_environment(
+    environment: Mapping[str, str] = os.environ,
+    *,
+    total_memory_bytes: int | None = None,
+    usable_cores: int | None = None,
+    maximum_batch_size: int | None = None,
+) -> _PostExportPooling | None:
+    """The post-export pool for this machine and ``MICROCOSM_POST_EXPORT_WORKERS``.
+
+    Pooled scoring is the default, with the worker count and limits of
+    ``plan_post_export_workers`` (tracker decision 1.4 · 6, with the memory
+    figures Anthony set), each worker planned for batches of up to
+    ``maximum_batch_size`` households; ``serial`` returns ``None``, which
+    scores in this process. Prints the plan: the workers, the planned peak
+    beside the memory budget, each worker's cap. A value that is not a
+    setting, or a machine too small for one worker, stops the command, which
+    certification and the export probe do before they load the H5.
+    ``total_memory_bytes`` and ``usable_cores`` replace the machine's
+    readings, for tests.
+    """
+    try:
+        plan = plan_post_export_workers(
+            environment,
+            total_memory_bytes=total_memory_bytes,
+            usable_cores=usable_cores,
+            maximum_batch_size=maximum_batch_size,
+        )
+    except PostExportWorkersError as error:
+        raise SystemExit(str(error)) from None
+    print(plan.describe(), flush=True)
+    if plan.serial:
+        return None
+    return _PostExportPooling(
+        plan.pool_settings(), chosen_by=plan.chosen_by, resources=plan.record()
+    )
+
+
+def _recorded_maximum_batch_size(record) -> int | None:
+    """The largest household batch the build recorded in its post-export
+    scoring plan (``--maximum-microsim-batch-size``; ``0`` is the whole file),
+    or ``None`` when its plan could not be built or holds none."""
+    plan = record.payload.get("post_export_scoring_plan")
+    if not isinstance(plan, Mapping) or "error" in plan:
+        return None
+    size = plan.get("maximum_batch_size")
+    return None if isinstance(size, bool) or not isinstance(size, int) else size
+
+
+def _post_export_worker_settings(
+    pooling: _PostExportPooling, *, workers: int
+) -> WorkerPoolSettings:
+    """The pool's settings: at most ``workers`` workers, each handed this
+    process's policyengine-us lock-check record.
+
+    A worker imports the release tool, whose spec bundle checks the
+    policyengine-us lock file (two tax-benefit systems built and the engine's
+    source indexed) unless its parent hands it the record of a check the
+    parent passed (``us_engine_abi_lock_check_environment``). Without one
+    (no attested check ran here), each worker checks the lock file itself.
+    """
+    from microcosm.build.us_runtime.take_up_contract import (
+        us_engine_abi_lock_check_environment,
+    )
+
+    settings = pooling.settings
+    environment = {
+        **(settings.worker_environment or {}),
+        **us_engine_abi_lock_check_environment(),
+    }
+    return dataclasses.replace(
+        settings,
+        workers=max(1, min(settings.workers, int(workers))),
+        worker_environment=environment or None,
+    )
+
+
+class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
+    """Scores every baseline pass in this process and the recorded reform
+    passes in the shared worker pool, and serves each consumer, when it runs
+    again in this process, from the results (see the block comment above).
+
+    ``consumer_requests`` are the plan's records of each consumer's dry run
+    (``_PostExportScoringPlan.consumer_requests``), in the order the
+    consumers run; every one is registered, so the merged baseline pass holds
+    every plan. Only those consumers may be opened, each once, in that order
+    (one that stops early is passed over when the next opens). When the first
+    consumer opens, every baseline pass runs here (:meth:`_score_baselines`)
+    and the pool then starts on the reform units; it stops when the scorer
+    closes. ``pass_timing_listener``, if set, is called with one row per pass
+    a worker ran, as its results arrive (the export probe writes them out).
+    """
+
+    def __init__(
+        self,
+        dataset_path: Path,
+        *,
+        maximum_microsim_batch_size: int | None,
+        consumer_requests: Mapping[str, _PostExportConsumerRequests],
+        pooling: _PostExportPooling,
+        expected_n_households: int | None = None,
+        batch_parent: Path | None = None,
+        load_frame=None,
+    ) -> None:
+        requests = dict(consumer_requests)
+        for name, recorded in requests.items():
+            if not isinstance(recorded, _PostExportConsumerRequests):
+                raise TypeError(
+                    f"{name}: pooled post-export scoring needs the consumer's "
+                    "recorded requests (_PostExportConsumerRequests)."
+                )
+        super().__init__(
+            dataset_path,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            expected_n_households=expected_n_households,
+            batch_parent=batch_parent,
+            microsimulation_cls=pooling.microsimulation_cls,
+            dataset_from_frame=pooling.dataset_from_frame,
+            load_frame=load_frame,
+            baseline_plans={
+                name: recorded.baseline_plan for name, recorded in requests.items()
+            },
+        )
+        self._requests = requests
+        self._pooling = pooling
+        self.pass_timing_listener: Callable[[dict[str, object]], None] | None = None
+        self._pool: WorkerPool | None = None
+        self._started = False
+        self._workers = 0
+        self._units = {"reform": 0}
+        # Each baseline pass run in this process: label, keys, time, error.
+        self._baseline_passes: list[dict[str, object]] = []
+        # After a failed merged pass, each consumer's own baseline values, or
+        # the error its pass raised, until that consumer opens.
+        self._own_baselines: dict[
+            str, dict[PostExportKey, _PostExportValues] | BaseException
+        ] = {}
+        self._stream: Iterator[PostExportUnitResult] | None = None
+        self._stream_units: tuple[PostExportUnit, ...] = ()
+        self._next_unit = 0
+        # Why scoring could not start (a baseline pass here, or building the
+        # pool), or why the pool's workers stopped serving.
+        self._start_failure: BaseException | None = None
+        self._stopped: BaseException | None = None
+        # This process's memory footprint when the pool started, after its
+        # baseline passes (None until then).
+        self._footprint_at_pool_start: int | None = None
+        # The settings the pool was started with, and the reports of the pools
+        # replaced since (a pool closes when a unit fails on every attempt).
+        self._pool_settings: WorkerPoolSettings | None = None
+        self._replaced_reports: list[WorkerPoolReport] = []
+        # The reform units still to be handed back by the current pool, as
+        # positions in ``_stream_units``, and the units that failed on every
+        # attempt, by position, each raised when its consumer asks.
+        self._stream_positions: list[int] = []
+        self._unit_errors: dict[int, WorkerPoolUnitError] = {}
+        # Each reformed simulation whose unit failed on every attempt.
+        self._unfinished_units: dict[tuple[str, int], WorkerPoolUnitError] = {}
+        self._opened: list[str] = []
+        self._simulations_opened: dict[str, int] = {}
+        self._passes_asked: dict[tuple[str, int], int] = {}
+        self._rules_counted: set[tuple[str, int]] = set()
+        # Each pass of a reformed simulation that failed: its keys and its
+        # failure, raised again if the consumer asks for those keys again.
+        self._failed_passes: dict[
+            tuple[str, int],
+            list[tuple[tuple[PostExportKey, ...], PostExportUnitFailure]],
+        ] = {}
+        # The reform unit whose passes are being served: (consumer,
+        # simulation, unit, result).
+        self._serving: tuple[str, int, PostExportUnit, PostExportUnitResult] | None = (
+            None
+        )
+
+    # ---- the baseline passes, in this process -------------------------------
+
+    def _score(
+        self,
+        keys: Sequence[PostExportKey],
+        *,
+        label: str,
+        reform_system=None,
+        outer: OuterProgress | None = None,
+    ) -> dict[PostExportKey, _PostExportValues]:
+        """The serial scorer's pass, which pooled scoring runs here for its
+        baseline passes alone; each is recorded for the execution record."""
+        if reform_system is not None:
+            raise RuntimeError(
+                f"{label}: pooled post-export scoring runs reform passes in its "
+                "workers only."
+            )
+        wall, cpu = time.perf_counter(), time.process_time()
+        error_text: str | None = None
+        try:
+            return super()._score(keys, label=label, outer=outer)
+        except BaseException as error:
+            error_text = _post_export_error_text(error)
+            raise
+        finally:
+            self._baseline_passes.append(
+                {
+                    "label": label,
+                    "keys": len(keys),
+                    "wall_seconds": round(time.perf_counter() - wall, 3),
+                    "cpu_seconds": round(time.process_time() - cpu, 3),
+                    "error": error_text,
+                }
+            )
+
+    def _score_baselines(self) -> None:
+        """Score every registered baseline plan here, before any worker starts.
+
+        As the serial scorer does: one merged pass over every registered
+        plan, and if it raises, each consumer's own pass. The serial scorer
+        runs a consumer's own pass when that consumer opens; here every one
+        runs now, in the consumers' order, so no baseline engine is built in
+        this process while workers run (each worker's cap is sized for reform
+        passes, and the plan gives this process 6 GiB while they run). A
+        consumer's own pass that raises is kept, with its traceback as a note
+        and without its frames, and raised when that consumer opens; a refused
+        batch file, or an error raised while the build is being interrupted
+        or terminated, propagates at once.
+        """
+        if not self._unserved_baseline_plans:
+            return
+        # What the caller is handling, if anything: left as it is.
+        callers_exception = sys.exception()
+        self._run_merged_baseline_pass()
+        if not self._merged_baseline_failed:
+            return
+        for name, plan in self._unserved_baseline_plans.items():
+            try:
+                self._own_baselines[name] = self._score(
+                    plan, label=f"{name} baseline plan"
+                )
+            except PostExportBatchFileError:
+                raise
+            except Exception as error:
+                if _raised_while_interrupted(error):
+                    # The build is stopping: no later stage's pass runs.
+                    raise
+                self._own_baselines[name] = _without_traceback_frames(
+                    error,
+                    note="Raised by its own baseline pass in the certifying "
+                    "process, before the worker pool started:",
+                    callers_exception=callers_exception,
+                )
+            # Outside the handler: after a failed pass, a full collection
+            # frees what its frames held in a cycle.
+            collect_pass_garbage()
+
+    # ---- the pool ----------------------------------------------------------
+
+    def _reform_units(self, consumer: str) -> tuple[PostExportUnit, ...]:
+        recorded = self._requests[consumer]
+        return tuple(
+            PostExportUnit(
+                consumer=consumer,
+                reformed_simulation=simulation,
+                reform=recorded.reforms[simulation],
+                passes=tuple(
+                    PostExportPass(
+                        label=_post_export_reform_pass_label(consumer, keys), keys=keys
+                    )
+                    for keys in recorded.passes_of(simulation)
+                ),
+                batch_start=0,
+                batch_stop=self.n_batches,
+                n_batches=self.n_batches,
+            )
+            for simulation in recorded.simulations
+        )
+
+    def _start(self) -> None:
+        """Score every baseline pass here, then start the pool on the reform
+        units.
+
+        A start that failed is not tried again: every later consumer is
+        refused with :class:`PostExportPoolStoppedError`. A pool that stops
+        later refuses only what needs it (:meth:`_take`); the baseline values
+        scored here are still served.
+        """
+        if self._start_failure is not None:
+            raise PostExportPoolStoppedError(
+                "Pooled post-export scoring could not start; nothing is served."
+            ) from self._start_failure
+        if self._started:
+            return
+        self._batches()
+        self._started = True
+        try:
+            self._score_baselines()
+            self._start_pool()
+        except BaseException as error:
+            self._start_failure = error
+            raise
+
+    def _new_pool(self) -> WorkerPool:
+        """A pool with this scorer's settings; a pool it replaces (closed by a
+        unit that failed on every attempt) leaves its report behind."""
+        pooling = self._pooling
+        if self._pool is not None:
+            self._pool.close()
+            self._replaced_reports.append(self._pool.report())
+        if self._pool_settings is None:
+            self._pool_settings = _post_export_worker_settings(
+                pooling, workers=self._workers
+            )
+        return WorkerPool(
+            self._pool_settings,
+            unit_function=score_post_export_unit,
+            initializer=start_post_export_worker,
+            initargs=(
+                __name__,
+                str(Path(__file__).resolve()),
+                _RELEASE_TOOL_SHA256,
+                self._batches().files,
+                self.n_batches,
+                pooling.microsimulation_cls,
+                pooling.dataset_from_frame,
+                pooling.reform_builder,
+            ),
+            describe_unit=_describe_post_export_unit,
+        )
+
+    def _start_pool(self) -> None:
+        """Start the pool on one unit per reformed simulation, in the order
+        the consumers run; a plan that opens no reform starts no pool."""
+        reform_units = tuple(
+            unit for name in self._requests for unit in self._reform_units(name)
+        )
+        self._units = {"reform": len(reform_units)}
+        if not reform_units:
+            return
+        self._workers = min(self._pooling.settings.workers, len(reform_units))
+        self._footprint_at_pool_start = process_memory_bytes(os.getpid())
+        self._pool = self._new_pool()
+        self._stream_units = reform_units
+        self._stream_positions = list(range(len(reform_units)))
+        self._stream = self._pool.map(reform_units)
+
+    def _report_timing(
+        self, unit: PostExportUnit, result: PostExportUnitResult
+    ) -> None:
+        listener = self.pass_timing_listener
+        if listener is None:
+            return
+        for scoring_pass, timing, outcome in zip(
+            unit.passes, result.timings, result.outcomes, strict=True
+        ):
+            listener(
+                {
+                    "label": scoring_pass.label,
+                    "keys": len(scoring_pass.keys),
+                    "reform": unit.reform is not None,
+                    "batches": unit.batch_stop - unit.batch_start,
+                    "batch_start": unit.batch_start,
+                    "worker_pid": result.worker_pid,
+                    "failed": isinstance(outcome, PostExportUnitFailure),
+                    "wall_seconds": round(timing.wall_seconds, 3),
+                    "cpu_seconds": round(timing.cpu_seconds, 3),
+                    "footprint_bytes": timing.footprint_bytes,
+                    "peak_rss_bytes": timing.peak_rss_bytes,
+                }
+            )
+
+    def _take(self, consumer: str, simulation: int):
+        """The next run of reform units for ``(consumer, simulation)``, each
+        with its result, or with the ``WorkerPoolUnitError`` of a unit that
+        failed on every attempt.
+
+        Units of a consumer opened before this one, which stopped before
+        asking for them, are passed over. Any other unit in the way means the
+        consumer asked out of its recorded order, which is refused.
+        """
+        if self._stopped is not None:
+            raise PostExportPoolStoppedError(
+                f"{consumer}: pooled post-export scoring stopped earlier, so "
+                "nothing more that needs its workers is served."
+            ) from self._stopped
+        taken: list[tuple[PostExportUnit, PostExportUnitResult]] = []
+        while self._next_unit < len(self._stream_units):
+            unit = self._stream_units[self._next_unit]
+            ours = unit.consumer == consumer and unit.reformed_simulation == simulation
+            if not ours and (taken or unit.consumer == consumer):
+                break
+            if not ours and unit.consumer not in self._opened:
+                break
+            index = self._next_unit
+            self._next_unit += 1
+            try:
+                result = self._result_of(index)
+            except WorkerPoolUnitError as error:
+                if ours:
+                    # This consumer's own unit failed on every attempt: the
+                    # caller raises it in the order the serial scorer would
+                    # have reached it.
+                    taken.append((unit, error))
+                # Otherwise a unit of a consumer that stopped before asking.
+                continue
+            except BaseException as error:
+                # The pool cannot go on (a worker could not start, the scorer
+                # closed): nothing after this can be served.
+                self._stopped = error
+                raise
+            self._report_timing(unit, result)
+            if ours:
+                taken.append((unit, result))
+        if not taken:
+            raise RuntimeError(
+                f"{consumer} asked for its reformed simulation {simulation} out "
+                "of the order its engine-free dry run recorded; pooled "
+                "post-export scoring serves each consumer its recorded requests "
+                "in that order."
+            )
+        return taken
+
+    def _result_of(self, index: int) -> PostExportUnitResult:
+        """The result of the reform unit at ``index``, the next one due.
+
+        Workers run ahead of the consumers, and the pool stops a run as soon
+        as any unit in flight has failed on every attempt, which may be a
+        later consumer's. That unit's error is kept and raised when its own
+        consumer asks for it; the units from ``index`` on, without it, go on
+        in a fresh pool, as the serial scorer would score them.
+        """
+        error = self._unit_errors.pop(index, None)
+        if error is not None:
+            raise error
+        try:
+            return next(self._stream)
+        except WorkerPoolUnitError as failed_unit:
+            failed = self._stream_positions[failed_unit.unit_index]
+            # A copy without the traceback: the raised error's frames hold
+            # the stopped run's finished results, which the fresh pool
+            # computes again.
+            kept = WorkerPoolUnitError(
+                str(failed_unit),
+                unit_index=failed,
+                label=failed_unit.label,
+                causes=failed_unit.causes,
+            )
+            kept.__cause__ = failed_unit.__cause__
+            self._unit_errors[failed] = kept
+            del failed_unit
+        self._stream_positions = [
+            position
+            for position in range(index, len(self._stream_units))
+            if position not in self._unit_errors
+        ]
+        if self._stream_positions:
+            self._pool = self._new_pool()
+            self._stream = self._pool.map(
+                [self._stream_units[position] for position in self._stream_positions]
+            )
+        else:
+            # Nothing left to run: an empty generator, which close() accepts.
+            self._stream = (result for result in ())
+        return self._result_of(index)
+
+    # ---- consumers ---------------------------------------------------------
+
+    def open_consumer(
+        self,
+        name: str,
+        baseline_plan: Sequence[PostExportKey],
+        planned_reform_passes: int | None = None,
+    ) -> _PostExportConsumer:
+        if name not in self._requests:
+            raise ValueError(
+                f"{name} has no recorded requests; pooled post-export scoring "
+                "serves only the consumers whose dry run the plan recorded."
+            )
+        if name in self._opened:
+            raise ValueError(
+                f"{name} was opened on this scorer already; pooled post-export "
+                "scoring serves each recorded consumer once."
+            )
+        self._batches()
+        self._opened.append(name)
+        self._start()
+        return super().open_consumer(
+            name, baseline_plan, planned_reform_passes=planned_reform_passes
+        )
+
+    def finish_consumer(self, scoring: _PostExportConsumer) -> dict[str, object]:
+        if scoring._scorer is self and scoring.name not in self.consumer_records:
+            recorded = self._requests[scoring.name]
+            unasked = [
+                simulation
+                for simulation in recorded.simulations
+                if self._passes_asked.get((scoring.name, simulation), 0)
+                != len(recorded.passes_of(simulation))
+            ]
+            if unasked:
+                raise RuntimeError(
+                    f"{scoring.name} finished without asking reformed "
+                    f"simulation(s) {unasked} for every pass its engine-free dry "
+                    "run recorded; pooled post-export scoring serves each "
+                    "consumer its recorded requests only, so a consumer must ask "
+                    "for the same keys whatever values it gets back."
+                )
+        return super().finish_consumer(scoring)
+
+    def _baseline_for(
+        self, name: str, baseline_plan: tuple[PostExportKey, ...]
+    ) -> tuple[dict[PostExportKey, _PostExportValues], bool]:
+        if (
+            not baseline_plan
+            or self._registered_baseline_plans.get(name) != baseline_plan
+        ):
+            # Nothing to score, or a plan other than the registered one, which
+            # the serial scorer's check refuses.
+            return super()._baseline_for(name, baseline_plan)
+        if not self._merged_baseline_failed:
+            if (
+                self._merged_baseline is None
+                or name not in self._unserved_baseline_plans
+            ):
+                raise RuntimeError(
+                    f"{name}: the merged baseline pass holds no values for it; "
+                    "pooled post-export scoring scores no baseline pass after "
+                    "its workers start."
+                )
+            # The merged pass's values, served as the serial scorer serves them.
+            return super()._baseline_for(name, baseline_plan)
+        # The merged pass failed: the consumer's own pass, scored before the
+        # pool started.
+        if name not in self._own_baselines:
+            raise RuntimeError(
+                f"{name}: no baseline pass of its own was scored before the pool "
+                "started; pooled post-export scoring scores no baseline pass "
+                "after its workers start."
+            )
+        outcome = self._own_baselines.pop(name)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome, False
+
+    def _open_reform_for(self, consumer: _PostExportConsumer, reform):
+        """Hand ``consumer`` its next reformed simulation, if it is the reform
+        the dry run recorded at that place.
+
+        The consumer builds its reform with its own builder, which marks it
+        with the description it was built from; served by its place alone, a
+        consumer that opened its reforms in another order would get the
+        values of another reform.
+        """
+        self._finish_open_reform()
+        name = consumer.name
+        simulation = self._simulations_opened.get(name, 0)
+        self._simulations_opened[name] = simulation + 1
+        opened = self._requests[name].opened_reforms
+        if simulation >= len(opened):
+            raise RuntimeError(
+                f"{name} opened more reformed simulations than its engine-free "
+                f"dry run recorded ({len(opened)}); pooled post-export scoring "
+                "serves the recorded requests only."
+            )
+        described = reform_description(reform)
+        if described is None:
+            raise RuntimeError(
+                f"{name} opened reformed simulation {simulation} with a reform that "
+                "carries no description of what it was built from; pooled "
+                "post-export scoring checks each reform against the one its "
+                "dry run recorded, so the consumer's own builder must build it."
+            )
+        if described != opened[simulation]:
+            raise RuntimeError(
+                f"{name} opened reformed simulation {simulation} with a reform other "
+                "than the one its engine-free dry run recorded there; pooled "
+                "post-export scoring would serve it another reform's values, so "
+                "a consumer must open the same reforms in the same order whatever "
+                "values it gets back."
+            )
+        self._open_reform = _PooledPostExportReform(consumer, simulation)
+        return self._open_reform
+
+    def _reform_pass(
+        self,
+        consumer: _PostExportConsumer,
+        simulation: int,
+        keys: tuple[PostExportKey, ...],
+    ) -> dict[PostExportKey, _PostExportValues]:
+        """Serve one reform pass of a consumer's reformed simulation.
+
+        It must be the next pass the dry run recorded for that simulation.
+        The consumer's counts move as the serial scorer's do: a reform system
+        once its rules are built, then a reform pass once its
+        behavioral-response check passes.
+        """
+        name = consumer.name
+        recorded = self._requests[name].passes_of(simulation)
+        asked = self._passes_asked.get((name, simulation), 0)
+        failure = next(
+            (
+                failed
+                for failed_keys, failed in self._failed_passes.get(
+                    (name, simulation), ()
+                )
+                if failed_keys == tuple(keys)
+            ),
+            None,
+        )
+        if failure is not None:
+            # The serial scorer runs a failed pass again when it is asked
+            # again, and its rules were built already. (A request for some of
+            # a failed pass's keys is a pass the dry run did not record, and
+            # is refused below.)
+            if failure.stage == "rules":
+                _raise_post_export_worker_failure(failure)
+            if failure.stage != "responses":
+                consumer._count_reform_pass()
+            _raise_post_export_worker_failure(failure)
+        if asked >= len(recorded) or recorded[asked] != tuple(keys):
+            requested = ", ".join(
+                f"{variable}@{period}" for variable, period, _ in keys
+            )
+            raise RuntimeError(
+                f"{name} asked reformed simulation {simulation} for {requested}, "
+                "which is not the next reform pass its engine-free dry run "
+                "recorded. Pooled post-export scoring scores only the recorded "
+                "requests, so a consumer must ask for the same keys whatever "
+                "values it gets back."
+            )
+        unfinished = self._unfinished_units.get((name, simulation))
+        if unfinished is not None:
+            raise unfinished
+        if asked == 0:
+            [(unit, result)] = self._take(name, simulation)
+            if isinstance(result, WorkerPoolUnitError):
+                # Kept, so asking again raises it again.
+                self._unfinished_units[(name, simulation)] = result
+                raise result
+            self._serving = (name, simulation, unit, result)
+        serving = self._serving
+        if serving is None or serving[:2] != (name, simulation):
+            raise RuntimeError(
+                f"{name}: reformed simulation {simulation}'s results are no "
+                "longer held."
+            )
+        unit, result = serving[2], serving[3]
+        self._passes_asked[(name, simulation)] = asked + 1
+        if asked + 1 == len(recorded):
+            self._serving = None
+        outcome = result.outcomes[asked]
+        failed = isinstance(outcome, PostExportUnitFailure)
+        if failed:
+            self._failed_passes.setdefault((name, simulation), []).append(
+                (tuple(keys), outcome)
+            )
+        if failed and outcome.stage == "rules":
+            _raise_post_export_worker_failure(outcome)
+        if (name, simulation) not in self._rules_counted:
+            self._rules_counted.add((name, simulation))
+            consumer.reform_systems += 1
+        if failed and outcome.stage == "responses":
+            _raise_post_export_worker_failure(outcome)
+        outer = consumer._count_reform_pass()
+        if failed:
+            _raise_post_export_worker_failure(outcome)
+        label = unit.passes[asked].label
+        values = {
+            key: _concatenate_post_export_parts(key_parts)
+            for key, key_parts in zip(keys, outcome.parts, strict=True)
+        }
+        _WorkCounter(
+            stage_id="post_export_scoring",
+            unit="scoring_batch",
+            total=self.n_batches,
+            outer=outer,
+        ).advance(
+            self.n_batches,
+            pass_name=label,
+            batch=self.n_batches,
+            batches=self.n_batches,
+        )
+        return values
+
+    # ---- records and closing -----------------------------------------------
+
+    def execution_record(self) -> dict[str, object]:
+        """How this scorer ran: run metadata, outside every output comparison."""
+        settings = self._pooling.settings
+        started = self._pool_settings
+        record: dict[str, object] = {
+            "mode": "pooled",
+            "chosen_by": self._pooling.chosen_by,
+            "requested_workers": settings.workers,
+            "workers": self._workers,
+            "memory_cap_bytes": settings.memory_cap_bytes,
+            "max_units_per_worker": settings.max_units_per_worker,
+            "max_attempts": settings.max_attempts,
+            "max_units_ahead": settings.max_units_ahead,
+            # The variables each worker was given: the settings' own and this
+            # process's lock-check record.
+            "worker_environment_variables": sorted(
+                (started or settings).worker_environment or ()
+            ),
+            "units": dict(self._units),
+            # The baseline passes run in this process, before the pool, and
+            # this process's footprint once they had run and the pool started.
+            "baseline_passes": [dict(record) for record in self._baseline_passes],
+            "certifying_process_footprint_bytes_at_pool_start": (
+                self._footprint_at_pool_start
+            ),
+            "resources": self._pooling.resources,
+            # Why the merged baseline pass fell back to each consumer's own
+            # pass, if it did.
+            "merged_baseline_fallback": self._merged_fallback_reason,
+            "report": None,
+        }
+        reports = [*self._replaced_reports]
+        if self._pool is not None:
+            reports.append(self._pool.report())
+        if reports:
+            record["report"] = _worker_pool_reports_record(reports)
+        return record
+
+    def close(self) -> None:
+        stream, self._stream = self._stream, None
+        self._serving = None
+        # The baselines of stages that never opened.
+        self._own_baselines.clear()
+        try:
+            if stream is not None:
+                # An unfinished run closes the pool, stopping its workers.
+                stream.close()
+            if self._pool is not None:
+                self._pool.close()
+        finally:
+            super().close()
+
+
+def _worker_pool_reports_record(
+    reports: Sequence[WorkerPoolReport],
+) -> dict[str, object]:
+    """The reports of every pool a scorer ran, in order, as one record."""
+    peaks = [
+        report.peak_worker_memory_bytes
+        for report in reports
+        if report.peak_worker_memory_bytes is not None
+    ]
+    return {
+        "pools": len(reports),
+        "worker_starts": sum(report.worker_starts for report in reports),
+        "units_completed": sum(report.units_completed for report in reports),
+        "max_live_workers": max(report.max_live_workers for report in reports),
+        "peak_worker_memory_bytes": max(peaks) if peaks else None,
+        "workers_stopped_over_cap": sum(
+            report.workers_stopped_over_cap for report in reports
+        ),
+        # Attempts are numbered within each pool; a unit a stopped run had
+        # finished and a fresh pool ran again is counted in both.
+        "failed_attempts": [
+            {
+                "pool": pool,
+                "unit": attempt.label,
+                "attempt": attempt.attempt,
+                "cause": attempt.cause,
+            }
+            for pool, report in enumerate(reports)
+            for attempt in report.failed_attempts
+        ],
+    }
+
+
+class _PooledPostExportReform:
+    """A reformed simulation a consumer sees in pooled scoring: each pass it
+    asks for is served from the pool's results (``_PooledPostExportScorer``),
+    and must be the pass the dry run recorded. As in the serial scorer, a
+    finished reform refuses further keys."""
+
+    def __init__(self, consumer: _PostExportConsumer, simulation: int) -> None:
+        self._consumer = consumer
+        self._simulation = simulation
+        self._results: dict[PostExportKey, _PostExportValues] = {}
+        self._finished = False
+
+    def calculate(self, variable, period=None, map_to=None) -> _PostExportValues:
+        key = _post_export_key(variable, period, map_to)
+        self._score_new((key,))
         return self._results[key]
+
+    def prefetch(self, requests) -> None:
+        """Serve every requested key not yet served as one recorded pass."""
+        self._score_new(tuple(_post_export_key(*request) for request in requests))
+
+    def _score_new(self, keys: Sequence[PostExportKey]) -> None:
+        if self._finished:
+            asked = keys[0] if len(keys) == 1 else tuple(keys)
+            raise RuntimeError(
+                f"{self._consumer.name} asked a finished reform for {asked}. A "
+                "post-export consumer scores each reform completely before it "
+                "opens the next one, which finishes and releases the earlier."
+            )
+        new_keys = _ascending_period_plan(
+            key for key in keys if key not in self._results
+        )
+        if not new_keys:
+            return
+        self._results.update(
+            self._consumer._scorer._reform_pass(
+                self._consumer, self._simulation, new_keys
+            )
+        )
+
+    def finish(self) -> None:
+        self._finished = True
+        self._results = {}
 
 
 def _reform_household_income_tax(
@@ -6121,14 +8356,35 @@ def _reform_household_income_tax(
     # ``default_tax_benefit_system(reform=...)`` construction the engine ran
     # per batch — and hand it to every batch simulation explicitly.
     reform_system = microsimulation_cls.default_tax_benefit_system(reform=reform)
-    batches = tuple(_household_position_batches(n_households, batch_size))
+    # Each batch engine gets this system alone, not ``reform=`` as well, as the
+    # post-export scorer's do (``_HouseholdBatchedPostExportScorer._construct``).
+    # Given both, policyengine-us 2.2.1 clones the supplied system on every
+    # construction (``SPMSimulationMixin._prepare_spm_system`` ->
+    # ``clone_spm_system``: the parameter tree rebuilt and every variable
+    # deep-copied, so each batch starts on cold parameter caches), core applies
+    # the reform again to the clone, and core adds a ``baseline`` branch whose
+    # holders copy every input array: one clone per reform per batch, 1,947 in
+    # a release's target compilation. Given the system alone, the engine shares
+    # the system's policy (``share_spm_policy``) and has no ``baseline``
+    # branch, so this pass refuses the two ways a missing one changes what an
+    # engine scores: a reform that moves the behavioral-response parameters
+    # (below), and an engine that computed a formula reading the branch
+    # (``_refuse_batch_baseline_branch_readers``).
+    _refuse_reform_moving_behavioral_responses(
+        reform_system,
+        microsimulation_cls.default_tax_benefit_system_instance,
+        measure=reform_spec.measure,
+    )
+    batches = tuple(household_position_batches(n_households, batch_size))
     guard_armed = (
         len(batches) > 1
         if refuse_population_aggregates is None
         else refuse_population_aggregates
     )
     if guard_armed:
-        _assert_medicaid_claiming_tax_units_local(base_frame)
+        assert_medicaid_claiming_tax_units_local(
+            base_frame, work=TARGET_MATERIALIZATION_PASS
+        )
     if len(batches) > 1:
         print(
             "Materializing reform target "
@@ -6137,12 +8393,12 @@ def _reform_household_income_tax(
             flush=True,
         )
     for batch, household_positions in enumerate(batches, start=1):
-        with _automatic_gc_suspended():
+        with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
             batch_frame = (
                 base_frame
                 if full_batch
-                else _select_households_by_position(base_frame, household_positions)
+                else select_households_by_position(base_frame, household_positions)
             )
             batch_tax_unit_positions = _tax_unit_to_household_positions(batch_frame)
             reformed_dataset = _dataset_from_frame(
@@ -6155,32 +8411,38 @@ def _reform_household_income_tax(
             reformed = microsimulation_cls(
                 tax_benefit_system=reform_system,
                 dataset=reformed_dataset,
-                reform=reform,
             )
             try:
-                with (
-                    _record_engine_branches(reformed) if guard_armed else nullcontext()
-                ):
+                # Branches are recorded at every batch count, because the
+                # baseline-branch refusal applies to a single batch too.
+                with record_engine_branches(reformed):
                     batch_income_tax = _collapse_tax_unit(
                         _calculate_array(reformed, "income_tax"),
                         batch_tax_unit_positions,
                         batch_frame.n("household"),
                     )
                     if guard_armed:
-                        _refuse_batch_population_aggregates(
+                        refuse_batch_population_aggregates(
                             reformed,
                             batch=batch,
                             batches=len(batches),
-                            n_households=n_households,
+                            work=TARGET_MATERIALIZATION_PASS,
+                            remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
                         )
+                    _refuse_batch_baseline_branch_readers(
+                        reformed,
+                        measure=reform_spec.measure,
+                        batch=batch,
+                        batches=len(batches),
+                    )
             finally:
                 release_engine_simulation(reformed)
             reform_income_tax[household_positions] = batch_income_tax
             del batch_income_tax, reformed, reformed_dataset, batch_frame
-        _collect_batch_garbage()
+        collect_batch_garbage()
         _advance_work(pass_name=reform_spec.measure, batch=batch, batches=len(batches))
     del reform_system
-    _collect_family_garbage()
+    collect_pass_garbage()
     return reform_income_tax
 
 
@@ -6247,7 +8509,7 @@ def _household_values(
     if entity in {"spm_unit", "family", "marital_unit"}:
         return _collapse_group(
             raw,
-            _group_to_household_positions(frame, entity),
+            group_to_household_positions(frame, entity),
             frame.n("household"),
         )
     raise ValueError(f"Unsupported variable entity {entity!r} for {variable!r}.")
@@ -6349,7 +8611,7 @@ def _combined_household_values(
     if entity in {"spm_unit", "family", "marital_unit"}:
         return _collapse_group(
             raw,
-            _group_to_household_positions(frame, entity),
+            group_to_household_positions(frame, entity),
             frame.n("household"),
         )
     raise ValueError(f"Unsupported variable entity {entity!r} for {variables!r}.")
@@ -6359,98 +8621,6 @@ def _filing_status_names(values: np.ndarray) -> np.ndarray:
     return np.asarray(
         [getattr(value, "name", str(value)) for value in values], dtype=object
     )
-
-
-def _soi_eitc_child_count_filter(metadata: Mapping[str, str]) -> str | None:
-    explicit = metadata.get("ledger_filter_eitc_child_count")
-    if explicit and explicit.strip().lower() != "all":
-        return explicit
-    record_set = metadata.get("ledger_layout_record_set_id", "")
-    if record_set.endswith(".eitc_by_agi_children.no_qualifying_children"):
-        return "0"
-    if record_set.endswith(".eitc_by_agi_children.one_qualifying_child"):
-        return "1"
-    if record_set.endswith(".eitc_by_agi_children.two_qualifying_children"):
-        return "2"
-    if record_set.endswith(".eitc_by_agi_children.three_or_more_qualifying_children"):
-        return "3plus"
-    measure = metadata.get("source_measure_id", "")
-    if measure.startswith("eitc_no_children_"):
-        return "0"
-    if measure.startswith("eitc_one_child_"):
-        return "1"
-    if measure.startswith("eitc_two_children_"):
-        return "2"
-    if measure.startswith("eitc_three_or_more_children_"):
-        return "3plus"
-    return None
-
-
-def _soi_requires_positive_eitc_filter(metadata: Mapping[str, str]) -> bool:
-    return (
-        metadata.get("ledger_domain")
-        == "individual_income_tax_returns_with_earned_income_credit"
-    )
-
-
-def _is_noop_ledger_filter_value(value: str) -> bool:
-    return value.strip().lower().replace("_", " ") in {"", "all"}
-
-
-def _unsupported_soi_ledger_filters(metadata: Mapping[str, str]) -> tuple[str, ...]:
-    """Ledger filter keys the SOI slice does not act on, for one spec.
-
-    A non-empty result drops the spec from SOI materialization silently in
-    the ``irs_soi`` loop of :func:`_materialize_target_frame`, so an
-    accepted restatement must clear here too — otherwise
-    accepting it at the fatal guard would only move the spec from a refusal
-    to a silent disappearance. A restatement that disagrees stays listed, and
-    :func:`_assert_supported_ledger_filter_metadata` refuses it before the
-    materializer ever reaches this skip.
-    """
-
-    return tuple(
-        sorted(
-            key
-            for key, value in metadata.items()
-            if key.startswith("ledger_filter_")
-            and key not in SUPPORTED_SOI_LEDGER_FILTERS
-            and not _is_noop_ledger_filter_value(str(value))
-            and _restated_ledger_filter_refusal(str(key), str(value), metadata)
-            is not None
-        )
-    )
-
-
-def _eitc_child_count_mask(values: np.ndarray, filter_value: str) -> np.ndarray:
-    counts = np.asarray(values, dtype=np.float64)
-    normalized = str(filter_value).strip().lower().replace("_", " ")
-    if normalized in {"0", "none", "no children", "no qualifying children"}:
-        return counts == 0
-    if normalized in {"1", "one", "one child", "one qualifying child"}:
-        return counts == 1
-    if normalized in {"2", "two", "two children", "two qualifying children"}:
-        return counts == 2
-    if normalized in {
-        "3",
-        "3+",
-        "3plus",
-        "three",
-        "three plus",
-        "three or more",
-        "three or more children",
-        "three or more qualifying children",
-    }:
-        return counts >= 3
-    raise ValueError(f"Unsupported EITC child-count filter {filter_value!r}.")
-
-
-def _as_bound(value: str) -> float:
-    if value == "-inf":
-        return -math.inf
-    if value == "inf":
-        return math.inf
-    return float(value)
 
 
 def _population_age_household_values(
@@ -6522,260 +8692,6 @@ def _population_attainment_household_values(
         household["state_fips"].to_numpy() == int(state_fips),
         values,
         0.0,
-    )
-
-
-def _restated_ledger_filter_concept(key: str) -> tuple[str, str | None]:
-    """Split a ``ledger_filter_*`` key into its concept and bound side.
-
-    ``ledger_filter_us:statutes/26/62#adjusted_gross_income_lower_bound``
-    splits into ``("us:statutes/26/62#adjusted_gross_income", "lower")``; a
-    key with no bound suffix keeps the whole concept and side ``None``,
-    meaning it restates an exact value.
-    """
-
-    if not key.startswith("ledger_filter_"):
-        return "", None
-    concept = key[len("ledger_filter_") :]
-    for suffix, side in RESTATED_LEDGER_FILTER_BOUND_SIDES:
-        if concept.endswith(suffix) and len(concept) > len(suffix):
-            return concept[: -len(suffix)], side
-    return concept, None
-
-
-def _restated_bound_value(value: str) -> float | None:
-    try:
-        return _as_bound(value.strip())
-    except ValueError:
-        return None
-
-
-def _restated_count_value(value: str) -> float | None:
-    try:
-        count = float(value.strip())
-    except ValueError:
-        return None
-    if not count.is_integer() or not 0 <= count <= RESTATED_EITC_CHILD_COUNT_PROBE_MAX:
-        return None
-    return count
-
-
-def _restated_band_edge_refusal(
-    key: str,
-    value: str,
-    metadata: Mapping[str, str],
-    *,
-    compiled_key: str,
-) -> str | None:
-    """Judge one restated half-open band edge against the edge it restates.
-
-    Shared by the AGI and age rules, whose materializers both slice
-    ``lower <= x < upper`` on the compiled edge read through
-    :func:`_as_bound`, so a restated edge is ignorable exactly when it parses
-    to the same number. A missing compiled edge refuses: the age paths would
-    read it as the open end and the ``irs_soi`` loop indexes it directly, and
-    neither is the restated edge being checked.
-    """
-
-    compiled = metadata.get(compiled_key)
-    if compiled is None:
-        return f"{key}={value} restates a bound the spec does not compile: no {compiled_key}"
-    restated = _restated_bound_value(value)
-    applied = _restated_bound_value(str(compiled))
-    if restated is None or applied is None or restated != applied:
-        return f"{key}={value} disagrees with {compiled_key}={compiled}"
-    return None
-
-
-def _restated_agi_band_refusal(
-    key: str,
-    value: str,
-    metadata: Mapping[str, str],
-    *,
-    side: str | None,
-) -> str | None:
-    if side is None:
-        return (
-            f"{key}={value} restates an exact AGI, but the materializer "
-            "slices a half-open AGI band and applies no exact-value AGI filter"
-        )
-    return _restated_band_edge_refusal(
-        key, value, metadata, compiled_key=RESTATED_AGI_BAND_COMPILED_KEYS[side]
-    )
-
-
-def _restated_age_band_refusal(
-    key: str,
-    value: str,
-    metadata: Mapping[str, str],
-    *,
-    side: str | None,
-) -> str | None:
-    if side is None:
-        return (
-            f"{key}={value} restates an exact age, but the materializer "
-            "slices a half-open age band and applies no exact-age filter"
-        )
-    if RESTATED_AGE_DIMENSION_KEY in metadata:
-        return (
-            f"{key}={value} restates an age bound on a fact whose dimensions "
-            f"include age ({RESTATED_AGE_DIMENSION_KEY}="
-            f"{metadata[RESTATED_AGE_DIMENSION_KEY]}), so the bound came from "
-            "the dimension stamp, which carries no operator"
-        )
-    materializer = metadata.get("materializer")
-    if materializer not in RESTATED_AGE_BAND_MATERIALIZERS:
-        return (
-            f"{key}={value} restates an age bound on a spec whose materializer "
-            f"({materializer!r}) applies no age band"
-        )
-    stamp_source = metadata.get(AGE_BOUND_STAMP_SOURCE_KEY)
-    if stamp_source != AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS:
-        return (
-            f"{key}={value} restates an age bound whose operator is ambiguous: "
-            f"{AGE_BOUND_STAMP_SOURCE_KEY}={stamp_source} does not attest it "
-            "was stamped from a constraint row (>= or <), and a dimension of "
-            "that name carries no operator"
-        )
-    return _restated_band_edge_refusal(
-        key, value, metadata, compiled_key=RESTATED_AGE_BAND_COMPILED_KEYS[side]
-    )
-
-
-def _restated_student_loan_balance_band_refusal(
-    key: str,
-    value: str,
-    metadata: Mapping[str, str],
-    *,
-    side: str | None,
-) -> str | None:
-    if side is None:
-        return (
-            f"{key}={value} restates an exact federal student loan balance, but "
-            "the materializer slices a half-open balance band"
-        )
-    materializer = metadata.get("materializer")
-    if materializer != FSA_MATERIALIZER:
-        return (
-            f"{key}={value} restates a federal student loan balance bound on a "
-            f"spec whose materializer ({materializer!r}) applies no balance band"
-        )
-    return _restated_band_edge_refusal(
-        key,
-        value,
-        metadata,
-        compiled_key=RESTATED_STUDENT_LOAN_BALANCE_BAND_COMPILED_KEYS[side],
-    )
-
-
-def _restated_eitc_child_count_refusal(
-    key: str,
-    value: str,
-    metadata: Mapping[str, str],
-    *,
-    side: str | None,
-) -> str | None:
-    if side in RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES:
-        return (
-            f"{key}={value} restates a qualifying-child {side} bound, refused "
-            "outright: the Ledger's operator for it (< or <=) is unconfirmed, "
-            "and the two readings select different returns"
-        )
-    compiled = _soi_eitc_child_count_filter(metadata)
-    if compiled is None:
-        return (
-            f"{key}={value} restates a qualifying-child bound on a spec that "
-            "carries no child-count filter for the materializer to apply"
-        )
-    bound = _restated_count_value(value)
-    if bound is None:
-        return (
-            f"{key}={value} is not a qualifying-child count in "
-            f"0..{RESTATED_EITC_CHILD_COUNT_PROBE_MAX}"
-        )
-    counts = np.arange(RESTATED_EITC_CHILD_COUNT_PROBE_MAX + 1, dtype=np.float64)
-    if side == "lower":
-        restated_mask = counts >= bound
-    elif side is None:
-        restated_mask = counts == bound
-    else:
-        raise ValueError(
-            f"{key}: bound side {side!r} reached the qualifying-child "
-            "comparison, which reads only lower and exact restatements"
-        )
-    try:
-        applied_mask = _eitc_child_count_mask(counts, compiled)
-    except ValueError:
-        return (
-            f"{key}={value} cannot be compared: compiled child-count filter "
-            f"{compiled!r} is not one the materializer understands"
-        )
-    if not np.array_equal(restated_mask, applied_mask):
-        return (
-            f"{key}={value} selects different returns than the compiled "
-            f"child-count filter {compiled!r}"
-        )
-    return None
-
-
-def _restated_ledger_filter_refusal(
-    key: str,
-    value: str,
-    metadata: Mapping[str, str],
-) -> str | None:
-    """Judge one otherwise-unsupported ``ledger_filter_*`` key for one spec.
-
-    Returns ``None`` only when *key* restates, in the labelled feed's concept
-    vocabulary, a constraint the materializer already applies to this spec,
-    and the two select the same population — ignoring that restatement then
-    changes nothing. Every other key returns the entry to refuse with: the
-    bare key for a filter the materializer does not model (unchanged from
-    before this rule existed), or the key with both values when a restatement
-    disagrees with its compiled counterpart, or has none, or is applied by
-    no materializer for this spec, or — for a
-    qualifying-child upper bound, whose operator is unconfirmed (see
-    :data:`RESTATED_EITC_CHILD_COUNT_REFUSED_SIDES`) — the key with that
-    reason, whatever the spec compiles.
-
-    Two compiled counterparts — the AGI band in
-    :data:`RESTATED_AGI_BAND_COMPILED_KEYS` and
-    :func:`_soi_eitc_child_count_filter` — are the ``irs_soi`` slice's, read
-    in the loop :func:`_materialize_target_frame` runs over ``irs_soi``
-    specs, and this rule reads them off metadata without consulting the
-    spec's family. That family-blindness is the guard's existing shape:
-    ``ledger_filter_eitc_child_count`` is likewise a blanket supported key. A
-    spec of another family carries neither counterpart, so it refuses on the
-    "does not compile" arm rather than being accepted by accident.
-
-    The third, the person-age band in :data:`RESTATED_AGE_BAND_COMPILED_KEYS`,
-    is read by two materializers (``population_age`` and the age-banded
-    ``policyengine_variable`` branch), so that rule is family-blind too but
-    names the materializers that apply the band
-    (:data:`RESTATED_AGE_BAND_MATERIALIZERS`) and refuses on every other; it
-    also refuses a bound on a fact whose dimensions include ``age``
-    (:data:`RESTATED_AGE_DIMENSION_KEY`), and any bound the compile does not
-    attest was stamped from a ``>=`` / ``<`` constraint row
-    (:data:`AGE_BOUND_STAMP_SOURCE_KEY`): a dimension-stamped bound carries no
-    operator, and ``age < 10`` and ``age <= 10`` select different people.
-    """
-
-    concept, side = _restated_ledger_filter_concept(key)
-    rule = RESTATED_LEDGER_FILTER_CONCEPTS.get(concept) if concept else None
-    if rule is None:
-        return key
-    if rule == "agi_band":
-        return _restated_agi_band_refusal(key, value, metadata, side=side)
-    if rule == "eitc_child_count":
-        return _restated_eitc_child_count_refusal(key, value, metadata, side=side)
-    if rule == "age_band":
-        return _restated_age_band_refusal(key, value, metadata, side=side)
-    if rule == "student_loan_balance_band":
-        return _restated_student_loan_balance_band_refusal(
-            key, value, metadata, side=side
-        )
-    raise ValueError(
-        f"RESTATED_LEDGER_FILTER_CONCEPTS maps {concept!r} to rule {rule!r}, "
-        "which has no comparison implemented."
     )
 
 
@@ -7318,136 +9234,67 @@ def _base_simulation_household_columns(
     return columns
 
 
-@contextmanager
-def _record_engine_branches(simulation):
-    """Retain branches created through get_branch until the batch is checked.
-
-    Core's clone copies instance attributes, including a wrapped get_branch.
-    Rebind that method to each child before it can create its own branches.
-    Retained branches are released even if a formula detached them.
-    """
-
-    retained: list[object] = []
-    originals: dict[int, tuple[object, object, bool]] = {}
-    seen: set[int] = set()
-
-    def get_branch(current, *args, **kwargs):
-        branch = originals[id(current)][1](*args, **kwargs)
-        retain(branch)
-        return branch
-
-    def retain(current):
-        if current is None or id(current) in seen:
-            return
-        seen.add(id(current))
-        retained.append(current)
-        original = getattr(current, "get_branch", None)
-        if callable(original):
-            had_instance_method = "get_branch" in vars(current)
-            if getattr(original, "__func__", None) is get_branch:
-                # clone copied the parent's bound wrapper; recover the
-                # underlying method and bind it to the child.
-                _, parent_original, had_instance_method = originals[
-                    id(original.__self__)
-                ]
-                original = MethodType(parent_original.__func__, current)
-            originals[id(current)] = (current, original, had_instance_method)
-            current.get_branch = MethodType(get_branch, current)
-        branches = getattr(current, "branches", None)
-        if isinstance(branches, dict):
-            for branch in tuple(branches.values()):
-                retain(branch)
-        retain(getattr(current, "baseline", None))
-
-    retain(simulation)
-    simulation._target_materialization_branches = retained
-    try:
-        yield
-    finally:
-        for current, original, had_instance_method in originals.values():
-            if had_instance_method:
-                current.get_branch = original
-            else:
-                del current.get_branch
-        for current in retained:
-            # Core's shallow clone also copies the retained-list reference.
-            if "_target_materialization_branches" in vars(current):
-                del current._target_materialization_branches
-            if current is not simulation:
-                release_engine_simulation(current)
-
-
 _engine_known_periods = recert.engine_known_periods
 
 
-def _refuse_batch_population_aggregates(
+def _refuse_reform_moving_behavioral_responses(
+    reform_system, baseline_system, *, measure: str
+) -> None:
+    """Refuse a JCT reform system that moves a behavioral-response parameter.
+
+    A JCT batch engine gets the reform's system alone, so it has no
+    ``baseline`` branch, and policyengine-us scores its labor-supply and
+    capital-gains responses as 0. An engine given ``reform=`` as well has one
+    and scores them from these parameters, as 0 while they are at the engine's
+    zero default elasticities. Called once per reform, before its first batch
+    engine.
+    """
+
+    moved = _moved_behavioral_response_parameters(
+        reform_system, baseline_system, PERIOD
+    )
+    if not moved:
+        return
+    raise ValueError(
+        f"Target materialization refuses JCT reform {measure}: its tax-benefit "
+        f"system sets behavioral-response parameters off baseline at {PERIOD}: "
+        f"{', '.join(moved)}. JCT reform batch engines carry no baseline "
+        "branch, so policyengine-us would score these responses as zero."
+    )
+
+
+def _refuse_batch_baseline_branch_readers(
     simulation,
     *,
+    measure: str,
     batch: int,
     batches: int,
-    n_households: int,
 ) -> None:
-    """Refuse any known population aggregate before releasing a batch engine."""
+    """Refuse a JCT batch engine that computed a formula reading ``baseline``.
+
+    The engine has no ``baseline`` branch (see ``_reform_household_income_tax``),
+    so these formulas compute from the reform where an engine given
+    ``reform=`` reads the baseline: the Medicaid state denominator from the
+    reform's own enrollment, and the behavioral-response measurements against
+    the reform itself. ``record_engine_branches`` must be active, so that
+    branches a formula created and then deleted are read too. The base frame
+    holds no formula-owned column (``_assert_no_formula_owned_columns``), so
+    any known period was computed, not loaded.
+    """
 
     computed = sorted(
-        _engine_known_periods(simulation, US_POPULATION_AGGREGATE_VARIABLES)
+        _engine_known_periods(simulation, POST_EXPORT_BASELINE_BRANCH_READERS)
     )
     if not computed:
         return
     raise ValueError(
-        "Target materialization is not batch-invariant: the engine for "
+        f"Target materialization of JCT reform {measure}: the engine for "
         f"household batch {batch}/{batches} computed "
         f"{', '.join(f'{variable}@{period}' for variable, period in computed)}. "
-        "These policyengine-us formulas aggregate over the whole simulated "
-        "population, here one household batch instead of the pool, so a "
-        "target that reaches them cannot be materialized in household batches. "
-        "Drop the target from the surface, or run the whole pool unbatched "
-        "in one simulation with one slice or chunk. Disabling only inner "
-        "batching still leaves slice- or chunk-local aggregates."
+        "These policyengine-us formulas read the engine's baseline branch, which "
+        "a JCT reform batch engine does not carry: it is given the reform's "
+        "tax-benefit system alone, without reform=."
     )
-
-
-def _assert_group_entities_nest_in_households(frame: Frame) -> None:
-    """Refuse a frame whose group entities cross households.
-
-    Batching selects persons by household and keeps every group they
-    reference, so a group spanning two batches would be simulated twice, each
-    time with only part of its members. ``Frame`` does not check nesting, and
-    :func:`_group_to_household_positions` raises on exactly this.
-    """
-
-    for entity in frame.entities:
-        if entity in {"person", "household"}:
-            continue
-        _group_to_household_positions(frame, entity)
-
-
-def _assert_medicaid_claiming_tax_units_local(frame: Frame) -> None:
-    """Require positive Medicaid claiming IDs to resolve within the household.
-
-    The engine's claiming-tax-unit helpers join IDs across persons. Requiring
-    local references keeps those joins inside each household; an unresolved
-    positive ID is refused too, since a pre-sliced caller may have omitted it.
-    """
-
-    person = frame.table("person")
-    column = "medicaid_claiming_tax_unit_id"
-    if column not in person:
-        return
-    claims = person.loc[person[column] > 0]
-    if claims.empty:
-        return
-    local_units = pd.MultiIndex.from_frame(
-        person[["person_household_id", "person_tax_unit_id"]]
-    )
-    claimed_units = pd.MultiIndex.from_frame(claims[["person_household_id", column]])
-    if not claimed_units.isin(local_units).all():
-        raise ValueError(
-            "Target materialization is not batch-invariant: a positive "
-            "medicaid_claiming_tax_unit_id does not resolve within the "
-            "person's own household. Run the whole pool unbatched in one "
-            "simulation with one slice or chunk."
-        )
 
 
 def _materialize_base_simulation_columns(
@@ -7479,7 +9326,7 @@ def _materialize_base_simulation_columns(
     n_households = base_frame.n("household")
     household_ids = base_frame.table("household")["household_id"].to_numpy()
     batches = tuple(
-        _household_position_batches(n_households, maximum_microsim_batch_size)
+        household_position_batches(n_households, maximum_microsim_batch_size)
     )
     if not batches:
         raise ValueError("Target materialization requires at least one household.")
@@ -7490,9 +9337,11 @@ def _materialize_base_simulation_columns(
         else refuse_population_aggregates
     )
     if batched or guard_armed:
-        _assert_group_entities_nest_in_households(base_frame)
+        assert_group_entities_nest_in_households(base_frame)
     if guard_armed:
-        _assert_medicaid_claiming_tax_units_local(base_frame)
+        assert_medicaid_claiming_tax_units_local(
+            base_frame, work=TARGET_MATERIALIZATION_PASS
+        )
     if batched:
         print(
             "Materializing base target columns in "
@@ -7504,12 +9353,12 @@ def _materialize_base_simulation_columns(
     column_order: tuple[str, ...] | None = None
     columns: dict[str, np.ndarray] = {}
     for batch, household_positions in enumerate(batches, start=1):
-        with _automatic_gc_suspended():
+        with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
             batch_frame = (
                 base_frame
                 if full_batch
-                else _select_households_by_position(base_frame, household_positions)
+                else select_households_by_position(base_frame, household_positions)
             )
             if not np.array_equal(
                 batch_frame.table("household")["household_id"].to_numpy(),
@@ -7529,7 +9378,7 @@ def _materialize_base_simulation_columns(
             )
             try:
                 with (
-                    _record_engine_branches(batch_simulation)
+                    record_engine_branches(batch_simulation)
                     if guard_armed
                     else nullcontext()
                 ):
@@ -7541,11 +9390,12 @@ def _materialize_base_simulation_columns(
                     )
                     if guard_armed:
                         # Before the release below drops the engine's holders.
-                        _refuse_batch_population_aggregates(
+                        refuse_batch_population_aggregates(
                             batch_simulation,
                             batch=batch,
                             batches=len(batches),
-                            n_households=n_households,
+                            work=TARGET_MATERIALIZATION_PASS,
+                            remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
                         )
             finally:
                 # microcosm#456: an engine's system keeps a ``simulation``
@@ -7586,9 +9436,9 @@ def _materialize_base_simulation_columns(
                 pool_values[household_positions] = values
                 columns[column] = pool_values
             del batch_columns, batch_frame
-        _collect_batch_garbage()
+        collect_batch_garbage()
         _advance_work(pass_name="base", batch=batch, batches=len(batches))
-    _collect_family_garbage()
+    collect_pass_garbage()
 
     assert column_order is not None
     receipt: dict[str, object] = {
@@ -7642,7 +9492,7 @@ def _materialize_target_frame(
         for spec in US_JCT_TAX_EXPENDITURE_REFORMS
     )
     batch_count = len(
-        tuple(_household_position_batches(n_households, maximum_microsim_batch_size))
+        tuple(household_position_batches(n_households, maximum_microsim_batch_size))
     )
     _ACTIVE_WORK = _WorkCounter(
         stage_id="target_compilation",
@@ -7769,7 +9619,7 @@ def _materialize_target_frame(
             entries.append(cache_entry)
         hh[reform_spec.measure] = reform_income_tax - base_income_tax_household
         del reform_income_tax
-        _collect_batch_garbage()
+        collect_batch_garbage()
 
     target_frame = Frame(
         materialized,
@@ -8379,6 +10229,37 @@ def _input_mass_reference_gate(
     )
 
 
+def _retire_ecps_reference_layers(
+    nonzero_shares: Mapping[str, float],
+    engine_inputs: Collection[str],
+) -> tuple[dict[str, float], dict[str, str]]:
+    """Drop the reference layers whose engine input the pinned engine removed.
+
+    Each retired layer (``REFERENCE_ECPS_RETIRED_LAYERS``) names the live
+    layer that carries its amount. The retirement applies only while the
+    engine defines the successor and not the retired input; anything else is
+    refused, because the register would then describe another engine.
+    Returns the kept layers and ``{retired: successor}`` for those dropped.
+    """
+
+    inputs = set(engine_inputs)
+    kept: dict[str, float] = {}
+    retired: dict[str, str] = {}
+    for name, share in nonzero_shares.items():
+        successor = REFERENCE_ECPS_RETIRED_LAYERS.get(str(name))
+        if successor is None:
+            kept[str(name)] = float(share)
+            continue
+        if str(name) in inputs or successor not in inputs:
+            raise ValueError(
+                f"eCPS parity reference layer {name!r} is registered as retired "
+                f"in favour of {successor!r}, but the installed engine "
+                f"{'still defines it' if str(name) in inputs else 'lacks the successor'}."
+            )
+        retired[str(name)] = successor
+    return kept, retired
+
+
 def _project_ecps_reference_layers(
     nonzero_shares: Mapping[str, float],
 ) -> tuple[dict[str, float], dict[str, str]]:
@@ -8467,9 +10348,10 @@ def _ecps_parity_gate(
     known_gaps = known_gaps if known_gaps is not None else load_ecps_parity_known_gaps()
     input_variables = _engine_input_variables()
     candidate_shares = us_nonzero_shares(base_frame, columns=input_variables)
-    reference_shares, applied_renames = _project_ecps_reference_layers(
-        reference.nonzero_shares
+    kept_shares, retired_layers = _retire_ecps_reference_layers(
+        reference.nonzero_shares, input_variables
     )
+    reference_shares, applied_renames = _project_ecps_reference_layers(kept_shares)
     # Exemptions resolve through the same register, so a historical-name entry
     # exempts (and goes stale or dormant on) the live layer it names.
     projected_gaps, applied_gap_renames = _project_ecps_known_gaps(known_gaps)
@@ -8482,6 +10364,7 @@ def _ecps_parity_gate(
     # The pinned reference predates engine input renames; its layers are graded
     # under the live names, and the projection is recorded, not hidden.
     details["reference_layer_renames"] = applied_renames
+    details["reference_layer_retirements"] = retired_layers
     details["known_gap_renames"] = applied_gap_renames
     details["reference"] = {
         "repo_id": reference.source.repo_id,
@@ -8567,8 +10450,6 @@ def _ecps_parity_gate(
 #                          itemizer-masked Table 2.1 target (~$186.3B aged)
 #                          pins the itemizer share and pulls the full column
 #                          down toward the band from $474-526B.
-#   first_home_mortgage_interest follows home_mortgage_interest (second-home
-#                          leg un-imputed / 0 per microcosm#38).
 #   taxable_interest_income ref $320.159B band [$160.079B, $480.238B]; the
 #                          microcosm#489 adjudication VINDICATED this
 #                          reference: SOI Pub 1304 Table 1.4 puts taxable
@@ -8727,6 +10608,83 @@ US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
 }
 
 
+def _record_export_input_mass_gate(
+    export_frame: Frame,
+    base_frame: Frame,
+    *,
+    reference_h5: Path | None,
+    reference_name: str,
+    reference_record: dict[str, object],
+    relative_tolerance: float,
+    minimum_reference_total: float,
+    terminal_gate_failures: list[str],
+) -> GateResult | None:
+    """Evaluate :func:`_export_input_mass_gate` against a reference H5 loaded here.
+
+    The reference is a full frame. Loaded in this function, it is freed when
+    the check returns or raises; a ``del`` in the caller after the check
+    would be skipped when the load or the check raised. Without a reference
+    H5 the check compares the export against ``base_frame``.
+
+    The reference's sha256 goes into ``reference_record`` before the load.
+    Only an evaluation crash escapes: it propagates on an otherwise-clean run,
+    and under earlier failures it becomes one line in
+    ``terminal_gate_failures`` and the function returns ``None``.
+    """
+    reference_loaded = False
+    try:
+        if reference_h5 is not None:
+            reference_record["sha256"] = _sha256(reference_h5)
+        reference_frame = (
+            load_us_frame(reference_h5) if reference_h5 is not None else None
+        )
+        reference_loaded = True
+        # Build H (microcosm#299): the two SOI-identified columns whose true
+        # target level provably cannot sit inside the live-default reference
+        # band (estate_income, non_sch_d_capital_gains). miscellaneous_income
+        # and both mortgage columns are deliberately NOT excluded so the run
+        # adjudicates their actual gate outcome. See the constant's band-math
+        # rationale above.
+        return shadow_gate(
+            "us_national_export_input_mass",
+            lambda: _export_input_mass_gate(
+                export_frame,
+                base_frame,
+                relative_tolerance=relative_tolerance,
+                minimum_reference_total=minimum_reference_total,
+                reference_frame=reference_frame,
+                reference_name=reference_name,
+                reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
+            ),
+            lambda: EvidenceContext(
+                frame=export_frame,
+                artifacts={
+                    "base_frame": base_frame,
+                    "export_input_mass_reference_frame": reference_frame,
+                    "export_input_mass_reference_name": reference_name,
+                    "export_input_mass_reviewed_exclusions": (
+                        US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
+                    ),
+                },
+            ),
+        )
+    except Exception as exc:
+        # Same degraded-mode contract as the coverage gate in _main.
+        if not terminal_gate_failures:
+            raise
+        if not reference_loaded:
+            # As for the QRF tail register: the gate never ran.
+            shadow_not_run(
+                "us_national_export_input_mass",
+                f"its reference did not load: {type(exc).__name__}: {exc}",
+            )
+        terminal_gate_failures.append(
+            "Input mass parity failed: evaluation error under earlier gate "
+            f"failures: {type(exc).__name__}: {exc}"
+        )
+        return None
+
+
 def _export_input_mass_gate(
     export_frame: Frame,
     base_frame: Frame,
@@ -8808,7 +10766,9 @@ def _qrf_tail_concentration_gate(
     Runs :func:`microcosm.build.gates.tail_concentration_gate` on every
     QRF-imputed source-stage output the export persists that is sparse
     (nonzero share at most :data:`US_QRF_SPARSE_NONZERO_SHARE_MAX` of its
-    entity's records), at the export's calibrated weights. Returns the gate
+    entity's records), at ``export_frame``'s weights: the release passes its
+    pre-calibration base frame for the verdict and reports the calibrated
+    export beside it (:func:`_qrf_tail_final_weight_report`). Returns the gate
     result plus the surface metadata (which QRF outputs were checked, dense,
     absent, or non-numeric, and each numeric output's record nonzero share and
     finite nonzero record count, the numbers behind the dense/sparse split) for
@@ -9059,9 +11019,67 @@ def _qrf_tail_gate_lines(
     return gate_lines, _qrf_tail_register_failures(mismatch)
 
 
+#: Schema of ``qrf_tail_concentration.json``. Version 2 (17 Nov 2026) decides
+#: at base weights and adds ``weight_basis`` and ``final_weight_report``.
+US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 2
+
+
+def _qrf_tail_final_weight_report(
+    export_frame: Frame, checked_columns: Sequence[str]
+) -> dict[str, object]:
+    """The checked columns' tail shares at the export's weights, reported only.
+
+    Calibration moves weight onto few carriers by design, so the share at
+    final weights is a diagnostic: it decides no verdict and joins no register
+    (ruled 17 Nov 2026; root fix #481). It measures the columns the base-weight
+    gate checked, with the gate's own parameters. Any ``Exception`` becomes an
+    ``unmeasured`` entry, so the report can never fail a run.
+    """
+
+    try:
+        values: dict[str, np.ndarray] = {}
+        weights: dict[str, np.ndarray] = {}
+        entity_weights: dict[str, np.ndarray] = {}
+        for column in checked_columns:
+            entity = export_frame.column_entity(column)
+            series = export_frame.table(entity)[column]
+            values[column] = (
+                pd.to_numeric(series, errors="coerce")
+                .fillna(0.0)
+                .to_numpy(dtype=np.float64)
+            )
+            if entity not in entity_weights:
+                entity_weights[entity] = np.asarray(
+                    export_frame.resolve_weights(entity).values, dtype=np.float64
+                )
+            weights[column] = entity_weights[entity]
+        gate = tail_concentration_gate(
+            values,
+            weights,
+            top_k=US_QRF_TAIL_CONCENTRATION_TOP_K,
+            max_top_share=US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE,
+            min_nonzero_records=US_QRF_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS,
+        )
+    except Exception as error:
+        return {"weight_basis": "calibrated", "unmeasured": _unmeasured_reason(error)}
+    top_share = dict(gate.details.get("top_share", {}))
+    threshold = US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE
+    return {
+        "weight_basis": "calibrated",
+        "decides_verdict": False,
+        "max_top_share": threshold,
+        "top_share": top_share,
+        "carrier_counts": dict(gate.details.get("carrier_counts", {})),
+        "above_threshold": sorted(
+            column for column, share in top_share.items() if share > threshold
+        ),
+    }
+
+
 def _record_qrf_tail_concentration_gate(
     export_frame: Frame,
     *,
+    base_frame: Frame,
     exclusions_path: Path | None,
     allow_concentration: bool,
     terminal_gate_failures: list[str],
@@ -9069,6 +11087,12 @@ def _record_qrf_tail_concentration_gate(
     telemetry: _TerminalBatchProgress,
 ) -> list[str]:
     """Evaluate the terminal QRF tail gate and record everything it measured.
+
+    The verdict and the per-run register are measured on ``base_frame``, the
+    released columns at their pre-calibration weights: the QRF draw artifact
+    the gate exists for (microcosm#462) lives there, while calibration's own
+    weight concentration is reported at final weights in
+    ``final_weight_report`` and decides nothing (ruled 17 Nov 2026).
 
     Appends the gate's failures (unless ``allow_concentration``) and any
     register-mismatch line (always — the register must match whatever the
@@ -9089,11 +11113,11 @@ def _record_qrf_tail_concentration_gate(
         gate, surface = shadow_value(
             "us_national_qrf_tail_concentration",
             lambda: _qrf_tail_concentration_gate(
-                export_frame,
+                base_frame,
                 reviewed_exclusions=register,
             ),
             lambda: EvidenceContext(
-                frame=export_frame,
+                frame=base_frame,
                 artifacts={"qrf_tail_reviewed_exclusions": register},
             ),
             verdict=lambda value: LegacyVerdict.from_result(value[0]),
@@ -9142,8 +11166,12 @@ def _record_qrf_tail_concentration_gate(
     qrf_tail_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION,
                 "enforced": not allow_concentration,
+                "weight_basis": "base",
+                "final_weight_report": _qrf_tail_final_weight_report(
+                    export_frame, surface.get("checked_sparse_columns", ())
+                ),
                 "surface": surface,
                 "tail_concentration": {
                     "passed": gate.passed,
@@ -9170,7 +11198,6 @@ def _record_qrf_tail_concentration_gate(
                 *(gate.failures if gate_failures else ()),
                 *register_failures,
             ],
-            force_upload=True,
         )
     return register_failures
 
@@ -9891,7 +11918,6 @@ def _enforce_ssi_take_up_delivery(
                 status="failed",
                 message="SSI take-up enforced-band delivery gate failed.",
                 failures=list(delivery_gate.failures),
-                force_upload=True,
             )
     except Exception as error:
         failures.append(
@@ -9963,25 +11989,35 @@ def _select_target_surface(
 ) -> tuple[tuple[TargetSpec, ...], dict[str, object]]:
     """Return the specs the release calibrates to and a receipt of the choice.
 
-    ``full`` keeps every compiled spec. ``national_state`` drops every spec
-    ``is_congressional_district_target`` classifies as congressional-district
-    (CD geography rows and rows sourced from the SOI CD file, whatever their
-    geography). The target-parity and profile-coverage gates run on the full
-    compiled surface before this selection, so a dropped family is still
-    proven compiled.
+    Each mode is declared in ``us/spec/target_sets.yaml``, product ``national``
+    (microcosm#1728). ``full`` keeps every compiled spec. ``national_state``
+    drops every spec ``is_congressional_district_target`` classifies as
+    congressional-district (CD geography rows and rows sourced from the SOI
+    CD file, whatever their geography), which leaves the country and state
+    rows of every family. The target-parity and profile-coverage gates run on
+    the full compiled surface before this selection, so a dropped family is
+    still proven compiled.
     """
+
+    from microcosm.build.us_runtime.target_sets import (
+        CONGRESSIONAL_DISTRICT_PREDICATE,
+        NATIONAL_PRODUCT,
+        us_target_set_declaration,
+    )
+    from microcosm.calibrate.target_sets import select_target_set
 
     if mode not in TARGET_SURFACE_MODES:
         raise ValueError(
             f"Unknown target surface {mode!r}; expected one of {TARGET_SURFACE_MODES}."
         )
     specs = tuple(target_specs)
-    if mode == TARGET_SURFACE_FULL:
-        kept = specs
-    else:
-        kept = tuple(
-            spec for spec in specs if not _target_is_congressional_district(spec)
-        )
+    kept = select_target_set(
+        us_target_set_declaration(NATIONAL_PRODUCT, mode),
+        specs,
+        predicates={
+            CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district
+        },
+    ).specs
     if not kept:
         raise ValueError(f"Target surface {mode!r} keeps no targets.")
     return kept, {
@@ -11287,8 +13323,13 @@ def _score_post_export_consumer(
         )
         output = consumer(scoring.simulate)
         record = scorer.finish_consumer(scoring)
+        baseline = (
+            "baseline served from the merged pass"
+            if scoring.baseline_from_merged_pass
+            else f"{record['baseline_passes']} baseline pass"
+        )
         print(
-            f"Post-export {name}: {record['baseline_passes']} baseline pass "
+            f"Post-export {name}: {baseline} "
             f"({len(plan)} keys), {record['reform_passes']} reform passes, "
             f"{record['reform_systems']} reform systems, "
             f"{record['n_batches']} batches of up to "
@@ -11404,6 +13445,10 @@ def _write_ssi_social_security_holdout(
             maximum_microsim_batch_size=maximum_microsim_batch_size,
         )
         payload["release_id"] = release_id
+    except (PostExportBatchFileError, WorkerPoolError):
+        # The scored file's integrity, or the worker pool's failure to score
+        # it, not a measurement: it stops certification.
+        raise
     except Exception as error:
         # Reporting is observational, including an unavailable measurement.
         # It must not introduce a new release refusal or calibration target.
@@ -11435,6 +13480,10 @@ def _write_medicare_irmaa_holdout(
             maximum_microsim_batch_size=maximum_microsim_batch_size,
         )
         payload["release_id"] = release_id
+    except (PostExportBatchFileError, WorkerPoolError):
+        # The scored file's integrity, or the worker pool's failure to score
+        # it, not a measurement: it stops certification.
+        raise
     except Exception as error:
         # Reporting is observational, including an unavailable measurement.
         # It must not introduce a new release refusal or calibration target.
@@ -12355,7 +14404,9 @@ def _read_standing_evidence_failure_owners(text: str) -> tuple[tuple[str, str], 
         # A register-only commit can certify (microcosm#1585 item 11), so a
         # standing pattern must name one gate's failure lines, as its prefix
         # "<gate words> failed:" does; a short pattern would own every
-        # ownable failure (review of #1681).
+        # ownable failure (review of #1681). It matches only at the start
+        # of a failure line (_evidence_owner), so a pattern that ends a
+        # longer prefix, such as "input signal failed:", owns nothing.
         if isinstance(pattern, str) and pattern.strip():
             gate_words = pattern.removesuffix(" failed:").split()
             names_a_gate = pattern.endswith(" failed:") and len(gate_words) >= 2
@@ -12420,10 +14471,26 @@ def _evidence_owner(
     failure: str,
     owner_patterns: Sequence[tuple[str, str]],
 ) -> str | None:
-    """The owner of one recorded failure line: the first pattern it contains."""
+    """The owner of one recorded failure line: the first pattern it matches.
 
+    A per-run pattern matches anywhere in the line. A pattern the standing
+    register holds names one gate's failure prefix, and a gate's failure
+    lines start with it, so it matches only there: anywhere in the line,
+    ``input signal failed:`` would own every gate whose prefix ends in those
+    words (review of #1681).
+    """
+
+    standing = {pattern for pattern, _owner in US_EVIDENCE_FAILURE_OWNERS}
     return next(
-        (owner for pattern, owner in owner_patterns if pattern in failure),
+        (
+            owner
+            for pattern, owner in owner_patterns
+            if (
+                failure.startswith(pattern)
+                if pattern in standing
+                else pattern in failure
+            )
+        ),
         None,
     )
 
@@ -12434,9 +14501,11 @@ def _evidence_known_failures(
 ) -> list[dict[str, str]]:
     """Recorded gate failures -> owned known_failures entries, verbatim.
 
-    Every failure string must match an owner pattern (substring, first match
-    wins); an unowned failure refuses the evidence export — the tier ships
-    failures only when somewhere is accountable for fixing them.
+    Every failure string must match an owner pattern (a per-run pattern
+    anywhere in it, a standing one at its start; first match wins,
+    :func:`_evidence_owner`); an unowned failure refuses the evidence
+    export — the tier ships failures only when somewhere is accountable for
+    fixing them.
     """
     entries: list[dict[str, str]] = []
     unowned: list[str] = []
@@ -12829,12 +14898,158 @@ def _calibration_epoch_every(args: argparse.Namespace) -> int:
     return calibration_epoch_stride(int(args.epochs) * solves)
 
 
+#: The pipeline a US staging run names, as the build's hosted telemetry does.
+US_STAGING_PIPELINE = "us_fiscal_refresh"
+#: The operation of a build's staging run, and of its certification's.
+US_BUILD_STAGING_OPERATION = "us_fiscal_refresh_build"
+US_CERTIFICATION_STAGING_OPERATION = "us_fiscal_refresh_certification"
+#: The version 2 event status for each status a US build reports for a stage.
+#: Any other status (``skipped``, or a check's own verdict such as ``PASS``)
+#: becomes a completed event whose details keep it as ``stage_status``.
+_STAGING_EVENT_STATUSES: Mapping[str, EventStatus] = {
+    "running": "started",
+    "failed": "failed",
+}
+#: The size limit of a US result file reviewed to hold rows of aggregates
+#: (lists of objects, one per state, age band, program, reform or target),
+#: as version 2 allows a file of no rows.
+_US_AGGREGATE_ROWS_BYTES = 5 * 1024 * 1024
+
+
+class _StagedResultFile:
+    """How a US staging run carries one result file: its version 2 fields.
+
+    ``aggregate_rows_bytes`` is set for a file reviewed to hold rows of
+    aggregates, and is then its size limit; a file without it may hold no
+    lists of objects and keeps version 2's 5 MiB limit. (A plain class, for
+    the reason :class:`_RecordedCalibrationResult` gives.)
+    """
+
+    __slots__ = ("aggregate_rows_bytes", "artifact_kind", "classification")
+
+    def __init__(
+        self,
+        artifact_kind: str,
+        classification: str = "aggregate",
+        aggregate_rows_bytes: int | None = None,
+    ) -> None:
+        self.artifact_kind = artifact_kind
+        self.classification = classification
+        self.aggregate_rows_bytes = aggregate_rows_bytes
+
+
+_AGGREGATE_ROWS = _US_AGGREGATE_ROWS_BYTES
+#: The result files a US staging run carries, by logical name (microcosm#1135).
+#: Each was checked against version 2's content rules on real US runs: none
+#: holds a sensitive or row-level field, an individual record or a row
+#: collection, and those that hold rows hold aggregates. A file attached under
+#: any other name stays out of the run, with a warning, as does one the
+#: content checks refuse.
+US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
+    "build_manifest": _StagedResultFile(
+        "build_metadata", "non_row_level", _AGGREGATE_ROWS
+    ),
+    "build_record": _StagedResultFile(
+        "build_metadata", "non_row_level", _AGGREGATE_ROWS
+    ),
+    # Per-target rows, which the dashboard's calibration view reads: 33.4 MB
+    # for the national build in October 2026, up to the emitter's own limit.
+    "calibration_diagnostics": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=EMITTER_MAX_FILE_BYTES
+    ),
+    "demographics": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "esi_premiums": _StagedResultFile("validation_summary"),
+    "input_coverage": _StagedResultFile("validation_summary"),
+    "input_mass_parity": _StagedResultFile("validation_summary"),
+    "qrf_tail_concentration": _StagedResultFile("validation_summary"),
+    "reform_coverage_smoke": _StagedResultFile(
+        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "reform_validation": _StagedResultFile(
+        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "release_manifest": _StagedResultFile(
+        "build_metadata", "non_row_level", _AGGREGATE_ROWS
+    ),
+    US_STORED_INPUTS_EVIDENCE_KEY: _StagedResultFile("validation_summary"),
+    "us_medicaid_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_medicare_irmaa_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_population_structure_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_snap_state_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_source_coverage": _StagedResultFile(
+        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_ssi_social_security_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_ssi_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+    "us_take_up_participation": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
+}
+#: Version 2's content checks with the US files reviewed to hold rows.
+US_STAGING_CONTENT_POLICY = StagingContentPolicy(
+    aggregate_tables={
+        name: result_file.aggregate_rows_bytes
+        for name, result_file in US_STAGING_RESULT_FILES.items()
+        if result_file.aggregate_rows_bytes is not None
+    }
+)
+
+
+def _close_run(error: BaseException, bundle: StagingRunBundleWriterV2) -> None:
+    """Close a staging run the build did not finish.
+
+    A build whose release checks failed once its record was written
+    (:class:`_BuildFailedReleaseGatesError`, exit 3) reached a decision and
+    the checks refused it, so its run is ``blocked``; any other ending is a
+    failure, classified as the hosted telemetry classifies it.
+    """
+    if isinstance(error, _BuildFailedReleaseGatesError):
+        bundle.block(
+            phase="release_gates",
+            blocking_gate_ids=[],
+            blocking_failure_count=max(1, len(error.failures)),
+        )
+        return
+    classified = classify_failure(error)
+    bundle.fail(
+        error,
+        error_code=classified.error_code or "BUILD_FAILED",
+        failure_class=classified.failure_class,
+    )
+
+
+def _staging_message(message: str | None) -> str | None:
+    if message is None:
+        return None
+    return message[:MAX_MESSAGE_CHARACTERS]
+
+
 class _BuildProgress:
     """Report progress to an emitter and, independently, a staging bundle.
 
     Both receive the same calibration epochs: each solve's first and last and
     every ``epoch_every``-th epoch, the rule the UK build follows too
-    (microcosm#1292).
+    (microcosm#1292). The staging run is best-effort: once it is open, an
+    error in it (a local write, the version 2 checks refusing a document or
+    a result file) prints a warning and never stops the build or its hosted
+    telemetry, which hears of every stage before the staging run does.
+    Opening the run (``_build_progress``) checks its identity and writes its
+    first documents, so a refused ``--staging-run-id`` or an unwritable
+    staging directory stops the build at its start.
     """
 
     def __init__(
@@ -12842,7 +15057,7 @@ class _BuildProgress:
         *,
         run_id: str,
         emitter: LocalTelemetryEmitter,
-        staging_bundle: StagingRunBundleWriter | None,
+        staging_bundle: StagingRunBundleWriterV2 | None,
         staging_opt_out_reason: str | None = None,
         epoch_every: int = CALIBRATION_EPOCH_EVERY,
     ) -> None:
@@ -12858,11 +15073,21 @@ class _BuildProgress:
             return None
         return self.staging_bundle.repo_id
 
-    @property
-    def uploads_succeeded(self) -> int:
+    def _staged(
+        self, action: str, call: Callable[[StagingRunBundleWriterV2], object]
+    ) -> None:
+        """Make one call on the staging run; an error in it only warns."""
         if self.staging_bundle is None:
-            return 0
-        return self.staging_bundle.uploads_succeeded
+            return
+        try:
+            call(self.staging_bundle)
+        except Exception as error:
+            print(
+                f"warning: the staging run could not {action} "
+                f"({type(error).__name__}: {error}); the build and its hosted "
+                "telemetry go on.",
+                file=sys.stderr,
+            )
 
     def stage(
         self,
@@ -12870,7 +15095,6 @@ class _BuildProgress:
         *,
         message: str | None = None,
         status: str = "running",
-        force_upload: bool = False,
         **details: Any,
     ) -> None:
         self.emitter.transition_stage(
@@ -12879,49 +15103,136 @@ class _BuildProgress:
             message=message,
             **details,
         )
-        if self.staging_bundle is not None:
-            self.staging_bundle.stage(
+        event_status = _STAGING_EVENT_STATUSES.get(status)
+        staged_details = (
+            details if event_status is not None else {**details, "stage_status": status}
+        )
+        self._staged(
+            f"record the stage {stage}",
+            lambda bundle: bundle.stage(
                 stage,
-                message=message,
-                status=status,
-                force_upload=force_upload,
-                **details,
-            )
+                event_status=event_status or "completed",
+                message=_staging_message(message),
+                **staged_details,
+            ),
+        )
 
     def calibration_progress(self, event: dict[str, object]) -> None:
         if not forwards_calibration_epoch(event, every=self.epoch_every):
             return
         self.emitter.transition_calibration_progress(event)
-        if self.staging_bundle is not None:
-            self.staging_bundle.calibration_progress(event)
+        self._staged(
+            "record calibration progress",
+            lambda bundle: bundle.calibration_progress(event),
+        )
 
-    def attach_artifact(
-        self,
-        name: str,
-        path: Path | str,
-        **details: Any,
-    ) -> None:
-        if self.staging_bundle is not None:
-            self.staging_bundle.attach_artifact(name, path, **details)
+    def attach_artifact(self, name: str, path: Path | str) -> None:
+        if self.staging_bundle is None:
+            return
+        result_file = US_STAGING_RESULT_FILES.get(name)
+        if result_file is None:
+            print(
+                f"warning: the staging run does not carry the result file {name}, "
+                "which is not one it was reviewed for; the build goes on.",
+                file=sys.stderr,
+            )
+            return
+        self._staged(
+            f"carry the result file {name}",
+            lambda bundle: bundle.add_artifact(
+                name,
+                path,
+                artifact_kind=result_file.artifact_kind,
+                classification=result_file.classification,
+            ),
+        )
 
     def fail(self, error: BaseException) -> None:
-        # The staging run's failed state is handed to the emitter before the
-        # telemetry outcome shuts the emitter down.
+        # The staging run's failed state is handed to the emitter, and its
+        # final commit confirmed, before the telemetry outcome shuts the
+        # emitter down (it drops a run's events after its outcome).
         try:
-            if self.staging_bundle is not None:
-                self.staging_bundle.fail(error)
+            # A run whose closing finished keeps its state: an error after it
+            # completed is the build's, for the hosted telemetry alone.
+            bundle = self.staging_bundle
+            if bundle is not None and not bundle.closing_finished:
+                ended_by: BaseException = error
+                try:
+                    self._close_staging_run(bundle, error)
+                except KeyboardInterrupt as interrupt:
+                    # A SIGTERM or Ctrl-C ends the close only, as one during
+                    # the final commit check does (microcosm#1749): the
+                    # close-out goes on, so the build keeps its own outcome
+                    # and exit status, the run's state as it stands is handed
+                    # over once more and its final commit is checked by
+                    # receipt.
+                    print(
+                        "warning: closing the staging run was interrupted; its "
+                        "state is handed over once more and the build keeps "
+                        "its own outcome.",
+                        file=sys.stderr,
+                    )
+                    ended_by = interrupt
+                    try:
+                        self._close_staging_run(bundle, error)
+                    except KeyboardInterrupt:
+                        print(
+                            "warning: the staging run's second hand-over was "
+                            "interrupted too.",
+                            file=sys.stderr,
+                        )
+                confirm_and_report_final_commit(bundle, self.emitter, error=ended_by)
         finally:
-            self.emitter.fail(error)
+            _fail_emitter(self.emitter, error)
+
+    def _close_staging_run(
+        self, bundle: StagingRunBundleWriterV2, error: BaseException
+    ) -> None:
+        """Close a running run, or finish closing one an interrupt stopped.
+
+        A run whose state changed but whose final state an interrupt kept from
+        the emitter (during completion, say) keeps that state and is handed
+        over again.
+        """
+        if bundle.status == "running":
+            self._staged("record how the build ended", partial(_close_run, error))
+        elif not bundle.closing_finished:
+            self._staged(
+                "hand over its final state", lambda run: run.hand_over_final_state()
+            )
 
     def complete(self) -> None:
+        # An interrupt here is not contained: the build's failure path then
+        # records it, so the emitter never hears of a completion first.
         if self.staging_bundle is not None:
-            self.staging_bundle.complete()
+            self._staged(
+                "record the build's completion", lambda bundle: bundle.complete()
+            )
+            confirm_and_report_final_commit(self.staging_bundle, self.emitter)
         self.emitter.complete()
 
 
 #: The progress coordinator for the build in flight, so the entry point can
 #: report failure without threading another handle back through the call stack.
 _ACTIVE_PROGRESS: _BuildProgress | None = None
+
+
+def _fail_emitter(emitter: LocalTelemetryEmitter, error: BaseException) -> None:
+    """Record the build's failure; a SIGTERM as a termination, as UK builds do.
+
+    An error raised while a SIGTERM unwinds holds it in its cause chain, which
+    ``classify_failure`` follows.
+    """
+
+    classified = classify_failure(error)
+    if classified.error_code == "TERMINATED":
+        emitter.fail(
+            error,
+            failure_class=classified.failure_class or "terminated",
+            error_code=classified.error_code,
+        )
+        return
+    emitter.fail(error)
 
 
 class _WorkCounter:
@@ -13346,14 +15657,20 @@ def _release_dry_run_checks(
                 f"{US_QRF_TAIL_CONCENTRATION_TOP_K} weighted records carry"
             )
 
+        # The release decides this gate on its base frame at pre-calibration
+        # weights (17 Nov 2026), which is the frame graded here, on both
+        # calibration paths: neither the solve nor an L0 selection can move
+        # its verdict, so no tail-share shift applies.
         return qrf_tail_register_check(
             qrf_outputs=sorted(_qrf_imputed_source_outputs()),
             register=register,
             surface=surface,
             gate_details=gate.details,
             release_lines_at_base_weights=[*gate_lines, *register_lines],
-            support_fixed=support_fixed,
-            margins=margins,
+            support_fixed=True,
+            margins=dataclasses.replace(
+                margins, tail_share_rise=0.0, tail_share_fall=0.0
+            ),
             allow_concentration=args.allow_qrf_tail_concentration,
             register_source=_dry_run_register_source(path),
             evidence_owner=tail_owner if args.evidence_release else None,
@@ -13589,8 +15906,9 @@ def _release_dry_run_checks(
 def _staging_manifest_block(telemetry: _BuildProgress | None) -> dict[str, object]:
     """Record what staging did and distinguish an opt-out from non-delivery.
 
-    Uploads are best-effort and self-disable after repeated failures, so a
-    configured destination is not evidence that anything reached it.
+    Uploads are best-effort and pause after three refused in a row until the
+    run's final state, so a configured destination is not evidence that
+    anything reached it.
     """
 
     if telemetry is None or telemetry.staging_bundle is None:
@@ -13599,13 +15917,8 @@ def _staging_manifest_block(telemetry: _BuildProgress | None) -> dict[str, objec
             if telemetry is None
             else telemetry.staging_opt_out_reason or "--no-staging"
         )
-        return {"enabled": False, "reason": reason}
-    return {
-        "enabled": True,
-        "run_id": telemetry.run_id,
-        "repo_id": telemetry.repo_id,
-        "uploads_succeeded": telemetry.uploads_succeeded,
-    }
+        return disabled_staging_delivery(reason)
+    return telemetry.staging_bundle.delivery_summary
 
 
 def _build_progress(
@@ -13616,7 +15929,19 @@ def _build_progress(
     run_id: str | None = None,
     emitter: LocalTelemetryEmitter,
     epoch_every: int | None = None,
+    candidate_id: str | None = None,
+    operation_id: str = US_BUILD_STAGING_OPERATION,
+    run_kind: str = "release",
 ) -> _BuildProgress:
+    """The build's progress, with its version 2 staging run unless opted out.
+
+    The run carries the identity the build's hosted telemetry has: its
+    candidate (``candidate_id``, the build itself by default), the release
+    build it is to become (``release_id``) and its kind of run. Its files are
+    written below ``--staging-dir`` (``<out>/staging`` by default), at
+    ``runs/<run_id>/``, and committed through the build's emitter when a
+    staging repository is set.
+    """
     global _ACTIVE_PROGRESS
     # Each call establishes the current run, so a handle from a previous one
     # can never be marked failed in place of this build's.
@@ -13642,17 +15967,24 @@ def _build_progress(
             "empty and staging_dir is unset. Set no_staging to skip staging, "
             "or give a staging_dir for a local-only run."
         )
-    run_dir = args.staging_dir or release_root / "staging" / "runs" / run_id
-    staging_bundle = StagingRunBundleWriter(
+    remote = bool(args.staging_repo_id)
+    staging_bundle = StagingRunBundleWriterV2(
         run_id=run_id,
-        candidate_release_id=release_id,
-        run_dir=run_dir,
-        repo_id=args.staging_repo_id,
-        path_prefix=args.staging_prefix,
+        country_code="US",
+        operation_id=operation_id,
+        pipeline_id=US_STAGING_PIPELINE,
+        pipeline_version=importlib.metadata.version("microcosm-build"),
+        candidate_id=candidate_id or release_id,
+        release_id=release_id,
+        local_dir=args.staging_dir or release_root / "staging",
+        run_kind=run_kind,
+        delivery_mode="local_and_remote" if remote else "local_only",
+        repo_id=args.staging_repo_id if remote else None,
         # The build's emitter commits the run files with its own credential.
-        emitter_client=emitter.client,
-        upload_interval_seconds=args.staging_upload_interval_seconds,
+        emitter_client=emitter.client if remote else None,
+        content_policy=US_STAGING_CONTENT_POLICY,
     )
+    staging_bundle.set_sample({"mode": "full"})
     _ACTIVE_PROGRESS = _BuildProgress(
         run_id=run_id,
         emitter=emitter,
@@ -13702,13 +16034,8 @@ class _TerminalBatchProgress:
     def stage(self, stage: str, **details: Any) -> None:
         self._call("stage", stage, **details)
 
-    def attach_artifact(
-        self,
-        name: str,
-        path: Path | str,
-        **details: Any,
-    ) -> None:
-        self._call("attach_artifact", name, path, **details)
+    def attach_artifact(self, name: str, path: Path | str) -> None:
+        self._call("attach_artifact", name, path)
 
 
 def _print_build_result(
@@ -13770,8 +16097,12 @@ class _BuildFailedReleaseGatesError(RuntimeError):
 
     Raised once the H5, the calibration weights and the record are written;
     run as a script, the build then exits
-    :data:`US_BUILD_FAILED_RELEASE_GATES_EXIT`.
+    :data:`US_BUILD_FAILED_RELEASE_GATES_EXIT`. ``failures`` are the record's.
     """
+
+    def __init__(self, failures: Sequence[str]) -> None:
+        self.failures = tuple(failures)
+        super().__init__("Release gates failed: " + "; ".join(self.failures))
 
 
 #: The build record a build leaves beside ``artifacts/`` and ``build/``
@@ -14402,8 +16733,8 @@ def _certify_parser() -> argparse.ArgumentParser:
         "--staging-dir",
         type=Path,
         help=(
-            "Local directory for the certification's staging run files. "
-            "Defaults to <build_dir>/staging/runs/<run id>."
+            "Local root for the certification's version 2 staging run files, "
+            "which go to <dir>/runs/<run id>/. Defaults to <build_dir>/staging."
         ),
     )
     return parser
@@ -14421,10 +16752,11 @@ def _certify_progress(
 
     The post-export verdicts and the manifests reach the staging dashboard,
     as they did when a build certified itself (microcosm#1585 item 11, PR
-    4a). Certification stages where its build did, to the build's repository
-    and prefix, in a run of its own, since a staging run's files start afresh
-    when it opens. A build that did not stage (``--no-staging``, which
-    ``--exact-k`` requires) is certified without staging. ``--no-staging``
+    4a). Certification stages where its build did, to the build's repository,
+    in a version 2 run of its own, since a staging run's files start afresh
+    when it opens; the run names the build as its candidate and the build
+    certification publishes as its release. A build that did not stage
+    (``--no-staging``) is certified without staging. ``--no-staging``
     opts certification out where the build staged too, as a build may opt
     out: the publisher accepts a stated opt-out, and the reason says the
     build staged, so the manifest shows that its certification did not.
@@ -14449,21 +16781,22 @@ def _certify_progress(
     staging_dir = args.staging_dir
     if staging_dir is None and not settings["repo_id"]:
         # A build that staged only locally is certified into the same layout.
-        staging_dir = record.release_root / "staging" / "runs" / run_id
+        staging_dir = record.release_root / "staging"
     return _build_progress(
         SimpleNamespace(
             no_staging=False,
             staging_run_id=run_id,
             staging_dir=staging_dir,
             staging_repo_id=settings["repo_id"],
-            staging_prefix=settings["prefix"],
-            staging_upload_interval_seconds=settings["upload_interval_seconds"],
         ),
         release_root=record.release_root,
         release_id=build,
         run_id=run_id,
         emitter=emitter,
         epoch_every=CALIBRATION_EPOCH_EVERY,
+        candidate_id=record.build,
+        operation_id=US_CERTIFICATION_STAGING_OPERATION,
+        run_kind="certification",
     )
 
 
@@ -14699,7 +17032,9 @@ def _place_build_for_certification(record: _USBuildRecord, release_dir: Path) ->
     #568 weight evidence is never copied: the H5 carries the weights. A
     rerun after a failed certification first removes every file this
     certification would copy or write, so none of an earlier attempt's
-    survives.
+    survives, and the post-export batch files of an attempt that was killed
+    before its scorer could remove them. (Two certifications of one ``--out``
+    at once are not supported: each removes the other's files.)
     """
 
     release_dir.mkdir(parents=True, exist_ok=True)
@@ -14715,6 +17050,13 @@ def _place_build_for_certification(record: _USBuildRecord, release_dir: Path) ->
         "us_ssi_take_up.json",
     }:
         (release_dir / name).unlink(missing_ok=True)
+    # Only scorers' own directories: anything else in the parent is kept.
+    batch_parent = record.release_root / US_POST_EXPORT_BATCH_DIRECTORY
+    if batch_parent.is_dir():
+        for stale_batch_files in batch_parent.glob(
+            f"{_POST_EXPORT_BATCH_DIRECTORY_PREFIX}*"
+        ):
+            shutil.rmtree(stale_batch_files)
     build_dir = record.build_dir.resolve()
     for role, pinned in record.payload["files"].items():
         source = (record.release_root / pinned["path"]).resolve()
@@ -14749,7 +17091,20 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
     either tier is refused: a certified build is never changed.
     Certification opens its own staging run where the build staged
     (:func:`_certify_progress`) and marks it failed if it does not finish.
+    A SIGTERM is recorded as a termination, as in :func:`main`, and the
+    command then exits 143, unless it arrives while a failing certification
+    closes its staging run, as in :func:`main`.
     """
+
+    with raise_on_sigterm():
+        try:
+            _certify_main_with_close_out(argv)
+        except BuildTerminatedError as terminated:
+            raise SystemExit(terminated.exit_code) from terminated
+
+
+def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
+    """Run the certification and record how it ended (see :func:`certify_main`)."""
 
     global _ACTIVE_EMITTER
     parser = _certify_parser()
@@ -14831,6 +17186,11 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
             + ", so its checks run on the versions its manifests name."
         )
     _refuse_reusing_a_certified_build(record.release_root)
+    # Pooled post-export scoring is the default; a bad setting, or a machine
+    # too small for one worker, stops here, before the build is placed.
+    post_export_pooling = _post_export_pooling_from_environment(
+        maximum_batch_size=_recorded_maximum_batch_size(record)
+    )
     certification = _Certification(
         evidence_release=args.evidence_release,
         owner_patterns=owner_patterns,
@@ -14866,13 +17226,18 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
             run_id=run_id,
             emitter=_ACTIVE_EMITTER,
         )
-        _certify_us_build(record, certification=certification, telemetry=telemetry)
+        _certify_us_build(
+            record,
+            certification=certification,
+            telemetry=telemetry,
+            post_export_pooling=post_export_pooling,
+        )
     except BaseException as error:
         try:
             if telemetry is not None:
                 telemetry.fail(error)
             elif _ACTIVE_EMITTER.available:
-                _ACTIVE_EMITTER.fail(error)
+                _fail_emitter(_ACTIVE_EMITTER, error)
         except Exception as telemetry_error:  # pragma: no cover - defensive
             # A failing failure-report must not replace the real traceback.
             print(
@@ -15136,7 +17501,13 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     An uncaught build error previously left the dashboard status at ``running``
     forever. SIGKILL remains outside the reach of an in-process handler; this
-    closes the ordinary exception and termination half of the gap.
+    closes the ordinary exception and termination half of the gap. A SIGTERM
+    raises ``BuildTerminatedError`` (``microcosm.build.termination``), which
+    closes the staging run as failed and records a termination with the
+    emitter, and the program then exits 143. One that arrives once the build
+    is already closing its staging run after a failure, or during the final
+    commit check, ends only that step (``_BuildProgress.fail``), and the
+    program keeps the failure's exit status.
 
     A build returns ``None``. ``--dry-run-gates-report`` leaves through
     ``SystemExit`` with the report's exit code: 1 on any certain failure, 2 on
@@ -15149,6 +17520,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     build's telemetry has completed its staging run and its emitter, which
     closes on that outcome.
     """
+
+    with raise_on_sigterm():
+        try:
+            _main_with_close_out(argv)
+        except BuildTerminatedError as terminated:
+            raise SystemExit(terminated.exit_code) from terminated
+
+
+def _main_with_close_out(argv: Sequence[str] | None) -> None:
+    """Run :func:`_main` and record how it ended (see :func:`main`)."""
 
     global _ACTIVE_DRY_RUN
     _ACTIVE_DRY_RUN = None
@@ -15178,7 +17559,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     file=sys.stderr,
                 )
         if _ACTIVE_EMITTER is not None and _ACTIVE_EMITTER.available:
-            _ACTIVE_EMITTER.fail(error)
+            _fail_emitter(_ACTIVE_EMITTER, error)
         raise
     try:
         _finish_national_gate_shadow(
@@ -15194,7 +17575,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         # closed the emitter by now (see the docstring), so this records an
         # outcome only on an emitter that something left open.
         if _ACTIVE_EMITTER is not None and _ACTIVE_EMITTER.available:
-            _ACTIVE_EMITTER.fail(error)
+            _fail_emitter(_ACTIVE_EMITTER, error)
         raise
     if dry_run_exit is not None:
         if _ACTIVE_EMITTER is not None and _ACTIVE_EMITTER.available:
@@ -15309,7 +17690,6 @@ def _with_scf_education_debt_stage(
                 status="failed",
                 message="SCF education-debt signal gate failed.",
                 failures=list(gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -15528,6 +17908,20 @@ def _with_cps_educational_attainment_stage(
     return base_frame
 
 
+# Every column the five donor tables built from the full SIPP 2023 file use.
+_SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
+    sorted(
+        {
+            *SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
+            *SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
+            *SIPP_HEAD_START_SOURCE_COLUMNS,
+            *SIPP_VEHICLE_SOURCE_COLUMNS,
+            *SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+        }
+    )
+)
+
+
 def _main(argv: Sequence[str] | None = None) -> int | None:
     global _ACTIVE_EMITTER, _ACTIVE_PROGRESS
     _ACTIVE_EMITTER = None
@@ -15683,6 +18077,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         congressional_district_vintage_crosswalk_metadata,
         authenticated_pool_h5=authenticated_pool_h5,
     )
+    # microcosm#1047/#1647: the release H5 carries the base's location rule.
+    if authenticated_pool_h5 is not None:
+        authenticated_pool_h5.verified_digest(
+            consumer="household-location attributes before H5 read"
+        )
+    base_location_attributes = _read_base_location_attributes(base_h5)
     # Preflight (before the expensive calibration): every provision-critical
     # input leaf the reform-validation configs depend on must be produced by a
     # source stage or be an allowlisted known gap. This catches the
@@ -15710,6 +18110,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # PolicyEngine-US input leaves. A drifted manifest fails here before the
     # expensive calibration so a stale contract cannot silently narrow coverage.
     assert_release_input_coverage_manifest_current()
+    # The check resolves the probes' list edits on a reformed PolicyEngine-US
+    # system that the module caches for the process. Nothing in the build reads
+    # it again (the reform-coverage smoke, its other reader, runs at
+    # certification, in its own process), so it is not kept through the source
+    # stages and the calibration.
+    clear_installed_list_parameter_baseline_cache()
     # Preflight (microcosm#377): no column may be required-to-signal by one
     # register (seeded/count-calibrated take-up, health nonconstant, coverage
     # 'required') and excused as absent/degenerate by another (degenerate
@@ -15910,6 +18316,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             checkpoint_root.mkdir(parents=True, exist_ok=True)
         artifact_root.mkdir(parents=True, exist_ok=True)
         release_dir.mkdir(parents=True, exist_ok=True)
+        # Every file the build writes under --out, its diagnostics before
+        # its H5, stays no build's reference until the record below pins
+        # the build: one that stops in between leaves this mark beside them
+        # (review of #1681).
+        _mark_build_incomplete(release_root, build=release_id)
     # A dry run writes only its report under --out and creates no staging
     # artifacts. Hosted telemetry identifies it separately from a release.
     if dry_run is None:
@@ -15935,7 +18346,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             message="Compiled fiscal target registry.",
             n_targets=len(target_specs),
             target_profile_gate_passed=target_profile_gate.passed,
-            force_upload=True,
         )
 
     if telemetry is not None:
@@ -15998,7 +18408,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Weeks-unemployed input signal gate failed.",
                 failures=list(weeks_unemployed_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16081,7 +18490,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         "input signal."
                     ),
                     failures=list(post_selection_weeks_unemployed_gate.failures),
-                    force_upload=True,
                 )
             raise RuntimeError(
                 "Release gates failed: "
@@ -16164,7 +18572,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Base population scale gate failed.",
                 failures=list(base_population_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16187,7 +18594,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="QBI-input signal gate failed.",
                 failures=list(qbi_inputs_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16208,7 +18614,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Farm-business-income signal gate failed.",
                 failures=list(farm_business_income_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16229,7 +18634,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Domestic-production-ALD signal gate failed.",
                 failures=list(domestic_production_ald_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16250,7 +18654,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Child-support input signal gate failed.",
                 failures=list(child_support_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16271,7 +18674,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Disability-benefits input signal gate failed.",
                 failures=list(disability_benefits_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16292,7 +18694,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Workers-compensation input signal gate failed.",
                 failures=list(workers_compensation_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16313,7 +18714,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Educator-expense input signal gate failed.",
                 failures=list(educator_expense_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16334,7 +18734,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Form 4952 election input signal gate failed.",
                 failures=list(form_4952_election_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16355,7 +18754,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SALT-refund-income signal gate failed.",
                 failures=list(salt_refund_income_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16376,7 +18774,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Capital-gain details input signal gate failed.",
                 failures=list(capital_gain_details_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16404,7 +18801,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Childcare-input signal gate failed.",
                 failures=list(childcare_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16432,7 +18828,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Energy-subsidy signal gate failed.",
                 failures=list(energy_subsidy_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16451,7 +18846,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Alimony-input signal gate failed.",
                 failures=list(alimony_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16472,7 +18866,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Casualty-loss signal gate failed.",
                 failures=list(casualty_loss_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16493,7 +18886,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Miscellaneous-itemized signal gate failed.",
                 failures=list(misc_itemized_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16525,7 +18917,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Retirement-contribution signal gate failed.",
                 failures=list(retirement_contributions_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16557,7 +18948,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Immigration composition gate failed.",
                 failures=list(immigration_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16587,7 +18977,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Take-up signal gate failed.",
                 failures=list(take_up_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16618,7 +19007,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Hours-worked signal gate failed.",
                 failures=list(hours_worked_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16649,7 +19037,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SNAP take-up signal gate failed.",
                 failures=list(snap_take_up_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16681,7 +19068,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Relationship-input signal gate failed.",
                 failures=list(relationship_inputs_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16716,7 +19102,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SPM independence role signal gate failed.",
                 failures=list(spm_independence_role_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16748,7 +19133,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Medicare take-up input signal gate failed.",
                 failures=list(medicare_take_up_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16769,7 +19153,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Prior-year-income signal gate failed.",
                 failures=list(prior_year_income_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16796,7 +19179,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Housing/tenure input signal gate failed.",
                 failures=list(housing_inputs_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16845,7 +19227,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     status="failed",
                     message="Retirement-distribution signal gate failed.",
                     failures=list(retirement_distributions_gate.failures),
-                    force_upload=True,
                 )
         except Exception as error:
             early_terminal_gate_failures.append(
@@ -16875,7 +19256,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Eligibility-inputs signal gate failed.",
                 failures=list(eligibility_inputs_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16910,7 +19290,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Education-input signal gate failed.",
                 failures=list(education_inputs_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16955,7 +19334,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Pregnancy signal gate failed.",
                 failures=list(pregnancy_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -16983,7 +19361,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Reported-coverage vintage signal gate failed.",
                 failures=list(reported_coverage_vintage_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17016,7 +19393,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="WIC-claim input signal gate failed.",
                 failures=list(wic_claim_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17047,7 +19423,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SNAP discretionary-exemption signal gate failed.",
                 failures=list(snap_discretionary_exemption_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17065,6 +19440,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     )
     base_frame = acs_predictor_join_result.frame
     acs_predictor_join_receipt = dict(acs_predictor_join_result.receipt)
+    # Only the receipt is read later. The result's frame would otherwise keep
+    # the post-join frame alive after the next stage rebinds base_frame.
+    del acs_predictor_join_result
     if telemetry is not None:
         telemetry.stage(
             "acs_predictor_join",
@@ -17096,16 +19474,20 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         else fetch_scf_2022_summary_extract()
     )
     # The asset blend, SSI criterion, Head Start, vehicle, and filing families
-    # share one immutable full SIPP artifact. Resolve it once; the CLI option's
-    # historical name remains stable for existing release invocations.
+    # share one immutable full SIPP artifact. Resolve it once and parse it once;
+    # each stage builds its donor table from these December rows, which stay in
+    # memory until the last of the five stages. The CLI option's historical name
+    # remains stable for existing release invocations.
     sipp_full_donor_path = (
         Path(args.sipp_vehicle_donor)
         if args.sipp_vehicle_donor is not None
         else fetch_sipp_2023_financial_asset_donor()
     )
-    scf_wealth_donor = load_scf_2022_financial_asset_donor(scf_summary_extract_path)
-    sipp_financial_asset_donor = load_sipp_2023_financial_asset_donor(
+    # Each donor table below is loaded or built in its stage's call, so no
+    # local keeps it once the stage returns.
+    sipp_december_person_rows = read_sipp_december_person_rows(
         sipp_full_donor_path,
+        columns=_SIPP_2023_DONOR_SOURCE_COLUMNS,
         expected_sha256=SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
         expected_size_bytes=SIPP_2023_FINANCIAL_ASSET_DONOR_SIZE_BYTES,
     )
@@ -17113,8 +19495,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
-        scf_donor=scf_wealth_donor,
-        sipp_donor=sipp_financial_asset_donor,
+        scf_donor=load_scf_2022_financial_asset_donor(scf_summary_extract_path),
+        sipp_donor=build_sipp_2023_financial_asset_donor(sipp_december_person_rows),
     )
     scf_wealth_gate = shadow_gate(
         "us_national_scf_wealth",
@@ -17133,7 +19515,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SCF-wealth signal gate failed.",
                 failures=list(scf_wealth_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17145,7 +19526,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     scf_wealth_signal = _scf_wealth_gate_record(
         scf_wealth_gate, base_frame.table("household")["household_id"]
     )
-    sipp_vehicle_donor_path = sipp_full_donor_path
     if telemetry is not None:
         telemetry.stage(
             "ssi_disability_criteria",
@@ -17154,18 +19534,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "sha-pinned full SIPP 2023 donor after SCF assets."
             ),
         )
-    ssi_disability_donor = load_sipp_2023_ssi_disability_donor(
-        sipp_vehicle_donor_path,
-        expected_sha256=SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
-        expected_size_bytes=SIPP_2023_SSI_DISABILITY_DONOR_SIZE_BYTES,
-        time_period=PERIOD,
-    )
     base_frame = with_us_ssi_disability_criteria(
         base_frame,
         # The retired weighted bootstrap and MicroImpute forest are fixed.
         seed=42,
         time_period=PERIOD,
-        sipp_donor=ssi_disability_donor,
+        sipp_donor=build_sipp_2023_ssi_disability_donor(
+            sipp_december_person_rows,
+            time_period=PERIOD,
+        ),
     )
     ssi_disability_gate = _shadow_frame_gate(
         "us_national_ssi_disability_criteria",
@@ -17179,7 +19556,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SSI disability-criteria signal gate failed.",
                 failures=list(ssi_disability_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17197,16 +19573,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "2023 donor."
             ),
         )
-    head_start_donor = load_sipp_2023_head_start_donor(
-        sipp_vehicle_donor_path,
-        expected_sha256=SIPP_2023_HEAD_START_DONOR_SHA256,
-        expected_size_bytes=SIPP_2023_HEAD_START_DONOR_SIZE_BYTES,
-    )
     base_frame = with_us_sipp_head_start_input(
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
-        sipp_donor=head_start_donor,
+        sipp_donor=build_sipp_2023_head_start_donor(sipp_december_person_rows),
     )
     head_start_gate = _shadow_frame_gate(
         "us_national_sipp_head_start",
@@ -17220,7 +19591,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SIPP Head Start signal gate failed.",
                 failures=list(head_start_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17253,6 +19623,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
     )
+    # The post-calibration measurement reuses these values for every
+    # household whose December SSI inputs are unchanged on the export frame.
+    # A dry run stops before calibration and needs no record.
+    ssi_pass_record = (
+        _household_pass_record(base_frame, ssi_uncapped_amount, variable="uncapped_ssi")
+        if dry_run is None
+        else None
+    )
     base_frame, ssi_take_up_stage_diagnostics = with_us_ssi_take_up(
         base_frame,
         uncapped_ssi=ssi_uncapped_amount,
@@ -17280,7 +19658,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SSI take-up assignment gate failed.",
                 failures=list(ssi_take_up_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17323,15 +19700,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         if args.scf_full_extract is not None
         else fetch_scf_2022_full_extract()
     )
-    scf_auto_loan_donor = load_scf_2022_auto_loan_donor(
-        scf_summary_extract_path,
-        scf_full_extract_path,
-    )
     base_frame = with_us_scf_auto_loan_inputs(
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
-        scf_auto_loan_donor=scf_auto_loan_donor,
+        scf_auto_loan_donor=load_scf_2022_auto_loan_donor(
+            scf_summary_extract_path,
+            scf_full_extract_path,
+        ),
     )
     scf_auto_loan_gate = _shadow_frame_gate(
         "us_national_scf_auto_loans",
@@ -17345,7 +19721,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SCF auto-loan signal gate failed.",
                 failures=list(scf_auto_loan_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17382,17 +19757,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "sha-pinned full SIPP 2023 donor."
             ),
         )
-    sipp_vehicle_donor = load_sipp_2023_vehicle_donor(
-        sipp_vehicle_donor_path,
-        expected_sha256=SIPP_2023_VEHICLE_DONOR_SHA256,
-        expected_size_bytes=SIPP_2023_VEHICLE_DONOR_SIZE_BYTES,
-    )
     base_frame = with_us_sipp_vehicle_inputs(
         base_frame,
         # The retired MicroImpute model pins both forests to seed 42.
         seed=42,
         time_period=PERIOD,
-        sipp_donor=sipp_vehicle_donor,
+        sipp_donor=build_sipp_2023_vehicle_donor(sipp_december_person_rows),
     )
     sipp_vehicles_gate = _shadow_frame_gate(
         "us_national_sipp_vehicles",
@@ -17406,7 +19776,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SIPP-vehicle signal gate failed.",
                 failures=list(sipp_vehicles_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17423,17 +19792,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "same sha-pinned full SIPP 2023 donor."
             ),
         )
-    voluntary_filing_donor = load_sipp_2023_voluntary_filing_donor(
-        sipp_vehicle_donor_path,
-        expected_sha256=SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256,
-        expected_size_bytes=SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES,
-    )
     base_frame = with_us_voluntary_filing_input(
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
-        sipp_donor=voluntary_filing_donor,
+        sipp_donor=build_sipp_2023_voluntary_filing_donor(sipp_december_person_rows),
     )
+    del sipp_december_person_rows
     voluntary_filing_gate = _shadow_frame_gate(
         "us_national_voluntary_filing",
         lambda: us_voluntary_filing_signal_gate(base_frame),
@@ -17446,7 +19811,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Voluntary-filing signal gate failed.",
                 failures=list(voluntary_filing_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17468,15 +19832,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         if args.sipp_tip_donor is not None
         else fetch_sipp_2023_tip_donor()
     )
-    sipp_tip_donor = load_sipp_2023_tip_donor(
-        sipp_tip_donor_path,
-        expected_sha256=SIPP_2023_TIP_DONOR_SHA256,
-    )
     base_frame = with_us_sipp_tip_inputs(
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
-        sipp_donor=sipp_tip_donor,
+        sipp_donor=load_sipp_2023_tip_donor(
+            sipp_tip_donor_path,
+            expected_sha256=SIPP_2023_TIP_DONOR_SHA256,
+        ),
     )
     sipp_tips_gate = _shadow_frame_gate(
         "us_national_sipp_tips",
@@ -17490,7 +19853,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SIPP-tip signal gate failed.",
                 failures=list(sipp_tips_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17513,15 +19875,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         if args.org_wages_donor is not None
         else fetch_org_2024_donor()
     )
-    org_wages_donor = load_org_2024_donor(
-        org_wages_donor_path,
-        expected_content_sha256=ORG_2024_DONOR_CONTENT_SHA256,
-    )
     base_frame = with_us_org_wages_inputs(
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
-        org_donor=org_wages_donor,
+        org_donor=load_org_2024_donor(
+            org_wages_donor_path,
+            expected_content_sha256=ORG_2024_DONOR_CONTENT_SHA256,
+        ),
     )
     org_wages_gate = _shadow_frame_gate(
         "us_national_org_wages",
@@ -17535,7 +19896,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="CPS ORG/FLSA signal gate failed.",
                 failures=list(org_wages_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17567,7 +19927,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Health input signal gate failed.",
                 failures=list(health_input_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17584,13 +19943,32 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "state enrollment snapshots."
             ),
         )
+    # As for SSI, the post-calibration Medicaid diagnostics reuse this pass for
+    # households whose eligibility inputs are unchanged on the export frame.
+    medicaid_pass_records: list[HouseholdPassRecord] = []
     base_frame, medicaid_take_up_diagnostics = _with_medicaid_take_up_outputs(
         base_frame,
         target_specs,
         seed=args.seed,
         substitutions=medicaid_enrollment_substitutions,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        eligibility_recorder=(
+            None
+            if dry_run is not None
+            else lambda frame, eligibility, records=medicaid_pass_records: (
+                records.append(
+                    _household_pass_record(
+                        frame,
+                        eligibility,
+                        variable="is_medicaid_eligible",
+                        reuse_refused=_medicaid_claim_crossing(frame),
+                    )
+                )
+            )
+        ),
     )
+    medicaid_pass_record = medicaid_pass_records[0] if medicaid_pass_records else None
+    del medicaid_pass_records
     medicaid_take_up_gate = shadow_gate(
         "us_national_medicaid_take_up",
         lambda: us_medicaid_take_up_gate(medicaid_take_up_diagnostics),
@@ -17605,7 +19983,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Medicaid take-up gate failed.",
                 failures=list(medicaid_take_up_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17639,7 +20016,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="SNAP state take-up gate failed.",
                 failures=list(snap_state_take_up_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17674,7 +20050,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Other-health-insurance premium signal gate failed.",
                 failures=list(other_health_insurance_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17697,7 +20072,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="ESI premium signal gate failed on the base.",
                 failures=list(esi_premiums_base_gate.failures),
-                force_upload=True,
             )
         raise RuntimeError(
             "Release gates failed: "
@@ -17738,7 +20112,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         status="failed",
                         message="Base-frame input mass parity gate failed.",
                         failures=list(input_mass_reference_gate.failures),
-                        force_upload=True,
                     )
             except Exception as error:
                 early_terminal_gate_failures.append(
@@ -17752,7 +20125,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     status="failed",
                     message="Base-frame input mass parity gate failed.",
                     failures=list(input_mass_reference_gate.failures),
-                    force_upload=True,
                 )
             raise RuntimeError(
                 "Release gates failed: "
@@ -17785,7 +20157,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         status="failed",
                         message="Degenerate input signal gate failed.",
                         failures=list(degenerate_input_gate.failures),
-                        force_upload=True,
                     )
             except Exception as error:
                 early_terminal_gate_failures.append(
@@ -17800,7 +20171,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     status="failed",
                     message="Degenerate input signal gate failed.",
                     failures=list(degenerate_input_gate.failures),
-                    force_upload=True,
                 )
             raise RuntimeError(
                 "Release gates failed: "
@@ -17838,7 +20208,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         status="failed",
                         message="eCPS parity gate failed.",
                         failures=list(ecps_parity_gate.failures),
-                        force_upload=True,
                     )
             except Exception as error:
                 early_terminal_gate_failures.append(
@@ -17852,7 +20221,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     status="failed",
                     message="eCPS parity gate failed.",
                     failures=list(ecps_parity_gate.failures),
-                    force_upload=True,
                 )
             raise RuntimeError(
                 "Release gates failed: "
@@ -18314,9 +20682,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "refit_initial_loss": _finite_or_none(result.initial_loss),
             "refit_final_loss": _finite_or_none(result.final_loss),
         }
-    # Frame.with_weights copies the target tables into each calibrated frame.
-    # Drop the input now and replace those result frames after building the
-    # clean export from base_frame and the calibrated weights below.
+    # A calibrated frame built from target_frame by Frame.with_weights (the
+    # dense result, an L0 selection) shares the target tables' memory with it,
+    # so the tables are freed only once both references are gone: drop the
+    # input now, and replace those result frames after building the clean
+    # export from base_frame and the calibrated weights below.
     del target_frame
     if telemetry is not None:
         telemetry.stage(
@@ -18342,6 +20712,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result,
         export_frame=export_frame if ladder_outcome is not None else None,
     )
+    # The solves are done. Later code reads only each constraint matrix's
+    # shape and nonzero count (the target surface in the calibration
+    # diagnostics), so keep those two numbers and free the matrices: the
+    # refit's and, under L0 selection, the selection's over the full frame.
+    result = without_constraint_matrix(result)
     if isinstance(ladder_outcome, ExactKLadderCalibration):
         ladder_outcome = dataclasses.replace(ladder_outcome, result=result)
     if args.scf_education_debt:
@@ -18356,10 +20731,21 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             weights="calibrated_household_weights",
         )
     compilation = dict(compilation)
-    final_uncapped_ssi = _ssi_person_uncapped_amount(
+    final_uncapped_ssi = _reuse_household_pass(
+        ssi_pass_record,
         export_frame,
+        # A rerun of only some households holds part of the population, so
+        # the population-aggregate refusal is on whatever its batch count.
+        recompute=lambda frame: _ssi_person_uncapped_amount(
+            frame,
+            maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+            refuse_population_aggregates=None if frame is export_frame else True,
+        ),
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-    )
+        description="December SSI candidate amounts",
+        telemetry=telemetry,
+    ).values
+    del ssi_pass_record
     ssi_take_up_diagnostics = dict(
         us_ssi_take_up_diagnostics(
             export_frame,
@@ -18415,7 +20801,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     status="failed",
                     message="SSI take-up final export-frame gate failed.",
                     failures=list(final_ssi_take_up_gate.failures),
-                    force_upload=True,
                 )
         except Exception as error:
             early_terminal_gate_failures.append(
@@ -18443,17 +20828,38 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         _final_medicaid_diagnostics_or_quarantine(
             ssi_law_degraded=ssi_law_degraded,
             degraded=bool(early_terminal_gate_failures),
-            evaluate=lambda: dict(
+            evaluate=lambda record=medicaid_pass_record: dict(
                 _medicaid_diagnostics_for_existing_output(
                     export_frame,
                     target_specs,
                     seed=args.seed,
                     substitutions=medicaid_enrollment_substitutions,
                     maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+                    eligibility=_reuse_household_pass(
+                        record,
+                        export_frame,
+                        recompute=lambda frame: _medicaid_person_eligibility(
+                            frame,
+                            maximum_microsim_batch_size=(
+                                args.maximum_microsim_batch_size
+                            ),
+                            refuse_population_aggregates=(
+                                None if frame is export_frame else True
+                            ),
+                        ),
+                        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+                        description="Medicaid eligibility",
+                        telemetry=telemetry,
+                        # A failed SSI delivery check closes the running
+                        # stage; the Medicaid measurement opens its own.
+                        telemetry_stage="medicaid_final_diagnostics",
+                        reuse_refused=_medicaid_claim_crossing(export_frame),
+                    ).values,
                 )
             ),
         )
     )
+    del medicaid_pass_record
     early_terminal_gate_failures.extend(medicaid_guard_failures)
     # Signal gates re-check the exported support: sparse selection can drop
     # rows, and a column nonconstant on the candidate base can flatten on the
@@ -18850,7 +21256,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             message="Release gates failed; continuing to evaluate the "
             "remaining terminal gate groups before aborting.",
             failures=gate_failures,
-            force_upload=True,
         )
 
     # SPM measurement composition, as a batched pre-export gate.
@@ -18903,7 +21308,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             status="failed",
             message="SPM measurement composition gate failed.",
             failures=spm_composition_failures,
-            force_upload=True,
         )
 
     # Stored model inputs (microcosm#1026, decision d271), as a batched
@@ -18940,7 +21344,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             status="failed",
             message="Stored model inputs gate failed.",
             failures=stored_input_failures_,
-            force_upload=True,
         )
 
     terminal_batch_telemetry.stage(
@@ -19033,7 +21436,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Release input-column coverage gate failed.",
                 failures=list(input_coverage_gate.failures),
-                force_upload=True,
             )
     # microcosm#454: the calibrated ESI premium total over the anchor's
     # universe (every policyholder) against BEA NIPA 7.8 line 17 within tolerance,
@@ -19105,7 +21507,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="ESI premium anchor gate failed.",
                 failures=list(esi_premiums_anchor_gate.failures),
-                force_upload=True,
             )
     # #327: the export gate compares the calibrated export against a reference.
     # By default that reference is the raw pre-calibration base — but for a dense
@@ -19133,62 +21534,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "sha256": None,
         "reference_name": export_reference_name,
     }
-    reference_loaded = False
-    try:
-        if args.export_input_mass_reference_h5 is not None:
-            export_input_mass_reference["sha256"] = _sha256(
-                args.export_input_mass_reference_h5
-            )
-        export_reference_frame = (
-            load_us_frame(args.export_input_mass_reference_h5)
-            if args.export_input_mass_reference_h5 is not None
-            else None
-        )
-        reference_loaded = True
-        # Build H (microcosm#299): the two SOI-identified columns whose true
-        # target level provably cannot sit inside the live-default reference
-        # band (estate_income, non_sch_d_capital_gains). miscellaneous_income
-        # and both mortgage columns are deliberately NOT excluded so the run
-        # adjudicates their actual gate outcome. See the constant's band-math
-        # rationale above.
-        export_input_mass_gate = shadow_gate(
-            "us_national_export_input_mass",
-            lambda: _export_input_mass_gate(
-                export_frame,
-                base_frame,
-                relative_tolerance=args.input_mass_relative_tolerance,
-                minimum_reference_total=args.input_mass_minimum_reference_total,
-                reference_frame=export_reference_frame,
-                reference_name=export_reference_name,
-                reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
-            ),
-            lambda: EvidenceContext(
-                frame=export_frame,
-                artifacts={
-                    "base_frame": base_frame,
-                    "export_input_mass_reference_frame": export_reference_frame,
-                    "export_input_mass_reference_name": export_reference_name,
-                    "export_input_mass_reviewed_exclusions": (
-                        US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
-                    ),
-                },
-            ),
-        )
-    except Exception as exc:
-        # Same degraded-mode contract as the coverage gate above.
-        if not terminal_gate_failures:
-            raise
-        if not reference_loaded:
-            # As for the QRF tail register: the gate never ran.
-            shadow_not_run(
-                "us_national_export_input_mass",
-                f"its reference did not load: {type(exc).__name__}: {exc}",
-            )
-        terminal_gate_failures.append(
-            "Input mass parity failed: evaluation error under earlier gate "
-            f"failures: {type(exc).__name__}: {exc}"
-        )
-        export_input_mass_gate = None
+    # The check loads the reference frame itself, so the frame is freed when
+    # the check returns or raises.
+    export_input_mass_gate = _record_export_input_mass_gate(
+        export_frame,
+        base_frame,
+        reference_h5=args.export_input_mass_reference_h5,
+        reference_name=export_reference_name,
+        reference_record=export_input_mass_reference,
+        relative_tolerance=args.input_mass_relative_tolerance,
+        minimum_reference_total=args.input_mass_minimum_reference_total,
+        terminal_gate_failures=terminal_gate_failures,
+    )
     # A reference the gate never evaluated is still named, but marked so no
     # reader takes its bytes as what the parity verdict saw.
     export_input_mass_reference["evaluated"] = export_input_mass_gate is not None
@@ -19237,10 +21594,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 status="failed",
                 message="Export input mass parity gate failed.",
                 failures=list(export_input_mass_gate.failures),
-                force_upload=True,
             )
     # microcosm#462: tail-concentration gate over the sparse QRF-imputed dollar
-    # columns at the export's calibrated weights. The Build M defect — 89% of
+    # columns at base (pre-calibration) weights, with the calibrated-weight
+    # shares reported beside it (ruled 17 Nov 2026). The Build M defect — 89% of
     # the shipped non_sch_d_capital_gains mass in 100 records via a repeated
     # $594,484 donor-ceiling value — is invisible to support clipping (every
     # draw inside donor range), count targets (carrier count exact), and mass
@@ -19252,12 +21609,19 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # evidence-tier certification refuses to own it (microcosm#1585 item 11).
     _record_qrf_tail_concentration_gate(
         export_frame,
+        base_frame=base_frame,
         exclusions_path=args.qrf_tail_concentration_exclusions,
         allow_concentration=args.allow_qrf_tail_concentration,
         terminal_gate_failures=terminal_gate_failures,
         release_dir=release_dir,
         telemetry=terminal_batch_telemetry,
     )
+    # The tail gate above is base_frame's last reader; the export frame and the
+    # written H5 carry everything later stages read. Rebinding the name frees
+    # the frame. A ``del`` would do the same, but ruff would then report the
+    # shadow-gate lambdas above, which read the name while they run, as reading
+    # an undefined name.
+    base_frame = None
     # Batched pre-export raise: the calibration battery, SPM measurement
     # composition, stored model inputs, input coverage,
     # export-mass parity, and QRF tail concentration have ALL been evaluated
@@ -19288,11 +21652,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             status="failed",
             message="Release gates failed (batched pre-export report).",
             failures=terminal_gate_failures,
-            force_upload=True,
         )
-        build_refusal = _BuildFailedReleaseGatesError(
-            "Release gates failed: " + "; ".join(terminal_gate_failures)
-        )
+        build_refusal = _BuildFailedReleaseGatesError(terminal_gate_failures)
     # A green run must not inherit a prior failed attempt's weight evidence
     # (microcosm#568 round 2): with --out/--release-id reuse, stale evidence
     # files would coexist with a green build whose record knows nothing about
@@ -19346,6 +21707,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     if stored_input_premise_failure is not None:
         artifact_integrity_failures.append(stored_input_premise_failure)
         terminal_gate_failures.append(stored_input_premise_failure)
+    # The writer was the engine's last use; post-export scoring builds its own.
+    # It is released here, not between the write and the written file's check,
+    # which stays right after the write; that check reads column names and the
+    # module-level system only. Rebound rather than deleted, as base_frame is
+    # above.
+    release_engine = None
+    # microcosm#1047/#1647: before anything binds the file's sha256, carry the
+    # base's household-location rule onto it (root attributes only; no
+    # column moves, so the stored-input verdict above still holds).
+    _write_release_location_attributes(dataset_path, base_location_attributes)
     # The build ends here (microcosm#1585 item 11, PR 4a). The optional export
     # audit and the calibration NPZ read the calibration result, which only
     # this process holds, so they run first. Every later stage scores the
@@ -19385,13 +21756,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # own checks exits as a refusal (exit 1), not with
         # US_BUILD_FAILED_RELEASE_GATES_EXIT: no tier certifies it, so a
         # driver must not keep it for certification.
-        refusal = (
-            RuntimeError
+        build_refusal = (
+            RuntimeError("Release gates failed: " + "; ".join(terminal_gate_failures))
             if artifact_integrity_failures
-            else _BuildFailedReleaseGatesError
-        )
-        build_refusal = refusal(
-            "Release gates failed: " + "; ".join(terminal_gate_failures)
+            else _BuildFailedReleaseGatesError(terminal_gate_failures)
         )
     timing["build_seconds"] = time.perf_counter() - build_started
     build_record_path = _write_us_build_record(
@@ -19462,11 +21830,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             staging_settings={
                 "no_staging": bool(args.no_staging),
                 "repo_id": args.staging_repo_id or None,
-                "prefix": args.staging_prefix,
-                "upload_interval_seconds": float(args.staging_upload_interval_seconds),
             },
         ),
     )
+    # The record pins the H5 now, so the build is complete.
+    (release_root / US_BUILD_INCOMPLETE_FILENAME).unlink(missing_ok=True)
     if telemetry is not None:
         telemetry.attach_artifact("build_record", build_record_path)
         if build_refusal is None:
@@ -19483,11 +21851,73 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         raise build_refusal
 
 
+def _record_certification_failures(
+    record: _USBuildRecord,
+    certification: _Certification,
+    failures: Sequence[str],
+) -> Path:
+    """Add the gate failures one certification found to the build's register.
+
+    :data:`US_CERTIFICATION_FAILURES_FILENAME` sits beside the build record,
+    which never changes once written, and gains one attempt per
+    certification that finds gates failing, at either tier. Each attempt
+    names the build and its record's digest. An earlier build's attempts in
+    the same --out are dropped, so a later build there inherits none (review
+    of #1681), and the register keeps what its readers count: this record's
+    attempts and any that name no record (review of #1676). Written before
+    the certified tier refuses, or the evidence tier checks owners, so the
+    build is no reference while no certification has shipped it
+    (:func:`_failed_build_holding`).
+    """
+
+    path = Path(record.release_root) / US_CERTIFICATION_FAILURES_FILENAME
+    record_sha256 = record.payload.get("record_sha256")
+    attempts: list[object] = []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict) and isinstance(payload.get("attempts"), list):
+            attempts = [
+                attempt
+                for attempt in payload["attempts"]
+                if isinstance(attempt, dict)
+                and attempt.get("record_sha256") in (None, record_sha256)
+            ]
+    except (OSError, ValueError):
+        pass
+    attempts.append(
+        {
+            "build": record.build,
+            "record_sha256": record_sha256,
+            "tier": "evidence" if certification.evidence_release else "certified",
+            "commit": certification.commit,
+            "recorded_at": datetime.now(UTC).isoformat(),
+            "failures": [str(failure) for failure in failures],
+        }
+    )
+    staged = path.with_name(f".{path.name}.tmp")
+    staged.write_text(
+        json.dumps(
+            {
+                "kind": US_CERTIFICATION_FAILURES_KIND,
+                "schema_version": 1,
+                "build": record.build,
+                "attempts": attempts,
+            },
+            indent=1,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    staged.replace(path)
+    return path
+
+
 def _certify_us_build(
     record: _USBuildRecord,
     *,
     certification: _Certification,
     telemetry: _BuildProgress | None = None,
+    post_export_pooling: _PostExportPooling | None = None,
 ) -> None:
     """Run a finished build's post-export checks and write its manifests.
 
@@ -19503,7 +21933,11 @@ def _certify_us_build(
     packages) is the build's, from the record. A build has no tier:
     ``certification`` is the tier certification chose, the release directory
     it placed the build's files in and the ID it publishes the build under,
-    and both manifests record it beside the build's provenance.
+    and both manifests record it beside the build's provenance. With
+    ``post_export_pooling`` the post-export stages' baseline passes run in
+    this process and their reform passes in the shared worker pool
+    (``_PooledPostExportScorer``); without it, every pass runs in this
+    process.
     """
 
     certify_started = time.perf_counter()
@@ -19571,171 +22005,200 @@ def _certify_us_build(
     # smoke, reform validation, demographics) scores THIS file through one
     # household-batched scorer instead of one whole-pool Microsimulation each.
     # It loads the written H5 once, binds its sha256 (the manifest must pin
-    # the same bytes), and serves the baseline plans recorded above.
+    # the same bytes), and serves the baseline plans recorded above from one
+    # merged baseline pass (microcosm#1595). With pooling, the baseline
+    # passes run here first, the plan's recorded reform passes in the shared
+    # worker pool, and each stage is served from the results,
+    # byte-identically.
     post_export_scorer = _open_post_export_scorer(
-        post_export_scoring_plan, dataset_path
+        post_export_scoring_plan,
+        dataset_path,
+        batch_parent=record.release_root / US_POST_EXPORT_BATCH_DIRECTORY,
+        pooling=post_export_pooling,
     )
-    # microcosm#368: reform-coverage smoke on the WRITTEN release H5. The column
-    # gate above proves the required keys exist and carry signal; this is the
-    # end-to-end backstop: each pinned probe (first: SSI asset limits at
-    # $10k/$20k) mechanically binds through named input leaves and must move
-    # its budget measure. A ~$0 score on a bound reform means those leaves are
-    # absent or degenerate — the release aborts before any manifest or
-    # contract file certifies the artifact. Runs on both dense and sparse
-    # default paths (both reach this line). Until the asset stage is restored
-    # (Deliverable 2) the SSI probe fails by design; that is the gate working.
-    if not args.skip_reform_coverage_smoke:
-        if telemetry is not None:
-            telemetry.stage(
-                "reform_coverage_smoke",
-                message="Scoring pinned bound-reform probes on the written H5.",
-            )
-        smoke_scoring = post_export_scorer.open_consumer(
-            "reform_coverage_smoke",
-            post_export_scoring_plan.baseline_plan("reform_coverage_smoke"),
-            planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
-                "reform_coverage_smoke"
-            ),
-        )
-        reform_coverage_smoke_gate = us_reform_coverage_smoke_gate(
-            simulate=smoke_scoring.simulate,
-            period=PERIOD,
-        )
-        smoke_scoring_record = post_export_scorer.finish_consumer(smoke_scoring)
-        reform_coverage_smoke_path = release_dir / "reform_coverage_smoke.json"
-        reform_coverage_smoke_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "enforced": not args.allow_reform_coverage_smoke_failures,
-                    "reform_coverage_smoke": {
-                        "passed": reform_coverage_smoke_gate.passed,
-                        "failures": list(reform_coverage_smoke_gate.failures),
-                        "details": dict(reform_coverage_smoke_gate.details),
-                    },
-                    "post_export_scoring": smoke_scoring_record,
-                },
-                indent=2,
-                sort_keys=True,
-            )
-            + "\n"
-        )
-        # The smoke's scored baseline plan is recorded; free its arrays before
-        # reform validation scores its own.
-        del smoke_scoring
-        if telemetry is not None:
-            telemetry.attach_artifact(
-                "reform_coverage_smoke", reform_coverage_smoke_path
-            )
-        if (
-            not reform_coverage_smoke_gate.passed
-            and not args.allow_reform_coverage_smoke_failures
-        ):
+    # Any error from here until the scorer closes stops certification. Close
+    # the scorer first, so a pooled scorer's workers stop at once, the units
+    # they had started included, instead of running until the process exits,
+    # and its batch files are removed; then raise the error (tracker task
+    # 1.4 · 8). The reform-coverage smoke's units are the first reform units
+    # the pool runs, so its refusal stops the reform-validation units that
+    # had already started.
+    try:
+        # microcosm#368: reform-coverage smoke on the WRITTEN release H5. The column
+        # gate above proves the required keys exist and carry signal; this is the
+        # end-to-end backstop: each pinned probe (first: SSI asset limits at
+        # $10k/$20k) mechanically binds through named input leaves and must move
+        # its budget measure. A ~$0 score on a bound reform means those leaves are
+        # absent or degenerate — the release aborts before any manifest or
+        # contract file certifies the artifact. Runs on both dense and sparse
+        # default paths (both reach this line). Until the asset stage is restored
+        # (Deliverable 2) the SSI probe fails by design; that is the gate working.
+        if not args.skip_reform_coverage_smoke:
             if telemetry is not None:
                 telemetry.stage(
                     "reform_coverage_smoke",
-                    status="failed",
-                    message="Reform-coverage smoke gate failed.",
-                    failures=list(reform_coverage_smoke_gate.failures),
-                    force_upload=True,
+                    message="Scoring pinned bound-reform probes on the written H5.",
                 )
-            smoke_failures = [
-                f"Reform coverage smoke failed: {failure}"
-                for failure in reform_coverage_smoke_gate.failures
-            ]
-            if not args.evidence_release:
-                raise RuntimeError("Release gates failed: " + "; ".join(smoke_failures))
-            # Evidence tier: the smoke verdict joins the recorded terminal
-            # set (owner-checked immediately, so an unowned failure aborts
-            # before further export work).
-            terminal_gate_failures.extend(smoke_failures)
-            _evidence_known_failures(
-                terminal_gate_failures, evidence_failure_owner_patterns
+            smoke_scoring = post_export_scorer.open_consumer(
+                "reform_coverage_smoke",
+                post_export_scoring_plan.baseline_plan("reform_coverage_smoke"),
+                planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
+                    "reform_coverage_smoke"
+                ),
             )
-    if not args.skip_reform_validation:
+            reform_coverage_smoke_gate = us_reform_coverage_smoke_gate(
+                simulate=smoke_scoring.simulate,
+                period=PERIOD,
+            )
+            smoke_scoring_record = post_export_scorer.finish_consumer(smoke_scoring)
+            reform_coverage_smoke_path = release_dir / "reform_coverage_smoke.json"
+            reform_coverage_smoke_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "enforced": not args.allow_reform_coverage_smoke_failures,
+                        "reform_coverage_smoke": {
+                            "passed": reform_coverage_smoke_gate.passed,
+                            "failures": list(reform_coverage_smoke_gate.failures),
+                            "details": dict(reform_coverage_smoke_gate.details),
+                        },
+                        "post_export_scoring": smoke_scoring_record,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+            # The smoke's record is written; free its reform results before reform
+            # validation runs. Its baseline values stay with the scorer only while
+            # a consumer still to be served planned them.
+            del smoke_scoring
+            if telemetry is not None:
+                telemetry.attach_artifact(
+                    "reform_coverage_smoke", reform_coverage_smoke_path
+                )
+            if (
+                not reform_coverage_smoke_gate.passed
+                and not args.allow_reform_coverage_smoke_failures
+            ):
+                if telemetry is not None:
+                    telemetry.stage(
+                        "reform_coverage_smoke",
+                        status="failed",
+                        message="Reform-coverage smoke gate failed.",
+                        failures=list(reform_coverage_smoke_gate.failures),
+                    )
+                smoke_failures = [
+                    f"Reform coverage smoke failed: {failure}"
+                    for failure in reform_coverage_smoke_gate.failures
+                ]
+                # At either tier, so the build is no reference unless a
+                # certification ships it (review of #1681).
+                _record_certification_failures(record, certification, smoke_failures)
+                if not args.evidence_release:
+                    raise RuntimeError(
+                        "Release gates failed: " + "; ".join(smoke_failures)
+                    )
+                # Evidence tier: the smoke verdict joins the recorded terminal
+                # set (owner-checked immediately, so an unowned failure aborts
+                # before further export work).
+                terminal_gate_failures.extend(smoke_failures)
+                _evidence_known_failures(
+                    terminal_gate_failures, evidence_failure_owner_patterns
+                )
+        if not args.skip_reform_validation:
+            if telemetry is not None:
+                telemetry.stage(
+                    "reform_validation",
+                    message="Writing reform validation diagnostics.",
+                )
+            _write_reform_validation(
+                release_dir=release_dir,
+                dataset_path=dataset_path,
+                result=result,
+                registry=registry,
+                release_id=release_id,
+                simulate_out_of_sample=not args.skip_out_of_sample_reforms,
+                post_export_scorer=post_export_scorer,
+                baseline_plan=(
+                    None
+                    if args.skip_out_of_sample_reforms
+                    else post_export_scoring_plan.baseline_plan("reform_validation")
+                ),
+                planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
+                    "reform_validation"
+                ),
+            )
+            if telemetry is not None:
+                telemetry.attach_artifact(
+                    "reform_validation",
+                    release_dir / "reform_validation.json",
+                )
+
+        if not args.skip_demographics:
+            if telemetry is not None:
+                telemetry.stage(
+                    "demographics", message="Writing demographics diagnostics."
+                )
+            _write_demographics(
+                release_dir=release_dir,
+                dataset_path=dataset_path,
+                release_id=release_id,
+                post_export_scorer=post_export_scorer,
+                baseline_plan=post_export_scoring_plan.baseline_plan("demographics"),
+            )
+            if telemetry is not None:
+                telemetry.attach_artifact(
+                    "demographics", release_dir / "demographics.json"
+                )
         if telemetry is not None:
             telemetry.stage(
-                "reform_validation",
-                message="Writing reform validation diagnostics.",
+                "ssi_social_security_holdout",
+                message="Writing held-out SSI/Social Security receipt overlap.",
             )
-        _write_reform_validation(
+        _write_ssi_social_security_holdout(
             release_dir=release_dir,
             dataset_path=dataset_path,
-            result=result,
-            registry=registry,
             release_id=release_id,
-            simulate_out_of_sample=not args.skip_out_of_sample_reforms,
             post_export_scorer=post_export_scorer,
-            baseline_plan=(
-                None
-                if args.skip_out_of_sample_reforms
-                else post_export_scoring_plan.baseline_plan("reform_validation")
-            ),
-            planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
-                "reform_validation"
+            baseline_plan=post_export_scoring_plan.baseline_plan(
+                "ssi_social_security_holdout"
             ),
         )
         if telemetry is not None:
             telemetry.attach_artifact(
-                "reform_validation",
-                release_dir / "reform_validation.json",
+                "us_ssi_social_security_holdout",
+                release_dir / "us_ssi_social_security_holdout.json",
             )
-
-    if not args.skip_demographics:
-        if telemetry is not None:
-            telemetry.stage("demographics", message="Writing demographics diagnostics.")
-        _write_demographics(
+            telemetry.stage(
+                "medicare_irmaa_holdout",
+                message="Writing held-out Medicare IRMAA payers and premiums.",
+            )
+        _write_medicare_irmaa_holdout(
             release_dir=release_dir,
             dataset_path=dataset_path,
             release_id=release_id,
             post_export_scorer=post_export_scorer,
-            baseline_plan=post_export_scoring_plan.baseline_plan("demographics"),
+            baseline_plan=post_export_scoring_plan.baseline_plan(
+                "medicare_irmaa_holdout"
+            ),
         )
         if telemetry is not None:
-            telemetry.attach_artifact("demographics", release_dir / "demographics.json")
-    if telemetry is not None:
-        telemetry.stage(
-            "ssi_social_security_holdout",
-            message="Writing held-out SSI/Social Security receipt overlap.",
-        )
-    _write_ssi_social_security_holdout(
-        release_dir=release_dir,
-        dataset_path=dataset_path,
-        release_id=release_id,
-        post_export_scorer=post_export_scorer,
-        baseline_plan=post_export_scoring_plan.baseline_plan(
-            "ssi_social_security_holdout"
-        ),
-    )
-    if telemetry is not None:
-        telemetry.attach_artifact(
-            "us_ssi_social_security_holdout",
-            release_dir / "us_ssi_social_security_holdout.json",
-        )
-        telemetry.stage(
-            "medicare_irmaa_holdout",
-            message="Writing held-out Medicare IRMAA payers and premiums.",
-        )
-    _write_medicare_irmaa_holdout(
-        release_dir=release_dir,
-        dataset_path=dataset_path,
-        release_id=release_id,
-        post_export_scorer=post_export_scorer,
-        baseline_plan=post_export_scoring_plan.baseline_plan("medicare_irmaa_holdout"),
-    )
-    if telemetry is not None:
-        telemetry.attach_artifact(
-            "us_medicare_irmaa_holdout",
-            release_dir / "us_medicare_irmaa_holdout.json",
-        )
-    # Every post-export engine stage has run; free the scorer's batch frames.
-    # The manifest must pin the bytes those stages scored, and both manifests
-    # carry how they were scored (Route A remediation PR-3).
-    post_export_scoring = _post_export_scoring_manifest_block(post_export_scorer)
+            telemetry.attach_artifact(
+                "us_medicare_irmaa_holdout",
+                release_dir / "us_medicare_irmaa_holdout.json",
+            )
+        # Every post-export engine stage has run; remove the scorer's batch files.
+        # The manifest must pin the bytes those stages scored, and both manifests
+        # carry how they were scored (Route A remediation PR-3).
+        post_export_scoring = _post_export_scoring_manifest_block(post_export_scorer)
+    except BaseException:
+        _close_post_export_scorer_after_error(post_export_scorer)
+        raise
     scored_dataset_sha256 = _close_post_export_scorer(post_export_scorer)
     post_export_scorer = None
-    # Reads the written H5 without an engine, after the scorer frees its
-    # batch frames, so it adds no memory on top of them.
+    # Reads the written H5 without an engine, after the scorer has closed,
+    # so it adds no memory on top of the scorer's.
     if telemetry is not None:
         telemetry.stage(
             "population_structure_holdout",
@@ -19769,10 +22232,25 @@ def _certify_us_build(
         coverage["congressional_district_vintage_crosswalk"] = (
             congressional_district_vintage_crosswalk_metadata
         )
+    # microcosm#1047/#1647: the build carried the base's household-location
+    # rule onto the written H5 before the record bound its sha256.
+    coverage["household_location_attributes"] = _read_base_location_attributes(
+        dataset_path
+    )
     coverage["fiscal_target_support_exclusions"] = [
         {"source_record_id": source_record_id, "reason": reason}
         for source_record_id, reason in sorted(
             US_FISCAL_TARGET_SUPPORT_EXCLUSIONS.items()
+        )
+    ]
+    coverage["fiscal_target_source_column_exclusions"] = [
+        {
+            "measure_id": measure_id,
+            "source_column_id": source_column_id,
+            "reason": reason,
+        }
+        for (measure_id, source_column_id), reason in sorted(
+            US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS.items()
         )
     ]
     coverage[US_FISCAL_TARGET_EXCLUSION_RECEIPT_KEY] = fiscal_target_exclusion_receipt
@@ -19781,27 +22259,43 @@ def _certify_us_build(
     write_us_source_coverage_diagnostics(
         coverage, release_dir / "us_source_coverage.json"
     )
-    if args.evidence_release:
-        # The certified path surfaces a failed source-coverage gate at publish
-        # (the contract requires gate.passed); the evidence contract relaxes
-        # that verdict but BINDS gate.failures into known_failures — so an
-        # evidence build must record them here, owner-checked immediately, or
-        # its manifest would be unpublishable by construction.
-        coverage_gate = coverage.get("gate") or {}
-        coverage_gate_failures = [
-            f"Source coverage failed: {failure}"
-            for failure in (coverage_gate.get("failures") or ())
-        ]
-        if coverage_gate_failures:
-            terminal_gate_failures.extend(coverage_gate_failures)
-            _evidence_known_failures(
-                terminal_gate_failures, evidence_failure_owner_patterns
-            )
     if telemetry is not None:
         telemetry.attach_artifact(
             "us_source_coverage",
             release_dir / "us_source_coverage.json",
         )
+    # The publisher's certified contract requires gate.passed, so the
+    # certified tier refuses a failed gate here, as it refuses a failed
+    # smoke, before either manifest is written: manifests the contract
+    # refuses later would leave the build certified, unpublishable and unable
+    # to change tier (review of #1681). The evidence contract relaxes that
+    # verdict but binds gate.failures into known_failures, so the evidence
+    # tier records them, owner-checked immediately, or its manifest would be
+    # unpublishable by construction.
+    coverage_gate = coverage.get("gate") or {}
+    coverage_gate_failures = [
+        f"Source coverage failed: {failure}"
+        for failure in (coverage_gate.get("failures") or ())
+    ]
+    if coverage_gate_failures:
+        if telemetry is not None:
+            telemetry.stage(
+                "source_coverage",
+                status="failed",
+                message="Source coverage gate failed.",
+                failures=coverage_gate_failures,
+                force_upload=True,
+            )
+        _record_certification_failures(record, certification, coverage_gate_failures)
+        if not args.evidence_release:
+            raise RuntimeError(
+                "Release gates failed: " + "; ".join(coverage_gate_failures)
+            )
+        terminal_gate_failures.extend(coverage_gate_failures)
+        _evidence_known_failures(
+            terminal_gate_failures, evidence_failure_owner_patterns
+        )
+    if telemetry is not None:
         telemetry.stage(
             "take_up_participation",
             message="Writing take-up participation diagnostics.",
@@ -19837,6 +22331,9 @@ def _certify_us_build(
             "count-calibrated take-up column(s) "
             f"{stale_count_calibrated} ship at the engine default on the "
             "export frame despite the stage having run."
+        )
+        _record_certification_failures(
+            record, certification, [stale_count_calibrated_failure]
         )
         if not args.evidence_release:
             raise RuntimeError(

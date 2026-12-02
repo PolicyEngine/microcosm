@@ -120,7 +120,7 @@ def _input_specs():
             ledger_geography_level="state",
             target_role="medicaid_spending",
         ),
-        spec("national_snap", "usda_snap", 500.0, ledger_geography_level="national"),
+        spec("national_snap", "usda_snap", 500.0, ledger_geography_level="country"),
     ]
     for name, measure, value, district, record_set in _SOI_INPUTS:
         variable = "count" if measure == "return_count" else measure

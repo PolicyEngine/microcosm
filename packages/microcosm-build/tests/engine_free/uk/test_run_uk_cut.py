@@ -9,15 +9,18 @@ import io
 import json
 import os
 import re
+import shlex
 import zipfile
-from contextlib import redirect_stdout
+from collections.abc import Mapping
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from microcosm.build import telemetry_emitter
+from microcosm.build import release_publication, telemetry_emitter
 from tools import run_uk_cut as cut
 
 REPO = Path(cut.__file__).resolve().parents[1]
@@ -44,6 +47,7 @@ def test_every_declared_input_resolves_to_a_committed_pin():
         "aps_2024_25",
         "hmrc_personal_incomes_ods",
         "chronicle_uk",
+        "atomic_area_supports",
     }
     for source in sources.values():
         assert source.files
@@ -91,6 +95,50 @@ def test_the_runner_pins_are_the_build_pins():
         for pin in sources[key].files:
             assert pin.sha256 == stage_pins[pin.name]["sha256"]
             assert pin.size_bytes == stage_pins[pin.name]["size_bytes"]
+
+
+def test_the_conditioned_supports_are_pinned_to_the_register_the_spine_reads():
+    """The spine requires the three conditioned atomic-area supports whenever
+    atomic_area_assign runs, which the packaged roster always schedules, and
+    holds each file to sources.yaml's conditioned register (microcosm#931).
+    The runner pins them to that register and passes each under its flag."""
+
+    from microcosm.build.uk_runtime import spine_build
+    from microcosm.build.uk_runtime.country_adapter import (
+        uk_atomic_support_register,
+    )
+
+    register = uk_atomic_support_register(conditioned=True)
+    supports = {s.key: s for s in cut.load_input_sources()}["atomic_area_supports"]
+    assert dict(cut.CONDITIONED_SUPPORT_FLAGS) == dict(
+        spine_build._ATOMIC_SUPPORT_FLAGS
+    )
+    assert [(pin.name, pin.sha256, pin.size_bytes) for pin in supports.files] == [
+        (
+            cut.conditioned_support_file(system),
+            register[system]["sha256"],
+            register[system]["size_bytes"],
+        )
+        for system in cut.CONDITIONED_SUPPORT_FLAGS
+    ]
+    paths = cut.CutPaths(Path("/w"), "t", "a" * 40)
+    args = spine_build._parse_args(
+        cut.spine_argv(paths, python="py", staging_local_only=True)[2:]
+    )
+    for system, flag in cut.CONDITIONED_SUPPORT_FLAGS.items():
+        assert getattr(
+            args, spine_build._atomic_support_argument(flag)
+        ) == paths.input_file(supports.directory, cut.conditioned_support_file(system))
+
+
+def test_a_member_outside_the_conditioned_register_is_refused(tmp_path):
+    manifest = json.loads(cut.CUT_INPUTS.read_text())
+    (raw,) = [s for s in manifest["sources"] if s["key"] == "atomic_area_supports"]
+    raw["members"] = [*raw["members"], "uk_ew_output_area_2021_support.npz"]
+    path = tmp_path / "uk_cut_inputs.json"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(cut.CutError, match="not a conditioned atomic-area support"):
+        cut.load_input_sources(path)
 
 
 def test_the_chronicle_path_follows_the_feed_pin(tmp_path):
@@ -173,6 +221,8 @@ def _paths(tmp_path: Path) -> cut.CutPaths:
 
 
 REFERENCE_BUILD = "uk-frs-calibration-attempt-20261107T020434Z-eeb6093e"
+#: The build the fake assembler reports, as the real one names it.
+ASSEMBLED_BUILD = "uk-frs-calibration-attempt-20261126T000000Z-0123abcd"
 
 
 def _reference(paths: cut.CutPaths, *, build: str = REFERENCE_BUILD, data=b"ref"):
@@ -255,8 +305,8 @@ def test_national_argv_parses(tmp_path, dry_run):
 
 
 @pytest.mark.parametrize("dry_run", [True, False])
-def test_the_national_build_never_publishes_to_the_orrery(tmp_path, dry_run):
-    """The runner never asks for the retired upload to the public Orrery."""
+def test_the_national_build_passes_no_orrery_upload_flag(tmp_path, dry_run):
+    """The build has no upload to the public Orrery to ask for or refuse."""
 
     from microcosm.build.uk_runtime import full_build_cli
 
@@ -270,8 +320,10 @@ def test_the_national_build_never_publishes_to_the_orrery(tmp_path, dry_run):
         reference=_reference(paths),
         dry_run=dry_run,
     )
-    assert "--publish-orrery" not in argv
-    assert full_build_cli.parse_args(argv[2:]).publish_orrery is False
+    assert not [
+        option for option in argv if option.startswith("--") and "orrery" in option
+    ]
+    assert not hasattr(full_build_cli.parse_args(argv[2:]), "publish_orrery")
 
 
 def _tool(name: str):
@@ -295,6 +347,16 @@ def test_certify_and_assemble_argv_parse(tmp_path):
     assert certify.release_id == cut.RELEASE_ID
     assert certify.reference_record == paths.reference_record
     assert certify.score_receipt == paths.score_receipt
+    # The certifier recomputes the spine's area definition from the
+    # conditioned supports the spine read, from the cut's inputs (microcosm#931).
+    from microcosm.build.uk_runtime import spine_build
+
+    for system, flag in spine_build.SPINE_SUPPORT_FLAGS.items():
+        assert getattr(
+            certify, spine_build._atomic_support_argument(flag)
+        ) == paths.input_file(
+            cut.CONDITIONED_SUPPORTS_DIRECTORY, cut.conditioned_support_file(system)
+        )
     assemble = _tool("assemble_uk_release_dir")._parse_args(
         cut.assemble_argv(paths, python="py")[2:]
     )
@@ -313,31 +375,91 @@ def test_score_argv_names_only_flags_the_scorer_declares(tmp_path, capsys):
         assert flag in help_text
 
 
-@given(tag=st.text(min_size=1, max_size=80))
-def test_publication_is_always_inspection_only(tag):
-    """Whatever the tag, the publisher is told not to move main or a pointer."""
+@pytest.mark.parametrize("preflight", [True, False])
+def test_publication_hands_the_build_to_the_emitter_without_making_it_current(
+    tmp_path, preflight
+):
+    """The build-folder publisher, which publishes through the emitter, lists
+    the build in ``releases.json`` and leaves the release's current build."""
 
-    paths = cut.CutPaths(Path("/w"), "t", "a" * 40)
-    for preflight in (True, False):
-        argv = cut.publish_argv(paths, python="py", tag=tag, preflight_only=preflight)
-        assert "--no-latest" in argv and "--tag-only" in argv
-        assert "--promote-line" not in argv
-        assert argv[argv.index("--repo-id") + 1] == cut.PUBLISH_REPO
-        assert argv[argv.index("--tag-name") + 1] == tag
+    paths = _paths(tmp_path)
+    argv = cut.publish_argv(paths, python="py", preflight_only=preflight)
+    assert argv[:3] == ["py", "-m", "microcosm.build.release_publication"]
+    args = release_publication._parser().parse_args(argv[3:])
+    assert args.release_dir == paths.release_dir
+    assert args.repo_id == cut.PUBLISH_REPO
+    # The assembler leaves the dataset and its calibration beside the
+    # candidate, outside the release directory.
+    assert args.artifact_root == paths.candidate_h5.parent
+    assert args.preflight_only is preflight
+    assert not args.make_current and not args.promote
 
 
-def test_publication_argv_uses_only_declared_flags(capsys):
-    from microcosm.data import publish_cli
+def test_the_printed_promotion_makes_the_published_build_current(tmp_path):
+    paths = _paths(tmp_path)
+    argv = shlex.split(cut.promote_command(paths))
+    module = argv.index("-m") + 1
+    assert argv[module] == "microcosm.build.release_publication"
+    args = release_publication._parser().parse_args(argv[module + 1 :])
+    assert args.release_dir == paths.release_dir
+    assert args.repo_id == cut.PUBLISH_REPO
+    assert args.promote
 
-    paths = cut.CutPaths(Path("/w"), "t", "a" * 40)
-    argv = cut.publish_argv(paths, python="py", tag="x", preflight_only=True)
-    assert argv[1:3] == ["-m", "microcosm.data.publish_cli"]
-    assert argv[3] == str(paths.release_dir)
-    with pytest.raises(SystemExit):
-        publish_cli.main(["--help"])
-    help_text = capsys.readouterr().out
-    for flag in (a for a in argv[4:] if a.startswith("--")):
-        assert flag in help_text
+
+def _releases_json(tmp_path: Path, builds: Mapping[str, bool]) -> Path:
+    """A ``releases.json`` listing ``builds`` (name: withdrawn) of the release."""
+
+    path = tmp_path / "releases.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "default": cut.RELEASE_ID,
+                "releases": {
+                    cut.RELEASE_ID: {
+                        "role": "national",
+                        "current": None,
+                        "builds": {
+                            build: {
+                                "published_at": "2026-11-26T00:00:00Z",
+                                "withdrawn": withdrawn,
+                            }
+                            for build, withdrawn in builds.items()
+                        },
+                    }
+                },
+            }
+        )
+    )
+    return path
+
+
+@pytest.mark.parametrize(
+    ("listed", "published"),
+    [
+        ({}, False),
+        ({"uk-frs-calibration-attempt-other": False}, False),
+        ({ASSEMBLED_BUILD: False}, True),
+        # A withdrawn build stays listed, and publishing it again changes nothing.
+        ({ASSEMBLED_BUILD: True}, True),
+    ],
+)
+def test_a_build_is_published_once_releases_json_lists_it(tmp_path, listed, published):
+    record = _releases_json(tmp_path, listed)
+    requests = []
+
+    def hub_download(**request):
+        requests.append(request)
+        return str(record)
+
+    assert cut.build_published(ASSEMBLED_BUILD, hub_download=hub_download) is published
+    assert requests == [
+        {
+            "repo_id": cut.PUBLISH_REPO,
+            "filename": "releases.json",
+            "repo_type": "dataset",
+        }
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -460,6 +582,41 @@ def test_a_missing_upload_is_reported_with_its_note(tmp_path):
     assert "upload nts.zip" in result[0].detail
 
 
+def test_files_hosted_nowhere_yet_are_refused_unless_placed_by_hand(tmp_path):
+    """A source pinned but hosted nowhere yet, as the conditioned supports
+    were before the build-inputs repository held them (microcosm#931): fetch
+    refuses it with its note, and keeps files an operator placed in the
+    inputs once they match their pins."""
+
+    data = {"a.npz": b"alpha support", "b.npz": b"beta support"}
+    source = cut.InputSource(
+        key="atomic_area_supports",
+        kind="hf_files",
+        directory="atomic_area_supports",
+        files=tuple(
+            cut.PinnedFile(name, _sha(value), len(value))
+            for name, value in data.items()
+        ),
+        upload_note="the location is named later",
+    )
+    hub = FakeHub(tmp_path, {})
+    (refused,) = cut.fetch_inputs([source], tmp_path / "inputs", downloader=hub)
+    assert refused.status == "refused"
+    assert "no repository is named for these files yet" in refused.detail
+    assert "the location is named later" in refused.detail
+    assert hub.downloads == 0
+    placed = tmp_path / "inputs/atomic_area_supports"
+    placed.mkdir(parents=True)
+    (placed / "a.npz").write_bytes(data["a.npz"])
+    (placed / "b.npz").write_bytes(b"not the pinned support")
+    (still,) = cut.fetch_inputs([source], tmp_path / "inputs", downloader=hub)
+    assert still.status == "refused"
+    (placed / "b.npz").write_bytes(data["b.npz"])
+    (present,) = cut.fetch_inputs([source], tmp_path / "inputs", downloader=hub)
+    assert present.status == "present"
+    assert hub.downloads == 0
+
+
 def test_the_archive_digest_is_checked_when_pinned(tmp_path):
     members = {"a.tab": b"alpha"}
     source = _zip_source(members)
@@ -493,6 +650,8 @@ class FakeBuild:
         self.env: dict[str, dict[str, str]] = {}
         self.fail = fail or set()
         self.signer = signer
+        #: Builds the fake publisher listed, as ``releases.json`` would.
+        self.published: list[str] = []
 
     def _report(self, **payload) -> str:
         """A gate report, signed by ``signer``'s fingerprint when one is set."""
@@ -513,8 +672,10 @@ class FakeBuild:
             "score_uk_national_candidate.py": "score",
             "certify_uk_release_cut.py": "certify",
             "assemble_uk_release_dir.py": "assemble",
-            "microcosm.data.publish_cli": "publish",
+            "microcosm.build.release_publication": "publish",
         }[tool]
+        if step == "publish" and "--preflight-only" in argv:
+            step = "publish-preflight"
         self.calls.append(step)
         self.argv[step] = argv
         self.env[step] = env
@@ -581,13 +742,26 @@ class FakeBuild:
     def assemble(self, log_path):
         self.paths.release_dir.mkdir(parents=True)
         (self.paths.release_dir / "release_manifest.json").write_text("{}")
+        # What tools/assemble_uk_release_dir.py prints: the release and the
+        # build, never a tag.
         log_path.write_text(
             "assembling...\n"
-            + json.dumps({"cut_tag": "microcosm-uk-2024-25-national-x", "n": 1})
+            + json.dumps(
+                {
+                    "release_id": cut.RELEASE_ID,
+                    "release": cut.RELEASE_ID,
+                    "build": ASSEMBLED_BUILD,
+                    "release_dir": str(self.paths.release_dir),
+                },
+                indent=2,
+            )
         )
 
-    def publish(self, log_path):
+    def publish_preflight(self, log_path):
         pass
+
+    def publish(self, log_path):
+        self.published.append(ASSEMBLED_BUILD)
 
 
 @pytest.fixture(autouse=True)
@@ -648,7 +822,8 @@ def test_certification_needs_exactly_one_build_row(tmp_path, rows):
 def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path):
     runner, fake = _runner(tmp_path)
     summary = _all(runner)
-    assert summary["tag"] == "microcosm-uk-2024-25-national-x"
+    assert summary["build"] == ASSEMBLED_BUILD
+    assert summary["release"] == cut.RELEASE_ID
     assert fake.calls == [
         "spine",
         "national-dry-run",
@@ -671,6 +846,31 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
             "assemble",
         )
     }
+
+
+def test_the_assembled_build_publishes_once_through_the_emitter(tmp_path, monkeypatch):
+    runner, fake = _runner(tmp_path)
+    build = _all(runner)["build"]
+    monkeypatch.setattr(cut, "build_published", lambda name: name in fake.published)
+    cut.run_publish(runner, build, publish=True)
+    assert fake.published == [build]
+    # Once releases.json lists the build, a rerun checks it and publishes nothing.
+    cut.run_publish(runner, build, publish=True)
+    assert fake.published == [build]
+    assert fake.calls[-3:] == ["publish-preflight", "publish", "publish-preflight"]
+
+
+def test_without_publish_only_the_publication_preflight_runs(tmp_path, monkeypatch):
+    runner, fake = _runner(tmp_path)
+    build = _all(runner)["build"]
+
+    def never_asked(name):
+        raise AssertionError("a run without --publish never asks whether it published")
+
+    monkeypatch.setattr(cut, "build_published", never_asked)
+    cut.run_publish(runner, build, publish=False)
+    assert fake.calls[-1] == "publish-preflight"
+    assert fake.published == []
 
 
 @pytest.mark.parametrize(
@@ -1019,7 +1219,7 @@ def test_the_receipt_names_the_cut_signer(tmp_path, two_builders, monkeypatch):
     _all(runner)
     for name, value in _env(KEY_B).items():
         monkeypatch.setenv(name, value)
-    cut.write_receipt(runner, {"tag": "t", "published": False})
+    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "published": False})
     receipt = json.loads(runner.paths.receipt.read_text())
     assert receipt["signing_key_sha256"] == _fp(KEY_A)
 
@@ -1152,26 +1352,19 @@ def test_the_preflight_test_runs_never_get_the_key(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-class _Refs:
-    def __init__(self, branches=()):
-        self.branches = [type("Ref", (), {"name": name}) for name in branches]
-        self.tags = []
-
-
 @pytest.fixture
 def hub(monkeypatch):
-    """A token, the Hub online, and an ``HfApi`` that lists no branches."""
+    """A token and the Hub online. The checks ask the emitter, never ``HfApi``."""
 
     import huggingface_hub
+
+    def no_hub_client(*args, **kwargs):
+        raise AssertionError("the Hub checks list nothing on the Hub themselves")
 
     for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HF_TOKEN", "hf_test")
-    monkeypatch.setattr(
-        huggingface_hub,
-        "HfApi",
-        lambda: type("Api", (), {"list_repo_refs": lambda self, *a, **k: _Refs()})(),
-    )
+    monkeypatch.setattr(huggingface_hub, "HfApi", no_hub_client)
 
 
 def _with_emitter(monkeypatch, emitter):
@@ -1196,10 +1389,10 @@ def test_the_hub_checks_ask_the_builds_emitter(hub, monkeypatch):
     emitter = FakeEmitterClient()
     started = _with_emitter(monkeypatch, emitter)
     checks = cut.hub_checks()
+    # The emitter's publisher uses no release-staging branch, so none is checked.
     assert [c.name for c in checks] == [
         f"write {cut.PUBLISH_REPO}",
         f"write {cut.TELEMETRY_REPO}",
-        "no leftover release-staging branch",
     ]
     assert all(c.ok for c in checks), checks
     assert emitter.calls.count("check_write_access") == 2 and emitter.closed
@@ -1396,7 +1589,7 @@ def test_status_says_when_the_current_build_has_moved(tmp_path):
 def test_the_receipt_records_the_reference(tmp_path):
     runner, _ = _runner(tmp_path)
     _all(runner)
-    cut.write_receipt(runner, {"tag": "t", "published": False})
+    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "published": False})
     receipt = json.loads(runner.paths.receipt.read_text())
     assert receipt["reference"]["build"] == REFERENCE_BUILD
     assert "incumbent_efrs" not in receipt["inputs"]
@@ -1494,7 +1687,7 @@ def test_a_reference_withdrawn_after_certification_stops_the_cut(tmp_path, monke
     with pytest.raises(cut.CutError, match="withdrawn since the cut resolved it"):
         cut.run_certify(runner)
     with pytest.raises(cut.CutError, match="withdrawn since the cut resolved it"):
-        cut.run_publish(runner, "microcosm-uk-2024-25-national-x", publish=True)
+        cut.run_publish(runner, ASSEMBLED_BUILD, publish=True)
     assert not {"publish-preflight", "publish"} & set(fake.calls)
 
 
@@ -1609,3 +1802,424 @@ def test_a_pinned_reference_build_is_fetched_and_never_silently_moved(tmp_path):
         write_evidence=_stub_evidence,
     )
     assert (moved.build, moved.selection) == (REFERENCE_BUILD, "pinned")
+
+
+# --------------------------------------------------------------------------- #
+# The dense line's spine, built alone (microcosm#931)                           #
+# --------------------------------------------------------------------------- #
+
+
+def test_the_supports_path_follows_the_conditioned_register(monkeypatch):
+    """The supports are hosted under their pins' fingerprint, so a re-pin of
+    sources.yaml's conditioned register moves the path with no edit to the
+    inputs manifest, and an older checkout still finds the files it pins."""
+
+    supports = {s.key: s for s in cut.load_input_sources()}["atomic_area_supports"]
+    pins = cut.conditioned_support_pins()
+    fingerprint = _sha(
+        json.dumps(pins, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    )
+    assert (supports.repo_id, supports.repo_type, supports.revision) == (
+        cut.BUILD_INPUTS_REPO,
+        "dataset",
+        None,
+    )
+    assert supports.path_in_repo == f"atomic-area-supports/{fingerprint}"
+    raw = next(
+        s
+        for s in json.loads(cut.CUT_INPUTS.read_text())["sources"]
+        if s["key"] == "atomic_area_supports"
+    )
+    assert not re.search(r"[0-9a-f]{64}", json.dumps(raw))
+    repinned = {name: {**pin, "sha256": "f" * 64} for name, pin in pins.items()}
+    monkeypatch.setattr(cut, "conditioned_support_pins", lambda: repinned)
+    moved = {s.key: s for s in cut.load_input_sources()}["atomic_area_supports"]
+    assert moved.path_in_repo != supports.path_in_repo
+    assert [pin.sha256 for pin in moved.files] == ["f" * 64] * 3
+
+
+def test_the_dense_spine_is_a_release_candidate_at_the_doctrine_clones():
+    """It parses under the spine's own parser, which refuses a release
+    candidate at any count but one or the doctrine's on a roster that does
+    not assign areas; the national cut's spine keeps one clone."""
+
+    from microcosm.build.uk_runtime import spine_build
+    from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
+
+    paths = cut.CutPaths(Path("/w"), "t", "a" * 40)
+    args = spine_build._parse_args(cut.dense_spine_argv(paths, python="py")[2:])
+    assert args.release_candidate is True
+    assert args.n_clones == UK_LOCAL_CLONE_COUNT
+    assert str(args.spine_h5) == str(paths.dense_spine_h5)
+    assert str(args.stage_profile_dir) == str(paths.dense_spine_profile)
+    assert args.staging_local_only is True
+    national = cut.spine_argv(paths, python="py", staging_local_only=True)
+    assert "--n-clones" not in national
+    assert "--stage-profile-dir" not in national
+    assert paths.dense_spine_dir != paths.spine_dir
+    assert paths.dense_spine_profile.parent == paths.cut
+
+
+def test_the_dense_spine_fetches_every_input_but_the_chronicle_artifact():
+    keys = {s.key for s in cut.load_input_sources()}
+    assert cut.SPINE_INPUT_KEYS == keys - {"chronicle_uk"}
+    paths = cut.CutPaths(Path("/w"), "t", "0" * 40)
+    fetched = {
+        str(paths.input_file(s.directory, pin.name))
+        for s in cut.load_input_sources()
+        if s.key in cut.SPINE_INPUT_KEYS
+        for pin in s.files
+    }
+    values = [
+        a
+        for a in cut.dense_spine_argv(paths, python="py")[2:]
+        if a.startswith("/w/inputs/")
+    ]
+    assert values
+    for value in values:
+        assert value in fetched or value == str(paths.inputs / "frs_2024_25")
+
+
+class FakeDenseSpine:
+    """Stands in for the spine tool: writes a dense spine where it is told."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.calls = 0
+        self.argv: list[str] = []
+        self.env: dict[str, str] = {}
+        self.fail = fail
+
+    def __call__(self, argv, cwd, log_path, env) -> int:
+        self.calls += 1
+        self.argv, self.env = argv, env
+        h5 = Path(argv[argv.index("--spine-h5") + 1])
+        profile = Path(argv[argv.index("--stage-profile-dir") + 1])
+        report = {
+            "shippable": not self.fail,
+            "attestation": {"signing_key_sha256": "e" * 64},
+        }
+        h5.with_suffix(".spine_gates.json").write_text(json.dumps(report))
+        (profile / "stage_profile.json").write_text('{"schema_version": 1}')
+        if self.fail:
+            return 1
+        h5.write_bytes(b"dense spine")
+        h5.with_name(h5.name + ".sha256").write_text(
+            f"{_sha(b'dense spine')}  {h5.name}\n"
+        )
+        h5.with_suffix(".build.json").write_text("{}")
+        h5.with_suffix(".hmrc_replay.json").write_text("{}")
+        return 0
+
+
+def _dense_runner(tmp_path: Path, fake: FakeDenseSpine):
+    paths = _paths(tmp_path)
+    runner = cut.Runner(
+        paths=paths, sources={}, python="py", execute=fake, log=lambda _: None
+    )
+    return runner, paths
+
+
+def test_a_dense_spine_is_built_once_then_handed_over(tmp_path, monkeypatch):
+    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
+
+    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "a key")
+    fake = FakeDenseSpine()
+    runner, paths = _dense_runner(tmp_path, fake)
+    cut.run_dense_spine(runner)
+    cut.run_dense_spine(runner)
+    assert fake.calls == 1
+    # A release-candidate spine is shippable only once signed.
+    assert fake.env[UK_GATE_SIGNING_KEY_ENV] == "a key"
+    assert not paths.spine_dir.exists()
+    files = cut.dense_spine_handoff(paths)
+    assert [file.name for file in files] == [
+        *cut.DENSE_SPINE_BOUND_FILES,
+        *cut.DENSE_SPINE_EXTRA_FILES,
+        "stage_profile.json",
+    ]
+    for file in files:
+        assert file.parent == paths.dense_spine_handoff
+        origin = (
+            paths.dense_spine_profile
+            if file.name == "stage_profile.json"
+            else paths.dense_spine_dir
+        )
+        assert file.samefile(origin / file.name)
+    assert cut.dense_spine_handoff(paths) == files
+    command = shlex.split(cut.dense_spine_upload_command(paths))
+    assert command[:6] == [
+        "uv",
+        "run",
+        "--no-sync",
+        "hf",
+        "upload",
+        cut.BUILD_INPUTS_REPO,
+    ]
+    assert command[6:8] == [str(paths.dense_spine_handoff), "spines/test-" + "a" * 9]
+    assert command[command.index("--repo-type") + 1] == "dataset"
+
+
+def test_an_unfinished_dense_spine_is_kept_and_moved_aside_only_on_retry(tmp_path):
+    fake = FakeDenseSpine(fail=True)
+    runner, paths = _dense_runner(tmp_path, fake)
+    with pytest.raises(cut.CutError, match="dense-spine exited 1"):
+        cut.run_dense_spine(runner)
+    with pytest.raises(cut.CutError, match="--retry-spine"):
+        cut.run_dense_spine(runner)
+    assert fake.calls == 1
+    with pytest.raises(cut.CutError, match="no dense spine to hand over"):
+        cut.dense_spine_handoff(paths)
+    fake.fail = False
+    cut.run_dense_spine(runner, retry=True)
+    assert fake.calls == 2
+    kept = sorted(p.name.split(".failed-")[0] for p in paths.cut.glob("*.failed-*"))
+    assert kept == ["dense-spine", "dense-spine-profile"]
+    assert cut.spine_done(paths, paths.dense_spine_h5)[0]
+
+
+def test_the_dense_spine_checks_what_it_needs_and_nothing_else(tmp_path, monkeypatch):
+    """Git, the environment, the key, the registers, a larger disk floor and
+    a memory floor; never the reference, the Hub's write access, the contract
+    pins or the target surfaces, which only a national cut needs."""
+
+    def passing(name):
+        return lambda *a, **k: [cut.Check(name, True, "ok")]
+
+    seen = {}
+
+    def host(work_dir, **kwargs):
+        seen.update(kwargs)
+        return [cut.Check("host", True, "ok")]
+
+    monkeypatch.setattr(cut, "git_checks", passing("git"))
+    monkeypatch.setattr(cut, "environment_checks", passing("environment"))
+    monkeypatch.setattr(
+        cut, "signing_key_check", lambda **k: cut.Check("key", True, "")
+    )
+    monkeypatch.setattr(
+        cut, "register_expiry_check", lambda today: cut.Check("registers", True, "")
+    )
+    monkeypatch.setattr(cut, "host_checks", host)
+    # Never this machine's memory: a CI runner holds far less than the floor.
+    monkeypatch.setattr(cut, "physical_memory_gib", lambda: 96.0)
+    for name in (
+        "hub_checks",
+        "contract_pin_check",
+        "surfaces_check",
+        "run_reference",
+        "run_spine",
+        "run_national",
+    ):
+        monkeypatch.setattr(
+            cut, name, lambda *a, _name=name, **k: pytest.fail(f"called {_name}")
+        )
+    args = cut._parse(["dense-spine", "--label", "test", "--work-dir", str(tmp_path)])
+    assert args.min_free_gb == cut.DENSE_SPINE_MIN_FREE_GB
+    fake = FakeDenseSpine()
+    runner, paths = _dense_runner(tmp_path, fake)
+    with redirect_stdout(io.StringIO()) as out:
+        assert cut.dense_spine_command(args, paths, {}, runner=runner) == 0
+    assert seen["min_free_gb"] == cut.DENSE_SPINE_MIN_FREE_GB
+    assert cut.dense_spine_upload_command(paths) in out.getvalue()
+    monkeypatch.setattr(
+        cut, "host_checks", lambda work_dir, **k: [cut.Check("free disk", False, "")]
+    )
+    unbuilt = FakeDenseSpine()
+    second, second_paths = _dense_runner(tmp_path / "second", unbuilt)
+    with redirect_stdout(io.StringIO()):
+        assert cut.dense_spine_command(args, second_paths, {}, runner=second) == 1
+    assert unbuilt.calls == 0
+    assert cut._parse(["all", "--label", "x"]).min_free_gb == 60.0
+    assert (
+        cut._parse(["dense-spine", "--label", "x", "--min-free-gb", "10"]).min_free_gb
+        == 10.0
+    )
+
+
+@pytest.mark.parametrize(
+    "physical, ok",
+    [
+        (64.0, False),
+        (cut.DENSE_SPINE_MIN_MEMORY_GIB - 0.1, False),
+        (cut.DENSE_SPINE_MIN_MEMORY_GIB, True),
+        (96.0, True),
+    ],
+)
+def test_the_memory_check_holds_the_host_to_its_floor(physical, ok):
+    floor = cut.DENSE_SPINE_MIN_MEMORY_GIB
+    check = cut.memory_check(floor, physical_gib=physical)
+    assert check.name == "physical memory"
+    assert check.ok is ok and check.blocking
+    assert check.detail.startswith(f"{physical:.1f} GiB; floor {floor:g} GiB")
+    assert ("--min-memory-gib" in check.detail) is not ok
+    # Only this host's figure and the floor.
+    assert re.findall(r"\d+(?:\.\d+)?", check.detail) == [
+        f"{physical:.1f}",
+        f"{floor:g}",
+    ]
+
+
+def test_a_memory_that_cannot_be_read_blocks_unless_there_is_no_floor(monkeypatch):
+    monkeypatch.setattr(cut, "physical_memory_gib", lambda: None)
+    unread = cut.memory_check(cut.DENSE_SPINE_MIN_MEMORY_GIB)
+    assert not unread.ok and unread.blocking
+    assert "could not be read" in unread.detail
+    assert "--min-memory-gib 0" in unread.detail
+    assert cut.memory_check(0).ok
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        ({"SC_PAGE_SIZE": 16384, "SC_PHYS_PAGES": 96 * 2**16}, 96.0),
+        ({"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": -1}, None),
+        ({"SC_PAGE_SIZE": 4096}, None),
+        (None, None),
+    ],
+)
+def test_the_host_memory_is_read_from_sysconf_or_not_at_all(
+    monkeypatch, values, expected
+):
+    """Linux and macOS give both values. A system without sysconf, or without
+    the name, reads as None, and so does sysconf's indeterminate -1."""
+
+    def sysconf(name):
+        if name not in values:
+            raise ValueError(f"unrecognized configuration name {name!r}")
+        return values[name]
+
+    host = SimpleNamespace() if values is None else SimpleNamespace(sysconf=sysconf)
+    monkeypatch.setattr(cut, "os", host)
+    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: None)
+    assert cut.physical_memory_gib() == expected
+
+
+@pytest.mark.parametrize(
+    "files, expected",
+    [
+        ({"memory.max": "8589934592\n"}, 8.0),
+        ({"memory.max": "max\n"}, None),
+        ({"memory.limit_in_bytes": "4294967296"}, 4.0),
+        ({"memory.limit_in_bytes": "9223372036854771712"}, None),
+        ({"memory.max": "not a number", "memory.limit_in_bytes": "2147483648"}, 2.0),
+        ({}, None),
+    ],
+)
+def test_a_containers_memory_limit_is_read_from_its_cgroup(tmp_path, files, expected):
+    """cgroup v2's memory.max, else cgroup v1's limit: a number of bytes, or
+    "max" and v1's near-2**63 value for no limit (microcosm#931)."""
+
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="ascii")
+    paths = (tmp_path / "memory.max", tmp_path / "memory.limit_in_bytes")
+    assert cut.container_memory_limit_gib(paths) == expected
+
+
+def test_a_container_limit_below_the_host_is_the_memory_the_floor_reads(monkeypatch):
+    """In a container whose limit is below the host's physical memory, the
+    floor reads the limit, so a build there stops before it starts and not
+    in the SPI income stage (microcosm#931)."""
+
+    sizes = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 96 * 2**30 // 4096}
+    monkeypatch.setattr(cut, "os", SimpleNamespace(sysconf=sizes.__getitem__))
+    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: 32.0)
+    assert cut.physical_memory_gib() == 32.0
+    assert not cut.memory_check(cut.DENSE_SPINE_MIN_MEMORY_GIB).ok
+    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: 128.0)
+    assert cut.physical_memory_gib() == 96.0
+
+
+def test_a_floor_that_is_not_a_finite_number_is_refused(tmp_path):
+    """``--min-memory-gib nan`` would compare false against every host and so
+    turn the floor off; the flag and the check both refuse it."""
+
+    argv = ["dense-spine", "--label", "test", "--work-dir", str(tmp_path)]
+    for value in ("nan", "inf", "-inf"):
+        with pytest.raises(SystemExit), redirect_stderr(io.StringIO()):
+            cut._parse([*argv, "--min-memory-gib", value])
+    check = cut.memory_check(float("nan"), physical_gib=96.0)
+    assert not check.ok and check.blocking
+    assert "--min-memory-gib 0" in check.detail
+
+
+def test_a_host_under_the_memory_floor_fetches_nothing(tmp_path, monkeypatch):
+    """dense-spine checks the memory floor before it fetches the spine's
+    inputs, so a host too small for the spine's peak downloads nothing; a
+    lower floor lets it on to the fetch (microcosm#931)."""
+
+    class _FetchedError(Exception):
+        pass
+
+    def fetch(*args, **kwargs):
+        raise _FetchedError
+
+    monkeypatch.setattr(cut, "physical_memory_gib", lambda: 64.0)
+    monkeypatch.setattr(cut, "fetch_inputs", fetch)
+    argv = ["dense-spine", "--label", "test", "--work-dir", str(tmp_path)]
+    with redirect_stdout(io.StringIO()) as out:
+        assert cut.main(argv) == 1
+    assert "FAIL physical memory: 64.0 GiB; floor 72 GiB" in out.getvalue()
+    assert "nothing was fetched or built" in out.getvalue()
+    assert "inputs:" not in out.getvalue()
+    with redirect_stdout(io.StringIO()), pytest.raises(_FetchedError):
+        cut.main([*argv, "--min-memory-gib", "60"])
+
+
+def test_a_host_under_the_memory_floor_builds_no_dense_spine(tmp_path, monkeypatch):
+    """The dense-spine preflight holds the host's physical memory to the
+    floor in one blocking check; ``--min-memory-gib`` sets another floor."""
+
+    for name in ("git_checks", "environment_checks", "host_checks"):
+        monkeypatch.setattr(cut, name, lambda *a, **k: [])
+    monkeypatch.setattr(
+        cut, "signing_key_check", lambda **k: cut.Check("key", True, "")
+    )
+    monkeypatch.setattr(
+        cut, "register_expiry_check", lambda today: cut.Check("registers", True, "")
+    )
+    monkeypatch.setattr(cut, "physical_memory_gib", lambda: 64.0)
+    argv = ["dense-spine", "--label", "test", "--work-dir", str(tmp_path)]
+    args = cut._parse(argv)
+    lowered = cut._parse([*argv, "--min-memory-gib", "60"])
+    assert args.min_memory_gib == cut.DENSE_SPINE_MIN_MEMORY_GIB
+    assert lowered.min_memory_gib == 60.0
+    fake = FakeDenseSpine()
+    runner, paths = _dense_runner(tmp_path, fake)
+
+    def memory(parsed):
+        (check,) = [
+            check
+            for check in cut.dense_spine_preflight(parsed, paths)
+            if check.name == "physical memory"
+        ]
+        return check
+
+    refused = memory(args)
+    assert refused.blocking and not refused.ok
+    with redirect_stdout(io.StringIO()) as out:
+        assert cut.dense_spine_command(args, paths, {}, runner=runner) == 1
+    assert fake.calls == 0
+    floor = f"floor {cut.DENSE_SPINE_MIN_MEMORY_GIB:g} GiB"
+    assert f"FAIL physical memory: 64.0 GiB; {floor}" in out.getvalue()
+    allowed = memory(lowered)
+    assert allowed.blocking and allowed.ok
+    assert allowed.detail == "64.0 GiB; floor 60 GiB"
+
+
+def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeypatch):
+    seen = {}
+
+    def fetch(sources, inputs_dir, *, downloader, reverify, only):
+        seen["only"] = only
+        return []
+
+    monkeypatch.setattr(cut, "fetch_inputs", fetch)
+    monkeypatch.setattr(cut, "dense_spine_command", lambda args, paths, sources: 0)
+    # Never this machine's memory, which the command checks before the fetch.
+    monkeypatch.setattr(cut, "physical_memory_gib", lambda: 96.0)
+    work = ["--label", "t", "--work-dir", str(tmp_path)]
+    assert cut.main(["dense-spine", *work]) == 0
+    assert seen["only"] == set(cut.SPINE_INPUT_KEYS)
+    assert cut.main(["dense-spine", *work, "--only", "spi_2022_23"]) == 0
+    assert seen["only"] == {"spi_2022_23"}
+    assert cut.main(["dense-spine", *work, "--only", "chronicle_uk"]) == 2

@@ -92,7 +92,7 @@ that release's current build.
    and asserts `HEAD` equals the commit. It then runs
    `uv sync --all-packages --extra us --frozen` against that tree's own
    `uv.lock` into `/opt/venv`, installs the newest `microcosm-emitter`
-   release (0.16.0 or later, the oldest a build starts) on its own with
+   release (0.17.0 or later, the oldest a build starts) on its own with
    `uv tool install` into `/usr/local/bin`, checks that
    `microcosm-emitter version` runs, and asserts `git status --porcelain` is
    empty. Emitter releases from 0.10.0 on send telemetry to the collector's
@@ -110,7 +110,7 @@ that release's current build.
    (`/root/minimum_emitter_version.json`), and the copy reads that one: the
    check, which runs there, reports the install step the image was built
    with. The install step and its
-   `>=0.16.0` floor come from the checkout that launches the app
+   `>=0.17.0` floor come from the checkout that launches the app
    (`image_build_commands`, `image_emitter_requirement`), while the minimum
    the build enforces comes from the commit the plan pins, so a launch can
    combine an older checkout's floor with a newer commit's minimum, or the
@@ -361,8 +361,9 @@ that release's current build.
      same. Since #1455 (merged 2026-11-03), the command asks for at least
      0.11.9, since #1522 for `microcosm-emitter>=0.13.0`, since #1556 for
      `microcosm-emitter>=0.14.0`, since #1599 for
-     `microcosm-emitter>=0.15.0`, and since #1608 for
-     `microcosm-emitter>=0.16.0`, so every image this runner builds has an
+     `microcosm-emitter>=0.15.0`, since #1608 for
+     `microcosm-emitter>=0.16.0`, and since #1693 for
+     `microcosm-emitter>=0.17.0`, so every image this runner builds has an
      emitter that reports a collector origin and has `status`. An image whose install step an
      older checkout built (with `>=0.7.0`, possibly before 0.11.0) is not
      reused: the changed command rebuilds that step, for each commit, at its
@@ -394,6 +395,161 @@ that release's current build.
      the per-launch secret and the check before staging (see "Verified on
      Modal, 3 November 2026: the telemetry token"); it did not cover a
      container reaching the collector.
+
+## Thread variables
+
+`MICROCOSM_THREADS` is the one thread setting of the US build commands: the
+release command (`tools/build_us_fiscal_refresh_release.py`), the base command
+(`tools/build_us_puf_support_base.py`), the ACS multispine staging command
+(`tools/build_us_acs_multispine_base.py`, and
+`tools/_legacy/build_us_acs_multispine_base.py` when that file is run directly)
+and the ACS local-release command (`tools/build_us_acs_local_release.py`). Set it
+to a positive whole number to set the thread count of every numerical library
+these commands use. Before numpy loads, `tools/us_build_thread_environment.py`
+copies it into each of these variables that is unset or blank:
+
+- `OMP_NUM_THREADS`: OpenMP, which scikit-learn's QRF sign classifier and torch
+  use. OpenBLAS and numexpr read it when their own variable is unset.
+- `OPENBLAS_NUM_THREADS`: OpenBLAS, which numpy and scipy bundle on Linux. It
+  reads this before its older name, `GOTO_NUM_THREADS`.
+- `MKL_NUM_THREADS`: Intel MKL, which torch's Linux x86-64 builds include. torch
+  also takes its own thread count from it, ahead of `OMP_NUM_THREADS`.
+- `BLIS_NUM_THREADS`: BLIS, which nothing installed here uses.
+- `VECLIB_MAXIMUM_THREADS`: Apple's Accelerate, which numpy uses on macOS.
+- `NUMEXPR_NUM_THREADS`: numexpr, which pandas uses for large element-wise
+  arithmetic.
+- `LOKY_MAX_CPU_COUNT`: the limit on `joblib.cpu_count()`, which sizes the QRF's
+  tree-building jobs and prediction workers while `POPULACE_FIT_N_JOBS` and
+  `POPULACE_FIT_PREDICT_WORKERS` are unset.
+
+numexpr refuses a count above `NUMEXPR_MAX_THREADS`, 64 by default, and then runs
+one thread, so a count above 64 also fills `NUMEXPR_MAX_THREADS`. Some libraries
+use fewer threads than they are given: OpenBLAS no more than the CPUs it may run
+on, and `joblib.cpu_count()` no more than CPU affinity and a CPU quota allow.
+
+A variable that already has a value keeps it, so one library's count can still be
+set directly. A setting that is not a positive whole number, such as `0`, `+4` or
+`four`, stops the command before numpy loads, and a Modal plan that sets one is
+refused when it is loaded. The base, ACS staging and ACS local-release commands
+read the setting only when started as commands, not when imported.
+
+The release tool's step runs on import too, as it always has, so other commands
+that import it read the setting at that import. `build_us_exact_k_ladder_release.py`,
+`certify_us_national_build.py`, `score_us_fiscal_targets.py` and
+`score_us_release_head_to_head.py` import it before numpy loads. Code that
+imports it later, such as the release-gate preflight
+(`microcosm.build.us_runtime.release_gate_preflight`), applies it only to the
+libraries it loads afterwards and to its child processes, and a setting that is
+not a positive whole number stops it at that import.
+
+**Without the setting.** The base, ACS staging and ACS local-release commands set
+nothing, and each library chooses its own count, as before:
+
+- OpenBLAS and OpenMP use the CPUs the process may run on (its CPU affinity).
+  They do not follow a CPU quota.
+- scikit-learn uses the smaller of OpenMP's count and `joblib.cpu_count()`, which
+  is the smallest of CPU affinity, a CPU quota and `LOKY_MAX_CPU_COUNT`. When none
+  of those is below the logical CPU count, it uses the physical cores instead.
+- torch uses the physical cores (on Apple chips, the performance cores).
+- numexpr uses the online CPUs, up to 16.
+- `joblib.cpu_count()`, and with it the QRF's pools, follows CPU affinity, a CPU
+  quota and `LOKY_MAX_CPU_COUNT`.
+
+The ACS local-release command later imports the release tool, which then fills
+the variables still unset with the release default, as before. The release tool
+fills them with `min(os.cpu_count(), 16)`, as it did before for all of them but
+`BLIS_NUM_THREADS`, which has no effect here. As before, it keeps a blank value;
+only `MICROCOSM_THREADS` replaces a blank. Its calibration's exact weights depend
+on torch's thread count, so that default stays.
+
+**On Linux the BLAS thread count can change output bytes.** numpy's Linux wheels
+use OpenBLAS, which splits a large dot product between its threads, so the order
+of the additions, and with it the last bits of the sum, depends on the count.
+Setting only `OMP_NUM_THREADS` has the same effect, because OpenBLAS follows it.
+In container probes on 18 November 2026, whose results are not kept in the
+repository (x86-64 under emulation and arm64, 10 CPUs visible, numpy 2.4.6),
+`np.dot` and `@` on vectors of 20,000 to 500,000 rows gave different results at
+1, 2, 4, 8 and 10 threads, and `_project_weighted_sum_to_bounds` on 150,000 rows
+wrote different bytes at 1, 2 and 4 threads than at 10. These were small
+synthetic checks, not full builds. The same checks on macOS, where numpy uses
+Accelerate, showed no difference. The affected operations reach, for example:
+
+- the ESI premium stage (`esi_premiums.py`), which scales a person column by a
+  weighted total;
+- the PUF aggregate-record and source-AGI projections
+  (`_project_weighted_sum_to_bounds`), which write the projected amounts;
+- cross-fitted calibration of the QRF sign classifier (`microcosm.fit.qrf`),
+  which uses `w @ ...` on row-length vectors.
+
+So a Linux base build's output can depend on the OpenBLAS thread count. Without
+the setting that count follows the host, so two hosts with different CPU counts
+can write different bytes, as before. A build made with `MICROCOSM_THREADS=N` can
+match one made without it only where OpenBLAS would otherwise use N threads.
+
+**Other effects of the setting.** Because it sets `OMP_NUM_THREADS`, scikit-learn
+no longer limits itself to physical cores, a CPU quota or `LOKY_MAX_CPU_COUNT`:
+the sign classifier uses N threads. Its probabilities were byte-identical at 1, 2
+and 4 OpenMP threads in the tests, which does not prove it for every input. torch
+uses N threads too; review found no torch calculation in the base or ACS staging
+commands. The QRF's pools use `joblib.cpu_count()`, at most N, and their imputed
+values do not depend on those counts.
+
+**When a change takes effect.**
+
+- *Base command.* Its run configuration (`stage_run_context.json`) records, under
+  `thread_environment`, `MICROCOSM_THREADS`, `OMP_NUM_THREADS`,
+  `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `BLIS_NUM_THREADS`,
+  `VECLIB_MAXIMUM_THREADS`, `NUMEXPR_NUM_THREADS`, `POPULACE_FIT_N_JOBS`,
+  `POPULACE_FIT_PREDICT_WORKERS` and `PYTHONHASHSEED`. It also records
+  `blas_threads_in_use`: each loaded BLAS library with the thread count it uses
+  once numpy has loaded, as `threadpoolctl` reads it from the library. That count
+  does not come from the environment. threadpoolctl does not report Accelerate,
+  so where numpy and scipy use Accelerate, as on Apple-silicon Macs, the list is
+  empty.
+- *A resume of the base command* compares all of these except
+  `POPULACE_FIT_N_JOBS` and `POPULACE_FIT_PREDICT_WORKERS`, and refuses a
+  difference, so a new thread setting needs a new checkpoint directory. Values
+  are compared as written: `007` and `7`, or a blank and an unset variable,
+  differ. Because
+  `blas_threads_in_use` is compared, a resume is also refused on a host where
+  OpenBLAS would use a different count. Before, with the variables unset on both
+  hosts, the configurations matched.
+- *`POPULACE_FIT_N_JOBS`, `POPULACE_FIT_PREDICT_WORKERS` and
+  `LOKY_MAX_CPU_COUNT`:* the first two are recorded and not compared, and a new
+  value applies from the next outer stage of a resumed run. `LOKY_MAX_CPU_COUNT`
+  is not recorded. The QRF counts these set change no imputed value. While
+  `OMP_NUM_THREADS` is unset, `LOKY_MAX_CPU_COUNT` also limits the sign
+  classifier's OpenMP count (see "Without the setting").
+- *The helper's own file* is not in the digest of the tool's code
+  (`builder_code_identity`), but the values it sets are recorded and compared,
+  except `LOKY_MAX_CPU_COUNT` and `NUMEXPR_MAX_THREADS`. Those two set only
+  thread counts: numexpr's maximum, the QRF pools' size, which no imputed value
+  depends on, and, while `OMP_NUM_THREADS` is unset, the sign classifier's
+  OpenMP count (see above).
+- *Base runs started before this change:* they cannot resume after it. The run
+  configuration holds a digest that covers the tool's own file
+  (`builder_code_identity`), and the file changed.
+- *ACS staging and ACS local-release commands:* the staging command keeps no run
+  configuration, so the values apply to the process that was started. The
+  local-release command's stage settings check does not record thread variables.
+
+**On Modal.** A plan may set `MICROCOSM_THREADS`, because its environment
+allowlist accepts `MICROCOSM_*` names, and it may set `OMP_NUM_THREADS`,
+`MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `NUMEXPR_NUM_THREADS` and
+`BLIS_NUM_THREADS` directly. It may not set `VECLIB_MAXIMUM_THREADS`,
+`LOKY_MAX_CPU_COUNT`, `GOTO_NUM_THREADS` or `NUMEXPR_MAX_THREADS`. Modal set
+`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` and
+`BLIS_NUM_THREADS` to the class's CPU request in the check class (2) and in a
+`base` run at `4b57d15a2` (4;
+`docs/evidence/us-release-reimputation-1191/receipts/build_environment.base_0fb05b67.release_417d23ae.json`).
+Because a value already set is kept, a plan's `MICROCOSM_THREADS` does not
+replace those four. It fills only `VECLIB_MAXIMUM_THREADS`, `NUMEXPR_NUM_THREADS`
+and `LOKY_MAX_CPU_COUNT`, and `NUMEXPR_MAX_THREADS` above 64. To change the BLAS and OpenMP counts on Modal, a plan
+sets those variables directly, as before; torch follows `MKL_NUM_THREADS` before
+`OMP_NUM_THREADS`, so changing only the latter leaves torch at Modal's value. No
+record shows what Modal sets in the `acs-staging` class. The tools at `4b57d15a2`
+and `74f5e6123`, the commits pinned by the historical base plan and the ACS
+staging plan, predate the setting and ignore it.
 
 ## Resources and cost
 
@@ -767,9 +923,14 @@ against 1.6 hours locally. At the preemption rate this run saw, a 5- to
 7-hour preemptible run finishes uninterrupted 1 to 3% of the time, so
 non-preemptible is the practical placement for it. The Modal path works,
 but it does not yet make this stage cheaper or faster. The run did show that the stage runs as one long single-core
-loop over 80 chunks of households. If the chunks are independent, which
-this runbook has not checked in `materialize_chunked`, fanning them out
-across containers would let preemption lose one chunk instead of the run.
+loop over 80 chunks of households. Two tests compare the target matrix
+`materialize_chunked` returns at several `--hh-chunk` and `--batch` values
+with one chunk in one batch, bit for bit: a fake-engine test in
+`packages/microcosm-build/tests/engine_free/us/test_us_acs_local_sparse_cd.py`
+and a real-engine test on six households in
+`packages/microcosm-build/tests/engine_workflow/us/test_us_acs_local_materialize_chunks.py`.
+The chunks are independent in those tests, so fanning them out across
+containers would let preemption lose one chunk instead of the run.
 
 ## Route A's base stage
 
@@ -837,17 +998,28 @@ is this registration's, flag for flag.
 
 ### The historical base plan
 
-On 29 September 2026 Max ruled to run only Route A's base stage on Modal:
-non-preemptible, capped at 4 hours of wall, about $15. The release, its
-preflight and certification stay on the build machine.
+On 29 September 2026 Max ruled to run only Route A's base stage on Modal,
+non-preemptible, and capped it at four hours of elapsed time and about $15.
+He kept the release, its preflight and certification on the build machine.
 
-**How this change reads the cap (not confirmed by Max).** The ruling caps
-the run at 4 hours of wall and about $15; it does not say whose wall, the
-tool's or the container's. This registration reads the 4 hours as the
-tool's wall: the plan's `max_wall_seconds` is 14,400. Each container may
-then execute for up to the class timeout, 16,500 seconds (4 hours 35
-minutes): the tool's 4 hours, 5 minutes for staging and 30 minutes for
-stopping the tool, mirroring and the receipt. It holds the $15 at $14.90,
+On 29 November 2026 Max answered "modal also fine". The d3307 ruling reads
+that answer, with an earlier remark of his that day, as a yes for later
+certified US builds. Route A's `prefetch`,
+`release`, `preflight-base`, `certify` and `preflight-release` stages may run
+in the `policyengine` workspace, and the files they make from the PUF may sit
+on its volumes (see "Data placement"). Each paid launch, its cost cap and its
+placement class still need his go. The yes doesn't cover publishing, the
+`publisher-preflight` stage included. No registered tool runs those five
+stages yet; "What this does not cover yet" lists the work that comes first.
+
+**The September cap's four hours: this registration's reading, which Max
+has not confirmed.** The 29 September ruling caps the base run at four hours
+of elapsed time and about $15; it does not say whose clock, the tool's or
+the container's. This registration reads the four hours as the tool's: the
+plan sets `max_wall_seconds` to 14,400. Each container may then execute for
+up to the class timeout, 16,500 seconds (4 hours 35 minutes): the tool's
+4 hours, 5 minutes for staging and 30 minutes for stopping the tool,
+mirroring and the receipt. It holds the $15 at $14.90,
 the class's request for the whole timeout at the non-preemptible list
 price. If Max means the container's execution time, the other reading is a
 14,400-second class timeout with `max_wall_seconds` cut to 12,300 (the same
@@ -1114,7 +1286,11 @@ The plan is `docs/us-modal-stage-route-a-base-plan.json` (run
   (`BASE_MIRRORED_STATE_GIB`): the local run's 44 GB of checkpoints and
   2.35 GB H5, plus the final checkpoint's hard-linked alias
   (`stage_all.frame.h5`), which the mirror copies as a second file. After a
-  clean exit it copies about 4 GB (see "What the push copies").
+  clean exit it copies about 4 GB (see "What the push copies"). At
+  4b57d15a2, which this plan pins, that final checkpoint is `final_export`'s
+  own copy of the frame, about 2 GB of the 44 GB. Later code in which
+  `final_export` writes no checkpoint links the alias to the previous
+  stage's checkpoint and leaves about 2 GB less.
 - *The write probe.* No container-to-volume write rate has been measured,
   so the check measures one. It copies 1 GiB to the runs volume, commits
   it, deletes it, and reports `runs_volume_write_probe`. The check fails
@@ -1160,11 +1336,16 @@ without checkpoints would lose the whole run. With them, `--stage all`
 resumes from the last completed outer stage (`_run_staged_all`). The tool
 locks its whole run config in `stage_run_context.json` (input paths and
 digests, settings, its code identity and the thread variables it sees) and
-refuses a resume whose config differs. Every path in it is the same in
+refuses a resume whose config differs. Code newer than the pinned
+`4b57d15a2` that contains the QRF thread-count change records
+`POPULACE_FIT_N_JOBS` and `POPULACE_FIT_PREDICT_WORKERS` without comparing
+them, and code that reads `MICROCOSM_THREADS` also records it and the BLAS
+thread counts in use, and compares them (see "Thread variables"). Every path in
+the config is the same in
 every attempt of the run, and so are the image, the plan's environment and
 the class, so a relaunch of the same plan should resume. If Modal gave the
-new container different thread variables, the tool would refuse, and the
-run would need a new `run_id`. The cost has three parts:
+new container different compared thread variables, the tool would refuse,
+and the run would need a new `run_id`. The cost has three parts:
 
 - one copy of about 46 GB when the tool stops, hashed as it is copied;
 - the same pulled back by a resuming attempt, hashed and verified in that
@@ -1321,8 +1502,14 @@ python3 tools/modal_us_stage_plan.py compare-lineage "$RECEIPT" \
 Two things are reported and never refused: the interpreter string
 (`python`) and every other `thread_environment` variable whose value
 differs (`thread_environment_differences`). The tool reads those variables
-from its environment, Modal sets some of them itself (see "Resources"), and
-whether they change the numbers has not been shown. The report says
+from its environment, and Modal sets some of them itself (see "Resources").
+Code that records `blas_threads_in_use` reads that one from the loaded BLAS
+libraries instead. These differences are reported and not refused, although a
+different BLAS or OpenMP count can change output bytes on Linux (see "Thread
+variables"). `blas_threads_in_use` is an empty list for a run where numpy and scipy use
+Accelerate, as on Apple-silicon Macs, and is absent from a reference made with code that does
+not record it, such as `4b57d15a2`. Only the checkpoint digests compared above
+show that outputs agree. The report says
 `compared_outputs_match`, with `stages_compared` 2 of `stages_total` 24 and
 the 22 stages it did not compare (`stages_not_compared`).
 
@@ -1378,7 +1565,10 @@ CONTEXT=./modal-runs/$R/stage_run_context.json
 LINEAGE=./modal-runs/$R/compare-lineage.json
 (
   set -euo pipefail
-  if [ -e "$RUN/base-sup" ] || [ -e "$RUN/base-out" ]; then
+  # -L refuses a dangling link, which -e reports as absent. The tests name
+  # each path, so the guard assigns no variable.
+  if [ -e "$RUN/base-sup" ] || [ -L "$RUN/base-sup" ] ||
+    [ -e "$RUN/base-out" ] || [ -L "$RUN/base-out" ]; then
     echo "refusing: $RUN already has base-sup or base-out; never overwrite a base" >&2
     exit 1
   fi
@@ -1424,7 +1614,8 @@ base, keeps `base.sha256` (the H5, copied with its mtime, is not newer than
 it), and logs that digest for the H5 it passes to the preflight and the
 release.
 
-The release and certification still run locally. Route A's driver takes
+The release and certification still run locally: no registered tool runs
+them on Modal yet (see "What this does not cover yet"). Route A's driver takes
 the base H5 from its run directory and runs the preflight, the release and
 the publisher's `--preflight-only` check on the build machine. The receipt
 proves which bytes Modal produced; it does not certify the base. After the
@@ -1519,10 +1710,12 @@ existing network use; the tool runs with `HF_HUB_OFFLINE=1`, without
 credential-name environment values, and consumes the staged files.
 
 The runner owns `--base-h5`, `--donor-release-manifest`, `--source-manifest`,
-`--inputs-dir`, `--puma-ladder`, `--out-h5`, `--summary`, `--sipp-donor` and
+`--inputs-dir`, `--puma-ladder`, `--out-h5`, `--summary`, `--sipp-donor`,
 the household-location flags (`--location-rule`, `--location-seed`,
-`--location-clones`, `--block-ladder`). It never passes the last five, so a
-staging run keeps the `legacy` location rule. Plans may set
+`--location-clones`, `--block-ladder`) and `--allow-default-donor-column`.
+It never passes the last six, so a staging run keeps the `legacy` location
+rule and the whole dense-donor coverage gate (an allowance is a reviewed local
+decision for one patched donor, microcosm#922). Plans may set
 only the builder's tuning flags: `--acs-share`, `--n-estimators`,
 `--max-targets-per-fit`, `--seed`, `--geography-seed`, `--chunksize`,
 `--donor-channel`, `--hours-under15-policy`, `--max-households` and
@@ -1540,9 +1733,10 @@ archives.
 - *CPU.* `full-staging-a3` in
   `experiments/us-acs-local-hours-rebuild-20260922/run-resources-and-staging-excerpt.json`
   measured 103,104.6 CPU-s over 7,218.1 s of wall, 14.3 cores on average.
-  The QRF forest uses `n_jobs=-1` when `POPULACE_FIT_N_JOBS` is unset, and
-  prediction sizes its pool from `os.cpu_count()` when
-  `POPULACE_FIT_PREDICT_WORKERS` is unset (`microcosm.fit.qrf`). Sixteen
+  The QRF forest uses `n_jobs=-1` when `POPULACE_FIT_N_JOBS` is unset. With
+  `POPULACE_FIT_PREDICT_WORKERS` unset, prediction sizes its pool from
+  `os.cpu_count()` at this plan's pinned commit `74f5e6123`, and from
+  `joblib.cpu_count()` in later code (`microcosm.fit.qrf`). Sixteen
   cores accommodate the observed average with 1.7 cores of headroom; the
   limit throttles use above sixteen. Neither the average nor the request
   establishes the container's visible CPU count. The receipt records
@@ -1777,13 +1971,17 @@ allowed there. On 29 September 2026 Max ruled that the IRS PUF files may sit
 on the `policyengine` Modal volumes for Route A's base ("puf there is
 fine"): the processed PUF (`puf_2024.h5`, `--puf-h5`) and the restricted
 TY2015 IRS PUF CSV (`puf_2015.csv`, `--puf-source-year-csv`), both on
-`microcosm-us-stage-inputs` under `cas/sha256/`. The ruling covers that
-workspace's volumes and the base stage; it does not put the PUF anywhere
-else (the Hub, logs, receipts). The base's checkpoints and output on
-`microcosm-us-stage-runs` are built from the PUF. This change reads the
-ruling as covering them too; that is this change's reading, not Max's
-words, which named the PUF. Logs hold only what the tool prints. Receipts
-hold digests, sizes and paths, never file contents.
+`microcosm-us-stage-inputs` under `cas/sha256/`. On 29 November 2026 he
+answered "modal also fine". The d3486 ruling keeps `puf_2015.csv` and
+`puf_2024.h5` there. The d3307 ruling reads his answer, with an earlier
+remark of his that day, as a yes for licensed and PUF-derived files on the
+workspace's volumes. That yes covers the base's checkpoints and
+output on `microcosm-us-stage-runs` and, for later certified builds, the
+release's checkpoints, weights and artifacts, the national H5 and the
+certification files. Neither ruling puts the PUF files anywhere else (the
+Hub, logs, receipts), and neither covers publishing. Logs hold only
+what the tool prints. Receipts hold digests, sizes and paths, never file
+contents.
 
 ## What this does not cover yet
 
@@ -1822,4 +2020,21 @@ hold digests, sizes and paths, never file contents.
   it; none exists yet.
 - **Certification.** A receipt proves which bytes a stage produced. It does
   not certify a release. Preflight (`tools/preflight_us_release_gates.py`)
-  and certification still run on the output as before.
+  and certification still run on the output as before, on the build machine.
+- **`prefetch`, the release, its two release-gate preflights
+  (`preflight-base`, `preflight-release`) and certification on Modal.** They
+  may run there under d3307 (see "The historical base plan"); publishing,
+  the publisher's preflight included, stays outside it. No registered tool
+  runs `build_us_fiscal_refresh_release.py` or `certify_us_national_build.py`
+  yet. Four pieces of work come first:
+  - register the stages;
+  - measure the build's wall time since the build/certify split;
+  - pin, as inputs, the run-time donors that `prefetch` fetches today: the
+    ASEC unemployment archive, the SCF extracts, the SIPP donors and the ORG
+    donor;
+  - split certification so that each piece's class timeout, plus the hour
+    the launch adds (`TELEMETRY_TOKEN_EXTRA_SECONDS`), fits the collector's
+    24-hour token cap (`COLLECTOR_TOKEN_LIFETIME_CAP_SECONDS` in
+    `tools/modal_us_stage_plan.py`). On the 24 October Route A build, the
+    work after calibration, most of which certification now runs, took 52.8
+    of 56.5 hours ([the release build rule](us-release-build-rule.md)).

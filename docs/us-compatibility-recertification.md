@@ -350,6 +350,14 @@ recorded commit.
   nothing measured.
 - **Not numerical acceptance.** The replay proves loading; the drift reports
   movement; neither is a calibration to the new engine.
+- **Carried diagnostics.** The recertification copies each release file that
+  the parent's release manifest lists, byte for byte. It first checks each file
+  against the SHA-256 that manifest records. When the parent lists
+  `reform_validation.json` and `reform_coverage_smoke.json`, the child
+  therefore republishes the parent engine's scores under its own compatibility
+  claim. When the parent scored on policyengine-us 2.2.1, check those files for
+  the [child tax credit order dependence](us-known-issues.md#child-tax-credit-order-dependence-on-policyengine-us-221).
+  For a parent on another version before 2.29.9, check that version's source.
 
 ## Local checks
 
