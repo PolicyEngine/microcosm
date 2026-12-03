@@ -205,6 +205,14 @@ def _a_repeated_reform(payload):
     payload["reforms"].append(payload["reforms"][0])
 
 
+def _an_effect_too_large_for_a_float(payload):
+    payload["reforms"][2]["microcosm"]["budget_effect"] = 10**400
+
+
+def _an_official_figure_too_large_for_a_float(payload):
+    payload["reforms"][3]["jct"]["score"] = 10**400
+
+
 def _another_release(payload):
     payload["release_id"] = "another-release"
 
@@ -234,6 +242,8 @@ def _a_row_that_is_not_an_object(payload):
         (_another_schema, "schema_version"),
         (_an_unconfigured_reform, "uk_unknown"),
         (_a_repeated_reform, "more than once"),
+        (_an_effect_too_large_for_a_float, "no finite simulated budget effect"),
+        (_an_official_figure_too_large_for_a_float, "no finite official figure"),
         (_another_release, "another-release"),
         (_a_list_for_an_id, "not a string"),
         (_an_object_for_an_id, "not a string"),

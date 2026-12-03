@@ -3,6 +3,9 @@
 Each HMRC ready-reckoner change must name parameters the pinned
 policyengine-uk has, change them by the configured amount in the scored year
 only, and read its budget effect from a yearly variable the engine defines.
+The parameters are read from a reformed policyengine-uk simulation, which
+applies the reform as the simulator's does: it rewrites each parameter's
+dated values and recomputes the yearly ones.
 """
 
 import pytest
@@ -21,13 +24,30 @@ def current_law():
     return CountryTaxBenefitSystem()
 
 
+def _reformed_parameters(spec, current_law):
+    """The parameters of a one-person policyengine-uk simulation under the
+    reform: built as ``Microsimulation(reform=...)`` builds its own."""
+
+    from policyengine_uk import Simulation
+
+    situation = {
+        "people": {"adult": {"age": {str(UK_REFORM_VALIDATION_PERIOD): 40}}},
+        "benunits": {"benunit": {"members": ["adult"]}},
+        "households": {"household": {"members": ["adult"]}},
+    }
+    simulation = Simulation(
+        situation=situation, reform=uk_reform(spec, current_law.parameters)
+    )
+    return simulation.tax_benefit_system.parameters
+
+
 @pytest.mark.parametrize("spec", load_uk_reform_specs(), ids=lambda spec: spec.id)
 def test_each_reform_changes_its_parameters_in_the_scored_year_only(spec, current_law):
-    reformed = uk_reform(spec, current_law.parameters)(current_law)
+    reformed = _reformed_parameters(spec, current_law)
     year = UK_REFORM_VALIDATION_PERIOD
     for path, change in spec.parameter_changes:
         before = current_law.parameters.get_child(path)
-        after = reformed.parameters.get_child(path)
+        after = reformed.get_child(path)
         for instant in (f"{year}-01-01", f"{year}-12-31"):
             assert after(instant) == pytest.approx(before(instant) + change)
         for instant in (f"{year - 1}-12-31", f"{year + 1}-01-01"):
@@ -52,10 +72,10 @@ def test_the_additional_rate_reform_raises_every_band_from_the_additional_rate(
         for spec in load_uk_reform_specs()
         if spec.id == "uk_additional_rate_plus_1p"
     ]
-    reformed = uk_reform(spec, current_law.parameters)(current_law)
+    reformed = _reformed_parameters(spec, current_law)
     instant = f"{UK_REFORM_VALIDATION_PERIOD}-01-01"
     before = current_law.parameters.get_child("gov.hmrc.income_tax.rates.uk")
-    after = reformed.parameters.get_child("gov.hmrc.income_tax.rates.uk")
+    after = reformed.get_child("gov.hmrc.income_tax.rates.uk")
     additional = before.brackets[2].rate(instant)
     raised = [
         index
