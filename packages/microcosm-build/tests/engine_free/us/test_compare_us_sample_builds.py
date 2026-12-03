@@ -29,6 +29,7 @@ from test_support.microcosm_build.sample_builds import (
     DIAGNOSTICS_PATH,
     EVIDENCE_PATH,
     FINAL_WEIGHT_IDS_PATH,
+    FINAL_WEIGHTS_METADATA_PATH,
     FINAL_WEIGHTS_PATH,
     SHADOW_COMPARISON_PATH,
     SHADOW_REPORT_PATH,
@@ -597,6 +598,9 @@ class IgnoredCase:
     path: tuple[str | int, ...]
     field: str
     file: str
+    #: Both builds failed their release checks, for a file only such a
+    #: build has.
+    failed_builds: bool = False
 
 
 #: One case per ignored field: the field changed on the after side alone.
@@ -731,6 +735,22 @@ IGNORED_CASES = (
         DIAGNOSTICS_PATH,
     ),
     IgnoredCase(
+        "identity.schema_version",
+        "weights_metadata_changes",
+        ("identity", "schema_version"),
+        "identity.schema_version",
+        FINAL_WEIGHTS_METADATA_PATH,
+        failed_builds=True,
+    ),
+    IgnoredCase(
+        "identity.materializer_version",
+        "weights_metadata_changes",
+        ("identity", "materializer_version"),
+        "identity.materializer_version",
+        FINAL_WEIGHTS_METADATA_PATH,
+        failed_builds=True,
+    ),
+    IgnoredCase(
         "**.target_surface.sha256",
         "evidence_changes",
         ("check", "target_surface", "sha256"),
@@ -829,10 +849,11 @@ def test_every_ignored_field_has_a_case() -> None:
 def test_each_ignored_field_is_ignored_and_listed(
     tmp_path: Path, case: IgnoredCase
 ) -> None:
+    failed = {"release_gates_failed": True} if case.failed_builds else {}
     before_root, after_root = _sides(
         tmp_path,
-        before={case.side_option: _set(case.path, "before-value")},
-        after={case.side_option: _set(case.path, "after-value")},
+        before={case.side_option: _set(case.path, "before-value"), **failed},
+        after={case.side_option: _set(case.path, "after-value"), **failed},
     )
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 0, comparison.report_text
@@ -844,6 +865,32 @@ def test_each_ignored_field_is_ignored_and_listed(
     assert len(listed) == 1, comparison.report["ignored_differences"]
     assert listed[0]["rule"] == case.rule
     assert listed[0]["reason"]
+
+
+def test_an_input_digest_in_the_target_frame_identity_is_compared(
+    tmp_path: Path,
+) -> None:
+    """Only the identity's two version numbers are ignored in the final
+    weights' metadata; the inputs it names are compared."""
+    failed = {"release_gates_failed": True}
+    before_root, after_root = _sides(
+        tmp_path,
+        before=failed,
+        after={
+            "weights_metadata_changes": _set(
+                ("identity", "staged_frame_sha256"), "b" * 64
+            ),
+            **failed,
+        },
+    )
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    difference = _difference(
+        comparison.report,
+        FINAL_WEIGHTS_METADATA_PATH,
+        "identity.staged_frame_sha256",
+    )
+    assert difference["values_different"] == 1
 
 
 def test_a_time_under_another_name_is_compared(tmp_path: Path) -> None:

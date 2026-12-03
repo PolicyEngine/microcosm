@@ -13,7 +13,8 @@ the frame writer stores in fixed format with ``pd.NA``) and the calibration
 archive with the release's arrays (``target_names`` an object array); in
 ``build/`` ``calibration_diagnostics.json``, a check's evidence file, and,
 for a build that failed its release checks only, the final household
-weights with their IDs; and in ``gate_battery_shadow/`` the two records of
+weights with their IDs and their metadata, which names the target-frame
+identity; and in ``gate_battery_shadow/`` the two records of
 the release checks evaluated a second way: a report holding the release ID,
 and a comparison record holding the report file's SHA-256. Each side
 differs from another side in its folder,
@@ -44,6 +45,7 @@ DIAGNOSTICS_PATH = "build/calibration_diagnostics.json"
 EVIDENCE_PATH = "build/us_ssi_take_up.json"
 FINAL_WEIGHTS_PATH = "build/final_household_weights.npy"
 FINAL_WEIGHT_IDS_PATH = "build/final_household_weight_ids.npy"
+FINAL_WEIGHTS_METADATA_PATH = "build/final_household_weights.json"
 SHADOW_REPORT_PATH = "gate_battery_shadow/us_national.gate_battery_shadow_report.json"
 SHADOW_COMPARISON_PATH = (
     "gate_battery_shadow/us_national.gate_battery_shadow_comparison.json"
@@ -166,6 +168,7 @@ def write_sample_side(
     build_record_changes: Callable[[dict[str, Any]], None] | None = None,
     diagnostics_changes: Callable[[dict[str, Any]], None] | None = None,
     evidence_changes: Callable[[dict[str, Any]], None] | None = None,
+    weights_metadata_changes: Callable[[dict[str, Any]], None] | None = None,
     shadow_report_changes: Callable[[dict[str, Any]], None] | None = None,
     shadow_comparison_changes: Callable[[dict[str, Any], Path], None] | None = None,
     extra_files: Mapping[str, str] | None = None,
@@ -214,6 +217,53 @@ def write_sample_side(
         # The release keeps these only for a build that failed its checks.
         np.save(build_dir / FINAL_WEIGHTS_PATH, final_weights)
         np.save(build_dir / FINAL_WEIGHT_IDS_PATH, household_ids)
+        # As _write_final_household_weight_evidence writes it.
+        weights_metadata: dict[str, Any] = {
+            "artifact_kind": "populace_final_household_weight_evidence",
+            "schema_version": 1,
+            "measurement_phase": "release_final",
+            "entity": "household",
+            "weight_kind": "calibrated",
+            "identity": {
+                "schema_version": 2,
+                "materializer_version": 13,
+                "kind": "us_fiscal_refresh_target_frame",
+                "country": "us",
+                "base_dataset_sha256": sample_sha256,
+                "staged_frame_sha256": "a" * 64,
+                "weeks_unemployed_source_sha256": "e" * 64,
+                "policyengine_us_version": "2.145.3",
+                "seed": 0,
+                "target_period": 2024,
+                "target_registry_version": "us-registry-2026.11",
+                "ssi_take_up_assignment_sha256": "d" * 64,
+                "selection_identities_sha256": None,
+                "congressional_district_vintage_crosswalk_sha256": "c" * 64,
+                "ssi_take_up_prior_weight_basis_sha256": None,
+            },
+            "values": {
+                "file": Path(FINAL_WEIGHTS_PATH).name,
+                "dtype": "float64",
+                "shape": [len(final_weights)],
+                "sha256": _sha256(build_dir / FINAL_WEIGHTS_PATH),
+            },
+            "household_ids": {
+                "file": Path(FINAL_WEIGHT_IDS_PATH).name,
+                "dtype": "int64",
+                "shape": [len(household_ids)],
+                "sha256": _sha256(build_dir / FINAL_WEIGHT_IDS_PATH),
+                "ordering_sha256": hashlib.sha256(household_ids.tobytes()).hexdigest(),
+            },
+            "summary": {
+                "n_households": len(final_weights),
+                "household_weight_sum": float(final_weights.sum()),
+            },
+        }
+        if weights_metadata_changes is not None:
+            weights_metadata_changes(weights_metadata)
+        (build_dir / FINAL_WEIGHTS_METADATA_PATH).write_text(
+            json.dumps(weights_metadata, indent=2)
+        )
 
     target_rows = targets if targets is not None else default_targets()
     # The arrays the release's _write_npz stores.
