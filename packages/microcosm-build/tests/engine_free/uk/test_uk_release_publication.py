@@ -475,8 +475,8 @@ def test_pointer_files_refuse_a_build_made_current(
     assert outcome.receipt["status"] == "refused"
     assert outcome.receipt["error_code"] == "POINTER_FILES_PRESENT"
     # The command refuses such a repository before handing anything over;
-    # this is a pointer file that appeared after that check. The tagged
-    # publisher refuses these releases, so the advice is to remove the file.
+    # this is a pointer file that appeared after that check. No other
+    # command publishes these releases, so the advice is to remove the file.
     explanation = outcome.explanation()
     assert "tools/publish_release.sh" not in explanation
     assert "remove it, then run the command again" in explanation
@@ -903,8 +903,8 @@ def test_the_command_refuses_a_repository_with_pointer_files_before_an_emitter(
 ) -> None:
     """The emitter publishes only into a repository without pointer files.
     In a repository that has switched to releases.json, a pointer file
-    appeared after the switch; the tagged publisher refuses these releases,
-    so the advice is to remove it, not to publish through it."""
+    appeared after the switch, and no other command publishes these
+    releases, so the advice is to remove it."""
     started, repository = _start_emitters(monkeypatch)
     hub_listing.files.extend(["README.md", "releases.json", pointer_file])
     argv = (
@@ -926,7 +926,7 @@ def test_the_command_refuses_a_repository_with_pointer_files_before_an_emitter(
 
 
 @pytest.mark.parametrize("promote", [False, True], ids=["publish", "promote"])
-def test_the_command_refuses_a_repository_that_has_not_switched_without_advising_removal(
+def test_the_command_refuses_pointer_files_in_a_repository_without_releases_json(
     national: Path,
     artifact_root: Path,  # noqa: F811
     monkeypatch,
@@ -934,10 +934,9 @@ def test_the_command_refuses_a_repository_that_has_not_switched_without_advising
     hub_listing: HubListing,
     promote: bool,
 ) -> None:
-    """Before its switch a repository has no releases.json and the loader
-    follows its pointer files, so the refusal says the repository has not
-    switched and does not advise removing them. Microcosm no longer has the
-    one-time switch tool, so the refusal names no tool and no step to run."""
+    """Nothing reads or writes pointer files, whether or not the repository
+    has releases.json yet, so the refusal is the same: remove them. It no
+    longer tells the operator to keep them for a switch."""
     started, repository = _start_emitters(monkeypatch)
     hub_listing.files.extend(["README.md", "latest.json", "latest-national.json"])
     argv = (
@@ -951,14 +950,14 @@ def test_the_command_refuses_a_repository_that_has_not_switched_without_advising
     assert code == 1
     assert started == []
     assert output is None
-    assert "has not switched to releases.json" in error
-    assert "latest-national.json" in error
+    assert "latest.json" in error and "latest-national.json" in error
+    assert "remove the file(s)" in error
+    assert "has not switched" not in error
+    assert "loader" not in error
     assert "python -m" not in error
     assert "microcosm.build." not in error
     assert "`copy`" not in error and "`switch`" not in error
     assert "--write" not in error
-    assert "keep the files in place" in error
-    assert "remove" not in error
     assert repository == {}
 
 

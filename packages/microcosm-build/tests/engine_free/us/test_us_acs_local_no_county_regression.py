@@ -120,7 +120,7 @@ def _input_specs():
             ledger_geography_level="state",
             target_role="medicaid_spending",
         ),
-        spec("national_snap", "usda_snap", 500.0, ledger_geography_level="national"),
+        spec("national_snap", "usda_snap", 500.0, ledger_geography_level="country"),
     ]
     for name, measure, value, district, record_set in _SOI_INPUTS:
         variable = "count" if measure == "return_count" else measure
@@ -306,10 +306,9 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
     # microcosm#1022: the ACS SSI/Medicaid take-up stage compiles SSA and CMS
     # counts from the ledger feed and runs an engine pre-pass this fixture
-    # cannot support; this test checks county hooks only.
-    monkeypatch.setattr(
-        module, "_compiled_fiscal_registry", lambda *_: (SimpleNamespace(specs=[]), [])
-    )
+    # cannot support; this test checks county hooks only. The one compile
+    # materialize hands both take-up stages runs for real: the admin surface
+    # compiles the same feed through the same function (microcosm#1720).
     monkeypatch.setattr(
         module, "acs_local_ssi_medicaid_take_up_targets", lambda *_, **_k: {}
     )

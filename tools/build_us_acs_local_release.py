@@ -168,6 +168,8 @@ from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
 )
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
+    ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS,
+    ACS_LOCAL_ESI_PREMIUM_GATE_PERSON_COLUMNS,
     acs_local_esi_premium_anchor_gate,
     acs_local_esi_premium_gate_payload,
     acs_local_esi_premium_signal_gate,
@@ -239,6 +241,7 @@ from microcosm.build.us_runtime.acs_local_take_up import (
     with_acs_local_take_up_inputs,
 )
 from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
+    US_HEAD_START_TAKE_UP_COLUMN,
     US_VEHICLES_OWNED_COLUMN,
     US_VEHICLES_VALUE_COLUMN,
 )
@@ -263,13 +266,19 @@ from microcosm.build.us_runtime.acs_local_work_disability import (
     acs_local_work_disability_signal_gate,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
+from microcosm.build.us_runtime.acs_transfer import (
+    ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+)
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.battery_bindings import (
     us_flag_overrides,
     us_gate_registry,
     us_gate_specs,
 )
-from microcosm.build.us_runtime.esi_premiums import refuse_unassigned_us_esi_premiums
+from microcosm.build.us_runtime.esi_premiums import (
+    US_ESI_PREMIUMS_OUTPUT_COLUMNS,
+    refuse_unassigned_us_esi_premiums,
+)
 from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.gate_shadow import (
     GATE_BATTERY_SHADOW_DIRECTORY,
@@ -282,13 +291,27 @@ from microcosm.build.us_runtime.gate_shadow import (
     shadow_value,
     tool_gate_shadows_enabled,
 )
+from microcosm.build.us_runtime.hours_worked import (
+    US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.household_batches import (
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
 )
+from microcosm.build.us_runtime.medicare_take_up import (
+    US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.org_wages import (
     US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS,
     require_us_occupation_and_work_experience_inputs,
+)
+from microcosm.build.us_runtime.retired_stored_inputs import (
+    LIVE_WIC_INPUT,
+    RETIRED_PART_B_INPUT,
+    RETIRED_WIC_INPUT,
+)
+from microcosm.build.us_runtime.snap_discretionary_exemption import (
+    US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
 )
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
@@ -702,6 +725,11 @@ def _load_json(path: Path) -> dict:
 def soi_surface_predicate(soi_mode: str):
     """The ``irs_soi`` spec filter for one ``--soi-mode``.
 
+    It is the level and metadata tests of the mode's ``soi`` clause in
+    ``us/spec/target_sets.yaml``, product ``local`` (microcosm#1728); the caller
+    selects the family. A spec's level is its ``ledger_geography_level``
+    (else its ``geography_level``), which every compiled spec carries.
+
     Every mode keeps only specs carrying ``state_fips`` (state rows, and the
     congressional-district rows that also carry their state).
 
@@ -717,41 +745,29 @@ def soi_surface_predicate(soi_mode: str):
     - ``full`` keeps them all.
     - ``state_cd`` is not a filter: this returns the ``full`` candidates it
       starts from, and :func:`state_admin_surface` reconciles them.
+    - ``state_county`` keeps the ``state`` rows; the county rows split them.
     """
 
+    from microcosm.build.us_runtime.target_sets import (
+        LOCAL_PRODUCT,
+        us_target_set_declaration,
+    )
+    from microcosm.calibrate.target_sets import clause_predicate
+
     _require_soi_mode(soi_mode)
-    if soi_mode == SOI_MODE_STATE_CD:
-        soi_mode = SOI_MODE_FULL
-    elif soi_mode == SOI_MODE_STATE_COUNTY:
-        soi_mode = SOI_MODE_STATE
-
-    def selected(spec) -> bool:
-        metadata = spec.metadata
-        if "state_fips" not in metadata:
-            return False
-        if soi_mode == SOI_MODE_STATE:
-            record_set_spec = metadata.get("ledger_layout_record_set_spec_id")
-            return (
-                metadata.get("ledger_geography_level") == "state"
-                and isinstance(record_set_spec, str)
-                and bool(record_set_spec)
-                and not record_set_spec.startswith(
-                    CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX
-                )
-            )
-        return (
-            soi_mode == SOI_MODE_FULL
-            or metadata.get("target_role") != "soi_fiscal_distribution"
-        )
-
-    return selected
+    return clause_predicate(
+        us_target_set_declaration(LOCAL_PRODUCT, soi_mode), "soi", test_family=False
+    )
 
 
-def _compiled_fiscal_registry(feed: str | Path):
+def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
     """The production compile path and its reviewed substitution records.
 
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44).
+    ``crosswalk`` is the congressional-district vintage crosswalk the compile
+    reads; by default the reviewed one. :func:`state_admin_surface` passes the
+    one it also gives the ``state_cd`` rule, so the tool compiles in one place.
     """
 
     from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
@@ -767,14 +783,14 @@ def _compiled_fiscal_registry(feed: str | Path):
     )
 
     artifact = load_ledger_consumer_artifact(str(feed))
+    if crosswalk is None:
+        crosswalk = load_congressional_district_vintage_crosswalk(
+            default_congressional_district_vintage_crosswalk_path()
+        )
     registry = compile_us_fiscal_target_registry(
         artifact.facts,
         target_period=PERIOD,
-        congressional_district_vintage_crosswalk=(
-            load_congressional_district_vintage_crosswalk(
-                default_congressional_district_vintage_crosswalk_path()
-            )
-        ),
+        congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
@@ -794,12 +810,24 @@ def state_admin_specs(
 
 
 class AdminSurface:
-    """The compiled admin registry plus how its SOI slice was chosen."""
+    """The compiled admin registry plus how its SOI slice was chosen.
 
-    def __init__(self, registry, ri_substitutions, soi_receipt: dict) -> None:
+    ``levels_left_out`` lists the compiled targets of the selected families
+    that the mode does not keep because of their level: one record for each
+    family and level, with the number of targets.
+    """
+
+    def __init__(
+        self,
+        registry,
+        ri_substitutions,
+        soi_receipt: dict,
+        levels_left_out: list[dict] | None = None,
+    ) -> None:
         self.registry = registry
         self.ri_substitutions = ri_substitutions
         self.soi_receipt = soi_receipt
+        self.levels_left_out = list(levels_left_out or [])
 
 
 def state_admin_surface(
@@ -809,72 +837,68 @@ def state_admin_surface(
 
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44) -> state-level
-    {usda_snap, cms_medicaid[enrollment], irs_soi}. The SOI slice follows
+    {usda_snap, cms_medicaid[enrollment], irs_soi}. The clauses ``snap``,
+    ``medicaid`` and ``soi`` of the mode's declaration in
+    ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick them, in
+    that order; ``families`` turns clauses on by id. The SOI slice follows
     :func:`soi_surface_predicate` for ``state`` (the default), ``totals`` and
     ``full``; ``state_cd`` adds the reconciled congressional-district rows
-    (:func:`us_acs_local_cd_surface.state_cd_soi_surface`).
+    (:func:`us_acs_local_cd_surface.state_cd_soi_surface`). The surface also
+    lists the compiled targets of those families that the mode leaves out
+    because of their level (``levels_left_out``); the materialize stage
+    writes the list in ``materialize_rss.json``.
     """
 
     # Refuse an unknown mode before loading the feed and compiling the registry.
     _require_soi_mode(soi_mode)
 
-    from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
     from microcosm.build.us_runtime import (
         default_congressional_district_vintage_crosswalk_path,
         load_congressional_district_vintage_crosswalk,
     )
-    from microcosm.build.us_runtime.fiscal_targets import (
-        compile_us_fiscal_target_registry,
-    )
-    from microcosm.build.us_runtime.medicaid_take_up import (
-        apply_us_medicaid_enrollment_substitutions,
+    from microcosm.build.us_runtime.target_sets import (
+        LOCAL_PRODUCT,
+        STATE_CD_RULE,
+        us_target_set_declaration,
     )
     from microcosm.calibrate.registry import TargetRegistry
+    from microcosm.calibrate.target_sets import select_target_set
 
-    artifact = load_ledger_consumer_artifact(str(feed))
     crosswalk_path = default_congressional_district_vintage_crosswalk_path()
     crosswalk = load_congressional_district_vintage_crosswalk(crosswalk_path)
-    registry = compile_us_fiscal_target_registry(
-        artifact.facts,
-        target_period=PERIOD,
-        congressional_district_vintage_crosswalk=crosswalk,
-        age_targets=True,
+    registry, ri_substitutions = _compiled_fiscal_registry(feed, crosswalk=crosswalk)
+
+    def state_cd_district_shares(candidates):
+        surface = cd_surface.state_cd_soi_surface(
+            candidates,
+            state_surface_predicate=soi_surface_predicate(SOI_MODE_STATE),
+            crosswalk=crosswalk,
+            crosswalk_sha256=_sha256(crosswalk_path),
+        )
+        return surface.specs, surface.receipt
+
+    declaration = us_target_set_declaration(LOCAL_PRODUCT, soi_mode)
+    selection = select_target_set(
+        declaration,
+        registry.specs,
+        clause_ids=[
+            clause_id for clause_id in declaration.clause_ids if clause_id in families
+        ],
+        rules={STATE_CD_RULE: state_cd_district_shares},
     )
-    registry, ri_substitutions = apply_us_medicaid_enrollment_substitutions(registry)
-
-    def state_level(spec) -> bool:
-        return "state_fips" in spec.metadata
-
-    picked = []
-    if "snap" in families:
-        picked += registry.select(family="usda_snap", predicate=state_level).specs
-    if "medicaid" in families:
-        picked += registry.select(
-            family="cms_medicaid",
-            predicate=lambda spec: (
-                state_level(spec)
-                and spec.metadata.get("target_role") == "medicaid_enrollment"
-            ),
-        ).specs
     soi_receipt: dict = {"soi_mode": soi_mode}
-    if "soi" in families:
-        candidates = registry.select(
-            family="irs_soi", predicate=soi_surface_predicate(soi_mode)
-        ).specs
-        if soi_mode == SOI_MODE_STATE_CD:
-            surface = cd_surface.state_cd_soi_surface(
-                candidates,
-                state_surface_predicate=soi_surface_predicate(SOI_MODE_STATE),
-                crosswalk=crosswalk,
-                crosswalk_sha256=_sha256(crosswalk_path),
-            )
-            picked += list(surface.specs)
-            soi_receipt.update(surface.receipt)
-        else:
-            picked += candidates
-            soi_receipt["counts"] = {"total": len(candidates)}
+    if "soi" in selection.rule_receipts:
+        soi_receipt.update(selection.rule_receipts["soi"])
+    elif "soi" in selection.clause_counts:
+        soi_receipt["counts"] = {"total": selection.clause_counts["soi"]}
     return AdminSurface(
-        TargetRegistry(list(picked), country="us"), ri_substitutions, soi_receipt
+        TargetRegistry(list(selection.specs), country="us"),
+        ri_substitutions,
+        soi_receipt,
+        [
+            {"family": family, "geography_level": level, "targets": count}
+            for (family, level), count in selection.left_out_by_level.items()
+        ],
     )
 
 
@@ -1159,15 +1183,19 @@ def _formula_owned_columns(base_frame) -> set[str]:
     """The present non-structural columns ``formula_owned_outputs`` classifies
     as engine outputs: what the engine pass holds back."""
 
+    return _formula_owned_column_names(
+        {entity: base_frame.table(entity).columns for entity in base_frame.entities}
+    )
+
+
+def _formula_owned_column_names(columns_by_entity) -> set[str]:
+    """:func:`_formula_owned_columns` for tables given by their column names."""
+
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
     adapter = PolicyEngineUSEngine()
     structural = set(adapter._structural_columns())
-    present = {
-        column
-        for entity in base_frame.entities
-        for column in base_frame.table(entity).columns
-    }
+    present = {column for columns in columns_by_entity.values() for column in columns}
     return set(adapter.formula_owned_outputs(present)) - structural
 
 
@@ -1203,9 +1231,18 @@ def project_input_only(base_frame, period: int = PERIOD):
     The H5 is never touched. Returns (projected_frame, dropped_by_entity).
     """
 
+    return _without_columns(base_frame, _formula_owned_columns(base_frame))
+
+
+def _without_columns(base_frame, formula_owned: set[str]):
+    """:func:`project_input_only` with the formula-owned columns given.
+
+    Returns (projected_frame, dropped_by_entity): the frame without those of
+    ``formula_owned`` its tables hold, and which each table lost.
+    """
+
     from microcosm.frame import Frame
 
-    formula_owned = _formula_owned_columns(base_frame)
     dropped: dict[str, list[str]] = {}
     if not formula_owned:
         return base_frame, dropped
@@ -1274,16 +1311,13 @@ def fill_reviewed_nulls(
     never match the register's.
     """
 
-    denied = [
-        f"{entity}.{column} ({int(frame.table(entity)[column].isna().sum())} null "
-        f"rows): {_NEVER_DEFAULT_FILLED_REASONS[(entity, column)]}"
-        for entity, column in sorted(NEVER_DEFAULT_FILLED)
-        if column in frame.table(entity) and frame.table(entity)[column].isna().any()
-    ]
-    if denied:
-        raise DeniedDefaultFillError(
-            f"Refusing to default-fill runtime-owned input(s): {'; '.join(denied)}."
-        )
+    _refuse_denied_default_fills(
+        {
+            (entity, column): int(frame.table(entity)[column].isna().sum())
+            for entity, column in sorted(NEVER_DEFAULT_FILLED)
+            if column in frame.table(entity)
+        }
+    )
 
     # microcosm#454: the staging build transfers the ESI employer premium onto
     # the ACS spine and holds it to the donor rows' scale, so every row of a
@@ -1296,6 +1330,99 @@ def fill_reviewed_nulls(
     )
 
     from microcosm.build.us_runtime.base_pool import spine_column
+
+    context = _reviewed_null_context(summary_path, engine=engine, system=system)
+    fills, drift_warnings, violations = [], [], []
+    for entity in frame.entities:
+        table = frame.table(entity)
+        tag = spine_column(entity)
+        tags = table[tag] if tag in table.columns else None
+        for column in sorted(set(table.columns) & context.input_names):
+            missing = table[column].isna().to_numpy(dtype=bool)
+            n_missing = int(missing.sum())
+            if n_missing == 0:
+                continue
+            outcome = _reviewed_null_outcome(
+                entity,
+                column,
+                n_missing=n_missing,
+                rows=len(table),
+                by_spine=_missing_rows_by_spine(missing, tags),
+                context=context,
+            )
+            if outcome.violation is not None:
+                violations.append(outcome.violation)
+                continue
+            table[column] = _filled_values(
+                table[column], outcome.fill_value, outcome.value_type
+            )
+            fills.append(outcome.entry)
+            if outcome.drift is not None:
+                drift_warnings.append(outcome.drift)
+
+    _finish_reviewed_null_fills(
+        fills,
+        drift_warnings,
+        violations,
+        register_entries=len(context.register),
+        manifest_path=manifest_path,
+        period=period,
+        quiet=quiet,
+    )
+    return fills, drift_warnings
+
+
+def _refuse_denied_default_fills(null_rows: dict[tuple[str, str], int]) -> None:
+    """Refuse nulls in a :data:`NEVER_DEFAULT_FILLED` column, registered or not.
+
+    ``null_rows`` maps each such (entity, column) the tables hold to its null
+    count.
+    """
+
+    denied = [
+        f"{entity}.{column} ({null_rows[(entity, column)]} null "
+        f"rows): {_NEVER_DEFAULT_FILLED_REASONS[(entity, column)]}"
+        for entity, column in sorted(NEVER_DEFAULT_FILLED)
+        if null_rows.get((entity, column), 0)
+    ]
+    if denied:
+        raise DeniedDefaultFillError(
+            f"Refusing to default-fill runtime-owned input(s): {'; '.join(denied)}."
+        )
+
+
+class _ReviewedNullContext:
+    """The register, engine inputs and defaults one reviewed-null fill uses."""
+
+    def __init__(self, register, declared, input_names, system) -> None:
+        self.register = register
+        self.declared = declared
+        self.input_names = input_names
+        self.system = system
+
+
+def _default_reviewed_null_engine():
+    from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
+
+    return PolicyEngineUSEngine()
+
+
+def _default_reviewed_null_system():
+    from policyengine_us import CountryTaxBenefitSystem
+
+    return CountryTaxBenefitSystem()
+
+
+def _reviewed_null_context(
+    summary_path: Path, *, engine=None, system=None
+) -> _ReviewedNullContext:
+    """Read the staging register and the engine's inputs, or refuse.
+
+    Raises ``ValueError`` for a summary without a register and
+    :class:`DeclaredSourceInputNullError` for a register naming a declared
+    dataset source input.
+    """
+
     from microcosm.build.us_runtime.spm_independence_role import (
         us_declared_dataset_source_inputs,
     )
@@ -1311,13 +1438,9 @@ def fill_reviewed_nulls(
             "cannot apply the nullable-artifact engine-pass contract."
         )
     if engine is None:
-        from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
-
-        engine = PolicyEngineUSEngine()
+        engine = _default_reviewed_null_engine()
     if system is None:
-        from policyengine_us import CountryTaxBenefitSystem
-
-        system = CountryTaxBenefitSystem()
+        system = _default_reviewed_null_system()
     declared = us_declared_dataset_source_inputs(engine)
     registered_declared = sorted(
         f"{entity}.{column}" for entity, column in register if column in declared
@@ -1328,69 +1451,125 @@ def fill_reviewed_nulls(
             f"{registered_declared} for a default fill; policyengine_us.spm "
             "forbids synthesizing them. " + _DECLARED_SOURCE_INPUT_REMEDY
         )
-    input_names = set(engine.variables())
+    return _ReviewedNullContext(register, declared, set(engine.variables()), system)
 
-    fills, drift_warnings, violations = [], [], []
-    for entity in frame.entities:
-        table = frame.table(entity)
-        tag = spine_column(entity)
-        for column in sorted(set(table.columns) & input_names):
-            missing = table[column].isna()
-            n_missing = int(missing.sum())
-            if n_missing == 0:
-                continue
-            by_spine = {}
-            if tag in table.columns:
-                by_spine = {
-                    str(spine): int((missing & table[tag].eq(spine)).sum())
-                    for spine in sorted(map(str, table[tag].dropna().unique()))
-                    if int((missing & table[tag].eq(spine)).sum())
-                }
-            if column in declared or (entity, column) not in register:
-                violations.append(
-                    {
-                        "entity": entity,
-                        "column": column,
-                        "missing_rows": n_missing,
-                        "rows": len(table),
-                        "missing_rows_by_spine": by_spine,
-                        "declared_dataset_source_input": column in declared,
-                    }
-                )
-                continue
-            fill_value, kind = _resolve_engine_default(system, column)
-            filled = table[column].fillna(fill_value)
-            value_type = getattr(system.variables[column], "value_type", None)
-            if value_type is bool:
-                filled = filled.astype(bool)
-            elif value_type is int:
-                filled = filled.astype(np.int64)
-            elif value_type is float:
-                filled = filled.astype(np.float64)
-            table[column] = filled
-            recorded = int(register[(entity, column)]["missing_rows"])
-            entry = {
+
+def _missing_rows_by_spine(missing: np.ndarray, tags) -> dict[str, int]:
+    """Null rows per origin tag, sorted by tag, nonzero counts only.
+
+    ``missing`` is a Boolean vector aligned with ``tags``, the table's origin
+    tag column (``None`` when the table has none).
+    """
+
+    if tags is None:
+        return {}
+    counts = {}
+    for spine in sorted(map(str, tags.dropna().unique())):
+        # A missing tag never matches, as with pandas' three-valued ``&``.
+        matches = tags.eq(spine).fillna(False).to_numpy(dtype=bool)
+        count = int((missing & matches).sum())
+        if count:
+            counts[str(spine)] = count
+    return counts
+
+
+class _ReviewedNullOutcome:
+    """What the fill does with one engine-input column that has nulls."""
+
+    def __init__(
+        self,
+        *,
+        violation=None,
+        entry=None,
+        drift=None,
+        fill_value=None,
+        value_type=None,
+    ) -> None:
+        self.violation = violation
+        self.entry = entry
+        self.drift = drift
+        self.fill_value = fill_value
+        self.value_type = value_type
+
+
+def _reviewed_null_outcome(
+    entity: str,
+    column: str,
+    *,
+    n_missing: int,
+    rows: int,
+    by_spine: dict[str, int],
+    context: _ReviewedNullContext,
+) -> _ReviewedNullOutcome:
+    """A violation for an unregistered or declared column; otherwise the fill."""
+
+    declared = column in context.declared
+    if declared or (entity, column) not in context.register:
+        return _ReviewedNullOutcome(
+            violation={
                 "entity": entity,
                 "column": column,
-                "filled_rows": n_missing,
-                "rows": len(table),
-                "fill_value": repr(fill_value),
-                "fill_kind": kind,
-                "register_missing_rows": recorded,
+                "missing_rows": n_missing,
+                "rows": rows,
                 "missing_rows_by_spine": by_spine,
+                "declared_dataset_source_input": declared,
             }
-            fills.append(entry)
-            if n_missing != recorded:
-                drift_warnings.append(
-                    {**entry, "warning": "actual null count differs from register"}
-                )
+        )
+    fill_value, kind = _resolve_engine_default(context.system, column)
+    value_type = getattr(context.system.variables[column], "value_type", None)
+    recorded = int(context.register[(entity, column)]["missing_rows"])
+    entry = {
+        "entity": entity,
+        "column": column,
+        "filled_rows": n_missing,
+        "rows": rows,
+        "fill_value": repr(fill_value),
+        "fill_kind": kind,
+        "register_missing_rows": recorded,
+        "missing_rows_by_spine": by_spine,
+    }
+    drift = None
+    if n_missing != recorded:
+        drift = {**entry, "warning": "actual null count differs from register"}
+    return _ReviewedNullOutcome(
+        entry=entry, drift=drift, fill_value=fill_value, value_type=value_type
+    )
+
+
+def _filled_values(values, fill_value, value_type):
+    """``values`` with nulls set to ``fill_value``, cast to the variable's type."""
+
+    filled = values.fillna(fill_value)
+    if value_type is bool:
+        filled = filled.astype(bool)
+    elif value_type is int:
+        filled = filled.astype(np.int64)
+    elif value_type is float:
+        filled = filled.astype(np.float64)
+    return filled
+
+
+def _finish_reviewed_null_fills(
+    fills: list,
+    drift_warnings: list,
+    violations: list,
+    *,
+    register_entries: int,
+    manifest_path: Path | None,
+    period: int,
+    quiet: bool = False,
+) -> None:
+    """Write the fill manifest, log the fills, and refuse any violation.
+
+    ``quiet`` logs nothing; violations are refused either way.
+    """
 
     if manifest_path is not None:
         Path(manifest_path).write_text(
             json.dumps(
                 {
                     "period": period,
-                    "register_entries": len(register),
+                    "register_entries": register_entries,
                     "columns_filled": len(fills),
                     "total_values_filled": sum(f["filled_rows"] for f in fills),
                     "count_mismatch_warnings": drift_warnings,
@@ -1428,7 +1607,6 @@ def fill_reviewed_nulls(
                 "defaulted. " + _DECLARED_SOURCE_INPUT_REMEDY
             )
         raise UnregisteredNullError(message)
-    return fills, drift_warnings
 
 
 class MaterializedSurface:
@@ -1944,10 +2122,17 @@ def population_targets(
     involved. A ladder cell with no supporting household is DROPPED from the
     surface and returned in the third element: the caller decides whether a
     shrunken surface is acceptable (a capped smoke) or a defect (release).
-    Returns ``(target records, CSR rows, dropped cell names)``.
+    Returns ``(target records, CSR rows, dropped cell names)``. A county run
+    takes its rows from the county rung, which adds the county rows to the
+    state and district rows.
     """
 
-    return cd_surface.population_rows(
+    rows = (
+        county_surface.population_rows
+        if "county" in geographies
+        else cd_surface.population_rows
+    )
+    return rows(
         frame.table("household"),
         household_sizes(frame),
         ladder_populations,
@@ -1963,71 +2148,49 @@ def population_target_specs(names, values):
     same id: a state its Census name, the name the ledger targets take from
     their facts ("Maine"), and a district the Census Bureau's name, which
     the IRS SOI district rows carry too. A registry refuses one US geography
-    with two labels (microcosm#1335).
+    with two labels (microcosm#1335). The state and district specs are the
+    shared :func:`microcosm.build.ladder_population_targets.population_target_specs`
+    over the declared US levels (microcosm#1728); county specs are the county
+    rung's.
     """
 
-    from microcosm.build.us_runtime.congressional_district_vintage import (
-        CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
-        congressional_district_label,
+    from microcosm.build.ladder_population_targets import (
+        population_target_specs as ladder_population_specs,
     )
-    from microcosm.calibrate import TargetSpec
-    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
-    from microcosm.calibrate.hierarchy import (
-        CalibrationHierarchy,
-        HierarchyCategory,
-        HierarchyGeography,
-        HierarchyNode,
+    from microcosm.build.us_runtime.local_target_construction import (
+        us_ladder_population,
+        us_population_labels,
     )
 
-    provider = HierarchyNode("census_population", "Census population")
-    category = HierarchyCategory(
-        "census_population.resident_population",
-        "Resident population",
-        provider.id,
-    )
-    specs = []
-    for name, value in zip(names, values, strict=True):
-        if name.startswith("pop_county_"):
-            specs.append(county_surface.population_spec(name, value, period=PERIOD))
-            continue
-        if name.startswith("pop_state_"):
-            fips = name.removeprefix("pop_state_")
-            label = US_STATE_FIPS_TO_NAME.get(fips)
-            if label is None:
-                raise ValueError(
-                    f"Population target {name!r} names no US state FIPS code."
-                )
-            geography = HierarchyGeography(f"0400000US{fips}", label, "state")
-        elif name.startswith("pop_cd_"):
-            geoid = name.removeprefix("pop_cd_")
-            # The ladder's districts are the 119th Congress plan.
-            geography_id = f"{CURRENT_CONGRESSIONAL_DISTRICT_PREFIX}{geoid}"
-            label = congressional_district_label(geography_id)
-            geography = HierarchyGeography(
-                geography_id, label, "congressional_district"
-            )
-        else:  # pragma: no cover - names originate in population_measure_arrays
-            raise ValueError(f"Unknown population target name {name!r}.")
-        specs.append(
-            TargetSpec(
-                name=name,
-                entity="household",
-                measure=name,
-                value=value,
-                period=PERIOD,
-                source="US Census Bureau 2020 PUMA population ladder",
-                family="census_population",
-                metadata={"geography_level": geography.level},
-                hierarchy=CalibrationHierarchy(
-                    provider=provider,
-                    category=category,
-                    geography=geography,
-                    dimensions=(),
-                    target=HierarchyNode(name, f"{label} resident population"),
-                ),
-            )
+    names, values = list(names), list(values)
+    if len(names) != len(values):
+        raise ValueError(
+            f"{len(names)} population target names but {len(values)} values."
         )
-    return tuple(specs)
+    county = [name.startswith("pop_county_") for name in names]
+    ladder_specs = iter(
+        ladder_population_specs(
+            [
+                name
+                for name, is_county in zip(names, county, strict=True)
+                if not is_county
+            ],
+            [
+                value
+                for value, is_county in zip(values, county, strict=True)
+                if not is_county
+            ],
+            us_ladder_population(),
+            period=PERIOD,
+            labels=us_population_labels(),
+        )
+    )
+    return tuple(
+        county_surface.population_spec(name, value, period=PERIOD)
+        if is_county
+        else next(ladder_specs)
+        for name, value, is_county in zip(names, values, county, strict=True)
+    )
 
 
 def ladder_population_target_specs(ladder_populations, geographies):
@@ -2234,6 +2397,217 @@ def _load_staging_frame(path: Path):
     from build_us_acs_multispine_base import _load_base_frame
 
     return _load_base_frame(Path(path))
+
+
+def _load_calibrated_columns(
+    path: Path,
+    columns: dict[str, tuple[str, ...]],
+    column_prefixes: dict[str, tuple[str, ...]] | None = None,
+):
+    """The calibrated H5 with only ``columns`` of each table, every row.
+
+    Every stored column a ``column_prefixes`` entry starts is loaded too. Ids,
+    memberships and household weights are always loaded; a listed column the
+    file does not store is absent, as in the whole load. Asking the frame for
+    a stored column that is not listed raises ``KeyError``.
+    """
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5_columns
+
+    return load_legacy_calibrated_us_h5_columns(
+        Path(path), columns, column_prefixes=column_prefixes
+    )
+
+
+def _open_calibrated_households(path: Path):
+    """The calibrated H5, opened to be read some households at a time."""
+
+    from microcosm.build.us_runtime.h5_io import LegacyCalibratedUSH5Households
+
+    return LegacyCalibratedUSH5Households(Path(path))
+
+
+def _finalize_columns() -> dict[str, tuple[str, ...]]:
+    """The calibrated H5 columns finalize's checks read, per entity table.
+
+    Every check finalize runs reads only these columns, ids and memberships
+    (always loaded) and the household weights; the second evaluation of the
+    same checks through the check registry calls the same functions. Some
+    columns are read only when the file stores them (``weeks_worked``,
+    ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``, ``state_fips``):
+    loaded when stored, absent otherwise, as in the whole load. The
+    block-location columns are listed whether or not the staging run used the
+    block rule, so the list does not depend on the ladder.
+    """
+
+    from microcosm.build.us_runtime.acs_local_work_disability import (
+        ACS_DISABILITY_ITEMS,
+    )
+    from microcosm.build.us_runtime.block_location import (
+        US_BLOCK_LOCATION_GEOGRAPHY_COLUMNS,
+    )
+    from microcosm.build.us_runtime.hours_worked import (
+        US_HOURS_WORKED_OUTPUT_COLUMNS,
+    )
+    from microcosm.build.us_runtime.puma_ladder import (
+        US_PUMA_LADDER_COLUMNS,
+        US_PUMA_LADDER_TRACT_COLUMN,
+    )
+
+    person = (
+        spine_column("person"),
+        # Local hours and the hours-worked check (weeks_worked when stored).
+        *US_HOURS_WORKED_OUTPUT_COLUMNS,
+        # Ages: take-up, Head Start, SSI disability; AGEP for the ACS
+        # work-disability items and the SNAP receipt anchors.
+        "age",
+        "AGEP",
+        # Take-up: the engine-free fills on person rows and Medicare coverage.
+        *(
+            column
+            for entity, column in ACS_LOCAL_ENGINE_FREE_FILL_COLUMNS
+            if entity == "person"
+        ),
+        "HINS3",
+        # Immigration labels, entry clock and measured citizenship.
+        *ACS_LOCAL_IMMIGRATION_COLUMNS,
+        "CIT",
+        # Work disability: flags, ACS difficulty items and SSI amounts.
+        *ACS_LOCAL_DISABILITY_COLUMNS,
+        *ACS_DISABILITY_ITEMS,
+        "SSIP",
+        # Transferred income leaves.
+        *ACS_LOCAL_INCOME_TRANSFER_COLUMNS,
+        # SSI disability criteria, SSI and Medicaid take-up and their anchors.
+        ACS_LOCAL_SSI_DISABILITY_COLUMN,
+        "ssi_reported",
+        *ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS,
+        "HINS4",
+        # SNAP receipt anchors.
+        "RELSHIPP",
+        "PAP",
+        # WIC take-up (microcosm#1154) and the ESI employer-premium gates
+        # (microcosm#454), which read the raw ASEC fields and source ids.
+        US_WIC_TAKE_UP_COLUMN,
+        *ACS_LOCAL_ESI_PREMIUM_GATE_PERSON_COLUMNS,
+    )
+    household = (
+        spine_column("household"),
+        # PUMA ladder (tract_geoid when stored), block location, immigration
+        # and SSI/Medicaid state shares.
+        "state_fips",
+        *US_PUMA_LADDER_COLUMNS,
+        US_PUMA_LADDER_TRACT_COLUMN,
+        *US_BLOCK_LOCATION_GEOGRAPHY_COLUMNS,
+        # Take-up: vehicles, ACS vehicles available and household kind.
+        US_VEHICLES_OWNED_COLUMN,
+        "VEH",
+        "TYPEHUGQ",
+        # SNAP receipt anchors.
+        "FS",
+        # The ESI employer-premium gates.
+        *ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS,
+    )
+    # EITC take-up is a tax-unit flag (microcosm#1675).
+    tax_unit = (
+        spine_column("tax_unit"),
+        US_EITC_TAKE_UP_OUTPUT_COLUMN,
+    )
+    spm_unit = (
+        spine_column("spm_unit"),
+        *ACS_LOCAL_TAKE_UP_COLUMNS,
+        "receives_snap",
+        "receives_tanf",
+        *(
+            column
+            for entity, column in ACS_LOCAL_ENGINE_FREE_FILL_COLUMNS
+            if entity == "spm_unit"
+        ),
+        "takes_up_housing_assistance_if_eligible",
+    )
+    return {
+        "person": tuple(dict.fromkeys(person)),
+        "household": tuple(dict.fromkeys(household)),
+        "tax_unit": tax_unit,
+        "spm_unit": tuple(dict.fromkeys(spm_unit)),
+    }
+
+
+def _finalize_column_prefixes() -> dict[str, tuple[str, ...]]:
+    """Name prefixes of the calibrated H5 columns finalize also loads.
+
+    The block-location check reads one ``congressional_district_geoid__<plan>``
+    column for each non-primary congressional district plan the block ladder
+    carries (``location_geography_columns``). The plans are known only from
+    the ladder, so every stored column with that prefix is loaded.
+    """
+
+    from microcosm.build.us_runtime.block_location import US_CD_PLAN_COLUMN_PREFIX
+
+    return {"household": (US_CD_PLAN_COLUMN_PREFIX,)}
+
+
+def _package_columns() -> dict[str, tuple[str, ...]]:
+    """The calibrated H5 columns package's checks read, per entity table.
+
+    The work-experience, SPM measurement, local hours and self-employment
+    checks read only these columns and the ids and memberships (always
+    loaded); none reads weights. ``_require_stored_inputs`` reads column names
+    from the file's metadata, not the frame. The SPM check reads some columns
+    only when stored: the support provenance columns, the declared SPM
+    universe, the household support channel, and the ASEC record-type fields,
+    whose presence refuses the file.
+    """
+
+    from microcosm.build.us_runtime.acs_transfer import (
+        ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+    )
+    from microcosm.build.us_runtime.hours_worked import (
+        US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+    )
+    from microcosm.build.us_runtime.spm_universe_source import (
+        ASEC_RECORD_TYPE_FIELDS,
+    )
+
+    person = (
+        spine_column("person"),
+        # Work experience.
+        *US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS,
+        # Local hours.
+        *US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+        # Self-employment identity: SEMP and its leaves, the line-32 leaves and
+        # the tax-unit role; age when stored.
+        "SEMP",
+        "ADJINC",
+        "self_employment_income_before_lsr",
+        *ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+        "partnership_income",
+        "s_corp_income",
+        "passive_partnership_s_corp_income",
+        "tax_unit_role_input",
+        # SPM measurement: the adult rule, ASEC SPM units and support
+        # provenance.
+        "is_spm_independent_minor_role",
+        "age",
+        "SPM_ID",
+        "person_support_clone_index",
+        "person_spine_source_id",
+        "person_support_channel",
+        "person_source_id",
+        *ASEC_RECORD_TYPE_FIELDS,
+    )
+    household = (
+        spine_column("household"),
+        "household_support_channel",
+        "TYPEHUGQ",
+        *ASEC_RECORD_TYPE_FIELDS,
+    )
+    spm_unit = ("spm_unit_spm_universe_status",)
+    return {
+        "person": tuple(dict.fromkeys(person)),
+        "household": tuple(dict.fromkeys(household)),
+        "spm_unit": spm_unit,
+    }
 
 
 def _with_local_take_up(frame, *, seed: int):
@@ -2815,34 +3189,34 @@ def _attach_pro_rata_populations(targets: list[dict], cd_populations: dict) -> N
 
     The pro-rata baseline allocates the state parent by these; both come
     from the PUMA ladder's 119th-plan district overlap populations, so a
-    state's district shares sum to one.
+    state's district shares sum to one. The shared
+    :func:`microcosm.build.target_holdouts.attach_population_shares` reads the
+    district hold-out's declared fields (microcosm#1728).
     """
 
-    state_population: dict[int, float] = {}
-    for district, population in cd_populations.items():
-        state = int(district) // 100
-        state_population[state] = state_population.get(state, 0.0) + float(population)
-    for target in targets:
-        geoid = target.get("congressional_district_geoid")
-        if target.get("family") != "irs_soi" or not geoid:
-            continue
-        district = int(geoid)
-        target["cd_population"] = float(cd_populations.get(district, 0.0))
-        target["state_population"] = float(state_population.get(district // 100, 0.0))
+    from microcosm.build.target_holdouts import attach_population_shares
+    from microcosm.build.us_runtime.local_target_construction import (
+        DISTRICT_HOLDOUT,
+        us_holdout_scoring,
+    )
+
+    attach_population_shares(
+        targets, cd_populations, us_holdout_scoring(DISTRICT_HOLDOUT)
+    )
 
 
 def _require_pro_rata_populations(targets: list[dict]) -> None:
     """Refuse, before any solve, a district row the baseline cannot score."""
 
-    unpopulated = [
-        target["name"]
-        for target in targets
-        if target.get("family") == "irs_soi"
-        and target.get("congressional_district_geoid")
-        and not (
-            target.get("cd_population", 0) > 0 and target.get("state_population", 0) > 0
-        )
-    ]
+    from microcosm.build.target_holdouts import missing_population_shares
+    from microcosm.build.us_runtime.local_target_construction import (
+        DISTRICT_HOLDOUT,
+        us_holdout_scoring,
+    )
+
+    unpopulated = missing_population_shares(
+        targets, us_holdout_scoring(DISTRICT_HOLDOUT)
+    )
     if unpopulated:
         raise SystemExit(
             f"{len(unpopulated)} district SOI target(s) have no positive "
@@ -3136,6 +3510,7 @@ def do_materialize(args) -> None:
                 "target_matrix": {"shape": matrix_shape, "nnz": matrix_nnz},
                 "carrier_check": materialized.carrier_check,
                 "soi_surface": surface.soi_receipt,
+                "target_levels_left_out": surface.levels_left_out,
                 "cd_holdout": holdout,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
@@ -4311,29 +4686,722 @@ def _with_live_stored_inputs(frame):
         raise SystemExit(f"Refusing to write the consumer artifact: {error}") from error
 
 
+#: Person columns the calibrated write loads from the staging H5; it copies
+#: every other person column to the calibrated H5 in row ranges without
+#: holding the person table whole (microcosm 1.7 · 3). These are the person
+#: columns the steps between the staging read and the write read, taken from
+#: the constants those steps use where they export one; a staging file without
+#: one of them loads without it, as a whole-table read would. Checking for or
+#: reading an unlisted staging column with ``in``, ``[]`` or ``.get`` raises
+#: (``microcosm.build.fixed_frame_tables.with_unloaded_columns``); a check through
+#: ``table.columns`` does not, so a step that checks a column that way must
+#: have it listed here.
+CALIBRATED_EXPORT_PERSON_COLUMNS: tuple[str, ...] = (
+    # Frame membership.
+    "person_id",
+    "person_household_id",
+    "person_tax_unit_id",
+    "person_spm_unit_id",
+    "person_family_id",
+    "person_marital_unit_id",
+    # Origin tag: every step below, and the per-tag null counts.
+    spine_column("person"),
+    # _require_local_hours.
+    *US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+    # _require_acs_self_employment_identity (age is optional there).
+    "SEMP",
+    "ADJINC",
+    "self_employment_income_before_lsr",
+    *ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+    "partnership_income",
+    "s_corp_income",
+    "passive_partnership_s_corp_income",
+    "tax_unit_role_input",
+    "age",
+    # with_acs_local_take_up_inputs (the source identity is optional there).
+    US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
+    *US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
+    US_HEAD_START_TAKE_UP_COLUMN,
+    "HINS3",
+    "SPORDER",
+    "source_year",
+    "source_household_id",
+    "source_person_id",
+    # with_recorded_acs_local_ssi_medicaid_take_up.
+    *ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS,
+    # refuse_unassigned_us_esi_premiums.
+    *US_ESI_PREMIUMS_OUTPUT_COLUMNS,
+    # with_live_stored_inputs.
+    RETIRED_WIC_INPUT,
+    LIVE_WIC_INPUT,
+    RETIRED_PART_B_INPUT,
+)
+
+#: The most bytes of one row range the calibrated write reads from a staging
+#: table's number and Boolean arrays, or writes, at a time.
+_CALIBRATED_EXPORT_RANGE_BYTES = 128 * 1024 * 1024
+_CALIBRATED_EXPORT_CONSUMER = (
+    "ACS local calibrated H5 writer (_write_calibrated_artifact staging read)"
+)
+_STAGING_LOAD_BOUNDARY = "legacy calibrated US H5 load"
+_EXPORT_BOUNDARY = "nullable US H5 export"
+
+
+class _StagingRead:
+    """The staging H5 opened for the calibrated write and read in parts.
+
+    Opening refuses a denied pool by its bytes and its content, as
+    ``load_legacy_calibrated_us_h5`` does; :meth:`require_unchanged` refuses a
+    file whose bytes changed since it was opened.
+    """
+
+    def __init__(self, path: Path) -> None:
+        from microcosm.build.fixed_frame_tables import FixedFrameTableReader
+        from microcosm.build.us_runtime.h5_io import refuse_denied_pool_h5
+        from microcosm.frame.units import US_SCHEMA
+
+        self.path = Path(path)
+        self.sha256 = refuse_denied_pool_h5(
+            self.path, consumer=_CALIBRATED_EXPORT_CONSUMER
+        )
+        self.store = pd.HDFStore(self.path, mode="r")
+        try:
+            self.readers = {
+                entity: FixedFrameTableReader(
+                    self.store, entity, range_bytes=_CALIBRATED_EXPORT_RANGE_BYTES
+                )
+                for entity in US_SCHEMA.entities
+            }
+        except BaseException:
+            self.store.close()
+            raise
+
+    def columns(self, entity: str) -> list[str]:
+        """The staging table's columns; the household's without its weights."""
+
+        columns = list(self.readers[entity].columns)
+        if entity == "household":
+            columns.remove("household_weight")
+        return columns
+
+    def require_unchanged(self) -> None:
+        from microcosm.build.us_runtime.h5_io import assert_h5_unchanged
+
+        assert_h5_unchanged(
+            self.path, self.sha256, consumer=_CALIBRATED_EXPORT_CONSUMER
+        )
+
+    def close(self) -> None:
+        self.store.close()
+
+
+def _open_staging_for_calibrated_write(path: Path) -> _StagingRead:
+    return _StagingRead(path)
+
+
+def _staging_frame_for_calibrated_write(staging: _StagingRead):
+    """The staging frame with its person table limited to the listed columns.
+
+    Every other table is read whole. The frame is built as
+    ``load_legacy_calibrated_us_h5`` builds it (household weights as typed
+    calibrated weights, the denied-content refusal, the string dtype
+    canonicalization). Its refusals also cover what the narrow person table
+    leaves out: the whole tables' column names are held to the frame's
+    column-name rules first, and every unloaded person string column and
+    object block is decoded and checked as the whole-frame load checked it (a
+    non-Boolean value in a nullable-Boolean column, an object column mixing
+    strings and other values), then dropped.
+    """
+
+    from microcosm.build.fixed_frame_tables import with_unloaded_columns
+    from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
+    from microcosm.build.us_runtime.h5_io import refuse_denied_frame
+    from microcosm.frame import Frame, WeightKind, Weights
+    from microcosm.frame.bundle import validate_entity_column_names
+    from microcosm.frame.units import US_SCHEMA
+
+    validate_entity_column_names(
+        US_SCHEMA,
+        {entity: staging.columns(entity) for entity in US_SCHEMA.entities},
+        ("household",),
+    )
+    listed = set(CALIBRATED_EXPORT_PERSON_COLUMNS)
+    tables = {}
+    for entity in US_SCHEMA.entities:
+        reader = staging.readers[entity]
+        columns = list(reader.columns)
+        if entity == "person":
+            columns = [column for column in columns if column in listed]
+        table = pd.DataFrame(reader.read_columns(columns), index=reader.index())
+        table.columns.name = reader.columns_name
+        if entity == "person":
+            table = with_unloaded_columns(table, set(reader.columns) - set(columns))
+        tables[entity] = table
+    household_weights = (
+        tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
+    )
+    frame = Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(household_weights, WeightKind.CALIBRATED)},
+    )
+    refuse_denied_frame(frame, consumer=_CALIBRATED_EXPORT_CONSUMER)
+    canonicalize_frame_string_dtypes(
+        frame, boundary=_STAGING_LOAD_BOUNDARY, in_place=True
+    )
+    _check_unloaded_person_objects(staging.readers["person"], listed)
+    return frame
+
+
+def _check_unloaded_person_objects(reader, listed: set[str]) -> None:
+    """Decode and check the unloaded person columns that are read whole.
+
+    The whole-frame load refused a nullable-Boolean column holding a
+    non-Boolean value, and an object column mixing strings and other values,
+    in every column, including those the projection then drops. Only pickled
+    blocks and the columns the nullable-Boolean codec names can hold either,
+    so only those are read, one block or column at a time.
+    """
+
+    from microcosm.build.serialization_dtypes import canonical_string_series
+
+    for block in reader.whole_column_groups():
+        unloaded = [column for column in block if column not in listed]
+        if not unloaded:
+            continue
+        for column, series in reader.read_columns(unloaded).items():
+            canonical_string_series(
+                series,
+                boundary=_STAGING_LOAD_BOUNDARY,
+                table_name="person",
+                column=column,
+            )
+
+
+def _staged_rows(reader, columns, start: int, stop: int, positions, window: int):
+    """Staging rows for output rows ``start`` to ``stop`` of ``columns``.
+
+    ``positions`` maps output rows to staging rows (``None`` when they are
+    the same); reads go ``window`` staging rows at a time.
+    """
+
+    if positions is None:
+        return reader.read_rows(columns, start, stop)
+    wanted = positions[start:stop]
+    parts: dict[str, list[np.ndarray]] = {column: [] for column in columns}
+    first, last = int(wanted[0]), int(wanted[-1]) + 1
+    for window_start in range(first, last, window):
+        window_stop = min(window_start + window, last)
+        inside = wanted[(wanted >= window_start) & (wanted < window_stop)]
+        if not len(inside):
+            continue
+        rows = reader.read_rows(columns, window_start, window_stop)
+        for column in columns:
+            parts[column].append(rows[column][inside - window_start])
+        del rows
+    return {column: np.concatenate(parts[column]) for column in columns}
+
+
+class _StreamedEntityPlan:
+    """One entity table of the calibrated H5: where each column comes from.
+
+    A column the steps hold in memory (every column of a table other than the
+    person table, and the listed person columns) is taken from ``memory``,
+    already projected, filled and converted for export. Every other column is
+    read from the staging H5 and gets the same treatment on the way: the
+    load's string canonicalization, the reviewed-null fill, and the export's
+    string check.
+    """
+
+    def __init__(self, entity, reader, *, columns, memory, positions, window):
+        self.entity = entity
+        self.reader = reader
+        #: Stored columns in order.
+        self.columns = list(columns)
+        #: Column name -> final in-memory values (pd.Series).
+        self.memory = memory
+        self.positions = positions
+        self.window = window
+        #: Staged column name -> (fill value, variable value type).
+        self.fills: dict[str, tuple] = {}
+        #: Stored dtype of every column.
+        self.dtypes: dict[str, object] = {}
+        self.nullable_boolean_columns: list[str] = []
+        self._array_cache: dict[str, np.ndarray] = {}
+
+    @property
+    def staged(self) -> list[str]:
+        return [column for column in self.columns if column not in self.memory]
+
+    def whole_staged_groups(self) -> list[list[str]]:
+        """Staged columns read whole from the staging H5 (pickled blocks and
+        codec-named columns), grouped so each group is read at once."""
+
+        staged = set(self.staged)
+        groups = []
+        for block in self.reader.whole_column_groups():
+            group = [column for column in block if column in staged]
+            if group:
+                groups.append(group)
+        return groups
+
+    def _arrays_from_pickled(self, columns) -> dict[str, np.ndarray]:
+        """Staged columns pickled in the staging H5 that the H5 stores as
+        number or Boolean arrays (a filled object column, say), kept whole."""
+
+        missing = [column for column in columns if column not in self._array_cache]
+        if missing:
+            for group in self.whole_staged_groups():
+                wanted = [column for column in group if column in missing]
+                if wanted:
+                    for column, series in self.finished_staged_series(wanted).items():
+                        self._array_cache[column] = series.to_numpy()
+        return {column: self._array_cache[column] for column in columns}
+
+    def staged_series(self, columns) -> dict[str, pd.Series]:
+        """Staged columns whole, as the whole-table load would hold them."""
+
+        from microcosm.build.serialization_dtypes import canonical_string_series
+
+        decoded = self.reader.read_columns(columns)
+        result = {}
+        for column in columns:
+            series = canonical_string_series(
+                decoded.pop(column),
+                boundary=_STAGING_LOAD_BOUNDARY,
+                table_name=self.entity,
+                column=column,
+            )
+            if self.positions is not None:
+                series = series.iloc[self.positions]
+            result[column] = series.reset_index(drop=True)
+        return result
+
+    def finished_staged_series(self, columns) -> dict[str, pd.Series]:
+        """Staged columns whole after the fill and the export's string check."""
+
+        from microcosm.build.serialization_dtypes import canonical_string_series
+
+        result = {}
+        for column, series in self.staged_series(columns).items():
+            if column in self.fills:
+                fill_value, value_type = self.fills[column]
+                series = _filled_values(series, fill_value, value_type)
+            if isinstance(series.dtype, pd.BooleanDtype):
+                raise TypeError(
+                    f"Staging column {self.entity}.{column} loaded as nullable "
+                    "Booleans, which the calibrated write does not convert."
+                )
+            result[column] = canonical_string_series(
+                series,
+                boundary=_EXPORT_BOUNDARY,
+                table_name=self.entity,
+                column=column,
+                reject_untyped_all_missing_object=True,
+            )
+        return result
+
+    def row_values(self, columns, start: int, stop: int) -> dict[str, np.ndarray]:
+        values = {}
+        staged = []
+        pickled = []
+        for column in columns:
+            if column in self.memory:
+                values[column] = self.memory[column].to_numpy()[start:stop]
+            elif self.reader.is_row_readable(column):
+                staged.append(column)
+            else:
+                pickled.append(column)
+        for column, array in self._arrays_from_pickled(pickled).items():
+            values[column] = array[start:stop]
+        if staged:
+            rows = _staged_rows(
+                self.reader, staged, start, stop, self.positions, self.window
+            )
+            for column in staged:
+                chunk = rows.pop(column)
+                if column in self.fills:
+                    fill_value, value_type = self.fills[column]
+                    chunk = _filled_values(
+                        pd.Series(chunk, copy=False), fill_value, value_type
+                    ).to_numpy()
+                values[column] = chunk
+        return {column: values[column] for column in columns}
+
+    def whole_columns(self, columns) -> dict[str, object]:
+        staged = [column for column in columns if column not in self.memory]
+        finished = self.finished_staged_series(staged) if staged else {}
+        return {
+            column: (self.memory[column] if column in self.memory else finished[column])
+            for column in columns
+        }
+
+
+def _final_export_series(series: pd.Series, *, entity: str, column: str):
+    """A column as the export stores it, and whether it is a codec column.
+
+    The export's string check, then nullable Booleans as ``put_frame_table``
+    materializes them.
+    """
+
+    from microcosm.build.serialization_dtypes import canonical_string_series
+    from microcosm.frame.materialize import materialize_nullable_booleans_for_pytables
+
+    series = canonical_string_series(
+        series,
+        boundary=_EXPORT_BOUNDARY,
+        table_name=entity,
+        column=column,
+        reject_untyped_all_missing_object=True,
+    )
+    materialized = materialize_nullable_booleans_for_pytables(series.to_frame(column))
+    return materialized.table[column], column in materialized.missing_columns
+
+
+def _copied_fill_failures(plan, *, rows: int) -> dict[str, Exception]:
+    """The first exception each copied column's fill raises, if any.
+
+    Applies each fill the plan records, a row range at a time for columns
+    read in row ranges and whole for the others, and keeps nothing else.
+    """
+
+    failures: dict[str, Exception] = {}
+    in_ranges = [column for column in plan.fills if plan.reader.is_row_readable(column)]
+    for start in range(0, rows if in_ranges else 0, plan.window):
+        stop = min(start + plan.window, rows)
+        wanted = [column for column in in_ranges if column not in failures]
+        if not wanted:
+            break
+        chunk = _staged_rows(
+            plan.reader, wanted, start, stop, plan.positions, plan.window
+        )
+        for column in wanted:
+            fill_value, value_type = plan.fills[column]
+            try:
+                _filled_values(
+                    pd.Series(chunk.pop(column), copy=False), fill_value, value_type
+                )
+            except Exception as error:
+                failures[column] = error
+    for group in plan.whole_staged_groups():
+        wanted = [column for column in group if column in plan.fills]
+        if not wanted:
+            continue
+        for column, series in plan.staged_series(wanted).items():
+            fill_value, value_type = plan.fills[column]
+            try:
+                _filled_values(series, fill_value, value_type)
+            except Exception as error:
+                failures[column] = error
+    return failures
+
+
+def _streamed_calibrated_tables(
+    args,
+    staging: _StagingRead,
+    frame,
+    *,
+    loaded_columns: dict[str, list[str]],
+    loaded_person_ids: np.ndarray,
+    weights: np.ndarray,
+):
+    """Plan the calibrated H5's tables and apply the reviewed-null contract.
+
+    ``frame`` is the staging frame after the take-up, development-rung,
+    SSI/Medicaid and county steps; ``loaded_columns`` the columns its tables
+    held when it was read. Applies to the whole tables what the whole-table
+    write applied: the formula-owned projection, the reviewed-null fill
+    (writing ``consumer_reviewed_null_fills.json`` and refusing as
+    :func:`fill_reviewed_nulls` refuses), and the retired stored inputs.
+    Returns (the per-entity plans, held-back columns by entity, fills, the
+    retired-input provenance, the frame written from, the calibrated weights,
+    the rows read or written at a time).
+    """
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import WeightKind, Weights
+    from microcosm.frame.units import US_SCHEMA
+
+    for entity in US_SCHEMA.entities:
+        if list(frame.table(entity).columns) != loaded_columns[entity]:
+            raise SystemExit(
+                f"A step before the calibrated write added, removed or "
+                f"reordered {entity} columns; the streamed write cannot place "
+                "them in the staging column order."
+            )
+    staging_columns = {entity: staging.columns(entity) for entity in US_SCHEMA.entities}
+    formula_owned = _formula_owned_column_names(staging_columns)
+    dropped = {
+        entity: sorted(set(columns) & formula_owned)
+        for entity, columns in staging_columns.items()
+        if set(columns) & formula_owned
+    }
+    projected_columns = {
+        entity: [column for column in columns if column not in formula_owned]
+        for entity, columns in staging_columns.items()
+    }
+    projected, _ = _without_columns(frame, formula_owned)
+
+    person_ids = projected.table("person")["person_id"].to_numpy()
+    positions = None
+    if len(person_ids) != len(loaded_person_ids) or not np.array_equal(
+        person_ids, loaded_person_ids
+    ):
+        selected = np.flatnonzero(np.isin(loaded_person_ids, person_ids))
+        if not np.array_equal(loaded_person_ids[selected], person_ids):
+            raise SystemExit(
+                "The calibrated write's person rows are not staging rows in "
+                "staging order; it cannot copy the remaining person columns."
+            )
+        positions = selected
+
+    readers = staging.readers
+    row_bytes = max(
+        sum(
+            readers[entity].dtype(column).itemsize
+            for column in readers[entity].columns
+            if readers[entity].is_row_readable(column)
+        )
+        for entity in US_SCHEMA.entities
+    )
+    window = max(1, _CALIBRATED_EXPORT_RANGE_BYTES // max(1, row_bytes))
+    plans = {}
+    for entity in US_SCHEMA.entities:
+        table = projected.table(entity)
+        plans[entity] = _StreamedEntityPlan(
+            entity,
+            readers[entity],
+            columns=projected_columns[entity],
+            memory={column: table[column] for column in table.columns},
+            positions=positions if entity == "person" else None,
+            window=window,
+        )
+
+    # Null rows per column and origin tag, over the rows the H5 keeps.
+    null_rows: dict[tuple[str, str], int] = {}
+    null_rows_by_spine: dict[tuple[str, str], dict[str, int]] = {}
+    for entity, plan in plans.items():
+        table = projected.table(entity)
+        tag = spine_column(entity)
+        tags = table[tag] if tag in table.columns else None
+        rows = len(table)
+        for column, series in plan.memory.items():
+            missing = series.isna().to_numpy(dtype=bool)
+            null_rows[(entity, column)] = int(missing.sum())
+            null_rows_by_spine[(entity, column)] = _missing_rows_by_spine(missing, tags)
+        floats = [
+            column
+            for column in plan.staged
+            if plan.reader.is_row_readable(column)
+            and plan.reader.dtype(column).kind == "f"
+        ]
+        totals = {column: 0 for column in floats}
+        by_spine = {column: {} for column in floats}
+        for start in range(0, rows if floats else 0, window):
+            stop = min(start + window, rows)
+            chunk = _staged_rows(
+                plan.reader, floats, start, stop, plan.positions, window
+            )
+            chunk_tags = None if tags is None else tags.iloc[start:stop]
+            for column in floats:
+                missing = np.isnan(chunk.pop(column))
+                totals[column] += int(missing.sum())
+                for spine, count in _missing_rows_by_spine(missing, chunk_tags).items():
+                    by_spine[column][spine] = by_spine[column].get(spine, 0) + count
+        for column in floats:
+            null_rows[(entity, column)] = totals[column]
+            null_rows_by_spine[(entity, column)] = {
+                spine: by_spine[column][spine] for spine in sorted(by_spine[column])
+            }
+        for column in plan.staged:
+            if plan.reader.is_row_readable(column) and column not in floats:
+                null_rows[(entity, column)] = 0
+                null_rows_by_spine[(entity, column)] = {}
+        for group in plan.whole_staged_groups():
+            for column, series in plan.staged_series(group).items():
+                missing = series.isna().to_numpy(dtype=bool)
+                null_rows[(entity, column)] = int(missing.sum())
+                null_rows_by_spine[(entity, column)] = _missing_rows_by_spine(
+                    missing, tags
+                )
+            del series
+
+    # Everything the fill manifest records has been read: the whole-frame
+    # load refused a changed staging file before writing any record.
+    staging.require_unchanged()
+
+    # fill_reviewed_nulls, in its order, on the whole tables.
+    _refuse_denied_default_fills(
+        {
+            (entity, column): null_rows[(entity, column)]
+            for entity, column in sorted(NEVER_DEFAULT_FILLED)
+            if column in projected_columns[entity]
+        }
+    )
+    refuse_unassigned_us_esi_premiums(
+        projected, consumer="ACS local release (fill_reviewed_nulls)"
+    )
+    context = _reviewed_null_context(_staging_summary_path(args))
+    fills, drift_warnings, violations = [], [], []
+    # fill_reviewed_nulls raised the first fill that failed, in its column
+    # order, before writing the manifest. A copied column is filled as it is
+    # written, so its fill is tried here first, and the first failure in that
+    # order is raised before the manifest.
+    fill_order: dict[tuple[str, str], int] = {}
+    fill_failures: dict[tuple[str, str], Exception] = {}
+    for entity in US_SCHEMA.entities:
+        plan = plans[entity]
+        table = projected.table(entity)
+        for column in sorted(set(projected_columns[entity]) & context.input_names):
+            n_missing = null_rows[(entity, column)]
+            if n_missing == 0:
+                continue
+            outcome = _reviewed_null_outcome(
+                entity,
+                column,
+                n_missing=n_missing,
+                rows=len(table),
+                by_spine=null_rows_by_spine[(entity, column)],
+                context=context,
+            )
+            if outcome.violation is not None:
+                violations.append(outcome.violation)
+                continue
+            fill_order[(entity, column)] = len(fill_order)
+            if column in plan.memory:
+                try:
+                    table[column] = _filled_values(
+                        table[column], outcome.fill_value, outcome.value_type
+                    )
+                except Exception as error:
+                    fill_failures[(entity, column)] = error
+            else:
+                plan.fills[column] = (outcome.fill_value, outcome.value_type)
+            fills.append(outcome.entry)
+            if outcome.drift is not None:
+                drift_warnings.append(outcome.drift)
+    for entity, plan in plans.items():
+        for column, error in _copied_fill_failures(
+            plan, rows=len(projected.table(entity))
+        ).items():
+            fill_failures[(entity, column)] = error
+    if fill_failures:
+        raise fill_failures[min(fill_failures, key=fill_order.__getitem__)]
+    _finish_reviewed_null_fills(
+        fills,
+        drift_warnings,
+        violations,
+        register_entries=len(context.register),
+        manifest_path=args.checkpoint_dir / "consumer_reviewed_null_fills.json",
+        period=PERIOD,
+    )
+
+    # microcosm#1263: the donor's retired stored inputs, on the loaded person
+    # columns, which hold every retired and live WIC and Part B column.
+    person_before = list(projected.table("person").columns)
+    live_inputs = _with_live_stored_inputs(projected)
+    live = live_inputs.frame
+    person_after = list(live.table("person").columns)
+    removed = set(person_before) - set(person_after)
+    added = [column for column in person_after if column not in person_before]
+    plans["person"].columns = [
+        column for column in plans["person"].columns if column not in removed
+    ] + added
+    if [column for column in plans["person"].columns if column in person_after] != (
+        person_after
+    ):
+        raise SystemExit(
+            "The retired stored-input step reordered the loaded person columns; "
+            "the streamed write cannot place them."
+        )
+
+    calibrated_weights = Weights(weights, WeightKind.CALIBRATED)
+    for entity in US_SCHEMA.entities:
+        plan = plans[entity]
+        table = live.table(entity)
+        memory = {column: table[column] for column in table.columns}
+        if entity == "household":
+            plan.columns.append("household_weight")
+            memory["household_weight"] = pd.Series(
+                calibrated_weights.values, index=table.index, copy=False
+            )
+        plan.memory = {}
+        for column, series in memory.items():
+            final, codec = _final_export_series(series, entity=entity, column=column)
+            plan.memory[column] = final
+            if codec:
+                plan.nullable_boolean_columns.append(column)
+        for group in plan.whole_staged_groups():
+            for column, series in plan.finished_staged_series(group).items():
+                plan.dtypes[column] = series.dtype
+            del series
+        for column in plan.columns:
+            if column in plan.memory:
+                plan.dtypes[column] = plan.memory[column].dtype
+            elif column in plan.dtypes:
+                continue
+            elif column not in plan.fills:
+                plan.dtypes[column] = plan.reader.dtype(column)
+            elif plan.fills[column][1] in (bool, int, float):
+                # The fill casts to the variable's type whatever the values.
+                fill_value, value_type = plan.fills[column]
+                probe = pd.Series([np.nan], dtype=plan.reader.dtype(column))
+                plan.dtypes[column] = _filled_values(
+                    probe, fill_value, value_type
+                ).dtype
+            else:
+                # A fill without a cast (an Enum or text default) leaves the
+                # dtype to the values and the export's string conversion; the
+                # column is then stored whole, so read it whole once here.
+                plan.dtypes[column] = plan.finished_staged_series([column])[
+                    column
+                ].dtype
+        plan.nullable_boolean_columns = [
+            column for column in plan.columns if column in plan.nullable_boolean_columns
+        ]
+    return (
+        plans,
+        dropped,
+        fills,
+        live_inputs.provenance,
+        live,
+        calibrated_weights,
+        window,
+    )
+
+
 def _write_calibrated_artifact(
     args, weights: np.ndarray, identity: dict, settings: dict, *, code: dict
 ) -> None:
     """Write the consumer-ready calibrated H5 with verified attachment.
 
     The weights attach by verified household-id vector equality between the
-    lean checkpoint and the freshly loaded staging H5 (never positionally to
-    an unverified file), and the engine-pass contract is applied to the
-    artifact bytes — input-schema projection plus reviewed-null default
-    fill — so a plain ``USSingleYearDataset``/``Microsimulation`` consumer
-    loads the published file directly. The nullable staging H5 remains the
-    archival nullable truth; every fill is recorded in the run's consumer
-    manifest. ``code`` is the code identity the calibrate stage read when it
-    started; ``consumer_export.json`` records it, and this function writes
-    neither that file nor the H5 unless the checkout still has that commit
-    and dirty state just before the H5.
+    lean checkpoint and the staging H5 (never positionally to an unverified
+    file), and the engine-pass contract is applied to the artifact bytes —
+    input-schema projection plus reviewed-null default fill — so a plain
+    ``USSingleYearDataset``/``Microsimulation`` consumer loads the published
+    file directly. The nullable staging H5 remains the archival nullable
+    truth; every fill is recorded in the run's consumer manifest. ``code`` is
+    the code identity the calibrate stage read when it started;
+    ``consumer_export.json`` records it, and this function writes neither that
+    file nor the H5 unless the checkout still has that commit and dirty state
+    just before the H5.
+
+    The staging person table is never held whole (microcosm 1.7 · 3). The
+    steps before the write run on a frame holding the other tables whole and
+    the person columns of :data:`CALIBRATED_EXPORT_PERSON_COLUMNS`; every other
+    person column is copied from the staging H5 in row ranges, with the same
+    projection, reviewed-null fill and export conversions, by
+    ``write_streamed_nullable_us_h5``, which verifies the written file before
+    it replaces ``--out-h5``. The staging H5 must not change until then.
     """
 
     if args.out_h5 is None:
         return
-    from build_us_acs_multispine_base import _write_dataset
-
-    from microcosm.frame import Frame, WeightKind, Weights
+    from microcosm.build.us_runtime.h5_io import (
+        StreamedEntityTable,
+        write_streamed_nullable_us_h5,
+    )
 
     recorded_take_up = _recorded_take_up(identity)
     staging_summary = _load_json(_staging_summary_path(args))
@@ -4346,97 +5414,111 @@ def _write_calibrated_artifact(
         identity, args.checkpoint_dir
     )
     aca, aca_path = _recorded_aca_take_up(identity, args.checkpoint_dir)
-    frame = _load_staging_frame(args.staging_h5)
-    _shadow_local_refusal(
-        "us_local_hours_calibrate",
-        lambda frame=frame: _require_local_hours(frame, staging_summary),
-        frame,
-        staging_summary=staging_summary,
-    )
-    _shadow_local_refusal(
-        "us_local_self_employment_identity_calibrate",
-        lambda frame=frame: _require_acs_self_employment_identity(frame),
-        frame,
-    )
-    frame, take_up = _with_local_take_up(frame, seed=recorded_take_up["seed"])
-    if take_up["assigned_sha256"] != recorded_take_up["assigned_sha256"]:
-        raise SystemExit(
-            "The consumer export's ACS take-up assignment differs from the one "
-            "materialize calibrated against (microcosm#1019). Re-run --stage "
-            "materialize against this staging file."
+    staging = _open_staging_for_calibrated_write(args.staging_h5)
+    try:
+        frame = _staging_frame_for_calibrated_write(staging)
+        loaded_columns = {
+            entity: list(frame.table(entity).columns) for entity in frame.entities
+        }
+        loaded_person_ids = frame.table("person")["person_id"].to_numpy().copy()
+        _shadow_local_refusal(
+            "us_local_hours_calibrate",
+            lambda frame=frame: _require_local_hours(frame, staging_summary),
+            frame,
+            staging_summary=staging_summary,
         )
-    frame = _resample_like_materialize(frame, identity)
-    # microcosm#1022: apply the ACS SSI/Medicaid take-up materialize recorded
-    # on the same rung; it must reproduce the recorded digest.
-    frame = _with_recorded_ssi_medicaid_take_up(frame, ssi_medicaid, ssi_medicaid_path)
-    # microcosm#1720: and the ACS ACA take-up and plan ratio, likewise.
-    frame = _with_recorded_aca_take_up(frame, aca, aca_path)
-    # microcosm#922: re-apply the county support moves materialize recorded,
-    # so the published file carries the county codes calibration saw.
-    frame = county_surface.apply_recorded_support(frame, identity, args.checkpoint_dir)
-    staging_ids = frame.table("household")["household_id"].to_numpy()
-    with pd.HDFStore(args.checkpoint_dir / "target_frame_lean.h5", mode="r") as store:
-        lean_ids = store["household"]["household_id"].to_numpy()
-    if len(staging_ids) != len(lean_ids) or not np.array_equal(staging_ids, lean_ids):
-        raise SystemExit(
-            "Staging household ids do not match the lean checkpoint's; "
-            "refusing to attach calibrated weights to a different or "
-            "reordered file."
+        _shadow_local_refusal(
+            "us_local_self_employment_identity_calibrate",
+            lambda frame=frame: _require_acs_self_employment_identity(frame),
+            frame,
         )
-    if len(weights) != len(staging_ids):
-        raise SystemExit(
-            f"{len(weights)} calibrated weights cannot attach to "
-            f"{len(staging_ids)} households."
+        frame, take_up = _with_local_take_up(frame, seed=recorded_take_up["seed"])
+        if take_up["assigned_sha256"] != recorded_take_up["assigned_sha256"]:
+            raise SystemExit(
+                "The consumer export's ACS take-up assignment differs from the "
+                "one materialize calibrated against (microcosm#1019). Re-run "
+                "--stage materialize against this staging file."
+            )
+        frame = _resample_like_materialize(frame, identity)
+        # microcosm#1022: apply the ACS SSI/Medicaid take-up materialize
+        # recorded on the same rung; it must reproduce the recorded digest.
+        frame = _with_recorded_ssi_medicaid_take_up(
+            frame, ssi_medicaid, ssi_medicaid_path
         )
+        # microcosm#1720: and the ACS ACA take-up and plan ratio, likewise.
+        frame = _with_recorded_aca_take_up(frame, aca, aca_path)
+        # microcosm#922: re-apply the county support moves materialize
+        # recorded, so the published file carries the county codes
+        # calibration saw.
+        frame = county_surface.apply_recorded_support(
+            frame, identity, args.checkpoint_dir
+        )
+        staging_ids = frame.table("household")["household_id"].to_numpy()
+        with pd.HDFStore(
+            args.checkpoint_dir / "target_frame_lean.h5", mode="r"
+        ) as store:
+            lean_ids = store["household"]["household_id"].to_numpy()
+        if len(staging_ids) != len(lean_ids) or not np.array_equal(
+            staging_ids, lean_ids
+        ):
+            raise SystemExit(
+                "Staging household ids do not match the lean checkpoint's; "
+                "refusing to attach calibrated weights to a different or "
+                "reordered file."
+            )
+        if len(weights) != len(staging_ids):
+            raise SystemExit(
+                f"{len(weights)} calibrated weights cannot attach to "
+                f"{len(staging_ids)} households."
+            )
 
-    # On policyengine-us 2.145.3 weeks_worked is an input (policyengine-us#9660
-    # part A1), so this projection keeps it: ACS rows carry native WKWN weeks
-    # (microcosm#1021), and donor rows the national's WKSWORK weeks.
-    projected, dropped = project_input_only(frame, period=PERIOD)
-    del frame
-    gc.collect()
-    fills, _ = fill_reviewed_nulls(
-        projected,
-        _staging_summary_path(args),
-        manifest_path=args.checkpoint_dir / "consumer_reviewed_null_fills.json",
-        period=PERIOD,
-    )
-    # microcosm#1263: the donor stores two retired engine inputs that the
-    # stored-inputs contract refuses at package time; store them as its
-    # register prescribes.
-    live_inputs = _with_live_stored_inputs(projected)
-    projected = live_inputs.frame
-    calibrated = Frame(
-        {entity: projected.table(entity) for entity in projected.entities},
-        projected.schema,
-        {"household": Weights(weights, WeightKind.CALIBRATED)},
-        projected.strata,
-        mass_log=projected.mass_log,
-    )
-    location_attributes = calibrated_location_root_attributes(
-        _load_json(_staging_summary_path(args)),
-        targets_ladder_sha256=identity.get("ladder_sha256"),
-    )
-    # The last moment before any byte of the artifact exists.
-    _require_unchanged_code(code)
-    if location_attributes is None:
-        _write_dataset(
-            calibrated,
+        # On policyengine-us 2.145.3 weeks_worked is an input
+        # (policyengine-us#9660 part A1), so the projection keeps it: ACS rows
+        # carry native WKWN weeks (microcosm#1021), and donor rows the
+        # national's WKSWORK weeks.
+        plans, dropped, fills, live_provenance, live, calibrated_weights, chunk_rows = (
+            _streamed_calibrated_tables(
+                args,
+                staging,
+                frame,
+                loaded_columns=loaded_columns,
+                loaded_person_ids=loaded_person_ids,
+                weights=weights,
+            )
+        )
+        del frame
+        gc.collect()
+        live.check_shared_columns()
+        location_attributes = calibrated_location_root_attributes(
+            _load_json(_staging_summary_path(args)),
+            targets_ladder_sha256=identity.get("ladder_sha256"),
+        )
+        tables = {
+            entity: StreamedEntityTable(
+                columns=tuple((column, plan.dtypes[column]) for column in plan.columns),
+                index=live.table(entity).index,
+                row_values=plan.row_values,
+                whole_columns=plan.whole_columns,
+                nullable_boolean_columns=tuple(plan.nullable_boolean_columns),
+                columns_name=live.table(entity).columns.name,
+            )
+            for entity, plan in plans.items()
+            if len(live.table(entity))
+        }
+        # The last moment before any byte of the artifact exists.
+        _require_unchanged_code(code)
+        write_streamed_nullable_us_h5(
+            tables,
             Path(args.out_h5),
             period=PERIOD,
             artifact_kind="calibrated_local_area_artifact",
-        )
-    else:
-        # block_v1: the shim's writer plus the location root attributes.
-        from microcosm.build.us_runtime.h5_io import write_nullable_us_h5
-
-        write_nullable_us_h5(
-            calibrated,
-            Path(args.out_h5),
-            period=PERIOD,
-            artifact_kind="calibrated_local_area_artifact",
+            household_weight_kind=calibrated_weights.kind.value,
+            chunk_rows=chunk_rows,
             root_attributes=location_attributes,
+            before_replace=staging.require_unchanged,
         )
+    finally:
+        staging.close()
     (args.checkpoint_dir / "consumer_export.json").write_text(
         json.dumps(
             {
@@ -4459,7 +5541,7 @@ def _write_calibrated_artifact(
                     "assigned_sha256": aca["assigned_sha256"],
                     "assignment_file": aca["assignment_file"],
                 },
-                "live_stored_inputs": live_inputs.provenance,
+                "live_stored_inputs": live_provenance,
                 # The code that wrote these bytes, as read when the stage
                 # started. The build's ID names the packaging code, so
                 # package refuses any other writer.
@@ -4714,73 +5796,77 @@ def do_qa(args) -> None:
     Records per-spine SSI incidence and, informationally, a December-eligible
     SNAP take-up snapshot (unit- and person-weighted; not the FNS fiscal-year
     participation rate) by spine, state and household type (microcosm#1051
-    review). Loads the packaged artifact bytes PLAIN — no
+    review). Reads the packaged artifact bytes PLAIN — no
     private projection or fill — so the probe doubles as the proof that
     ordinary ``USSingleYearDataset``/``Microsimulation`` consumers can load
     the file (the engine-pass contract was applied at export).
+
+    The file is read one chunk of ``--hh-chunk`` households at a time
+    (``LegacyCalibratedUSH5Households``): each chunk holds every column of
+    its households' rows, exactly the frame ``Frame.select`` gave on the
+    whole loaded file, so the engine and the sums see what they saw then,
+    in the same order. Opening the file applies the whole load's refusals;
+    leaving it refuses a file that changed while qa read it.
     """
 
     from microcosm.build.us_runtime.base_pool import spine_column
-
-    projected = _load_staging_frame(args.out_h5)
-
-    n_households = projected.n("household")
-    household_ids = projected.table("household")["household_id"].to_numpy()
-    position_by_id = pd.Series(np.arange(n_households), index=household_ids)
-    person_household = projected.table("person")["person_household_id"].to_numpy()
-    person_position = position_by_id.reindex(person_household).to_numpy()
-    household_weights = np.asarray(
-        projected.weights_for("household").values, dtype=np.float64
-    )
-    person_tag = projected.table("person")[spine_column("person")].to_numpy()
-
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
-    adapter = PolicyEngineUSEngine()
-    per_spine: dict[str, dict[str, float]] = {}
-    snap_units: list[pd.DataFrame] = []
-    n_chunks = (n_households + args.hh_chunk - 1) // args.hh_chunk
-    for chunk_index, low in enumerate(range(0, n_households, args.hh_chunk)):
-        high = min(low + args.hh_chunk, n_households)
-        mask = (person_position >= low) & (person_position < high)
-        sub_frame = projected.select(mask)
-        values = adapter.materialize(
-            sub_frame, ["ssi", *_QA_SNAP_VARIABLES, "state_code_str"], PERIOD
+    with _open_calibrated_households(args.out_h5) as households:
+        # The whole load read these tags before the first engine pass; a file
+        # without them is refused at the same point.
+        if spine_column("person") not in households.columns("person"):
+            raise KeyError(spine_column("person"))
+        n_households = households.n_households
+        position_by_id = pd.Series(
+            np.arange(n_households), index=households.household_ids
         )
-        ssi = np.asarray(values["ssi"], dtype=np.float64)
-        snap_units.append(
-            _qa_snap_eligible_units(
-                sub_frame,
-                values,
-                household_weights=household_weights,
-                position_by_id=position_by_id,
+        household_weights = np.asarray(households.household_weights, dtype=np.float64)
+
+        adapter = PolicyEngineUSEngine()
+        per_spine: dict[str, dict[str, float]] = {}
+        snap_units: list[pd.DataFrame] = []
+        n_chunks = (n_households + args.hh_chunk - 1) // args.hh_chunk
+        for chunk_index, low in enumerate(range(0, n_households, args.hh_chunk)):
+            high = min(low + args.hh_chunk, n_households)
+            sub_frame = households.select(np.arange(low, high, dtype=np.int64))
+            values = adapter.materialize(
+                sub_frame, ["ssi", *_QA_SNAP_VARIABLES, "state_code_str"], PERIOD
             )
-        )
-        sub_person_household = sub_frame.table("person")[
-            "person_household_id"
-        ].to_numpy()
-        sub_positions = position_by_id.reindex(sub_person_household).to_numpy()
-        person_weight = household_weights[sub_positions.astype(np.int64)]
-        sub_tags = person_tag[mask]
-        for spine in np.unique(sub_tags):
-            spine_mask = sub_tags == spine
-            entry = per_spine.setdefault(
-                str(spine),
-                {
-                    "person_weight": 0.0,
-                    "ssi_recipient_weight": 0.0,
-                    "ssi_dollars": 0.0,
-                },
+            ssi = np.asarray(values["ssi"], dtype=np.float64)
+            snap_units.append(
+                _qa_snap_eligible_units(
+                    sub_frame,
+                    values,
+                    household_weights=household_weights,
+                    position_by_id=position_by_id,
+                )
             )
-            entry["person_weight"] += float(person_weight[spine_mask].sum())
-            recipients = spine_mask & (ssi > 0)
-            entry["ssi_recipient_weight"] += float(person_weight[recipients].sum())
-            entry["ssi_dollars"] += float(
-                (ssi[recipients] * person_weight[recipients]).sum()
-            )
-        del sub_frame, values
-        gc.collect()
-        log(f"qa chunk {chunk_index + 1}/{n_chunks}")
+            sub_person_household = sub_frame.table("person")[
+                "person_household_id"
+            ].to_numpy()
+            sub_positions = position_by_id.reindex(sub_person_household).to_numpy()
+            person_weight = household_weights[sub_positions.astype(np.int64)]
+            sub_tags = sub_frame.table("person")[spine_column("person")].to_numpy()
+            for spine in np.unique(sub_tags):
+                spine_mask = sub_tags == spine
+                entry = per_spine.setdefault(
+                    str(spine),
+                    {
+                        "person_weight": 0.0,
+                        "ssi_recipient_weight": 0.0,
+                        "ssi_dollars": 0.0,
+                    },
+                )
+                entry["person_weight"] += float(person_weight[spine_mask].sum())
+                recipients = spine_mask & (ssi > 0)
+                entry["ssi_recipient_weight"] += float(person_weight[recipients].sum())
+                entry["ssi_dollars"] += float(
+                    (ssi[recipients] * person_weight[recipients]).sum()
+                )
+            del sub_frame, values
+            gc.collect()
+            log(f"qa chunk {chunk_index + 1}/{n_chunks}")
 
     for entry in per_spine.values():
         entry["ssi_incidence"] = (
@@ -7001,7 +8087,9 @@ def do_finalize(args) -> None:
         out_h5_sha256=hours_artifact_sha,
         stage="finalize",
     )
-    frame = _load_staging_frame(args.out_h5)
+    frame = _load_calibrated_columns(
+        args.out_h5, _finalize_columns(), _finalize_column_prefixes()
+    )
     local_hours_gate = shadow_gate(
         "us_local_hours_finalize",
         lambda frame=frame: _local_hours_gate(frame, staging_summary),
@@ -7967,7 +9055,7 @@ def do_package(args) -> dict:
             "an old simulation_ready summary is insufficient. Re-run --stage "
             "finalize."
         )
-    artifact_frame = _load_staging_frame(calibrated_h5)
+    artifact_frame = _load_calibrated_columns(calibrated_h5, _package_columns())
     # Historical staging can predate the donor/native work-experience gates.
     # Grade the actual final rows, even when its old summary is green.
     try:

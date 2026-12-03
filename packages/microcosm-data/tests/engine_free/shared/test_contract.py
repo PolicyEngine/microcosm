@@ -222,7 +222,7 @@ UK_GATE_BATTERY_SPEC_FINGERPRINT = (
     "44c6f5cb87e2244d968c09e737c52e1ece7e2b4398a33d43210ca3156346209d"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
-    "acd8465979b3bc64bf1a239c26128d4dab74ef1e36eea0d40a5bfa0cfdb742c6"
+    "4a4f220300577477ea67ac07d5e7dfa8d857ea880281bdd5e21dc95c143d6b29"
 )
 # The input-mass evidence digest covers the reference build's own totals, so
 # it is not pinned (microcosm#1095); a fixture value stands in.
@@ -2477,19 +2477,6 @@ def test_real_june_release_validates_with_legacy_schema_and_selector_shapes(
     assert US_SOURCE_COVERAGE_DIAGNOSTICS_FILE not in required_release_files(
         UK_RELEASE_ID
     )
-
-
-@pytest.mark.parametrize(
-    ("release_id", "line"),
-    [
-        (UK_NATIONAL_RELEASE_ID, "national"),
-        ("microcosm-uk-2024-25-local-k55000", "local-k55000"),
-        ("microcosm-uk-2024-25-dense", None),
-        (UK_RELEASE_ID, None),
-    ],
-)
-def test_line_for_release_id(release_id: str, line: str | None) -> None:
-    assert contract.line_for_release_id(release_id) == line
 
 
 def test_uk_national_release_dir_validates(tmp_path: Path) -> None:

@@ -29,6 +29,10 @@ from microcosm.build.telemetry_emitter import (
     TelemetryRequiredError,
 )
 from test_support.microcosm_build.telemetry import ADAPTER_START
+from test_support.microcosm_build.us_base_step_processes import (
+    replace_step_processes,
+    report_steps,
+)
 from test_support.paths import paths_for
 
 _TOOLS = paths_for("microcosm-build").repository / "tools"
@@ -310,7 +314,13 @@ def test_the_acs_local_release_records_only_the_stage_a_plan_names(
 def _arrange_staged_parent(
     monkeypatch, tmp_path: Path, *, failing_stage: str | None = None
 ) -> tuple[ModuleType, list[tuple[str, dict[str, str]]]]:
-    """``--stage all`` with a checkpoint directory and stand-in children."""
+    """``--stage all`` with a checkpoint directory and stand-in children.
+
+    The parent starts each step's child with ``subprocess.run``, except the
+    one child for the 16 steps of ``ONE_PROCESS_STEPS``, which it starts
+    with ``subprocess.Popen``; that stand-in reports each of its steps on
+    the pipe the parent opened, as the real child does.
+    """
 
     module = _puf_support_base()
     children: list[tuple[str, dict[str, str]]] = []
@@ -332,7 +342,28 @@ def _arrange_staged_parent(
         children.append((stage, env))
         return SimpleNamespace(returncode=3 if stage == failing_stage else 0)
 
-    monkeypatch.setattr(module.subprocess, "run", run_child)
+    class ChildForSeveralSteps:
+        def __init__(self, command, *, env, pass_fds):
+            stage = command[-1]
+            children.append((stage, env))
+            report_steps(module, stage, env, pass_fds)
+            self.returncode = 3 if stage == failing_stage else 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info) -> bool:
+            return False
+
+        def wait(self, timeout: float | None = None) -> int:
+            return self.returncode
+
+        def kill(self) -> None:
+            raise AssertionError("the parent stopped its child")
+
+    replace_step_processes(
+        module, monkeypatch, run=run_child, popen=ChildForSeveralSteps
+    )
     return module, children
 
 
@@ -343,7 +374,12 @@ def test_the_staged_puf_support_base_parent_records_each_child_stage(
     monkeypatch.setenv(RUN_ID_VARIABLE, "route-a-base.all")
     module.main([])
 
-    assert [stage for stage, _env in children] == list(module.PIPELINE_STEPS)
+    # One child per step, except one for the 16 of ONE_PROCESS_STEPS.
+    assert [stage for stage, _env in children] == [
+        stage
+        for stage in module.PIPELINE_STEPS
+        if stage not in module.ONE_PROCESS_STEPS[1:]
+    ]
     # Each child is told its parent records its telemetry, and keeps the
     # parent's run ID and hash seed default.
     for _stage, env in children:

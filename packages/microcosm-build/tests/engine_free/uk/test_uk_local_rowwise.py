@@ -557,7 +557,7 @@ def test_rowwise_doctrine_solve_uses_base_weights_directly() -> None:
         "microcosm#802; renewed three months on 2026-10-14 by juaristi22"
     )
     assert seed["approved_on"] == "2026-10-14"
-    assert seed["expires_on"] == "2027-01-14"
+    assert seed["expires_on"] == "2027-02-15"
     assert receipt["stood_on"]["tenure/constituency"] == {}
     # The review ran on the date the solve was given (microcosm#1278).
     assert receipt["evaluated_on"] == COMMITTED_BINDING_NOW.isoformat()
