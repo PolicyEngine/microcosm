@@ -4805,6 +4805,20 @@ def test_exact_k_uk_gate_battery_rejects_unknown_report_schema(
     ) in _battery_failures(directory)
 
 
+def test_exact_k_uk_gate_battery_rejects_an_older_attestation_schema(
+    tmp_path: Path,
+) -> None:
+    # Attestation schema 6 carried an HMAC signature; a report written by
+    # that code is refused at upload.
+    directory, payload = _write_battery_release(tmp_path)
+    payload["attestation"]["schema_version"] = 6
+    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+
+    assert "attestation.schema_version must be the integer 7" in _battery_failures(
+        directory
+    )
+
+
 def test_exact_k_uk_gate_battery_rejects_a_non_candidate_report(
     tmp_path: Path,
 ) -> None:

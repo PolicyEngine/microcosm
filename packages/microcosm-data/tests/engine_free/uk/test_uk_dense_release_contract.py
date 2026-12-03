@@ -784,6 +784,19 @@ def test_an_unsigned_dense_report_passes_without_a_key(
         pytest.fail(str(error))
 
 
+def test_a_dense_report_of_an_older_attestation_schema_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """Attestation schema 6 carried an HMAC signature; upload refuses a dense
+    report written by that code."""
+
+    report = _local_report()
+    report["attestation"]["schema_version"] = 6
+    assert "attestation.schema_version must be 7" in _failures(
+        write_dense_bundle(tmp_path, report=report)
+    )
+
+
 def test_dense_bundle_rejects_stale_ledger_identity_key(tmp_path: Path) -> None:
     release_dir = write_dense_bundle(tmp_path)
     candidate_path = release_dir / "rowwise_candidate_manifest.json"
