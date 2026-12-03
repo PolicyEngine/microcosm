@@ -17,9 +17,9 @@ def _spec(rows=(ROW,)):
 
 def _outcome(select, *args):
     try:
-        return "value", select(*args)
+        return select(*args)
     except (KeyError, ValueError) as error:
-        return type(error).__name__, str(error)
+        return type(error)
 
 
 @pytest.mark.parametrize(
@@ -58,20 +58,22 @@ def test_binding_selector_requires_the_declared_prepared_reference(refs):
 
 
 @pytest.mark.parametrize(
-    "selection,rows,refs",
+    "selection,rows,refs,expected",
     [
-        ({"binding": "tax", "field": "engine_ref"}, (ROW,), REFS),
-        ({"binding": "tax", "field": "period"}, (ROW,), REFS),
-        ({"binding": "tax", "field": "variables"}, (ROW,), REFS),
-        ({"binding": "tax", "field": "engine_ref", "x": 1}, (ROW,), REFS),
-        ({"binding": "tax"}, (ROW,), REFS),
-        ({"binding": "other", "field": "engine_ref"}, (ROW,), REFS),
-        ({"binding": "tax", "field": "engine_ref"}, (ROW,), {}),
-        ({"binding": "tax", "field": "engine_ref"}, (ROW, ROW), REFS),
-        ({"binding": "tax", "field": "period"}, ({"id": "tax"},), REFS),
+        ({"binding": "tax", "field": "engine_ref"}, (ROW,), REFS, "prepared-tax"),
+        ({"binding": "tax", "field": "period"}, (ROW,), REFS, "test-period"),
+        ({"binding": "tax", "field": "variables"}, (ROW,), REFS, ValueError),
+        ({"binding": "tax", "field": "engine_ref", "x": 1}, (ROW,), REFS, ValueError),
+        ({"binding": "tax"}, (ROW,), REFS, ValueError),
+        ({"binding": "other", "field": "engine_ref"}, (ROW,), REFS, ValueError),
+        ({"binding": "tax", "field": "engine_ref"}, (ROW,), {}, ValueError),
+        ({"binding": "tax", "field": "engine_ref"}, (ROW, ROW), REFS, ValueError),
+        ({"binding": "tax", "field": "period"}, ({"id": "tax"},), REFS, KeyError),
     ],
 )
-def test_skeleton_selector_matches_the_entitlement_selector(selection, rows, refs):
+def test_skeleton_selector_matches_the_entitlement_selector(
+    selection, rows, refs, expected
+):
     skeleton = _outcome(_param, _spec(rows), selection, refs)
     extension = _outcome(
         entitlement._binding,
@@ -79,9 +81,7 @@ def test_skeleton_selector_matches_the_entitlement_selector(selection, rows, ref
         SimpleNamespace(engine_refs=refs),
         selection,
     )
-    assert skeleton[0] == extension[0]
-    if skeleton[0] == "value":
-        assert skeleton == extension
+    assert skeleton == extension == expected
 
 
 @pytest.mark.parametrize("binding", [" ", 5], ids=["blank", "non_text"])
