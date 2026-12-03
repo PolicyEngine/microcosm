@@ -571,6 +571,40 @@ class TestAttestation:
         assert "signing_error" in report["attestation"]
         assert report["shippable"] is False
 
+    def test_a_report_is_shippable_without_any_signing_key(self, tmp_path, monkeypatch):
+        """A report is tied to its build by SHA-256 digests, not a signature."""
+
+        monkeypatch.delenv("MICROCOSM_XX_TERMINAL_GATE_SIGNING_KEY", raising=False)
+        manifest = _manifest([_entry("t", gate="support")], ["terminal"])
+        run = GateBatteryRun(
+            manifest,
+            release_id="xx-test-build",
+            report_path=tmp_path / "terminal_gates.json",
+            release_candidate=True,
+            registry={"support": _binding("support")},
+        )
+        run.run_phase("terminal", EvidenceContext())
+        report = json.loads((tmp_path / "terminal_gates.json").read_text())
+        assert report["shippable"] is True
+        assert report["attestation"]["schema_version"] == 7
+        assert set(report["attestation"]) == {
+            "schema_version",
+            "producer",
+            "country",
+            "release_id",
+            "release_candidate",
+            "synthetic_smoke",
+            "spec_fingerprint",
+            "gates_manifest_sha256",
+            "policy_sha256",
+            "phases",
+            "phases_evaluated",
+            "blocked_at_phase",
+            "release_evidence",
+            "evidence_sha256",
+            "gate_outcomes_sha256",
+        }
+
     def test_policy_hash_moves_with_a_threshold(self, tmp_path, signing_env):
         def payload_for(tolerance: float) -> dict:
             manifest = _manifest(

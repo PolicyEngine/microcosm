@@ -798,6 +798,41 @@ def test_env_check_names_the_missing_key_and_pins(tmp_path: Path) -> None:
     assert any("digest mismatch" in f for f in failures)
 
 
+def test_env_check_needs_no_signing_key(tmp_path: Path) -> None:
+    """The local report is tied to the build by SHA-256, so no key is read."""
+
+    module = _load()
+    spine = tmp_path / "spine.h5"
+    spine.write_bytes(b"s")
+    ladder = tmp_path / "ladder.npz"
+    ladder.write_bytes(b"l")
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    (ledger / "consumer_facts.jsonl").write_text("{}\n")
+    (ledger / "manifest.json").write_text("{}")
+    import hashlib
+
+    def sha(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    pins = tmp_path / "pins.txt"
+    pins.write_text(
+        f"spine={sha(spine)} ladder={sha(ladder)} "
+        f"facts={sha(ledger / 'consumer_facts.jsonl')} "
+        f"manifest={sha(ledger / 'manifest.json')}\n"
+    )
+    assert (
+        module.check_env(
+            pins_path=pins,
+            spine_h5=spine,
+            ladder_npz=ladder,
+            ledger_dir=ledger,
+            environ={},
+        )
+        == []
+    )
+
+
 def test_preflight_does_not_infer_tenure_success_from_ladder_uprating(tmp_path):
     candidate = _good_candidate(tmp_path)
     path = candidate / "rowwise_candidate_manifest.json"

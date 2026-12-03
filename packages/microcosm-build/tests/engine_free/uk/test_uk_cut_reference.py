@@ -135,6 +135,26 @@ def test_a_national_build_without_a_shippable_certification_is_refused(
         resolve_uk_cut_reference(UK_NATIONAL_RELEASE, hub_download=hub)
 
 
+def test_a_certification_without_a_signature_is_read_by_its_fields(
+    tmp_path: Path,
+) -> None:
+    """New certifications carry no signature; their fields are what counts."""
+
+    evidence = national_certification(NATIONAL_BYTES)
+    evidence.pop("attestation", None)
+    hub = UKReferenceHub(tmp_path)
+    hub.publish(
+        UK_NATIONAL_RELEASE, NATIONAL_BUILD, dataset=NATIONAL_BYTES, evidence=evidence
+    )
+
+    try:
+        _, reference = resolve_uk_cut_reference(UK_NATIONAL_RELEASE, hub_download=hub)
+    except ValueError as error:
+        pytest.fail(f"an unsigned certification was refused: {error}")
+    assert reference.build == NATIONAL_BUILD
+    assert reference.sha256 == sha256_of(NATIONAL_BYTES)
+
+
 def test_a_dense_build_with_a_failed_gate_is_refused(tmp_path: Path) -> None:
     hub = UKReferenceHub(tmp_path)
     hub.publish(

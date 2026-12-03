@@ -1224,6 +1224,16 @@ def test_the_receipt_names_the_cut_signer(tmp_path, two_builders, monkeypatch):
     assert receipt["signing_key_sha256"] == _fp(KEY_A)
 
 
+def test_the_receipt_records_no_signing_key(tmp_path):
+    """Reports are tied to the build by SHA-256, so a cut has no signer."""
+
+    runner, _ = _runner(tmp_path)
+    _all(runner)
+    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "published": False})
+    receipt = json.loads(runner.paths.receipt.read_text())
+    assert "signing_key_sha256" not in receipt
+
+
 def test_the_signed_reports_are_the_ones_assembly_reads(tmp_path):
     runner, _ = _runner(tmp_path)
     _all(runner)

@@ -558,6 +558,67 @@ def test_certification_names_its_reference_and_summarises_the_comparison(
     }
 
 
+def test_the_certification_records_each_report_digest_and_no_signature(
+    green_certification_inputs,
+):
+    """The certification ties each report to the dataset by SHA-256 alone."""
+
+    compose_uk_release_certification(**green_certification_inputs)
+    written = json.loads(
+        green_certification_inputs["certification_path"].read_text(encoding="utf-8")
+    )
+    assert written["schema_version"] == 3
+    assert "attestation" not in written
+    assert (
+        written["candidate"]["sha256"]
+        == (green_certification_inputs["candidate_sha256"])
+    )
+    for part_name, input_name in (
+        ("spine", "spine_report_path"),
+        ("calibration_seam", "seam_report_path"),
+        ("release_cut", "release_cut_report_path"),
+    ):
+        assert written["parts"][part_name]["sha256"] == _sha(
+            green_certification_inputs[input_name]
+        )
+    assert written["score_receipt"]["sha256"] == _sha(
+        green_certification_inputs["score_receipt_path"]
+    )
+
+
+def test_compose_needs_no_signing_key(green_certification_inputs, monkeypatch):
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    try:
+        certification = compose_uk_release_certification(**green_certification_inputs)
+    except UKReleaseCertificationError as error:
+        pytest.fail(f"certifying asked for a signing key: {error}")
+    assert certification["shippable"] is True
+
+
+def test_finalizing_a_scoped_report_needs_no_signing_key(monkeypatch):
+    from microcosm.build.uk_runtime.calibration_run import (
+        finalize_uk_scoped_gate_report,
+    )
+
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    payload = {"attestation": {"schema_version": 7}}
+    try:
+        finalize_uk_scoped_gate_report(
+            payload,
+            posture="release_cut",
+            scope_exclusions={"uk_other_gate": "another part runs it"},
+            aggregate_admin_measurement=None,
+        )
+    except RuntimeError as error:
+        pytest.fail(f"finalizing asked for a signing key: {error}")
+    assert payload == {
+        "attestation": {"schema_version": 7},
+        "posture": "release_cut",
+        "scope_exclusions": {"uk_other_gate": "another part runs it"},
+        "aggregate_admin_measurement": None,
+    }
+
+
 def test_compose_refuses_absent_signing_key(green_certification_inputs, monkeypatch):
     monkeypatch.delenv(gate_signing_key_env("uk"))
     with pytest.raises(UKReleaseCertificationError, match="must be set"):

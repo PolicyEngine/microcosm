@@ -2996,6 +2996,98 @@ def test_uk_national_release_refuses_unbindable_score_digest(
         validate_release_dir(directory)
 
 
+def test_no_gate_signing_key_registry_ships() -> None:
+    import importlib.util
+
+    assert importlib.util.find_spec("microcosm.data.gate_signing_keys") is None
+
+
+def test_uk_national_certification_needs_no_signature(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Schema 3 drops the signature: the release key is read nowhere."""
+
+    for variable in (
+        UK_GATE_BATTERY_SIGNING_KEY_ENV,
+        UK_TERMINAL_GATE_SIGNING_KEY_ENV,
+    ):
+        monkeypatch.delenv(variable, raising=False)
+    directory = _write_uk_national_release_dir(tmp_path)
+    certification = json.loads((directory / "release_certification.json").read_text())
+    certification.pop("attestation", None)
+    certification["schema_version"] = 3
+    failures: list[str] = []
+
+    contract._check_uk_release_certification(
+        certification,
+        release_id=UK_NATIONAL_RELEASE_ID,
+        calibration_diagnostics_sha256=None,
+        failures=failures,
+    )
+
+    assert failures == []
+
+
+def test_uk_national_certification_names_the_manifest_dataset(
+    tmp_path: Path,
+) -> None:
+    """The certified file must be the dataset the release manifest lists."""
+
+    directory = _write_uk_national_release_dir(tmp_path)
+    release = json.loads((directory / "release_manifest.json").read_text())
+    dataset = release["artifacts"][release["default_datasets"]["national"]]
+    certification_path = directory / "release_certification.json"
+
+    def certify_another_file(certification: dict) -> None:
+        certification["candidate"]["filename"] = dataset["path"]
+        certification["candidate"]["sha256"] = "e" * 64
+
+    _rewrite_document(certification_path, certify_another_file)
+
+    def refresh(release: dict) -> None:
+        release["artifacts"]["release_certification"]["sha256"] = _sha256(
+            certification_path
+        )
+
+    _rewrite_document(directory / "release_manifest.json", refresh)
+
+    assert (
+        "candidate.sha256 must equal the release manifest's national dataset"
+        in _uk_national_failures(directory)
+    )
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "release_certification.json",
+        "spine_gates.json",
+        "terminal_gates.json",
+        "release_cut_gates.json",
+        "score_vs_reference.json",
+    ],
+)
+def test_uk_national_manifest_lists_each_certified_file(
+    tmp_path: Path, filename: str
+) -> None:
+    """Each certified report's SHA-256 is in the release manifest."""
+
+    directory = _write_uk_national_release_dir(tmp_path)
+
+    def drop(release: dict) -> None:
+        release["artifacts"] = {
+            key: entry
+            for key, entry in release["artifacts"].items()
+            if entry.get("path") != filename
+        }
+
+    _rewrite_document(directory / "release_manifest.json", drop)
+
+    assert f"release_manifest.json must list {filename!r}" in (
+        _uk_national_failures(directory)
+    )
+
+
 def test_us_release_rejects_dash_suffixed_artifact_revision(
     release_dir: Path,
 ) -> None:
@@ -5211,6 +5303,29 @@ def test_exact_k_uk_gate_battery_report_validates_end_to_end(tmp_path: Path) -> 
     directory, _payload = _write_battery_release(tmp_path)
 
     validate_release_dir(directory)
+
+
+def test_exact_k_uk_gate_battery_report_needs_no_signature(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The report is tied to the build by the manifests' SHA-256 digests."""
+
+    for variable in (
+        UK_GATE_BATTERY_SIGNING_KEY_ENV,
+        UK_TERMINAL_GATE_SIGNING_KEY_ENV,
+    ):
+        monkeypatch.delenv(variable, raising=False)
+    directory, payload = _write_battery_release(tmp_path)
+    attestation = payload["attestation"]
+    for field in ("signature_algorithm", "signing_key_sha256", "signature"):
+        attestation.pop(field, None)
+    attestation["schema_version"] = 7
+    _write_terminal_and_refresh_manifest_hashes(directory, payload)
+
+    try:
+        validate_release_dir(directory)
+    except ReleaseContractError as error:
+        pytest.fail("\n".join(error.failures))
 
 
 def test_exact_k_uk_gate_battery_rejects_unknown_report_schema(

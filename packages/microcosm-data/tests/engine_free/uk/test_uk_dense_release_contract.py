@@ -783,6 +783,24 @@ def test_valid_dense_bundle_passes(tmp_path: Path) -> None:
     validate_release_dir(write_dense_bundle(tmp_path))
 
 
+def test_an_unsigned_dense_report_passes_without_a_key(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The report is tied to the build by the manifest's SHA-256 digest."""
+
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    report = _signed_report()
+    attestation = report["attestation"]
+    for field in ("signature_algorithm", "signing_key_sha256", "signature"):
+        attestation.pop(field, None)
+    attestation["schema_version"] = 7
+
+    try:
+        validate_release_dir(write_dense_bundle(tmp_path, report=report))
+    except ReleaseContractError as error:
+        pytest.fail(str(error))
+
+
 def test_dense_bundle_rejects_stale_ledger_identity_key(tmp_path: Path) -> None:
     release_dir = write_dense_bundle(tmp_path)
     candidate_path = release_dir / "rowwise_candidate_manifest.json"

@@ -48,6 +48,38 @@ def test_a_deliberate_run_passes_the_registry_variable(monkeypatch):
     assert module.cut.modal_options["secrets"] == [stub.Secret.from_dict.return_value]
 
 
+#: The retired UK report-signing variable, which no run sends any more.
+RETIRED_SIGNING_KEY_VARIABLE = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
+
+
+def test_a_deliberate_run_sends_only_the_hub_token(monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    monkeypatch.setenv(RETIRED_SIGNING_KEY_VARIABLE, "key-test")
+    monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    _, stub = _load_app(monkeypatch)
+    stub.Secret.from_dict.assert_called_once_with({"HF_TOKEN": "hf-test"})
+
+
+def test_planning_asks_for_no_signing_key(monkeypatch, capsys):
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    monkeypatch.delenv(RETIRED_SIGNING_KEY_VARIABLE, raising=False)
+    module, _ = _load_app(monkeypatch)
+    monkeypatch.setattr(
+        module.subprocess, "run", _git_answering(module, _launching_minimum())
+    )
+    assert module.plan("a" * 40, "t") == []
+    assert "missing credentials: none" in capsys.readouterr().out
+
+
+def test_the_image_carries_no_local_file(monkeypatch):
+    """No signing-key registry rides into the container any more."""
+
+    _, stub = _load_app(monkeypatch)
+    assert not [
+        entry for entry in stub.mock_calls if entry[0].endswith("add_local_file")
+    ]
+
+
 def test_without_the_opt_in_no_credential_is_attached(monkeypatch):
     """modal run sends an app's secrets before its entrypoint runs."""
 
