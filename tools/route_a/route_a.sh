@@ -35,7 +35,9 @@
 #              gates on it, and builds the release on it with --sample-receipt,
 #              without staging, each stage stopped above 28 GiB of memory.
 #              It stops at the build record with ROUTE_A_SAMPLED.json and
-#              certifies nothing.
+#              certifies nothing. With SAMPLE_DRAWN_RECEIPT and
+#              SAMPLE_DRAWN_SHA it draws no sample and builds on the one
+#              another run drew (tools/run_us_before_after.py does this).
 # Settings come from ROUTE_A_ENV, defaulting to route_a.env beside this script.
 # Accepted stages are skipped on restart. Live supervisors are waited for;
 # failed attempts are moved aside. Releases use fresh IDs and shared caches.
@@ -99,12 +101,23 @@ PREFETCH_RAM_GIB=12
 # The sampler, the dry run and the release wait for SAMPLE_RAM_GIB of free
 # memory (8 by default), its own setting, so a settings file's RELEASE_RAM_GIB
 # for full builds does not apply, and the prefetch waits for at most that. It
-# never stages and never certifies.
+# never stages and never certifies. SAMPLE_DRAWN_RECEIPT and SAMPLE_DRAWN_SHA,
+# together, name a sample another run drew with these settings, by its
+# sampler's receipt and its sampled H5's sha256: the run draws none and builds
+# on that one, so two commits' builds read the same households.
 SAMPLE_MEMORY_LIMIT_GIB=28
 if [ "$MODE" = sample ]; then
   [ -n "${SAMPLE_BASE_H5:-}" ] || { echo "--sample needs SAMPLE_BASE_H5, the base H5 it samples" >&2; exit 64; }
   [[ ${SAMPLE_BASE_SHA:-} =~ ^[0-9a-f]{64}$ ]] || { echo "--sample needs SAMPLE_BASE_SHA, the sha256 of SAMPLE_BASE_H5 in 64 lowercase hexadecimal digits" >&2; exit 64; }
   : "${SAMPLE_FRACTION:=0.05}" "${SAMPLE_SEED:=0}" "${SAMPLE_RAM_GIB:=8}"
+  : "${SAMPLE_DRAWN_RECEIPT:=}" "${SAMPLE_DRAWN_SHA:=}"
+  if [ -n "$SAMPLE_DRAWN_RECEIPT" ] && [ -z "$SAMPLE_DRAWN_SHA" ]; then
+    echo "SAMPLE_DRAWN_RECEIPT needs SAMPLE_DRAWN_SHA, the sha256 of the sampled H5 its receipt names" >&2; exit 64
+  fi
+  if [ -n "$SAMPLE_DRAWN_SHA" ]; then
+    [ -n "$SAMPLE_DRAWN_RECEIPT" ] || { echo "SAMPLE_DRAWN_SHA needs SAMPLE_DRAWN_RECEIPT, the receipt of the sample another run drew" >&2; exit 64; }
+    [[ $SAMPLE_DRAWN_SHA =~ ^[0-9a-f]{64}$ ]] || { echo "SAMPLE_DRAWN_SHA must be the sha256 of the drawn sample's H5 in 64 lowercase hexadecimal digits" >&2; exit 64; }
+  fi
   [[ $SAMPLE_FRACTION =~ ^(0?\.[0-9]*[1-9][0-9]*|1(\.0+)?)$ ]] || { echo "SAMPLE_FRACTION must be a decimal above 0 and at most 1, such as 0.05" >&2; exit 64; }
   [[ $SAMPLE_SEED =~ ^[0-9]+$ ]] || { echo "SAMPLE_SEED must be a whole number" >&2; exit 64; }
   if ! [[ $SAMPLE_RAM_GIB =~ ^[1-9][0-9]?$ ]] || [ "$SAMPLE_RAM_GIB" -gt "$SAMPLE_MEMORY_LIMIT_GIB" ]; then
@@ -789,7 +802,9 @@ rm -f "$RUN_ROOT/ROUTE_A_FAILED"
 [ "$MODE" = sample ] && rm -f "$RUN_ROOT/ROUTE_A_SAMPLED.json"
 
 log "route A driver start (pid $$)"
-if [ "$MODE" = sample ]; then
+if [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT:-}" ]; then
+  log "--sample: draws no sample; builds the release without staging on the sample another run drew ($SAMPLE_FRACTION of $SAMPLE_BASE_H5, seed $SAMPLE_SEED), whose receipt is $SAMPLE_DRAWN_RECEIPT; the dry run and the release wait for $SAMPLE_RAM_GIB GiB of free memory (the prefetch for $PREFETCH_RAM_GIB GiB), and every stage is stopped above $SAMPLE_MEMORY_LIMIT_GIB GiB"
+elif [ "$MODE" = sample ]; then
   log "--sample: draws $SAMPLE_FRACTION of $SAMPLE_BASE_H5 (seed $SAMPLE_SEED) and builds the release on it without staging; the sampler, the dry run and the release wait for $SAMPLE_RAM_GIB GiB of free memory (the prefetch for $PREFETCH_RAM_GIB GiB), and every stage is stopped above $SAMPLE_MEMORY_LIMIT_GIB GiB"
 fi
 [ "$FETCH_OK" = 1 ] || log "warning: git fetch origin failed; checking pins against local refs"
@@ -1069,7 +1084,56 @@ fi
 BASE_CKPT=$RUN/base-checkpoints
 BASE_OUT=$RUN/base-out
 BASE_H5=$BASE_OUT/base_populace_us_2024_puf_support.h5
-if [ "$MODE" = sample ]; then
+if [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT:-}" ]; then
+  # --- 4s, on a drawn sample. --sample with SAMPLE_DRAWN_RECEIPT: no base
+  # stage and no sampler. The release reads the sample another run drew, once
+  # its receipt matches SAMPLE_BASE_SHA, SAMPLE_FRACTION, SAMPLE_SEED and
+  # SAMPLE_DRAWN_SHA and its H5, beside the receipt, hashes to
+  # SAMPLE_DRAWN_SHA. A run folder that drew a sample of its own keeps it. ---
+  SAMPLE_DIR=$RUN/sample
+  wait_prior_supervisor sample
+  if stage_done sample || result_accepted "$RUN/sample-sup" 0 >/dev/null || [ -e "$SAMPLE_DIR" ]; then
+    fail "this run drew its own sample in $SAMPLE_DIR, so it cannot build on the one SAMPLE_DRAWN_RECEIPT names: move $RUN aside, or unset SAMPLE_DRAWN_RECEIPT and SAMPLE_DRAWN_SHA"
+  fi
+  drawn=$("$PY" - "$SAMPLE_DRAWN_RECEIPT" "$SAMPLE_BASE_SHA" "$SAMPLE_FRACTION" \
+    "$SAMPLE_SEED" "$SAMPLE_DRAWN_SHA" 2>&1 <<'EOF'
+import json, sys
+from pathlib import Path
+receipt_path, base_sha, fraction, seed, drawn_sha = sys.argv[1:]
+try:
+    receipt = json.loads(Path(receipt_path).read_text())
+except (OSError, ValueError) as error:
+    sys.exit(f"cannot read the drawn sample's receipt {receipt_path}: {error}")
+if not isinstance(receipt, dict) or receipt.get("kind") != "us_base_source_household_sample":
+    sys.exit(f"{receipt_path} is not a receipt of tools/sample_us_base_households.py")
+def field(section, key):
+    value = receipt.get(section)
+    return value.get(key) if isinstance(value, dict) else None
+problems = []
+if field("source", "sha256") != base_sha:
+    problems.append(f"it was drawn from a base H5 with sha256 {field('source', 'sha256')}, not SAMPLE_BASE_SHA {base_sha}")
+if field("design", "fraction") != float(fraction):
+    problems.append(f"it drew a fraction of {field('design', 'fraction')}, not SAMPLE_FRACTION {fraction}")
+if field("design", "seed") != int(seed):
+    problems.append(f"it was drawn with seed {field('design', 'seed')}, not SAMPLE_SEED {seed}")
+if field("output", "sha256") != drawn_sha:
+    problems.append(f"its sampled H5 has sha256 {field('output', 'sha256')}, not SAMPLE_DRAWN_SHA {drawn_sha}")
+if not field("output", "path"):
+    problems.append("it names no sampled H5")
+if problems:
+    sys.exit(f"the drawn sample's receipt {receipt_path} does not match: " + "; ".join(problems))
+print(Path(receipt_path).parent / Path(field("output", "path")).name)
+EOF
+  ) || fail "$drawn"
+  BASE_H5=$drawn
+  drawn_sha=$(sha_of "$BASE_H5") || fail "could not read the drawn sample $BASE_H5 to hash it"
+  [ "$drawn_sha" = "$SAMPLE_DRAWN_SHA" ] \
+    || fail "the drawn sample $BASE_H5 has sha256 $drawn_sha, not SAMPLE_DRAWN_SHA $SAMPLE_DRAWN_SHA"
+  # Recorded here, so the base hashing below reads this sample's digest.
+  echo "$drawn_sha  $BASE_H5" > "$RUN/base.sha256"
+  SAMPLE_RECEIPT=$SAMPLE_DRAWN_RECEIPT
+  log "sample: none drawn; the release reads the sample drawn by another run, $BASE_H5 (receipt $SAMPLE_RECEIPT)"
+elif [ "$MODE" = sample ]; then
   # --- 4s. --sample: no base stage. The household sampler draws whole source
   # households from SAMPLE_BASE_H5 (hashed with the inputs above) into
   # SAMPLE_DIR, beside the receipt the release reads, and the release reads
@@ -1271,11 +1335,11 @@ if [ "$MODE" = sample ]; then
   "$PY" - "$RUN_ROOT/ROUTE_A_SAMPLED.json" "$C" "$PEUS" "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA" \
     "$SAMPLE_FRACTION" "$SAMPLE_SEED" "$BASE_H5" "$BASE_SHA" "$SAMPLE_RECEIPT" "$RID" "$REL_OUT" \
     "$BUILD_FAILED_GATES" "$SAMPLE_DRY_RUN" \
-    "$SAMPLE_RAM_GIB" "$SAMPLE_MEMORY_LIMIT_GIB" <<'EOF' || fail "could not write $RUN_ROOT/ROUTE_A_SAMPLED.json"
+    "$SAMPLE_RAM_GIB" "$SAMPLE_MEMORY_LIMIT_GIB" "${SAMPLE_DRAWN_RECEIPT:-}" <<'EOF' || fail "could not write $RUN_ROOT/ROUTE_A_SAMPLED.json"
 import hashlib, json, sys
 from pathlib import Path
 (out, commit, peus, base_h5, base_sha, fraction, seed, sample_h5, sample_sha, receipt,
- rid, rel_out, failed, dry, wait_gib, limit_gib) = sys.argv[1:]
+ rid, rel_out, failed, dry, wait_gib, limit_gib, drawn_receipt) = sys.argv[1:]
 json.dump({
     "state": "sampled",
     "certified": False,
@@ -1291,6 +1355,8 @@ json.dump({
     "sample_sha256": sample_sha,
     "sample_receipt": receipt,
     "sample_receipt_sha256": hashlib.sha256(Path(receipt).read_bytes()).hexdigest(),
+    # False when the run built on a sample another run drew (SAMPLE_DRAWN_RECEIPT).
+    "sample_drawn_by_this_run": not drawn_receipt,
     "release_id": rid,
     "build_dir": rel_out,
     "build_record": rel_out + "/build_record.json",
