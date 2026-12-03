@@ -23613,3 +23613,31 @@ def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
         assert failures == [], allow
         assert recorded["passed"] is False, allow
         assert recorded["failures"], allow
+
+
+def test_a_sample_build_has_no_incumbent_to_compare_against(
+    tmp_path: Path, capsys
+) -> None:
+    """--incumbent-diagnostics is compared after the solve with the calibrated
+    target set, which a sample build narrows to the state targets its sample
+    holds, so no incumbent matches it: refused before the build starts."""
+    builder = _load_builder_module()
+    sampled_h5, receipt = _sample_receipt_fixture(tmp_path)
+    incumbent = tmp_path / "incumbent" / "calibration_diagnostics.json"
+    incumbent.parent.mkdir()
+    incumbent.write_text("{}")
+
+    refusal = _parse_refusal(
+        builder,
+        _sample_build_argv(
+            sampled_h5,
+            receipt,
+            tmp_path / "out",
+            "--incumbent-diagnostics",
+            str(incumbent),
+        ),
+        capsys,
+    )
+
+    assert "--sample-receipt" in refusal
+    assert "--incumbent-diagnostics" in refusal
