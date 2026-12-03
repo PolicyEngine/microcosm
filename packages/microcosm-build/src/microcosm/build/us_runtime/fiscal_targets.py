@@ -421,6 +421,9 @@ def compile_us_fiscal_target_registry(
             otherwise the facts are inert.
     """
     materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
+    # One district file for each capital-gains quantity, checked before the
+    # crosswalk (review of microcosm#1791).
+    _refuse_overlapping_soi_district_files(materialized_facts)
     # The districts of both plans, when the compile puts the district facts on
     # the current plan: a sum of a district file's rows must hold each of them.
     district_plans: CongressionalDistrictPlans | None = None
@@ -1167,6 +1170,42 @@ class IncompleteSoiDistrictFileError(ValueError):
     """A district file's rows of a quantity do not hold each district one time."""
 
 
+class OverlappingSoiDistrictFilesError(ValueError):
+    """Two district files give district rows of one capital-gains quantity."""
+
+
+def _refuse_overlapping_soi_district_files(facts: tuple[object, ...]) -> None:
+    """Refuse two district files that give district rows of one quantity.
+
+    A capital-gains district row divides by the total of its own file, and
+    latest-vintage selection keeps one period of each file, not one file. So
+    two files that give district rows of one quantity, such as two boundary
+    vintages of one tax year or two tax years, would each bind the districts
+    that they share: two targets of one quantity at one district, at two
+    levels when the files' totals differ. The compile refuses them before the
+    crosswalk, where the district rows of one file would also stop the
+    state-total proxies of the other. A file at two tax years is one file
+    (review of microcosm#1791).
+    """
+
+    files: dict[tuple[str, str, str], set[str]] = {}
+    for record_set, measure, status, universe, _ in _soi_capital_gains_district_rows(
+        facts
+    ):
+        files.setdefault((measure, status, universe), set()).add(record_set)
+    overlapping = sorted(
+        (quantity, sorted(names)) for quantity, names in files.items() if len(names) > 1
+    )
+    if overlapping:
+        quantity, names = overlapping[0]
+        raise OverlappingSoiDistrictFilesError(
+            f"District files {names} each give district rows of {quantity}. Each "
+            "file's rows would bind the districts that they share, at two levels "
+            "when the files' totals differ. Keep one district file of the quantity "
+            "in the feed's scope."
+        )
+
+
 def _soi_capital_gains_share_scope(record_set_id: str) -> str | None:
     """Where a capital-gains share row finds its denominator, or ``None``.
 
@@ -1175,8 +1214,10 @@ def _soi_capital_gains_share_scope(record_set_id: str) -> str | None:
     family. A congressional-district row divides within its own file, the
     record set id without the period: by the file's US row, or by the sum of
     the file's district rows when the file has no US row. Two district files
-    of one tax year, such as two boundary vintages, are two scopes, so one
-    file's US row is never the denominator of another file's rows.
+    are two scopes, so one file's total is never the denominator of another
+    file's rows. The compile does not let two district files of one quantity
+    through (:func:`_refuse_overlapping_soi_district_files`); the scopes keep
+    the files apart where the pass runs on its own.
     """
 
     family = _soi_capital_gains_share_family(record_set_id)

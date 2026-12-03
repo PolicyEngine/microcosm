@@ -5579,12 +5579,13 @@ _CG_CONTROLS = {"net_capital_gains_returns": 40.0, "net_capital_gains_amount": 8
 
 
 def _district_file_capital_gains_facts(
-    record_set_id: str, values: dict[tuple[str, str], float]
+    record_set_id: str, values: dict[tuple[str, str], float], *, period: int = 2022
 ) -> list[dict[str, object]]:
     """One district file's capital-gains district rows, with no US row.
 
     ``values[(measure, district)]`` is the value of a district row; a
-    district is a two-digit number in Hawaii.
+    district is a two-digit number in Hawaii. The rows are of tax year
+    ``period``.
     """
 
     return [
@@ -5593,7 +5594,7 @@ def _district_file_capital_gains_facts(
             source_name="irs_soi",
             measure_id=measure,
             value=value,
-            period_value=2022,
+            period_value=period,
             geography_level="congressional_district",
             geography_id=f"5001700US15{district}",
             dimensions={"income_range": "all", "filing_status": "all"},
@@ -5624,6 +5625,26 @@ def _district_file_us_rows(
         )
         for measure, value in totals.items()
     ]
+
+
+def _capital_gains_pass(facts):
+    """The capital-gains pass alone, on the references that the compile builds.
+
+    The compile refuses two district files of one quantity before the pass
+    (``_refuse_overlapping_soi_district_files``). The pass itself keeps each
+    file's rows to the file's own total, and the tests that use this hold it
+    to that.
+    """
+
+    facts = tuple(facts)
+    registry = fiscal_targets.compile_ledger_target_references(
+        facts,
+        fiscal_targets._dynamic_us_fiscal_target_references(facts, target_period=2024),
+        country="us",
+    )
+    return fiscal_targets._rebase_stale_soi_capital_gains_distributions(
+        registry, facts, target_period=2024
+    )
 
 
 def _assert_each_district_row_divides_by_its_own_file(
@@ -5665,11 +5686,12 @@ def _assert_each_district_row_divides_by_its_own_file(
 
 def test_two_district_files_of_one_tax_year_each_divide_by_their_own_rows() -> None:
     """Two district files of one tax year (two boundary vintages, say), with no
-    US row of their own: a district row is its share of the sum of its own
-    file's district rows, never of a sum over both files, and it names that
-    file. Review of microcosm#1791: the sum was keyed by the family label, so
-    the rows of both files added into one denominator, about twice the
-    total."""
+    US row of their own. The capital-gains pass gives a district row its share
+    of the sum of its own file's district rows, never of a sum over both
+    files, and the row names that file. Review of microcosm#1791: the sum was
+    keyed by the family label, so the rows of both files added into one
+    denominator, about twice the total. The compile refuses the two files
+    before the pass, because both would bind the same districts."""
 
     files = {
         "irs_soi.ty2022.congressional_district_2022.all_returns": {
@@ -5717,19 +5739,20 @@ def test_two_district_files_of_one_tax_year_each_divide_by_their_own_rows() -> N
             "net_capital_gains_amount",
         ): (2, 20.0),
     }
-    registry = compile_us_fiscal_target_registry(
-        facts, allow_unaged_dollar_targets=True
-    )
-    _assert_each_district_row_divides_by_its_own_file(registry, files)
+    _assert_each_district_row_divides_by_its_own_file(_capital_gains_pass(facts), files)
+    with pytest.raises(fiscal_targets.OverlappingSoiDistrictFilesError):
+        compile_us_fiscal_target_registry(facts, allow_unaged_dollar_targets=True)
 
 
 def test_a_district_file_never_divides_by_the_us_row_of_another_file() -> None:
     """Two district files of one tax year: file A has its own US row and file B
-    has none. B's rows divide by the sum of B's own district rows, never by
-    A's US row, and A's rows divide by A's US row. Review of microcosm#1791:
-    the published totals were keyed by the family, so B took A's US row (B's
-    counts of 1 and 3 under a 40-return control gave 4 and 12, not 10 and 30)
-    and B's sum, with its check of the districts, was never built."""
+    has none. In the capital-gains pass B's rows divide by the sum of B's own
+    district rows, never by A's US row, and A's rows divide by A's US row.
+    Review of microcosm#1791: the published totals were keyed by the family,
+    so B took A's US row (B's counts of 1 and 3 under a 40-return control
+    gave 4 and 12, not 10 and 30) and B's sum, with its check of the
+    districts, was never built. The compile refuses the two files before the
+    pass, because both would bind the same districts."""
 
     file_a = "irs_soi.ty2022.congressional_district_2022.all_returns"
     file_b = "irs_soi.ty2022.congressional_district_2024.all_returns"
@@ -5748,9 +5771,7 @@ def test_a_district_file_never_divides_by_the_us_row_of_another_file() -> None:
         *_capital_gains_t14_facts(),
     ]
 
-    registry = compile_us_fiscal_target_registry(
-        facts, allow_unaged_dollar_targets=True
-    )
+    registry = _capital_gains_pass(facts)
 
     returns = {
         spec.name: spec.value
@@ -5767,15 +5788,18 @@ def test_a_district_file_never_divides_by_the_us_row_of_another_file() -> None:
         rel=1e-12,
     )
     _assert_each_district_row_divides_by_its_own_file(registry, files, us_rows)
+    with pytest.raises(fiscal_targets.OverlappingSoiDistrictFilesError):
+        compile_us_fiscal_target_registry(facts, allow_unaged_dollar_targets=True)
 
 
 def test_district_files_divide_by_their_own_rows_whatever_their_number() -> None:
     """Property: one to three district files of one tax year, each with its
     own districts and values, and each with or without a US row of its own.
-    Every district row compiles as its share of its own file's US row, or of
-    its own file's sum when the file has no US row, times the Table 1.4
-    control: two files' US rows need not agree, and a file never takes
-    another file's total."""
+    In the capital-gains pass every district row is its share of its own
+    file's US row, or of its own file's sum when the file has no US row,
+    times the Table 1.4 control: two files' US rows need not agree, and a
+    file never takes another file's total. The compile takes one file the
+    same way and refuses two or more."""
 
     pytest.importorskip("hypothesis")
     from hypothesis import given, settings
@@ -5828,12 +5852,85 @@ def test_district_files_divide_by_their_own_rows_whatever_their_number() -> None
             ),
             *_capital_gains_t14_facts(),
         ]
-        registry = compile_us_fiscal_target_registry(
-            facts, allow_unaged_dollar_targets=True
+        _assert_each_district_row_divides_by_its_own_file(
+            _capital_gains_pass(facts), drawn, us_rows
         )
-        _assert_each_district_row_divides_by_its_own_file(registry, drawn, us_rows)
+        if len(drawn) > 1:
+            with pytest.raises(fiscal_targets.OverlappingSoiDistrictFilesError):
+                compile_us_fiscal_target_registry(
+                    facts, allow_unaged_dollar_targets=True
+                )
+        else:
+            _assert_each_district_row_divides_by_its_own_file(
+                compile_us_fiscal_target_registry(
+                    facts, allow_unaged_dollar_targets=True
+                ),
+                drawn,
+                us_rows,
+            )
 
     check()
+
+
+def test_two_district_files_of_one_quantity_are_refused() -> None:
+    """Two district files that give district rows of one capital-gains
+    quantity would each bind the districts that they share. In the review's
+    case, two Hawaii districts with US rows of 10 and 20 under a 40-return
+    control bound 8 and 2 at HI-01, and 12 and 6 at HI-02. The compile
+    refuses the two files, whether they are of one tax year or of two. One
+    file at two tax years is one file: selection keeps its latest year
+    (review of microcosm#1791)."""
+
+    file_a = "irs_soi.ty2022.congressional_district_2022.all_returns"
+    file_b = "irs_soi.ty2022.congressional_district_2024.all_returns"
+    returns = {
+        ("net_capital_gains_returns", "01"): 2.0,
+        ("net_capital_gains_returns", "02"): 3.0,
+    }
+
+    def compile_with(*rows):
+        return compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), *rows, *_capital_gains_t14_facts()],
+            allow_unaged_dollar_targets=True,
+        )
+
+    with pytest.raises(
+        fiscal_targets.OverlappingSoiDistrictFilesError,
+        match="congressional_district_2022.*congressional_district_2024",
+    ):
+        compile_with(
+            *_district_file_capital_gains_facts(file_a, returns),
+            *_district_file_us_rows(file_a, {"net_capital_gains_returns": 10.0}),
+            *_district_file_capital_gains_facts(file_b, returns),
+            *_district_file_us_rows(file_b, {"net_capital_gains_returns": 20.0}),
+        )
+    with pytest.raises(fiscal_targets.OverlappingSoiDistrictFilesError):
+        compile_with(
+            *_district_file_capital_gains_facts(file_a, returns),
+            *_district_file_capital_gains_facts(
+                "irs_soi.ty2023.congressional_district_2024.all_returns",
+                returns,
+                period=2023,
+            ),
+        )
+
+    one_file_two_years = compile_with(
+        *_district_file_capital_gains_facts(file_a, returns),
+        *_district_file_capital_gains_facts(
+            "irs_soi.ty2023.congressional_district_2022.all_returns",
+            {
+                ("net_capital_gains_returns", "01"): 1.0,
+                ("net_capital_gains_returns", "02"): 3.0,
+            },
+            period=2023,
+        ),
+    )
+    assert sorted(
+        spec.value
+        for spec in _congressional_district_capital_gains_specs(
+            one_file_two_years
+        ).values()
+    ) == pytest.approx([10.0, 30.0], rel=1e-12)
 
 
 def test_a_district_file_sum_holds_each_district_of_the_plan_one_time() -> None:
@@ -6004,6 +6101,93 @@ def test_the_compile_reads_a_one_shot_crosswalk_one_time() -> None:
         spec.value
         for spec in _congressional_district_capital_gains_specs(from_iterator).values()
     ) == pytest.approx([16.0, 24.0], rel=1e-12)
+
+
+#: Hawaii's two districts, each to the current district of its number, and
+#: the one seat of the District of Columbia, which the crosswalk numbers 00.
+_HI_AND_DC_CROSSWALK = [
+    *_HI_ONE_TO_ONE_CROSSWALK,
+    {
+        "source_geography_id": "5001700US1100",
+        "target_geography_id": "5001900US1100",
+        "weight": 1.0,
+    },
+]
+
+
+def _dc_capital_gains_returns(
+    record_set_id: str, value: float, *, level: str
+) -> dict[str, object]:
+    """A district file's capital-gains returns row of the District of
+    Columbia: its state total (``level="state"``) or its one district, at
+    the Census seat 98."""
+
+    district = level == "congressional_district"
+    row = "dc_98" if district else "dc_total"
+    return _dynamic_ledger_fact(
+        source_record_id=f"{record_set_id}.{row}.net_capital_gains_returns",
+        source_name="irs_soi",
+        measure_id="net_capital_gains_returns",
+        value=value,
+        period_value=2022,
+        geography_level=level,
+        geography_id="5001700US1198" if district else "0400000US11",
+        dimensions={"income_range": "all", "filing_status": "all"},
+        layout_record_set_id=record_set_id,
+        groupby_dimension="irs_soi.congressional_district",
+        groupby_value_id=row,
+    )
+
+
+def test_a_second_district_file_cannot_hide_a_state_total_proxy() -> None:
+    """An old-style district file B gives Hawaii's two district rows (1 and
+    3) and the state total of the District of Columbia (4), with no row for
+    its one seat. The translation fills that seat from the state total, so B
+    alone compiles to 5, 15 and 20 under a 40-return control. A second file
+    A with an explicit D.C. district row would stop that proxy, because the
+    translation fills a seat only in a state with no district row, and B
+    would then fail the check of its source districts. The compile refuses
+    the two files first, as two files of one quantity, before the
+    translation (review of microcosm#1791)."""
+
+    file_a = "irs_soi.ty2022.congressional_district_2024.all_returns"
+    file_b = "irs_soi.ty2022.congressional_district_2022.all_returns"
+    feed = [
+        *packaged_reference_facts(),
+        *_district_file_capital_gains_facts(
+            file_b,
+            {
+                ("net_capital_gains_returns", "01"): 1.0,
+                ("net_capital_gains_returns", "02"): 3.0,
+            },
+        ),
+        _dc_capital_gains_returns(file_b, 4.0, level="state"),
+        *_capital_gains_t14_facts(),
+    ]
+
+    registry = compile_us_fiscal_target_registry(
+        feed,
+        congressional_district_vintage_crosswalk=_HI_AND_DC_CROSSWALK,
+        allow_unaged_dollar_targets=True,
+    )
+
+    assert {
+        spec.metadata["ledger_geography_id"]: spec.value
+        for spec in _congressional_district_capital_gains_specs(registry).values()
+        if spec.metadata["ledger_geography_level"] == "congressional_district"
+    } == pytest.approx(
+        {"5001900US1501": 5.0, "5001900US1502": 15.0, "5001900US1100": 20.0},
+        rel=1e-12,
+    )
+    with pytest.raises(fiscal_targets.OverlappingSoiDistrictFilesError):
+        compile_us_fiscal_target_registry(
+            [
+                *feed,
+                _dc_capital_gains_returns(file_a, 4.0, level="congressional_district"),
+            ],
+            congressional_district_vintage_crosswalk=_HI_AND_DC_CROSSWALK,
+            allow_unaged_dollar_targets=True,
+        )
 
 
 def test_capital_gains_share_family_refuses_two_national_totals() -> None:

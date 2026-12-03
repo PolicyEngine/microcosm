@@ -170,10 +170,14 @@ every concept that the district file's bound rows measure.
 - **District capital gains** keep their share of the district file's US
   total times the Table 1.4 control (row 1). A district row divides within its
   own file only: by the file's own US row, or, when the file has none (as on
-  the pinned feed), by the sum of the file's own district rows. Two district
-  files of one tax year (two boundary vintages, say) each divide by their own
-  total, and one file's US row is never the denominator of another file's
-  rows. A sum must hold each district one time, or the compile refuses. When
+  the pinned feed), by the sum of the file's own district rows. One file's
+  total is never the denominator of another file's rows. Two district files
+  that give district rows of one quantity (two boundary vintages of one tax
+  year, or two tax years) would each bind the districts that they share, so
+  the compile refuses them before the crosswalk. There, the district rows of
+  one file would also stop the state-total proxies of the other. One file at
+  two tax years is one file: selection keeps its latest year. A sum must hold
+  each district one time, or the compile refuses. When
   the compile translates the district facts onto the current plan, the check
   runs on both plans. Before the crosswalk, the rows hold each source district
   of the crosswalk one time, the state-total proxies included, as the lineage
