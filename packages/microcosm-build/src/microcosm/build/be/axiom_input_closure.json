@@ -3,7 +3,7 @@
   "country": "be",
   "content_basis": "transport",
   "description": "The input closure covers the twelve rulespec-be family-benefit modules that axiom_rules_bindings.json binds. Each runs on the engine entity Child through a binding-local view. A person_role concept binding of the axiom:be mapping encodes 39 of their 277 Child root inputs (a child's age and enrolment facts), and the other 238 take explicit defaults, each with a reason and a citation. The axiom adapter omits an input the frame lacks, and the engine fails a request that reaches an absent input (engine_optional_evidence), so a run feeds every entry here. The routing bridge reads the four regional schemes' roots through its imports, and a view reads each root from the person column of the same name, so a name takes one default in every module that reads it. Nothing executes these modules yet: Belgium has no composed transport graph, and METHOD-CARD-BE's row BE-MC0 reports child benefits as not modelled at level until indexed amounts are encoded and, in Flanders and Wallonia, until a graph pays the older cohort, whom these modules' amounts don't cover (the bindings' views_note), its own amounts. METHOD-CARD-BE is the Belgium port's method card, the document Max rules on; it is kept with the port's notes, outside this repository.",
-  "status": "awaiting Max's METHOD-CARD-BE ruling: every default is a proposal (new_default true)",
+  "status": "ruled for the defaults: METHOD-CARD-BE row BE-MC13 (adopted by Max 2026-11-28, d2865) is the seven default_direction_rules behind the 238 defaults, with the Walloon no_government_obstacle_applies default true. Every default keeps new_default true, which lists it as a new modelling default for review. The undetermined_judgments refuse policy is outside BE-MC13. Nothing runs these defaults until Belgium's transport graph lands.",
   "work_package": "PR 4a (Child bindings and input closure); PR 4b adds the graph that runs them",
   "mapping": {
     "engine": "axiom:be",
@@ -415,7 +415,7 @@
       "input": "german_speaking_community_family_benefits_benefit_year",
       "class": "defaulted",
       "value": 2026,
-      "reason": "The benefit year is the query year, which METHOD-CARD-BE's row BE-MC0 proposes as 2026, pending a ruling. With 2026 the 2025-2027 indexation freeze applies and the annual supplement takes the Article 15 amount, not the 2025 override of 62.55 EUR. The query-period node will replace the constant, which must move with the policy year.",
+      "reason": "The benefit year is the query year, which METHOD-CARD-BE's row BE-MC0 sets at 2026 (adopted by Max 2026-11-28, d1902). With 2026 the 2025-2027 indexation freeze applies and the annual supplement takes the Article 15 amount, not the 2025 override of 62.55 EUR. The query-period node will replace the constant, which must move with the policy year.",
       "citation": "German-speaking Community program decree of 22 December 2025, article 17 amending article 117.3 (german_speaking_community_family_benefits_indexation_freeze_applies), corpus_citation_path be-dg/statute/moniteur/decret-2025-12-22/2026001207/program-decree-2025-ii-family-benefits/block-1 (recorded by the parameter rules german_speaking_community_family_benefits_indexation_freeze_start_year and _end_year); German-speaking Community decree of 23 April 2018 on family benefits, articles 15, 16 and 38, and 22 December 2025 program decree article 18 (german_speaking_community_family_benefits_annual_supplement_amount)",
       "new_default": true
     },
@@ -565,7 +565,7 @@
       "input": "german_speaking_community_family_benefits_benefit_year",
       "class": "defaulted",
       "value": 2026,
-      "reason": "The benefit year is the query year, which METHOD-CARD-BE's row BE-MC0 proposes as 2026, pending a ruling. With 2026 the 2025-2027 indexation freeze applies and the annual supplement takes the Article 15 amount, not the 2025 override of 62.55 EUR. The query-period node will replace the constant, which must move with the policy year.",
+      "reason": "The benefit year is the query year, which METHOD-CARD-BE's row BE-MC0 sets at 2026 (adopted by Max 2026-11-28, d1902). With 2026 the 2025-2027 indexation freeze applies and the annual supplement takes the Article 15 amount, not the 2025 override of 62.55 EUR. The query-period node will replace the constant, which must move with the policy year.",
       "citation": "German-speaking Community program decree of 22 December 2025, article 17 amending article 117.3 (german_speaking_community_family_benefits_indexation_freeze_applies), corpus_citation_path be-dg/statute/moniteur/decret-2025-12-22/2026001207/program-decree-2025-ii-family-benefits/block-1 (recorded by the parameter rules german_speaking_community_family_benefits_indexation_freeze_start_year and _end_year); German-speaking Community decree of 23 April 2018 on family benefits, articles 15, 16 and 38, and 22 December 2025 program decree article 18 (german_speaking_community_family_benefits_annual_supplement_amount)",
       "new_default": true
     },
@@ -2159,7 +2159,7 @@
       "input": "german_speaking_community_family_benefits_benefit_year",
       "class": "defaulted",
       "value": 2026,
-      "reason": "The benefit year is the query year, which METHOD-CARD-BE's row BE-MC0 proposes as 2026, pending a ruling. With 2026 the 2025-2027 indexation freeze applies and the annual supplement takes the Article 15 amount, not the 2025 override of 62.55 EUR. The query-period node will replace the constant, which must move with the policy year.",
+      "reason": "The benefit year is the query year, which METHOD-CARD-BE's row BE-MC0 sets at 2026 (adopted by Max 2026-11-28, d1902). With 2026 the 2025-2027 indexation freeze applies and the annual supplement takes the Article 15 amount, not the 2025 override of 62.55 EUR. The query-period node will replace the constant, which must move with the policy year.",
       "citation": "German-speaking Community program decree of 22 December 2025, article 17 amending article 117.3 (german_speaking_community_family_benefits_indexation_freeze_applies), corpus_citation_path be-dg/statute/moniteur/decret-2025-12-22/2026001207/program-decree-2025-ii-family-benefits/block-1 (recorded by the parameter rules german_speaking_community_family_benefits_indexation_freeze_start_year and _end_year); German-speaking Community decree of 23 April 2018 on family benefits, articles 15, 16 and 38, and 22 December 2025 program decree article 18 (german_speaking_community_family_benefits_annual_supplement_amount)",
       "new_default": true
     },
