@@ -471,6 +471,30 @@ def test_a_failed_before_side_stops_the_run(
     assert not (out / "comparison").exists()
 
 
+def test_a_run_that_compares_nothing_leaves_no_earlier_report(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier comparison's report in the output folder would show its
+    verdict as this run's."""
+    out = machine.root / "out"
+    (out / "comparison").mkdir(parents=True)
+    for name in ("comparison.json", "comparison.md"):
+        (out / "comparison" / name).write_text("an earlier comparison")
+    monkeypatch.setenv("STAND_IN_EXIT", "1")
+    code = _run(
+        machine,
+        "--before",
+        machine.commits["before"],
+        "--after",
+        machine.commits["same"],
+        "--out",
+        str(out),
+    )
+    assert code == 2
+    assert not (out / "comparison" / "comparison.json").exists()
+    assert not (out / "comparison" / "comparison.md").exists()
+
+
 def _finished_run(machine: Machine, threads: int) -> Path:
     """A finished sample run this tool did not start."""
 

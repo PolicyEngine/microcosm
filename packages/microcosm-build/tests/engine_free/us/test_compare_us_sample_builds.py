@@ -511,6 +511,17 @@ def test_a_stopped_comparison_leaves_no_earlier_report(
     assert not (comparison.out / "comparison.md").exists()
 
 
+def test_an_output_folder_that_cannot_be_used_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--out`` naming a file is no comparison, not a difference."""
+    before_root, after_root = _sides(tmp_path)
+    (tmp_path / "comparison").write_text("a file, not a folder")
+    comparison = _compare_with(_load_tool(), tmp_path, before_root, after_root)
+    assert comparison.exit_code == 2
+    assert "comparison" in capsys.readouterr().err
+
+
 def test_a_damaged_file_is_reported_as_unreadable(tmp_path: Path) -> None:
     before_root, after_root = _sides(tmp_path)
     archive = next(after_root.rglob(Path(CALIBRATION_PATH).name))
