@@ -111,18 +111,11 @@ def test_a_promotion_moves_what_the_next_fetch_resolves(hub) -> None:
             "certifies another file",
         ),
         (
-            national_certification(
-                NATIONAL_BYTES, attestation={"signing_key_sha256": "1" * 64}
-            ),
-            "registered UK gate key",
-        ),
-        (
             national_certification(NATIONAL_BYTES, release_id=UK_DENSE_RELEASE),
             "certifies another release",
         ),
     ],
 )
-@pytest.mark.committed_gate_key_registry
 def test_a_national_build_without_a_shippable_certification_is_refused(
     tmp_path: Path, evidence, message
 ) -> None:
@@ -153,6 +146,27 @@ def test_a_certification_without_a_signature_is_read_by_its_fields(
         pytest.fail(f"an unsigned certification was refused: {error}")
     assert reference.build == NATIONAL_BUILD
     assert reference.sha256 == sha256_of(NATIONAL_BYTES)
+
+
+def test_an_older_certification_is_read_by_its_fields_not_its_signature(
+    tmp_path: Path,
+) -> None:
+    """Builds published before signatures were dropped keep theirs; no key or
+    registry is consulted, so any recorded signature is ignored."""
+
+    evidence = national_certification(
+        NATIONAL_BYTES,
+        schema_version=2,
+        attestation={"signing_key_sha256": "1" * 64, "signature": "2" * 64},
+    )
+    hub = UKReferenceHub(tmp_path)
+    hub.publish(
+        UK_NATIONAL_RELEASE, NATIONAL_BUILD, dataset=NATIONAL_BYTES, evidence=evidence
+    )
+
+    _, reference = resolve_uk_cut_reference(UK_NATIONAL_RELEASE, hub_download=hub)
+
+    assert reference.build == NATIONAL_BUILD
 
 
 def test_a_dense_build_with_a_failed_gate_is_refused(tmp_path: Path) -> None:

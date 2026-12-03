@@ -1,4 +1,4 @@
-"""Build, sign and assemble a Microcosm UK national cut in one resumable command.
+"""Build, certify and assemble a Microcosm UK national cut in one resumable command.
 
 A cut used to be five commands run by hand on one machine (spine, national
 calibration, certify, assemble, publish; ``docs/uk-national-release-assembly-runbook-806.md``),
@@ -46,13 +46,13 @@ repository's ``releases.json`` without making it the release's current
 build. Promotion is a separate, deliberate call; this command prints it and
 never runs it.
 
-Credentials come from the environment: ``HF_TOKEN`` (write access to
-``policyengine/populace-uk-private`` and ``policyengine/populace-uk-staging``,
-read access to the input repositories) and
-``MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY``, which must be registered in
-``microcosm.data.gate_signing_keys``. The build's uploads go through the
-separately installed ``microcosm-emitter``, which preflight starts to check
-write access. See ``docs/uk-cut-anyone.md``.
+The one credential comes from the environment: ``HF_TOKEN`` (write access
+to ``policyengine/populace-uk-private`` and ``policyengine/populace-uk-staging``,
+read access to the input repositories). Nothing is signed: the
+certification records each check report's SHA-256 and the release manifest
+records the certification's. The build's uploads go through the separately
+installed ``microcosm-emitter``, which preflight starts to check write
+access. See ``docs/uk-cut-anyone.md``.
 """
 
 from __future__ import annotations
@@ -131,36 +131,8 @@ DENSE_SPINE_MIN_FREE_GB = 400.0
 DENSE_SPINE_MIN_MEMORY_GIB = 72.0
 
 
-#: The steps that sign gate reports (spine, national, certify) or verify them
-#: (assembly and publication). Every other step and check runs without the key.
-KEY_STEPS = frozenset(
-    {
-        "spine",
-        "dense-spine",
-        "national",
-        "certify",
-        "assemble",
-        "publish-preflight",
-        "publish",
-    }
-)
-
-
 class CutError(RuntimeError):
     """A refusal the operator must act on; the message says how."""
-
-
-def step_environment(
-    step: str, *, environ: Mapping[str, str] | None = None
-) -> dict[str, str]:
-    """The environment for one step: the signing key only where it is used."""
-
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
-    env = dict(os.environ if environ is None else environ)
-    if step not in KEY_STEPS:
-        env.pop(UK_GATE_SIGNING_KEY_ENV, None)
-    return env
 
 
 # --------------------------------------------------------------------------- #
@@ -1247,135 +1219,12 @@ def environment_checks() -> list[Check]:
     return checks
 
 
-def cut_signed_reports(paths: CutPaths) -> list[Path]:
-    """The signed reports of the steps this cut has finished, in step order.
-
-    A step's report counts only once the step's done-check passes, so an
-    unfinished attempt about to be moved aside (``--retry-spine``,
-    ``--retry-national``) never binds the key. These are the reports the
-    assembler collects.
-    """
-
-    reports: list[Path] = []
-    if not spine_done(paths)[0]:
-        return reports
-    reports.append(paths.spine_h5.with_suffix(".spine_gates.json"))
-    if not national_done(paths)[0]:
-        return reports
-    reports.append(paths.run_dir / f"{CANDIDATE_NAME}.terminal_gates.json")
-    if certify_done(paths)[0]:
-        reports += [
-            paths.run_dir / f"{CANDIDATE_NAME}.release_cut_gates.json",
-            paths.run_dir / f"{CANDIDATE_NAME}.release_certification.json",
-        ]
-    return reports
-
-
-def signed_report_fingerprints(reports: Sequence[Path]) -> dict[str, str]:
-    """Each signed report's ``attestation.signing_key_sha256``, by file name.
-
-    An unsigned report (no attestation, or a null fingerprint) is left out.
-    """
-
-    found: dict[str, str] = {}
-    for report in reports:
-        payload = _read_json(report)
-        if payload is None:
-            raise CutError(f"{report} is not a readable JSON report.")
-        fingerprint = (payload.get("attestation") or {}).get("signing_key_sha256")
-        if fingerprint:
-            found[report.name] = str(fingerprint)
-    return found
-
-
-def reports_signing_key(reports: Sequence[Path]) -> str | None:
-    """The fingerprint of the one key that signed these reports, if any."""
-
-    fingerprints = signed_report_fingerprints(reports)
-    signers = set(fingerprints.values())
-    if len(signers) > 1:
-        raise CutError(
-            "this cut's reports were signed by more than one key "
-            f"({fingerprints}); certification verifies every part with one "
-            "key, so start a fresh cut with a new --label."
-        )
-    return signers.pop() if signers else None
-
-
-def cut_signing_key(paths: CutPaths) -> str | None:
-    """The fingerprint of the one key that signed this cut so far, if any."""
-
-    return reports_signing_key(cut_signed_reports(paths))
-
-
-def signing_key_check(
-    *, paths: CutPaths | None = None, environ: Mapping[str, str] | None = None
-) -> Check:
-    """The key in the environment is registered and is this cut's signer.
-
-    HMAC verification needs the secret that signed, and certification
-    verifies the spine and seam reports with the one key in the environment,
-    so a cut resumes only under the key its reports carry. Once certified,
-    the remaining steps only verify, so a signer retired since then still
-    finishes the cut.
-    """
-
-    from microcosm.data.gate_signing_keys import (
-        UK_GATE_SIGNING_KEY_ENV,
-        GateSigningKeyError,
-        decode_gate_signing_key,
-        gate_signing_key_fingerprint,
-        registered_gate_signing_key,
-        require_registered_gate_signing_key,
-    )
-
-    environ = os.environ if environ is None else environ
-    try:
-        reports = cut_signed_reports(paths) if paths is not None else []
-        signer = reports_signing_key(reports)
-    except CutError as error:
-        return Check("signing key registered", False, str(error))
-    certified = any(r.name.endswith(".release_certification.json") for r in reports)
-    try:
-        key = decode_gate_signing_key(
-            environ.get(UK_GATE_SIGNING_KEY_ENV), env=UK_GATE_SIGNING_KEY_ENV
-        )
-        require_registered_gate_signing_key(
-            "uk", key, purpose="verify" if certified else "sign"
-        )
-    except GateSigningKeyError as error:
-        return Check("signing key registered", False, str(error))
-    fingerprint = gate_signing_key_fingerprint(key)
-    if signer is not None and signer != fingerprint:
-        entry = registered_gate_signing_key("uk", signer)
-        holder = f"{entry.label}, held by {entry.custodian}" if entry else "a key"
-        return Check(
-            "signing key registered",
-            False,
-            f"this cut was signed by {holder} ({signer}), not the key in "
-            f"{UK_GATE_SIGNING_KEY_ENV} ({fingerprint}); resume it with that "
-            "key, or start a fresh cut with a new --label.",
-        )
-    detail = fingerprint + ("; this cut's signer" if signer else "")
-    return Check("signing key registered", True, detail)
-
-
 def _preflight_emitter():
-    """A short-lived emitter with only its Hugging Face module, without the key.
-
-    The emitter inherits this process's environment, and preflight signs
-    nothing, so the key leaves the environment while the emitter starts.
-    """
+    """A short-lived emitter with only its Hugging Face module."""
 
     from microcosm.build.telemetry_emitter import start_bundle_emitter
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
 
-    key = os.environ.pop(UK_GATE_SIGNING_KEY_ENV, None)
-    try:
-        return start_bundle_emitter()
-    finally:
-        if key is not None:
-            os.environ[UK_GATE_SIGNING_KEY_ENV] = key
+    return start_bundle_emitter()
 
 
 def _error_detail(error: Exception) -> str:
@@ -1646,7 +1495,7 @@ def contract_pin_check(python: str) -> Check:
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
-        env=step_environment("contract-pin-check"),
+        env=dict(os.environ),
         check=False,
     )
     return Check(
@@ -1660,7 +1509,7 @@ def surfaces_check(python: str, chronicle_dir: Path) -> Check:
     """The feed-gated surface tests that skip in CI (runbook: stale receipts)."""
 
     env = {
-        **step_environment("surface-check"),
+        **os.environ,
         "CHRONICLE_UK_FACTS": str(chronicle_dir),
     }
     run = subprocess.run(
@@ -1733,7 +1582,7 @@ class Runner:
         started = time.monotonic()
         self.record(step, status="running", started_at=_now(), argv=argv)
         self.log(f"[{step}] {shlex.join(argv)}")
-        code = self.execute(argv, cwd, log_path, step_environment(step))
+        code = self.execute(argv, cwd, log_path, dict(os.environ))
         seconds = round(time.monotonic() - started, 1)
         if code != 0:
             self.record(step, status="failed", exit_code=code, seconds=seconds)
@@ -1776,7 +1625,7 @@ def _superseded(path: Path) -> Path:
 
 
 def _set_aside(runner: Runner, step: str, *paths: Path) -> None:
-    """Keep a failed attempt's outputs, signed failure reports included."""
+    """Keep a failed attempt's outputs, failure reports included."""
 
     for path in paths:
         if path.exists():
@@ -1794,7 +1643,7 @@ def run_spine(runner: Runner, *, staging_local_only: bool, retry: bool = False) 
         runner.log(f"[spine] done: {detail}")
         return
     if paths.spine_dir.exists() and any(paths.spine_dir.iterdir()):
-        # A gate-blocked spine writes its signed .spine_gates.json before any
+        # A gate-blocked spine writes its .spine_gates.json before any
         # H5, and the builder deletes its sidecars on start: never rerun over
         # an attempt, move the whole attempt aside instead.
         if not retry:
@@ -2322,14 +2171,13 @@ def _build_time_evaluation(paths: CutPaths) -> dict[str, Any] | None:
 def write_receipt(runner: Runner, extra: Mapping[str, Any]) -> None:
     paths = runner.paths
     receipt = {
-        "schema_version": 1,
+        # Schema 2 dropped schema 1's ``signing_key_sha256``.
+        "schema_version": 2,
         "kind": "microcosm.uk_cut_receipt",
         "release_id": RELEASE_ID,
         "label": paths.label,
         "code": {"repository": "PolicyEngine/microcosm", "commit": paths.commit},
         "engine": _engine_version(),
-        # The key that signed the cut's reports, whoever resumed it.
-        "signing_key_sha256": cut_signing_key(paths),
         "inputs": {
             source.key: {
                 "repo_id": source.repo_id,
@@ -2517,7 +2365,6 @@ def _print_fetch(results: Sequence[FetchResult]) -> bool:
 def preflight(args: argparse.Namespace, paths: CutPaths) -> list[Check]:
     checks = git_checks(allow_off_main=args.allow_off_main)
     checks += environment_checks()
-    checks.append(signing_key_check(paths=paths))
     checks += hub_checks()
     checks.append(register_expiry_check(date.today()))
     checks += host_checks(
@@ -2540,16 +2387,14 @@ def preflight(args: argparse.Namespace, paths: CutPaths) -> list[Check]:
 
 def dense_spine_preflight(args: argparse.Namespace, paths: CutPaths) -> list[Check]:
     """What a dense spine needs: a clean, pushed checkout, the environment
-    built from it, a key registered to sign (a release-candidate spine is
-    shippable only once signed), unexpired registers, the host, and physical
-    memory at or above a floor (``DENSE_SPINE_MIN_MEMORY_GIB``, above the
-    spine's measured peak, unless ``--min-memory-gib`` sets another). It
+    built from it, unexpired registers, the host, and physical memory at or
+    above a floor (``DENSE_SPINE_MIN_MEMORY_GIB``, above the spine's
+    measured peak, unless ``--min-memory-gib`` sets another). It
     reads no reference and starts no emitter: its telemetry stays local and
     it publishes nothing."""
 
     checks = git_checks(allow_off_main=args.allow_off_main)
     checks += environment_checks()
-    checks.append(signing_key_check())
     checks.append(register_expiry_check(date.today()))
     checks += host_checks(
         paths.work_dir,

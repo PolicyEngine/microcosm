@@ -894,29 +894,22 @@ which the US switch deleted with every other `latest*.json` file.
 
 No release command posts a Slack alert: `microcosm-publish-release-build`
 sends none, and the calibration diagnostics dashboard posts release alerts
-from changes to `releases.json`. `tools/release.env` holds the UK release key
-below; create it once on the build machine:
+from changes to `releases.json`.
 
-```bash
-cp tools/release.env.example tools/release.env   # then fill in the values
-```
-
-`tools/release.env` is gitignored.
-
-Canonical UK exact-k builds also require a stable, base64-encoded 32-byte
-release key. Source `tools/release.env` before the national build as well as
-publication. Two variables carry it during the report-format migration —
-export both from the same key material:
-
-- `MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY` — what the national build signs
-  with (the gate-battery executor) and what schema-4 report verification
-  reads.
-- `POPULACE_UK_TERMINAL_GATE_SIGNING_KEY` — what schema-3 (legacy-format)
-  report verification reads; retires with the legacy format.
-
-The gate battery authenticates the complete report, canonical release id, and
-exact calibration-diagnostics digest with HMAC-SHA256; the persistence seam
-cannot sign caller-composed gate results, and publication independently
-verifies the report from the same out-of-band key. If the key is missing or
-malformed, a full-scale build persists the unsigned report and then refuses
-to stage, and publication rejects unsigned reports.
+UK builds need no signing key: building, certifying, assembling and
+publishing read no key from the environment, and the check reports
+(`spine_gates.json`, `terminal_gates.json`, `release_cut_gates.json`, the
+dense release's `uk_local_gates.json`) and the national certification
+(`release_certification.json`) carry no signature. They are tied to the build
+by SHA-256 digests. The certification records the SHA-256 of each national
+check report and of the score receipt, and the release manifest lists
+`release_certification.json`, `spine_gates.json`, `terminal_gates.json`,
+`release_cut_gates.json` and `score_vs_reference.json` with their SHA-256
+digests. The dense release's `uk_local_gates.json` is listed in its release
+manifest and its SHA-256 is recorded in the candidate manifest's
+`outputs.local_gate_report.sha256`. At upload the release contract recomputes
+the SHA-256 of every local file the release manifest lists and refuses a
+mismatch; it also refuses a national release whose manifest omits one of
+those five files, or whose certification's `candidate.sha256` differs from the
+SHA-256 the manifest records for the national dataset. Exact-k releases
+accept only the schema-4 check report.

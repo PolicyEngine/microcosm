@@ -7,7 +7,6 @@ survived the differential receipt.
 
 from __future__ import annotations
 
-import base64
 from datetime import date, datetime
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
@@ -26,7 +25,6 @@ from microcosm.build.gate_battery import (
     GateStatus,
     _evaluate_gate,
     evaluate_phase,
-    gate_signing_key_env,
     validate_gate_parameters,
 )
 from microcosm.build.gates import FitWeightRecord, GateResult
@@ -55,7 +53,6 @@ from microcosm.frame import engine_tables
 from test_support.microcosm_build.uk_cut_reference import reference_surface
 from tools.generate_uk_local_target_references import SUPPORT_FLOOR_DEFERRED_AREA_IDS
 
-KEY = base64.b64encode(b"\x07" * 32).decode("ascii")
 #: The shared exclusion-expiry clock, fixed inside the committed registers'
 #: validity window so the suite never drifts across an approval or expiry
 #: boundary: on the latest approval (2026-11-27: the renewals of the entries
@@ -73,11 +70,6 @@ VALIDATE_REFERENCE = (
 # A reference that carries no input: the coverage tests' manifests declare
 # the required inputs themselves (microcosm#1095).
 NO_REFERENCE_INPUTS = reference_surface(export_columns=("person.age",))
-
-
-@pytest.fixture(autouse=True)
-def signing_env(monkeypatch) -> None:
-    monkeypatch.setenv(gate_signing_key_env("uk"), KEY)
 
 
 @pytest.fixture(scope="module")

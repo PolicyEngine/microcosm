@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from microcosm.build.gate_battery import _signing_key
 from microcosm.build.logbook import canonical_json_bytes
 from microcosm.build.logbook_adoption import (
     AttemptState,
@@ -1023,21 +1022,14 @@ def validate_cli_args(args: argparse.Namespace) -> None:
             "constituency",
             "la",
         }:
-            # No local targets, no local fit claim: the signed local gate
-            # report a release candidate ships would have nothing to attest.
+            # No local targets, no local fit claim: the local gate report a
+            # release candidate ships would have nothing to attest.
             refused.append("--target-geographies without constituency or la")
         if refused:
             raise ValueError(
                 "--release-candidate refuses non-release settings: "
                 + ", ".join(refused)
             )
-        try:
-            _signing_key("uk")
-        except RuntimeError as error:
-            raise ValueError(
-                "--release-candidate signs its local gate report and needs the "
-                f"UK gate signing key: {error}"
-            ) from error
     if args.n_clones is not None and args.n_clones <= 0:
         raise ValueError("--n-clones must be positive.")
     if args.seed < 0:
@@ -1082,14 +1074,14 @@ def refuse_dense_role_arguments(
 
     ``--release-candidate`` is refused outright with the seam's own reason: the
     calibration-seam battery covers six of the declared entries and must never
-    sign a shippability claim; a national cut's verdict comes only from the
+    make a shippability claim; a national cut's verdict comes only from the
     release-cut certification producer (``tools/certify_uk_release_cut.py``).
     """
 
     if args.release_candidate:
         raise ValueError(
             "--release-candidate is refused on the national role: the "
-            "calibration seam's scoped battery cannot sign shippability; run "
+            "calibration seam's scoped battery cannot claim shippability; run "
             "the release-cut certification producer "
             "(tools/certify_uk_release_cut.py) on the finished build instead."
         )
