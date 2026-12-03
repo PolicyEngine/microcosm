@@ -305,17 +305,22 @@ class ScfPublicFile:
         return self.url.rsplit("/", maxsplit=1)[-1]
 
 
-#: The 2025 public summary extract. Both 2025 files were released 2026-10-09;
-#: these digests match a fresh Federal Reserve download of 2026-10-12. Each
-#: file has one row per family and implicate (4,360 families x 5).
+#: The 2025 public summary extract. Both 2025 files were released 2026-10-09,
+#: and each has one row per family and implicate (4,360 families x 5). The Fed
+#: reissued this one at the same address on 2026-11-18 (Last-Modified 15:15:11
+#: GMT). These digests are of the reissue, hashed on 2026-12-03. Its data
+#: section is byte-identical to the member of the 2026-10-12 download
+#: (454a287f...); only the Stata header timestamp and variable labels differ.
 SCF_2025_SUMMARY_EXTRACT = ScfPublicFile(
     url="https://www.federalreserve.gov/econres/files/scfp2025s.zip",
     member="rscfp2025.dta",
-    zip_sha256="32dcf86be48b20fb5fd9e659f79fa22a4d9cccf456e44b6ca9b1329e9869bbeb",
-    member_sha256="454a287f188bf13f94efc09820fa878482d897db1d2a16ac63bec14eb580d2dd",
+    zip_sha256="cd8db59099db8f7bc4b0ee46ba1dbbfa3f463aff80f2f3d5ef35560e3cd7a067",
+    member_sha256="9960f1421b1851693b47718cbf4cda57c4e97d76caeb3c6f7336b0e2e247ad5c",
     rows=21_800,
 )
-#: The 2025 full public file.
+#: The 2025 full public file. Its digests match a fresh Federal Reserve
+#: download of 2026-10-12. Re-checked on 2026-12-03: the Fed has not reissued
+#: it (Last-Modified 2026-10-09).
 SCF_2025_FULL_EXTRACT = ScfPublicFile(
     url="https://www.federalreserve.gov/econres/files/scf2025s.zip",
     member="p25i6.dta",

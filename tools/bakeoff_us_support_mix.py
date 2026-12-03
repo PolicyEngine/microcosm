@@ -126,13 +126,17 @@ def wait_while_paused() -> None:
 
 
 def wait_for_memory(min_available_gb: float) -> None:
-    """Block until the host has ``min_available_gb`` free (a shared laptop)."""
-    import psutil
+    """Block until the host has ``min_available_gb`` free (a shared laptop),
+    as the build reads free memory (``host_resources.available_memory_bytes``,
+    which a container's cgroup limit also bounds)."""
+    from microcosm.build import host_resources
 
     wait_while_paused()
-    while psutil.virtual_memory().available / 2**30 < min_available_gb:
+    while (available := host_resources.available_memory_bytes()) / 2**30 < (
+        min_available_gb
+    ):
         log(
-            f"waiting for memory: {psutil.virtual_memory().available / 2**30:.1f} GiB "
+            f"waiting for memory: {available / 2**30:.1f} GiB "
             f"available < {min_available_gb} GiB"
         )
         time.sleep(120)

@@ -225,12 +225,24 @@ def _numpy_requests_huge_pages() -> bool | None:
         return None
 
 
+def _machine_cpu_count() -> int | None:
+    """The machine's CPUs as the build reads them
+    (``host_resources.machine_cpu_count``), loaded from its file so the
+    measured process loads nothing more (``tools/load_host_resources.py``)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from load_host_resources import load_host_resources
+    finally:
+        del sys.path[0]
+    return load_host_resources().machine_cpu_count()
+
+
 def _environment() -> dict[str, object]:
     return {
         "platform": platform.platform(),
         "machine": platform.machine(),
         "python": platform.python_version(),
-        "cpu_count": os.cpu_count(),
+        "cpu_count": _machine_cpu_count(),
         "page_size_bytes": resource.getpagesize(),
         "transparent_huge_pages": _huge_page_mode(),
         "numpy_requests_huge_pages": _numpy_requests_huge_pages(),
