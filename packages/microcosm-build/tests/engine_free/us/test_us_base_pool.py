@@ -904,6 +904,53 @@ def test__given_dropped_base_person_columns__then_the_preflight_budgets_the_outp
     )
 
 
+def test__given_no_copy_on_write__then_the_preflight_budgets_the_drop_copy(
+    monkeypatch,
+) -> None:
+    """Without copy-on-write (pandas 2 with the option off) the base person
+    view's drop copies every kept column, so the estimate adds that copy;
+    with it, nothing is added."""
+
+    from microcosm.build.us_runtime import base_pool
+
+    # Given
+    base = _base_frame()
+    acs = _acs_frame()
+    dropped = ["base_only_income"]
+    kept_columns = (
+        base.table("person")
+        .drop(columns=dropped)
+        .memory_usage(index=True, deep=True)
+        .sum()
+    )
+
+    # When
+    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: True)
+    shared = estimate_optional_acs_pool_peak_bytes(
+        base, acs, dropped_base_person_columns=dropped
+    )
+    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: False)
+    copied = estimate_optional_acs_pool_peak_bytes(
+        base, acs, dropped_base_person_columns=dropped
+    )
+    undropped = estimate_optional_acs_pool_peak_bytes(base, acs)
+
+    # Then
+    assert copied - shared == kept_columns
+    # Nothing is dropped, so nothing is copied, whatever the mode.
+    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: True)
+    assert estimate_optional_acs_pool_peak_bytes(base, acs) == undropped
+
+
+def test__given_pandas_3__then_copy_on_write_is_active() -> None:
+    from microcosm.build.us_runtime import base_pool
+
+    assert base_pool._copy_on_write_active() is (
+        int(pd.__version__.split(".", 1)[0]) >= 3
+        or pd.get_option("mode.copy_on_write") is True
+    )
+
+
 @pytest.mark.parametrize(
     ("columns", "match"),
     [

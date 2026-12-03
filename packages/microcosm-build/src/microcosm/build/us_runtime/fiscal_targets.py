@@ -436,17 +436,14 @@ def compile_us_fiscal_target_registry(
     if age_targets:
         check_restamps_stay_out_of_aging_indexes(materialized_facts, restamps)
     references = (
-        *(
-            reference
-            for reference in _dynamic_us_fiscal_target_references(
-                materialized_facts,
-                target_period=target_period,
-                restamps=restamps,
-            )
-            # The S1501 cells bind the attainment stage's column, so only a
-            # build that runs the stage compiles them (microcosm#297).
-            if attainment_targets
-            or reference.family != US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
+        # The S1501 cells bind the attainment stage's column, so only a build
+        # that runs the stage compiles them, and a build without it never
+        # reads, let alone validates, an S1501 fact (microcosm#297).
+        *_dynamic_us_fiscal_target_references(
+            materialized_facts,
+            target_period=target_period,
+            restamps=restamps,
+            attainment_targets=attainment_targets,
         ),
         *_references_for_target_period(
             US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES,
@@ -515,7 +512,9 @@ def compile_us_fiscal_target_registry(
     return registry
 
 
-def require_complete_us_s1501_attainment_cells(specs: Iterable[object]) -> None:
+def require_complete_us_s1501_attainment_cells(
+    specs: Iterable[object], facts: Iterable[object] = ()
+) -> None:
     """Refuse a compile that binds some, but not all, reviewed S1501 cells.
 
     The reviewed set is the seven 25-and-over classes in each of the 50 states
@@ -523,8 +522,10 @@ def require_complete_us_s1501_attainment_cells(specs: Iterable[object]) -> None:
     check it: ``us_target_family_id`` files every S1501 fact under
     ``census_acs.acs1_<year>`` with any other ACS table of that year, and a
     family counts as present on one compiled row. A feed without S1501 facts
-    compiles none, which passes. The release tool runs this on every
-    ``--cps-educational-attainment`` compile.
+    compiles none, which passes; but zero cells from ``facts`` that carry a
+    reviewed state's 25-and-over S1501 record set mean the binder dropped
+    every row, which raises. The release tool runs this on every
+    ``--cps-educational-attainment`` compile, with the compile's facts.
     """
 
     cells: dict[tuple[str, str], int] = {}
@@ -538,6 +539,21 @@ def require_complete_us_s1501_attainment_cells(specs: Iterable[object]) -> None:
         )
         cells[cell] = cells.get(cell, 0) + 1
     if not cells:
+        carried = sorted(
+            {
+                match.group(0)
+                for match in map(_s1501_state_attainment_record_set, facts)
+                if match is not None
+                and match["universe"] == S1501_BINDING_UNIVERSE
+                and match["fips"] in US_STATE_FIPS_TO_POSTAL
+            }
+        )
+        if carried:
+            raise ValueError(
+                "The facts carry ACS S1501 25-and-over state record sets "
+                f"({len(carried)}, e.g. {carried[:3]}) but the compile bound no "
+                "attainment cell."
+            )
         return
     reviewed = {
         (state_fips, label)
@@ -562,6 +578,7 @@ def us_fiscal_target_exclusion_receipt(
     *,
     target_period: int | str = 2024,
     congressional_district_vintage_crosswalk: object | None = None,
+    attainment_targets: bool = False,
 ) -> dict[str, object]:
     """List the concrete feed facts each exclusion rule drops or allows.
 
@@ -588,8 +605,8 @@ def us_fiscal_target_exclusion_receipt(
       (allowed).
 
     It replays the compiler's fact filter and latest-vintage selection, so pass
-    the same ``target_period`` and crosswalk as the compile. Like the compile,
-    it raises on a vintage bypass nobody reviewed.
+    the same ``target_period``, crosswalk and ``attainment_targets`` as the
+    compile. Like the compile, it raises on a vintage bypass nobody reviewed.
     """
 
     raw_facts = tuple(facts)
@@ -624,7 +641,9 @@ def us_fiscal_target_exclusion_receipt(
     selected_ids = [
         source_record_id
         for source_record_id, _ in _latest_dynamic_target_references(
-            materialized_facts, target_period=target_period
+            materialized_facts,
+            target_period=target_period,
+            attainment_targets=attainment_targets,
         )
     ]
     allowed = _check_exclusion_vintage_scope(selected_ids)
@@ -2309,11 +2328,13 @@ def _dynamic_us_fiscal_target_references(
     *,
     target_period: int | str,
     restamps: Mapping[str, SourceVintageCorrection] | None = None,
+    attainment_targets: bool = False,
 ) -> tuple[LedgerTargetReference, ...]:
     selected = _latest_dynamic_target_references(
         facts,
         target_period=target_period,
         restamps=restamps,
+        attainment_targets=attainment_targets,
     )
     _check_exclusion_vintage_scope(source_record_id for source_record_id, _ in selected)
     return tuple(reference for _, reference in selected)
@@ -2324,6 +2345,7 @@ def _latest_dynamic_target_references(
     *,
     target_period: int | str,
     restamps: Mapping[str, SourceVintageCorrection] | None = None,
+    attainment_targets: bool = False,
 ) -> tuple[tuple[str, LedgerTargetReference], ...]:
     """Select one fact per model target shape: the latest eligible period.
 
@@ -2337,9 +2359,17 @@ def _latest_dynamic_target_references(
     :func:`source_vintage_corrections`), it refuses a key where a restamped
     fact competes with a truthful fact dated after the restamp's data year:
     the stamp would pick the older data (microcosm#1030 review).
+
+    Without ``attainment_targets`` it skips every ACS S1501 attainment fact
+    before building its reference, so the binder's refusals of a malformed
+    S1501 row reach only a build that opts in (microcosm#297).
     """
 
     facts = tuple(facts)
+    if not attainment_targets:
+        facts = tuple(
+            fact for fact in facts if _s1501_state_attainment_record_set(fact) is None
+        )
     band_vintages: dict[str, tuple[str, str]] = {}
     candidates: list[
         tuple[
@@ -2569,12 +2599,14 @@ def _dynamic_target_key(fact: object) -> tuple[str, ...]:
         # The record set names its ACS year (``acs1_2024``), which
         # ``_is_period_token`` does not strip, so without this key two
         # vintages of one cell would both bind (microcosm#297 review).
+        # Keyed on the class the binder checks, the educational_attainment
+        # constraint, which it requires to equal the group-by value.
         return (
             "census_acs",
             "s1501_state_attainment",
             s1501["universe"],
             s1501["fips"],
-            _str_at(fact, "layout", "groupby_value_id"),
+            _s1501_constraint_class(fact),
             _measure_id(fact),
         )
     return (
@@ -3245,6 +3277,18 @@ def _s1501_state_attainment_record_set(fact: object) -> re.Match[str] | None:
     )
 
 
+def _s1501_constraint_class(fact: object) -> str:
+    """The S1501 row's educational_attainment constraint values, joined, or
+    ``all`` for a row without one (the universe total)."""
+
+    values = [
+        _str_at(row, "value")
+        for row in _constraint_rows(fact)
+        if _str_at(row, "variable") == "educational_attainment"
+    ]
+    return ",".join(values) if values else "all"
+
+
 def _acs_attainment_reference_from_fact(
     fact: object,
     *,
@@ -3329,6 +3373,13 @@ def _acs_attainment_reference_from_fact(
             "other than as one equality constraint."
         )
     category = categories[0]
+    groupby_value = _str_at(fact, "layout", "groupby_value_id")
+    if groupby_value != category:
+        raise ValueError(
+            f"S1501 fact {source_record_id} names class {groupby_value!r} in its "
+            f"group-by value but {category!r} in its educational_attainment "
+            "constraint."
+        )
     if category not in US_EDUCATIONAL_ATTAINMENT_CLASSES:
         # The 18-to-24 universe's merged categories (``bachelors_degree_or_
         # higher`` and the like) are not reviewed for the 25-and-over cells.

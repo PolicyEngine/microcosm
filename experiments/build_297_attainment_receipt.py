@@ -259,7 +259,7 @@ def main() -> None:
     # 2. The compile path on the draft S1501 facts.
     facts = _facts(args.s1501_facts)
     references = fiscal_targets._dynamic_us_fiscal_target_references(
-        tuple(facts), target_period=TARGET_PERIOD
+        tuple(facts), target_period=TARGET_PERIOD, attainment_targets=True
     )
     registry = compile_ledger_target_references(facts, references, country="us")
     specs = [
@@ -269,8 +269,12 @@ def main() -> None:
     ]
     if len(specs) != len(registry.specs):
         raise SystemExit("S1501 facts compiled into a family other than attainment.")
+    # The draft facts are all S1501, so zero cells means the binder dropped
+    # every row.
+    if not specs:
+        raise SystemExit("The S1501 facts compiled into no attainment cell.")
     # The reviewed set, as the release tool checks it.
-    fiscal_targets.require_complete_us_s1501_attainment_cells(specs)
+    fiscal_targets.require_complete_us_s1501_attainment_cells(specs, facts)
     unsupported = tool._unsupported_ledger_filter_metadata(specs)
     if unsupported:
         raise SystemExit(f"The tool would refuse these targets: {unsupported}")

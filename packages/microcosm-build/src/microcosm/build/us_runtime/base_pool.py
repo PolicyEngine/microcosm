@@ -259,6 +259,7 @@ def with_optional_acs_spine(
         column_orders=column_orders,
         populate_acs_support_metadata=populate_acs_support_metadata,
         id_offsets=id_offsets,
+        dropped_base_person_columns=dropped,
     )
     if limit is not None and estimated_peak > limit:
         raise MemoryError(
@@ -364,7 +365,9 @@ def estimate_optional_acs_pool_peak_bytes(
     (the assembled pandas tables and the kernel's defensive copies), any group
     sort scratch known to be necessary, and a fixed pandas/Python allowance.
     The output copies leave out ``dropped_base_person_columns``, as
-    :func:`with_optional_acs_spine` does.
+    :func:`with_optional_acs_spine` does. Dropping them shares the kept base
+    person columns only under copy-on-write; without it (pandas 2 with the
+    option off), the drop copies them, and the estimate counts that copy.
     """
 
     _require_us_base_frame(base, label="base")
@@ -406,7 +409,18 @@ def estimate_optional_acs_pool_peak_bytes(
             base_support_metadata and not acs_support_metadata
         ),
         id_offsets=id_offsets,
+        dropped_base_person_columns=dropped,
     )
+
+
+def _copy_on_write_active() -> bool:
+    """Whether pandas shares unmodified columns between a frame and a
+    ``drop`` of it: always from pandas 3, and in pandas 2 only with
+    ``mode.copy_on_write`` set to True."""
+
+    if int(pd.__version__.split(".", 1)[0]) >= 3:
+        return True
+    return pd.get_option("mode.copy_on_write") is True
 
 
 def _validated_acs_share(value: Any) -> float:
@@ -1312,7 +1326,9 @@ def _prepared_source_view(
     """Return a shallow source view with only new/replaced columns allocated.
 
     ``dropped_columns`` leave the view; under copy-on-write the view still
-    shares every kept column with ``source``.
+    shares every kept column with ``source``. Without it (pandas 2 with the
+    option off) the drop copies them, which the peak estimate budgets
+    (``_copy_on_write_active``).
     """
 
     column = spine_column(entity)
@@ -1585,8 +1601,19 @@ def _estimate_peak_bytes(
     column_orders: dict[str, list[str]],
     populate_acs_support_metadata: bool,
     id_offsets: dict[str, int],
+    dropped_base_person_columns: tuple[str, ...] = (),
 ) -> int:
     input_bytes = _frame_storage_bytes(base) + _frame_storage_bytes(acs)
+    # The base person view drops columns; without copy-on-write that copies
+    # every kept column (_prepared_source_view).
+    drop_copy_bytes = 0
+    if dropped_base_person_columns and not _copy_on_write_active():
+        person = base_tables[US_SCHEMA.person_entity]
+        drop_copy_bytes = int(
+            person.drop(columns=list(dropped_base_person_columns))
+            .memory_usage(index=True, deep=True)
+            .sum()
+        )
     output_table_bytes: dict[str, int] = {}
     for entity in US_SCHEMA.entities:
         output_table_bytes[entity] = _estimated_aligned_table_bytes(
@@ -1615,6 +1642,7 @@ def _estimate_peak_bytes(
     )
     return int(
         input_bytes
+        + drop_copy_bytes
         + 2 * output_bytes
         + sort_scratch
         + _PEAK_ESTIMATE_FIXED_OVERHEAD_BYTES

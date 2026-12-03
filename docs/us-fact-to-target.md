@@ -343,8 +343,10 @@ package `census/acs_s1501_state_2024`).
   record set's, a row without an attainment constraint must be an explicit
   total (`table_record_kind` `total`, group-by value `all`), and the
   25-and-over universe binds only the seven single classes, not the 18-to-24
-  universe's merged ones. Each cell binds one vintage, the latest not after
-  the build period.
+  universe's merged ones. A row whose group-by value and attainment
+  constraint name different classes raises too. Each cell binds one vintage,
+  the latest not after the build period, keyed on the class the binder checks
+  (the constraint's).
 - **The column.** Each row counts persons in its age band whose auxiliary
   `cps_educational_attainment` class is the row's
   (`microcosm.build.us_runtime.educational_attainment`; family
@@ -372,9 +374,13 @@ package `census/acs_s1501_state_2024`).
 - **Opt-in.** Only a build with `--cps-educational-attainment` compiles the
   rows (`compile_us_fiscal_target_registry(attainment_targets=True)`), as only
   a `--scf-education-debt` build compiles the FSA portfolio, whatever the base
-  carries. Such a compile binds either no cell or all 357 reviewed ones
-  (`require_complete_us_s1501_attainment_cells`). The family stays off the
-  one-surface target-parity contract, like FSA's.
+  carries. A build without the flag skips every S1501 fact before building
+  references, in the compile and the exclusion receipt alike, so a malformed
+  S1501 row can stop only a build that opts in. Such a compile binds all 357
+  reviewed cells, or none only when the feed carries no 25-and-over state
+  S1501 record set (`require_complete_us_s1501_attainment_cells`, which takes
+  the facts). The family stays off the one-surface target-parity contract,
+  like FSA's.
 - **Feed.** The pinned feed carries no S1501 facts. When the re-pinned feed
   adds them, regenerate the parity manifest:
   `tools/build_us_target_parity_manifest.py` already declares

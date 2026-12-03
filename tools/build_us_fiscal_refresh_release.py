@@ -18312,7 +18312,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     if args.cps_educational_attainment:
         # None, or every reviewed S1501 cell: the parity family id cannot
         # tell one compiled cell from 357 (microcosm#297).
-        require_complete_us_s1501_attainment_cells(target_registry.specs)
+        require_complete_us_s1501_attainment_cells(
+            target_registry.specs, ledger_artifact.facts
+        )
     # Every FSA fact's disposition (bound, allocated, out of scope,
     # diagnostic) and the in-scope controls, for us_source_coverage.json.
     fsa_target_receipt = (
@@ -18332,6 +18334,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         congressional_district_vintage_crosswalk=(
             congressional_district_vintage_crosswalk
         ),
+        # The same opt-in as the compile, so a build without the stage never
+        # reads an S1501 fact here either (microcosm#297).
+        attainment_targets=args.cps_educational_attainment,
     )
     # Reviewed CMS Medicaid enrollment substitutions (microcosm#386): a state
     # whose point-in-time snapshot is unreported at source ships its cited

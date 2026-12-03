@@ -519,6 +519,53 @@ def _main_statement_calling(release, function: str) -> ast.stmt:
     return statement
 
 
+def test_main_reaches_the_attainment_stage_before_any_return(release) -> None:
+    """Review of #1356: the statement test below runs ``_main``'s stage call
+    on its own, so this checks ``_main`` cannot leave before it. Every
+    ``return`` in ``_main``, the dry run's stop among them, comes after the
+    stage's statement, and the only exit before it is the dirty-worktree
+    refusal."""
+
+    tree = ast.parse(Path(release.__file__).read_text(encoding="utf-8"))
+    (main,) = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    ]
+    stage_line = _main_statement_calling(
+        release, "_cps_educational_attainment_stage_if_requested"
+    ).lineno
+    (stage,) = [
+        index
+        for index, statement in enumerate(main.body)
+        if statement.lineno == stage_line
+    ]
+    returns = [
+        index
+        for index, statement in enumerate(main.body)
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Return)
+    ]
+    assert returns and min(returns) > stage
+    assert any(
+        "dry_run.finish" in ast.unparse(node)
+        for index in returns
+        for node in ast.walk(main.body[index])
+        if isinstance(node, ast.Return)
+    )
+    exits_before = [
+        ast.unparse(node)
+        for statement in main.body[:stage]
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Raise)
+        and node.exc is not None
+        and "SystemExit" in ast.unparse(node.exc)
+    ]
+    assert exits_before == [
+        "raise SystemExit('Refusing to build a release from a dirty git worktree.')"
+    ]
+
+
 def test_a_dry_run_without_the_flag_saves_the_attainment_entry_not_run(
     tmp_path, release
 ) -> None:

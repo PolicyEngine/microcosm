@@ -429,6 +429,7 @@ def _s1501_fact(
     geography_fips: str | None = None,
     record_kind: str | None = None,
     attainment_constraint: bool | None = None,
+    groupby_value_id: str | None = None,
 ) -> dict[str, object]:
     """One S1501 consumer fact, shaped as the Chronicle package writes it.
 
@@ -468,7 +469,7 @@ def _s1501_fact(
         geography_level="state",
         geography_id=f"0400000US{geography_fips or fips}",
         groupby_dimension="educational_attainment",
-        groupby_value_id=category,
+        groupby_value_id=groupby_value_id or category,
         layout_record_set_id=record_set_id,
         universe_constraints=constraints,
     )
@@ -568,6 +569,13 @@ def test_only_state_25_plus_detail_rows_bind():
             {"category": "bachelors_degree_or_higher"},
             "not one of the seven 25-and-over classes",
         ),
+        # A row whose constraint was swapped with another row's: the group-by
+        # value still names its own class.
+        (
+            {"category": ea.ASSOCIATES_DEGREE, "groupby_value_id": ea.BACHELORS_DEGREE},
+            "names class 'bachelors_degree' in its group-by value but "
+            "'associates_degree' in its educational_attainment constraint",
+        ),
     ],
 )
 def test_a_changed_package_raises_instead_of_binding_wrong(kwargs, match):
@@ -590,6 +598,26 @@ def test_only_a_build_that_runs_the_stage_compiles_the_cells():
         for spec in with_stage.specs
         if spec.family != ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
     ] == [spec.name for spec in without_stage.specs]
+
+
+def test_a_build_without_the_flag_never_reads_an_s1501_fact():
+    """A malformed S1501 row stops only a build that opts in: without the flag
+    the compile and the exclusion receipt skip S1501 facts before building
+    their references."""
+
+    from microcosm.build.us_runtime.fiscal_targets import (
+        us_fiscal_target_exclusion_receipt,
+    )
+
+    malformed = _s1501_fact(category=ea.BACHELORS_DEGREE, value=1, geography_fips="36")
+    facts = [*packaged_reference_facts(), malformed]
+    off = _compile(malformed, attainment_targets=False)
+    assert _attainment_specs(off) == []
+    us_fiscal_target_exclusion_receipt(facts)
+    with pytest.raises(ValueError, match="names state '36' in its geography"):
+        _compile(malformed)
+    with pytest.raises(ValueError, match="names state '36' in its geography"):
+        us_fiscal_target_exclusion_receipt(facts, attainment_targets=True)
 
 
 def test_each_cell_binds_one_vintage():
@@ -636,6 +664,23 @@ def test_a_compile_binds_none_or_every_reviewed_cell():
         require_complete_us_s1501_attainment_cells([*full, stray])
 
 
+def test_zero_cells_pass_only_when_the_facts_carry_no_s1501():
+    """A feed without S1501 facts compiles none, which passes; zero cells from
+    facts that carry a reviewed state's 25-and-over record set mean the
+    binder dropped every row."""
+
+    other = [
+        _s1501_fact(category=ea.BACHELORS_DEGREE, value=1, universe="18_to_24"),
+        _s1501_fact(category=ea.BACHELORS_DEGREE, value=1, fips="72"),
+    ]
+    require_complete_us_s1501_attainment_cells([], packaged_reference_facts())
+    require_complete_us_s1501_attainment_cells([], other)
+    with pytest.raises(ValueError, match="bound no attainment cell"):
+        require_complete_us_s1501_attainment_cells(
+            [], [*other, _s1501_fact(category=ea.BACHELORS_DEGREE, value=1)]
+        )
+
+
 def test_the_tool_checks_the_cells_of_every_attainment_compile(builder):
     import ast
     import inspect
@@ -657,8 +702,18 @@ def test_the_tool_checks_the_cells_of_every_attainment_compile(builder):
         and "require_complete_us_s1501_attainment_cells" in ast.unparse(node)
     ]
     assert ast.unparse(check.body[0]) == (
-        "require_complete_us_s1501_attainment_cells(target_registry.specs)"
+        "require_complete_us_s1501_attainment_cells(target_registry.specs, "
+        "ledger_artifact.facts)"
     )
+    # The exclusion receipt replays the compile's opt-in.
+    (receipt_call,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", "") == "us_fiscal_target_exclusion_receipt"
+    ]
+    receipt_keywords = {kw.arg: ast.unparse(kw.value) for kw in receipt_call.keywords}
+    assert receipt_keywords["attainment_targets"] == "args.cps_educational_attainment"
     # The parity contract reads neither opt-in family.
     assert builder.US_OPT_IN_TARGET_FAMILIES >= {
         ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
