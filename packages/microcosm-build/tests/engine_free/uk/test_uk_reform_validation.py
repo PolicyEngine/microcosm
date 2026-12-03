@@ -334,6 +334,21 @@ def test_the_command_refuses_a_candidate_that_is_not_the_pinned_one(tmp_path):
     assert not output.exists()
 
 
+@pytest.mark.parametrize("spelling", ["same", "through_a_dot"])
+def test_the_command_refuses_to_write_over_the_candidate(tmp_path, spelling):
+    candidate, sha = _candidate(tmp_path)
+    output = candidate if spelling == "same" else tmp_path / "." / candidate.name
+
+    def never_opened(dataset: Path):
+        raise AssertionError("a candidate the output would replace is never simulated")
+
+    with pytest.raises(SystemExit, match="--output-json is the candidate"):
+        validate_uk_reforms.main(
+            _argv(candidate, sha, output), simulator_factory=never_opened
+        )
+    assert candidate.read_bytes() == b"candidate"
+
+
 def test_a_simulation_that_fails_writes_no_file(tmp_path):
     candidate, sha = _candidate(tmp_path)
     output = tmp_path / "reform_validation.json"
