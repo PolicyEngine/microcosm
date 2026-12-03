@@ -256,10 +256,7 @@ def _has_non_boolean_values(series: pd.Series) -> bool:
 
     if pd.api.types.is_bool_dtype(series.dtype):
         return False
-    non_null = series.dropna()
-    return not bool(
-        non_null.map(lambda value: isinstance(value, (bool, np.bool_))).all()
-    )
+    return any(not isinstance(value, (bool, np.bool_)) for value in series.dropna())
 
 
 def _is_complete_boolean(series: pd.Series) -> bool:

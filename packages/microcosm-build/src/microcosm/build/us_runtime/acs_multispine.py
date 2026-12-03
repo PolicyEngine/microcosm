@@ -263,9 +263,12 @@ def build_optional_acs_multispine(
             )
         else:
             donor_partner = base_person[US_UNMARRIED_PARTNER_FLAG]
-            if donor_partner.isna().any() or not (
-                pd.api.types.is_bool_dtype(donor_partner.dtype)
-                or donor_partner.map(lambda value: isinstance(value, (bool, np.bool_))).all()
+            if donor_partner.isna().any() or (
+                not pd.api.types.is_bool_dtype(donor_partner.dtype)
+                and any(
+                    not isinstance(value, (bool, np.bool_))
+                    for value in donor_partner
+                )
             ):
                 raise ValueError(
                     "Base donor column 'is_unmarried_partner_of_household_head' "

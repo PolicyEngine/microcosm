@@ -511,9 +511,19 @@ def test__given_incomplete_or_non_boolean_donor_partner_flag__then_raises(
 ) -> None:
     """A donor carrying a partial or non-Boolean partner column fails closed."""
 
-    for bad_values in ([False, None, True, False], [0, 1, 0, 0]):
+    bad_series = (
+        pd.Series([False, None, True, False], dtype=object),
+        pd.Series([0, 1, 0, 0], dtype=object),
+        pd.Series([0, 1, pd.NA, 0], dtype="Int64"),
+        pd.Series(
+            pd.Categorical(
+                [False, "invalid", pd.NA, False], categories=[False, "invalid"]
+            )
+        ),
+    )
+    for bad_values in bad_series:
         base = _base_donor_frame()
-        base.person[US_UNMARRIED_PARTNER_FLAG] = pd.Series(bad_values, dtype=object)
+        base.person[US_UNMARRIED_PARTNER_FLAG] = bad_values.to_numpy() if bad_values.dtype == object else bad_values
         monkeypatch.setattr(
             acs_multispine,
             "build_acs_pums_unit_frame",

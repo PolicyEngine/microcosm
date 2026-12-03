@@ -338,6 +338,24 @@ class TestFrameAndGate:
         assert any("null value" in f for f in gate.failures)
         assert any("Boolean values" in f for f in gate.failures)
 
+        categorical_bad = pd.Series(
+            pd.Categorical(
+                [False, "invalid", pd.NA]
+                + [False] * (len(person) - 3),
+                categories=[False, "invalid"],
+            ),
+            index=person.index,
+        )
+        person[_UNMARRIED_PARTNER] = categorical_bad
+        assert not _relationship_surface_carries_signal(result)
+        gate = us_relationship_inputs_signal_gate(result)
+        assert not gate.passed
+        assert "invalid_output_columns" in gate.details
+        assert gate.details["null_counts"][_UNMARRIED_PARTNER] == 1
+        assert _UNMARRIED_PARTNER in gate.details["non_boolean_columns"]
+        assert any("null value" in f for f in gate.failures)
+        assert any("Boolean values" in f for f in gate.failures)
+
     def test_gate_allows_verified_acs_gq_zero_head_and_rejects_unverified_or_partner_gq(
         self,
     ) -> None:
