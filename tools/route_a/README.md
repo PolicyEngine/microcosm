@@ -323,10 +323,12 @@ start without the variable. The stage's 110 GiB RSS cap counts the workers
 too, and the worker plan is not sized to it. The plan's peak is 6 GiB for
 the certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
 128 GiB build Mac; 16 workers plan 102 GiB, 17 plan 108 GiB). Each worker's
-cap, though, is (0.75 × memory − 6 GiB) ÷ workers, at least 6 GiB, so the
-certifying process's 6 GiB and the workers' caps together come to 75% of the
-machine's memory whatever the worker count. On a machine over about 147 GiB
-that is more than 110 GiB (144 GiB on a 192 GiB machine). Setting
+cap, though, is (memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the
+certifying process's 6 GiB and the workers' caps together come to the memory
+budget, 75% of the machine's memory by default, whatever the worker count. On
+a machine over about 147 GiB the default is more than 110 GiB (144 GiB on a
+192 GiB machine); `MICROCOSM_MEMORY_BUDGET=100GiB` in `route_a.env` keeps it
+within the limit. Setting
 `MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the formula gives more
 (about 144 GiB and 18 usable cores or more) keeps the plan at 102 GiB or
 less, leaving 8 GiB of the limit for what the plan does not count (17

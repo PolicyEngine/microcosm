@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from microcosm.build import telemetry_identity
+from microcosm.build import host_resources, telemetry_identity
 
 REQUEST = {"class": "heavy", "cpu": 4.0, "cpu_limit": None, "memory_mib": 131072}
 
@@ -40,3 +40,22 @@ def test_an_unusable_resource_request_is_left_out(monkeypatch, value: str) -> No
     identity = telemetry_identity.runtime_identity()
     assert "modal_resources" in identity
     assert identity["modal_resources"] is None
+
+
+def test_the_hosts_cpus_and_memory_are_read_through_host_resources(
+    monkeypatch,
+) -> None:
+    """One way of reading the machine (tracker task 1.8 · 1): the same
+    figures as before, ``os.cpu_count()`` and the physical memory."""
+    monkeypatch.setattr(host_resources, "machine_cpu_count", lambda: 7)
+    monkeypatch.setattr(host_resources, "machine_memory_bytes", lambda: 123 * 2**30)
+    host = telemetry_identity.runtime_identity()["host"]
+    assert (host["cpu_count"], host["memory_bytes"]) == (7, 123 * 2**30)
+    monkeypatch.setattr(host_resources, "machine_memory_bytes", lambda: None)
+    assert telemetry_identity.runtime_identity()["host"]["memory_bytes"] is None
+
+
+def test_the_modal_request_is_read_through_host_resources(monkeypatch) -> None:
+    monkeypatch.setattr(host_resources, "modal_resources", lambda: REQUEST)
+    monkeypatch.delenv("MICROCOSM_MODAL_RESOURCES", raising=False)
+    assert telemetry_identity.runtime_identity()["modal_resources"] == REQUEST

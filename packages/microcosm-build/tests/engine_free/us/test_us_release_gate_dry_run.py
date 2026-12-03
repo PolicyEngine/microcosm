@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1960,6 +1961,128 @@ def test_wrapper_refuses_foreign_configs(wrapper) -> None:
             overrides={},
             margins={},
         )
+
+
+def test_the_dry_run_copies_the_releases_resource_options_into_their_variables(
+    wrapper, monkeypatch, tmp_path
+) -> None:
+    """The release checks, right after parsing, that ``--max-cores`` and
+    ``--memory-budget`` reached ``MICROCOSM_MAX_CORES`` and
+    ``MICROCOSM_MEMORY_BUDGET`` (tracker task 1.8 · 1). Run in this process,
+    it never ran its own start-up step, so the dry run copies them before the
+    release tool loads; otherwise Route A's dry-run stage refuses an argv the
+    release accepts."""
+
+    seen = []
+    report = tmp_path / "g.json"
+
+    class FakeRelease:
+        __file__ = "tools/build_us_fiscal_refresh_release.py"
+
+        @staticmethod
+        def main(argv):
+            seen.append(
+                (
+                    os.environ.get("MICROCOSM_MAX_CORES"),
+                    os.environ.get("MICROCOSM_MEMORY_BUDGET"),
+                )
+            )
+            Path(argv[argv.index("--dry-run-gates-report") + 1]).write_text("{}")
+            raise SystemExit(0)
+
+    import microcosm.build.us_runtime.release_gate_preflight as preflight
+
+    monkeypatch.setattr(preflight, "_release_tool_module", lambda: FakeRelease)
+    # Blank reads as unset, and the cap fills blank thread variables; either
+    # way monkeypatch puts each variable back afterwards.
+    for name in (
+        "MICROCOSM_MAX_CORES",
+        "MICROCOSM_MEMORY_BUDGET",
+        "MICROCOSM_THREADS",
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "BLIS_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "LOKY_MAX_CPU_COUNT",
+    ):
+        monkeypatch.setenv(name, "")
+    release = ["--base-h5", "b.h5", "--max-cores", "3", "--memory-budget=0.5"]
+    assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
+    assert seen == [("3", "0.5")]
+    # A value the release would refuse stops the dry run before it loads it,
+    # with the exit for "no report" (64), never AT-RISK's 2, and without a
+    # stale report left for Route A to read (review round 2).
+    report.write_text("stale")
+    assert (
+        wrapper.main(
+            ["--json-out", str(report), "--", "--base-h5", "b.h5", "--max-cores", "x"]
+        )
+        == 64
+    )
+    assert not report.exists()
+    monkeypatch.setenv("MICROCOSM_MAX_CORES", "4")
+    assert (
+        wrapper.main(
+            ["--json-out", str(report), "--", "--base-h5", "b.h5", "--max-cores", "3"]
+        )
+        == 64
+    )
+    assert len(seen) == 1
+
+
+def test_the_dry_run_holds_its_own_libraries_to_a_cap_that_binds(
+    wrapper, monkeypatch, tmp_path
+) -> None:
+    """The dry run loads numpy before the release tool, so it sets the thread
+    variables itself first, as the release command does, under a cap below
+    the CPU count; without one it sets none, as before (review round 2)."""
+
+    seen = []
+    report = tmp_path / "g.json"
+
+    class FakeRelease:
+        __file__ = "tools/build_us_fiscal_refresh_release.py"
+
+        @staticmethod
+        def main(argv):
+            seen.append(os.environ.get("OMP_NUM_THREADS"))
+            Path(argv[argv.index("--dry-run-gates-report") + 1]).write_text("{}")
+            raise SystemExit(0)
+
+    import microcosm.build.us_runtime.release_gate_preflight as preflight
+
+    monkeypatch.setattr(preflight, "_release_tool_module", lambda: FakeRelease)
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
+
+    def run(cap: tuple[str, ...], thread_setting: str = "") -> None:
+        """One dry run, starting as a fresh process would: every variable
+        blank (blank reads as unset; monkeypatch puts each back afterwards)."""
+        for name in (
+            "MICROCOSM_MAX_CORES",
+            "MICROCOSM_MEMORY_BUDGET",
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "BLIS_NUM_THREADS",
+            "VECLIB_MAXIMUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+            "LOKY_MAX_CPU_COUNT",
+        ):
+            monkeypatch.setenv(name, "")
+        monkeypatch.setenv("MICROCOSM_THREADS", thread_setting)
+        release = ["--base-h5", "b.h5", *cap]
+        assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
+
+    run(())
+    run(("--max-cores", "64"))
+    run(("--max-cores", "2"))
+    # A thread setting with a cap that binds nothing is applied when the
+    # release tool loads, as without the cap, not before numpy (review
+    # round 3).
+    run(("--max-cores", "64"), thread_setting="4")
+    assert seen == ["", "", "2", ""]
 
 
 def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> None:

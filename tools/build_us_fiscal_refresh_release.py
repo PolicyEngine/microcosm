@@ -41,14 +41,22 @@ from pathlib import Path
 # thread setting of the US build commands, MICROCOSM_THREADS, replaces the
 # default of min(os.cpu_count(), 16), and variables already set keep their
 # values (tools/us_build_thread_environment.py). This also runs on import, as
-# it always has. The helper is loaded from this file's folder, which an import
-# does not always have on its path. E402 is ignored for this file in pyproject
-# for exactly this block.
+# it always has. Run as a command, it first copies --memory-budget and
+# --max-cores into MICROCOSM_MEMORY_BUDGET and MICROCOSM_MAX_CORES, which every
+# count is then held to (tracker task 1.8 · 1). The helper is loaded from this
+# file's folder, which an import does not always have on its path. E402 is
+# ignored for this file in pyproject for exactly this block.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from us_build_thread_environment import set_build_thread_environment
+from us_build_thread_environment import (
+    apply_resource_options,
+    release_default_thread_count,
+    set_build_thread_environment,
+)
 
 del sys.path[0]
-set_build_thread_environment(default_count=min(os.cpu_count() or 1, 16))
+if __name__ == "__main__":
+    apply_resource_options(sys.argv[1:])
+set_build_thread_environment(default_count=release_default_thread_count())
 
 import argparse
 import dataclasses
@@ -82,6 +90,7 @@ import numpy as np
 import pandas as pd
 from microcosm_emitter_interface.telemetry import OuterProgress
 
+from microcosm.build import host_resources
 from microcosm.build.calibration_epoch_telemetry import (
     CALIBRATION_EPOCH_EVERY,
     calibration_epoch_stride,
@@ -1994,6 +2003,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             default=None,
             help=f"Dry run only: {meaning} (default {default}).",
         )
+    host_resources.add_resource_arguments(parser)
     args = parser.parse_args(argv)
     margin_overrides = {
         flag: getattr(args, flag.removeprefix("--").replace("-", "_"))
@@ -17782,6 +17792,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     _ACTIVE_EMITTER = None
     _ACTIVE_PROGRESS = None
     args = _parse_args(argv)
+    host_resources.report_resource_budget(args)
     build_started = time.perf_counter()
     attempt_started_at = datetime.now(UTC)
     run_id = _telemetry_run_id(args, timestamp=attempt_started_at)
