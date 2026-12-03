@@ -1129,7 +1129,16 @@ _UK_CERTIFICATION_PART_EVIDENCE_FILES: Mapping[str, str] = {
 #: Only new builds are validated (the assemblers call this contract), at the
 #: spec they are assembled under, so schema 1 has no path here.
 _UK_CERTIFICATION_SCORE_RECEIPT_FILE = "score_vs_reference.json"
-_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 2
+#: HMRC's ready-reckoner changes scored on the candidate
+#: (``microcosm.build.uk_runtime.reform_validation``), which certification
+#: schema 3 checked and records by digest.
+_UK_CERTIFICATION_REFORM_VALIDATION_FILE = "reform_validation.json"
+_UK_CERTIFICATION_REFORM_VALIDATION_FIELDS = frozenset(
+    {"filename", "sha256", "reform_ids"}
+)
+#: Schema 3 adds ``reform_validation``; schema 2 named the reference the
+#: cut was compared with (microcosm#1095).
+_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 3
 _UK_CERTIFICATION_REFERENCE_FIELDS = frozenset(
     {"release", "build", "filename", "sha256", "built_with_model_package", "selection"}
 )
@@ -1407,6 +1416,8 @@ _UK_CERTIFICATION_REQUIRED_FIELDS = frozenset(
         "doctrine",
         "diagnostics_sha256",
         "score_receipt",
+        # The reform validation the certification checked (schema 3).
+        "reform_validation",
         "exclusions_evaluated_on",
         "shippable",
         "attestation",
@@ -4106,6 +4117,26 @@ def _check_uk_release_certification(
     _check_uk_certification_since_baseline(
         certification.get("since_baseline"), file=file, failures=failures
     )
+    reform_validation = certification.get("reform_validation")
+    reform_ids = (
+        reform_validation.get("reform_ids")
+        if isinstance(reform_validation, Mapping)
+        else None
+    )
+    if (
+        not isinstance(reform_validation, Mapping)
+        or set(reform_validation) != _UK_CERTIFICATION_REFORM_VALIDATION_FIELDS
+        or reform_validation.get("filename") != _UK_CERTIFICATION_REFORM_VALIDATION_FILE
+        or not isinstance(reform_ids, list)
+        or not reform_ids
+        or not all(isinstance(reform_id, str) and reform_id for reform_id in reform_ids)
+        or len(set(reform_ids)) != len(reform_ids)
+    ):
+        failures.append(
+            f"{file} reform_validation must name "
+            f"{_UK_CERTIFICATION_REFORM_VALIDATION_FILE!r}, its sha256 digest "
+            "and the ids of the reforms it scored, and nothing else."
+        )
     parent_spine = certification.get("parent_spine")
     parent_sha = (
         parent_spine.get("sha256") if isinstance(parent_spine, Mapping) else None
@@ -4285,9 +4316,10 @@ def _check_uk_certification_evidence_binding(
 ) -> None:
     """Bind every signed evidence digest to the local file's actual bytes.
 
-    The certification signs the part-report and score-receipt digests; a
-    release directory whose copies were removed or rewritten must refuse
-    here, not validate on the digest fields alone.
+    The certification signs the part-report, score-receipt and
+    reform-validation digests; a release directory whose copies were
+    removed or rewritten must refuse here, not validate on the digest
+    fields alone.
     """
 
     parts = certification.get("parts")
@@ -4307,6 +4339,16 @@ def _check_uk_certification_evidence_binding(
             score_receipt.get("sha256") if isinstance(score_receipt, Mapping) else None,
         )
     )
+    reform_validation = certification.get("reform_validation")
+    bindings.append(
+        (
+            "reform_validation",
+            _UK_CERTIFICATION_REFORM_VALIDATION_FILE,
+            reform_validation.get("sha256")
+            if isinstance(reform_validation, Mapping)
+            else None,
+        )
+    )
     for owner, filename, signed_sha in bindings:
         path = release_dir / filename
         if not path.is_file():
@@ -4317,8 +4359,9 @@ def _check_uk_certification_evidence_binding(
             continue
         if not isinstance(signed_sha, str) or not _SHA256_RE.fullmatch(signed_sha):
             # Refuse, never skip: the parts block is shape-checked elsewhere
-            # but score_receipt.sha256 is not, and a malformed digest must
-            # not leave its evidence file unbound.
+            # but the score receipt's and reform validation's digests are
+            # not, and a malformed digest must not leave its evidence file
+            # unbound.
             failures.append(
                 f"{_UK_RELEASE_CERTIFICATION_FILE} {owner}.sha256 is not a "
                 f"sha256 digest; {filename!r} cannot be bound."

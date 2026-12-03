@@ -426,7 +426,12 @@ release whose build recorded staging telemetry that never reached its repo
 (`--allow-missing-staging` overrides); a build that declared `--no-staging`
 publishes without the flag. `tools/run_uk_cut.py`
 ([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
-order from one checkout, each skipped once its outputs exist and verify. It
+order from one checkout, each skipped once its outputs exist and verify.
+After the comparison with the reference it scores HMRC's ready-reckoner
+changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
+`microcosm/build/uk/hmrc_ready_reckoner_reforms.json`) into
+`reform_validation.json`, which certification schema 3 requires complete and
+the assembled release carries. It
 fetches each input by its pin; the three conditioned atomic-area supports
 come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
 `sources.yaml` pins. Its `dense-spine` command builds only the dense line's

@@ -76,13 +76,17 @@ __all__ = [
     "run_uk_release_cut_battery",
     "uk_national_gate_manifest",
     "uk_release_cut_scope_exclusions",
+    "uk_reform_validation_record",
     "uk_release_parity_evidence",
 ]
 
-#: Schema 2 (microcosm#1095) names the reference the cut was compared with,
-#: the current national build, and reads a head-to-head receipt with no
-#: verdict; schema 1 compared with the enhanced FRS under a strict rule.
-UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 2
+#: Schema 3 records the reform validation the certification checked
+#: (``reform_validation``): HMRC's ready-reckoner changes, each scored on
+#: the candidate. Schema 2 (microcosm#1095) names the reference the cut was
+#: compared with, the current national build, and reads a head-to-head
+#: receipt with no verdict; schema 1 compared with the enhanced FRS under a
+#: strict rule.
+UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 3
 UK_RELEASE_CERTIFICATION_KIND = "uk_release_certification"
 UK_RELEASE_CUT_POSTURE = "release_cut"
 UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(UK_LOCAL_GATE_SCOPE) | frozenset(
@@ -473,6 +477,7 @@ def compose_uk_release_certification(
     spine_sidecar: Mapping[str, Any],
     build_record: Mapping[str, Any],
     score_receipt_path: Path,
+    reform_validation_path: Path,
     reference_record: Mapping[str, Any],
     exclusions_evaluated_on: date,
     certification_path: Path,
@@ -488,9 +493,10 @@ def compose_uk_release_certification(
     build record, the diagnostics digest, and the candidate bytes, a
     head-to-head receipt that measured this candidate against the cut's own
     reference (``reference_record``, the current national build the cut
-    recorded when it fetched it), and a spine of one geographic clone whose
+    recorded when it fetched it), a spine of one geographic clone whose
     geography binding is a release's (:func:`_verify_spine_geography`,
-    microcosm#931).
+    microcosm#931), and a complete reform validation of the candidate
+    (:func:`uk_reform_validation_record`).
     """
 
     from microcosm.build.uk_runtime.cut_reference import UKCutReference
@@ -511,6 +517,9 @@ def compose_uk_release_certification(
             f"The cut's reference {reference.label} is the candidate itself; a "
             "cut cannot be certified against its own build."
         )
+    reform_validation = uk_reform_validation_record(
+        reform_validation_path, candidate_sha256=candidate_sha256
+    )
     parts_raw = {
         "spine": _load_part(spine_report_path),
         "calibration_seam": _load_part(seam_report_path),
@@ -637,6 +646,7 @@ def compose_uk_release_certification(
             "sha256": hashlib.sha256(score_receipt_bytes).hexdigest(),
             "evaluation": _score_receipt_summary(score_receipt),
         },
+        "reform_validation": reform_validation,
         "exclusions_evaluated_on": exclusions_evaluated_on.isoformat(),
         "shippable": True,
     }
@@ -1204,6 +1214,48 @@ def _manifest_digests(manifest: GatesManifest) -> dict[str, str]:
         "gates_manifest_sha256": run.gates_manifest_sha256,
         "policy_sha256": run.policy_sha256,
         "spec_fingerprint": run.spec_fingerprint,
+    }
+
+
+def uk_reform_validation_record(path: Path, *, candidate_sha256: str) -> dict[str, Any]:
+    """The certification's record of the reform validation at ``path``.
+
+    Refuses a file that is missing, is not JSON, or is not a complete reform
+    validation of the candidate whose digest is ``candidate_sha256``
+    (:func:`~microcosm.build.uk_runtime.reform_validation.uk_reform_validation_failures`):
+    every configured HMRC ready-reckoner change scored on it, each with a
+    finite simulated effect beside its official figure. The record names the
+    file the release carries, its bytes' digest and the reforms it scored.
+    """
+
+    from microcosm.build.uk_runtime.reform_validation import (
+        UK_REFORM_VALIDATION_FILENAME,
+        uk_reform_validation_failures,
+    )
+
+    try:
+        raw = Path(path).read_bytes()
+    except FileNotFoundError as missing:
+        raise UKReleaseCertificationError(
+            f"The reform validation {path} is missing; the cut's "
+            "reform-validation step writes it (tools/validate_uk_reforms.py)."
+        ) from missing
+    try:
+        payload = json.loads(raw)
+    except ValueError as malformed:
+        raise UKReleaseCertificationError(
+            f"The reform validation {path} is not JSON: {malformed}"
+        ) from malformed
+    failures = uk_reform_validation_failures(payload, dataset_sha256=candidate_sha256)
+    if failures:
+        raise UKReleaseCertificationError(
+            "The reform validation is not complete for this candidate: "
+            + " ".join(failures)
+        )
+    return {
+        "filename": UK_REFORM_VALIDATION_FILENAME,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "reform_ids": [row["id"] for row in payload["reforms"]],
     }
 
 

@@ -40,7 +40,8 @@ MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY="$(security find-generic-password -a "$US
 
 The runner passes the key on only to the steps that sign (spine, national
 build, certification) or verify (assembly, publication); the dry run, the
-scoring, the stage-1 comparison and the preflight tests never see it.
+scoring, the reform validation, the stage-1 comparison and the preflight
+tests never see it.
 
 Agent sessions on Max's build Mac read the team key, whose custodian is Max,
 with `agent-secret get microcosm/uk-gate-signing-key-team maxghenis`, and
@@ -57,15 +58,25 @@ with `agent-secret get microcosm/uk-gate-signing-key-team maxghenis`, and
 5. national dry run, then the national calibration
 6. re-score, only when the build's comparison with the reference is missing
    or names another candidate or reference
-7. certify (before any gate runs, the certifier checks the spine's geography
+7. reform validation (`tools/validate_uk_reforms.py`): HMRC's tax ready
+   reckoner changes listed in
+   `packages/microcosm-build/src/microcosm/build/uk/hmrc_ready_reckoner_reforms.json`,
+   each simulated on the candidate in the pinned policyengine-uk, written to
+   `national/reform_validation.json` beside HMRC's figures for 2026-27; run
+   again only when that file is missing, incomplete or scored on another
+   candidate. It takes one simulation of the national file for current law
+   and one for each reform, one at a time
+8. certify (before any gate runs, the certifier checks the spine's geography
    binding, recomputes its area definition from the three conditioned
-   supports the spine read, and holds its recorded resource and stage
-   artifact pins to the checkout's package)
-8. stage-1 comparison, against the reference (`--previous-h5` names another
+   supports the spine read, holds its recorded resource and stage artifact
+   pins to the checkout's package, and refuses a reform validation that is
+   missing or incomplete)
+9. stage-1 comparison, against the reference (`--previous-h5` names another
    file)
-9. assemble
-10. publish preflight
-11. publish (with `--publish`)
+10. assemble (the release carries `reform_validation.json`, which publication
+    hands to the collector for the dashboard)
+11. publish preflight
+12. publish (with `--publish`)
 
 The national step refuses to build until the degenerate-surface register's
 reviewed exclusion of `household.atomic_area_basis` applies on the national
@@ -83,8 +94,10 @@ Nothing is overwritten:
   attempt's signed report, so a retry needs `--retry-spine`, which moves the
   whole attempt to `spine.failed-<time>` first.
 - An unfinished national run is moved aside only with `--retry-national`.
-- A score receipt, a certification or a stage-1 comparison that is redone
-  keeps the earlier one as `<name>.superseded-<time>`.
+- A score receipt, a reform validation, a certification or a stage-1
+  comparison that is redone keeps the earlier one as
+  `<name>.superseded-<time>`. A certification is redone when the reform
+  validation it checked has been redone since.
 - An existing release directory is never re-assembled.
 
 Other subcommands:
