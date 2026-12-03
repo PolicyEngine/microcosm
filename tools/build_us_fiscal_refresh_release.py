@@ -2174,11 +2174,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 args.frozen_target_values_sha256,
             ),
         ):
-            if (
-                value is None
-                or len(value) != 64
-                or any(character not in "0123456789abcdef" for character in value)
-            ):
+            if value is None or _LOWERCASE_SHA256.fullmatch(value) is None:
                 parser.error(
                     f"{flag} must be exactly 64 lowercase hexadecimal characters."
                 )
@@ -4150,15 +4146,18 @@ def _compared_target_set_hashes(
 
 
 def _target_set_hash_differences(
-    current: Mapping[str, str],
-    other: Mapping[str, str],
+    first: Mapping[str, str],
+    second: Mapping[str, str],
     *,
-    other_label: str,
+    first_label: str,
+    second_label: str,
 ) -> list[str]:
+    """One ``"<hash> differs: <first_label> <value>, <second_label> <value>"``
+    entry for each compared hash whose two values differ."""
     return [
-        f"{field} differs: current {current[field]}, {other_label} {other[field]}"
+        f"{field} differs: {first_label} {first[field]}, {second_label} {second[field]}"
         for field in _COMPARED_TARGET_SET_HASHES
-        if current[field] != other[field]
+        if first[field] != second[field]
     ]
 
 
@@ -4183,7 +4182,10 @@ def _assert_incumbent_target_surface_matches(
         current_target_surface, owner="The current build's target set"
     )
     differences = _target_set_hash_differences(
-        current_hashes, incumbent_hashes, other_label="incumbent"
+        current_hashes,
+        incumbent_hashes,
+        first_label="current",
+        second_label="incumbent",
     )
     if differences:
         raise RuntimeError(
@@ -4214,12 +4216,16 @@ def _assert_exact_k_target_names_and_values_match(
             "names_sha256": recorded_names_sha256,
             "values_sha256": recorded_values_sha256,
         },
-        other_label="recorded",
+        first_label="current",
+        second_label="recorded",
     )
     if differences:
         raise ValueError(
             "Exact-k target names or values do not match the recorded "
-            f"fingerprint: {'; '.join(differences)}."
+            "fingerprint (--frozen-target-names-sha256, "
+            f"--frozen-target-values-sha256): {'; '.join(differences)}. Build "
+            "from the target ledger the fingerprint was recorded from, or record "
+            "it again from incumbent diagnostics scored on the current targets."
         )
 
 
@@ -12498,7 +12504,8 @@ def _exact_k_frozen_register_fit_gate(
 
     The comparison re-scores both artifacts from their per-target rows with
     the same capped, concept-budget-weighted loss used by the release solve.
-    Target-surface fingerprint equality is checked before this gate is called;
+    The target names and values hashes are compared with the recorded
+    fingerprint and the incumbent's before this gate is called;
     exact row-set, value, and loss-vector checks here make that binding
     executable rather than trusting summary scalars from the incumbent file.
     """
@@ -14808,6 +14815,12 @@ def _exact_k_ladder_manifest_payload(
         pool_receipt["worker_execution_authentication"] = dict(
             worker_execution_authentication
         )
+    # The exact-k fingerprint: the target names and values, which stay equal
+    # while the full target-set hash may change. A target set without them is
+    # refused rather than recorded as null.
+    target_set_fingerprint = _compared_target_set_hashes(
+        target_surface, owner="The exact-k build's target set"
+    )
     payload = exact_k_ladder_manifest_payload(
         outcome,
         k=int(args.exact_k),
@@ -14821,10 +14834,8 @@ def _exact_k_ladder_manifest_payload(
         },
         frozen_target_register={
             "ledger_artifact": dict(ledger_artifact),
-            # The exact-k fingerprint: the target names and values, which
-            # stay equal while the full target-set hash may change.
-            "target_names_sha256": target_surface.get("names_sha256"),
-            "target_values_sha256": target_surface.get("values_sha256"),
+            "target_names_sha256": target_set_fingerprint["names_sha256"],
+            "target_values_sha256": target_set_fingerprint["values_sha256"],
             "target_loss_basis": dict(target_loss_basis),
             "incumbent_diagnostics_sha256": incumbent_diagnostics_sha256,
             "incumbent_fit": {

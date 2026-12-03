@@ -52,8 +52,10 @@ and ``target_surface.values_sha256`` in the ``incumbent_diagnostics`` file.
 The launcher refuses that file unless both equal the recorded values, and the
 build refuses a target set whose names or values differ from them. The full
 target-set hash (``target_surface.sha256``) is not recorded: it may change
-while target names and values stay equal. A schema-v1 configuration, which
-recorded that full hash, is refused.
+while target names and values stay equal. A schema-1 configuration, which
+recorded that full hash as ``targets.target_surface_sha256``, is refused; to
+update one, set ``schema_version`` to 2, copy the two values as above, and
+remove ``targets.target_surface_sha256``.
 
 ``ladder.k`` accepts exactly ``"N"``, ``57240``, or ``20000``. ``targets``
 may additionally carry the paired
@@ -136,7 +138,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--config",
         type=Path,
         required=True,
-        help="Strict schema-v1 JSON release configuration.",
+        help="Strict schema-2 JSON release configuration.",
     )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument(
@@ -172,9 +174,19 @@ def _read_config(path: Path) -> LadderReleaseConfig:
         isinstance(root["schema_version"], bool)
         or root["schema_version"] != CONFIG_SCHEMA_VERSION
     ):
+        update_steps = (
+            " Schema 2 records targets.target_names_sha256 and "
+            "targets.target_values_sha256 in place of the full target-set hash: "
+            "set schema_version to 2, copy names_sha256 and values_sha256 from "
+            "target_surface in the incumbent_diagnostics file, and remove "
+            "targets.target_surface_sha256."
+            if type(root["schema_version"]) is int and root["schema_version"] == 1
+            else ""
+        )
         raise ValueError(
             f"Ladder config {path} schema_version must be "
             f"{CONFIG_SCHEMA_VERSION}, got {root['schema_version']!r}."
+            f"{update_steps}"
         )
 
     pool = _object(root["pool"], label="pool")
@@ -399,28 +411,33 @@ def _validate_pins_and_resolve_k(
         json.loads(incumbent_bytes),
         label="incumbent diagnostics",
     )
+    incumbent_label = f"Incumbent diagnostics {config.incumbent_diagnostics}"
     target_surface = _object(
         incumbent.get("target_surface"),
-        label="incumbent diagnostics target_surface",
+        label=f"{incumbent_label} target_surface",
     )
-    for field, recorded in (
-        ("names_sha256", config.target_names_sha256),
-        ("values_sha256", config.target_values_sha256),
-    ):
-        observed = target_surface.get(field)
-        if (
-            not isinstance(observed, str)
-            or _LOWERCASE_SHA256.fullmatch(observed) is None
-        ):
-            raise ValueError(
-                f"Incumbent diagnostics target_surface.{field} must be a "
-                f"64-character lowercase SHA-256, got {observed!r}."
-            )
-        if observed != recorded:
-            raise ValueError(
-                f"Incumbent diagnostics target_surface.{field} mismatch: got "
-                f"{observed}, expected {recorded}."
-            )
+    # The same name and value hash checks the release tool applies to an
+    # earlier release's diagnostics file.
+    incumbent_hashes = fiscal_release._compared_target_set_hashes(
+        target_surface, owner=incumbent_label
+    )
+    differences = fiscal_release._target_set_hash_differences(
+        {
+            "names_sha256": config.target_names_sha256,
+            "values_sha256": config.target_values_sha256,
+        },
+        incumbent_hashes,
+        first_label="recorded",
+        second_label="incumbent",
+    )
+    if differences:
+        raise ValueError(
+            f"{incumbent_label}: target names or values differ from the "
+            "config's recorded fingerprint (targets.target_names_sha256, "
+            f"targets.target_values_sha256): {'; '.join(differences)}. Copy "
+            "both from this file's target_surface, or name the diagnostics "
+            "file they were recorded from."
+        )
     if config.ssi_take_up_prior_weight_basis is not None:
         if not config.ssi_take_up_prior_weight_basis.is_file():
             raise FileNotFoundError(
