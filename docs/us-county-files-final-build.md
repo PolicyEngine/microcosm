@@ -19,10 +19,19 @@ Before that, the same commands run files-only as a rehearsal (section 5).
   Run nothing heavy beside it. The proof of concept's donor had 57,240
   households; the national built at `12693b9db` is dense, with 345,942, so
   the pooled file has about 18% more households and every stage runs longer
-  and peaks higher. R1 most of all: its QRF fits train on about six times as
-  many donor households, and the QRF keeps full leaves for continuous
-  targets, so the proof of concept's 48 GiB and about 4 hours do not bound
-  it.
+  and peaks higher. R1's memory most of all: its QRF fits train on about six
+  times as many donor households, and the QRF keeps full leaves for continuous
+  targets, so the proof of concept's 48 GiB does not bound it.
+- Time: about 8 hours for R1, the checks and R2, with 8 or more cores to use.
+  R1's 2 hours are an estimate from timed parts: no run on the dense donor has
+  finished yet. The proof of concept's R1 took 4 hours on a donor six times
+  smaller, before the draw stopped querying forests trained on a single value.
+- CPU: start every step from a Terminal, on mains power with the lid open, and
+  under `caffeinate -ims` so that the machine stays awake. `ps -o pri,%cpu -p
+  <pid>` shows a PRI of about 31 and several hundred percent while R1 draws. A
+  PRI of 4 is macOS's background band, where the draw ran 4 to 7 times slower
+  in a test; `taskpolicy -B` did not lift it, so stop the step and start it
+  again from a Terminal.
 - Disk: keep about 100 GB free. On the proof of concept the staging H5 was
   about 11.5 GB and the calibrated file about 10.6 GB; with this donor each is
   larger, and package writes a copy of the release.
@@ -111,7 +120,7 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 
 ## 4. Steps
 
-### Step 1: R1, the staging (4 hours or more)
+### Step 1: R1, the staging (about 2 hours)
 
 ```bash
 POPULACE_ACS_POOL_PEAK_LIMIT_BYTES=100000000000 \
@@ -140,6 +149,9 @@ uv run --no-sync python tools/build_us_acs_multispine_base.py \
 - Never pass `--allow-esi-premium-gaps`, to R1 or R2: it records red ESI
   gates instead of failing, for diagnostic runs only, and a release built
   with it cannot be published as the County Files.
+- R1 writes nothing until it ends and can't resume. Its log shows progress
+  only through 9 near-discrete notes on this donor: 3 with 14 distinct values,
+  3 with 13, then 3 with 16 near the end of the fits.
 - R1 transfers the ESI premium onto ACS rows and draws their WIC take-up with
   the national generator before pooling (microcosm#1154); R2 draws the ACS
   tax units' EITC take-up in its take-up stage. None of them needs a flag.

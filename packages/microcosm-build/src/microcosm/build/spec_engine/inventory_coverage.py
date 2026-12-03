@@ -440,8 +440,10 @@ EXPECTED_HASHES = {
     # retirement-contribution post-processing two shared functions, which the
     # PUF-half stages call with the same clip, rounding and zero rules; no
     # draw changes.
-    "seed_map": "6ac5c3fe48f10655d03f7586a4a74228585fc861c138ada9e844e9a9a465dcb1",
-    "seed_protocol": "0ea226d7480669aa6c9fcbc9e586e967bef30ac31c8face3f1d22a1d08a54789",
+    # The QRF draw filling its grid from a forest trained on a single value, in
+    # place of querying it, moves both again: the draws are byte-identical.
+    "seed_map": "6703eac3d032b81d6c04e0953845d6f92fae2774dde3d50a8f06f022a7152f72",
+    "seed_protocol": "54fb45f691f1b634d0ab6aafbd92f9a8f6a622d2c60ab5242a8c936861c6d231",
     "source_manifest": "777ba41a83bf75ee00937f694a08208e93dcd7c91c9d096d316affd67d424267",
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936",
