@@ -381,9 +381,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
-            # microcosm#38's PERRP unmarried-partner output on relationship_inputs
-            # moves it again.
-            "spec_sha256": "52e3ca01256543f7a33b1716b4fdde1e8c24f1b04042cb09e259bfd593393a1d",
+            "spec_sha256": "195c7e7657f2b5283ebf06aff1ebb893c25e1522b15b808ad202e6e3afd5d105",
         },
     }
 
