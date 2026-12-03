@@ -119,6 +119,11 @@ esac
 [ -z "${MICROCOSM_EMITTER_COMMAND+set}" ] || export MICROCOSM_EMITTER_COMMAND
 # Certification reads its post-export scoring workers from its environment.
 [ -z "${MICROCOSM_POST_EXPORT_WORKERS+set}" ] || export MICROCOSM_POST_EXPORT_WORKERS
+# Every build stage reads its memory budget and core limit from its environment
+# (tools/load_host_resources.py; the build commands' --memory-budget and
+# --max-cores).
+[ -z "${MICROCOSM_MEMORY_BUDGET+set}" ] || export MICROCOSM_MEMORY_BUDGET
+[ -z "${MICROCOSM_MAX_CORES+set}" ] || export MICROCOSM_MAX_CORES
 
 # ---------------------------------------------------------------------------
 # Inputs, resolved and hashed on this machine on 2026-09-23 (see status.md).
@@ -214,7 +219,7 @@ block_ladder_npz|$LADDER|$LADDER_SHA|$LADDER_BYTES|LADDER_SHA; default d713: Con
 release_ledger_facts|$FEED|$FEED_SHA|$FEED_BYTES|us/chronicle_feed.json facts_sha256
 ${TAIL:+qrf_tail_exclusions|$TAIL|${QRF_TAIL_EXCLUSIONS_SHA:-9bd497dc0d03dd793b53a228979e99408e62fdd2430bdd0d04df5fc7576e6229}|-|operator-supplied register; the release records its sha in diagnostics}
 ssi_take_up_prior_basis|$SSI|$SSI_SHA|4782|--ssi-take-up-prior-weight-basis-sha256
-scf_summary_extract|$SCF|6ff73d5206ed9344a955ba66f8edee2d9f74297188f03e823346413cfacfc4e0|34487960|us/source_stages.json, us_runtime/scf_wealth.py (the Fed's 2026-10-09 republication, microcosm#1368)
+scf_summary_extract|$SCF|ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a|34487960|us/source_stages.json, us_runtime/scf_wealth.py (the Fed's 2026-11-18 reissue of its 2026-10-09 republication, microcosm#1368)
 ${EXPORT_MASS_REF_H5:+export_input_mass_reference|$EXPORT_MASS_REF_H5|-|-|no pin: read here so the rerun key can hash it (release_inputs_key)}
 EOF
 }
@@ -813,7 +818,9 @@ if [ "$CERTIFY_ONLY" != 1 ]; then
 fi
 
 # --- helpers for supervised stages ---
-avail_ram_bytes() { "$PY" -c 'import psutil; print(psutil.virtual_memory().available)'; }
+# Free memory as the build reads it (microcosm.build.host_resources, loaded from
+# its file): psutil's available memory, bounded by a cgroup limit.
+avail_ram_bytes() { "$PY" "$SCRIPT_DIR/../load_host_resources.py" available-memory-bytes; }
 wait_resources() {  # $1 RAM GiB, $2 disk GiB, $3 label, $4 disk hint
   local ram=$(( $1 * GIB )) disk=$(( $2 * GIB )) deadline=$(( $(date +%s) + RESOURCE_WAIT_HOURS * 3600 )) n=0
   while [ "$(avail_ram_bytes)" -lt "$ram" ] || [ "$(free_bytes)" -lt "$disk" ]; do

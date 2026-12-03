@@ -39,9 +39,16 @@ if __name__ == "__main__":
     # LOKY_MAX_CPU_COUNT and NUMEXPR_MAX_THREADS (``_stage_run_config``). E402
     # is ignored for this file in pyproject for this block.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from us_build_thread_environment import set_build_thread_environment
+    from us_build_thread_environment import (
+        apply_resource_options,
+        set_build_thread_environment,
+    )
 
     del sys.path[0]
+    # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES first, so every thread count, and every child
+    # process, is held to them (tracker task 1.8 · 1).
+    apply_resource_options(sys.argv[1:])
     set_build_thread_environment()
 
 import argparse
@@ -69,7 +76,12 @@ import numpy as np
 import pandas as pd
 from threadpoolctl import threadpool_info
 
-from microcosm.build import FitWeightRecord, GateResult, weights_audit_gate
+from microcosm.build import (
+    FitWeightRecord,
+    GateResult,
+    host_resources,
+    weights_audit_gate,
+)
 from microcosm.build.frame_checkpoint import write_frame_checkpoint
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
@@ -669,6 +681,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "admitted on this line today; see the parse-time refusal."
         ),
     )
+    host_resources.add_resource_arguments(parser)
     args = parser.parse_args(argv)
     if args.location_rule == US_LOCATION_RULE_BLOCK_V1:
         _validate_block_v1_args(parser, args)
@@ -983,6 +996,7 @@ def main(argv: list[str] | None = None) -> None:
     """
 
     args = _parse_args() if argv is None else _parse_args(argv)
+    host_resources.report_resource_budget(args)
     if telemetry_recorded_by_parent():
         _dispatch(args, None)
         return

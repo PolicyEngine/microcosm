@@ -1,7 +1,7 @@
 {
   "country": "be",
   "reference_set": "mass",
-  "description": "CREATE scales design weights to the Federal Planning Bureau's 2025 annual-average population of Belgium (June 2026 Economic Outlook annex, table T07), used unaged as the 2026 destination mass. This unfiltered person count supplies mass, not a calibration row. The series and the year are a proposal under d1902 (METHOD-CARD-BE row BE-MC11), which also proposes the weights audit's mass-change limit that goes with them.",
+  "description": "CREATE scales design weights to the Federal Planning Bureau's 2025 annual-average population of Belgium (June 2026 Economic Outlook annex, table T07), used unaged as the 2026 destination mass. This unfiltered person count supplies mass, not a calibration row. METHOD-CARD-BE row BE-MC11 adopts the series and the year (ruled by Max 2026-11-28, d1902), with a 0.025 limit on the weights audit's mass change, which Belgium's gates declare with its graph.",
   "target_references": [
     {
       "name": "fpb_national_population_annual_average_2025",
@@ -33,7 +33,7 @@
         "target_role": "pre_calibration",
         "reference_set": "mass",
         "method_card_row": "BE-MC11",
-        "method_card_status": "proposed_pending_d1902",
+        "method_card_status": "adopted_d1902",
         "fact_aggregation": "time_mean",
         "ageing": "none: FPB's 2025 annual average is used unaged as the 2026 destination mass",
         "source_snapshot": "2025 annual average; the annex states it in thousands (En milliers (moyennes annuelles)) and Chronicle scales it to persons"

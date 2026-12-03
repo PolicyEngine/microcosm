@@ -5,44 +5,54 @@ commune that ``be/precal_references.json`` names as atomic geography support,
 and ``be/geography_assignment.json``, one national commune draw followed by four
 derived layers. Both stay inactive: the package and transport spec loaders
 read and hash them, but Belgium declares no transport graph to consume them.
-Every number-shaping choice here is a proposal of METHOD-CARD-BE row BE-MC12,
-pending Max's ruling d1902.
+Every number-shaping choice here is METHOD-CARD-BE row BE-MC12, adopted by Max
+2026-11-28 (d1902) with NGI's 2025 language file as the language-region source.
 
 The tool fetches nothing. ``--sources DIR`` (or ``BE_GEOGRAPHY_SOURCES``) names a
-directory that holds the four files in ``SOURCES``. Each file is refused unless
+directory that holds the five files in ``SOURCES``. Each file is refused unless
 its size and SHA-256 equal the pin:
 
 - Statbel's population structure zip, for commune, province and region codes
   (the source capture of Chronicle package statbel-population-structure-2025);
 - Chronicle's curated Statbel NIS 2025 commune crosswalk (2024 to 2025 codes);
 - Eurostat's LAU 2024 to NUTS 2024 table, for each 2024 commune's NUTS3 area;
-- Eurostat's NUTS 2024 classification, for the labels of BE335 and BE336.
+- Eurostat's NUTS 2024 classification, for Rule 2's NUTS3 membership and level
+  check, and the BE335 and BE336 labels;
+- the National Geographic Institute's 2025 commune file, exported from the ODWB
+  portal (dataset communes-gemeente-vintage-millesime-belgium), for each
+  commune's official language or language combination. It is NGI-IGN data
+  under CC BY 4.0, credited "© NGI-IGN, 2025, licence CC BY 4.0", not under
+  the repository's MIT licence. The export is a rendering of a query, so its
+  pinned URL keeps ``order_by=mun_code``. The unmodified copy in the repository
+  is ``packages/microcosm-build/tests/fixtures/be_ngi_communes_2025.csv``,
+  with its licence evidence in the provenance file beside it.
 
 The two Eurostat files are kept, with their URLs, under
 ``~/reviews/belgium-2026-10-12/transport-port/sources/eurostat-2026-11-22/``;
 Eurostat updates them in place, so a fresh download may not match the pins.
 
 Reading the NUTS 2024 sheet, ``nuts_labels`` refuses a Belgian code whose
-declared level is not its length less two. The builder then refuses unless
-the sources agree (``hierarchy_from_sources``, rules 1 to 7): the crosswalk
+declared level is not its length less two, and ``ngi_languages`` refuses an NGI
+header, row width or year it does not expect. The builder then refuses unless
+the sources agree (``hierarchy_from_sources``, rules 1 to 8): the crosswalk
 lists each 2024 code once, Eurostat lists each LAU once with a NUTS3 code of
 the pinned NUTS 2024 classification, and the classification lists each code
 once; the crosswalk maps exactly Eurostat's 2024 LAUs onto exactly Statbel's
 2025 communes; Statbel's three regions map one to one onto NUTS 2024 level 1,
-as 02000 BE2, 03000 BE3 and 04000 BE1; its province codes map onto level 2
-as ``PROVINCE_NUTS2`` pins them, 04000, the code of the 19 Brussels-Capital
+as 02000 BE2, 03000 BE3 and 04000 BE1; its province codes map onto level 2 as
+``PROVINCE_NUTS2`` pins them, 04000, the code of the 19 Brussels-Capital
 communes, which belong to no province, onto BE10, leaving out the commune
 46030, whose 2024 parts lie in BE21 and BE23 and whose province is pinned as
 40000; the communes whose 2024 parts span two NUTS3 areas are exactly 46029
 (BE234 and BE236), 46030 (BE211 and BE236) and 71072 (BE223 and BE224); the
-BE335 and BE336 labels equal their pins; and NUTS3
-BE336, "Bezirk Verviers — Deutschsprachige Gemeinschaft", holds exactly nine
-communes that are unchanged from 2024 to 2025. Those nine take the language
-region ``german``; every other commune takes its Statbel region's language
-region. That reading is inferred, as no pinned file states it: BE336's
-communes are the German-speaking Community's territory, that territory is the
-German language region, and each Region's territory is its language region or
-regions.
+BE335 and BE336 labels equal their pins; and NUTS3 BE336, "Bezirk Verviers —
+Deutschsprachige Gemeinschaft", holds exactly nine communes that are unchanged
+from 2024 to 2025. Rule 8 reads each commune's language region from NGI's
+``mun_off_language``, each value as a whole (``NGI_LANGUAGE``), and refuses
+unless NGI lists each Statbel commune once, with a value in that table, and
+every commune's region equals the one the other files give: ``german`` for the
+nine BE336 communes, and its Statbel region's language region for every other
+commune.
 
 ``--check`` compares the committed files' bytes with a fresh build and never
 writes.
@@ -90,6 +100,17 @@ SOURCES = {
         "sha256": "1c46016ce209e1cf61cfb66535374dba58851485a72006c6db72676d5dcd9623",
         "bytes": 399811,
         "url": "https://ec.europa.eu/eurostat/documents/345175/629341/NUTS2021-NUTS2024.xlsx",
+    },
+    "ngi-communes-2025": {
+        "file": "ngi_communes_2025.csv",
+        "sha256": "9aad1cb0239b962dde14d647f134dea187f8a34a534b90b536f256c7e695f29b",
+        "bytes": 25354,
+        "url": (
+            "https://www.odwb.be/api/explore/v2.1/catalog/datasets/"
+            "communes-gemeente-vintage-millesime-belgium/exports/csv?select=mun_code,"
+            "mun_off_language,year,mun_name_fr,mun_name_nl,mun_name_de"
+            "&refine=year:2025&order_by=mun_code&timezone=UTC&delimiter=%2C"
+        ),
     },
 }
 
@@ -139,6 +160,28 @@ LANGUAGE_BY_REGION = {
     "03000": "french",
     "04000": "brussels_bilingual",
 }
+NGI_HEADER = (
+    "mun_code",
+    "mun_off_language",
+    "year",
+    "mun_name_fr",
+    "mun_name_nl",
+    "mun_name_de",
+)
+# NGI's official language or language combination of each commune, as a whole
+# value, to its language region. Case matters: NL-FR is a Brussels-Capital
+# commune, NL-fr a Flemish commune with facilities for French speakers. The
+# lowercase part, a second language the dataset does not define, does not
+# change the region.
+NGI_LANGUAGE = {
+    "NL": "dutch",
+    "NL-fr": "dutch",
+    "FR": "french",
+    "FR-nl": "french",
+    "FR-de": "french",
+    "DE-fr": "german",
+    "NL-FR": "brussels_bilingual",
+}
 
 SYSTEM = "be-commune"
 LEVEL = "commune"
@@ -166,6 +209,7 @@ _ZIP = _pin("statbel-population-structure-2025")
 _CROSSWALK = _pin("statbel-nis-2025-commune-crosswalk")
 _LAU = _pin("eurostat-lau-2024-nuts-2024")
 _NUTS = _pin("eurostat-nuts-2021-2024")
+_NGI = _pin("ngi-communes-2025")
 _FACTS = (
     "Statbel registered population on 1 January 2025 by NIS 2025 commune, "
     "Chronicle record set "
@@ -208,16 +252,19 @@ COLUMNS = {
     "community_code": {
         "kind": "code",
         "source": (
-            "language region: german for the 9 communes in NUTS 2024 BE336 "
-            f"'{NUTS3_LABELS[GERMAN_NUTS3]}' (beside BE335 "
-            f"'{NUTS3_LABELS[FRENCH_VERVIERS_NUTS3]}') by {_LAU}#BE/NUTS3 via "
-            f"{_CROSSWALK}, labels {_NUTS}#NUTS2024; otherwise from "
-            f"{_ZIP}#CD_RGN_REFNIS ({_pairs(LANGUAGE_BY_REGION)}); "
-            "inferred, as no pinned file states it: "
-            "BE336's communes are the German-speaking Community's territory, that "
-            "territory is the German language region, and each Region's territory "
-            "is its language region or regions (Constitution art. 4 names the four "
-            "language regions)"
+            f"language region from {_NGI}#mun_off_language, the National "
+            "Geographic Institute's 2025 official language or language "
+            "combination of each commune (ODWB dataset "
+            "communes-gemeente-vintage-millesime-belgium; © NGI-IGN, 2025, "
+            "licence CC BY 4.0: https://creativecommons.org/licenses/by/4.0/), "
+            f"each value read as a whole: {_pairs(NGI_LANGUAGE)}; a lowercase "
+            "second language, which the dataset does not define, does not change "
+            "the region. The builder refuses the file unless german is exactly "
+            "the 9 communes in NUTS 2024 BE336 "
+            f"'{NUTS3_LABELS[GERMAN_NUTS3]}' by {_LAU}#BE/NUTS3 via "
+            f"{_CROSSWALK}, labels {_NUTS}#NUTS2024, and every other commune "
+            f"takes its {_ZIP}#CD_RGN_REFNIS region's language region "
+            f"({_pairs(LANGUAGE_BY_REGION)})"
         ),
         "vintage": "community_2025",
         "relation": "exact",
@@ -246,10 +293,12 @@ def _read_pinned(directory: Path, key: str) -> bytes:
 
 
 def read_sources(directory: Path) -> dict:
-    """Verify the four pinned files and parse them into plain mappings."""
+    """Verify the five pinned files and parse them into plain mappings."""
 
     import openpyxl
 
+    # NGI's file is the smallest, so it is verified and parsed first.
+    language = ngi_languages(_read_pinned(directory, "ngi-communes-2025"))
     statbel = []
     raw = _read_pinned(directory, "statbel-population-structure-2025")
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -284,7 +333,13 @@ def read_sources(directory: Path) -> dict:
         data_only=True,
     )
     labels = nuts_labels(list(book["NUTS2024"].iter_rows(values_only=True)))
-    return {"statbel": statbel, "crosswalk": crosswalk, "lau": lau, "labels": labels}
+    return {
+        "statbel": statbel,
+        "crosswalk": crosswalk,
+        "lau": lau,
+        "labels": labels,
+        "language": language,
+    }
 
 
 def lau_pairs(rows: list[tuple]) -> list[tuple[str, str]]:
@@ -327,6 +382,76 @@ def nuts_labels(rows: list[tuple]) -> list[tuple[str, str]]:
             )
         pairs.append((code, str(label)))
     return pairs
+
+
+def ngi_languages(data: bytes) -> list[tuple[str, str]]:
+    """Read (2025 commune, official language) pairs from NGI's 2025 export.
+
+    The export is UTF-8 with a byte order mark and CRLF line ends; the reader
+    takes either line end, with or without the mark, and refuses malformed CSV,
+    such as an unclosed quote, and any quote inside a field. Every row must have
+    the header's six fields and the year 2025.
+    """
+
+    text = data.decode("utf-8-sig")
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+    try:
+        rows = []
+        for row in reader:
+            # NGI's export holds no quote character, and csv's strict mode lets
+            # a bare quote inside an unquoted field through, so any quote left
+            # in a parsed field is refused.
+            if any('"' in field for field in row):
+                raise ValueError(
+                    f"NGI line {reader.line_num} has a quote inside a field."
+                )
+            rows.append(row)
+    except csv.Error as error:
+        raise ValueError(
+            f"NGI file is not valid CSV at line {reader.line_num}: {error}."
+        ) from error
+    if not rows or tuple(rows[0]) != NGI_HEADER:
+        raise ValueError(f"Unexpected NGI header {rows[0] if rows else None}.")
+    pairs = []
+    for row in rows[1:]:
+        if len(row) != len(NGI_HEADER):
+            raise ValueError(f"NGI row {row} has {len(row)} fields, not six.")
+        code, language, year, *_ = row
+        if year != "2025":
+            raise ValueError(f"NGI gives {code} the year {year!r}, not 2025.")
+        pairs.append((code, language))
+    return pairs
+
+
+def ngi_language_regions(
+    pairs: list[tuple[str, str]], inferred: dict[str, str]
+) -> dict[str, str]:
+    """Rule 8: each commune's language region from NGI's official language.
+
+    ``inferred`` is each commune's language region as the other pinned files
+    give it. NGI must list each of those communes once, with a value
+    ``NGI_LANGUAGE`` maps, and every mapped region must equal the inferred one.
+    """
+
+    languages = _unique(pairs, "Rule 8: NGI lists commune {} twice.")
+    if set(languages) != set(inferred):
+        missing = sorted(set(inferred) - set(languages))
+        extra = sorted(set(languages) - set(inferred))
+        raise ValueError(
+            f"Rule 8: NGI's communes differ from Statbel's (missing {missing}, "
+            f"extra {extra})."
+        )
+    unknown = sorted(set(languages.values()) - set(NGI_LANGUAGE))
+    if unknown:
+        raise ValueError(f"Rule 8: NGI gives languages {unknown} outside NGI_LANGUAGE.")
+    regions = {code: NGI_LANGUAGE[value] for code, value in languages.items()}
+    differ = sorted(code for code, value in regions.items() if value != inferred[code])
+    if differ:
+        raise ValueError(
+            f"Rule 8: NGI's language region differs for {differ} from BE336 and "
+            "Statbel's regions."
+        )
+    return regions
 
 
 def statbel_population(sources: dict) -> dict[str, int]:
@@ -439,13 +564,18 @@ def hierarchy_from_sources(sources: dict) -> dict[str, dict[str, str]]:
     # Rule 7: Statbel's three regions, each with its pinned NUTS1 code.
     if region != NUTS1_BY_REGION:
         raise ValueError(f"Rule 7: Statbel regions and NUTS1 {region} differ.")
+    # Rule 8: NGI's language region for each commune, which must equal the nine
+    # BE336 communes' german and every other commune's Statbel region reading.
+    inferred = {
+        commune: ("german" if commune in german else LANGUAGE_BY_REGION[statbel_region])
+        for commune, (_, statbel_region) in statbel.items()
+    }
+    language = ngi_language_regions(sources["language"], inferred)
     return {
         commune: {
             "province_nis": province,
             "region_nuts1": region[statbel_region],
-            "community_code": (
-                "german" if commune in german else LANGUAGE_BY_REGION[statbel_region]
-            ),
+            "community_code": language[commune],
         }
         for commune, (province, statbel_region) in sorted(statbel.items())
     }
