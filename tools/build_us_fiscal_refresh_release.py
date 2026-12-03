@@ -14964,6 +14964,9 @@ US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
     "us_population_structure_holdout": _StagedResultFile(
         "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
     ),
+    "us_snap_caseload_composition_holdout": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
     "us_snap_state_take_up": _StagedResultFile(
         "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
     ),

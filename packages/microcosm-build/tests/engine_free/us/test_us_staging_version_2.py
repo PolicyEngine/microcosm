@@ -517,7 +517,7 @@ def test_every_result_file_the_build_attaches_is_reviewed(builder) -> None:
     attached = _attached_result_file_names(builder)
     reviewed = getattr(builder, "US_STAGING_RESULT_FILES", {})
 
-    assert len(attached) == 20
+    assert len(attached) == 21
     assert attached == set(reviewed)
 
 
