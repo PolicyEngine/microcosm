@@ -16088,7 +16088,11 @@ class _ReleaseDryRun:
         cls,
         args: argparse.Namespace,
         argv: Sequence[str] | None,
+        *,
+        sample_checks: _SampleInformationalChecks | None = None,
     ) -> _ReleaseDryRun | None:
+        """Placeholder: ``sample_checks`` is not used yet."""
+
         global _ACTIVE_DRY_RUN
         _ACTIVE_DRY_RUN = None
         if args.dry_run_gates_report is None:

@@ -23013,12 +23013,26 @@ def test_a_sample_build_is_configured_for_its_sample_before_it_starts(
         )
     )
     assert explicit.maximum_microsim_batch_size == 2500
+    # route_a.sh's sample mode dry-runs the release's own arguments, which
+    # carry --sample-receipt, before it builds.
+    report = str(tmp_path / "report.json")
+    dry_run_argv = _sample_build_argv(
+        sampled_h5, receipt, out, "--dry-run-gates-report", report
+    )
+    assert _parse_refusal(builder, dry_run_argv, capsys) == ""
+    dry_run = builder._parse_args(dry_run_argv)
+    assert dry_run.sample == args.sample
+    assert dry_run.dry_run_gates_report == report
+    assert dry_run.target_surface == "national_state"
     refusals = (
         (("--maximum-microsim-batch-size", "3001"), "at most a third"),
         (("--maximum-microsim-batch-size", "0"), "at most a third"),
         (("--target-surface", "full"), "national_state"),
         (("--release-id", "populace-us-2024-candidate"), "'-sample-'"),
-        (("--dry-run-gates-report", str(tmp_path / "report.json")), "dry run"),
+        (
+            ("--dry-run-gates-report", report, "--evidence-release"),
+            "no tier certifies a sample build",
+        ),
     )
     for extra, message in refusals:
         with pytest.raises(SystemExit):

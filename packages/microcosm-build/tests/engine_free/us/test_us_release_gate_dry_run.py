@@ -2119,3 +2119,215 @@ def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> Non
     assert code == 64 and not report.exists()
     with pytest.raises(SystemExit):
         wrapper.main(["--json-out", str(report)])
+
+
+# ---------------------------------------------------------------------------
+# A dry run of a sample build (--sample-receipt)
+# ---------------------------------------------------------------------------
+
+#: The dry run's check groups that grade only checks a sample build records as
+#: information (US_SAMPLE_INFORMATIONAL_CHECKS).
+_SAMPLE_RECORDED_GROUPS = (
+    "qrf_tail_register",
+    "export_input_mass",
+    "degenerate_input_register",
+    "ecps_parity_register",
+    "input_coverage_register",
+    "zero_support_preview",
+)
+
+
+def _sample_dry_run_checks(
+    builder, tail_frame, monkeypatch, *, sample, early=(), pre_solve_gates=None
+):
+    """The stop point's check assembly with every recorded check failing.
+
+    The SPM-composition and stored-input checks are stubbed clean, so a
+    failure left in the report comes from the gates passed in.
+    """
+
+    monkeypatch.setattr(builder, "_engine_input_variables", lambda: ("estate_income",))
+    monkeypatch.setattr(builder, "PolicyEngineUSEngine", lambda: None)
+    monkeypatch.setattr(
+        builder,
+        "us_release_input_coverage_gate",
+        lambda frame, engine: GateResult(
+            name="us_release_input_coverage",
+            passed=False,
+            failures=("estate_income: coverage fixture",),
+        ),
+    )
+    monkeypatch.setattr(
+        builder, "_spm_composition_gate_failures", lambda frame, stage: ([], {})
+    )
+    monkeypatch.setattr(
+        builder, "_stored_input_gate_failures", lambda frame, stage: ([], {})
+    )
+    args = builder._parse_args(
+        [
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            "unused-out",
+            "--dense-default-dataset",
+            "--dry-run-gates-report",
+            "r.json",
+        ]
+    )
+    args.sample = sample
+    return builder._release_dry_run_checks(
+        args,
+        margins=dry.DryRunMargins(),
+        support_fixed=True,
+        base_frame=tail_frame,
+        target_specs=[
+            TargetSpec(
+                name="estate_amount",
+                entity="person",
+                measure="estate_income",
+                value=1e9,
+                source="fixture",
+            )
+        ],
+        early_terminal_gate_failures=list(early),
+        pre_solve_gates={
+            "reported_coverage_vintage_gate": GateResult(
+                name="reported_coverage_vintage",
+                passed=False,
+                failures=("vintage fixture",),
+                details={"vintages": {}},
+            ),
+            **(pre_solve_gates or {}),
+        },
+        input_mass_reference_gate=GateResult(
+            name="input_mass_reference", passed=False, failures=("mass fixture",)
+        ),
+        degenerate_input_gate=GateResult(
+            name="degenerate_input_signal",
+            passed=False,
+            failures=("degenerate fixture",),
+            details={
+                "reviewed_exclusions": {},
+                "stale_exclusions": [],
+                "dormant_exclusions": sorted(
+                    builder.US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS
+                ),
+                "default_valued_columns": {},
+            },
+        ),
+        ecps_parity_gate=GateResult(
+            name="parity", passed=False, failures=("parity fixture",)
+        ),
+    )
+
+
+def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
+    builder, tail_frame, monkeypatch
+) -> None:
+    """A sample build records 35 checks as information instead of failing on
+    them; its dry run still grades them and keeps every verdict and line, but
+    marks them SKIPPED, so its exit code reflects only the checks that fail a
+    sample build."""
+
+    full = {
+        check.name: check
+        for check in _sample_dry_run_checks(
+            builder, tail_frame, monkeypatch, sample=None
+        )
+    }
+    sampled_checks = _sample_dry_run_checks(
+        builder, tail_frame, monkeypatch, sample={"households": 3000}
+    )
+    sampled = {check.name: check for check in sampled_checks}
+
+    assert PreflightReport(checks=tuple(full.values())).exit_code == 1
+    assert PreflightReport(checks=tuple(sampled_checks)).exit_code == 0
+    for name in _SAMPLE_RECORDED_GROUPS:
+        assert sampled[name].status == "SKIPPED", name
+        assert sampled[name].failures == full[name].failures, name
+        assert sampled[name].at_risks == full[name].at_risks, name
+        assert sampled[name].details["sample_build"]["graded_status"] == (
+            full[name].status
+        ), name
+    for name in ("stored_inputs", "spm_composition", "not_previewable"):
+        assert sampled[name] == full[name], name
+    # The pre-solve group mixes the two: the reported-coverage vintage and
+    # input-mass reference lines move to a group of their own.
+    assert full["pre_solve_battery"].status == "FAIL"
+    assert sampled["pre_solve_battery"].status == "PASS"
+    recorded_pre_solve = sampled["pre_solve_battery_recorded_on_sample"]
+    assert recorded_pre_solve.status == "SKIPPED"
+    assert recorded_pre_solve.failures == full["pre_solve_battery"].failures
+    assert recorded_pre_solve.details["sample_build"]["graded_status"] == "FAIL"
+    assert sampled["export_signal_regrades"].status == "PASS"
+    assert sampled["export_signal_regrades_recorded_on_sample"].status == "SKIPPED"
+
+
+def test_a_sample_dry_run_fails_on_the_checks_a_sample_build_fails_on(
+    builder, tail_frame, monkeypatch
+) -> None:
+    """Every check outside the recorded 35 counts in a sample build's dry run
+    as in a full build's."""
+
+    early = ["Retirement-distribution signal failed: fixture early failure"]
+    checks = _sample_dry_run_checks(
+        builder,
+        tail_frame,
+        monkeypatch,
+        sample={"households": 3000},
+        early=early,
+        pre_solve_gates={
+            "pregnancy_gate": GateResult(
+                name="pregnancy", passed=False, failures=("band fixture",)
+            )
+        },
+    )
+    by_name = {check.name: check for check in checks}
+
+    assert PreflightReport(checks=tuple(checks)).exit_code == 1
+    assert by_name["pre_solve_battery"].status == "FAIL"
+    assert by_name["pre_solve_battery"].failures == (
+        early[0],
+        "Pregnancy signal failed: band fixture",
+    )
+
+
+def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
+    builder, monkeypatch
+) -> None:
+    """The report's inputs name the sample, and the checks the build recorded
+    before the dry run's stop point with their verdicts and lines."""
+
+    monkeypatch.setattr(builder, "_ACTIVE_DRY_RUN", None)
+    args = builder._parse_args(
+        [
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            "unused-out",
+            "--dry-run-gates-report",
+            "r.json",
+        ]
+    )
+    recorded = builder._SampleInformationalChecks(enabled=True)
+    recorded.fails(
+        "us_national_qbi_inputs",
+        GateResult(name="qbi_inputs", passed=False, failures=("qbi fixture",)),
+    )
+    args.sample = {"households": 3000, "fraction": 0.05}
+    dry_run = builder._ReleaseDryRun.start(args, [], sample_checks=recorded)
+
+    inputs = dry_run.inputs()
+
+    assert "sample" in inputs
+    sample = inputs["sample"]
+    assert sample["households"] == 3000
+    assert sample["fraction"] == 0.05
+    qbi = sample["informational_checks"]["checks"]["us_national_qbi_inputs"]
+    assert qbi["passed"] is False
+    assert qbi["failures"] == ["qbi fixture"]
+    args.sample = None
+    full = builder._ReleaseDryRun.start(
+        args, [], sample_checks=builder._SampleInformationalChecks(enabled=False)
+    )
+    assert "sample" not in full.inputs()
