@@ -63,14 +63,17 @@ with `agent-secret get microcosm/uk-gate-signing-key-team maxghenis`, and
    `packages/microcosm-build/src/microcosm/build/uk/hmrc_ready_reckoner_reforms.json`,
    each simulated on the candidate in the pinned policyengine-uk, written to
    `national/reform_validation.json` beside HMRC's figures for 2026-27; run
-   again only when that file is missing, incomplete or scored on another
-   candidate. It takes one simulation of the national file for current law
-   and one for each reform, one at a time
-8. certify (before any gate runs, the certifier checks the spine's geography
+   again only when that file is missing, incomplete, scored on another
+   candidate or for another release. It simulates current law and then each
+   reform, one after another; policyengine-uk builds its own current-law
+   simulation inside each reformed one, so the step loads the national file
+   fifteen times and holds up to three copies of its arrays at once, one
+   more than scoring
+8. certify (before any check runs, the certifier checks the spine's geography
    binding, recomputes its area definition from the three conditioned
    supports the spine read, holds its recorded resource and stage artifact
    pins to the checkout's package, and refuses a reform validation that is
-   missing or incomplete)
+   missing, incomplete or for another candidate or release)
 9. stage-1 comparison, against the reference (`--previous-h5` names another
    file)
 10. assemble (the release carries `reform_validation.json`, which publication

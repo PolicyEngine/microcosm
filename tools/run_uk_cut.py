@@ -1183,7 +1183,7 @@ def reform_validation_done(paths: CutPaths) -> tuple[bool, str]:
     if payload is None:
         return False, "no reform validation"
     failures = uk_reform_validation_failures(
-        payload, dataset_sha256=candidate_sha256(paths)
+        payload, dataset_sha256=candidate_sha256(paths), release_id=RELEASE_ID
     )
     if failures:
         return False, failures[0]

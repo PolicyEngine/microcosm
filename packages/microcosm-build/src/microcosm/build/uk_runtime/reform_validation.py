@@ -19,8 +19,8 @@ were scored on, by name and digest. Every UK reform is out of sample: no
 build calibrates to these figures.
 
 :func:`uk_reform_validation_failures` is the one completeness check: the
-cut runner reads it to decide whether the step is done, the reform
-validation command refuses to write a file that fails it, and the
+national build runner (``tools/run_uk_cut.py``) reads it to decide whether
+the step is done, the reform validation command refuses to write a file that fails it, and the
 certification refuses a build whose file fails it. No difference between a
 simulated effect and HMRC's figure refuses a build; the comparison is
 published, as the US one is.
@@ -99,7 +99,8 @@ class UKReformSpec:
 
 
 #: Weighted totals of the reforms' measures, by measure name, on the file
-#: being scored: under the given reform, or under current law for None.
+#: being scored: under the given reform (at least its own measure), or under
+#: current law for None (every configured measure).
 UKReformSimulate = Callable[[UKReformSpec | None], Mapping[str, float]]
 
 
@@ -285,15 +286,17 @@ def uk_reform_validation_failures(
     payload: object,
     *,
     dataset_sha256: str,
+    release_id: str,
     specs: Sequence[UKReformSpec] | None = None,
 ) -> list[str]:
     """Why ``payload`` is not a complete reform validation of the dataset.
 
-    Complete means: schema 1, the UK's, scored on the file whose digest is
-    ``dataset_sha256``, every reform simulated, and every configured reform
-    listed once, no other, each with a finite simulated budget effect and
-    the configured official figure. An empty list means complete; nothing
-    here compares an effect with its official figure.
+    Complete means: schema 1, the UK's, for the release ``release_id``,
+    scored on the file whose digest is ``dataset_sha256``, every reform
+    simulated, and every configured reform listed once, no other, each with
+    a finite simulated budget effect and the configured official figure. An
+    empty list means complete; nothing here compares an effect with its
+    official figure. Any JSON value gets reasons, never an exception.
     """
 
     file = UK_REFORM_VALIDATION_FILENAME
@@ -309,6 +312,10 @@ def uk_reform_validation_failures(
         )
     if payload.get("country") != "uk":
         failures.append(f"{file} country must be 'uk', got {payload.get('country')!r}.")
+    if payload.get("release_id") != release_id:
+        failures.append(
+            f"{file} is for release {payload.get('release_id')!r}, not {release_id!r}."
+        )
     scored = _nested(payload, "dataset", "sha256")
     if scored != dataset_sha256:
         failures.append(
@@ -324,13 +331,21 @@ def uk_reform_validation_failures(
     if not isinstance(rows, list):
         failures.append(f"{file} reforms is not a list.")
         return failures
-    by_id: dict[object, Mapping] = {}
-    for row in rows:
-        reform_id = row.get("id") if isinstance(row, Mapping) else None
+    by_id: dict[str, Mapping] = {}
+    for position, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            failures.append(f"{file} reform {position} is not an object.")
+            continue
+        reform_id = row.get("id")
+        if not isinstance(reform_id, str):
+            failures.append(
+                f"{file} reform {position}'s id {reform_id!r} is not a string."
+            )
+            continue
         if reform_id in by_id:
             failures.append(f"{file} lists reform {reform_id!r} more than once.")
             continue
-        by_id[reform_id] = row if isinstance(row, Mapping) else {}
+        by_id[reform_id] = row
     known = {spec.id for spec in configured}
     unconfigured = sorted(
         repr(reform_id) for reform_id in by_id if reform_id not in known
@@ -423,11 +438,19 @@ def uk_reform_validation_simulator(
 ) -> UKReformSimulate:
     """Simulate ``dataset`` in the pinned policyengine-uk, as users load it.
 
-    Each call builds one simulation of the file, under the reform or under
-    current law, reads the weighted totals of every configured measure for
-    the scored year and releases the simulation before returning, so no two
-    simulations of a national file are held at once. Each is built where
-    policyengine-uk runs its whole rebalancing loop, as a release is scored.
+    Each call builds a simulation of the file, under the reform or under
+    current law, reads the weighted totals for the scored year (every
+    configured measure under current law, the reform's own measure under a
+    reform) and releases the simulation before returning. Each is built
+    where policyengine-uk runs its whole rebalancing loop, as a release is
+    scored.
+
+    Memory and time: policyengine-uk 2.180.0 keeps a full copy of the
+    file's arrays in every current-law simulation, and a reformed
+    simulation also builds its own current-law simulation of the file. So
+    the seven reforms and current law take fifteen loads of the file, and
+    while a reformed simulation is alive about three copies of its arrays
+    are held, one more than release scoring holds.
     """
 
     from policyengine_uk import CountryTaxBenefitSystem, Microsimulation
@@ -444,6 +467,7 @@ def uk_reform_validation_simulator(
 
     def simulate(spec: UKReformSpec | None) -> dict[str, float]:
         reform = None if spec is None else uk_reform(spec, current_law)
+        read = measures if spec is None else (spec.measure,)
         with uk_whole_rebalancing_years():
             simulation = Microsimulation(dataset=str(dataset), reform=reform)
         try:
@@ -451,7 +475,7 @@ def uk_reform_validation_simulator(
                 measure: float(
                     simulation.calculate(measure, UK_REFORM_VALIDATION_PERIOD).sum()
                 )
-                for measure in measures
+                for measure in read
             }
         finally:
             del simulation

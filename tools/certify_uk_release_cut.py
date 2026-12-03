@@ -386,12 +386,14 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
     # spine's recorded resource and stage artifact pins, and its area
     # definition, recomputed from the conditioned supports (microcosm#931).
     _verify_spine_package(sidecar, args)
-    # The reform validation, also before any gate: the composer checks it
-    # again and records it, but a candidate whose reforms were not all
-    # scored on it must not cost the release-cut battery first.
+    # The reform validation, also before the release checks run: the
+    # composer checks it again and records it, but a candidate whose reforms
+    # were not all scored on it must not cost those checks first.
     try:
         uk_reform_validation_record(
-            args.reform_validation_json, candidate_sha256=args.candidate_sha256
+            args.reform_validation_json,
+            candidate_sha256=args.candidate_sha256,
+            release_id=args.release_id,
         )
     except UKReleaseCertificationError as refused:
         raise SystemExit(f"error: {refused}") from refused

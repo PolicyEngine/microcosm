@@ -329,7 +329,7 @@ baseline build (`_check_uk_certification_since_baseline`). The
 ids of the reforms it scored: HMRC's ready-reckoner changes, each simulated on
 the candidate beside HMRC's figure, in the US file's schema 1. The certifier
 refuses a candidate whose reform validation is missing, was scored on another
-file, or lacks a configured reform or a finite effect
+file, names another release, or lacks a configured reform or a finite effect
 (`uk_reform_validation_record` in
 `microcosm.build.uk_runtime.release_certification`); no difference between an
 effect and HMRC's figure refuses one. The `parts` number

@@ -518,7 +518,9 @@ def compose_uk_release_certification(
             "cut cannot be certified against its own build."
         )
     reform_validation = uk_reform_validation_record(
-        reform_validation_path, candidate_sha256=candidate_sha256
+        reform_validation_path,
+        candidate_sha256=candidate_sha256,
+        release_id=release_id,
     )
     parts_raw = {
         "spine": _load_part(spine_report_path),
@@ -1217,11 +1219,14 @@ def _manifest_digests(manifest: GatesManifest) -> dict[str, str]:
     }
 
 
-def uk_reform_validation_record(path: Path, *, candidate_sha256: str) -> dict[str, Any]:
+def uk_reform_validation_record(
+    path: Path, *, candidate_sha256: str, release_id: str
+) -> dict[str, Any]:
     """The certification's record of the reform validation at ``path``.
 
     Refuses a file that is missing, is not JSON, or is not a complete reform
-    validation of the candidate whose digest is ``candidate_sha256``
+    validation, for the release ``release_id``, of the candidate whose
+    digest is ``candidate_sha256``
     (:func:`~microcosm.build.uk_runtime.reform_validation.uk_reform_validation_failures`):
     every configured HMRC ready-reckoner change scored on it, each with a
     finite simulated effect beside its official figure. The record names the
@@ -1237,8 +1242,9 @@ def uk_reform_validation_record(path: Path, *, candidate_sha256: str) -> dict[st
         raw = Path(path).read_bytes()
     except FileNotFoundError as missing:
         raise UKReleaseCertificationError(
-            f"The reform validation {path} is missing; the cut's "
-            "reform-validation step writes it (tools/validate_uk_reforms.py)."
+            f"The reform validation {path} is missing; the national build "
+            "runner's reform-validation step writes it "
+            "(tools/validate_uk_reforms.py)."
         ) from missing
     try:
         payload = json.loads(raw)
@@ -1246,7 +1252,9 @@ def uk_reform_validation_record(path: Path, *, candidate_sha256: str) -> dict[st
         raise UKReleaseCertificationError(
             f"The reform validation {path} is not JSON: {malformed}"
         ) from malformed
-    failures = uk_reform_validation_failures(payload, dataset_sha256=candidate_sha256)
+    failures = uk_reform_validation_failures(
+        payload, dataset_sha256=candidate_sha256, release_id=release_id
+    )
     if failures:
         raise UKReleaseCertificationError(
             "The reform validation is not complete for this candidate: "

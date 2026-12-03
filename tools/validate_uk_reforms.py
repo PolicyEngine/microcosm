@@ -1,11 +1,12 @@
 """Score the UK reform validation on a national candidate.
 
-The reform validation step of the UK national cut (``tools/run_uk_cut.py``):
-it checks the candidate against its pinned digest, simulates the file in the
-pinned policyengine-uk under current law and under each configured HMRC
-ready-reckoner change (``microcosm/build/uk/hmrc_ready_reckoner_reforms.json``),
-and writes ``reform_validation.json`` with each simulated budget effect beside
-HMRC's figure (:mod:`microcosm.build.uk_runtime.reform_validation`). The
+The reform validation step of the UK national build runner
+(``tools/run_uk_cut.py``): it checks the candidate against its pinned digest,
+simulates the file in the pinned policyengine-uk under current law and under
+each configured HMRC ready-reckoner change
+(``microcosm/build/uk/hmrc_ready_reckoner_reforms.json``), and writes
+``reform_validation.json`` with each simulated budget effect beside HMRC's
+figure (:mod:`microcosm.build.uk_runtime.reform_validation`). The
 certifier refuses the candidate unless that file is complete; the assembler
 copies it into the release, and publication hands it to the collector.
 
@@ -74,7 +75,7 @@ def main(
         dataset_sha256=measured,
     )
     failures = uk_reform_validation_failures(
-        payload, dataset_sha256=measured, specs=specs
+        payload, dataset_sha256=measured, release_id=args.release_id, specs=specs
     )
     if failures:
         raise SystemExit(
@@ -110,7 +111,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--release-id",
         required=True,
-        help="The release the candidate is cut for, recorded in the file.",
+        help="The release the candidate is built for, recorded in the file.",
     )
     parser.add_argument(
         "--output-json",
