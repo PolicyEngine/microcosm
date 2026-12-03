@@ -1,11 +1,11 @@
 {
   "source_fact_feed": "chronicle-uk-15040ea-consumer-facts",
   "target_period": 2025,
-  "candidate_count": 1751,
-  "contract_target_count": 595,
-  "active_reference_count": 1714,
+  "candidate_count": 1753,
+  "contract_target_count": 597,
+  "active_reference_count": 1716,
   "status_counts": {
-    "active": 1714,
+    "active": 1716,
     "signed_excluded": 37
   },
   "geography_pins": {
@@ -186,6 +186,14 @@
       "geography_id": "S92000003"
     },
     "hmrc.pris.expenses.scotland": {
+      "geography_level": "country",
+      "geography_id": "S92000003"
+    },
+    "hmrc.spi_scotland_property.taxpayers": {
+      "geography_level": "country",
+      "geography_id": "S92000003"
+    },
+    "hmrc.spi_scotland_property.amount": {
       "geography_level": "country",
       "geography_id": "S92000003"
     },
@@ -7145,6 +7153,22 @@
       "index": "policyengine_uk_parameter:gov.economic_assumptions.indices.obr.per_capita.gdp",
       "factor": "1.04619858745326",
       "value_before_uprating": "1290000000.0"
+    },
+    {
+      "name": "hmrc.spi_scotland_property.taxpayers",
+      "from": "2023",
+      "to": "2025",
+      "index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "factor": "1.07629427792916",
+      "value_before_uprating": "134100.0"
+    },
+    {
+      "name": "hmrc.spi_scotland_property.amount",
+      "from": "2023",
+      "to": "2025",
+      "index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "factor": "1.13398692810458",
+      "value_before_uprating": "1344000000.0"
     },
     {
       "name": "hmrc.scottish_income_tax.nsnd_outturn",
@@ -15424,6 +15448,46 @@
             "index": "policyengine_uk_parameter:gov.economic_assumptions.indices.obr.per_capita.gdp",
             "factor": "1.04619858745326",
             "value_before_uprating": "1290000000.0"
+          }
+        }
+      ]
+    },
+    "hmrc.spi_scotland_property.taxpayers": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "hmrc.spi_scotland_property.taxpayers",
+          "status": "active",
+          "matched_fact_count_overall": 2,
+          "matched_fact_count_at_or_before_period": 2,
+          "resolved_period": 2025,
+          "resolved_value": 144331.06267029973,
+          "resolved_fact_period": "2023",
+          "resolved_fact_key": "ledger_aggregate_fact_v2_96adef83d296badaed3ebcd6",
+          "uprating": {
+            "index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+            "factor": "1.07629427792916",
+            "value_before_uprating": "134100.0"
+          }
+        }
+      ]
+    },
+    "hmrc.spi_scotland_property.amount": {
+      "status": "active",
+      "candidates": [
+        {
+          "name": "hmrc.spi_scotland_property.amount",
+          "status": "active",
+          "matched_fact_count_overall": 2,
+          "matched_fact_count_at_or_before_period": 2,
+          "resolved_period": 2025,
+          "resolved_value": 1524078431.372549,
+          "resolved_fact_period": "2023",
+          "resolved_fact_key": "ledger_aggregate_fact_v2_25aabda85670029e3a033042",
+          "uprating": {
+            "index": "hmrc.itl_2026.total_income_growth_all_bands",
+            "factor": "1.13398692810458",
+            "value_before_uprating": "1344000000.0"
           }
         }
       ]

@@ -1,11 +1,11 @@
 {
- "compiled_count": 1714,
+ "compiled_count": 1716,
  "counts_by_kind": {
   "calibration_drift": 564,
   "fixture_only": 44,
-  "ledger_only": 1121
+  "ledger_only": 1123
  },
- "difference_count": 1729,
+ "difference_count": 1731,
  "differences": [
   {
    "fixture_value": 1608000.0,
@@ -6306,6 +6306,20 @@
    "name": "hmrc.spi_region.total_income_by_region_70000_100000@W92000004",
    "period": 2025,
    "reason": "Coverage the incumbent lacks (PolicyEngine/chronicle#280 lane, María's ruling of 2026-09-22 that the regions bind uprated): the SPI 2023-24 Table 3.11 Income Tax payers, total income and Income Tax liabilities by ten regional total-income bands, one row per region-tier area (microcosm#905), each moved to the 2025 calibration year by HMRC's projected growth for the same measure in the Table 2.5 band(s) the regional band spans; the incumbent registry has no regional SPI band metric (chronicle#282)."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 1524078431.372549,
+   "name": "hmrc.spi_scotland_property.amount",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 144331.06267029973,
+   "name": "hmrc.spi_scotland_property.taxpayers",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
   },
   {
    "kind": "ledger_only",

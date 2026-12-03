@@ -145,7 +145,8 @@ _TEST_PATHS = paths_for("microcosm-build")
 # England's PIP cases aged 16 to 24 at each component's enhanced rate, three
 # checks held out of the solve, and DWP's young people with the UC health
 # element in England and Wales (Table 28), bound
-ACTIVE_REFERENCE_COUNT = 1714
+# microcosm#1868: + 2, Scottish taxpayers' property income, count and amount.
+ACTIVE_REFERENCE_COUNT = 1716
 REGION_TIER_LEVEL = {code: level for level, code in UK_REGION_TIER}
 
 
