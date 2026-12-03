@@ -498,19 +498,25 @@ def _another_candidate(payload: dict) -> None:
     payload["dataset"]["sha256"] = "0" * 64
 
 
+def _another_release(payload: dict) -> None:
+    payload["release_id"] = "another-release"
+
+
 @pytest.mark.parametrize(
     ("reform_validation", "named"),
     [
         (_drop_the_vat_reform, "uk_vat_standard_rate_plus_1pp"),
         (_another_candidate, "0" * 64),
+        (_another_release, "another-release"),
     ],
 )
 def test_certifier_refuses_an_incomplete_reform_validation_before_any_gate(
     monkeypatch, tmp_path: Path, reform_validation, named
 ) -> None:
-    """A reform validation that is missing a configured reform, or that was
-    scored on another file, is refused with the inputs, before the Ledger
-    read: no release-cut battery runs and no signed report is written."""
+    """A reform validation that is missing a configured reform, was scored
+    on another file or names another release is refused with the inputs,
+    before the Ledger read: no release check runs and no signed report is
+    written."""
     with pytest.raises(SystemExit) as refused:
         _certify_bound_inputs(
             tmp_path,

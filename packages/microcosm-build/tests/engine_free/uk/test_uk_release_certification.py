@@ -386,6 +386,10 @@ def _out_of_sample_skipped(payload: dict) -> None:
     payload["out_of_sample_simulated"] = False
 
 
+def _for_another_release(payload: dict) -> None:
+    payload["release_id"] = "another-release"
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -393,6 +397,7 @@ def _out_of_sample_skipped(payload: dict) -> None:
         (_without_an_effect, "no finite simulated budget effect"),
         (_on_another_dataset, "0" * 64),
         (_out_of_sample_skipped, "out_of_sample_simulated"),
+        (_for_another_release, "another-release"),
     ],
 )
 def test_compose_refuses_an_incomplete_reform_validation(

@@ -1136,6 +1136,18 @@ def test_a_reform_validation_of_another_candidate_is_not_done(tmp_path):
     assert not done and "0" * 64 in detail
 
 
+def test_a_reform_validation_of_another_release_is_not_done(tmp_path):
+    runner, _ = _runner(tmp_path)
+    _through_the_score(runner)
+    write_complete_uk_reform_validation(
+        runner.paths.reform_validation,
+        dataset_sha256=_sha(b"candidate"),
+        release_id="another-release",
+    )
+    done, detail = cut.reform_validation_done(runner.paths)
+    assert not done and "another-release" in detail
+
+
 def test_a_reform_validation_that_stays_incomplete_stops_the_cut(tmp_path):
     runner, fake = _runner(tmp_path)
     _through_the_score(runner)
@@ -1158,7 +1170,7 @@ def test_a_certification_of_another_reform_validation_is_not_done(tmp_path):
     write_complete_uk_reform_validation(
         runner.paths.reform_validation,
         dataset_sha256=_sha(b"candidate"),
-        release_id="another-release",
+        dataset_filename="renamed.h5",
     )
     assert cut.reform_validation_done(runner.paths)[0]
     assert cut.certify_done(runner.paths) == (

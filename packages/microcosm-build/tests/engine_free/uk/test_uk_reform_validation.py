@@ -32,6 +32,7 @@ from test_support.microcosm_build.uk_reform_validation import (
 from tools import validate_uk_reforms
 
 DATASET_SHA256 = "a" * 64
+RELEASE_ID = "microcosm-uk-2024-25-national"
 
 #: HMRC's June 2025 ready reckoner, 2026-27, signed as a budget effect:
 #: positive raises revenue, negative costs it. HMRC prints magnitudes; the
@@ -51,7 +52,12 @@ HMRC_2026_27 = {
     ),
     "uk_additional_rate_plus_1p": (
         "Increase additional rate by 1p (yield)",
-        {"gov.hmrc.income_tax.rates.uk[2].rate": 0.01},
+        # The rUK scale's fourth band, from £10m, is held at the additional
+        # rate in current law: HMRC's change raises it too.
+        {
+            "gov.hmrc.income_tax.rates.uk[2].rate": 0.01,
+            "gov.hmrc.income_tax.rates.uk[3].rate": 0.01,
+        },
         "income_tax",
         1.45e8,
     ),
@@ -151,7 +157,12 @@ def test_current_law_is_simulated_once_and_each_reform_once():
 
 def test_a_complete_file_has_no_failures():
     payload = complete_uk_reform_validation(dataset_sha256=DATASET_SHA256)
-    assert uk_reform_validation_failures(payload, dataset_sha256=DATASET_SHA256) == []
+    assert (
+        uk_reform_validation_failures(
+            payload, dataset_sha256=DATASET_SHA256, release_id=RELEASE_ID
+        )
+        == []
+    )
 
 
 def _drop_a_reform(payload):
@@ -194,6 +205,22 @@ def _a_repeated_reform(payload):
     payload["reforms"].append(payload["reforms"][0])
 
 
+def _another_release(payload):
+    payload["release_id"] = "another-release"
+
+
+def _a_list_for_an_id(payload):
+    payload["reforms"][0]["id"] = ["uk_basic_rate_plus_1p"]
+
+
+def _an_object_for_an_id(payload):
+    payload["reforms"][0]["id"] = {"id": "uk_basic_rate_plus_1p"}
+
+
+def _a_row_that_is_not_an_object(payload):
+    payload["reforms"].append("uk_basic_rate_plus_1p")
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -207,17 +234,25 @@ def _a_repeated_reform(payload):
         (_another_schema, "schema_version"),
         (_an_unconfigured_reform, "uk_unknown"),
         (_a_repeated_reform, "more than once"),
+        (_another_release, "another-release"),
+        (_a_list_for_an_id, "not a string"),
+        (_an_object_for_an_id, "not a string"),
+        (_a_row_that_is_not_an_object, "not an object"),
     ],
 )
 def test_an_incomplete_file_names_what_is_missing(change, message):
     payload = complete_uk_reform_validation(dataset_sha256=DATASET_SHA256)
     change(payload)
-    failures = uk_reform_validation_failures(payload, dataset_sha256=DATASET_SHA256)
+    failures = uk_reform_validation_failures(
+        payload, dataset_sha256=DATASET_SHA256, release_id=RELEASE_ID
+    )
     assert any(message in failure for failure in failures), failures
 
 
 def test_a_file_that_is_not_an_object_is_incomplete():
-    assert uk_reform_validation_failures([], dataset_sha256=DATASET_SHA256)
+    assert uk_reform_validation_failures(
+        [], dataset_sha256=DATASET_SHA256, release_id=RELEASE_ID
+    )
 
 
 def test_the_written_file_refuses_a_non_finite_number(tmp_path):
@@ -266,7 +301,12 @@ def test_the_command_writes_a_complete_file_for_the_candidate(tmp_path, capsys):
     assert opened == [candidate]
     payload = json.loads(output.read_text())
     assert payload["dataset"] == {"filename": candidate.name, "sha256": sha}
-    assert uk_reform_validation_failures(payload, dataset_sha256=sha) == []
+    assert (
+        uk_reform_validation_failures(
+            payload, dataset_sha256=sha, release_id=RELEASE_ID
+        )
+        == []
+    )
     assert "uk_vat_standard_rate_plus_1pp" in capsys.readouterr().out
 
 
