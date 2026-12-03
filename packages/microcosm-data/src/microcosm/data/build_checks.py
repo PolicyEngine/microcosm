@@ -248,7 +248,7 @@ def staging_failure(release_dir: Path | str, *, override: bool = True) -> str | 
     if not staging_undelivered(release_dir):
         return None
     remedy = _remedy(
-        "Build it again (or, where a certification's own uploads never "
+        "Build it again (or, where a US certification's own uploads never "
         "arrived, certify it again) with staging reaching its repository",
         ALLOW_MISSING_STAGING,
         override=override,
@@ -303,6 +303,10 @@ def complete_build_checks(
     Raises:
         ReleaseContractError: If a check refuses the build; nothing is
             recorded then.
+        ValueError: If ``command`` is empty, or the build manifest names no
+            build for the record to name.
+        OSError: If the build manifest or the checksum ledger cannot be
+            read or written.
     """
     release_dir = Path(release_dir)
     if not command:

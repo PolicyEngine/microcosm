@@ -159,10 +159,14 @@ build, the command and the override flags it was given. US certification
 stage, the US annual assembler, the UK national and dense assemblers and the
 spec-driven assembler call it. For a build that carries the record,
 `prepare_build_folder_release` passes `data_checks=False`: the contract skips
-the US critical-target fit, the US stored-input evidence and source-coverage
-checks, and a local-area release's check results in `gate_summary.json`, and
-still checks the required files, both manifests and their agreement, and each
-file's SHA-256. A build without the record, made before builds recorded their
+the US critical-target fit, the US stored-input evidence check (with the
+two manifests' agreement on the `gate_evidence` and `stored_inputs` blocks it
+reads, and the build manifest's policyengine-us runtime against the built-with
+engine), the US source-coverage checks, and a local-area release's check
+results in `gate_summary.json`. It still checks the required files, both
+manifests and the rest of their agreement, and each file's SHA-256. Every one
+of those data checks is a US or local-area check, so a UK national or BE
+build gets its whole contract at publication either way. A build without the record, made before builds recorded their
 checks, gets the whole contract at publication. A source enrichment, a
 compatibility recertification and a UK dense release run their own contracts
 in full either way.

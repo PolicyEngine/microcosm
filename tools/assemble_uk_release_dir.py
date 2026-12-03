@@ -6,8 +6,9 @@ copies the signed evidence byte-for-byte, and runs the build checks on the
 finished release directory before printing its publication and promotion
 commands: a run whose progress uploads never reached the staging repository
 is refused unless ``--allow-missing-staging`` says to go on, the release
-contract runs, data checks included, and the build manifest records that they
-did, so upload runs the contract's upload checks only.
+contract runs, and the build manifest records that they did, with the
+override if given. Upload still runs the whole contract: the checks it leaves
+to a build that recorded its own are all US or local-area checks.
 
 The national release publishes each build into its own folder,
 ``releases/microcosm-uk-2024-25-national/<build>/``, through the emitter.

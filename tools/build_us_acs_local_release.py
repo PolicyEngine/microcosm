@@ -8783,7 +8783,9 @@ def do_package(args) -> dict:
     # The release contract runs here, its data checks included (the check
     # results in gate_summary.json, the stored inputs and the SPM measurement),
     # and the build manifest records that it did, so upload runs the upload
-    # checks only. A refusal leaves no package result and no publish commands.
+    # checks only. A refusal leaves no package result and no publish commands;
+    # the release directory stays, without the record, so upload refuses it
+    # too, and it must be removed before the stage runs again into this --out.
     for contract_warning in build_checks.complete_build_checks(
         release_dir,
         command="tools/build_us_acs_local_release.py",

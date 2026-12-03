@@ -252,10 +252,11 @@ uv run microcosm-publish-release-build \
 
 It refuses at once, before it starts an emitter, when `HF_HUB_OFFLINE` or
 `TRANSFORMERS_OFFLINE` is set, since the emitter inherits them and could not
-reach the Hub. It checks the build against the release contract's upload
-checks again (the files, the manifests and each file's SHA-256; the
-assembler ran the data checks and recorded that it did), starts the emitter, and hands nothing over unless the emitter's write-access
-check finds a credential that can write the repository. It then hands every
+reach the Hub. It checks the build against the release contract again
+(the data checks it leaves to a build that recorded its own are all US or
+local-area checks, so a UK national build gets its whole contract), starts
+the emitter, and hands nothing over unless the emitter's write-access check
+finds a credential that can write the repository. It then hands every
 file to the emitter with its role and SHA-256. The emitter writes the build's
 folder and `releases.json` in one commit, listing the build without making
 it current. The command waits for the emitter's answer and prints its
