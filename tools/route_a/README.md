@@ -251,8 +251,9 @@ SHA-256 equal to the digest of a file in the side's build folder becomes
 records digests of files that hold its release ID, such as the report of its
 release checks evaluated a second way in `gate_battery_shadow/`. The fields that hold run metadata or fingerprints of how
 the build works (run IDs, times, commits, code digests, the full target-set
-digest, the target caches under `build.target_compilation`) are named in one
-place, `IGNORED_FIELDS`, `IGNORED_KEY_NAMES` and `IGNORED_KEY_SUFFIXES` in the
+digest, the target caches under `build.target_compilation`, and the
+target-frame code versions in a failed build's `final_household_weights.json`)
+are named in one place, `IGNORED_FIELDS`, `IGNORED_KEY_NAMES` and `IGNORED_KEY_SUFFIXES` in the
 tool, each with a test; they are not differences, and the report lists each
 one that differed.
 

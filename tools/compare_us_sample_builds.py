@@ -237,6 +237,18 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
         "build.target_compilation.target_frame_materializer_identity_sha256",
         "a digest of the code that computes target values",
     ),
+    IgnoredField(
+        "final_household_weights.json",
+        "identity.schema_version",
+        "the version of the saved target frame's format; the inputs the "
+        "identity names are compared",
+    ),
+    IgnoredField(
+        "final_household_weights.json",
+        "identity.materializer_version",
+        "the version of the code that computes target values; the inputs the "
+        "identity names are compared",
+    ),
     IgnoredField("*", "**.target_surface.sha256", _TARGET_SET_DIGEST),
 )
 
