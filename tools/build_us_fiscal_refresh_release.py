@@ -1934,10 +1934,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help=(
             "Which compiled fiscal targets the release calibrates to. "
-            f"'{TARGET_SURFACE_FULL}' (default, and "
-            f"'{TARGET_SURFACE_NATIONAL_STATE}' with --sample-receipt) "
+            f"'{TARGET_SURFACE_FULL}' (the default without --sample-receipt) "
             "calibrates every compiled "
-            f"target. '{TARGET_SURFACE_NATIONAL_STATE}' drops every "
+            f"target. '{TARGET_SURFACE_NATIONAL_STATE}' (the default, and the "
+            "only choice, with --sample-receipt) drops every "
             "congressional-district-classified target (the CD geography rows "
             "and the rows sourced from the SOI congressional-district file) "
             "after the target-parity and profile-coverage gates have run on "
@@ -2802,6 +2802,7 @@ _SAMPLE_BUILD_REFUSED_STARTING_OPTIONS = (
     ("selection_source_h5", "--selection-source-h5"),
     ("selection_source_manifest", "--selection-source-manifest"),
     ("warm_start_calibration_npz", "--warm-start-calibration-npz"),
+    ("ssi_take_up_prior_weight_basis", "--ssi-take-up-prior-weight-basis"),
 )
 
 #: Written in a build's --out as the build creates it, before any file the
@@ -2983,6 +2984,7 @@ def _failed_build_holding(path: Path) -> str | None:
 #: and schema tools/sample_us_base_households.py writes beside its sample.
 US_SAMPLE_RECEIPT_KIND = "us_base_source_household_sample"
 US_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
+US_SAMPLE_RECEIPT_FILENAME = "sample_receipt.json"
 #: Every sample build's ID carries this segment, and no other build's does,
 #: so the ID alone says whether a build ran on a sample.
 SAMPLE_BUILD_ID_SEGMENT = "-sample-"
@@ -3289,6 +3291,29 @@ def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
     return sample
 
 
+def _base_sample_receipt_beside(base_h5: Path) -> Path | None:
+    """The base sampler's receipt for ``base_h5``, when it sits beside it.
+
+    tools/sample_us_base_households.py writes its sample under the base's
+    file name with :data:`US_SAMPLE_RECEIPT_FILENAME` in the same directory.
+    A receipt there of the sampler's kind whose output has ``base_h5``'s name
+    says ``base_h5`` is a sample; a missing or unreadable receipt says
+    nothing.
+    """
+
+    receipt_path = Path(base_h5).parent / US_SAMPLE_RECEIPT_FILENAME
+    try:
+        receipt = json.loads(receipt_path.read_bytes())
+        described = Path(str(receipt["output"]["path"])).name
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if receipt.get("kind") != US_SAMPLE_RECEIPT_KIND:
+        return None
+    if described != Path(base_h5).name:
+        return None
+    return receipt_path
+
+
 def _sample_batch_size(requested: int | None, *, sampled_households: int) -> int:
     """The microsimulation batch size of a sample build of this many households.
 
@@ -3503,9 +3528,19 @@ def _without_sample_target_fit_failures(
 def _sample_audited_target_specs(
     target_specs: Sequence[TargetSpec], state_targets: Mapping[str, object] | None
 ) -> tuple[TargetSpec, ...]:
-    """Placeholder: not used yet."""
+    """The targets --audit-export-targets checks: every one the build calibrated.
 
-    return tuple(target_specs)
+    ``state_targets`` is a sample build's record of the state targets it
+    dropped (:func:`_sample_supported_targets`), whose targets the audit
+    leaves out; None, for a build without --sample-receipt, leaves them all.
+    """
+
+    if state_targets is None:
+        return tuple(target_specs)
+    dropped = {str(row["target"]) for row in state_targets["dropped_state_targets"]}
+    return tuple(
+        spec for spec in target_specs if f"{spec.name}@{spec.period}" not in dropped
+    )
 
 
 def _sample_build_holding(path: Path) -> str | None:
@@ -3513,27 +3548,30 @@ def _sample_build_holding(path: Path) -> str | None:
 
     A sample build (``--sample-receipt``) ran on a sample of its base's
     households, so its files start no later build and are no check's
-    reference. A path belongs to the build whose record sits in the nearest
-    directory above it, as for :func:`_failed_build_holding`; a sample build
-    that stopped before its record is told by the ID in its
-    :data:`US_BUILD_INCOMPLETE_FILENAME`.
+    reference. A path belongs to the build whose record or
+    :data:`US_BUILD_INCOMPLETE_FILENAME` sits in the nearest directory above
+    it, as for :func:`_failed_build_holding`. The marker is read first: a
+    sample build writing into an earlier build's ``--out`` leaves that
+    build's record in place until it writes its own, and until then only
+    its marker's ID says the files are a sample build's.
     """
 
     target = Path(path).resolve()
     for release_root in (target, *target.parents):
         record_path = release_root / US_BUILD_RECORD_FILENAME
+        incomplete = release_root / US_BUILD_INCOMPLETE_FILENAME
+        if incomplete.is_file():
+            try:
+                build = json.loads(incomplete.read_text(encoding="utf-8"))["build"]
+            except (OSError, ValueError, KeyError, TypeError):
+                build = None
+            if SAMPLE_BUILD_ID_SEGMENT in str(build):
+                return (
+                    f"sample build {build} in {release_root}, which stopped "
+                    f"before writing its record ({incomplete})"
+                )
         if not record_path.is_file():
-            incomplete = release_root / US_BUILD_INCOMPLETE_FILENAME
             if incomplete.is_file():
-                try:
-                    build = json.loads(incomplete.read_text(encoding="utf-8"))["build"]
-                except (OSError, ValueError, KeyError, TypeError):
-                    return None
-                if SAMPLE_BUILD_ID_SEGMENT in str(build):
-                    return (
-                        f"sample build {build} in {release_root}, which stopped "
-                        f"before writing its record ({incomplete})"
-                    )
                 return None
             continue
         try:
@@ -3566,6 +3604,15 @@ def _configure_sample_build(
 
     if args.sample_receipt is None:
         args.sample = None
+        if args.base_h5 is not None:
+            receipt = _base_sample_receipt_beside(args.base_h5)
+            if receipt is not None:
+                parser.error(
+                    f"--base-h5 {args.base_h5} is a base sample: the base "
+                    f"sampler's receipt {receipt} describes it. Run it with "
+                    f"--sample-receipt {receipt}, which records the build as a "
+                    "sample build that certification refuses."
+                )
         if args.target_surface is None:
             args.target_surface = TARGET_SURFACE_FULL
         if args.maximum_microsim_batch_size is None:
@@ -11796,10 +11843,12 @@ def _record_qrf_tail_concentration_gate(
     informational = sample_checks is not None and sample_checks.is_informational(
         "us_national_qrf_tail_concentration"
     )
+    if informational:
+        # A sample build records the check's own verdict, whatever
+        # --allow-qrf-tail-concentration says, as at every other site.
+        sample_checks.fails("us_national_qrf_tail_concentration", gate)
+        gate_failures = []
     if sample_checks is not None:
-        gate_failures = sample_checks.enforced(
-            "us_national_qrf_tail_concentration", gate_failures
-        )
         register_failures = sample_checks.enforced(
             "us_national_qrf_tail_concentration.register_mismatch", register_failures
         )
@@ -22525,7 +22574,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             _assert_export_matches_calibration(
                 dataset_path,
                 result,
-                target_specs,
+                _sample_audited_target_specs(target_specs, sample_state_targets),
                 maximum_microsim_batch_size=args.maximum_microsim_batch_size,
             )
         except Exception as error:

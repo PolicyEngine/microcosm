@@ -994,7 +994,8 @@ It differs from a full build in these ways:
   target is kept only when at least 30 sampled source households hold a
   nonzero value of its measure inside its filter. A source household counts
   once, whatever number of its copies hold the value. National targets are
-  all kept.
+  all kept. `--audit-export-targets` checks the targets the build calibrated,
+  so it leaves out the dropped state targets.
 - Batch size. `--maximum-microsim-batch-size` defaults to the smaller of the
   full build's default and a third of the sampled households, so every
   batched step runs in at least three batches. An explicit value above that
@@ -1016,7 +1017,9 @@ It differs from a full build in these ways:
   `populace-us-sample-build-`.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
-  `--pool-manifest`, `--exact-k` and `--dry-run-gates-report`.
+  `--pool-manifest`, `--exact-k` and `--dry-run-gates-report`. A build
+  without the flag refuses a `--base-h5` with the base sampler's receipt for
+  it in the same directory, so a sample never runs as a full build.
 
 The build record's `sample` section names the receipt (path and SHA-256),
 the sampled and full bases' SHA-256, the fraction and seed, the sampled
@@ -1033,11 +1036,15 @@ calibrate a sample under an ID that claims none. The release refuses any
 file under its `--out` as `--base-h5` (even beside
 `--export-input-mass-reference-h5`), `--selection-source-h5`,
 `--selection-source-manifest`, `--warm-start-calibration-npz`,
-`--input-mass-reference-h5`, `--export-input-mass-reference-h5` or
-`--incumbent-diagnostics`. The release-gate
-preflight refuses its H5 as `--export-input-mass-reference-h5`, and the
-post-export probe refuses its directories and files as the reference. Its
-`--out` awaits no certification, so a later build may write into it.
+`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5`,
+`--export-input-mass-reference-h5` or `--incumbent-diagnostics`. The
+preflight (`tools/preflight_us_release_gates.py`) refuses its H5 as
+`--export-input-mass-reference-h5`, and the probe
+(`tools/probe_us_post_export.py`) refuses its directories and files as the
+reference. A sample build that stopped before writing its record is known by
+the ID in its `build_incomplete.json`, which is read before any earlier
+build's record in the same `--out`. Its `--out` awaits no certification, so a
+later build may write into it.
 
 ## Measured stage times
 
