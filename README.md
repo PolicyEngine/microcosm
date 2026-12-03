@@ -190,9 +190,10 @@ checks refuse stays in the build directory, with a warning.
 The build manifest records the run's version 2 delivery summary: the run id,
 the destination, how many files the emitter attempted and committed, and the
 last error, or a disabled summary with its reason for a declared opt-out.
-`microcosm-publish-release-build` **refuses** a build that
-meant to stage and delivered nothing (`--allow-missing-staging` overrides); a
-declared `--no-staging` build publishes without the flag:
+The step that finishes a build (US certification, or the UK assemblers)
+**refuses** a build that meant to stage and delivered nothing; that step's
+`--allow-missing-staging` overrides it, and the build manifest records the
+override. A declared `--no-staging` build needs no flag:
 
 ```bash
 python tools/build_us_fiscal_refresh_release.py \

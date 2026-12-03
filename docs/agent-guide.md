@@ -421,10 +421,11 @@ in-memory client (`client.release_requests`), which applies them to
 release, dry-run it with `tools/dry_run_us_release_gates.py` (or the release
 tool's `--dry-run-gates-report`). It replays the release's own input stages and
 grades every waiver register on the staged frame before the solve; see README
-"Dry-running the release's registers". Publication also refuses a
-release whose build recorded staging telemetry that never reached its repo
-(`--allow-missing-staging` overrides); a build that declared `--no-staging`
-publishes without the flag. `tools/run_uk_cut.py`
+"Dry-running the release's registers". The step that finishes a build
+(US certification, or the UK assemblers) refuses a build that recorded staging
+telemetry that never reached its repo (that step's `--allow-missing-staging`
+overrides, and the build manifest records it); a build that declared
+`--no-staging` needs no flag. Upload takes no override. `tools/run_uk_cut.py`
 ([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
 order from one checkout, each skipped once its outputs exist and verify. It
 fetches each input by its pin; the three conditioned atomic-area supports

@@ -5386,7 +5386,9 @@ def _check_local_area_donor_reference(donor: Mapping, failures: list[str]) -> No
         )
 
 
-def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None:
+def _validate_local_area_release_dir(
+    release_dir: Path, release_id: str, *, data_checks: bool = True
+) -> None:
     """The non-default local-area release contract (microcosm#398).
 
     The artifact is calibrated to a local surface (population marginals +
@@ -5403,6 +5405,9 @@ def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None
     no revision. A US release must also record the package stage's
     stored-input check (its ``stored_inputs`` entry in ``gate_summary.json``),
     bound to its built-with engine and its microdata bytes (microcosm#1034).
+    Without ``data_checks`` the check results in ``gate_summary.json`` (that
+    each passed, and the US stored-input and SPM measurement checks) are left
+    to the build, which ran them when it finished.
     """
 
     failures: list[str] = []
@@ -5450,7 +5455,7 @@ def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None
     gate_path = release_dir / "gate_summary.json"
     if gate_path.is_file():
         gate_summary = _load_json(gate_path, failures)
-        if gate_summary is not None:
+        if gate_summary is not None and data_checks:
             _check_local_area_gates(gate_summary, failures)
             # The shared gate check above reads only the gates a summary
             # lists; the US lane must list these two (microcosm#1034, #1263).
@@ -7659,6 +7664,7 @@ def validate_release_dir(
     parent_h5: Path | str | None = None,
     artifact_root: Path | str | None = None,
     compatibility_wheels: tuple[Path | str, ...] = (),
+    data_checks: bool = True,
 ) -> list[str]:
     """Check a local release directory against its dataset-role contract.
 
@@ -7691,6 +7697,16 @@ def validate_release_dir(
     loader checks. It requires ``parent_h5``, ``artifact_root``, and the tested
     ``compatibility_wheels``. Pending local candidates have a separate validator
     and cannot pass this publication gate. Ordinary calibration stays on schema 6.
+
+    ``data_checks`` false leaves the checks of what the data shows to the
+    build, which ran them when it finished and recorded that it did
+    (:mod:`microcosm.data.build_checks`): the US critical-target set, the US
+    source-coverage diagnostics and the stored-input verdict, and a
+    local-area release's check results in ``gate_summary.json``. The upload
+    checks run either way: the required files, both manifests and their
+    agreement, and each file's SHA-256 value. A source enrichment, a
+    compatibility recertification and a UK dense release run their own
+    contracts in full either way.
 
     TODO(#578 H5 household-count reconciliation): when the first modern UK
     exact-k release is actually cut, bind these manifest/diagnostic counts to
@@ -7815,7 +7831,9 @@ def validate_release_dir(
     if role == NON_DEFAULT_LOCAL_AREA_DATASET_ROLE:
         if release_id == _UK_DENSE_RELEASE_ID:
             return _validate_uk_dense_release_dir(release_dir, release_id)
-        _validate_local_area_release_dir(release_dir, release_id)
+        _validate_local_area_release_dir(
+            release_dir, release_id, data_checks=data_checks
+        )
         return []
 
     build_manifest: Mapping | None = None
@@ -7879,7 +7897,7 @@ def validate_release_dir(
                 _check_uk_exact_k_diagnostics_identity(
                     diagnostics, release_id, failures
                 )
-            if is_us_release(release_id):
+            if data_checks and is_us_release(release_id):
                 _check_us_critical_target_fit(diagnostics, failures)
 
     terminal_gate_path = release_dir / _UK_TERMINAL_GATE_REPORT_FILE
@@ -7978,7 +7996,7 @@ def validate_release_dir(
         failures,
     )
     _check_local_artifact_hashes(release_dir, release_manifest, failures)
-    if is_us_release(release_id):
+    if data_checks and is_us_release(release_id):
         _check_us_stored_input_evidence(
             release_dir,
             build_manifest=build_manifest,
@@ -7988,7 +8006,7 @@ def validate_release_dir(
         )
 
     source_coverage_path = release_dir / US_SOURCE_COVERAGE_DIAGNOSTICS_FILE
-    if is_us_release(release_id) and source_coverage_path.is_file():
+    if data_checks and is_us_release(release_id) and source_coverage_path.is_file():
         diagnostics = _load_json(source_coverage_path, failures)
         if diagnostics is not None:
             source_coverage_diagnostics = diagnostics
@@ -8219,7 +8237,9 @@ def _check_evidence_release_manifest(manifest: Mapping, failures: list[str]) -> 
             )
 
 
-def validate_evidence_release_dir(release_dir: Path | str) -> None:
+def validate_evidence_release_dir(
+    release_dir: Path | str, *, data_checks: bool = True
+) -> None:
     """Check a local EVIDENCE-tier release directory against its contract.
 
     The sibling of :func:`validate_release_dir` for the best-available
@@ -8241,6 +8261,12 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
       everything that makes the artifact *auditable* (required files, build
       provenance with a clean git commit, artifact hashes, cross-manifest
       agreement) is enforced unchanged.
+
+    ``data_checks`` false leaves to the build, which ran them when it
+    finished (:mod:`microcosm.data.build_checks`), the critical-target fit
+    recomputed for the ``known_failures`` binding, the stored-input verdict
+    and the source-coverage diagnostics. ``known_failures`` must still carry
+    every failure the build manifest and the calibration diagnostics record.
 
     Scope (microcosm#506, "dense first"): the tier exists for the US
     national artifact. Non-default local-area releases and UK exact-k
@@ -8410,7 +8436,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
             # never silently. Recompute the certified verdicts into a scratch
             # list and require each breach to be acknowledged in
             # known_failures (binding check below).
-            if us_checks:
+            if data_checks and us_checks:
                 _check_us_critical_target_fit(diagnostics, recomputed_critical_failures)
 
     if build_folder:
@@ -8422,7 +8448,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
         failures,
     )
     _check_local_artifact_hashes(release_dir, release_manifest, failures)
-    if us_checks:
+    if data_checks and us_checks:
         _check_us_stored_input_evidence(
             release_dir,
             build_manifest=build_manifest,
@@ -8432,7 +8458,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
         )
 
     source_coverage_path = release_dir / US_SOURCE_COVERAGE_DIAGNOSTICS_FILE
-    if us_checks and source_coverage_path.is_file():
+    if data_checks and us_checks and source_coverage_path.is_file():
         diagnostics = _load_json(source_coverage_path, failures)
         if diagnostics is not None:
             source_coverage_diagnostics = diagnostics

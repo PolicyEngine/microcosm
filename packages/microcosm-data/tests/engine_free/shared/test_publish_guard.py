@@ -3,12 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from microcosm.data.release import (
-    _non_release_artifact,
-    _reform_validation_skipped,
-    _staging_undelivered,
-    publication_refusal,
-)
+from microcosm.data.build_checks import reform_validation_skipped, staging_undelivered
+from microcosm.data.release import _non_release_artifact, publication_refusal
 
 
 def _write_rv(release_dir: Path, *, out_of_sample_simulated: bool | None) -> None:
@@ -20,17 +16,17 @@ def _write_rv(release_dir: Path, *, out_of_sample_simulated: bool | None) -> Non
 
 def test_skipped_detects_false_flag(tmp_path):
     _write_rv(tmp_path, out_of_sample_simulated=False)
-    assert _reform_validation_skipped(tmp_path) is True
+    assert reform_validation_skipped(tmp_path) is True
 
 
 def test_not_skipped_when_simulated(tmp_path):
     _write_rv(tmp_path, out_of_sample_simulated=True)
-    assert _reform_validation_skipped(tmp_path) is False
+    assert reform_validation_skipped(tmp_path) is False
 
 
 def test_not_skipped_when_no_reform_validation(tmp_path):
     # e.g. a UK release, which carries no reform_validation.json
-    assert _reform_validation_skipped(tmp_path) is False
+    assert reform_validation_skipped(tmp_path) is False
 
 
 def test_publication_refused_when_out_of_sample_skipped(tmp_path):
@@ -97,25 +93,25 @@ def test_publication_refuses_non_release_smoke_even_after_its_own_checks(
 
 
 def test_staging_undelivered_reads_the_manifest_not_the_country(tmp_path):
-    assert _staging_undelivered(tmp_path) is False
+    assert staging_undelivered(tmp_path) is False
 
     # No staging key: a builder with no staging path, e.g. the ACS local-area
     # product. Key presence scopes the gate without an exception list.
     _write_bm(tmp_path, {"build_id": "x", "dataset": {"kind": "acs_local_area"}})
-    assert _staging_undelivered(tmp_path) is False
+    assert staging_undelivered(tmp_path) is False
 
     # Present and empty: the pre-provenance shape, or a lost destination.
     _write_bm(tmp_path, {"build_id": "x", "staging": None})
-    assert _staging_undelivered(tmp_path) is True
+    assert staging_undelivered(tmp_path) is True
     _write_bm(tmp_path, {"build_id": "x", "staging": {}})
-    assert _staging_undelivered(tmp_path) is True
+    assert staging_undelivered(tmp_path) is True
 
     # A declared opt-out is a statement, not a gap.
     _write_bm(
         tmp_path,
         {"build_id": "x", "staging": {"enabled": False, "reason": "--no-staging"}},
     )
-    assert _staging_undelivered(tmp_path) is False
+    assert staging_undelivered(tmp_path) is False
 
     # Enabled but nothing landed: what a run without a write token looks like.
     _write_bm(
@@ -129,7 +125,7 @@ def test_staging_undelivered_reads_the_manifest_not_the_country(tmp_path):
             },
         },
     )
-    assert _staging_undelivered(tmp_path) is True
+    assert staging_undelivered(tmp_path) is True
 
     _write_bm(
         tmp_path,
@@ -142,7 +138,7 @@ def test_staging_undelivered_reads_the_manifest_not_the_country(tmp_path):
             },
         },
     )
-    assert _staging_undelivered(tmp_path) is False
+    assert staging_undelivered(tmp_path) is False
 
 
 def _version_2_delivery(**overrides) -> dict:
@@ -225,7 +221,7 @@ def _version_2_delivery(**overrides) -> dict:
 def test_version_2_staging_delivery_parser(tmp_path, delivery, undelivered):
     _write_bm(tmp_path, {"build_id": "x", "staging": delivery})
 
-    assert _staging_undelivered(tmp_path) is undelivered
+    assert staging_undelivered(tmp_path) is undelivered
 
 
 _STAGED = {"enabled": True, "run_id": "r", "repo_id": "o/s", "uploads_succeeded": 4}
@@ -268,7 +264,7 @@ def test_a_separately_certified_build_needs_its_own_staging_too(
     item 11): the manifest's staging block is its certification's, with the
     build's own under ``build``, and the gate reads both."""
     _write_bm(tmp_path, {"build_id": "x", "staging": {**certification, "build": build}})
-    assert _staging_undelivered(tmp_path) is undelivered
+    assert staging_undelivered(tmp_path) is undelivered
 
 
 _V2_STAGED = _version_2_delivery()
@@ -313,7 +309,7 @@ def test_a_separately_certified_build_reads_version_2_staging_blocks(
     certification's and the build's own under ``build``, is read with the
     rules of its own shape, version 2 included (review of #1681)."""
     _write_bm(tmp_path, {"build_id": "x", "staging": {**certification, "build": build}})
-    assert _staging_undelivered(tmp_path) is undelivered
+    assert staging_undelivered(tmp_path) is undelivered
 
 
 def test_publication_refuses_a_certified_build_whose_own_staging_never_arrived(
