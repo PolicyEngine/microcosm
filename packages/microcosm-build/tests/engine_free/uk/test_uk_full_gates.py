@@ -370,6 +370,23 @@ def test_geography_and_migrated_national_gates_keep_artifact_enforcement(gate_id
         assert result["structural_failures"] == [gate_id]
 
 
+def test_a_failed_universal_credit_coverage_check_stops_the_local_area_build():
+    """The local-area build evaluates the Universal Credit coverage check with
+    every other declared check, and its failure stops the export at every
+    sample fraction, as a failed uk_target_fit does."""
+
+    coverage_id = "uk_universal_credit_coverage"
+    assert coverage_id in {gate.id for gate in runtime.uk_full_gate_manifest().gates}
+    for fraction in (0.1, 1.0):
+        result = runtime.classify_full_gate_outcomes(
+            _phase_failure(coverage_id),
+            sample_fraction=fraction,
+            release_candidate=False,
+        )
+        assert result["artifact_permitted"] is False
+        assert result["structural_failures"] == [coverage_id]
+
+
 def test_the_local_structural_stop_is_the_ladder_gate_alone():
     """The local battery's BRMA domain recheck retired with the dense line's
     own BRMA rewrite; the spine's transferred gate checks the column
