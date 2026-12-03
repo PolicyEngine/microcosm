@@ -38,8 +38,9 @@ and accepts 0 or 2. `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 there
 [route_a.env.example#L35-L58](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.env.example#L35-L58)).
 
 The driver retries a failed prefetch before the release. It runs one command per stage. For a pending
-release it prepares the config. With `ROUTE_A_DRY_RUN=1`, it runs the release gates on the fresh base
-and accepts 0 or 2. If the release has no `ACCEPTED` marker, `STOP_BEFORE_RELEASE=1` writes
+release it prepares the config and, with `ROUTE_A_DRY_RUN=1`, runs the release gates on the fresh base
+or reuses a dry run already accepted for the same settings, accepting 0 or 2. If the release has no
+`ACCEPTED` marker, `STOP_BEFORE_RELEASE=1` writes
 `release.STOPPED` and exits 0, including on a restart that already has an acceptable release result.
 The release uses `--base-h5` with the pinned feed, SSI basis and SCF extract. The template selects dense
 `national_state`, 2,000-household batches and an export input-mass reference. Staging defaults to on
@@ -547,7 +548,8 @@ specifies `cp -pRc` and records that the 18 October start did not happen
 
 ### 17. The staged base can fail at ASEC verification, checkpoint setup, step hand-off or a stage gate (`from the code`)
 
-After the driver's two input passes (gates 2 and 11) and emitter startup, the local base checks
+After the driver's two input passes (gates 2 and 11) and its attempt to start the emitter, the local
+base checks
 that its CLI ASEC pins match the canonical digests and rehashes the pinned files before opening
 the checkpoint context. A missing file or digest mismatch stops the base
 ([route_a.sh#L989-L992](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L989-L992),
@@ -1024,14 +1026,30 @@ above before calibration
 ([route_a.sh#L1088-L1091](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1088-L1091)).
 
 Before calibration, the real release checks the target-frame checkpoint under Route A's persistent
-`$RUN/release-checkpoints` root. The tool raises if an existing checkpoint has the wrong schema
+`$RUN/release-checkpoints` root, where the tool looks for `target_frame_checkpoint.h5` unless told
+otherwise. The tool raises if an existing checkpoint has the wrong schema
 or if its identity matches but its identity digest differs. A different identity triggers
 rematerialization
 ([route_a.sh#L518-L525](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L518-L525),
 [route_a.sh#L1044-L1052](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1044-L1052),
 [build_us_fiscal_refresh_release.py#L20102-L20149](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L20102-L20149),
 [build_us_fiscal_refresh_release.py#L3350-L3378](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L3350-L3378),
-[build_us_fiscal_refresh_release.py#L8732-L8751](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L8732-L8751)).
+[build_us_fiscal_refresh_release.py#L8732-L8751](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L8732-L8751),
+[build_us_fiscal_refresh_release.py#L3587-L3628](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L3587-L3628),
+[build_us_fiscal_refresh_release.py#L18091-L18093](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L18091-L18093)).
+
+Rematerialization runs in Route A's 2,000-household batches, so a national base spans more than one
+batch and the batch guards are on. Before the first batch, the tool refuses a base whose group units
+do not nest within households, or whose positive Medicaid claiming tax-unit IDs do not resolve within
+the person's own household. Before it releases each batch's engine, it refuses a population-aggregate
+variable that the engine or one of its branches computed
+([route_a.env.example#L91-L95](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.env.example#L91-L95),
+[build_us_fiscal_refresh_release.py#L8745-L8751](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L8745-L8751),
+[build_us_fiscal_refresh_release.py#L9193-L9211](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L9193-L9211),
+[build_us_fiscal_refresh_release.py#L9246-L9266](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L9246-L9266),
+[build_us_fiscal_refresh_release.py#L9369-L9377](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L9369-L9377),
+[household_batches.py#L114-L194](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py#L114-L194),
+[household_batches.py#L312-L339](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py#L312-L339)).
 
 ### 25. The release can leave a failed build or refuse its written H5 (`from the code`)
 
@@ -1066,6 +1084,14 @@ outside the reference tolerance and QRF concentration or register mismatches fin
 [build_us_fiscal_refresh_release.py#L21207-L21238](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21207-L21238),
 [build_us_fiscal_refresh_release.py#L21306-L21327](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21306-L21327),
 [build_us_fiscal_refresh_release.py#L21365-L21403](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21365-L21403)).
+
+Writing the H5 applies the writer's own export contract first. It refuses forbidden, formula-owned or
+unexpected columns, a column stored under both a migrated name and its current name, and values outside
+an enum's domain. It then reloads the file and refuses a column missing after the reload, or one whose
+dtype kind changed other than between numeric kinds
+([build_us_fiscal_refresh_release.py#L21454-L21463](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21454-L21463),
+[policyengine_us.py#L1177-L1216](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-frame/src/microcosm/frame/adapters/policyengine_us.py#L1177-L1216),
+[policyengine_us.py#L1438-L1485](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-frame/src/microcosm/frame/adapters/policyengine_us.py#L1438-L1485)).
 
 The stored-input integrity check requires the written H5 to be gradable against the installed
 engine and register. The list of refused columns must match the pre-export verdict, or be empty
@@ -1171,8 +1197,10 @@ register tracks attempts for that record and leaves the build record intact
 After certification the driver requires the release manifest for the selected tier. The release
 preflight takes that manifest and accepts 0 or 2 even when `RELEASE_DESPITE_PREFLIGHT_FAIL=1`.
 Under `--new-lineage` the manifest must attest `selection_source.enabled` is `false`. The
-manifest's carried pool receipt must exactly match the receipt for the authenticated base
-([preflight_us_release_gates.py#L220-L256](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L220-L256),
+manifest's carried pool receipt must exactly match the receipt for the authenticated base: equal
+receipts for an identified pool, and no receipt on either side for a generic H5
+([preflight_us_release_gates.py#L101-L110](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L101-L110),
+[preflight_us_release_gates.py#L220-L256](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L220-L256),
 [#L474-L488](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L474-L488),
 [#L515-L520](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L515-L520)).
 The publisher's offline `--preflight-only` checks the release and its artifacts against the contract
