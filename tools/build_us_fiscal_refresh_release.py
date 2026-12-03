@@ -118,6 +118,7 @@ from microcosm.build.household_pass_reuse import (
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
+from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.staging_storage import confirm_and_report_final_commit
 from microcosm.build.staging_v2 import (
     EMITTER_MAX_FILE_BYTES,
@@ -13513,6 +13514,7 @@ def _build_manifests(
     built_at: str | None = None,
     runtime_versions: Mapping[str, str] | None = None,
     certification: Mapping[str, object] | None = None,
+    stage_resource_use: Mapping[str, object] | None = None,
 ) -> None:
     dataset_path = artifact_root / dataset_filename
     calibration_path = artifact_root / calibration_filename
@@ -13659,6 +13661,13 @@ def _build_manifests(
         **({"certification": dict(certification)} if certification is not None else {}),
         "runtime": runtime,
         "timing": timing_payload,
+        # Each stage's memory footprint and CPU time: run metadata, like
+        # timing (microcosm.build.stage_resource_use).
+        **(
+            {"stage_resource_use": dict(stage_resource_use)}
+            if stage_resource_use is not None
+            else {}
+        ),
         "ledger_artifact": dict(ledger_artifact) if ledger_artifact else None,
         **(
             {"exact_k_ladder": dict(exact_k_ladder)}
@@ -13920,6 +13929,11 @@ def _build_manifests(
                 "version": runtime["policyengine-us"],
             },
             "timing": timing_payload,
+            **(
+                {"stage_resource_use": dict(stage_resource_use)}
+                if stage_resource_use is not None
+                else {}
+            ),
             "ledger_artifact": dict(ledger_artifact) if ledger_artifact else None,
             **(
                 {"exact_k_ladder": dict(exact_k_ladder)}
@@ -15145,6 +15159,10 @@ class _BuildProgress:
             confirm_and_report_final_commit(self.staging_bundle, self.emitter)
         self.emitter.complete()
 
+    def completed_stage_resource_use(self) -> list[dict[str, object]]:
+        """Each stage this run has ended: its memory footprint and CPU time."""
+        return self.emitter.completed_stage_resource_use()
+
 
 #: The progress coordinator for the build in flight, so the entry point can
 #: report failure without threading another handle back through the call stack.
@@ -16242,6 +16260,7 @@ def _us_build_record(
     timing: Mapping[str, object],
     staging: Mapping[str, object],
     staging_settings: Mapping[str, object],
+    stage_resource_use: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -16375,6 +16394,9 @@ def _us_build_record(
             "snap_state": snap_state_take_up_diagnostics,
         },
         "timing": dict(timing),
+        # Each stage the build run ended: its memory footprint and CPU time
+        # (microcosm.build.stage_resource_use), for the manifests.
+        "stage_resource_use": [dict(entry) for entry in stage_resource_use],
         "staging": dict(staging),
         # Where the build staged, so certification stages there too.
         "staging_settings": dict(staging_settings),
@@ -16449,6 +16471,10 @@ class _USBuildRecord:
         )
         self.n_households = int(payload["n_households"])
         self.timing = dict(payload["timing"])
+        # A record written before stages' resource use was recorded has none.
+        self.stage_resource_use = [
+            dict(entry) for entry in payload.get("stage_resource_use", [])
+        ]
         self.staging = dict(payload["staging"])
         self.staging_settings = dict(payload["staging_settings"])
         self.manifest_inputs = dict(payload["manifest"])
@@ -17150,6 +17176,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         candidate_id=record.build,
         release_id=certification.build,
         run_kind="certification",
+        record_stage_resources=True,
     )
     telemetry: _BuildProgress | None = None
     try:
@@ -17786,6 +17813,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         candidate_id=args.release_id,
         release_id=args.release_id if not is_dry_run else None,
         run_kind="dry_run" if is_dry_run else "release",
+        record_stage_resources=True,
     )
     _ACTIVE_EMITTER.transition_stage(
         "preflight",
@@ -21684,6 +21712,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "no_staging": bool(args.no_staging),
                 "repo_id": args.staging_repo_id or None,
             },
+            stage_resource_use=_ACTIVE_EMITTER.completed_stage_resource_use(),
         ),
     )
     # The record pins the H5 now, so the build is complete.
@@ -21763,6 +21792,22 @@ def _record_certification_failures(
     )
     staged.replace(path)
     return path
+
+
+def _certified_stage_resource_use(
+    record: _USBuildRecord, telemetry: _BuildProgress | None
+) -> dict[str, object]:
+    """The manifests' ``stage_resource_use``: the build run's stages, then
+    certification's.
+
+    Certification writes the manifests in its ``manifests`` stage, so that
+    stage and any after it are not in them; the telemetry events that end
+    them carry their figures.
+    """
+    certification_stages = (
+        telemetry.completed_stage_resource_use() if telemetry is not None else []
+    )
+    return stage_resource_use_block([*record.stage_resource_use, *certification_stages])
 
 
 def _certify_us_build(
@@ -22288,6 +22333,7 @@ def _certify_us_build(
         built_at=record.built_at,
         runtime_versions=record.runtime,
         certification=certification.manifest_block(record),
+        stage_resource_use=_certified_stage_resource_use(record, telemetry),
     )
     # Both manifests name the release and this build, in the build-folder
     # layout, before telemetry attaches them; the directory must then pass

@@ -1,0 +1,1 @@
+The US release and local-area tools record each telemetry stage's peak memory footprint and CPU time over their whole process tree (the tool, its worker-pool processes, child interpreters and the emitter) on the event that ends the stage, every 60 seconds while it runs, and in both manifests' `stage_resource_use` block.
