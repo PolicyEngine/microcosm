@@ -319,7 +319,8 @@ SCF_2025_SUMMARY_EXTRACT = ScfPublicFile(
     rows=21_800,
 )
 #: The 2025 full public file. Its digests match a fresh Federal Reserve
-#: download of 2026-10-12.
+#: download of 2026-10-12. Re-checked on 2026-12-03: the Fed has not reissued
+#: it (Last-Modified 2026-10-09).
 SCF_2025_FULL_EXTRACT = ScfPublicFile(
     url="https://www.federalreserve.gov/econres/files/scf2025s.zip",
     member="p25i6.dta",
