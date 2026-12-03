@@ -540,17 +540,20 @@ one Microsimulation over the whole file.
   them (`plan_post_export_workers` in
   `microcosm.build.us_runtime.post_export_pool`):
   - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
-    min(usable cores − 1, ⌊(0.75 × memory − 6 GiB) ÷ W⌋) workers, at least
+    min(cores − 1, ⌊(budget − 6 GiB) ÷ W⌋) workers, at least
     one. W, one worker's planned peak, follows the largest household batch
     the build recorded (`--maximum-microsim-batch-size`, read from its
     scoring plan): 6 GiB for batches of up to 2,000 households, which Route
     A's builds use, and 8 GiB for larger batches, a whole-file batch or a
     size not recorded. At 2,000 that is 3 workers on a 32 GiB machine and 15
     on the 128 GiB build Mac; at the release tool's default 5,000, 2 and 11.
-    Usable cores are the CPUs the process may run on, limited by a cgroup
-    CPU quota; memory is the machine's, limited by a cgroup memory limit
-    (`microcosm.build.host_resources`). 0.75 is decision 1.1 · 2's budget
-    and 6 GiB the certifying process's planned peak. A machine under 16 GiB
+    Cores are the CPUs the process may run on, limited by a cgroup CPU
+    quota and by `--max-cores` (`MICROCOSM_MAX_CORES`); the budget is
+    `--memory-budget` (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by
+    default (decision 1.1 · 2), and memory is the machine's, limited by a
+    cgroup memory limit, or a Modal stage container's request
+    (`microcosm.build.host_resources`, tracker task 1.8 · 1). 6 GiB is the
+    certifying process's planned peak. With the default budget, a machine under 16 GiB
     (batches of up to 2,000 households) or about 18.7 GiB (larger batches)
     leaves no room for one worker, and certification refuses before it
     places the build or loads the H5.
@@ -559,7 +562,7 @@ one Microsimulation over the whole file.
     certifying process, as before. Anything else stops certification at the
     same point.
   - Each worker is replaced after 2 units and capped at
-    max(W, (0.75 × memory − 6 GiB) ÷ workers) of memory footprint; a
+    max(W, (budget − 6 GiB) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
   - Certification prints the plan: the workers, the batch size and W, the
@@ -627,6 +630,25 @@ one Microsimulation over the whole file.
     serial scorer, which has no memory cap, may have finished: the first
     stage's error is the pool's or the batch file's own, and every later one
     is a `WorkerPoolError`.
+  - The smoke's reform units are the first units the pool runs, after every
+    baseline pass has run in the certifying process, so its result is known
+    before reform validation's units are due. Workers still run ahead of the
+    stages, by up to twice the worker count of units: with two or more
+    workers, reform validation's first units start while the smoke's last are
+    running, and with one, its first unit is handed out as the smoke's last
+    result comes back, before the smoke's result is decided. Any error that
+    stops certification during scoring (the smoke's refusal at the certified
+    tier, an evidence-tier failure with no owner, a stage's own error, a
+    SIGTERM) closes the scorer before the error leaves certification: workers
+    still running a unit are killed at once, idle workers are told to exit
+    and killed if they have not within 10 seconds, and the batch files are
+    removed. The batch files are removed even when closing fails partway,
+    before any error is raised, so a kill after that leaves none behind. An
+    ordinary error from closing or from that removal is printed and the first
+    error raised; an interrupt while closing (Ctrl-C, or a first SIGTERM) is
+    raised instead. A failed smoke that certification goes on past (the
+    allow option, or an evidence failure with an owner) cancels nothing. The
+    serial scorer is closed the same way.
   - Each stage then runs as in the serial path and builds its own reforms (the
     smoke records each list edit's resolved lists from its own). Its baseline
     is served its recorded plan, and each reformed simulation its recorded

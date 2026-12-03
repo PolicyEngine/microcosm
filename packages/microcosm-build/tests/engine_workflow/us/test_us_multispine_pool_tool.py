@@ -386,7 +386,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # district record set and seat 98 in congressional_district_geography
             # (through the seed protocol), and the set order of exclude and
             # left_out_levels in the target sets.
-            "spec_sha256": 'f894aedca98a677a17f3f2f28c77170ff31cc04afee63e05a850dc774c364920',
+            "spec_sha256": '0153037925ff3bee070aed68c23a87408d9dbf0ed7f0be1fc262fe3fb5440411',
         },
     }
 

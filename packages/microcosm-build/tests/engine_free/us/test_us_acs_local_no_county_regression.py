@@ -293,7 +293,7 @@ def test_no_county_materialization_matches_pre_county_surface(
             cd_overlap_population=np.asarray([30.0, 40.0, 60.0]),
         ),
     )
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_: frame)
+    monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_: None)
     monkeypatch.setattr(
         module, "_require_acs_self_employment_identity", lambda *_: None
