@@ -1574,6 +1574,60 @@ def test_the_dense_gate_replay_stays_unsigned_without_a_key_or_an_attempt(
     assert any("signing error" in line for line in failures)
 
 
+def test_the_dense_gate_replay_needs_no_key_and_an_unbound_one_never_ships(
+    tmp_path, monkeypatch
+):
+    """The local report carries no signature; only the attempt binding decides
+    whether a release candidate's report may ship."""
+    from microcosm.build.uk_runtime.graph_national import (
+        UK_DENSE_UNBOUND_RELEASE_ID,
+        replay_uk_dense_gate_battery,
+    )
+    from microcosm.data.contract import _check_uk_dense_gate_report
+
+    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
+    document = json.loads(gate_payload("terminal", release_candidate=True))
+    unbound = replay_uk_dense_gate_battery(
+        document,
+        report_path=tmp_path / "unbound.local_gates.json",
+        release_id=None,
+        release_candidate=True,
+    )
+    assert unbound["release_id"] == UK_DENSE_UNBOUND_RELEASE_ID
+    assert unbound["shippable"] is False
+    bound = replay_uk_dense_gate_battery(
+        document,
+        report_path=tmp_path / "bound.local_gates.json",
+        release_id="uk-local-candidate-f100-s0-test",
+        release_candidate=True,
+    )
+    signature_fields = {"signature", "signing_key_sha256", "signing_error"}
+    assert not signature_fields & set(bound["attestation"])
+    assert bound["shippable"] is True and bound["posture"] == "local_candidate"
+    failures: list[str] = []
+    _check_uk_dense_gate_report(bound, failures=failures)
+    assert failures == []
+
+
+def test_the_build_records_whether_it_wrote_the_local_report():
+    assert cli._local_gate_report_state(None) == "not_written"
+    assert cli._local_gate_report_state({"attestation": {}}) == "written"
+
+
+def test_a_release_candidate_needs_no_signing_key(tmp_path, monkeypatch):
+    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
+    try:
+        cli.validate_cli_args(arguments(tmp_path, "--release-candidate"))
+    except ValueError as error:
+        pytest.fail(f"a release candidate asked for a signing key: {error}")
+
+
+def test_the_national_role_checks_no_signing_key():
+    from microcosm.build.uk_runtime import national_role
+
+    assert not hasattr(national_role, "require_signing_key")
+
+
 def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
     """No local targets, no local fit claim: the replay writes nothing rather
     than filling the excluded local gates in as not applicable."""
