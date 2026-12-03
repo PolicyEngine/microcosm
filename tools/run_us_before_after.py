@@ -460,6 +460,8 @@ def run_both(arguments: argparse.Namespace) -> int:
         threads = arguments.threads or default_threads()
         check_driver(main, before_commit, drawn_sample=False)
         check_driver(main, after_commit, drawn_sample=True)
+        # Both folders are checked before the before side builds for hours.
+        check_earlier_attempt(out / "after", after_commit, threads)
         before_root = out / "before"
         code = run_side(
             settings=settings,

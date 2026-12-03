@@ -218,10 +218,10 @@ of that commit that carries them. A commit that is not on `origin/main` needs
 `REQUIRE_ON_MAIN=0` in the settings, as for any route_a.sh run. A side folder
 is resumed by running the command again, and refused for another commit or
 thread count. A release that was stopped and resumed reads the target frame
-it saved before stopping, and its `calibration_diagnostics.json` records that
-under `build.target_compilation` (`target_materialization_batching` and
-`stored_compilation`), which an uninterrupted run's does not; the comparison
-reports those fields as differences. `--reuse-before <RUN_ROOT>` compares a
+it saved before stopping, and its `calibration_diagnostics.json` records
+under `build.target_compilation.target_materialization_batching` that it
+simulated nothing, where an uninterrupted run records its simulations; the
+comparison reports that field as a difference. `--reuse-before <RUN_ROOT>` compares a
 finished run of the before commit instead of running it again; the after
 side then uses the thread count that run's calibration recorded, and a run
 whose side record names another operating system or CPU architecture is
@@ -234,7 +234,8 @@ machine, and a difference between two commits cannot be put down to the
 change.
 
 `tools/compare_us_sample_builds.py <before RUN_ROOT> <after RUN_ROOT> --out
-<folder>` compares any two finished sample runs. It needs only numpy and h5py.
+<folder>` compares any two finished sample runs, and the run folders may be
+given relative to the current folder. It needs only numpy and h5py.
 It compares every file in the two build folders: an H5 file by its groups,
 datasets and attributes (a pandas table by column, with the differing rows'
 `<table>_id`; an attribute that cannot be read is a difference), `.npy` and

@@ -434,16 +434,17 @@ def _compare_arrays(
     the before side) when it has one ID per row.
     """
 
-    before = np.atleast_1d(before)
-    after = np.atleast_1d(after)
     if before.dtype != after.dtype:
         return _record(
             location, "dtype", before=str(before.dtype), after=str(after.dtype)
         )
+    # As stored: a zero-dimensional array and a one-element array differ.
     if before.shape != after.shape:
         return _record(
             location, "shape", before=list(before.shape), after=list(after.shape)
         )
+    before = np.atleast_1d(before)
+    after = np.atleast_1d(after)
     if before.dtype.hasobject:
         differing = np.fromiter(
             (
@@ -493,12 +494,12 @@ def _compare_arrays(
 
 _NAME_CHARACTERS = r"A-Za-z0-9._-"
 #: A path to a worktree ``route_a.sh`` made for a commit, for a side whose
-#: worktree no side record names. Its folder names hold no white space,
-#: quotes, commas or semicolons, so the pattern does not reach back over
-#: other text in the same string.
+#: worktree no side record names. Its folder names hold only letters,
+#: digits, dots, underscores and hyphens, so the pattern does not reach back
+#: over other text in the same string, such as a folder joined by a colon.
 _WORKTREE_PATH = re.compile(
-    rf"(?<![{_NAME_CHARACTERS}])/(?:[^/\s\"'<>,;]+/)*microcosm-route-a-[0-9a-f]{{12}}"
-    rf"(?![{_NAME_CHARACTERS}])"
+    rf"(?<![{_NAME_CHARACTERS}])/(?:[{_NAME_CHARACTERS}]+/)*"
+    rf"microcosm-route-a-[0-9a-f]{{12}}(?![{_NAME_CHARACTERS}])"
 )
 _WORKTREE_NAME = re.compile(r"microcosm-route-a-[0-9a-f]{12}")
 
@@ -522,7 +523,8 @@ class Placeholders:
             if folder is None:
                 continue
             for text in (str(folder), str(folder.resolve())):
-                if len(text) > 1:
+                # Only absolute paths: a relative one is a word in text.
+                if len(text) > 1 and text.startswith("/"):
                     literals.setdefault(text.rstrip("/"), placeholder)
         replacements = [
             (
@@ -890,6 +892,12 @@ def _attribute_token(node: h5py.HLObject, name: str) -> tuple[Any, ...]:
     return ("array", str(array.dtype), array.shape, array.tobytes())
 
 
+def _attribute_kind(token: tuple[Any, ...]) -> str:
+    if token[0] == "unreadable":
+        return f"unreadable ({token[1]})"
+    return f"readable ({token[0]})"
+
+
 def _attribute_location(path: str, name: str) -> str:
     return f"/@{name}" if path == "/" else f"{path}@{name}"
 
@@ -910,13 +918,14 @@ def _compare_attributes(
         before_token = _attribute_token(before, name)
         after_token = _attribute_token(after, name)
         if "unreadable" in (before_token[0], after_token[0]):
-            # Nothing shows the two are the same.
+            # Nothing shows the two are the same. The record names what each
+            # side holds (an error's name, or the kind of value), never bytes.
             records.append(
                 _record(
                     location,
                     "unreadable",
-                    before=before_token[-1],
-                    after=after_token[-1],
+                    before=_attribute_kind(before_token),
+                    after=_attribute_kind(after_token),
                 )
             )
         elif before_token != after_token:
@@ -1435,6 +1444,9 @@ def _read_json(path: Path) -> Any:
 def read_side(label: str, root: Path) -> tuple[Side | None, list[str]]:
     """A side's records, or why it cannot be compared."""
 
+    # A relative root such as ``before`` would otherwise become a word that
+    # is replaced in every string.
+    root = root.resolve()
     sampled_path = root / SAMPLED_RECORD_FILENAME
     if not sampled_path.is_file():
         return None, [
@@ -1809,6 +1821,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             absolute=arguments.absolute_tolerance or 0.0,
             relative=arguments.relative_tolerance or 0.0,
         )
+    for name in (REPORT_FILENAME, SUMMARY_FILENAME):
+        (arguments.out / name).unlink(missing_ok=True)
     try:
         report = compare(arguments.before, arguments.after, tolerance)
         write_report(report, arguments.out)
