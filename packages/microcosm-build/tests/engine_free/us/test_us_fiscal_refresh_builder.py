@@ -9914,7 +9914,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "target_surface_payload",
         lambda result: {
-            "sha256": "e" * 64,
+            # A full hash unlike both the incumbent's and the recorded names
+            # and values hashes, so only the names and values can match.
+            "sha256": "d" * 64,
             "names_sha256": "e" * 64,
             "values_sha256": "f" * 64,
             "n_targets": 0 if prepared_pool else 1,
@@ -11159,6 +11161,9 @@ def test_exact_k_check_refuses_target_names_or_values_other_than_the_recorded(
     assert f"{differing_hash} differs" in message
     assert f"current {current_surface[differing_hash]}" in message
     assert f"recorded {'e' * 64}" in message
+    # The refusal names the flags that hold the recorded fingerprint.
+    assert "--frozen-target-names-sha256" in message
+    assert "--frozen-target-values-sha256" in message
 
 
 def test_exact_k_gate_requires_strict_weighted_loss_improvement() -> None:
@@ -13949,7 +13954,11 @@ def _gate_failed_exact_k_inputs(builder):
         "pool_manifest": pool_manifest,
         "authenticated_pool_h5": authenticated_pool_h5,
         "ledger_artifact": {"facts_sha256": "3" * 64},
-        "target_surface": {"sha256": "4" * 64},
+        "target_surface": {
+            "sha256": "4" * 64,
+            "names_sha256": "6" * 64,
+            "values_sha256": "7" * 64,
+        },
         "target_loss_basis": {"method": "fixture"},
         "incumbent_diagnostics_sha256": "5" * 64,
         "incumbent_fit_gate": builder.GateResult("incumbent_fit", True),
@@ -13992,6 +14001,28 @@ def test_exact_k_receipt_carries_current_worker_authentication() -> None:
     receipt = builder._exact_k_ladder_manifest_payload(**inputs)
 
     assert receipt["pool"]["worker_execution_authentication"] == (worker_authentication)
+
+
+@pytest.mark.parametrize("missing_hash", ("names_sha256", "values_sha256"))
+def test_exact_k_record_refuses_a_target_set_without_name_and_value_hashes(
+    missing_hash: str,
+) -> None:
+    """The exact-k record never writes a missing fingerprint hash as null."""
+    builder = _load_builder_module()
+    inputs = _gate_failed_exact_k_inputs(builder)
+    inputs["pool_manifest"] = {
+        **inputs["pool_manifest"],
+        "agreement_gate": {"passed": True},
+    }
+    target_surface = dict(inputs["target_surface"])
+    del target_surface[missing_hash]
+    inputs["target_surface"] = target_surface
+
+    with pytest.raises(
+        ValueError,
+        match=rf"target_surface\.{missing_hash} must be 64 lowercase hexadecimal",
+    ):
+        builder._exact_k_ladder_manifest_payload(**inputs)
 
 
 def _gate_failed_base_pool_receipt() -> dict[str, object]:

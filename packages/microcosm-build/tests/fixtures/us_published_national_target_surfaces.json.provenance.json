@@ -31,6 +31,7 @@
       "sha256": "870449b44e86b13b25bcea1a57f0e7af37f4d4db18be815eea3acdf9fe6eb40e"
     }
   },
+  "fixture_sha256": "783ecb64ba5ca112eb754a277e574690226934e7e33a1cffeb979334a3fd5448",
   "kind": "us_published_national_target_surfaces_fixture",
   "recorded_on": "2026-12-04",
   "schema_version": 1,

@@ -123,8 +123,14 @@ def test_config_schema_version_1_is_refused(tmp_path: Path) -> None:
     payload = _config_payload()
     payload["schema_version"] = 1
 
-    with pytest.raises(ValueError, match="schema_version must be 2, got 1"):
+    with pytest.raises(ValueError, match="schema_version must be 2, got 1") as refusal:
         launcher._read_config(_write_config(tmp_path, payload))
+
+    # The refusal says how to update the config.
+    message = str(refusal.value)
+    assert "targets.target_names_sha256" in message
+    assert "targets.target_values_sha256" in message
+    assert "remove targets.target_surface_sha256" in message
 
 
 @pytest.mark.parametrize(
@@ -232,11 +238,19 @@ def test_n_resolves_to_realized_pool_size_with_valid_pins(
     ("bad_pin", "message"),
     (
         ("incumbent_sha", "Incumbent diagnostics SHA-256 mismatch"),
-        ("target_names", r"target_surface\.names_sha256 mismatch"),
-        ("target_values", r"target_surface\.values_sha256 mismatch"),
+        ("target_names", r"names_sha256 differs: recorded 1{64}, incumbent e{64}"),
+        ("target_values", r"values_sha256 differs: recorded 1{64}, incumbent f{64}"),
         (
             "incumbent_without_values",
-            r"target_surface\.values_sha256 must be a 64-character",
+            r"target_surface\.values_sha256 must be 64 lowercase hexadecimal",
+        ),
+        (
+            "incumbent_with_uppercase_names",
+            r"target_surface\.names_sha256 must be 64 lowercase hexadecimal",
+        ),
+        (
+            "incumbent_with_short_values",
+            r"target_surface\.values_sha256 must be 64 lowercase hexadecimal",
         ),
         ("ssi_prior_basis", "prior-weight basis SHA-256 mismatch"),
     ),
@@ -266,9 +280,20 @@ def test_incumbent_and_target_surface_pins_fail_closed(
         payload["targets"]["target_names_sha256"] = "1" * 64
     elif bad_pin == "target_values":
         payload["targets"]["target_values_sha256"] = "1" * 64
-    elif bad_pin == "incumbent_without_values":
+    elif bad_pin.startswith("incumbent_with"):
+        incumbent_surfaces = {
+            "incumbent_without_values": {"names_sha256": "e" * 64},
+            "incumbent_with_uppercase_names": {
+                "names_sha256": "E" * 64,
+                "values_sha256": "f" * 64,
+            },
+            "incumbent_with_short_values": {
+                "names_sha256": "e" * 64,
+                "values_sha256": "f" * 63,
+            },
+        }
         incumbent.write_text(
-            json.dumps({"target_surface": {"names_sha256": "e" * 64}}),
+            json.dumps({"target_surface": incumbent_surfaces[bad_pin]}),
             encoding="utf-8",
         )
         payload["targets"]["incumbent_diagnostics_sha256"] = _sha256(incumbent)
@@ -286,11 +311,14 @@ def test_incumbent_and_target_surface_pins_fail_closed(
         },
     )
 
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=message) as refusal:
         launcher._validate_pins_and_resolve_k(
             config=config,
             pool_manifest_path=manifest,
         )
+    if bad_pin.startswith(("target_", "incumbent_with")):
+        # A refusal of the earlier release's target hashes names its file.
+        assert str(incumbent) in str(refusal.value)
 
 
 def test_launcher_arguments_are_accepted_by_the_house_builder_parser(
