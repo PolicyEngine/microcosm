@@ -368,12 +368,13 @@ is asserted.
 """
 
 POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
-    ("assembled_native_engine_input", 8),
+    ("assembled_native_engine_input", 7),
     ("declared_absent_engine_input", 1164),
     ("declared_deferred_null_input", 3),
     ("derived_schedule_d_input", 1),
     ("frame_structural_engine_input", 10),
     ("materialized_pool_input_surface", 121),
+    ("pre_clone_source_and_acs_native_engine_input", 1),
     ("preserved_stacked_engine_input", 5),
     ("seed_stage_program_contract", 21),
     ("unprovisioned_source_input", 1),
@@ -385,7 +386,7 @@ tool re-derives every engine-pinned quantity this module carries.
 """
 
 POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
-    "a3a76a5f9cda325b98a1bb25a06a73871a6084f4f0f58c4010b835cf8d4f55e7"
+    "c80b538926234c292f8c995383c82fa164cabd830fb57f1da90b6c2421f64f1a"
 )
 """Pinned content digest of all 2,106 post-transfer consumer/input rows."""
 
@@ -678,10 +679,6 @@ _POOL_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
             "age",
             "is_female",
             "is_household_head",
-            # ACS RELSHIPP 22/24 report the unmarried partner of the reference
-            # person directly, so ACS rows map it natively instead of taking
-            # a QRF draw from ASEC donors (#38).
-            "is_unmarried_partner_of_household_head",
             # The parent ids are complete on both arms without a transfer:
             # the eligibility operator resolves them on the CPS projection
             # and ``map_acs_native_inputs`` writes the ACS spine's declared
@@ -694,6 +691,15 @@ _POOL_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
     ),
     "household": frozenset({"tenure_type"}),
     "spm_unit": frozenset({"spm_unit_tenure_type"}),
+}
+#: ACS RELSHIPP 22/24 report the unmarried partner of the reference person
+#: natively at assembly, while the ASEC arm computes it during
+#: ``prepare_multispine_source_inputs_for_clone`` (pre-clone enrichment via
+#: ``with_us_relationship_inputs``), before cloning completes. Keeping it in
+#: its own pre-clone table keeps it out of QRF transfer without claiming it is
+#: already complete on both spines at ``stage='assembled'``.
+_POOL_PRE_CLONE_NATIVE_COMPLETE_OUTPUTS: Mapping[str, frozenset[str]] = {
+    "person": frozenset({"is_unmarried_partner_of_household_head"}),
 }
 _POOL_SIMULATION_PRESERVED_ENGINE_INPUTS: Mapping[
     tuple[str, str], tuple[str, str | None]
@@ -783,6 +789,7 @@ def pool_transfer_target_families() -> TargetFamilies:
             excluded = (
                 declared
                 | set(_POOL_NATIVE_COMPLETE_OUTPUTS.get(entity, ()))
+                | set(_POOL_PRE_CLONE_NATIVE_COMPLETE_OUTPUTS.get(entity, ()))
                 | set(_FORMULA_OWNED_SOURCE_OUTPUTS.get(entity, ()))
             )
             targets = tuple(sorted(set(columns) - excluded))
@@ -1566,6 +1573,11 @@ def pool_remaining_stage_input_manifest(
         for entity, variables in _POOL_NATIVE_COMPLETE_OUTPUTS.items()
         for variable in variables
     }
+    pre_clone_native_engine_inputs = {
+        (entity, variable)
+        for entity, variables in _POOL_PRE_CLONE_NATIVE_COMPLETE_OUTPUTS.items()
+        for variable in variables
+    }
     projection_provisions: dict[str, int] = {}
     for entity, variable in _pool_engine_input_projection(
         resolved_metadata_index,
@@ -1591,6 +1603,9 @@ def pool_remaining_stage_input_manifest(
         elif (entity, variable) in native_engine_inputs:
             provision = "assembled_native_engine_input"
             available_by = "assembled"
+        elif (entity, variable) in pre_clone_native_engine_inputs:
+            provision = "pre_clone_source_and_acs_native_engine_input"
+            available_by = "pre_clone_enriched"
         elif (entity, variable) in engine_structural_inputs:
             provision = "frame_structural_engine_input"
             available_by = "assembled"

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.us_runtime.acs_inputs import (
@@ -250,15 +251,26 @@ def build_optional_acs_multispine(
     # Otherwise the base rows would reach the reviewed-fill gate as nulls,
     # which refuses the package only after every fit has run.
     withheld_native_inputs: dict[str, str] = {}
-    if (
-        US_UNMARRIED_PARTNER_FLAG in native_provenance
-        and US_UNMARRIED_PARTNER_FLAG not in base.table("person").columns
-    ):
-        mapped_frame = _without_person_column(mapped_frame, US_UNMARRIED_PARTNER_FLAG)
-        del native_provenance[US_UNMARRIED_PARTNER_FLAG]
-        withheld_native_inputs[US_UNMARRIED_PARTNER_FLAG] = (
-            "the base carries no such column"
-        )
+    if US_UNMARRIED_PARTNER_FLAG in native_provenance:
+        base_person = base.table("person")
+        if US_UNMARRIED_PARTNER_FLAG not in base_person.columns:
+            mapped_frame = _without_person_column(
+                mapped_frame, US_UNMARRIED_PARTNER_FLAG
+            )
+            del native_provenance[US_UNMARRIED_PARTNER_FLAG]
+            withheld_native_inputs[US_UNMARRIED_PARTNER_FLAG] = (
+                "the base carries no such column"
+            )
+        else:
+            donor_partner = base_person[US_UNMARRIED_PARTNER_FLAG]
+            if donor_partner.isna().any() or not (
+                pd.api.types.is_bool_dtype(donor_partner.dtype)
+                or donor_partner.map(lambda value: isinstance(value, (bool, np.bool_))).all()
+            ):
+                raise ValueError(
+                    "Base donor column 'is_unmarried_partner_of_household_head' "
+                    "must carry complete Boolean values without nulls."
+                )
     work_disability = None
     if work_disability_inputs:
         # Local lane only: map_acs_native_inputs is shared with the pool and

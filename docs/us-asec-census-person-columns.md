@@ -265,8 +265,9 @@ without relatives), 42 and 45 an opposite-sex or same-sex spouse, and 43, 44,
 relatives). The rest are children, other relatives, housemates, roomers and
 other nonrelatives. The restored domain is 40 to 59.
 
-Observed in the pinned person members (rows, by exact `PERIDNUM` join;
-weighted share uses `MARSUPWT`):
+Observed directly in the pinned Census person members (rows; weighted share uses
+`MARSUPWT`; production joins the restored column onto the ASEC H5 by exact
+`PERIDNUM` join):
 
 | income year | member | persons | partners 43 / 44 / 46 / 47 | partner rows | weighted share | reference persons (40-41) |
 |---|---|---:|---|---:|---:|---:|

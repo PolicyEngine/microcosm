@@ -283,6 +283,124 @@ class TestFrameAndGate:
         assert not gate.passed
         assert _HEAD in gate.details["missing"]
 
+    def test_signal_and_gate_reject_null_or_non_boolean_partner_values(self) -> None:
+        from microcosm.build.us_runtime.relationship_inputs import (
+            _relationship_surface_carries_signal,
+        )
+
+        rows: list[dict[str, object]] = []
+        for household in range(1, 51):
+            rows.extend(
+                [
+                    {
+                        "PH_SEQ": household,
+                        "P_SEQ": 1,
+                        "A_MARITL": 4 if household <= 5 else 7,
+                    },
+                    {
+                        "PH_SEQ": household,
+                        "P_SEQ": 2,
+                        "A_MARITL": 6 if household <= 2 else 7,
+                        "PERRP": 43 if 3 <= household <= 5 else 48,
+                    },
+                ]
+            )
+        result = with_us_relationship_inputs(_frame(rows), seed=0, time_period=2024)
+        person = result.table("person")
+        person[_UNMARRIED_PARTNER] = pd.Series(
+            person[_UNMARRIED_PARTNER].tolist(), dtype=object
+        )
+        person.loc[0, _UNMARRIED_PARTNER] = None
+        assert not _relationship_surface_carries_signal(result)
+        gate = us_relationship_inputs_signal_gate(result)
+        assert not gate.passed
+        assert any("null value" in f for f in gate.failures)
+
+        person[_UNMARRIED_PARTNER] = [int(v) for v in (result.table("person")[_HEAD])]
+        assert not _relationship_surface_carries_signal(result)
+        gate = us_relationship_inputs_signal_gate(result)
+        assert not gate.passed
+        assert any("Boolean values" in f for f in gate.failures)
+
+    def test_gate_allows_verified_acs_gq_zero_head_and_rejects_unverified_or_partner_gq(
+        self,
+    ) -> None:
+        from microcosm.frame import Frame
+
+        rows: list[dict[str, object]] = []
+        for household in range(1, 51):
+            rows.extend(
+                [
+                    {
+                        "PH_SEQ": household,
+                        "P_SEQ": 1,
+                        "A_MARITL": 4 if household <= 5 else 7,
+                    },
+                    {
+                        "PH_SEQ": household,
+                        "P_SEQ": 2,
+                        "A_MARITL": 6 if household <= 2 else 7,
+                        "PERRP": 43 if 3 <= household <= 5 else 48,
+                    },
+                ]
+            )
+        rows.append({"PH_SEQ": 51, "P_SEQ": 1, "A_MARITL": 7, "PERRP": 40})
+        base = with_us_relationship_inputs(_frame(rows), seed=0, time_period=2024)
+        person = base.table("person").copy()
+        gq_mask = person["PH_SEQ"] == 51
+        person["RELSHIPP"] = np.nan
+        person["A_EXPRRP"] = np.nan
+        person["person_spine"] = np.where(gq_mask, "acs_2024_1yr", "asec_puf")
+        person["PERIDNUM"] = np.where(gq_mask, np.nan, np.arange(1, len(person) + 1, dtype=float))
+        person.loc[gq_mask, _HEAD] = False
+        person.loc[gq_mask, "RELSHIPP"] = 37
+        person.loc[gq_mask, "A_EXPRRP"] = 14
+        household_table = base.table("household").copy()
+        household_table["TYPEHUGQ"] = np.where(
+            household_table["household_id"] == person.loc[gq_mask, "person_household_id"].iloc[0],
+            2.0,
+            np.nan,
+        )
+        gq_frame = Frame(
+            {
+                **{e: base.table(e) for e in base.entities if e not in {"person", "household"}},
+                "person": person,
+                "household": household_table,
+            },
+            base.schema,
+            {e: base.weights_for(e) for e in base.weighted_entities},
+            base.strata,
+        )
+
+        gate = us_relationship_inputs_signal_gate(gq_frame)
+        assert gate.passed
+        assert gate.details["verified_acs_group_quarters_households"] == 1
+        assert gate.details["households_without_exactly_one_head"] == 0
+
+        # Non-GQ TYPEHUGQ == 1 disqualifies verification and fails on head count 0.
+        non_gq_hh = household_table.copy()
+        non_gq_hh["TYPEHUGQ"] = 1.0
+        bad_type = Frame(
+            {**{e: gq_frame.table(e) for e in gq_frame.entities}, "household": non_gq_hh},
+            gq_frame.schema,
+            {e: gq_frame.weights_for(e) for e in gq_frame.weighted_entities},
+            gq_frame.strata,
+        )
+        assert not us_relationship_inputs_signal_gate(bad_type).passed
+
+        # Verified GQ household carrying an unmarried partner fails.
+        partner_gq = person.copy()
+        partner_gq.loc[gq_mask, _UNMARRIED_PARTNER] = True
+        bad_partner = Frame(
+            {**{e: gq_frame.table(e) for e in gq_frame.entities}, "person": partner_gq},
+            gq_frame.schema,
+            {e: gq_frame.weights_for(e) for e in gq_frame.weighted_entities},
+            gq_frame.strata,
+        )
+        bad_partner_gate = us_relationship_inputs_signal_gate(bad_partner)
+        assert not bad_partner_gate.passed
+        assert any("group-quarters household(s) carry an unmarried" in f for f in bad_partner_gate.failures)
+
 
 def test_shipped_household_head_neutralization_probe() -> None:
     probe = next(

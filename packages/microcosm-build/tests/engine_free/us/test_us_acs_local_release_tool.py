@@ -872,6 +872,33 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     assert len(by_id) == len(limitations)
 
 
+def test_finalize_reviewed_limitations_discloses_withheld_partner_flag() -> None:
+    module = _load_tool_module()
+    summary = {
+        "base": {"donor_release": {}},
+        "orchestration": {
+            "provenance": {
+                "withheld_native_inputs": {
+                    "is_unmarried_partner_of_household_head": (
+                        "the base carries no such column"
+                    )
+                }
+            }
+        },
+        "reviewed_limitations": [],
+    }
+    limitations = module.finalize_reviewed_limitations(summary, {}, {})
+    by_id = {entry["id"]: entry for entry in limitations}
+    entry = by_id["acs_unmarried_partner_flag_withheld"]
+    assert entry["column"] == "is_unmarried_partner_of_household_head"
+    assert entry["affected_spines"] == ["asec_puf", "acs_2024_1yr"]
+    assert entry["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+    assert "spm_unit_head_spouse_earned_cap" in entry["reason"]
+    assert "engine default False" in entry["reason"]
+
+
 def test_a_donor_verified_free_of_the_social_security_erasure_drops_the_disclosure(
     monkeypatch,
 ) -> None:
@@ -8231,6 +8258,35 @@ def test_package_of_a_legacy_staging_run_records_no_location_rule(
         build_manifest["refresh_recipe"]["staging"]
         == module.LEGACY_STAGING_REFRESH_RECIPE
     )
+
+
+def test_package_copies_withheld_native_inputs_into_us_source_coverage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    summary_path = module._staging_summary_path(args)
+    summary = json.loads(summary_path.read_text())
+    summary.setdefault("orchestration", {})["provenance"] = {
+        "withheld_native_inputs": {
+            "is_unmarried_partner_of_household_head": (
+                "the base carries no such column"
+            )
+        }
+    }
+    summary_path.write_text(json.dumps(summary))
+    result = module.do_package(args)
+    coverage = json.loads(
+        (Path(result["release_dir"]) / "us_source_coverage.json").read_text()
+    )
+    assert coverage["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
 
 
 @requires_pytables

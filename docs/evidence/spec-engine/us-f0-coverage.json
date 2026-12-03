@@ -4,9 +4,9 @@
     "version": 1
   },
   "country": "us",
-  "documentation_sha256": "77ae286cf472d734a5a47ce3dcc33485193967d587e4b16e17cbe6dec1dbd306",
+  "documentation_sha256": "9b280b9c5d51d814aa8c595d59bd4d758c390253b91811ba48d66d59809b74dd",
   "field_usage": {
-    "authored_normative_field_count": 32813,
+    "authored_normative_field_count": 32814,
     "claim_count": 49,
     "claims": [
       {
@@ -500,8 +500,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 1924,
-        "pointer_sha256": "39a5ecb233601c5a75e710b97b549d3b5a06c780c73db70daa27c40f1aa2c4af",
+        "pointer_count": 1925,
+        "pointer_sha256": "883132c38d2f0c4074d775cb06bc9b2feb2f3ce371bcb7aab6cb91a72b65b47b",
         "rationale": null,
         "relative_sink_prefix": "/source_manifest/stages",
         "source_prefix": "/authored/spec~1sources.yaml/stages",
@@ -772,20 +772,20 @@
         "verifier": "vintages"
       }
     ],
-    "configuration_field_count": 51017,
-    "consumed_field_count": 51017,
+    "configuration_field_count": 51018,
+    "consumed_field_count": 51018,
     "generation0_effect_counts": {
-      "legacy_behavior": 47202,
+      "legacy_behavior": 47203,
       "no_generation0_effect": 3815
     },
     "mode_counts": {
       "compiler_semantic": 27667,
       "front_end_validation": 531,
       "identity_only": 103,
-      "legacy_behavior": 22716
+      "legacy_behavior": 22717
     },
     "multiple_primary_use_field_count": 0,
-    "pointer_inventory_sha256": "b94a121eaa4cda45ef627e9a03fd9ddd0a7649ce1b37c45c9be832ccabe56e4a",
+    "pointer_inventory_sha256": "85960d2a888ba27863ce2177b3f514654eb47f5bf172c1880b390c60e5fa33f4",
     "resolved_binding_field_count": 18204,
     "unused_field_count": 0
   },
@@ -1361,12 +1361,12 @@
         ],
         "expected": {
           "producer_count": 38,
-          "sha256": "be22d743b3a5d32d878ec7b491330bbdfde0d95478a907e580877005c60d4570"
+          "sha256": "78c8bbaecb0dd3bb24a4bcfc7418afec1aaff6b988cdf37a8c4030bb7dd645ee"
         },
         "failures": [],
         "observed": {
           "producer_count": 38,
-          "sha256": "be22d743b3a5d32d878ec7b491330bbdfde0d95478a907e580877005c60d4570"
+          "sha256": "78c8bbaecb0dd3bb24a4bcfc7418afec1aaff6b988cdf37a8c4030bb7dd645ee"
         },
         "status": "covered"
       },
@@ -1775,12 +1775,12 @@
           "legacy_adapter.imputation.late_producer_resource_semantics"
         ],
         "expected": {
-          "sha256": "9d60bb984d29845190f38574fec9d687d9426498c7ff885de2f90e42496a99f5",
+          "sha256": "34ebacaebee4d1ad8c53244e09f820dbaa2c4c2bcc3d680c43103f291a0e68c2",
           "stages": 38
         },
         "failures": [],
         "observed": {
-          "sha256": "9d60bb984d29845190f38574fec9d687d9426498c7ff885de2f90e42496a99f5",
+          "sha256": "34ebacaebee4d1ad8c53244e09f820dbaa2c4c2bcc3d680c43103f291a0e68c2",
           "stages": 38
         },
         "status": "covered"
@@ -1887,7 +1887,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "c20dcb3b9b7262296a0261bb43a16d55a3fe9ed27c6121dae6bb1ed5e6c00a88"
+          "sha256": "175d2a05cf62ea1e79a5ca9bda92a566b7a30a6fb90f09bf56f2749fdc1c2813"
         },
         "failures": [],
         "observed": {
@@ -1911,7 +1911,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "c20dcb3b9b7262296a0261bb43a16d55a3fe9ed27c6121dae6bb1ed5e6c00a88"
+          "sha256": "175d2a05cf62ea1e79a5ca9bda92a566b7a30a6fb90f09bf56f2749fdc1c2813"
         },
         "status": "covered"
       },
@@ -1975,7 +1975,7 @@
             "take_up_contract",
             "us_qbi_reconciliation_contract"
           ],
-          "sha256": "2a3c21ef16398d517b153d01b995337b3d83fc890aa31035fa5ce0c46f7faa93"
+          "sha256": "552ec39bd37ef88d1f177afa76de877a0c1ad57b94f5e273b2edd2a3a8543066"
         },
         "status": "covered"
       },
@@ -2687,7 +2687,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "195c7e7657f2b5283ebf06aff1ebb893c25e1522b15b808ad202e6e3afd5d105"
+      "spec_sha256": "82c92a787b31bba8cbd6f69130233fb3db5fd8d48d86636828b50f351aa6a41b"
     }
   },
   "report_schema_version": 3,
@@ -2697,7 +2697,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "195c7e7657f2b5283ebf06aff1ebb893c25e1522b15b808ad202e6e3afd5d105"
+    "spec_sha256": "82c92a787b31bba8cbd6f69130233fb3db5fd8d48d86636828b50f351aa6a41b"
   },
   "status": "pass"
 }

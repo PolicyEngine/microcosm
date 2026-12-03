@@ -505,6 +505,34 @@ def test__given_a_partner_bearing_base__then_the_flag_is_complete_on_both_spines
     }
 
 
+def test__given_incomplete_or_non_boolean_donor_partner_flag__then_raises(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    """A donor carrying a partial or non-Boolean partner column fails closed."""
+
+    for bad_values in ([False, None, True, False], [0, 1, 0, 0]):
+        base = _base_donor_frame()
+        base.person[US_UNMARRIED_PARTNER_FLAG] = pd.Series(bad_values, dtype=object)
+        monkeypatch.setattr(
+            acs_multispine,
+            "build_acs_pums_unit_frame",
+            lambda actual_source, *, chunksize: (_raw_acs_frame(), {}),
+        )
+        with pytest.raises(ValueError, match="complete Boolean values without nulls"):
+            acs_multispine.build_optional_acs_multispine(
+                base,
+                AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+                chunksize=2,
+                acs_share=0.25,
+                target_families={
+                    "person": {"tax_detail": ("qualified_dividend_income",)}
+                },
+                seed=4,
+                n_estimators=2,
+            )
+
+
 def _load_staging_builder():
     """The legacy staging builder, for its transfer-coverage audit."""
 

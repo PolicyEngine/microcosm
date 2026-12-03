@@ -247,12 +247,22 @@ def derive_us_relationship_inputs_from_manifest(
     return result
 
 
+def _is_complete_boolean(series: pd.Series) -> bool:
+    """True when ``series`` has no nulls and every value is Boolean."""
+
+    if series.isna().any():
+        return False
+    if pd.api.types.is_bool_dtype(series.dtype):
+        return True
+    return bool(series.map(lambda value: isinstance(value, (bool, np.bool_))).all())
+
+
 def _relationship_surface_carries_signal(frame: Frame) -> bool:
     person = frame.table("person")
     if any(column not in person for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS):
         return False
     return all(
-        person[column].dropna().nunique() > 1
+        _is_complete_boolean(person[column]) and person[column].nunique() > 1
         for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
     )
 
@@ -302,6 +312,61 @@ def with_us_relationship_inputs(
     )
 
 
+def _verified_acs_group_quarters_households(
+    frame: Frame,
+    person: pd.DataFrame,
+    *,
+    household_column: str,
+    household_index: pd.Index,
+) -> pd.Series:
+    """Return a boolean Series indexed by household id for verified ACS GQ units.
+
+    A unit qualifies only when ``RELSHIPP`` is present, it holds a single person
+    with ``RELSHIPP`` in {37, 38}, and every provenance column present
+    (``A_EXPRRP == 14``, ``TYPEHUGQ`` in {2, 3}, ``person_spine ==
+    'acs_2024_1yr'``, and null ``PERIDNUM``) agrees.
+    """
+
+    verified = pd.Series(False, index=household_index, dtype=bool)
+    if "RELSHIPP" not in person:
+        return verified
+    relshipp = pd.to_numeric(person["RELSHIPP"], errors="coerce")
+    gq_person = relshipp.isin((37.0, 38.0))
+    if "A_EXPRRP" in person:
+        gq_person = gq_person & (
+            pd.to_numeric(person["A_EXPRRP"], errors="coerce") == 14.0
+        )
+    if "person_spine" in person:
+        gq_person = gq_person & person["person_spine"].eq("acs_2024_1yr")
+    if "PERIDNUM" in person:
+        gq_person = gq_person & person["PERIDNUM"].isna()
+    sizes = (
+        person.groupby(person[household_column], sort=False)
+        .size()
+        .reindex(household_index, fill_value=0)
+    )
+    by_hh = (
+        gq_person.fillna(False)
+        .astype(bool)
+        .groupby(person[household_column], sort=False)
+        .all()
+        .reindex(household_index, fill_value=False)
+    )
+    verified = by_hh & (sizes == 1)
+    if "household" in frame.entities:
+        household_table = frame.table("household")
+        if {"household_id", "TYPEHUGQ"}.issubset(household_table.columns):
+            hh_type = (
+                household_table.drop_duplicates(subset=["household_id"])
+                .set_index("household_id")["TYPEHUGQ"]
+                .reindex(household_index)
+            )
+            verified = verified & pd.to_numeric(hh_type, errors="coerce").isin(
+                (2.0, 3.0)
+            )
+    return verified
+
+
 def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
     """Return weighted relationship shares and one-head invariants."""
 
@@ -310,9 +375,23 @@ def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
     total_weight = float(weights.sum())
 
     def _share(column: str) -> float:
-        values = person[column].fillna(False).astype(bool).to_numpy()
+        series = person[column]
+        values = (
+            series.to_numpy(dtype=bool, copy=False)
+            if _is_complete_boolean(series)
+            else series.fillna(False).astype(bool).to_numpy()
+        )
         return float(weights[values].sum()) / total_weight if total_weight > 0 else 0.0
 
+    null_counts = {
+        column: int(person[column].isna().sum())
+        for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
+    }
+    non_boolean_columns = [
+        column
+        for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
+        if null_counts[column] == 0 and not _is_complete_boolean(person[column])
+    ]
     household_column = (
         "person_household_id" if "person_household_id" in person else "PH_SEQ"
     )
@@ -330,6 +409,15 @@ def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
         person["is_unmarried_partner_of_household_head"].fillna(False).astype(bool)
     )
     partner_counts = partner.groupby(person[household_column], sort=False).sum()
+    verified_acs_gq = _verified_acs_group_quarters_households(
+        frame,
+        person,
+        household_column=household_column,
+        household_index=head_counts.index,
+    )
+    invalid_head_households = ((head_counts != 1) & ~verified_acs_gq) | (
+        verified_acs_gq & (head_counts != 0)
+    )
     return {
         "household_head_share": _share("is_household_head"),
         "separated_share": _share("is_separated"),
@@ -339,12 +427,18 @@ def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
         "separated_share_band": list(_SEPARATED_SHARE_BAND),
         "surviving_spouse_share_band": list(_SURVIVING_SPOUSE_SHARE_BAND),
         "unmarried_partner_share_band": list(_UNMARRIED_PARTNER_SHARE_BAND),
-        "households_without_exactly_one_head": int((head_counts != 1).sum()),
+        "households_without_exactly_one_head": int(invalid_head_households.sum()),
+        "verified_acs_group_quarters_households": int(verified_acs_gq.sum()),
+        "group_quarters_with_unmarried_partner": int(
+            (verified_acs_gq & (partner_counts > 0)).sum()
+        ),
         "separated_and_surviving": int(np.count_nonzero(separated & surviving)),
         "head_and_unmarried_partner": int(np.count_nonzero(head & partner.to_numpy())),
         "households_with_more_than_one_unmarried_partner": int(
             (partner_counts > 1).sum()
         ),
+        "null_counts": null_counts,
+        "non_boolean_columns": non_boolean_columns,
         "unique_counts": {
             column: int(person[column].dropna().nunique())
             for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
@@ -413,6 +507,19 @@ def us_relationship_inputs_signal_gate(frame: Frame) -> GateResult:
         failures.append(
             f"{crowded} household(s) carry more than one unmarried partner of "
             "the household head."
+        )
+    for column, null_count in summary["null_counts"].items():
+        if int(null_count) > 0:
+            failures.append(
+                f"{column} contains {int(null_count)} null value(s) without completeness."
+            )
+    for column in summary["non_boolean_columns"]:
+        failures.append(f"{column} must contain Boolean values.")
+    gq_partner = int(summary["group_quarters_with_unmarried_partner"])
+    if gq_partner:
+        failures.append(
+            f"{gq_partner} ACS group-quarters household(s) carry an unmarried "
+            "partner of the household head."
         )
     for column, count in summary["unique_counts"].items():
         if int(count) < 2:
