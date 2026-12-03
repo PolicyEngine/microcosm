@@ -17315,6 +17315,7 @@ def _print_built_result(
     artifact_root: Path,
     build_record: Path,
     release_gate_failures: Sequence[str] = (),
+    sample: bool = False,
 ) -> None:
     """Print the finished build and the commands that certify it.
 

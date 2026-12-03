@@ -23390,3 +23390,43 @@ def test_a_sample_builds_files_start_no_later_build_and_judge_none(
         )
         is None
     )
+
+
+def test_a_sample_builds_out_awaits_no_certification(tmp_path: Path) -> None:
+    """No tier certifies a sample build, so its --out awaits no certification
+    and a rerun may build into it; a plain build's --out is still refused."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path / "sample", sample={"households": _SAMPLED_HOUSEHOLDS}
+    )
+    try:
+        builder._refuse_overwriting_a_build_awaiting_certification(path.parent)
+    except RuntimeError as error:
+        refusal = str(error)
+    else:
+        refusal = None
+
+    assert refusal is None
+    plain_path, _ = _build_record_fixture(builder, tmp_path / "plain")
+    with pytest.raises(RuntimeError, match="awaiting certification"):
+        builder._refuse_overwriting_a_build_awaiting_certification(plain_path.parent)
+
+
+def test_a_sample_build_prints_no_command_to_certify_it(capsys, tmp_path: Path) -> None:
+    builder = _load_builder_module()
+
+    builder._print_built_result(
+        build="populace-us-2024-sample-fixture-build",
+        release_root=tmp_path,
+        build_dir=tmp_path / "build",
+        artifact_root=tmp_path / "artifacts",
+        build_record=tmp_path / builder.US_BUILD_RECORD_FILENAME,
+        sample=True,
+    )
+
+    printed = json.loads(capsys.readouterr().out)
+    assert printed.get("sample") is True
+    assert printed["certifiable_as_certified"] is False
+    assert "certify_command" not in printed
+    assert "evidence_certify_command" not in printed
+    assert "sample build" in printed["next"]
