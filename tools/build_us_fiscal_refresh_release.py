@@ -16068,13 +16068,13 @@ class _ReleaseDryRun:
         margins: DryRunMargins,
         git_dirty: bool,
         started: float,
-        sample_checks: _SampleInformationalChecks | None = None,
     ) -> None:
         self.args = args
         self.argv = argv
         # A sample build's record of the checks it reports as information,
-        # which its dry run's report shows as they stand when it is written.
-        self.sample_checks = sample_checks
+        # set by _main once it exists; the report shows those checks as they
+        # stand when it is written.
+        self.sample_checks: _SampleInformationalChecks | None = None
         self.report_path = report_path
         self.margins = margins
         self.git_dirty = git_dirty
@@ -16093,8 +16093,6 @@ class _ReleaseDryRun:
         cls,
         args: argparse.Namespace,
         argv: Sequence[str] | None,
-        *,
-        sample_checks: _SampleInformationalChecks | None = None,
     ) -> _ReleaseDryRun | None:
         global _ACTIVE_DRY_RUN
         _ACTIVE_DRY_RUN = None
@@ -16107,7 +16105,6 @@ class _ReleaseDryRun:
             margins=args.dry_run_margins,
             git_dirty=_git_dirty(),
             started=time.perf_counter(),
-            sample_checks=sample_checks,
         )
         return _ACTIVE_DRY_RUN
 
@@ -18844,12 +18841,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "preflight",
         message="Validating release inputs and configuration.",
     )
-    # The checks a sample build records as information instead of failing on
-    # (US_SAMPLE_INFORMATIONAL_CHECKS); without --sample-receipt, none.
-    sample_checks = _SampleInformationalChecks(enabled=args.sample is not None)
     # --dry-run-gates-report: runs this build up to target materialization and
     # returns the report's exit code from the stop point below (_ReleaseDryRun).
-    dry_run = _ReleaseDryRun.start(args, argv, sample_checks=sample_checks)
+    dry_run = _ReleaseDryRun.start(args, argv)
     if dry_run is None and _git_dirty():
         raise SystemExit("Refusing to build a release from a dirty git worktree.")
     if dry_run is None:
@@ -18963,6 +18957,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"(sha256 {args.sample.get('sampled_h5_sha256')})."
         )
     _start_national_gate_shadow(args, release_id=release_id)
+    # The checks a sample build records as information instead of failing on
+    # (US_SAMPLE_INFORMATIONAL_CHECKS); without --sample-receipt, none.
+    sample_checks = _SampleInformationalChecks(enabled=args.sample is not None)
+    if dry_run is not None:
+        dry_run.sample_checks = sample_checks
     # Every build, exact-k builds included, writes its dataset and calibration
     # weights under the names its release's new builds declare
     # (microcosm#1570); the build ID carries the exact count.

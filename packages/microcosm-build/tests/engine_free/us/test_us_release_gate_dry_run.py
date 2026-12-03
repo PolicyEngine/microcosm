@@ -2324,7 +2324,8 @@ def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
         GateResult(name="qbi_inputs", passed=False, failures=("qbi fixture",)),
     )
     args.sample = {"households": 3000, "fraction": 0.05}
-    dry_run = builder._ReleaseDryRun.start(args, [], sample_checks=recorded)
+    dry_run = builder._ReleaseDryRun.start(args, [])
+    dry_run.sample_checks = recorded
 
     inputs = dry_run.inputs()
 
@@ -2336,9 +2337,8 @@ def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
     assert qbi["passed"] is False
     assert qbi["failures"] == ["qbi fixture"]
     args.sample = None
-    full = builder._ReleaseDryRun.start(
-        args, [], sample_checks=builder._SampleInformationalChecks(enabled=False)
-    )
+    full = builder._ReleaseDryRun.start(args, [])
+    full.sample_checks = builder._SampleInformationalChecks(enabled=False)
     assert "sample" not in full.inputs()
 
 
