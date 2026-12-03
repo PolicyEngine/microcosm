@@ -21987,8 +21987,7 @@ def test_certification_refuses_an_incomplete_reform_validation_before_scoring(
 ) -> None:
     """A build that skipped its reform validation, or its out-of-sample
     reforms, would publish blank reform rows on the dashboard; certification
-    refuses it from its settings alone, before it places the build, opens its
-    staging run or scores anything, unless told to go on."""
+    refuses it before it scores anything, unless told to go on."""
     builder = _load_builder_module()
     path, payload = _build_record_fixture(builder, tmp_path)
     payload["settings"] = {**payload["settings"], **settings}
@@ -22000,7 +21999,6 @@ def test_certification_refuses_an_incomplete_reform_validation_before_scoring(
 
     assert refusal in str(refused.value)
     assert "--allow-incomplete-reform-validation" in str(refused.value)
-    assert not (path.parent / "releases").exists()
     assert opened == []
 
 

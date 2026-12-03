@@ -7,19 +7,21 @@ builder's package stage and the spec-driven assembler (BE's). It refuses a
 reform validation that skipped its out-of-sample reforms and progress uploads
 that never arrived, each unless the command was given its override (an annual
 build carries its base build's files, which the base's checks judged, and
-skips these two); runs the release
-contract, data checks included (the US critical-target set, source coverage,
-stored inputs and the local-area check results); and then records in
-``build_manifest.json`` that it did, with the overrides it was given.
+skips these two); runs the release contract, data checks included (the US
+critical-target set, source coverage, stored inputs and the local-area check
+results); and then records in ``build_manifest.json`` that it did, with the
+overrides it was given.
 
 ``microcosm-publish-release-build`` reads that record
 (:func:`recorded_build_checks`). For a build that carries it, upload runs the
-contract's upload checks only: the required files, both manifests and their
-agreement, and the SHA-256 value of each file. A UK dense build runs its
-release's whole contract at upload either way. A build without one was made before its build
-ran these checks, so upload refuses its reform validation and its progress
-uploads and runs the data checks itself, as it did before. That second path
-goes once no such build remains to be published.
+contract's upload checks only: the required files, both manifests and the
+agreement the data checks do not cover, and the SHA-256 value of each file. A
+UK dense build runs its release's whole contract at upload either way. A
+build without the record was made before builds ran these checks, so upload
+refuses its reform validation and its progress uploads and runs the data
+checks itself, as it did before; a compatibility recertification, which
+carries its published parent's files, is not refused for them. That second
+path goes once no such build remains to be published.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ __all__ = [
     "recorded_build_checks",
     "reform_validation_failure",
     "reform_validation_skipped",
+    "staging_block_undelivered",
     "staging_failure",
     "staging_undelivered",
 ]
@@ -81,28 +84,41 @@ def reform_validation_skipped(release_dir: Path | str) -> bool:
     )
 
 
+def _remedy(rebuild: str, option: str, *, override: bool) -> str:
+    """What to do about a refusal: build again, or, where the command takes
+    it, pass ``option``."""
+    if override:
+        return f"{rebuild}, or pass {option} to go on anyway."
+    return f"{rebuild}."
+
+
 def reform_validation_failure(
-    release_dir: Path | str, *, required: bool = False
+    release_dir: Path | str, *, required: bool = False, override: bool = True
 ) -> str | None:
     """Why the build's reform validation refuses it, or None.
 
     ``required`` refuses a build without ``reform_validation.json`` too:
-    every US national build writes one unless told to skip it.
+    every US national build writes one unless told to skip it. ``override``
+    false leaves the override option out of the message, for a command that
+    takes none.
     """
     release_dir = Path(release_dir)
+    remedy = _remedy(
+        "Rebuild without skipping",
+        ALLOW_INCOMPLETE_REFORM_VALIDATION,
+        override=override,
+    )
     if required and not (release_dir / _REFORM_VALIDATION).is_file():
         return (
             f"{_REFORM_VALIDATION} is missing (the build was made with "
             "--skip-reform-validation), so the dashboard would show no reform "
-            "rows for it. Rebuild without skipping, or pass "
-            f"{ALLOW_INCOMPLETE_REFORM_VALIDATION} to go on anyway."
+            f"rows for it. {remedy}"
         )
     if reform_validation_skipped(release_dir):
         return (
             f"{_REFORM_VALIDATION} has out_of_sample_simulated=false (built "
             "with --skip-out-of-sample-reforms), so the dashboard would show "
-            "blank out-of-sample reforms. Rebuild without skipping, or pass "
-            f"{ALLOW_INCOMPLETE_REFORM_VALIDATION} to go on anyway."
+            f"blank out-of-sample reforms. {remedy}"
         )
     return None
 
@@ -222,11 +238,20 @@ def _version_2_staging_undelivered(staging: dict[str, object]) -> bool:
     return successes == 0
 
 
-def staging_failure(release_dir: Path | str) -> str | None:
-    """Why the build's record of its progress uploads refuses it, or None."""
+def staging_failure(release_dir: Path | str, *, override: bool = True) -> str | None:
+    """Why the build's record of its progress uploads refuses it, or None.
+
+    ``override`` false leaves the override option out of the message, for a
+    command that takes none.
+    """
 
     if not staging_undelivered(release_dir):
         return None
+    remedy = _remedy(
+        "Rebuild with staging reaching its repository",
+        ALLOW_MISSING_STAGING,
+        override=override,
+    )
     return (
         f"{_BUILD_MANIFEST} records no delivered staging telemetry for the "
         "build (for a build certified separately: for its certification, or "
@@ -235,9 +260,8 @@ def staging_failure(release_dir: Path | str) -> str | None:
         "before publication. Either the uploads stopped during the build "
         "(they pause after repeated failures; check the build machine's "
         "Hugging Face write token), the run staged on its own machine only, "
-        "or the manifest predates staging records. Rebuild with staging "
-        f"reaching its repository, or pass {ALLOW_MISSING_STAGING} to go on "
-        "anyway. A build that declared --no-staging needs no override."
+        f"or the manifest predates staging records. {remedy} A build that "
+        "declared --no-staging is not refused."
     )
 
 

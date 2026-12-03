@@ -370,9 +370,14 @@ def publication_refusal(release_dir: Path) -> str | None:
     release contract: non-release smoke output is refused. A build whose
     manifest records its own checks refused, or recorded the override it was
     given for, a reform validation that skipped its out-of-sample reforms and
-    progress uploads that never arrived when it finished. A build made before
-    builds recorded their own checks is refused here for either; upload takes
-    no override, which belongs to the command that finishes a build.
+    progress uploads that never arrived when it finished. A compatibility
+    recertification carries its parent's release files, whose publication
+    passed these refusals, and upload publishes it only once its parent is
+    published
+    (:func:`~microcosm.data.compatibility_recertification.require_parent_publication`).
+    Any other build made before builds recorded their own checks is refused
+    here for either; upload takes no override, which belongs to the command
+    that finishes a build.
 
     Raises:
         ValueError: If the record of the build's own checks is malformed.
@@ -382,15 +387,35 @@ def publication_refusal(release_dir: Path) -> str | None:
             "refusing to publish: build_manifest.json identifies this as "
             "non-release smoke output."
         )
-    if recorded_build_checks(release_dir) is not None:
+    if recorded_build_checks(release_dir) is not None or _is_recertification(
+        release_dir
+    ):
         return None
-    failure = reform_validation_failure(release_dir) or staging_failure(release_dir)
+    failure = reform_validation_failure(release_dir, override=False) or staging_failure(
+        release_dir, override=False
+    )
     if failure is None:
         return None
     return (
         f"refusing to publish: {failure} This build records no checks of its "
-        "own (it was made before builds ran them), so upload refuses it, and "
+        "own (it was made before builds ran them when they finished), and "
         "upload takes no override."
+    )
+
+
+def _is_recertification(release_dir: Path) -> bool:
+    """Whether the release manifest declares a compatibility recertification."""
+    from microcosm.data.compatibility_recertification import (
+        RECERTIFICATION_RELEASE_TYPE,
+    )
+
+    try:
+        manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(manifest, Mapping)
+        and manifest.get("release_type") == RECERTIFICATION_RELEASE_TYPE
     )
 
 

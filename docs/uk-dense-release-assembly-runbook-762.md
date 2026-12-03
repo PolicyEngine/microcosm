@@ -609,9 +609,10 @@ grandfathered), verifies the hash join (every manifest output against its
 bytes, the spine against its pin, the gate report against the Logbook build
 id, and the full gate report `outputs.full_gate_report` against its digest),
 requires the manifest's `staging_delivery` receipt (the run's version 2 staging
-telemetry evidence, copied into `build_manifest.json` as `staging` so
-publication can apply its undelivered-staging refusal, as on the national
-lane), re-runs the candidate pre-flight, names the build after the run's
+telemetry evidence, copied into `build_manifest.json` as `staging`, where
+the assembler's build checks refuse a run whose uploads never arrived unless
+`--allow-missing-staging` is given, as on the national lane), re-runs the
+candidate pre-flight, names the build after the run's
 attempt id in both manifests (`release` and `build`; the release manifest
 also records `built_at` and the built-with packages at its top level and each
 file's `role`, and no artifact pins a revision), clones the H5 beside itself

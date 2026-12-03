@@ -228,8 +228,11 @@ top level and each file's `role` (`dataset`, `calibration_weights`,
 pins a revision. The JSON summary records every digest, the release and the
 build, and the exact publication and promotion commands.
 
-Assembly stages into a private directory, validates there, and atomically
-renames into empty destinations: re-assembling a cut requires removing the
+Assembly stages into a private directory, runs the build checks there
+(`microcosm.data.build_checks`: a run whose progress uploads never reached the
+staging repository is refused unless `--allow-missing-staging` is given, then
+the release contract runs, and the build manifest records that they did, with
+the override if given), and atomically renames into empty destinations: re-assembling a cut requires removing the
 previous `releases/microcosm-uk-2024-25-national/` directory and the
 previously minted calibration NPZ first. Release identity — the attempt id,
 spine digest, and every runtime pin — comes only from the signed diagnostics
@@ -249,8 +252,9 @@ uv run microcosm-publish-release-build \
 
 It refuses at once, before it starts an emitter, when `HF_HUB_OFFLINE` or
 `TRANSFORMERS_OFFLINE` is set, since the emitter inherits them and could not
-reach the Hub. It checks the build against the release contract again,
-starts the emitter, and hands nothing over unless the emitter's write-access
+reach the Hub. It checks the build against the release contract's upload
+checks again (the files, the manifests and each file's SHA-256; the
+assembler ran the data checks and recorded that it did), starts the emitter, and hands nothing over unless the emitter's write-access
 check finds a credential that can write the repository. It then hands every
 file to the emitter with its role and SHA-256. The emitter writes the build's
 folder and `releases.json` in one commit, listing the build without making

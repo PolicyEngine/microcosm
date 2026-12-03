@@ -7701,12 +7701,15 @@ def validate_release_dir(
     ``data_checks`` false leaves the checks of what the data shows to the
     build, which ran them when it finished and recorded that it did
     (:mod:`microcosm.data.build_checks`): the US critical-target set, the US
-    source-coverage diagnostics and the stored-input verdict, and a
-    local-area release's check results in ``gate_summary.json``. The upload
-    checks run either way: the required files, both manifests and their
-    agreement, and each file's SHA-256 value. A source enrichment, a
-    compatibility recertification and a UK dense release run their own
-    contracts in full either way.
+    source-coverage diagnostics, the US stored-input check
+    (:func:`_check_us_stored_input_evidence`, which also holds the two
+    manifests' ``gate_evidence`` and ``stored_inputs`` blocks equal and the
+    build manifest's policyengine-us runtime to the built-with engine), and
+    a local-area release's check results in ``gate_summary.json``. The
+    upload checks run either way: the required files, both manifests and
+    the agreement the rest of the contract checks, and each file's SHA-256
+    value. A source enrichment, a compatibility recertification and a UK
+    dense release run their own contracts in full either way.
 
     TODO(#578 H5 household-count reconciliation): when the first modern UK
     exact-k release is actually cut, bind these manifest/diagnostic counts to
@@ -8264,8 +8267,9 @@ def validate_evidence_release_dir(
 
     ``data_checks`` false leaves to the build, which ran them when it
     finished (:mod:`microcosm.data.build_checks`), the critical-target fit
-    recomputed for the ``known_failures`` binding, the stored-input verdict
-    and the source-coverage diagnostics. ``known_failures`` must still carry
+    recomputed for the ``known_failures`` binding, the stored-input check
+    (with the manifests' agreement on the blocks it reads) and the
+    source-coverage diagnostics. ``known_failures`` must still carry
     every failure the build manifest and the calibration diagnostics record.
 
     Scope (microcosm#506, "dense first"): the tier exists for the US
