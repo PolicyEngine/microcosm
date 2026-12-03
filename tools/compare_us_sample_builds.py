@@ -1863,9 +1863,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             absolute=arguments.absolute_tolerance or 0.0,
             relative=arguments.relative_tolerance or 0.0,
         )
-    for name in (REPORT_FILENAME, SUMMARY_FILENAME):
-        (arguments.out / name).unlink(missing_ok=True)
     try:
+        # An earlier report would read as this comparison's if this one
+        # fails, so it is deleted first.
+        for name in (REPORT_FILENAME, SUMMARY_FILENAME):
+            (arguments.out / name).unlink(missing_ok=True)
         report = compare(arguments.before, arguments.after, tolerance)
         write_report(report, arguments.out)
     except Exception as error:  # noqa: BLE001 - exit 1 is kept for differences

@@ -80,6 +80,10 @@ SIDE_SETTINGS_FILENAME = "route_a.env"
 DRIVER = Path("tools") / "route_a" / "route_a.sh"
 #: route_a.sh's exit code for a build that failed its release checks.
 DRIVER_RELEASE_CHECKS_FAILED = 3
+#: The comparison's folder under --out, and the report files
+#: compare_us_sample_builds.py writes there.
+COMPARISON_FOLDER = "comparison"
+COMPARISON_REPORT_FILENAMES = ("comparison.json", "comparison.md")
 
 EXIT_FINISHED = 0
 EXIT_FAILED = 1
@@ -441,6 +445,10 @@ def reused_run_threads(run_root: Path, before_commit: str) -> int:
 def run_both(arguments: argparse.Namespace) -> int:
     settings: Path = arguments.settings
     out: Path = arguments.out.resolve()
+    # An earlier comparison's report would read as this run's if this run
+    # ends before it compares anything.
+    for name in COMPARISON_REPORT_FILENAMES:
+        (out / COMPARISON_FOLDER / name).unlink(missing_ok=True)
     main, _ = read_settings(settings)
     before_commit = resolve_commit(main, arguments.before)
     after_commit = resolve_commit(main, arguments.after)
@@ -489,7 +497,7 @@ def run_both(arguments: argparse.Namespace) -> int:
         from compare_us_sample_builds import main as compare
     finally:
         del sys.path[0]
-    options = ["--out", str(out / "comparison")]
+    options = ["--out", str(out / COMPARISON_FOLDER)]
     if arguments.absolute_tolerance is not None:
         options += ["--absolute-tolerance", str(arguments.absolute_tolerance)]
     if arguments.relative_tolerance is not None:
