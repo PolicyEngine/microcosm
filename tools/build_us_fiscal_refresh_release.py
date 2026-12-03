@@ -3597,8 +3597,10 @@ def _configure_sample_build(
     sample. With it, the receipt is read for --base-h5, the target surface is
     national and state, and the batch size is at most a third of the sampled
     households. A sample build stages nothing (the staging contract records
-    full runs only), has no dry run, compares with no incumbent, and runs
-    on a base H5, never a pool manifest or exact-k.
+    full runs only), compares with no incumbent, previews no evidence
+    certification, and runs on a base H5, never a pool manifest or exact-k.
+    Its dry run (--dry-run-gates-report) sets aside the checks it records
+    (:func:`_release_dry_run_checks`).
     """
 
     if args.sample_receipt is None:
@@ -3631,11 +3633,10 @@ def _configure_sample_build(
             "--sample-receipt runs on a sampled --base-h5, never on "
             "--pool-manifest or --exact-k."
         )
-    if args.dry_run_gates_report is not None:
+    if args.evidence_release:
         parser.error(
-            "--sample-receipt has no dry run: a sample build records its "
-            "household-count checks instead of failing on them, and the dry "
-            f"run ({_DRY_RUN_REPORT_FLAG}) grades them as a full build's."
+            "--sample-receipt takes no --evidence-release: no tier certifies a "
+            "sample build, so there is no evidence certification to preview."
         )
     if not args.no_staging:
         parser.error(
@@ -16067,9 +16068,13 @@ class _ReleaseDryRun:
         margins: DryRunMargins,
         git_dirty: bool,
         started: float,
+        sample_checks: _SampleInformationalChecks | None = None,
     ) -> None:
         self.args = args
         self.argv = argv
+        # A sample build's record of the checks it reports as information,
+        # which its dry run's report shows as they stand when it is written.
+        self.sample_checks = sample_checks
         self.report_path = report_path
         self.margins = margins
         self.git_dirty = git_dirty
@@ -16091,8 +16096,6 @@ class _ReleaseDryRun:
         *,
         sample_checks: _SampleInformationalChecks | None = None,
     ) -> _ReleaseDryRun | None:
-        """Placeholder: ``sample_checks`` is not used yet."""
-
         global _ACTIVE_DRY_RUN
         _ACTIVE_DRY_RUN = None
         if args.dry_run_gates_report is None:
@@ -16104,11 +16107,27 @@ class _ReleaseDryRun:
             margins=args.dry_run_margins,
             git_dirty=_git_dirty(),
             started=time.perf_counter(),
+            sample_checks=sample_checks,
         )
         return _ACTIVE_DRY_RUN
 
     def inputs(self) -> dict[str, object]:
         args = self.args
+        sample: dict[str, object] = {}
+        receipt_summary = getattr(args, "sample", None)
+        if receipt_summary is not None:
+            # A sample build (--sample-receipt): the sample, and the checks it
+            # recorded as information before the report was written.
+            sample = {
+                "sample": {
+                    **receipt_summary,
+                    "informational_checks": (
+                        None
+                        if self.sample_checks is None
+                        else self.sample_checks.record()
+                    ),
+                }
+            }
         return {
             "release_argv": list(self.argv),
             "git_dirty": self.git_dirty,
@@ -16130,6 +16149,7 @@ class _ReleaseDryRun:
             # None when the release refused earlier.
             "seconds_to_stop_point": self.seconds_to_stop_point,
             "seconds_elapsed": round(time.perf_counter() - self.started, 1),
+            **sample,
         }
 
     def refused(self, error: BaseException) -> int:
@@ -16315,6 +16335,54 @@ def _dry_run_evaluation_error(name: str, error: Exception) -> CheckResult:
     )
 
 
+#: The dry run's check groups that grade only checks a sample build records
+#: as information (:data:`US_SAMPLE_INFORMATIONAL_CHECKS`), with those checks.
+#: Two more groups mix recorded and enforced checks: the recorded parts of
+#: ``pre_solve_battery`` and ``export_signal_regrades`` get groups of their
+#: own on a sample build (:func:`_release_dry_run_checks`).
+_SAMPLE_DRY_RUN_RECORDED_GROUPS: Mapping[str, tuple[str, ...]] = {
+    "qrf_tail_register": (
+        "us_national_qrf_tail_concentration",
+        "us_national_qrf_tail_concentration.register_mismatch",
+    ),
+    "export_input_mass": ("us_national_export_input_mass",),
+    "degenerate_input_register": ("us_national_degenerate_input",),
+    "ecps_parity_register": ("us_national_ecps_parity",),
+    "input_coverage_register": ("us_national_release_input_coverage",),
+    "zero_support_preview": ("us_national_release_gates.zero_support_targets",),
+}
+
+
+def _sample_dry_run_set_aside(
+    check: CheckResult, recorded: Sequence[str]
+) -> CheckResult:
+    """``check`` marked SKIPPED, for a sample build that records what it grades.
+
+    A sample build records ``recorded`` as information instead of failing on
+    them, so its dry run leaves them out of its exit code the same way. The
+    check keeps its failures, at-risk lines, rows and details, and
+    ``details["sample_build"]`` keeps the status it was graded.
+    """
+
+    return dataclasses.replace(
+        check,
+        status="SKIPPED",
+        summary=(
+            "recorded as information on a sample build (--sample-receipt); "
+            f"graded {check.status}: {check.summary}"
+        ),
+        details={
+            **dict(check.details),
+            "sample_build": {
+                "graded_status": check.status,
+                "recorded_checks": {
+                    key: US_SAMPLE_INFORMATIONAL_CHECKS[key].reason for key in recorded
+                },
+            },
+        },
+    )
+
+
 def _release_dry_run_checks(
     args: argparse.Namespace,
     *,
@@ -16339,30 +16407,50 @@ def _release_dry_run_checks(
     (a build has no tier, microcosm#1585 item 11), each certain failure is
     graded against the owner patterns with certification's own rule
     (:func:`_evidence_owner`).
+
+    On a sample build (``--sample-receipt``) every check is graded as here,
+    and those the build records as information instead of failing on are
+    marked SKIPPED (:func:`_sample_dry_run_set_aside`), so the exit code
+    reflects only the checks that fail a sample build. An evaluation error
+    is not set aside: it certifies nothing, on any build.
     """
 
     checks: list[CheckResult] = []
     # The exact lines the build would record for each check's certain
     # failures, for the evidence certification's owner check.
     release_lines: dict[str, list[str]] = {}
+    # A namespace without the attribute is a build without --sample-receipt.
+    sample_build = getattr(args, "sample", None) is not None
 
     def owner_of(line: str) -> str | None:
         return _evidence_owner(line, evidence_owner_patterns)
 
-    def run(name: str, build: Callable[[], CheckResult]) -> None:
+    def run(
+        name: str, build: Callable[[], CheckResult], recorded: Sequence[str] = ()
+    ) -> None:
         try:
-            checks.append(build())
+            check = build()
         except Exception as error:
             checks.append(_dry_run_evaluation_error(name, error))
+            return
+        if sample_build and recorded:
+            check = _sample_dry_run_set_aside(check, recorded)
+        checks.append(check)
 
     def pre_solve_battery() -> CheckResult:
+        enforced_gates = dict(pre_solve_gates)
+        reference_gate = (
+            None if args.allow_input_mass_drift else input_mass_reference_gate
+        )
+        if sample_build:
+            # Recorded as information: pre_solve_battery_recorded_on_sample.
+            enforced_gates.pop("reported_coverage_vintage_gate", None)
+            reference_gate = None
         lines = [
             *early_terminal_gate_failures,
             *_pre_solve_gate_failures(
-                **pre_solve_gates,
-                input_mass_reference_gate=(
-                    None if args.allow_input_mass_drift else input_mass_reference_gate
-                ),
+                **enforced_gates,
+                input_mass_reference_gate=reference_gate,
             ),
         ]
         release_lines["pre_solve_battery"] = lines
@@ -16379,6 +16467,29 @@ def _release_dry_run_checks(
                 "the solve and will refuse in its terminal batch"
             ),
             details={"early_terminal_gate_failures": len(early_terminal_gate_failures)},
+        )
+
+    def pre_solve_recorded_on_sample() -> CheckResult:
+        # The two pre-solve checks a sample build records, each with its own
+        # verdict, as the build records it whatever --allow-input-mass-drift
+        # says.
+        lines = _pre_solve_gate_failures(
+            reported_coverage_vintage_gate=pre_solve_gates.get(
+                "reported_coverage_vintage_gate"
+            ),
+            input_mass_reference_gate=input_mass_reference_gate,
+        )
+        return certain_lines_check(
+            "pre_solve_battery_recorded_on_sample",
+            lines=lines,
+            passed_summary=(
+                "the reported-coverage vintage and input-mass reference checks "
+                "pass on the staged frame"
+            ),
+            failed_summary=(
+                f"{len(lines)} line(s) of the reported-coverage vintage and "
+                "input-mass reference checks"
+            ),
         )
 
     def qrf_tail() -> CheckResult:
@@ -16529,20 +16640,38 @@ def _release_dry_run_checks(
         ]
         return check
 
-    def export_signal_regrades() -> CheckResult:
-        tax_unit = base_frame.table("tax_unit")
+    def reported_coverage_details() -> Mapping[str, object]:
         reported = pre_solve_gates.get("reported_coverage_vintage_gate")
         if reported is None:
             reported = us_reported_coverage_vintage_signal_gate(base_frame)
+        return reported.details
+
+    def export_signal_regrades() -> CheckResult:
+        tax_unit = base_frame.table("tax_unit")
         return export_signal_regrades_check(
             health_value_counts={
                 column: observed_value_counts(tax_unit[column].to_numpy())
                 for column in US_HEALTH_INPUT_NONCONSTANT_COLUMNS
                 if column in tax_unit.columns
             },
-            reported_coverage_details=reported.details,
+            # A sample build records the reported-coverage vintage re-grade:
+            # export_signal_regrades_recorded_on_sample.
+            reported_coverage_details=(
+                {} if sample_build else reported_coverage_details()
+            ),
             support_fixed=support_fixed,
             margins=margins,
+        )
+
+    def export_signal_regrades_recorded_on_sample() -> CheckResult:
+        check = export_signal_regrades_check(
+            health_value_counts={},
+            reported_coverage_details=reported_coverage_details(),
+            support_fixed=support_fixed,
+            margins=margins,
+        )
+        return dataclasses.replace(
+            check, name="export_signal_regrades_recorded_on_sample"
         )
 
     def stored_inputs() -> CheckResult:
@@ -16615,16 +16744,40 @@ def _release_dry_run_checks(
             check, support_fixed=support_fixed, margins=margins
         )
 
+    recorded_groups = _SAMPLE_DRY_RUN_RECORDED_GROUPS
     run("pre_solve_battery", pre_solve_battery)
-    run("qrf_tail_register", qrf_tail)
-    run("export_input_mass", export_input_mass)
-    run("degenerate_input_register", degenerate_input)
-    run("ecps_parity_register", ecps_parity)
-    run("input_coverage_register", input_coverage)
+    if sample_build:
+        run(
+            "pre_solve_battery_recorded_on_sample",
+            pre_solve_recorded_on_sample,
+            recorded=(
+                "us_national_reported_coverage_vintage",
+                "us_national_input_mass_reference",
+            ),
+        )
+    run("qrf_tail_register", qrf_tail, recorded_groups["qrf_tail_register"])
+    run("export_input_mass", export_input_mass, recorded_groups["export_input_mass"])
+    run(
+        "degenerate_input_register",
+        degenerate_input,
+        recorded_groups["degenerate_input_register"],
+    )
+    run("ecps_parity_register", ecps_parity, recorded_groups["ecps_parity_register"])
+    run(
+        "input_coverage_register",
+        input_coverage,
+        recorded_groups["input_coverage_register"],
+    )
     run("export_signal_regrades", export_signal_regrades)
+    if sample_build:
+        run(
+            "export_signal_regrades_recorded_on_sample",
+            export_signal_regrades_recorded_on_sample,
+            recorded=("us_national_reported_coverage_vintage_export",),
+        )
     run("stored_inputs", stored_inputs)
     run("spm_composition", spm_composition)
-    run("zero_support_preview", zero_support)
+    run("zero_support_preview", zero_support, recorded_groups["zero_support_preview"])
     if args.evidence_release:
         # With no earlier terminal failure on record, the build raises at the
         # first failing one of these gates before the solve, so there is no
@@ -18682,9 +18835,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "preflight",
         message="Validating release inputs and configuration.",
     )
+    # The checks a sample build records as information instead of failing on
+    # (US_SAMPLE_INFORMATIONAL_CHECKS); without --sample-receipt, none.
+    sample_checks = _SampleInformationalChecks(enabled=args.sample is not None)
     # --dry-run-gates-report: runs this build up to target materialization and
     # returns the report's exit code from the stop point below (_ReleaseDryRun).
-    dry_run = _ReleaseDryRun.start(args, argv)
+    dry_run = _ReleaseDryRun.start(args, argv, sample_checks=sample_checks)
     if dry_run is None and _git_dirty():
         raise SystemExit("Refusing to build a release from a dirty git worktree.")
     if dry_run is None:
@@ -18798,9 +18954,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"(sha256 {args.sample.get('sampled_h5_sha256')})."
         )
     _start_national_gate_shadow(args, release_id=release_id)
-    # The checks a sample build records as information instead of failing on
-    # (US_SAMPLE_INFORMATIONAL_CHECKS); without --sample-receipt, none.
-    sample_checks = _SampleInformationalChecks(enabled=args.sample is not None)
     # Every build, exact-k builds included, writes its dataset and calibration
     # weights under the names its release's new builds declare
     # (microcosm#1570); the build ID carries the exact count.

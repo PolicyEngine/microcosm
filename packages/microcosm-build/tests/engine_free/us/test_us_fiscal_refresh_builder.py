@@ -23022,7 +23022,7 @@ def test_a_sample_build_is_configured_for_its_sample_before_it_starts(
     assert _parse_refusal(builder, dry_run_argv, capsys) == ""
     dry_run = builder._parse_args(dry_run_argv)
     assert dry_run.sample == args.sample
-    assert dry_run.dry_run_gates_report == report
+    assert dry_run.dry_run_gates_report == Path(report)
     assert dry_run.target_surface == "national_state"
     refusals = (
         (("--maximum-microsim-batch-size", "3001"), "at most a third"),

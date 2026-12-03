@@ -1015,12 +1015,28 @@ It differs from a full build in these ways:
   and a `--release-id` must contain `-sample-`. No build without the flag may
   use an ID containing `-sample-`. Telemetry run IDs begin
   `populace-us-sample-build-`.
+- Dry run. `--dry-run-gates-report`, which
+  `tools/dry_run_us_release_gates.py` adds to the release's own arguments,
+  runs on a sample build. It grades every check as for a full build, but
+  marks each group of recorded checks `SKIPPED`, keeping its failure and
+  at-risk text and its graded status (`details.sample_build`), so its exit
+  code reflects only the checks that fail a sample build. Six groups
+  (`qrf_tail_register`, `export_input_mass`, `degenerate_input_register`,
+  `ecps_parity_register`, `input_coverage_register` and
+  `zero_support_preview`) hold only recorded checks. The recorded
+  reported-coverage vintage and input-mass reference results leave
+  `pre_solve_battery` for `pre_solve_battery_recorded_on_sample`, and the
+  export re-grade of the reported-coverage vintage leaves
+  `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
+  A check the dry run could not evaluate still fails it. The report's
+  `inputs.sample` names the sample and the checks the build recorded before
+  the dry run stopped.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
-  `--pool-manifest`, `--exact-k`, `--dry-run-gates-report` and
-  `--incumbent-diagnostics` (after the solve, an incumbent's calibrated
-  targets must equal the build's, and a sample build keeps only the state
-  targets its sample holds). A build
+  `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a
+  sample build) and `--incumbent-diagnostics` (after the solve, an
+  incumbent's calibrated targets must equal the build's, and a sample build
+  keeps only the state targets its sample holds). A build
   without the flag refuses a `--base-h5` with the base sampler's receipt for
   it in the same directory, so a sample never runs as a full build.
 
