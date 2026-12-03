@@ -2138,7 +2138,13 @@ _SAMPLE_RECORDED_GROUPS = (
 
 
 def _sample_dry_run_checks(
-    builder, tail_frame, monkeypatch, *, sample, early=(), pre_solve_gates=None
+    builder,
+    tail_frame,
+    monkeypatch,
+    *extra_args,
+    sample,
+    early=(),
+    pre_solve_gates=None,
 ):
     """The stop point's check assembly with every recorded check failing.
 
@@ -2172,6 +2178,7 @@ def _sample_dry_run_checks(
             "--dense-default-dataset",
             "--dry-run-gates-report",
             "r.json",
+            *extra_args,
         ]
     )
     args.sample = sample
@@ -2269,7 +2276,9 @@ def test_a_sample_dry_run_fails_on_the_checks_a_sample_build_fails_on(
     """Every check outside the recorded 35 counts in a sample build's dry run
     as in a full build's."""
 
-    early = ["Retirement-distribution signal failed: fixture early failure"]
+    # An early failure of a check a sample build enforces (hours worked is
+    # not among the recorded 35).
+    early = ["Hours-worked signal failed: fixture early failure"]
     checks = _sample_dry_run_checks(
         builder,
         tail_frame,
@@ -2331,3 +2340,26 @@ def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
         args, [], sample_checks=builder._SampleInformationalChecks(enabled=False)
     )
     assert "sample" not in full.inputs()
+
+
+def test_a_sample_dry_run_fails_on_a_qrf_tail_register_it_cannot_read(
+    builder, tail_frame, monkeypatch, tmp_path
+) -> None:
+    """A sample build records the QRF tail check's verdict, but a register it
+    cannot read fails it after the solve, as on a full build, so its dry run
+    does not set that failure aside."""
+
+    missing = tmp_path / "missing_register.json"
+    checks = _sample_dry_run_checks(
+        builder,
+        tail_frame,
+        monkeypatch,
+        "--qrf-tail-concentration-exclusions",
+        str(missing),
+        sample={"households": 3000},
+    )
+    tail = {check.name: check for check in checks}["qrf_tail_register"]
+
+    assert tail.status == "FAIL"
+    assert "sample_build" not in tail.details
+    assert PreflightReport(checks=tuple(checks)).exit_code == 1
