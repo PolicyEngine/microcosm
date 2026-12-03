@@ -214,6 +214,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.build.cross_grain_controls",
         "microcosm.build.us_runtime.cross_grain_declarations",
         "microcosm.build.us_runtime.target_nesting",
+        # Review of microcosm#1791: us_runtime.fiscal_targets ends its compile
+        # with the shared rule of one value for each calibration cell.
+        "microcosm.build.ledger_cells",
     ]
 )
 BATTERY = "toy.gates.terminal"

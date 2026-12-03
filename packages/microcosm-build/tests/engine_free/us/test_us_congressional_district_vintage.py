@@ -11,12 +11,6 @@ from microcosm.build.us_runtime import (
     load_congressional_district_vintage_crosswalk,
     translate_congressional_district_facts_to_current_vintage,
 )
-from microcosm.build.us_runtime.congressional_district_vintage import (
-    CongressionalDistrictPlans,
-    congressional_district_plans,
-    congressional_district_vintage_sources,
-    prepare_congressional_district_vintage_crosswalk,
-)
 from microcosm.build.us_runtime.fiscal_targets import US_FISCAL_TARGET_REFERENCES
 
 
@@ -86,86 +80,6 @@ def test_translate_cd_facts_conserves_values_and_records_lineage() -> None:
     assert by_geography["5001900US0602"]["lineage"]["source_record_id"].startswith(
         f"{SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID}.current_cd.0602."
     )
-
-
-def test_translated_rows_name_their_source_districts() -> None:
-    """Each translated row names the source districts that the crosswalk added
-    into it, one entry per source row: the state-total proxies are included,
-    and seat 98 is read at seat 00 as the crosswalk names it. A row that did
-    not come through the crosswalk names none. The crosswalk, read into a
-    frame one time, gives both plans and the translation, so a one-shot
-    iterable of rows serves both (review of microcosm#1791)."""
-    facts = [
-        _soi_cd_fact(
-            "adjusted_gross_income",
-            10.0,
-            geography_id="5001700US0601",
-            source_row_id="ca_01",
-        ),
-        _soi_cd_fact(
-            "adjusted_gross_income",
-            20.0,
-            geography_id="5001700US1198",
-            source_row_id="dc_98",
-        ),
-        _soi_state_fact(
-            "adjusted_gross_income",
-            100.0,
-            geography_id="0400000US30",
-            source_row_id="mt_total",
-        ),
-        _soi_cd_fact(
-            "adjusted_gross_income",
-            5.0,
-            geography_id="5001900US0602",
-            source_row_id="ca_02_current",
-        ),
-    ]
-    rows = [
-        {
-            "source_geography_id": "5001700US0601",
-            "target_geography_id": "5001900US0601",
-            "weight": 1.0,
-        },
-        {
-            "source_geography_id": "5001700US1100",
-            "target_geography_id": "5001900US1100",
-            "weight": 1.0,
-        },
-        {
-            "source_geography_id": "5001700US3000",
-            "target_geography_id": "5001900US3001",
-            "weight": 2.0,
-        },
-        {
-            "source_geography_id": "5001700US3000",
-            "target_geography_id": "5001900US3002",
-            "weight": 3.0,
-        },
-    ]
-
-    crosswalk = prepare_congressional_district_vintage_crosswalk(iter(rows))
-    translated = translate_congressional_district_facts_to_current_vintage(
-        facts, crosswalk
-    )
-
-    assert congressional_district_plans(crosswalk) == CongressionalDistrictPlans(
-        source=frozenset({"5001700US0601", "5001700US1100", "5001700US3000"}),
-        current=frozenset(
-            {"5001900US0601", "5001900US1100", "5001900US3001", "5001900US3002"}
-        ),
-    )
-    assert {
-        fact["geography"]["id"]: congressional_district_vintage_sources(fact)
-        for fact in translated
-        if fact["geography"]["level"] == "congressional_district"
-    } == {
-        "5001900US0601": ("5001700US0601",),
-        "5001900US1100": ("5001700US1100",),
-        "5001900US3001": ("5001700US3000",),
-        "5001900US3002": ("5001700US3000",),
-        "5001900US0602": (),
-    }
 
 
 def test_translate_cd_facts_requires_crosswalk_for_old_vintage_rows() -> None:

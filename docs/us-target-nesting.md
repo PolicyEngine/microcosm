@@ -142,6 +142,27 @@ These are US rules, with US texts.
 - **County households.** Every county of the ladder must carry an estimate,
   each state needs a Census name and a positive sum.
 
+### One value for each calibration cell
+
+The compile ends with a shared rule, for any country and any level
+(`microcosm.build.ledger_cells`). A cell is one quantity at one geography for
+one target period: the concept, unit, entity, aggregation and period type of
+the fact, each of its filters and its universe, the geography level and id,
+and the target's entity and period. The source is not part of a cell. When
+the targets of one cell give different values, the calibration takes two
+levels for one quantity, so the compile refuses. Two publishers of one
+quantity, one district file read on two plans or at two tax years, and a row
+that the crosswalk makes from a state total beside a row of another source
+all end that way. The rule reads only the metadata that the shared Ledger
+compile writes, so the US declares nothing for it. It runs on the compiled
+registry, after every pass, so it sees what the calibration reads.
+
+Targets of one cell that give one value are not refused. On the pinned feed,
+Table 1.1 and Table 1.2 give the TY2023 national return count and adjusted
+gross income, each with one value, so each of those cells has two targets of
+one value. How many times a cell enters the loss is a rule of the loss
+(microcosm#1729), as statement 9 of the nesting rule says.
+
 ## What changed at the feed re-pin
 
 The feed re-pin to Chronicle 13294b93 (30 Nov 2026, after
@@ -171,12 +192,14 @@ every concept that the district file's bound rows measure.
   total times the Table 1.4 control (row 1). A district row divides within its
   own file only: by the file's own US row, or, when the file has none (as on
   the pinned feed), by the sum of the file's own district rows. One file's
-  total is never the denominator of another file's rows. Two district files
-  that give district rows of one quantity (two boundary vintages of one tax
-  year, or two tax years) would each bind the districts that they share, so
-  the compile refuses them before the crosswalk. There, the district rows of
-  one file would also stop the state-total proxies of the other. One file at
-  two tax years is one file: selection keeps its latest year. A sum must hold
+  total is never the denominator of another file's rows. Where two sources
+  give one district two values (two district files of one quantity, or a
+  file's row beside a row that the crosswalk made from another source's state
+  total), the shared rule of one value for each calibration cell refuses the
+  compile ([above](#one-value-for-each-calibration-cell)). The crosswalk fills
+  the seat of a one-seat state for each source that gives no district row
+  there, so one source's rows do not hide another source's gap. One file at
+  two tax years is one source: selection keeps its latest year. A sum must hold
   each district one time, or the compile refuses. When
   the compile translates the district facts onto the current plan, the check
   runs on both plans. Before the crosswalk, the rows hold each source district

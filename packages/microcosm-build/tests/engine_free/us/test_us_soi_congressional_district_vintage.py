@@ -32,6 +32,7 @@ from importlib.resources import files
 
 import pytest
 
+from microcosm.build.ledger_cells import LedgerCellConflictError
 from microcosm.build.us_runtime import fiscal_targets, release_target_parity
 from microcosm.build.us_runtime.congressional_district_geography import (
     SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
@@ -52,6 +53,7 @@ from microcosm.build.us_runtime.source_coverage import hard_target_package_alias
 from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     _soi_taxable_interest_fact,
+    _with_feed_universe,
     compile_us_fiscal_target_registry,
     packaged_reference_facts,
 )
@@ -404,13 +406,21 @@ def test_district_taxable_interest_never_controls_the_rebase(
     )
     band = "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
 
+    # With no control the district US aggregate and the Historic Table 2 US
+    # row would both stay as national levels of one quantity, with two
+    # values, so the compile refuses (one value for each calibration cell).
+    with pytest.raises(LedgerCellConflictError, match="taxable_interest_amount"):
+        compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), *ht2, cd_us],
+            target_period=2024,
+            allow_unaged_dollar_targets=True,
+        )
     registry = compile_us_fiscal_target_registry(
-        [*packaged_reference_facts(), *ht2, cd_us],
+        [*packaged_reference_facts(), *ht2],
         target_period=2024,
         allow_unaged_dollar_targets=True,
     )
     specs = {spec.name: spec for spec in registry.specs}
-    assert cd_us["lineage"]["source_record_id"] in specs
     assert specs[band].value == 20_000_000_000
     assert "uprating_factor" not in specs[band].metadata
 
@@ -419,11 +429,13 @@ def test_district_taxable_interest_never_controls_the_rebase(
             *packaged_reference_facts(),
             *ht2,
             cd_us,
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=f"{_TABLE_4_3}.all.taxable_interest_amount",
-                value=235_000_000_000,
-                layout_record_set_id=_TABLE_4_3,
+            _with_feed_universe(
+                _soi_taxable_interest_fact(
+                    2023,
+                    source_record_id=f"{_TABLE_4_3}.all.taxable_interest_amount",
+                    value=235_000_000_000,
+                    layout_record_set_id=_TABLE_4_3,
+                )
             ),
         ],
         target_period=2024,

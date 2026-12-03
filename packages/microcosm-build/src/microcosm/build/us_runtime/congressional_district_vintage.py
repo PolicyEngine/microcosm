@@ -424,7 +424,17 @@ def _with_state_total_proxy_source_districts(
     prepared_crosswalk: pd.DataFrame,
     source_prefix: str,
 ) -> tuple[Mapping[str, Any], ...]:
-    """Add source-vintage CD proxy facts for states absent from source CD rows."""
+    """Add source-plan district facts for the one-seat states that a source lacks.
+
+    Each source of SOI district rows (a record set) fills the one seat of a
+    state where it gives no district row, from each SOI state total of a
+    shape that its own district rows have, in whichever record set that
+    total sits. The gaps of a source are its own: the district rows of
+    another source in the state neither stop nor make its fill. With one
+    source of district rows, as on the pinned feeds, a seat is filled where
+    no SOI district row sits. Two sources that then give one seat two
+    values are refused after the compile (:mod:`microcosm.build.ledger_cells`).
+    """
 
     source_ids_by_state: dict[str, set[str]] = {}
     for source_id in prepared_crosswalk["source_geography_id"].drop_duplicates():
@@ -432,47 +442,48 @@ def _with_state_total_proxy_source_districts(
         source_ids_by_state.setdefault(
             _source_state_fips(source_id, source_prefix=source_prefix), set()
         ).add(source_id)
-
-    source_cd_states_with_facts = {
-        _source_state_fips(
-            str(_mapping_at(fact, "geography").get("id") or ""),
-            source_prefix=source_prefix,
-        )
-        for fact in facts
-        if _is_source_soi_congressional_district_fact(
-            fact,
-            source_prefix=source_prefix,
-        )
-    }
-    source_cd_shapes = {
-        _proxy_shape_key(fact)
-        for fact in facts
-        if _is_source_soi_congressional_district_fact(
-            fact,
-            source_prefix=source_prefix,
-        )
-    }
-    proxy_source_by_state = {
+    one_seat = {
         state_fips: next(iter(source_ids))
         for state_fips, source_ids in source_ids_by_state.items()
-        if len(source_ids) == 1 and state_fips not in source_cd_states_with_facts
+        if len(source_ids) == 1
     }
-    if not proxy_source_by_state:
+
+    # The states and the shapes of each source's district rows.
+    district_sources: dict[str, tuple[set[str], set[tuple[str, ...]]]] = {}
+    for fact in facts:
+        if not _is_source_soi_congressional_district_fact(
+            fact,
+            source_prefix=source_prefix,
+        ):
+            continue
+        states, shapes = district_sources.setdefault(
+            _str_at(fact, "layout", "record_set_id"), (set(), set())
+        )
+        states.add(
+            _source_state_fips(
+                str(_mapping_at(fact, "geography").get("id") or ""),
+                source_prefix=source_prefix,
+            )
+        )
+        shapes.add(_proxy_shape_key(fact))
+    # The shapes that a source lacks in each one-seat state.
+    gaps: dict[str, set[tuple[str, ...]]] = {}
+    for states, shapes in district_sources.values():
+        for state_fips in one_seat.keys() - states:
+            gaps.setdefault(state_fips, set()).update(shapes)
+    if not gaps:
         return facts
 
     proxy_facts = [
         _state_total_proxy_source_district_fact(
             fact,
-            source_geography_id=source_geography_id,
+            source_geography_id=one_seat[state_fips],
             source_prefix=source_prefix,
         )
         for fact in facts
-        for state_fips in [_state_fips_from_fact(fact)]
-        for source_geography_id in [proxy_source_by_state.get(state_fips or "")]
-        if source_geography_id is not None
-        and _is_state_proxy_candidate_fact(fact)
-        and source_cd_shapes
-        and _proxy_shape_key(fact) in source_cd_shapes
+        if _is_state_proxy_candidate_fact(fact)
+        and (state_fips := _state_fips_from_fact(fact) or "") in gaps
+        and _proxy_shape_key(fact) in gaps[state_fips]
     ]
     if not proxy_facts:
         return facts
