@@ -322,7 +322,7 @@ def test_national_problem_binds_the_seam_doctrine(tmp_path, monkeypatch):
     targets = json.loads(_payload(manifest, store, NATIONAL_TARGETS_NODE, "registry"))
     assert targets["kind"] == "uk_national_target_registry"
     assert targets["calibration_year"] == 2025
-    assert targets["register_completeness"]["approved_reference_count"] == 1
+    assert targets["register_completeness"]["approved_reference_count"] == 2
     assert targets["chronicle_feed_pin"] == {
         "facts_sha256": "1" * 64,
         "manifest_sha256": "2" * 64,
@@ -331,8 +331,9 @@ def test_national_problem_binds_the_seam_doctrine(tmp_path, monkeypatch):
         _payload(manifest, store, NATIONAL_PROBLEM_NODE, "problem")
     )
     assert problem.entity_ids == tuple(frame.table("household")["household_id"])
-    row_name = registry.specs[0].to_target().row_name
-    assert problem.problem.names == (row_name,)
+    assert problem.problem.names == tuple(
+        spec.to_target().row_name for spec in registry.specs
+    )
     bindings = problem.bindings
     families = [spec.family for spec in registry.specs]
     assert bindings["release_role"] == "national"
@@ -358,16 +359,20 @@ def test_national_problem_binds_the_seam_doctrine(tmp_path, monkeypatch):
     )
 
     refuse_unhonoured_solve_doctrine(bindings)
-    assert bindings["bound_families"] == ["national/dwp_universal_credit"]
+    assert bindings["bound_families"] == [
+        "national/dwp_universal_credit",
+        "national/obr",
+    ]
     assert bindings["register_sha256"] == registry.version
     assert bindings["measure_resolution"]["mode"] == "frame_only"
     assert bindings["measure_resolution"]["target_materialization"] == {
-        "prepared_count": 1,
+        "prepared_count": 2,
         "skipped_count": 0,
         "skipped": [],
     }
-    assert problem.target_metadata[0]["materialization"] == "uk_national_measure"
-    assert problem.target_metadata[0]["geography_level"] == "country"
+    for metadata in problem.target_metadata:
+        assert metadata["materialization"] == "uk_national_measure"
+        assert metadata["geography_level"] == "country"
     # The matrix is the seam's: the register materialised on the adapter and
     # compiled row for row.
     adapter = CalibrationFrameAdapter(frame)
