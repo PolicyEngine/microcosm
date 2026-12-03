@@ -388,15 +388,24 @@ def ngi_languages(data: bytes) -> list[tuple[str, str]]:
     """Read (2025 commune, official language) pairs from NGI's 2025 export.
 
     The export is UTF-8 with a byte order mark and CRLF line ends; the reader
-    takes either line end, with or without the mark, and refuses malformed CSV
-    such as an unclosed quote. Every row must have the header's six fields and
-    the year 2025.
+    takes either line end, with or without the mark, and refuses malformed CSV,
+    such as an unclosed quote, and any quote inside a field. Every row must have
+    the header's six fields and the year 2025.
     """
 
     text = data.decode("utf-8-sig")
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     try:
-        rows = list(reader)
+        rows = []
+        for row in reader:
+            # NGI's export holds no quote character, and csv's strict mode lets
+            # a bare quote inside an unquoted field through, so any quote left
+            # in a parsed field is refused.
+            if any('"' in field for field in row):
+                raise ValueError(
+                    f"NGI line {reader.line_num} has a quote inside a field."
+                )
+            rows.append(row)
     except csv.Error as error:
         raise ValueError(
             f"NGI file is not valid CSV at line {reader.line_num}: {error}."

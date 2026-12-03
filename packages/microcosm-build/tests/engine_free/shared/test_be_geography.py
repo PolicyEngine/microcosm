@@ -1807,6 +1807,14 @@ def test_builder_reads_ngi_rows_and_refuses_a_header_width_or_year():
         builder.ngi_languages(
             _ngi_bytes([header, '11001,NL,2025,Aartselaar,Aartselaar,"Aartselaar'])
         )
+    # csv's strict mode passes a bare quote inside an unquoted field, and a
+    # quoted field may carry one; NGI's export has neither, so both are refused.
+    for row in (
+        '11001,NL,2025,Aartselaar,Aartselaar,Aartse"laar',
+        '11001,NL,2025,Aartselaar,Aartselaar,"Aartse""laar"',
+    ):
+        with pytest.raises(ValueError, match="NGI line 3 has a quote inside a field"):
+            builder.ngi_languages(_ngi_bytes([header, rows[0], row]))
 
 
 def test_builder_refuses_precal_rows_that_differ_from_the_communes():
