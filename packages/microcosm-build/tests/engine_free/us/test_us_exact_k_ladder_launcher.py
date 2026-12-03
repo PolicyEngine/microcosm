@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from test_support.microcosm_build.published_target_surfaces import (
+    published_national_build_ids,
     published_national_target_surfaces,
 )
 from test_support.paths import paths_for
@@ -550,7 +551,7 @@ def test_the_launcher_passes_an_explicit_staging_opt_out(
     assert captured.count("--no-staging") == 1
 
 
-@pytest.mark.parametrize("build", sorted(published_national_target_surfaces()))
+@pytest.mark.parametrize("build", published_national_build_ids())
 def test_published_national_diagnostics_pass_the_launchers_target_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: str
 ) -> None:

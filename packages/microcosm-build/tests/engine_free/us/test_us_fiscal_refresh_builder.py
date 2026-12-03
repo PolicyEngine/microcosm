@@ -45,6 +45,7 @@ from microcosm.frame import (
     Weights,
 )
 from test_support.microcosm_build.published_target_surfaces import (
+    published_national_build_ids,
     published_national_target_surfaces,
 )
 from test_support.microcosm_diagnostics.json_schema import (
@@ -11096,7 +11097,7 @@ def test_incumbent_comparison_refuses_diagnostics_without_name_and_value_hashes(
     assert f"target_surface.{hash_field}" in message
 
 
-@pytest.mark.parametrize("build", sorted(published_national_target_surfaces()))
+@pytest.mark.parametrize("build", published_national_build_ids())
 def test_published_national_diagnostics_compare_by_target_names_and_values(
     tmp_path, build: str
 ) -> None:

@@ -27,6 +27,20 @@ PUBLISHED_TARGET_SURFACES_PROVENANCE = PUBLISHED_TARGET_SURFACES_FIXTURE.with_na
 )
 
 
+def published_national_build_ids() -> list[str]:
+    """The published national build IDs the provenance names, sorted.
+
+    Reads only the provenance file, so tests can be parametrized by build
+    while the fixture's checks run inside each test rather than while tests
+    are collected.
+    """
+
+    provenance = json.loads(
+        PUBLISHED_TARGET_SURFACES_PROVENANCE.read_text(encoding="utf-8")
+    )
+    return sorted(provenance["files"])
+
+
 def published_national_target_surfaces() -> dict[str, Mapping[str, object]]:
     """Each published national build's ``target_surface`` block, by build ID.
 
