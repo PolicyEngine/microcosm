@@ -197,7 +197,9 @@ settings name, uses up to 28 GiB of memory, and takes hours. The command:
   that commit (`$WT_ROOT/microcosm-route-a-<12 digits>`, made if missing),
   and that commit's own `route_a.sh --sample`, with `RUN_ROOT` set to the side
   folder. Its settings, `<side>/route_a.env`, read the `--settings` file and
-  then set `COMMIT`, `RUN_ROOT` and an empty `PREFLIGHT_COMMIT`;
+  then set `COMMIT`, `RUN_ROOT`, an empty `PREFLIGHT_COMMIT` and
+  `STOP_BEFORE_RELEASE=0`. A side whose route_a.sh exits without writing
+  `ROUTE_A_SAMPLED.json` has not finished;
 - then runs the after commit in `<out>/after` on the before side's sample,
   setting `SAMPLE_DRAWN_RECEIPT`, `SAMPLE_DRAWN_SHA` and the sample's base,
   fraction and seed from the before side's `ROUTE_A_SAMPLED.json`, so both
@@ -215,10 +217,16 @@ A commit whose `route_a.sh` has no `--sample` mode, or, for the after side, no
 of that commit that carries them. A commit that is not on `origin/main` needs
 `REQUIRE_ON_MAIN=0` in the settings, as for any route_a.sh run. A side folder
 is resumed by running the command again, and refused for another commit or
-thread count. `--reuse-before <RUN_ROOT>` compares a finished run of the
-before commit instead of running it again; the after side then uses the
-thread count that run's calibration recorded, and `side --commit <commit>
---side-root <folder> [--sample-from <RUN_ROOT>]` runs one side alone.
+thread count. A release that was stopped and resumed reads the target frame
+it saved before stopping, and its `calibration_diagnostics.json` records that
+under `build.target_compilation` (`target_materialization_batching` and
+`stored_compilation`), which an uninterrupted run's does not; the comparison
+reports those fields as differences. `--reuse-before <RUN_ROOT>` compares a
+finished run of the before commit instead of running it again; the after
+side then uses the thread count that run's calibration recorded, and a run
+whose side record names another operating system or CPU architecture is
+refused before the after side starts. `side --commit <commit> --side-root
+<folder> [--sample-from <RUN_ROOT>]` runs one side alone.
 
 Run the same commit on both sides first. Its comparison should be identical;
 if it is not, the build does not give the same bytes run to run on this
@@ -229,11 +237,14 @@ change.
 <folder>` compares any two finished sample runs. It needs only numpy and h5py.
 It compares every file in the two build folders: an H5 file by its groups,
 datasets and attributes (a pandas table by column, with the differing rows'
-`<table>_id`), `.npy` and `.npz` arrays element by element with household IDs,
-JSON files value by value, and other files by their bytes or lines. Values
-are compared bit for bit: `-0.0` differs from `0.0`. Each side's sample, build,
-run and worktree folders and its release ID are replaced by placeholders
-before comparing. The fields that hold run metadata or fingerprints of how
+`<table>_id`; an attribute that cannot be read is a difference), `.npy` and
+`.npz` arrays element by element (the final household weights with
+household IDs, the calibration archive's per-target arrays with its target
+names, other rows by position), JSON files value by value, and other files
+by their bytes or lines. Values are compared bit for bit: `-0.0` differs
+from `0.0`. Each side's sample, build, run and worktree folders and its
+release ID are replaced by placeholders before comparing; for a run with no
+side record, any path to a worktree route_a.sh made becomes `<worktree>`. The fields that hold run metadata or fingerprints of how
 the build works (run IDs, times, commits, code digests, the full target-set
 digest, the target caches under `build.target_compilation`) are named in one
 place, `IGNORED_FIELDS`, `IGNORED_KEY_NAMES` and `IGNORED_KEY_SUFFIXES` in the
@@ -249,7 +260,8 @@ per file and per column or field, the values compared and differing, the
 largest absolute and relative differences, both sides' totals and the IDs of
 up to 10 differing rows, but no household's values, and the ignored fields
 that differed; and `comparison.md`, a summary. It exits 0 when every compared
-value is identical, 1 when any differs, and 2 when it refused.
+value is identical, 1 when any differs, and 2 when it refused or stopped on
+an error it did not expect.
 `--absolute-tolerance` and `--relative-tolerance` are for diagnosis: they split
 each differing count into the values within `|after - before| <= absolute +
 relative * |before|` and those outside, and never change the exit code.

@@ -21,9 +21,13 @@ only is a difference:
   in either of the formats PyTables stores tables in, with the IDs of the
   differing rows from the table's ``<table>_id`` column. A change in a
   PyTables column index is reported under its column, and only when the
-  column itself has no difference;
+  column itself has no difference. An attribute that cannot be read is a
+  difference;
 - ``.npy`` and ``.npz`` arrays element by element, with household IDs from
-  the build's ID file or an ``*_id`` array beside them;
+  the build's ID file or an ``*_id`` array beside them, the calibration
+  archive's per-target arrays with its target names, and other rows by
+  position. Object arrays, such as the archive's target names, are
+  unpickled only as NumPy arrays;
 - JSON files value by value, with each list element named by its
   ``name``, ``target_name`` or ``id`` field or its first string item;
 - any other file by its bytes, or, for text, line by line.
@@ -33,7 +37,9 @@ a change in a float's last bit. Before comparing, each side's sample
 folder, build folder, run folder, root folder, worktree and release ID are
 replaced in every string by placeholders (``<build>``, ``<run>``, ...), so
 a path into a side's own folders compares equal and a path to anything
-else does not.
+else does not. For a side whose worktree no side record names, any path
+to a worktree ``route_a.sh`` made (``.../microcosm-route-a-<commit>``)
+becomes ``<worktree>``.
 
 Fields named in ``IGNORED_FIELDS``, ``IGNORED_KEY_NAMES`` and
 ``IGNORED_KEY_SUFFIXES`` hold run metadata or fingerprints of how the
@@ -48,7 +54,8 @@ record or build record. It warns when the CPU models differ, when a side
 has no side record, and when a build failed its release checks.
 
 Exit codes: 0 when every compared value is identical, 1 when any differs,
-2 when no comparison was possible. A tolerance never changes the exit
+2 when no comparison was possible, a refusal or an error the tool did not
+expect. A tolerance never changes the exit
 code: ``--absolute-tolerance`` and ``--relative-tolerance`` only split
 each differing count into the values within ``|after - before| <=
 absolute + relative * |before|`` and those outside, for diagnosis.
@@ -71,10 +78,11 @@ import pickle
 import re
 import struct
 import sys
+import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import Any, BinaryIO
 
 import h5py
 import numpy as np
@@ -101,13 +109,27 @@ H5_SUFFIXES = frozenset({".h5", ".hdf5", ".hdf"})
 NPY_ROW_ID_FILES = {
     "final_household_weights.npy": ("final_household_weight_ids.npy", "household_id"),
 }
+#: The calibration archive's arrays with one row per target, which its
+#: ``target_names`` array names.
+NPZ_TARGET_NAMES = "target_names"
+NPZ_TARGET_ARRAYS = frozenset(
+    {
+        "target_names",
+        "target_values",
+        "initial_estimates",
+        "final_estimates",
+        "relative_errors",
+    }
+)
 
 
 @dataclass(frozen=True)
 class IgnoredField:
     """A JSON field that is not compared.
 
-    ``file`` is the file's path in the build folder, or ``*`` for every
+    ``file`` is the file's name, in whichever folder of the build it is
+    (the release writes ``build_record.json`` at the top and
+    ``calibration_diagnostics.json`` in ``build/``), or ``*`` for every
     JSON file. ``path`` is the field's keys joined by dots: ``*`` stands for
     any one key or list position and ``**`` for any number of keys.
     """
@@ -156,8 +178,9 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
     IgnoredField(
         "build_record.json",
         "post_export_scoring_plan",
-        "how post-export scoring was divided between processes, which "
-        "depends on the machine",
+        "how post-export scoring was planned: its method label, batch sizes "
+        "and each consumer's plan; the scores themselves are compared in "
+        "the diagnostics and evidence files",
     ),
     IgnoredField(
         "build_record.json",
@@ -186,7 +209,16 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
         "manifest.diagnostics_outcome.sha256",
         "the digest of calibration_diagnostics.json, which is compared field by field",
     ),
-    IgnoredField("build_record.json", "layout.*", "the names of the build's folders"),
+    IgnoredField(
+        "build_record.json",
+        "layout.build_dir",
+        "the name of the build's folder for its own files",
+    ),
+    IgnoredField(
+        "build_record.json",
+        "layout.artifact_root",
+        "the name of the build's folder for the H5 and calibration archive",
+    ),
     IgnoredField(
         "calibration_diagnostics.json",
         "build.target_compilation.target_materialization_cache",
@@ -375,6 +407,8 @@ def _object_token(value: Any) -> tuple[Any, ...]:
         return (type(value).__name__, value)
     if value is None:
         return ("none",)
+    if value is PANDAS_MISSING_VALUE:
+        return ("missing",)
     return ("other", type(value).__name__, repr(value))
 
 
@@ -459,9 +493,11 @@ def _compare_arrays(
 
 _NAME_CHARACTERS = r"A-Za-z0-9._-"
 #: A path to a worktree ``route_a.sh`` made for a commit, for a side whose
-#: worktree no side record names.
+#: worktree no side record names. Its folder names hold no white space,
+#: quotes, commas or semicolons, so the pattern does not reach back over
+#: other text in the same string.
 _WORKTREE_PATH = re.compile(
-    rf"(?<![{_NAME_CHARACTERS}])/(?:[^/\n\"'<>]+/)*microcosm-route-a-[0-9a-f]{{12}}"
+    rf"(?<![{_NAME_CHARACTERS}])/(?:[^/\s\"'<>,;]+/)*microcosm-route-a-[0-9a-f]{{12}}"
     rf"(?![{_NAME_CHARACTERS}])"
 )
 _WORKTREE_NAME = re.compile(r"microcosm-route-a-[0-9a-f]{12}")
@@ -479,6 +515,7 @@ class Placeholders:
         *,
         folders: Iterable[tuple[Path | None, str]],
         release_id: str | None,
+        worktree_known: bool,
     ) -> Placeholders:
         literals: dict[str, str] = {}
         for folder, placeholder in folders:
@@ -498,7 +535,8 @@ class Placeholders:
                 literals.items(), key=lambda item: len(item[0]), reverse=True
             )
         ]
-        replacements.append((_WORKTREE_PATH, "<worktree>"))
+        if not worktree_known:
+            replacements.append((_WORKTREE_PATH, "<worktree>"))
         replacements.append((_WORKTREE_NAME, "microcosm-route-a-<commit>"))
         if release_id:
             replacements.append(
@@ -559,8 +597,9 @@ def _pattern_matches(pattern: Sequence[str], path: Sequence[str | int]) -> bool:
 def ignored_rule(file: str, path: Sequence[str | int]) -> tuple[str, str] | None:
     """The rule name and reason that make a JSON field not compared, if any."""
 
+    name = PurePosixPath(file).name
     for rule in IGNORED_FIELDS:
-        if rule.file in ("*", file) and _pattern_matches(rule.path.split("."), path):
+        if rule.file in ("*", name) and _pattern_matches(rule.path.split("."), path):
             return rule.path, rule.reason
     last = path[-1] if path else None
     if isinstance(last, str):
@@ -763,12 +802,26 @@ def _compare_json(
 # --- H5 -----------------------------------------------------------------------
 
 
+class _PandasMissingValue:
+    """Stands for ``pandas.NA`` in an unpickled array, without importing pandas."""
+
+    def __repr__(self) -> str:
+        return "<NA>"
+
+
+PANDAS_MISSING_VALUE = _PandasMissingValue()
+
+
 class _ArrayUnpickler(pickle.Unpickler):
     """Loads a pickled NumPy array and nothing else.
 
     PyTables stores a pandas table's text columns as one pickled object
-    array; this reads it without running any other code the file names.
+    array, and the frame writer stores a nullable Boolean column with
+    missing values as Python Booleans and ``pandas.NA``; this reads them
+    without running any other code the file names.
     """
+
+    _MISSING = frozenset({("pandas", "NA"), ("pandas._libs.missing", "NA")})
 
     _ALLOWED = frozenset(
         {
@@ -782,6 +835,8 @@ class _ArrayUnpickler(pickle.Unpickler):
     )
 
     def find_class(self, module: str, name: str) -> Any:
+        if (module, name) in self._MISSING:
+            return PANDAS_MISSING_VALUE
         if (module, name) not in self._ALLOWED:
             raise pickle.UnpicklingError(f"not a NumPy array: {module}.{name}")
         return super().find_class(module, name)
@@ -851,7 +906,20 @@ def _compare_attributes(
         if name not in before.attrs or name not in after.attrs:
             kind = "only_after" if name not in before.attrs else "only_before"
             records.append(_record(location, kind))
-        elif _attribute_token(before, name) != _attribute_token(after, name):
+            continue
+        before_token = _attribute_token(before, name)
+        after_token = _attribute_token(after, name)
+        if "unreadable" in (before_token[0], after_token[0]):
+            # Nothing shows the two are the same.
+            records.append(
+                _record(
+                    location,
+                    "unreadable",
+                    before=before_token[-1],
+                    after=after_token[-1],
+                )
+            )
+        elif before_token != after_token:
             records.append(_record(location, "attribute"))
     return records
 
@@ -1104,15 +1172,48 @@ def _id_array(
     return None, None
 
 
+def _read_npy(handle: BinaryIO) -> np.ndarray:
+    """One ``.npy`` array; an object array is unpickled as an array only."""
+
+    version = np.lib.format.read_magic(handle)
+    if version == (1, 0):
+        shape, _, dtype = np.lib.format.read_array_header_1_0(handle)
+    elif version == (2, 0):
+        shape, _, dtype = np.lib.format.read_array_header_2_0(handle)
+    else:
+        raise ValueError(f"unsupported .npy format version {version}")
+    if not dtype.hasobject:
+        handle.seek(0)
+        return np.lib.format.read_array(handle, allow_pickle=False)
+    array = _ArrayUnpickler(handle).load()
+    if not isinstance(array, np.ndarray) or array.shape != tuple(shape):
+        raise ValueError("an object array's pickle is not the array its header names")
+    return array
+
+
+def _load_npy(path: Path) -> np.ndarray:
+    with path.open("rb") as handle:
+        return _read_npy(handle)
+
+
+def _load_npz(path: Path) -> dict[str, np.ndarray]:
+    arrays = {}
+    with zipfile.ZipFile(path) as archive:
+        for member in archive.namelist():
+            name = member[: -len(".npy")] if member.endswith(".npy") else member
+            arrays[name] = _read_npy(io.BytesIO(archive.read(member)))
+    return arrays
+
+
 def _compare_npy(
     relative: str, before_path: Path, after_path: Path, tolerance: Tolerance | None
 ) -> list[dict[str, Any]]:
-    before = np.load(before_path, allow_pickle=False)
-    after = np.load(after_path, allow_pickle=False)
+    before = _load_npy(before_path)
+    after = _load_npy(after_path)
     row_ids, row_label = None, None
     sibling = NPY_ROW_ID_FILES.get(Path(relative).name)
     if sibling is not None and (before_path.parent / sibling[0]).is_file():
-        row_ids = np.load(before_path.parent / sibling[0], allow_pickle=False)
+        row_ids = _load_npy(before_path.parent / sibling[0])
         row_label = sibling[1]
     record = _compare_arrays(
         Path(relative).stem,
@@ -1128,10 +1229,9 @@ def _compare_npy(
 def _compare_npz(
     before_path: Path, after_path: Path, tolerance: Tolerance | None
 ) -> list[dict[str, Any]]:
-    with np.load(before_path, allow_pickle=False) as before_archive:
-        before = {name: before_archive[name] for name in before_archive.files}
-    with np.load(after_path, allow_pickle=False) as after_archive:
-        after = {name: after_archive[name] for name in after_archive.files}
+    before = _load_npz(before_path)
+    after = _load_npz(after_path)
+    target_names = before.get(NPZ_TARGET_NAMES)
     records = []
     for name in list(before) + [name for name in after if name not in before]:
         if name not in before or name not in after:
@@ -1140,7 +1240,15 @@ def _compare_npz(
             )
             continue
         array = np.atleast_1d(before[name])
-        row_ids, row_label = _id_array(before, array.shape[0])
+        if (
+            name in NPZ_TARGET_ARRAYS
+            and target_names is not None
+            and target_names.ndim == 1
+            and len(target_names) == array.shape[0]
+        ):
+            row_ids, row_label = target_names, "target_name"
+        else:
+            row_ids, row_label = _id_array(before, array.shape[0])
         record = _compare_arrays(
             name,
             before[name],
@@ -1239,7 +1347,15 @@ def _compare_file(
             return _compare_npy(relative, before_path, after_path, tolerance), []
         if suffix == ".npz":
             return _compare_npz(before_path, after_path, tolerance), []
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        EOFError,
+        zipfile.BadZipFile,
+        pickle.UnpicklingError,
+    ) as error:
         return [
             _record(
                 relative,
@@ -1380,6 +1496,7 @@ def read_side(label: str, root: Path) -> tuple[Side | None, list[str]]:
             (Path(str(worktree)) if worktree else None, "<worktree>"),
         ),
         release_id=sampled.get("release_id"),
+        worktree_known=bool(worktree),
     )
     side = Side(
         label=label,
@@ -1692,8 +1809,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             absolute=arguments.absolute_tolerance or 0.0,
             relative=arguments.relative_tolerance or 0.0,
         )
-    report = compare(arguments.before, arguments.after, tolerance)
-    write_report(report, arguments.out)
+    try:
+        report = compare(arguments.before, arguments.after, tolerance)
+        write_report(report, arguments.out)
+    except Exception as error:  # noqa: BLE001 - exit 1 is kept for differences
+        print(
+            f"no comparison possible: {type(error).__name__}: {error}",
+            file=sys.stderr,
+        )
+        return EXIT_REFUSED
     print(
         f"{report['verdict']}: {arguments.out / SUMMARY_FILENAME} "
         f"(exit {report['exit_code']})"

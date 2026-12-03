@@ -15,7 +15,8 @@ Usage::
 the commit (``$WT_ROOT/microcosm-route-a-<first 12 digits>``, made here if it
 is missing), with ``RUN_ROOT`` set to ``--side-root``. The settings it runs
 with, ``<side root>/route_a.env``, read the operator's ``ROUTE_A_ENV`` and
-then set the commit, the run folder and, with ``--sample-from``, the sample
+then set the commit, the run folder, ``STOP_BEFORE_RELEASE=0`` and, with
+``--sample-from``, the sample
 another side drew (``SAMPLE_DRAWN_RECEIPT`` and ``SAMPLE_DRAWN_SHA``, with that
 sample's base, fraction and seed), which route_a.sh checks and builds on
 without drawing one. Every thread variable route_a.sh's stages read
@@ -32,12 +33,16 @@ made: run a branch of that commit that carries them.
 compares them with ``tools/compare_us_sample_builds.py`` into
 ``DIR/comparison``. With ``--reuse-before``, a finished run of the before
 commit is compared instead of a new one; its thread count, read from its
-build record, is the after side's unless ``--threads`` names it.
+build record, is the after side's unless ``--threads`` names it, and a
+side record naming another operating system or CPU architecture is refused
+before the after side runs.
 
-Exit codes: ``side`` exits 0 when route_a.sh finished (exit 0, or 3 for a
-build that failed its release checks), 1 when it failed, and 2 when the side
+Exit codes: ``side`` exits 0 when route_a.sh finished with a build (exit 0,
+or 3 for a build that failed its release checks, and
+``ROUTE_A_SAMPLED.json`` written), 1 when it did not, and 2 when the side
 was refused. ``run`` exits with the comparison's code (0 identical, 1
-different, 2 refused) and 2 when a side did not finish.
+different, 2 refused) and 2 when a side did not finish. Either exits 2 on
+an error it did not expect.
 
 Running a side starts the 5% national run: a data build. It needs the
 inputs the operator's settings name and stays within a 32 GB machine.
@@ -270,6 +275,9 @@ def write_side_settings(
         f". {shlex.quote(str(settings.resolve()))}",
         f"COMMIT={commit}",
         "PREFLIGHT_COMMIT=",
+        # A side always runs to the build; stopping before the release
+        # leaves nothing to compare.
+        "STOP_BEFORE_RELEASE=0",
         f"RUN_ROOT={shlex.quote(str(side_root))}",
         *(f"{name}={shlex.quote(value)}" for name, value in drawn.items()),
     ]
@@ -345,23 +353,55 @@ def run_side(
     )
     record["route_a_exit_code"] = finished.returncode
     record_path.write_text(json.dumps(record, indent=1) + "\n")
-    if finished.returncode == DRIVER_RELEASE_CHECKS_FAILED:
-        print(
-            f"side {full[:12]}: the build failed its release checks (route_a.sh "
-            "exit 3); its files are compared all the same"
-        )
-        return EXIT_FINISHED
-    if finished.returncode != 0:
+    if finished.returncode not in (0, DRIVER_RELEASE_CHECKS_FAILED):
         print(
             f"side {full[:12]}: route_a.sh exited {finished.returncode}; see "
             f"{side_root / 'route_a.log'}",
             file=sys.stderr,
         )
         return EXIT_FAILED
+    if not (side_root / SAMPLED_RECORD_FILENAME).is_file():
+        print(
+            f"side {full[:12]}: route_a.sh exited {finished.returncode} without "
+            f"writing {side_root / SAMPLED_RECORD_FILENAME}, so it built nothing "
+            "to compare",
+            file=sys.stderr,
+        )
+        return EXIT_FAILED
+    if finished.returncode == DRIVER_RELEASE_CHECKS_FAILED:
+        print(
+            f"side {full[:12]}: the build failed its release checks (route_a.sh "
+            "exit 3); its files are compared all the same"
+        )
     return EXIT_FINISHED
 
 
 # --- Both sides -----------------------------------------------------------------
+
+
+def check_reused_run_machine(run_root: Path) -> None:
+    """Refuses a reused run whose side record names another system.
+
+    The comparison would refuse it too, but only after the after side ran.
+    A run with no side record is left to the comparison's thread check.
+    """
+
+    record_path = run_root / SIDE_RECORD_FILENAME
+    if not record_path.is_file():
+        return
+    recorded = _read_json(record_path).get("host")
+    recorded = recorded if isinstance(recorded, dict) else {}
+    here = host()
+    for key, name in (
+        ("operating_system", "operating system"),
+        ("architecture", "CPU architecture"),
+    ):
+        if recorded.get(key) != here[key]:
+            raise SideRefusedError(
+                f"the reused before run ran on {name} {recorded.get(key)!r}, and "
+                f"this machine's is {here[key]!r}: the builds' bytes can differ "
+                "between them, so the comparison would refuse the two runs"
+            )
 
 
 def reused_run_threads(run_root: Path, before_commit: str) -> int:
@@ -407,6 +447,7 @@ def run_both(arguments: argparse.Namespace) -> int:
     if arguments.reuse_before is not None:
         before_root = arguments.reuse_before.resolve()
         recorded = reused_run_threads(before_root, before_commit)
+        check_reused_run_machine(before_root)
         if arguments.threads is not None and arguments.threads != recorded:
             raise SideRefusedError(
                 f"the reused before run's calibration ran with {recorded} threads, "
@@ -553,6 +594,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_both(arguments)
     except SideRefusedError as refusal:
         print(f"refused: {refusal}", file=sys.stderr)
+        return EXIT_REFUSED
+    except Exception as error:  # noqa: BLE001 - exit 1 is kept for differences
+        print(
+            f"stopped, nothing compared: {type(error).__name__}: {error}",
+            file=sys.stderr,
+        )
         return EXIT_REFUSED
 
 

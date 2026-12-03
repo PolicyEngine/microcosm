@@ -979,10 +979,15 @@ def test_a_side_without_its_record_is_compared_with_a_warning(tmp_path: Path) ->
 def test_a_build_that_failed_its_release_checks_is_compared_with_a_warning(
     tmp_path: Path,
 ) -> None:
+    """Its files are compared all the same; the release keeps the final
+    household weights only for such a build, so they are on its side only."""
     before_root, after_root = _sides(tmp_path, after={"release_gates_failed": True})
     comparison = _compare(tmp_path, before_root, after_root)
-    assert comparison.exit_code == 0, comparison.report_text
+    assert comparison.exit_code == 1, comparison.report_text
     assert any("release" in warning for warning in comparison.report["warnings"])
+    files = comparison.report["files"]
+    assert files[FINAL_WEIGHTS_PATH]["status"] == "only_after"
+    assert files[DATASET_PATH]["status"] == "identical"
 
 
 def test_a_side_without_a_sample_record_is_refused(tmp_path: Path) -> None:
