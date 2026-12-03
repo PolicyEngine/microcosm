@@ -76,7 +76,7 @@ names = (
     "OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS BLIS_NUM_THREADS "
     "VECLIB_MAXIMUM_THREADS NUMEXPR_NUM_THREADS NUMEXPR_MAX_THREADS "
     "LOKY_MAX_CPU_COUNT SAMPLE_BASE_H5 SAMPLE_BASE_SHA SAMPLE_FRACTION "
-    "SAMPLE_SEED SAMPLE_DRAWN_RECEIPT SAMPLE_DRAWN_SHA"
+    "SAMPLE_SEED SAMPLE_DRAWN_RECEIPT SAMPLE_DRAWN_SHA STOP_BEFORE_RELEASE"
 ).split()
 (root / "seen.json").write_text(json.dumps({name: os.environ.get(name) for name in names}))
 households = default_households()
@@ -84,6 +84,9 @@ if os.environ["STAND_IN_CHANGE"] == "1":
     households["employment_income"][0] = 1234.75
 drawn = os.environ.get("SAMPLE_DRAWN_RECEIPT")
 exit_code = int(os.environ.get("STAND_IN_EXIT", "0"))
+if os.environ.get("STAND_IN_NO_BUILD") == "1":
+    # route_a.sh stopped before the release, as STOP_BEFORE_RELEASE=1 makes it.
+    sys.exit(exit_code)
 write_sample_side(
     root,
     commit=os.environ["COMMIT"],
@@ -188,6 +191,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
                 f': "${{RUN_ROOT:={tmp_path / "operator-runs"}}}"',
                 "COMMIT=0000000",
                 "PREFLIGHT_COMMIT=0000000",
+                "STOP_BEFORE_RELEASE=1",
                 "OPERATOR_SETTING=kept",
                 "",
             ]
@@ -200,6 +204,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     monkeypatch.setenv("NUMEXPR_MAX_THREADS", "2")
     monkeypatch.delenv("MICROCOSM_THREADS", raising=False)
     monkeypatch.delenv("STAND_IN_EXIT", raising=False)
+    monkeypatch.delenv("STAND_IN_NO_BUILD", raising=False)
     return Machine(tmp_path, main, settings, worktrees, commits)
 
 
@@ -244,6 +249,8 @@ def test_a_side_runs_its_commit_s_own_driver_in_its_own_run_folder(
     assert seen["COMMIT"] == commit
     assert Path(seen["RUN_ROOT"]) == side_root
     assert seen["PREFLIGHT_COMMIT"] == ""
+    # The operator's file stops before the release; a side never does.
+    assert seen["STOP_BEFORE_RELEASE"] == "0"
     assert seen["OPERATOR_SETTING"] == "kept"
     assert seen["SAMPLE_DRAWN_RECEIPT"] is None
     assert (side_root / "ROUTE_A_SAMPLED.json").is_file()
@@ -361,6 +368,19 @@ def test_a_side_reports_its_driver_s_exit(
     assert _side_record(side_root)["route_a_exit_code"] == driver_exit
 
 
+def test_a_driver_that_finished_without_a_build_fails_the_side(
+    machine: Machine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """route_a.sh exits 0 without a build when it stopped before the
+    release; with no ROUTE_A_SAMPLED.json there is nothing to compare."""
+    monkeypatch.setenv("STAND_IN_NO_BUILD", "1")
+    side_root = machine.root / "out" / "before"
+    assert _side(machine, machine.commits["before"], side_root) == 1
+    assert "ROUTE_A_SAMPLED.json" in capsys.readouterr().err
+
+
 def test_a_side_folder_is_resumed_only_with_its_commit_and_thread_count(
     machine: Machine, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -471,6 +491,69 @@ def test_a_finished_before_run_is_reused_with_its_thread_count(
     report = json.loads((out / "comparison" / "comparison.json").read_text())
     assert Path(report["before"]["root"]) == reused
     assert any("before_after_side.json" in warning for warning in report["warnings"])
+
+
+def test_a_reused_run_from_another_machine_is_refused_before_the_after_side(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A finished run whose side record names another operating system or
+    CPU architecture cannot be compared with a run on this machine, so the
+    after side is not run for hours first."""
+    reused = machine.root / "earlier-run"
+    write_sample_side(
+        reused,
+        commit=machine.commits["before"],
+        threads=5,
+        operating_system=f"not-{platform.system()}",
+        worktree=machine.worktree(machine.commits["before"]),
+    )
+    out = machine.root / "out"
+    code = _run(
+        machine,
+        "--before",
+        machine.commits["before"],
+        "--reuse-before",
+        str(reused),
+        "--after",
+        machine.commits["same"],
+        "--out",
+        str(out),
+    )
+    assert code == 2
+    assert "operating system" in capsys.readouterr().err
+    assert not (out / "after").exists()
+
+
+def test_an_error_the_tool_does_not_expect_exits_2_not_1(
+    machine: Machine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Exit 1 means the builds differ; a run that could not finish exits 2."""
+    tool = _load_tool()
+
+    def broken(arguments: Any) -> int:
+        raise RuntimeError("the run stopped")
+
+    monkeypatch.setattr(tool, "run_both", broken)
+    try:
+        code: int | str = tool.main(
+            [
+                "run",
+                "--settings",
+                str(machine.settings),
+                "--before",
+                machine.commits["before"],
+                "--after",
+                machine.commits["same"],
+                "--out",
+                str(machine.root / "out"),
+            ]
+        )
+    except Exception as error:  # noqa: BLE001 - the escape is what is checked
+        code = f"raised {type(error).__name__}"
+    assert code == 2
+    assert "the run stopped" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

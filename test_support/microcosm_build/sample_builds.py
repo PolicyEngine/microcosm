@@ -4,11 +4,16 @@ before-and-after comparison tests.
 A side's root holds what one sample run leaves: ``ROUTE_A_SAMPLED.json``
 naming the build directory, the run's own ``before_after_side.json`` (the
 record ``tools/run_us_before_after.py`` writes), and under
-``route-a/sample-<commit>/release-out/<release ID>/`` a build: the H5 (a
-household table in PyTables' table format and a person table in its fixed
-format), the calibration weights, the final household weights with their
-IDs, ``calibration_diagnostics.json``, a check's evidence file and
-``build_record.json``. Each side differs from another side in its folder,
+``route-a/sample-<commit>/release-out/<release ID>/`` a build laid out as
+``tools/build_us_fiscal_refresh_release.py`` lays it out:
+``build_record.json`` at the top; in ``artifacts/`` the H5 (a household
+table in PyTables' table format, a person table in its fixed format, and a
+tax unit table whose nullable Boolean column holds a missing value, which
+the frame writer stores in fixed format with ``pd.NA``) and the calibration
+archive with the release's arrays (``target_names`` an object array); in
+``build/`` ``calibration_diagnostics.json``, a check's evidence file, and,
+for a build that failed its release checks only, the final household
+weights with their IDs. Each side differs from another side in its folder,
 commit, release ID, times and file digests; a test changes the data it
 checks.
 """
@@ -25,8 +30,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.frame.materialize import put_frame_table
+
 DATASET_FILENAME = "microcosm_us_2024.h5"
 CALIBRATION_FILENAME = "microcosm_us_2024_calibration.npz"
+#: Each file's path in the build folder, as the release writes it.
+DATASET_PATH = f"artifacts/{DATASET_FILENAME}"
+CALIBRATION_PATH = f"artifacts/{CALIBRATION_FILENAME}"
+DIAGNOSTICS_PATH = "build/calibration_diagnostics.json"
+EVIDENCE_PATH = "build/us_ssi_take_up.json"
+FINAL_WEIGHTS_PATH = "build/final_household_weights.npy"
+FINAL_WEIGHT_IDS_PATH = "build/final_household_weight_ids.npy"
 SIDE_RECORD_FILENAME = "before_after_side.json"
 SAMPLED_RECORD_FILENAME = "ROUTE_A_SAMPLED.json"
 
@@ -52,6 +66,16 @@ def default_persons() -> dict[str, list[Any]]:
         "age": [34, 36, 51, 80, 22, 19],
         "wage_income": [500.0, 500.25, 52000.0, 0.0, 9000.0, 9000.5],
         "occupation_label": ["a", "b", "c", "d", "e", "f"],
+    }
+
+
+def default_tax_units() -> dict[str, list[Any]]:
+    """``is_filer`` is a nullable Boolean column with a missing value."""
+
+    return {
+        "tax_unit_id": [201, 202, 203],
+        "is_filer": [True, None, False],
+        "filer_count": [1, 0, 2],
     }
 
 
@@ -81,14 +105,24 @@ def _write_h5(
     *,
     households: Mapping[str, list[Any]],
     persons: Mapping[str, list[Any]],
+    tax_units: Mapping[str, list[Any]],
     root_attributes: Mapping[str, str],
     tables_in_reverse_order: bool,
 ) -> None:
+    tax_unit_frame = pd.DataFrame(tax_units)
+    tax_unit_frame["is_filer"] = tax_unit_frame["is_filer"].astype("boolean")
     writes: list[Callable[[pd.HDFStore], None]] = [
         lambda store: store.put(
             "household", pd.DataFrame(households), format="table", data_columns=True
         ),
         lambda store: store.put("person", pd.DataFrame(persons), format="fixed"),
+        lambda store: put_frame_table(
+            store,
+            "tax_unit",
+            tax_unit_frame,
+            preferred_format="table",
+            data_columns=True,
+        ),
         lambda store: store.put("_time_period", pd.Series([2024]), format="table"),
     ]
     if tables_in_reverse_order:
@@ -115,6 +149,7 @@ def write_sample_side(
     sample_h5: str = "/fixture/before/route-a/sample-x/sample/base.h5",
     households: Mapping[str, list[Any]] | None = None,
     persons: Mapping[str, list[Any]] | None = None,
+    tax_units: Mapping[str, list[Any]] | None = None,
     weights: list[float] | None = None,
     targets: list[dict[str, Any]] | None = None,
     root_attributes: Mapping[str, str] | None = None,
@@ -139,8 +174,10 @@ def write_sample_side(
     release_id = f"populace-us-2024-{SAMPLED_BASE_SHA256[:7]}-{commit[:12]}-{stamp}"
     run = root / "route-a" / f"sample-{commit[:12]}"
     build_dir = run / "release-out" / release_id
-    artifacts = build_dir / "build"
+    artifacts = build_dir / "artifacts"
+    build_files = build_dir / "build"
     artifacts.mkdir(parents=True, exist_ok=True)
+    build_files.mkdir(parents=True, exist_ok=True)
     worktree = (
         worktree or root.parent / "worktrees" / f"microcosm-route-a-{commit[:12]}"
     )
@@ -150,6 +187,7 @@ def write_sample_side(
         dataset,
         households=households or default_households(),
         persons=persons or default_persons(),
+        tax_units=tax_units or default_tax_units(),
         root_attributes=root_attributes
         or {"populace_congressional_district_vintage_target": "cd119"},
         tables_in_reverse_order=tables_in_reverse_order,
@@ -157,19 +195,28 @@ def write_sample_side(
     household_ids = np.asarray(
         (households or default_households())["household_id"], dtype=np.int64
     )
-    final_weights = np.asarray(
-        weights or (households or default_households())["household_weight"],
-        dtype=np.float64,
+    initial_weights = np.asarray(
+        (households or default_households())["household_weight"], dtype=np.float64
     )
-    np.save(artifacts / "final_household_weights.npy", final_weights)
-    np.save(artifacts / "final_household_weight_ids.npy", household_ids)
-    np.savez(
-        artifacts / CALIBRATION_FILENAME,
-        household_weight=final_weights,
-        household_id=household_ids,
-    )
+    final_weights = np.asarray(weights or initial_weights, dtype=np.float64)
+    if release_gates_failed:
+        # The release keeps these only for a build that failed its checks.
+        np.save(build_dir / FINAL_WEIGHTS_PATH, final_weights)
+        np.save(build_dir / FINAL_WEIGHT_IDS_PATH, household_ids)
 
     target_rows = targets if targets is not None else default_targets()
+    # The arrays the release's _write_npz stores.
+    np.savez_compressed(
+        build_dir / CALIBRATION_PATH,
+        household_weight=final_weights,
+        initial_household_weight=initial_weights,
+        target_names=np.asarray([row["name"] for row in target_rows], dtype=object),
+        target_values=np.asarray([row["target"] for row in target_rows]),
+        initial_estimates=np.asarray([row["initial_estimate"] for row in target_rows]),
+        final_estimates=np.asarray([row["final_estimate"] for row in target_rows]),
+        relative_errors=np.asarray([row["relative_error"] for row in target_rows]),
+        registry_version=np.asarray("us-registry-2026.11"),
+    )
     diagnostics: dict[str, Any] = {
         "schema_version": 9,
         "generated_at": built_at,
@@ -207,28 +254,26 @@ def write_sample_side(
     }
     if diagnostics_changes is not None:
         diagnostics_changes(diagnostics)
-    (build_dir / "calibration_diagnostics.json").write_text(
-        json.dumps(diagnostics, indent=1)
-    )
+    (build_dir / DIAGNOSTICS_PATH).write_text(json.dumps(diagnostics, indent=1))
 
     evidence: dict[str, Any] = {
         "passed": True,
         "failures": [],
         "take_up_rate": 0.8125,
         "evaluated_at": {"run_id": f"run-{commit[:8]}", "elapsed_seconds": 3.25},
-        "output": str(build_dir / "us_ssi_take_up.json"),
+        "output": str(build_dir / EVIDENCE_PATH),
     }
     if evidence_changes is not None:
         evidence_changes(evidence)
-    (build_dir / "us_ssi_take_up.json").write_text(json.dumps(evidence, indent=1))
+    (build_dir / EVIDENCE_PATH).write_text(json.dumps(evidence, indent=1))
 
     for relative, text in (extra_files or {}).items():
         (build_dir / relative).parent.mkdir(parents=True, exist_ok=True)
         (build_dir / relative).write_text(text)
 
     record: dict[str, Any] = {
-        "schema_version": 1,
-        "kind": "microcosm_us_build_record",
+        "schema_version": 3,
+        "kind": "microcosm_us_national_build_record",
         "build": release_id,
         "code": {"repository": "PolicyEngine/microcosm", "git_commit": commit},
         "built_at": built_at,
@@ -237,21 +282,21 @@ def write_sample_side(
         ),
         "layout": {
             "build_dir": "build",
-            "artifact_root": "build",
+            "artifact_root": "artifacts",
+            "dataset_key": "microcosm_us_2024",
             "dataset_filename": DATASET_FILENAME,
+            "calibration_key": "microcosm_us_2024_calibration",
+            "calibration_filename": CALIBRATION_FILENAME,
         },
         "files": {
-            "dataset": {
-                "path": f"build/{DATASET_FILENAME}",
-                "sha256": _sha256(dataset),
-            },
+            "dataset": {"path": DATASET_PATH, "sha256": _sha256(dataset)},
             "calibration_weights": {
-                "path": f"build/{CALIBRATION_FILENAME}",
-                "sha256": _sha256(artifacts / CALIBRATION_FILENAME),
+                "path": CALIBRATION_PATH,
+                "sha256": _sha256(build_dir / CALIBRATION_PATH),
             },
             "calibration_diagnostics": {
-                "path": "calibration_diagnostics.json",
-                "sha256": _sha256(build_dir / "calibration_diagnostics.json"),
+                "path": DIAGNOSTICS_PATH,
+                "sha256": _sha256(build_dir / DIAGNOSTICS_PATH),
             },
         },
         "settings": {"maximum_microsim_batch_size": 5000},
@@ -262,7 +307,11 @@ def write_sample_side(
         ],
         "post_export_scoring_plan": {
             "method": "household_batched_written_h5_v2",
-            "workers": 2,
+            "maximum_batch_size": 2000,
+            "n_households": len(household_ids),
+            "n_batches": 1,
+            "period_order": "ascending",
+            "consumers": {},
         },
         "manifest": {
             "result": {"initial_loss": 2.0, "final_loss": 1.0},
@@ -275,14 +324,14 @@ def write_sample_side(
             "diagnostics_outcome": {
                 "status": "available",
                 "schema_version": 9,
-                "sha256": _sha256(build_dir / "calibration_diagnostics.json"),
+                "sha256": _sha256(build_dir / DIAGNOSTICS_PATH),
             },
         },
         "sample": {
             "receipt": str(Path(sample_h5).parent / "sample_receipt.json"),
             "sample_sha256": sample_sha256,
         },
-        "timing": {"calibration_seconds": 81.0, "wall": built_at},
+        "timing": {"calibration_seconds": 81.0, "release_seconds": 300.0},
         "staging": {"run_id": release_id, "enabled": False},
         "staging_settings": {"enabled": False},
         "record_sha256": hashlib.sha256(release_id.encode()).hexdigest(),

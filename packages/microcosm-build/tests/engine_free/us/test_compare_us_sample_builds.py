@@ -23,10 +23,16 @@ import numpy as np
 import pytest
 
 from test_support.microcosm_build.sample_builds import (
-    DATASET_FILENAME,
+    CALIBRATION_PATH,
+    DATASET_PATH,
+    DIAGNOSTICS_PATH,
+    EVIDENCE_PATH,
+    FINAL_WEIGHT_IDS_PATH,
+    FINAL_WEIGHTS_PATH,
     default_households,
     default_persons,
     default_targets,
+    default_tax_units,
     write_sample_side,
 )
 from test_support.paths import paths_for
@@ -98,6 +104,20 @@ def _compare(
     return Comparison(exit_code=exit_code, out=out)
 
 
+def _compare_with(
+    tool, tmp_path: Path, before_root: Path, after_root: Path
+) -> Comparison:
+    """Runs an already loaded tool; an exception that escapes it is a result
+    the test asserts on, not an error in the test."""
+
+    out = tmp_path / "comparison"
+    try:
+        exit_code = tool.main([str(before_root), str(after_root), "--out", str(out)])
+    except Exception as error:  # noqa: BLE001 - the escape is what is checked
+        exit_code = f"raised {type(error).__name__}"
+    return Comparison(exit_code=exit_code, out=out)
+
+
 def _difference(report: dict[str, Any], file: str, location: str) -> dict[str, Any]:
     differences = report["files"][file]["differences"]
     found = [record for record in differences if record["location"] == location]
@@ -133,19 +153,17 @@ def test_builds_that_differ_only_in_run_metadata_and_folders_are_identical(
     )
     assert set(report["files"]) == {
         "build_record.json",
-        "calibration_diagnostics.json",
-        "us_ssi_take_up.json",
-        f"build/{DATASET_FILENAME}",
-        "build/microcosm_us_2024_calibration.npz",
-        "build/final_household_weights.npy",
-        "build/final_household_weight_ids.npy",
+        DIAGNOSTICS_PATH,
+        EVIDENCE_PATH,
+        DATASET_PATH,
+        CALIBRATION_PATH,
     }
     ignored = {
         (entry["file"], entry["field"]) for entry in report["ignored_differences"]
     }
     assert ("build_record.json", "runtime") in ignored
     assert ("build_record.json", "built_at") in ignored
-    assert ("calibration_diagnostics.json", "target_surface.sha256") in ignored
+    assert (DIAGNOSTICS_PATH, "target_surface.sha256") in ignored
     runtime = next(
         entry for entry in report["ignored_differences"] if entry["field"] == "runtime"
     )
@@ -161,14 +179,12 @@ def test_h5_files_whose_bytes_differ_but_whose_datasets_match_are_identical(
     """The H5 is compared by its datasets and attributes, not its bytes: a
     file with its tables written in another order holds the same data."""
     before_root, after_root = _sides(tmp_path, after={"tables_in_reverse_order": True})
-    before_h5 = next(before_root.rglob(DATASET_FILENAME)).read_bytes()
-    after_h5 = next(after_root.rglob(DATASET_FILENAME)).read_bytes()
+    before_h5 = next(before_root.rglob(Path(DATASET_PATH).name)).read_bytes()
+    after_h5 = next(after_root.rglob(Path(DATASET_PATH).name)).read_bytes()
     assert before_h5 != after_h5
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 0, comparison.report_text
-    assert comparison.report["files"][f"build/{DATASET_FILENAME}"]["status"] == (
-        "identical"
-    )
+    assert comparison.report["files"][DATASET_PATH]["status"] == ("identical")
 
 
 # --- What differs, and how it is reported -----------------------------------
@@ -188,11 +204,9 @@ def test_a_changed_household_value_is_reported_by_column_with_its_household_id(
     assert comparison.exit_code == 1
     report = comparison.report
     assert report["verdict"] == "different"
-    entry = report["files"][f"build/{DATASET_FILENAME}"]
+    entry = report["files"][DATASET_PATH]
     assert entry["status"] == "different"
-    difference = _difference(
-        report, f"build/{DATASET_FILENAME}", "/household:employment_income"
-    )
+    difference = _difference(report, DATASET_PATH, "/household:employment_income")
     assert difference["values_compared"] == 4
     assert difference["values_different"] == 1
     assert difference["largest_absolute_difference"] == pytest.approx(0.25)
@@ -233,7 +247,7 @@ def test_values_are_compared_bit_for_bit(
     assert comparison.exit_code == 1
     difference = _difference(
         comparison.report,
-        f"build/{DATASET_FILENAME}",
+        DATASET_PATH,
         "/household:employment_income",
     )
     assert difference["values_different"] == 1
@@ -261,11 +275,9 @@ def test_a_tolerance_splits_the_differing_count_but_never_changes_the_verdict(
     report = comparison.report
     assert report["verdict"] == "different"
     assert report["tolerance"] == {"absolute": 1.0, "relative": 0.0}
-    state = _difference(report, f"build/{DATASET_FILENAME}", "/household:state_fips")
+    state = _difference(report, DATASET_PATH, "/household:state_fips")
     assert (state["within_tolerance"], state["outside_tolerance"]) == (0, 1)
-    income = _difference(
-        report, f"build/{DATASET_FILENAME}", "/household:employment_income"
-    )
+    income = _difference(report, DATASET_PATH, "/household:employment_income")
     assert (income["within_tolerance"], income["outside_tolerance"]) == (1, 0)
     assert report["summary"]["values_within_tolerance"] == 1
 
@@ -280,7 +292,7 @@ def test_a_relative_tolerance_scales_with_the_before_value(tmp_path: Path) -> No
     assert comparison.exit_code == 1
     difference = _difference(
         comparison.report,
-        f"build/{DATASET_FILENAME}",
+        DATASET_PATH,
         "/household:employment_income",
     )
     assert (difference["within_tolerance"], difference["outside_tolerance"]) == (1, 0)
@@ -309,7 +321,7 @@ def test_a_changed_person_value_in_a_fixed_format_table_names_its_column(
     before_root, after_root = _sides(tmp_path, after={"persons": persons})
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 1
-    differences = comparison.report["files"][f"build/{DATASET_FILENAME}"]["differences"]
+    differences = comparison.report["files"][DATASET_PATH]["differences"]
     found = [
         record for record in differences if record["location"] == f"/person:{column}"
     ]
@@ -319,27 +331,55 @@ def test_a_changed_person_value_in_a_fixed_format_table_names_its_column(
     assert found[0]["row_label"] == "person_id"
 
 
+def test_a_changed_value_in_a_table_with_a_missing_boolean_names_its_tax_unit(
+    tmp_path: Path,
+) -> None:
+    """The frame writer stores a table whose nullable Boolean column holds a
+    missing value in fixed format, with pandas' missing-value marker in that
+    column's block; a changed value is still reported at its column with the
+    tax unit's ID."""
+    tax_units = default_tax_units()
+    tax_units["is_filer"] = [False, None, False]
+    before_root, after_root = _sides(tmp_path, after={"tax_units": tax_units})
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    differences = comparison.report["files"][DATASET_PATH]["differences"]
+    assert [record["location"] for record in differences] == ["/tax_unit:is_filer"]
+    assert differences[0]["values_compared"] == 3
+    assert differences[0]["values_different"] == 1
+    assert differences[0]["differing_rows"] == [201]
+    assert differences[0]["row_label"] == "tax_unit_id"
+
+
 def test_weight_files_are_compared_with_household_ids(tmp_path: Path) -> None:
+    """The release keeps the final household weights, with their IDs, only
+    for a build that failed its release checks; the calibration archive,
+    whose target names are an object array, holds the weights by position."""
     weights = [1250.5, 980.25, 0.0, 2010.125]
-    before_root, after_root = _sides(tmp_path, after={"weights": weights})
+    before_root, after_root = _sides(
+        tmp_path,
+        before={"release_gates_failed": True},
+        after={"weights": weights, "release_gates_failed": True},
+    )
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 1
     report = comparison.report
-    final = _difference(
-        report, "build/final_household_weights.npy", "final_household_weights"
-    )
+    final = _difference(report, FINAL_WEIGHTS_PATH, "final_household_weights")
     assert final["values_different"] == 1
     assert final["differing_rows"] == [104]
     assert final["row_label"] == "household_id"
     assert final["largest_absolute_difference"] == pytest.approx(0.125)
-    stored = _difference(
-        report, "build/microcosm_us_2024_calibration.npz", "household_weight"
-    )
+    stored = _difference(report, CALIBRATION_PATH, "household_weight")
+    assert stored["values_compared"] == 4
     assert stored["values_different"] == 1
-    assert stored["differing_rows"] == [104]
-    assert report["files"]["build/final_household_weight_ids.npy"]["status"] == (
-        "identical"
-    )
+    assert stored["differing_rows"] == [3]
+    assert stored["largest_absolute_difference"] == pytest.approx(0.125)
+    assert report["files"][FINAL_WEIGHT_IDS_PATH]["status"] == "identical"
+    locations = [
+        record["location"]
+        for record in report["files"][CALIBRATION_PATH]["differences"]
+    ]
+    assert locations == ["household_weight"]
 
 
 def test_a_changed_target_value_is_reported_by_field_with_target_names(
@@ -351,9 +391,7 @@ def test_a_changed_target_value_is_reported_by_field_with_target_names(
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 1
     report = comparison.report
-    estimate = _difference(
-        report, "calibration_diagnostics.json", "targets[*].final_estimate"
-    )
+    estimate = _difference(report, DIAGNOSTICS_PATH, "targets[*].final_estimate")
     assert estimate["values_compared"] == 3
     assert estimate["values_different"] == 1
     assert estimate["differing_rows"] == ["irs_soi/amount_1@2024"]
@@ -361,6 +399,10 @@ def test_a_changed_target_value_is_reported_by_field_with_target_names(
     fit = _difference(report, "build_record.json", "in_sample_fit[*][*]")
     assert fit["values_different"] == 1
     assert fit["differing_rows"] == ["irs_soi/amount_1@2024"]
+    stored = _difference(report, CALIBRATION_PATH, "final_estimates")
+    assert stored["values_different"] == 1
+    assert stored["differing_rows"] == ["irs_soi/amount_1@2024"]
+    assert stored["row_label"] == "target_name"
 
 
 def test_an_h5_root_attribute_difference_is_reported(tmp_path: Path) -> None:
@@ -376,10 +418,79 @@ def test_an_h5_root_attribute_difference_is_reported(tmp_path: Path) -> None:
     assert comparison.exit_code == 1
     difference = _difference(
         comparison.report,
-        f"build/{DATASET_FILENAME}",
+        DATASET_PATH,
         "/@populace_congressional_district_vintage_target",
     )
     assert difference["kind"] == "attribute"
+
+
+def test_two_attributes_that_cannot_be_read_are_a_difference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An attribute neither side's file lets the tool read cannot be shown
+    to be identical, so it is reported."""
+    tool = _load_tool()
+    read = tool._attribute_token
+    name = "populace_congressional_district_vintage_target"
+
+    def unreadable(node, attribute: str):
+        if attribute == name:
+            return ("unreadable", "OSError")
+        return read(node, attribute)
+
+    monkeypatch.setattr(tool, "_attribute_token", unreadable)
+    before_root, after_root = _sides(tmp_path, after={"tables_in_reverse_order": True})
+    comparison = _compare_with(tool, tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    difference = _difference(comparison.report, DATASET_PATH, f"/@{name}")
+    assert difference["kind"] == "unreadable"
+
+
+def test_a_damaged_file_is_reported_as_unreadable(tmp_path: Path) -> None:
+    before_root, after_root = _sides(tmp_path)
+    archive = next(after_root.rglob(Path(CALIBRATION_PATH).name))
+    archive.write_bytes(archive.read_bytes()[:100])
+    comparison = _compare_with(_load_tool(), tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    differences = comparison.report["files"][CALIBRATION_PATH]["differences"]
+    assert [record["kind"] for record in differences] == ["unreadable"]
+
+
+def test_an_error_the_tool_does_not_expect_exits_2_not_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Exit 1 means the builds differ; a comparison that could not finish
+    exits 2, no comparison possible."""
+    tool = _load_tool()
+
+    def broken(*arguments: Any, **options: Any) -> None:
+        raise RuntimeError("the comparison stopped")
+
+    monkeypatch.setattr(tool, "compare", broken)
+    before_root, after_root = _sides(tmp_path)
+    comparison = _compare_with(tool, tmp_path, before_root, after_root)
+    assert comparison.exit_code == 2
+    assert "the comparison stopped" in capsys.readouterr().err
+
+
+def test_the_dataset_key_in_the_build_record_is_compared(tmp_path: Path) -> None:
+    """Certification names the published files from the build record's
+    dataset and calibration keys, so only the folder names in its layout
+    are ignored."""
+    before_root, after_root = _sides(
+        tmp_path,
+        after={
+            "build_record_changes": _set(("layout", "dataset_key"), "microcosm_us_v2")
+        },
+    )
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    difference = _difference(
+        comparison.report, "build_record.json", "layout.dataset_key"
+    )
+    assert difference["values_different"] == 1
 
 
 def test_a_file_on_one_side_only_is_a_difference(tmp_path: Path) -> None:
@@ -398,9 +509,7 @@ def test_a_field_on_one_side_only_is_a_difference(tmp_path: Path) -> None:
     before_root, after_root = _sides(tmp_path, after={"evidence_changes": add_field})
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 1
-    difference = _difference(
-        comparison.report, "us_ssi_take_up.json", "households_checked"
-    )
+    difference = _difference(comparison.report, EVIDENCE_PATH, "households_checked")
     assert difference["kind"] == "only_after"
 
 
@@ -523,10 +632,17 @@ IGNORED_CASES = (
         "build_record.json",
     ),
     IgnoredCase(
-        "layout.*",
+        "layout.build_dir",
         "build_record_changes",
         ("layout", "build_dir"),
         "layout.build_dir",
+        "build_record.json",
+    ),
+    IgnoredCase(
+        "layout.artifact_root",
+        "build_record_changes",
+        ("layout", "artifact_root"),
+        "layout.artifact_root",
         "build_record.json",
     ),
     IgnoredCase(
@@ -534,84 +650,84 @@ IGNORED_CASES = (
         "diagnostics_changes",
         ("build", "target_compilation", "target_materialization_cache", "hits"),
         "build.target_compilation.target_materialization_cache",
-        "calibration_diagnostics.json",
+        DIAGNOSTICS_PATH,
     ),
     IgnoredCase(
         "build.target_compilation.target_frame_checkpoint",
         "diagnostics_changes",
         ("build", "target_compilation", "target_frame_checkpoint", "status"),
         "build.target_compilation.target_frame_checkpoint",
-        "calibration_diagnostics.json",
+        DIAGNOSTICS_PATH,
     ),
     IgnoredCase(
         "build.target_compilation.target_frame_materializer_identity_sha256",
         "diagnostics_changes",
         ("build", "target_compilation", "target_frame_materializer_identity_sha256"),
         "build.target_compilation.target_frame_materializer_identity_sha256",
-        "calibration_diagnostics.json",
+        DIAGNOSTICS_PATH,
     ),
     IgnoredCase(
         "**.target_surface.sha256",
         "evidence_changes",
         ("check", "target_surface", "sha256"),
         "check.target_surface.sha256",
-        "us_ssi_take_up.json",
+        EVIDENCE_PATH,
     ),
     IgnoredCase(
         "key built_at",
         "evidence_changes",
         ("check", "built_at"),
         "check.built_at",
-        "us_ssi_take_up.json",
+        EVIDENCE_PATH,
     ),
     IgnoredCase(
         "key created_at",
         "evidence_changes",
         ("check", "created_at"),
         "check.created_at",
-        "us_ssi_take_up.json",
+        EVIDENCE_PATH,
     ),
     IgnoredCase(
         "key generated_at",
         "evidence_changes",
         ("check", "generated_at"),
         "check.generated_at",
-        "us_ssi_take_up.json",
+        EVIDENCE_PATH,
     ),
     IgnoredCase(
         "key git_commit",
         "evidence_changes",
         ("check", "git_commit"),
         "check.git_commit",
-        "us_ssi_take_up.json",
+        EVIDENCE_PATH,
     ),
     IgnoredCase(
         "key build_commit",
         "evidence_changes",
         ("check", "build_commit"),
         "check.build_commit",
-        "us_ssi_take_up.json",
+        EVIDENCE_PATH,
     ),
     IgnoredCase(
         "key source_build_commit",
         "evidence_changes",
         ("check", "source_build_commit"),
         "check.source_build_commit",
-        "us_ssi_take_up.json",
+        EVIDENCE_PATH,
     ),
     IgnoredCase(
         "key run_id",
         "evidence_changes",
         ("check", "run_id"),
         "check.run_id",
-        "us_ssi_take_up.json",
+        EVIDENCE_PATH,
     ),
     IgnoredCase(
         "key ending _seconds",
         "evidence_changes",
         ("check", "solve_seconds"),
         "check.solve_seconds",
-        "us_ssi_take_up.json",
+        EVIDENCE_PATH,
     ),
 )
 
@@ -676,9 +792,7 @@ def test_a_time_under_another_name_is_compared(tmp_path: Path) -> None:
     )
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 1
-    difference = _difference(
-        comparison.report, "us_ssi_take_up.json", "check.finished_at"
-    )
+    difference = _difference(comparison.report, EVIDENCE_PATH, "check.finished_at")
     assert difference["values_different"] == 1
 
 
@@ -696,9 +810,97 @@ def test_paths_compare_after_each_side_s_folders_become_placeholders(
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 1
     report = comparison.report
-    differences = report["files"]["us_ssi_take_up.json"]["differences"]
+    differences = report["files"][EVIDENCE_PATH]["differences"]
     assert [record["location"] for record in differences] == ["check.feed"]
-    assert report["files"]["calibration_diagnostics.json"]["status"] == "identical"
+    assert report["files"][DIAGNOSTICS_PATH]["status"] == "identical"
+
+
+def _worktree(root: Path, commit: str) -> Path:
+    """Where ``write_sample_side`` places a side's worktree."""
+
+    return root.parent / "worktrees" / f"microcosm-route-a-{commit[:12]}"
+
+
+def test_text_before_a_worktree_path_is_compared(tmp_path: Path) -> None:
+    """For runs no side record names a worktree for, a path to a worktree
+    route_a.sh made becomes a placeholder, but the text before it in the
+    same string, another folder's path included, is still compared."""
+    before_root, after_root = tmp_path / "before", tmp_path / "after"
+    note = "read {folder}/notes.txt, then {worktree}/packages/crosswalk.csv"
+    before_root, after_root = _sides(
+        tmp_path,
+        before={
+            "side_record": False,
+            "evidence_changes": _set(
+                ("check", "note"),
+                note.format(
+                    folder="/inputs/first",
+                    worktree=_worktree(before_root, BEFORE_COMMIT),
+                ),
+            ),
+        },
+        after={
+            "side_record": False,
+            "evidence_changes": _set(
+                ("check", "note"),
+                note.format(
+                    folder="/inputs/second",
+                    worktree=_worktree(after_root, AFTER_COMMIT),
+                ),
+            ),
+        },
+    )
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    difference = _difference(comparison.report, EVIDENCE_PATH, "check.note")
+    assert difference["values_different"] == 1
+
+
+def test_a_worktree_path_compares_equal_whether_or_not_a_side_record_names_it(
+    tmp_path: Path,
+) -> None:
+    """A finished run reused without a side record has its worktree path
+    replaced by pattern, the other side's by its record; the two strings
+    match, text before the path included."""
+    before_root, after_root = tmp_path / "before", tmp_path / "after"
+    note = "read /inputs/notes.txt, then {worktree}/packages/crosswalk.csv"
+    before_root, after_root = _sides(
+        tmp_path,
+        before={
+            "side_record": False,
+            "evidence_changes": _set(
+                ("check", "note"),
+                note.format(worktree=_worktree(before_root, BEFORE_COMMIT)),
+            ),
+        },
+        after={
+            "evidence_changes": _set(
+                ("check", "note"),
+                note.format(worktree=_worktree(after_root, AFTER_COMMIT)),
+            ),
+        },
+    )
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 0, comparison.report_text
+
+
+def test_a_path_into_the_other_side_s_worktree_is_a_difference(
+    tmp_path: Path,
+) -> None:
+    """With both worktrees named by side records, an after build that read
+    a file in the before commit's worktree differs from a before build that
+    read its own."""
+    before_root, after_root = tmp_path / "before", tmp_path / "after"
+    before_file = f"{_worktree(before_root, BEFORE_COMMIT)}/packages/crosswalk.csv"
+    before_root, after_root = _sides(
+        tmp_path,
+        before={"evidence_changes": _set(("check", "read"), before_file)},
+        after={"evidence_changes": _set(("check", "read"), before_file)},
+    )
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    difference = _difference(comparison.report, EVIDENCE_PATH, "check.read")
+    assert difference["values_different"] == 1
 
 
 # --- What is refused ----------------------------------------------------------
@@ -810,7 +1012,7 @@ def test_the_summary_names_what_differs(tmp_path: Path) -> None:
     assert comparison.exit_code == 1
     summary = comparison.summary
     assert "different" in summary.lower()
-    assert f"build/{DATASET_FILENAME}" in summary
+    assert DATASET_PATH in summary
     assert "/household:employment_income" in summary
     assert "targets[*].final_estimate" in summary
     assert "runtime" in summary
