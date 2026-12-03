@@ -234,6 +234,24 @@ def test_good_candidate_dir_passes(tmp_path: Path) -> None:
     )
 
 
+def test_a_candidate_with_an_unsigned_report_passes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The local report carries no signature, and nothing asks for a key."""
+
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    module = _load()
+    candidate = _good_candidate(tmp_path)
+    path = candidate / "microcosm_uk_2024_25_local.local_gates.json"
+    report = json.loads(path.read_text())
+    for field in ("signature_algorithm", "signing_key_sha256", "signature"):
+        report["attestation"].pop(field, None)
+    report["attestation"]["schema_version"] = 7
+    path.write_text(json.dumps(report))
+
+    assert module.check_candidate_dir(candidate, today=date(2026, 9, 4)) == []
+
+
 def _in_force_today(candidate: Path) -> None:
     """Centre the synthetic measure exclusion's window on today: ``main``
     checks the run on the real clock."""
