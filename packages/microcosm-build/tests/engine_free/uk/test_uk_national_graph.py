@@ -676,7 +676,7 @@ def test_national_gate_node_reads_its_scope_from_the_posture():
     assert json.loads(node.params["gate_scope"]) == list(
         UK_ROWWISE_NATIONAL_POSTURE.gate_scope
     )
-    assert len(json.loads(node.params["gate_scope"])) == 7
+    assert len(json.loads(node.params["gate_scope"])) == 8
 
 
 def test_national_run_config_refuses_an_empty_register():
