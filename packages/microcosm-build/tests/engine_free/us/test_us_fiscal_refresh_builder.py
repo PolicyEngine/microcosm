@@ -23039,9 +23039,12 @@ def test_a_sample_build_is_configured_for_its_sample_before_it_starts(
         builder._parse_args(unsampled)
     assert "requires --base-h5" in capsys.readouterr().err
     # A build without the flag keeps its defaults, and its ID claims no sample.
+    full_h5 = tmp_path / "full" / "base_populace_us_2024_puf_support.h5"
+    full_h5.parent.mkdir()
+    full_h5.write_bytes(b"full base")
     plain_argv = [
         "--base-h5",
-        str(sampled_h5),
+        str(full_h5),
         "--ledger-facts",
         "facts.jsonl",
         "--out",
@@ -23462,3 +23465,151 @@ def test_a_sample_builds_files_start_no_later_build_from_its_support(
         else:
             refusal = ""
         assert f"{flag} {held} belongs to sample build" in refusal, flag
+
+
+def _parse_refusal(builder, argv: list[str], capsys) -> str:
+    """The parser's error output for ``argv``, or "" when it parses."""
+
+    try:
+        builder._parse_args(argv)
+    except SystemExit:
+        return capsys.readouterr().err
+    return ""
+
+
+def test_a_base_sample_runs_only_as_a_sample_build(tmp_path: Path, capsys) -> None:
+    """The base sampler's H5, with its receipt beside it, given to a build
+    without --sample-receipt would run as a full build under an ID that claims
+    no sample, which certification would accept."""
+    builder = _load_builder_module()
+    sampled_h5, receipt = _sample_receipt_fixture(tmp_path)
+
+    refusal = _parse_refusal(
+        builder,
+        [
+            "--base-h5",
+            str(sampled_h5),
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            str(tmp_path / "out"),
+            "--no-staging",
+        ],
+        capsys,
+    )
+
+    assert "--sample-receipt" in refusal
+    assert str(receipt) in refusal
+
+
+def test_a_sample_builds_ssi_take_up_diagnostics_seed_no_later_build(
+    tmp_path: Path, capsys
+) -> None:
+    """--ssi-take-up-prior-weight-basis sets a build's SSI take-up thresholds
+    from an earlier build's weighted candidate counts; a sample build's are a
+    sample's."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path, sample={"households": _SAMPLED_HOUSEHOLDS}
+    )
+    held = path.parent / builder.US_BUILD_FILES_DIRECTORY / "us_ssi_take_up.json"
+
+    refusal = _parse_refusal(
+        builder,
+        [
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            str(tmp_path / "next"),
+            "--no-staging",
+            "--ssi-take-up-prior-weight-basis",
+            str(held),
+            "--ssi-take-up-prior-weight-basis-sha256",
+            "a" * 64,
+        ],
+        capsys,
+    )
+
+    assert f"--ssi-take-up-prior-weight-basis {held} belongs to sample build" in (
+        refusal
+    )
+
+
+def test_an_unfinished_sample_build_over_a_failed_build_is_a_sample_build(
+    tmp_path: Path,
+) -> None:
+    """A sample build may write into a failed build's --out, whose record
+    stays until the sample build writes its own: until then its
+    build_incomplete.json names it."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    payload["terminal_gate_failures"] = ["Input coverage failed: x"]
+    builder._write_us_build_record(path.parent, payload)
+    builder._mark_build_incomplete(
+        path.parent, build="populace-us-2024-sample-abc1234-c0ffee-20261203T120000Z"
+    )
+
+    held = builder._sample_build_holding(
+        path.parent / "artifacts" / builder.DATASET_FILENAME
+    )
+
+    assert "sample build populace-us-2024-sample-abc1234" in (held or "")
+
+
+def test_a_sample_builds_export_audit_reads_the_targets_it_calibrated() -> None:
+    """--audit-export-targets checks every target the build calibrated, so a
+    sample build's audit leaves out the state targets it dropped."""
+    builder = _load_builder_module()
+
+    def target(name: str, level: str) -> TargetSpec:
+        return TargetSpec(
+            name=name,
+            entity="household",
+            value=1.0,
+            measure="snap",
+            period=2024,
+            source="test",
+            metadata={"ledger_geography_level": level},
+        )
+
+    specs = (
+        target("snap_us", "country"),
+        target("snap_ca", "state"),
+        target("snap_ny", "state"),
+    )
+    state_targets = {
+        "dropped_state_targets": [{"target": "snap_ny@2024", "source_households": 3}]
+    }
+
+    audited = builder._sample_audited_target_specs(specs, state_targets)
+
+    assert [spec.name for spec in audited] == ["snap_us", "snap_ca"]
+    assert builder._sample_audited_target_specs(specs, None) == specs
+
+
+def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
+    tmp_path: Path,
+) -> None:
+    """--allow-qrf-tail-concentration keeps the tail check's failure off the
+    build's failures; the sample record still names its verdict."""
+    builder = _load_builder_module()
+    frame = _qrf_export_frame(builder, _qrf_build_m_values())
+
+    for allow in (False, True):
+        checks = builder._SampleInformationalChecks(enabled=True)
+        failures: list[str] = []
+        builder._record_qrf_tail_concentration_gate(
+            frame,
+            base_frame=frame,
+            exclusions_path=None,
+            allow_concentration=allow,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
+            sample_checks=checks,
+        )
+        recorded = checks.record()["checks"]["us_national_qrf_tail_concentration"]
+
+        assert failures == [], allow
+        assert recorded["passed"] is False, allow
+        assert recorded["failures"], allow

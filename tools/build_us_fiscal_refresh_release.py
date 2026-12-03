@@ -3500,6 +3500,14 @@ def _without_sample_target_fit_failures(
     return remaining
 
 
+def _sample_audited_target_specs(
+    target_specs: Sequence[TargetSpec], state_targets: Mapping[str, object] | None
+) -> tuple[TargetSpec, ...]:
+    """Placeholder: not used yet."""
+
+    return tuple(target_specs)
+
+
 def _sample_build_holding(path: Path) -> str | None:
     """The sample build ``path`` belongs to, or None.
 
