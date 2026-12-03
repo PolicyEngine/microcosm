@@ -992,8 +992,8 @@ stages:
     vintage: '2025'
     locator: https://www.federalreserve.gov/econres/files/scfp2025s.zip
     member: rscfp2025.dta
-    sha256: 32dcf86be48b20fb5fd9e659f79fa22a4d9cccf456e44b6ca9b1329e9869bbeb
-    member_sha256: 454a287f188bf13f94efc09820fa878482d897db1d2a16ac63bec14eb580d2dd
+    sha256: cd8db59099db8f7bc4b0ee46ba1dbbfa3f463aff80f2f3d5ef35560e3cd7a067
+    member_sha256: 9960f1421b1851693b47718cbf4cda57c4e97d76caeb3c6f7336b0e2e247ad5c
     expected_rows: 21800
   - kind: public_microdata
     format: stata_in_zip
