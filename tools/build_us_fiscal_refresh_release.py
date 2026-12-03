@@ -508,6 +508,12 @@ from microcosm.build.us_runtime.release_input_coverage import (
     project_ecps_parity_known_gap_names,
     us_release_input_coverage_signal_counts,
 )
+from microcosm.build.us_runtime.scf_auto_loans import (
+    SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
+)
+from microcosm.build.us_runtime.scf_wealth import (
+    require_pinned_scf_2022_summary_extract,
+)
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
     ssi_social_security_holdout_from_sim,
     ssi_social_security_holdout_unavailable,
@@ -1717,7 +1723,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "(rscfp2022.dta) that feeds the signed household net-worth and SSI "
             "countable-resource asset imputations (scf_wealth stage, "
             "microcosm#49/#356/#368). When omitted the fixed-vintage extract is "
-            "fetched and cached from the Federal Reserve."
+            "fetched and cached from the Federal Reserve. The file must be one "
+            "of the members us_runtime/scf_wealth.py pins; any other is refused."
         ),
     )
     parser.add_argument(
@@ -1726,7 +1733,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional path to the Federal Reserve SCF 2022 full public Stata "
             "extract (p22i6.dta) used for household auto-loan balance and "
-            "interest. When omitted, scf2022s.zip is fetched and cached."
+            "interest. When omitted, scf2022s.zip is downloaded and its member "
+            "p22i6.dta is cached. The file must match the member "
+            "us_runtime/scf_auto_loans.py pins; any other is refused."
         ),
     )
     parser.add_argument(
@@ -19299,6 +19308,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         if args.scf_summary_extract is not None
         else fetch_scf_2022_summary_extract()
     )
+    # The wealth and auto-loan stages both read this file. The reader would
+    # take an unpinned file as it stands, so refuse one before either stage
+    # runs, and hand each stage the accepted digest: each loader refuses a
+    # buffer whose digest differs from it, and parses the buffer it checked.
+    # A fetched file must be the current reissue the fetch verified; an
+    # explicit --scf-summary-extract may name any pinned member.
+    scf_summary_extract_sha256 = require_pinned_scf_2022_summary_extract(
+        scf_summary_extract_path,
+        require_current=args.scf_summary_extract is None,
+    )
     # The asset blend, SSI criterion, Head Start, vehicle, and filing families
     # share one immutable full SIPP artifact. Resolve it once and parse it once;
     # each stage builds its donor table from these December rows, which stay in
@@ -19321,7 +19340,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
-        scf_donor=load_scf_2022_financial_asset_donor(scf_summary_extract_path),
+        scf_donor=load_scf_2022_financial_asset_donor(
+            scf_summary_extract_path,
+            expected_member_sha256=scf_summary_extract_sha256,
+        ),
         sipp_donor=build_sipp_2023_financial_asset_donor(sipp_december_person_rows),
     )
     scf_wealth_gate = shadow_gate(
@@ -19530,9 +19552,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
+        # A --scf-full-extract override is held to the same pin as the fetch.
         scf_auto_loan_donor=load_scf_2022_auto_loan_donor(
             scf_summary_extract_path,
             scf_full_extract_path,
+            expected_summary_member_sha256=scf_summary_extract_sha256,
+            expected_full_member_sha256=SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
         ),
     )
     scf_auto_loan_gate = _shadow_frame_gate(
