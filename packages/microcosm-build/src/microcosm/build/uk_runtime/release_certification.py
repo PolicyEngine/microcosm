@@ -517,11 +517,6 @@ def compose_uk_release_certification(
             f"The cut's reference {reference.label} is the candidate itself; a "
             "cut cannot be certified against its own build."
         )
-    reform_validation = uk_reform_validation_record(
-        reform_validation_path,
-        candidate_sha256=candidate_sha256,
-        release_id=release_id,
-    )
     parts_raw = {
         "spine": _load_part(spine_report_path),
         "calibration_seam": _load_part(seam_report_path),
@@ -589,6 +584,13 @@ def compose_uk_release_certification(
         reference=reference,
         reviewed_unresolvable_measures=reviewed_unresolvable_measures,
         evaluated_on=exclusions_evaluated_on,
+    )
+    # After the parts' own checks, so a part for another release is refused
+    # for that; the certifier command checks the reform validation earlier.
+    reform_validation = uk_reform_validation_record(
+        reform_validation_path,
+        candidate_sha256=candidate_sha256,
+        release_id=release_id,
     )
 
     full_digests = _full_manifest_digests()
