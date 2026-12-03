@@ -224,6 +224,31 @@ A US national build and its certification are two steps (microcosm#1585 item
   certification.
 - **Timing.** Both manifests' `timing` blocks carry `build_seconds` and
   `certify_seconds`; `total_build_seconds` is their sum.
+- **Each stage's memory and CPU time.** The build run and certification each
+  record, for every telemetry stage, the memory footprint of the tool's
+  process and all its descendants (worker-pool processes, child interpreters
+  and the emitter), read every 0.5 seconds: the largest total
+  (`tree_peak_footprint_bytes`), the tool's own process's largest
+  (`main_process_peak_footprint_bytes`) and the largest any one descendant
+  reached (`largest_child_peak_footprint_bytes`). They also record the tree's
+  CPU time during the stage (`tree_cpu_user_seconds`,
+  `tree_cpu_system_seconds`), the number of footprint readings
+  (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). The
+  event that ends each stage carries these figures, and a running stage sends
+  them so far every 60 seconds. The tool ends each stage itself to attach
+  them, so the emitter records every stage end's `stage_span.closed_by` as
+  null (the build ended the stage) rather than naming what ended it. The build
+  record keeps the build run's stages,
+  and both manifests' `stage_resource_use` block lists the build run's stages
+  and then certification's. The build run's last stage (`write_calibration_npz`,
+  open while the record is written) and certification's `manifests` stage end
+  after what they write, so their figures are in telemetry only. The
+  local-area tool (`tools/build_us_acs_local_release.py`) records its stages
+  the same way, keeps them in its checkpoint's `stage_resource_use.json`, and
+  `package` writes them to both manifests. They are run metadata, like
+  `timing`: no data output and no digest of one changes with them.
+  `microcosm.build.stage_resource_use` says how each figure is read on macOS
+  and Linux.
 - **Drivers.** Route A (`tools/route_a/route_a.sh`) stops after the build with
   `ROUTE_A_BUILT.json`; `route_a.sh --certify` on the same `RUN_ROOT` certifies
   that build at the tier `ROUTE_A_CERTIFY_TIER` chooses (`certified` or
@@ -900,6 +925,50 @@ does), compares each smoke effect with the full-size one, and checks two
 things that do not depend on the data: the probe's baseline plans and reform
 pass counts equal the build manifest's, and the source export's QRF tail
 result equals the release's `qrf_tail_concentration.json`.
+
+## Sampling a base H5 for the 5% national run
+
+The 5% national run runs the national release on a sample of a full base H5
+(`tools/build_us_puf_support_base.py`'s output) instead of the whole base, so
+a change can be run, and compared with the release before it, in hours.
+`tools/sample_us_base_households.py` writes that sample and its receipt:
+
+```bash
+uv run --no-sync python tools/sample_us_base_households.py \
+  --base /path/to/base-out/base_populace_us_2024_puf_support.h5 \
+  --out /path/to/base-sample
+```
+
+It defaults to `--fraction 0.05` and `--seed 0`, keeps the base's file name
+unless `--dataset-filename` gives another, and writes `sample_receipt.json`
+beside the sample (receipt `kind` `us_base_source_household_sample`). It reuses
+the export sampler's reader, rules, draw and post-write check, with these
+differences:
+
+- A base holds each source household in two or three copies sharing
+  `household_source_id`: the ASEC record, its PUF tax-detail copy and, on
+  some, the capital-gains copy, told apart by `household_support_clone_index`.
+  The draw's unit is the source household, which enters with every copy.
+- Source households are grouped by `source_year` and by whether they have a
+  capital-gains copy. Every copy of a drawn source household is scaled by its
+  group's one factor, so each group's weight total is kept and the weight
+  ratios between its copies are unchanged.
+- The export sampler's two rules keep source households whole at their source
+  weights: every carrier of a probe expecting fewer than 30 sampled carriers,
+  and every carrier holding at least twice the weighted amount one sampled
+  carrier stands for. A copy's amount counts at that copy's own weight. The
+  second rule also checks `long_term_capital_gains_before_response` and
+  `short_term_capital_gains` together.
+- The base's root attributes are copied onto the sample. The release checks
+  the congressional-district crosswalk attributes on every run (against the
+  packaged crosswalk unless `--congressional-district-vintage-crosswalk`
+  names another) and refuses a base without them, and the writer sets none.
+- The receipt keeps the export sampler's layout where the meaning is the
+  same: `strata` holds the groups and `certainty` the kept source households.
+  A count named `source_households` counts source households, and one named
+  `households` counts base households.
+
+The sample is diagnostic input, not a base to publish from.
 
 ## Measured stage times
 

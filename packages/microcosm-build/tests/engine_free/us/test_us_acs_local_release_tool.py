@@ -8710,3 +8710,201 @@ def test_finalize_loads_every_stored_congressional_district_plan(tmp_path) -> No
         path, module._finalize_columns(), module._finalize_column_prefixes()
     )
     assert "congressional_district_geoid__cd118" in loaded.table("household")
+
+
+# ---------------------------------------------------------------------------
+# Each stage's memory footprint and CPU time (microcosm.build.stage_resource_use)
+# ---------------------------------------------------------------------------
+
+#: The checkpoint file each stage's resource use is kept in until ``package``
+#: writes it to the manifests; stages may run in separate invocations.
+_STAGE_RESOURCE_USE_FILE = "stage_resource_use.json"
+_LOCAL_STAGE_FIGURES = (
+    "tree_peak_footprint_bytes",
+    "main_process_peak_footprint_bytes",
+    "largest_child_peak_footprint_bytes",
+    "tree_cpu_user_seconds",
+    "tree_cpu_system_seconds",
+    "footprint_readings",
+    "wall_seconds",
+)
+
+
+def _local_stage_entry(stage_id: str, run_id: str = "earlier-run") -> dict:
+    return {
+        "run_id": run_id,
+        "stage_id": stage_id,
+        "status": "completed",
+        **{name: 1 for name in _LOCAL_STAGE_FIGURES},
+    }
+
+
+def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages):
+    """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
+    import contextlib
+
+    args = SimpleNamespace(stages=list(stages), checkpoint_dir=checkpoint)
+    monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    for name in (
+        "do_materialize",
+        "do_calibrate",
+        "do_qa",
+        "do_finalize",
+        "do_package",
+    ):
+        monkeypatch.setattr(module, name, lambda stage_args: None)
+    monkeypatch.setattr(
+        module,
+        "_local_gate_shadow_stage",
+        lambda stage_args, stage: contextlib.nullcontext(),
+    )
+    return module.main([])
+
+
+def test_each_stage_s_resource_use_reaches_its_end_event_and_the_checkpoint(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize", "calibrate"]
+        )
+        == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    ended = {
+        event["stage_id"]: event["details"]
+        for event in emitter.events
+        if event["event_type"] == "stage" and event["status"] == "completed"
+    }
+    assert set(ended) == {"materialize", "calibrate"}
+    for details in ended.values():
+        assert set(_LOCAL_STAGE_FIGURES) <= set(details)
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [(entry["stage_id"], entry["status"]) for entry in entries] == [
+        ("materialize", "completed"),
+        ("calibrate", "completed"),
+    ]
+    assert {entry["run_id"] for entry in entries} == {emitter.run.run_id}
+
+
+def test_a_stage_run_again_replaces_its_entry_and_those_of_later_stages(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    """The checkpoint describes the stages that made its current files: a stage
+    run again replaces them, and the files of every stage after it."""
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    (checkpoint / _STAGE_RESOURCE_USE_FILE).write_text(
+        json.dumps(
+            [
+                _local_stage_entry("materialize"),
+                _local_stage_entry("calibrate"),
+                _local_stage_entry("qa"),
+            ]
+        )
+    )
+
+    _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, ["calibrate"])
+
+    [emitter] = fake_telemetry_emitters
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [(entry["stage_id"], entry["run_id"]) for entry in entries] == [
+        ("materialize", "earlier-run"),
+        ("calibrate", emitter.run.run_id),
+    ]
+
+
+def test_package_records_each_stage_s_resource_use_in_both_manifests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    entries = [_local_stage_entry(stage) for stage in ("materialize", "calibrate")]
+    (args.checkpoint_dir / _STAGE_RESOURCE_USE_FILE).write_text(json.dumps(entries))
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    expected = {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": entries,
+    }
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("stage_resource_use") == expected
+    # The build-folder layout moves the build object's fields to the release
+    # manifest's top level (microcosm#1570), as it moves the others.
+    assert release_manifest.get("stage_resource_use") == expected
+
+
+def test_package_without_recorded_stages_records_an_empty_list(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest.get("stage_resource_use", {}).get("stages") == []
+
+
+def test_a_malformed_checkpoint_entry_file_stops_no_stage(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters, capsys
+) -> None:
+    """The entries are run metadata: a file that can't be read warns, and the
+    stage runs and records its entry afresh."""
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    (checkpoint / _STAGE_RESOURCE_USE_FILE).write_text("{not json")
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize"]
+        )
+        == 0
+    )
+
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [entry["stage_id"] for entry in entries] == ["materialize"]
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err
+
+
+def test_package_with_a_malformed_entry_file_records_no_stages(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    (args.checkpoint_dir / _STAGE_RESOURCE_USE_FILE).write_text("[1, 2")
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest["stage_resource_use"]["stages"] == []
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err

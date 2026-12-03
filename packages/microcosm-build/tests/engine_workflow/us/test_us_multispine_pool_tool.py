@@ -383,7 +383,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # target construction and compile registers) move it again.
             # microcosm#776's entry clock and arrival-year seed site move it
             # again.
-            "spec_sha256": '74595e6fd36f7f48d871d3f8b6f278e30724135510fb32c9cdc8903ad23590e0',
+            "spec_sha256": '5af9632987dd05bfa1ccee44335cd77cc2be628c013c626a70937728b5e3044d',
         },
     }
 
