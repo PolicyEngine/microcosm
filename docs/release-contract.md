@@ -1440,7 +1440,7 @@ The tests:
   generated inputs each run, a Hypothesis property checks that for any valid
   input `uk_national_release_manifests` meets the contract: the manifest
   checks pass, the build-folder layout holds, the diagnostics match the
-  assembler's six evidence files, the loader selects the build through a
+  assembler's seven evidence files, the loader selects the build through a
   published and promoted record, the SPI marker and each part's census carry
   through, and the output depends on the inputs alone, key order included.
 - `test_assembled_release_has_the_release_contract_golden_shape` in

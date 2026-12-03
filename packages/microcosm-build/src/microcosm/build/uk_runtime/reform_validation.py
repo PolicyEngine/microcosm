@@ -109,11 +109,15 @@ class UKReformConfigurationError(ValueError):
 
 
 def _finite_number(value: object) -> bool:
-    return (
-        isinstance(value, int | float)
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """A number a float holds as a finite value. Never raises: a JSON
+    integer too large for a float is not one."""
+
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def _require(condition: bool, message: str) -> None:
