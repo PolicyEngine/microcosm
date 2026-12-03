@@ -354,7 +354,7 @@ class TestClosure:
         assert closure.surface_rulespec_commit == SURFACE.rulespec_commit
         assert closure.surface_engine_commit == SURFACE.engine_commit
 
-    def test_every_default_is_a_cited_proposal(self) -> None:
+    def test_every_default_is_cited_under_the_be_mc13_ruling(self) -> None:
         payload = _closure_payload()
         closure = InputClosure.from_dict(payload)
         defaults = [
@@ -367,7 +367,10 @@ class TestClosure:
         # ClosureEntry refuses an empty reason or citation; a stub is no better.
         assert all(len(entry.reason) > 40 for entry in defaults)
         assert all(len(entry.citation) > 20 for entry in defaults)
-        assert "proposal" in payload["status"]
+        # METHOD-CARD-BE row BE-MC13 (d2865) adopted the default directions;
+        # every default still lists itself as new.
+        assert "BE-MC13" in payload["status"]
+        assert "d2865" in payload["status"]
         assert "new_default" in payload["status"]
 
     def test_the_mapping_encodes_the_rest_by_person_role(self) -> None:
