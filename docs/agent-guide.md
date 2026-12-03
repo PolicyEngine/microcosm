@@ -462,7 +462,8 @@ offline, and leaves publication to Max.
 H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
 on it with `--sample-receipt`, without staging and with every stage stopped
 above 28 GiB of memory, then stops at the build record with
-`ROUTE_A_SAMPLED.json`. Certification refuses such a build.
+`ROUTE_A_SAMPLED.json`. The build's ID begins `populace-us-2024-sample-`, as
+the release requires of a sample build. Certification refuses such a build.
 
 The US fiscal-refresh builder scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless

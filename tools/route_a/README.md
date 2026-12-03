@@ -140,6 +140,10 @@ The run:
   `sample_receipt.json`, then the release-gate dry run on the sample (with
   `ROUTE_A_DRY_RUN=1`, the default), then the release with `--base-h5` naming
   the sample and `--sample-receipt` naming its receipt;
+- gives the build an ID of the form
+  `populace-us-2024-sample-<7 characters of the sample's sha256>-<12-character commit>-<UTC time>`:
+  the release requires `-sample-` in a sample build's ID and refuses it in any
+  other build's, and the dry run reads the release's own ID;
 - runs no base preflight, never stages (it sets `ROUTE_A_STAGING=0`, whatever
   the settings say) and refuses `ROUTE_A_CERTIFY=1`;
 - stops every stage whose processes' resident memory passes 28 GiB;

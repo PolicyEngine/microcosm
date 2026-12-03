@@ -562,6 +562,19 @@ base_location_args() {
   fi
 }
 
+# A new build's ID, in the release tool's default shape:
+# populace-us-2024-[sample-]<base digest>-<commit>-<UTC time>. The release
+# requires "-sample-" in the ID of a build with --sample-receipt and refuses it
+# in any other build's, and the dry run passes this ID on to the release.
+new_release_id() {
+  local sample_segment=
+  if [ "${MODE-}" = sample ]; then
+    sample_segment=sample-
+  fi
+  printf 'populace-us-2024-%s%s-%s-%s\n' "$sample_segment" "${BASE_SHA:0:7}" "${C:0:12}" \
+    "$(date -u +%Y%m%dT%H%M%SZ)"
+}
+
 release_command() {
   local -a extra=() staging=() launcher=() sample=()
   # shellcheck disable=SC2206 # retain the driver's word-split extra-args contract
@@ -1168,7 +1181,7 @@ wait_prior_supervisor release
 RELEASE_PENDING=0
 if ! stage_done release && ! result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC" >/dev/null; then
   RELEASE_PENDING=1
-  RID=populace-us-2024-${BASE_SHA:0:7}-${C:0:12}-$(date -u +%Y%m%dT%H%M%SZ)
+  RID=$(new_release_id)
   REL_OUT=$RUN/release-out/$RID
   release_command
   write_config release "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
