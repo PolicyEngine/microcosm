@@ -36,7 +36,10 @@ def test_publication_refused_when_out_of_sample_skipped(tmp_path):
 
     assert refusal is not None
     assert refusal.startswith("refusing to publish")
-    assert "--allow-incomplete-reform-validation" in refusal
+    assert "out_of_sample_simulated=false" in refusal
+    # Upload takes no override, so its refusal tells no one to pass one.
+    assert "--allow-" not in refusal
+    assert "upload takes no override" in refusal
 
 
 def _write_bm(release_dir: Path, manifest: dict) -> None:
@@ -66,6 +69,31 @@ def test_a_build_whose_own_checks_ran_is_not_refused_for_its_reform_validation(
     build finished; upload takes no override of its own."""
     _write_rv(tmp_path, out_of_sample_simulated=False)
     _write_bm(tmp_path, _checked({"staging": {"enabled": False, "reason": "x"}}))
+
+    assert publication_refusal(tmp_path) is None
+
+
+def test_a_recertification_is_not_refused_for_its_parent_s_reform_validation(
+    tmp_path,
+):
+    """A compatibility recertification carries its parent's release files
+    byte for byte, reform_validation.json among them, and records no checks
+    of its own. Its parent passed these refusals, or recorded the override it
+    was given, before it was published, and upload publishes a recertification
+    only of a published parent; upload, which takes no override, must not
+    refuse the child for the parent's file."""
+    from microcosm.data.compatibility_recertification import (
+        RECERTIFICATION_RELEASE_TYPE,
+    )
+
+    _write_rv(tmp_path, out_of_sample_simulated=False)
+    (tmp_path / "release_manifest.json").write_text(
+        json.dumps({"release_type": RECERTIFICATION_RELEASE_TYPE, "build": "x"})
+    )
+    _write_bm(
+        tmp_path,
+        {"build": "x", "staging": {"enabled": False, "reason": "recertification"}},
+    )
 
     assert publication_refusal(tmp_path) is None
 
@@ -331,7 +359,8 @@ def test_publication_refuses_a_certified_build_whose_own_staging_never_arrived(
 
     assert refusal is not None
     assert "for the build itself under staging.build" in refusal
-    assert "--allow-missing-staging" in refusal
+    assert "--allow-" not in refusal
+    assert "upload takes no override" in refusal
 
 
 def test_publication_refused_when_staging_never_delivered(tmp_path):
