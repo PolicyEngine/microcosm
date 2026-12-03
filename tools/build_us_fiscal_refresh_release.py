@@ -3193,8 +3193,7 @@ US_SAMPLE_INFORMATIONAL_CHECKS: Mapping[str, _SampleInformationalCheck] = {
     "us_national_release_gates.critical_target_fit": _size_dependent(
         "us_national_release_gates",
         "Fit tolerances on targets whose sample estimates carry sampling "
-        "error, fitted with about twenty times fewer households; the "
-        "incumbent comparison is with a full-size build.",
+        "error, fitted with about twenty times fewer households.",
     ),
     "us_national_release_gates.soi_table_1_4_national_dollar_fit": _size_dependent(
         "us_national_release_gates",
@@ -3598,8 +3597,8 @@ def _configure_sample_build(
     sample. With it, the receipt is read for --base-h5, the target surface is
     national and state, and the batch size is at most a third of the sampled
     households. A sample build stages nothing (the staging contract records
-    full runs only), has no dry run, and runs on a base H5, never a pool
-    manifest or exact-k.
+    full runs only), has no dry run, compares with no incumbent, and runs
+    on a base H5, never a pool manifest or exact-k.
     """
 
     if args.sample_receipt is None:
@@ -3647,6 +3646,12 @@ def _configure_sample_build(
         parser.error(
             "--sample-receipt calibrates to national and state targets only "
             f"(--target-surface {TARGET_SURFACE_NATIONAL_STATE})."
+        )
+    if args.incumbent_diagnostics is not None:
+        parser.error(
+            "--sample-receipt takes no --incumbent-diagnostics: after the "
+            "solve the incumbent's calibrated targets must equal the build's, "
+            "and a sample build keeps only the state targets its sample holds."
         )
     try:
         args.sample = _read_sample_receipt(args.sample_receipt, base_h5=args.base_h5)

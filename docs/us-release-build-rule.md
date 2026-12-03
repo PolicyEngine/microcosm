@@ -1017,7 +1017,10 @@ It differs from a full build in these ways:
   `populace-us-sample-build-`.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
-  `--pool-manifest`, `--exact-k` and `--dry-run-gates-report`. A build
+  `--pool-manifest`, `--exact-k`, `--dry-run-gates-report` and
+  `--incumbent-diagnostics` (after the solve, an incumbent's calibrated
+  targets must equal the build's, and a sample build keeps only the state
+  targets its sample holds). A build
   without the flag refuses a `--base-h5` with the base sampler's receipt for
   it in the same directory, so a sample never runs as a full build.
 
