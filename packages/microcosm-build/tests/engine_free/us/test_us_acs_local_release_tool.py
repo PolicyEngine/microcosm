@@ -8783,7 +8783,11 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
     """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
     import contextlib
 
-    args = SimpleNamespace(stages=list(stages), checkpoint_dir=checkpoint)
+    # hh_chunk, which the parser always gives, sizes the run's resource plan
+    # (tracker task 1.8 · 4).
+    args = SimpleNamespace(
+        stages=list(stages), checkpoint_dir=checkpoint, hh_chunk=40_000
+    )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for name in (
         "do_materialize",
@@ -8792,7 +8796,9 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
         "do_finalize",
         "do_package",
     ):
-        monkeypatch.setattr(module, name, lambda stage_args: None)
+        # The package stage is also handed the resource plans its manifests
+        # record.
+        monkeypatch.setattr(module, name, lambda stage_args, **options: None)
     monkeypatch.setattr(
         module,
         "_local_gate_shadow_stage",
