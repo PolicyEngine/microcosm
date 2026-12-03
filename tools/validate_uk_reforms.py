@@ -56,6 +56,11 @@ def main(
     simulator_factory: Callable[[Path], UKReformSimulate] | None = None,
 ) -> int:
     args = _parse_args(argv)
+    if args.output_json.resolve() == args.candidate_h5.resolve():
+        raise SystemExit(
+            "error: --output-json is the candidate itself; the reform "
+            "validation would replace it."
+        )
     measured = _sha256_file(args.candidate_h5)
     if measured != args.candidate_sha256:
         raise SystemExit(
