@@ -257,6 +257,22 @@ def _rewrite_seam_part(inputs, mutate):
     )
 
 
+def test_compose_refuses_a_part_of_an_older_attestation_schema(
+    green_certification_inputs,
+):
+    """A part report written before signatures were removed (attestation
+    schema 6) comes from older code and cannot certify."""
+
+    def to_schema_6(payload):
+        payload["attestation"]["schema_version"] = 6
+
+    _rewrite_seam_part(green_certification_inputs, to_schema_6)
+    with pytest.raises(
+        UKReleaseCertificationError, match="attestation.schema_version must be 7"
+    ):
+        compose_uk_release_certification(**green_certification_inputs)
+
+
 def test_compose_refuses_a_seam_fence_projected_from_the_pins(
     green_certification_inputs,
 ):

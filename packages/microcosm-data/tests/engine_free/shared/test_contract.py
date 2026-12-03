@@ -6222,6 +6222,25 @@ def test_uk_release_certification_refusals() -> None:
     )
 
 
+def test_a_schema_2_certification_is_refused_by_its_schema() -> None:
+    """A certification composed before signatures were removed (schema 2,
+    with its attestation block) is refused with a message that names the
+    schema the contract needs, not only the extra field."""
+
+    certification = _green_uk_certification()
+    certification["schema_version"] = 2
+    certification["attestation"] = {
+        "producer": "microcosm.build.uk_runtime.release_certification",
+        "signature_algorithm": "hmac-sha256",
+        "signing_key_sha256": "a" * 64,
+        "signature": "b" * 64,
+    }
+    assert any(
+        "schema_version must be the integer 3, got 2" in line
+        for line in _certification_failures(certification)
+    )
+
+
 def test_national_line_artifacts_require_the_certification(tmp_path) -> None:
     # A release that ships any national-line gate part without the composed
     # certification must refuse: the shippability verdict lives only in the
