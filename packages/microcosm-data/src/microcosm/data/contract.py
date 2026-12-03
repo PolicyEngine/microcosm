@@ -3648,6 +3648,11 @@ def _check_uk_release_certification(
     """
 
     file = _UK_RELEASE_CERTIFICATION_FILE
+    schema = certification.get("schema_version")
+    schema_failure = (
+        f"{file} schema_version must be the integer "
+        f"{_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION}, got {schema!r}."
+    )
     actual_fields = set(certification)
     if actual_fields != _UK_CERTIFICATION_REQUIRED_FIELDS:
         missing = sorted(_UK_CERTIFICATION_REQUIRED_FIELDS - actual_fields)
@@ -3656,13 +3661,15 @@ def _check_uk_release_certification(
             f"{file} must carry exactly the certification fields; "
             f"missing {missing}, unexpected {unexpected}."
         )
+        # A certification of an older schema (schema 2 carried an
+        # attestation block) also names the schema it needs.
+        if "schema_version" in certification and (
+            schema != _UK_RELEASE_CERTIFICATION_SCHEMA_VERSION
+        ):
+            failures.append(schema_failure)
         return
-    schema = certification.get("schema_version")
     if type(schema) is not int or schema != _UK_RELEASE_CERTIFICATION_SCHEMA_VERSION:
-        failures.append(
-            f"{file} schema_version must be the integer "
-            f"{_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION}, got {schema!r}."
-        )
+        failures.append(schema_failure)
         return
     if certification.get("kind") != _UK_RELEASE_CERTIFICATION_KIND:
         failures.append(
