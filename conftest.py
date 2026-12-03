@@ -123,8 +123,17 @@ def fake_telemetry_emitters(monkeypatch, tmp_path):
         run = telemetry_emitter.TelemetryRun(
             **{name: value for name, value in kwargs.items() if name in fields}
         )
+        stage_resources = None
+        if kwargs.get("record_stage_resources"):
+            from microcosm.build.stage_resource_use import StageResourceRecorder
+
+            # The real readings of this process's tree, without the
+            # background thread: a test drives each stage change itself.
+            stage_resources = StageResourceRecorder(run_id=run.run_id)
         emitter = FakeTelemetryEmitter(
-            run, close_service_on_finish=kwargs.get("close_service_on_finish", True)
+            run,
+            close_service_on_finish=kwargs.get("close_service_on_finish", True),
+            stage_resources=stage_resources,
         )
         # What the build started its emitter with, such as the resource plan
         # its first event carries.

@@ -120,6 +120,7 @@ from microcosm.build.resource_plan import BatchSize
 from microcosm.build.resource_plan import resource_plan as run_resource_plan
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
+from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.staging_storage import confirm_and_report_final_commit
 from microcosm.build.staging_v2 import (
     EMITTER_MAX_FILE_BYTES,
@@ -510,6 +511,12 @@ from microcosm.build.us_runtime.release_input_coverage import (
     clear_installed_list_parameter_baseline_cache,
     project_ecps_parity_known_gap_names,
     us_release_input_coverage_signal_counts,
+)
+from microcosm.build.us_runtime.scf_auto_loans import (
+    SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
+)
+from microcosm.build.us_runtime.scf_wealth import (
+    require_pinned_scf_2022_summary_extract,
 )
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
     ssi_social_security_holdout_from_sim,
@@ -1720,7 +1727,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "(rscfp2022.dta) that feeds the signed household net-worth and SSI "
             "countable-resource asset imputations (scf_wealth stage, "
             "microcosm#49/#356/#368). When omitted the fixed-vintage extract is "
-            "fetched and cached from the Federal Reserve."
+            "fetched and cached from the Federal Reserve. The file must be one "
+            "of the members us_runtime/scf_wealth.py pins; any other is refused."
         ),
     )
     parser.add_argument(
@@ -1729,7 +1737,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional path to the Federal Reserve SCF 2022 full public Stata "
             "extract (p22i6.dta) used for household auto-loan balance and "
-            "interest. When omitted, scf2022s.zip is fetched and cached."
+            "interest. When omitted, scf2022s.zip is downloaded and its member "
+            "p22i6.dta is cached. The file must match the member "
+            "us_runtime/scf_auto_loans.py pins; any other is refused."
         ),
     )
     parser.add_argument(
@@ -6977,6 +6987,54 @@ def _close_post_export_scorer(
         return None
     scorer.close()
     return scorer.dataset_sha256
+
+
+def _close_post_export_scorer_after_error(
+    scorer: _HouseholdBatchedPostExportScorer | None,
+) -> None:
+    """Close the scorer after an error that stops certification.
+
+    A pooled scorer kills the workers still running a unit and tells idle
+    ones to exit (killing any that has not within 10 seconds); every scorer
+    removes its batch files. ``close()`` removes them last, so they are
+    removed again here: after a close that failed before that step, they are
+    still removed now rather than when the process exits (after one that
+    succeeded, this does nothing). An ``Exception`` from closing or from that
+    removal is printed, not raised (nor is one from printing it), so the
+    error that stopped certification is the one raised. An interrupt while
+    closing (Ctrl-C, or a first SIGTERM) is raised instead, with that error
+    as its context, once the batch files are removed.
+    """
+    if scorer is None:
+        return
+    try:
+        scorer.close()
+    except Exception as close_error:
+        _print_post_export_scorer_warning(
+            "could not close the post-export scorer after an error", close_error
+        )
+    finally:
+        try:
+            scorer._remove_batch_files()
+        except Exception as removal_error:
+            _print_post_export_scorer_warning(
+                "could not remove the post-export batch files after an error",
+                removal_error,
+            )
+
+
+def _print_post_export_scorer_warning(message: str, error: Exception) -> None:
+    """Print ``message`` and ``error`` to standard error, raising nothing."""
+    try:
+        detail = f"{type(error).__name__}: {error}"
+    except Exception:
+        # Its text cannot be made; its class still names it.
+        detail = type(error).__name__
+    try:
+        print(f"warning: {message}: {detail}", file=sys.stderr)
+    except Exception:
+        # Standard error is gone too; the first error is still raised.
+        pass
 
 
 class _PostExportConsumer:
@@ -13483,6 +13541,7 @@ def _build_manifests(
     runtime_versions: Mapping[str, str] | None = None,
     certification: Mapping[str, object] | None = None,
     resource_plan: Mapping[str, object] | None = None,
+    stage_resource_use: Mapping[str, object] | None = None,
 ) -> None:
     dataset_path = artifact_root / dataset_filename
     calibration_path = artifact_root / calibration_filename
@@ -13632,6 +13691,13 @@ def _build_manifests(
         # The build run's and certification's resource plans, run metadata
         # (tracker task 1.8 · 4).
         **({"resource_plan": dict(resource_plan)} if resource_plan is not None else {}),
+        # Each stage's memory footprint and CPU time: run metadata, like
+        # timing (microcosm.build.stage_resource_use).
+        **(
+            {"stage_resource_use": dict(stage_resource_use)}
+            if stage_resource_use is not None
+            else {}
+        ),
         "ledger_artifact": dict(ledger_artifact) if ledger_artifact else None,
         **(
             {"exact_k_ladder": dict(exact_k_ladder)}
@@ -13896,6 +13962,11 @@ def _build_manifests(
             **(
                 {"resource_plan": dict(resource_plan)}
                 if resource_plan is not None
+                else {}
+            ),
+            **(
+                {"stage_resource_use": dict(stage_resource_use)}
+                if stage_resource_use is not None
                 else {}
             ),
             "ledger_artifact": dict(ledger_artifact) if ledger_artifact else None,
@@ -15123,6 +15194,10 @@ class _BuildProgress:
             confirm_and_report_final_commit(self.staging_bundle, self.emitter)
         self.emitter.complete()
 
+    def completed_stage_resource_use(self) -> list[dict[str, object]]:
+        """Each stage this run has ended: its memory footprint and CPU time."""
+        return self.emitter.completed_stage_resource_use()
+
 
 #: The progress coordinator for the build in flight, so the entry point can
 #: report failure without threading another handle back through the call stack.
@@ -16222,6 +16297,7 @@ def _us_build_record(
     resource_plan: Mapping[str, object],
     staging: Mapping[str, object],
     staging_settings: Mapping[str, object],
+    stage_resource_use: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -16358,6 +16434,9 @@ def _us_build_record(
         # The build run's resource plan: run metadata, which certification
         # writes into the manifests beside its own (tracker task 1.8 · 4).
         "resource_plan": dict(resource_plan),
+        # Each stage the build run ended: its memory footprint and CPU time
+        # (microcosm.build.stage_resource_use), for the manifests.
+        "stage_resource_use": [dict(entry) for entry in stage_resource_use],
         "staging": dict(staging),
         # Where the build staged, so certification stages there too.
         "staging_settings": dict(staging_settings),
@@ -16433,6 +16512,10 @@ class _USBuildRecord:
         self.n_households = int(payload["n_households"])
         self.timing = dict(payload["timing"])
         self.resource_plan = dict(payload["resource_plan"])
+        # A record written before stages' resource use was recorded has none.
+        self.stage_resource_use = [
+            dict(entry) for entry in payload.get("stage_resource_use", [])
+        ]
         self.staging = dict(payload["staging"])
         self.staging_settings = dict(payload["staging_settings"])
         self.manifest_inputs = dict(payload["manifest"])
@@ -17148,6 +17231,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         release_id=certification.build,
         run_kind="certification",
         resource_plan=resource_plans["certification"],
+        record_stage_resources=True,
     )
     telemetry: _BuildProgress | None = None
     try:
@@ -17792,6 +17876,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         release_id=args.release_id if not is_dry_run else None,
         run_kind="dry_run" if is_dry_run else "release",
         resource_plan=build_resource_plan,
+        record_stage_resources=True,
     )
     _ACTIVE_EMITTER.transition_stage(
         "preflight",
@@ -19314,6 +19399,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         if args.scf_summary_extract is not None
         else fetch_scf_2022_summary_extract()
     )
+    # The wealth and auto-loan stages both read this file. The reader would
+    # take an unpinned file as it stands, so refuse one before either stage
+    # runs, and hand each stage the accepted digest: each loader refuses a
+    # buffer whose digest differs from it, and parses the buffer it checked.
+    # A fetched file must be the current reissue the fetch verified; an
+    # explicit --scf-summary-extract may name any pinned member.
+    scf_summary_extract_sha256 = require_pinned_scf_2022_summary_extract(
+        scf_summary_extract_path,
+        require_current=args.scf_summary_extract is None,
+    )
     # The asset blend, SSI criterion, Head Start, vehicle, and filing families
     # share one immutable full SIPP artifact. Resolve it once and parse it once;
     # each stage builds its donor table from these December rows, which stay in
@@ -19336,7 +19431,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
-        scf_donor=load_scf_2022_financial_asset_donor(scf_summary_extract_path),
+        scf_donor=load_scf_2022_financial_asset_donor(
+            scf_summary_extract_path,
+            expected_member_sha256=scf_summary_extract_sha256,
+        ),
         sipp_donor=build_sipp_2023_financial_asset_donor(sipp_december_person_rows),
     )
     scf_wealth_gate = shadow_gate(
@@ -19545,9 +19643,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
+        # A --scf-full-extract override is held to the same pin as the fetch.
         scf_auto_loan_donor=load_scf_2022_auto_loan_donor(
             scf_summary_extract_path,
             scf_full_extract_path,
+            expected_summary_member_sha256=scf_summary_extract_sha256,
+            expected_full_member_sha256=SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
         ),
     )
     scf_auto_loan_gate = _shadow_frame_gate(
@@ -21673,6 +21774,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "no_staging": bool(args.no_staging),
                 "repo_id": args.staging_repo_id or None,
             },
+            stage_resource_use=_ACTIVE_EMITTER.completed_stage_resource_use(),
         ),
     )
     # The record pins the H5 now, so the build is complete.
@@ -21752,6 +21854,22 @@ def _record_certification_failures(
     )
     staged.replace(path)
     return path
+
+
+def _certified_stage_resource_use(
+    record: _USBuildRecord, telemetry: _BuildProgress | None
+) -> dict[str, object]:
+    """The manifests' ``stage_resource_use``: the build run's stages, then
+    certification's.
+
+    Certification writes the manifests in its ``manifests`` stage, so that
+    stage and any after it are not in them; the telemetry events that end
+    them carry their figures.
+    """
+    certification_stages = (
+        telemetry.completed_stage_resource_use() if telemetry is not None else []
+    )
+    return stage_resource_use_block([*record.stage_resource_use, *certification_stages])
 
 
 def _certify_us_build(
@@ -21861,166 +21979,185 @@ def _certify_us_build(
         batch_parent=record.release_root / US_POST_EXPORT_BATCH_DIRECTORY,
         pooling=post_export_pooling,
     )
-    # microcosm#368: reform-coverage smoke on the WRITTEN release H5. The column
-    # gate above proves the required keys exist and carry signal; this is the
-    # end-to-end backstop: each pinned probe (first: SSI asset limits at
-    # $10k/$20k) mechanically binds through named input leaves and must move
-    # its budget measure. A ~$0 score on a bound reform means those leaves are
-    # absent or degenerate — the release aborts before any manifest or
-    # contract file certifies the artifact. Runs on both dense and sparse
-    # default paths (both reach this line). Until the asset stage is restored
-    # (Deliverable 2) the SSI probe fails by design; that is the gate working.
-    if not args.skip_reform_coverage_smoke:
-        if telemetry is not None:
-            telemetry.stage(
-                "reform_coverage_smoke",
-                message="Scoring pinned bound-reform probes on the written H5.",
-            )
-        smoke_scoring = post_export_scorer.open_consumer(
-            "reform_coverage_smoke",
-            post_export_scoring_plan.baseline_plan("reform_coverage_smoke"),
-            planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
-                "reform_coverage_smoke"
-            ),
-        )
-        reform_coverage_smoke_gate = us_reform_coverage_smoke_gate(
-            simulate=smoke_scoring.simulate,
-            period=PERIOD,
-        )
-        smoke_scoring_record = post_export_scorer.finish_consumer(smoke_scoring)
-        reform_coverage_smoke_path = release_dir / "reform_coverage_smoke.json"
-        reform_coverage_smoke_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "enforced": not args.allow_reform_coverage_smoke_failures,
-                    "reform_coverage_smoke": {
-                        "passed": reform_coverage_smoke_gate.passed,
-                        "failures": list(reform_coverage_smoke_gate.failures),
-                        "details": dict(reform_coverage_smoke_gate.details),
-                    },
-                    "post_export_scoring": smoke_scoring_record,
-                },
-                indent=2,
-                sort_keys=True,
-            )
-            + "\n"
-        )
-        # The smoke's record is written; free its reform results before reform
-        # validation runs. Its baseline values stay with the scorer only while
-        # a consumer still to be served planned them.
-        del smoke_scoring
-        if telemetry is not None:
-            telemetry.attach_artifact(
-                "reform_coverage_smoke", reform_coverage_smoke_path
-            )
-        if (
-            not reform_coverage_smoke_gate.passed
-            and not args.allow_reform_coverage_smoke_failures
-        ):
+    # Any error from here until the scorer closes stops certification. Close
+    # the scorer first, so a pooled scorer's workers stop at once, the units
+    # they had started included, instead of running until the process exits,
+    # and its batch files are removed; then raise the error (tracker task
+    # 1.4 · 8). The reform-coverage smoke's units are the first reform units
+    # the pool runs, so its refusal stops the reform-validation units that
+    # had already started.
+    try:
+        # microcosm#368: reform-coverage smoke on the WRITTEN release H5. The column
+        # gate above proves the required keys exist and carry signal; this is the
+        # end-to-end backstop: each pinned probe (first: SSI asset limits at
+        # $10k/$20k) mechanically binds through named input leaves and must move
+        # its budget measure. A ~$0 score on a bound reform means those leaves are
+        # absent or degenerate — the release aborts before any manifest or
+        # contract file certifies the artifact. Runs on both dense and sparse
+        # default paths (both reach this line). Until the asset stage is restored
+        # (Deliverable 2) the SSI probe fails by design; that is the gate working.
+        if not args.skip_reform_coverage_smoke:
             if telemetry is not None:
                 telemetry.stage(
                     "reform_coverage_smoke",
-                    status="failed",
-                    message="Reform-coverage smoke gate failed.",
-                    failures=list(reform_coverage_smoke_gate.failures),
+                    message="Scoring pinned bound-reform probes on the written H5.",
                 )
-            smoke_failures = [
-                f"Reform coverage smoke failed: {failure}"
-                for failure in reform_coverage_smoke_gate.failures
-            ]
-            # At either tier, so the build is no reference unless a
-            # certification ships it (review of #1681).
-            _record_certification_failures(record, certification, smoke_failures)
-            if not args.evidence_release:
-                raise RuntimeError("Release gates failed: " + "; ".join(smoke_failures))
-            # Evidence tier: the smoke verdict joins the recorded terminal
-            # set (owner-checked immediately, so an unowned failure aborts
-            # before further export work).
-            terminal_gate_failures.extend(smoke_failures)
-            _evidence_known_failures(
-                terminal_gate_failures, evidence_failure_owner_patterns
+            smoke_scoring = post_export_scorer.open_consumer(
+                "reform_coverage_smoke",
+                post_export_scoring_plan.baseline_plan("reform_coverage_smoke"),
+                planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
+                    "reform_coverage_smoke"
+                ),
             )
-    if not args.skip_reform_validation:
+            reform_coverage_smoke_gate = us_reform_coverage_smoke_gate(
+                simulate=smoke_scoring.simulate,
+                period=PERIOD,
+            )
+            smoke_scoring_record = post_export_scorer.finish_consumer(smoke_scoring)
+            reform_coverage_smoke_path = release_dir / "reform_coverage_smoke.json"
+            reform_coverage_smoke_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "enforced": not args.allow_reform_coverage_smoke_failures,
+                        "reform_coverage_smoke": {
+                            "passed": reform_coverage_smoke_gate.passed,
+                            "failures": list(reform_coverage_smoke_gate.failures),
+                            "details": dict(reform_coverage_smoke_gate.details),
+                        },
+                        "post_export_scoring": smoke_scoring_record,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+            # The smoke's record is written; free its reform results before reform
+            # validation runs. Its baseline values stay with the scorer only while
+            # a consumer still to be served planned them.
+            del smoke_scoring
+            if telemetry is not None:
+                telemetry.attach_artifact(
+                    "reform_coverage_smoke", reform_coverage_smoke_path
+                )
+            if (
+                not reform_coverage_smoke_gate.passed
+                and not args.allow_reform_coverage_smoke_failures
+            ):
+                if telemetry is not None:
+                    telemetry.stage(
+                        "reform_coverage_smoke",
+                        status="failed",
+                        message="Reform-coverage smoke gate failed.",
+                        failures=list(reform_coverage_smoke_gate.failures),
+                    )
+                smoke_failures = [
+                    f"Reform coverage smoke failed: {failure}"
+                    for failure in reform_coverage_smoke_gate.failures
+                ]
+                # At either tier, so the build is no reference unless a
+                # certification ships it (review of #1681).
+                _record_certification_failures(record, certification, smoke_failures)
+                if not args.evidence_release:
+                    raise RuntimeError(
+                        "Release gates failed: " + "; ".join(smoke_failures)
+                    )
+                # Evidence tier: the smoke verdict joins the recorded terminal
+                # set (owner-checked immediately, so an unowned failure aborts
+                # before further export work).
+                terminal_gate_failures.extend(smoke_failures)
+                _evidence_known_failures(
+                    terminal_gate_failures, evidence_failure_owner_patterns
+                )
+        if not args.skip_reform_validation:
+            if telemetry is not None:
+                telemetry.stage(
+                    "reform_validation",
+                    message="Writing reform validation diagnostics.",
+                )
+            _write_reform_validation(
+                release_dir=release_dir,
+                dataset_path=dataset_path,
+                result=result,
+                registry=registry,
+                release_id=release_id,
+                simulate_out_of_sample=not args.skip_out_of_sample_reforms,
+                post_export_scorer=post_export_scorer,
+                baseline_plan=(
+                    None
+                    if args.skip_out_of_sample_reforms
+                    else post_export_scoring_plan.baseline_plan("reform_validation")
+                ),
+                planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
+                    "reform_validation"
+                ),
+            )
+            if telemetry is not None:
+                telemetry.attach_artifact(
+                    "reform_validation",
+                    release_dir / "reform_validation.json",
+                )
+
+        if not args.skip_demographics:
+            if telemetry is not None:
+                telemetry.stage(
+                    "demographics", message="Writing demographics diagnostics."
+                )
+            _write_demographics(
+                release_dir=release_dir,
+                dataset_path=dataset_path,
+                release_id=release_id,
+                post_export_scorer=post_export_scorer,
+                baseline_plan=post_export_scoring_plan.baseline_plan("demographics"),
+            )
+            if telemetry is not None:
+                telemetry.attach_artifact(
+                    "demographics", release_dir / "demographics.json"
+                )
         if telemetry is not None:
             telemetry.stage(
-                "reform_validation",
-                message="Writing reform validation diagnostics.",
+                "ssi_social_security_holdout",
+                message="Writing held-out SSI/Social Security receipt overlap.",
             )
-        _write_reform_validation(
+        _write_ssi_social_security_holdout(
             release_dir=release_dir,
             dataset_path=dataset_path,
-            result=result,
-            registry=registry,
             release_id=release_id,
-            simulate_out_of_sample=not args.skip_out_of_sample_reforms,
             post_export_scorer=post_export_scorer,
-            baseline_plan=(
-                None
-                if args.skip_out_of_sample_reforms
-                else post_export_scoring_plan.baseline_plan("reform_validation")
-            ),
-            planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
-                "reform_validation"
+            baseline_plan=post_export_scoring_plan.baseline_plan(
+                "ssi_social_security_holdout"
             ),
         )
         if telemetry is not None:
             telemetry.attach_artifact(
-                "reform_validation",
-                release_dir / "reform_validation.json",
+                "us_ssi_social_security_holdout",
+                release_dir / "us_ssi_social_security_holdout.json",
             )
-
-    if not args.skip_demographics:
-        if telemetry is not None:
-            telemetry.stage("demographics", message="Writing demographics diagnostics.")
-        _write_demographics(
+            telemetry.stage(
+                "medicare_irmaa_holdout",
+                message="Writing held-out Medicare IRMAA payers and premiums.",
+            )
+        _write_medicare_irmaa_holdout(
             release_dir=release_dir,
             dataset_path=dataset_path,
             release_id=release_id,
             post_export_scorer=post_export_scorer,
-            baseline_plan=post_export_scoring_plan.baseline_plan("demographics"),
+            baseline_plan=post_export_scoring_plan.baseline_plan(
+                "medicare_irmaa_holdout"
+            ),
         )
         if telemetry is not None:
-            telemetry.attach_artifact("demographics", release_dir / "demographics.json")
-    if telemetry is not None:
-        telemetry.stage(
-            "ssi_social_security_holdout",
-            message="Writing held-out SSI/Social Security receipt overlap.",
-        )
-    _write_ssi_social_security_holdout(
-        release_dir=release_dir,
-        dataset_path=dataset_path,
-        release_id=release_id,
-        post_export_scorer=post_export_scorer,
-        baseline_plan=post_export_scoring_plan.baseline_plan(
-            "ssi_social_security_holdout"
-        ),
-    )
-    if telemetry is not None:
-        telemetry.attach_artifact(
-            "us_ssi_social_security_holdout",
-            release_dir / "us_ssi_social_security_holdout.json",
-        )
-        telemetry.stage(
-            "medicare_irmaa_holdout",
-            message="Writing held-out Medicare IRMAA payers and premiums.",
-        )
-    _write_medicare_irmaa_holdout(
-        release_dir=release_dir,
-        dataset_path=dataset_path,
-        release_id=release_id,
-        post_export_scorer=post_export_scorer,
-        baseline_plan=post_export_scoring_plan.baseline_plan("medicare_irmaa_holdout"),
-    )
-    if telemetry is not None:
-        telemetry.attach_artifact(
-            "us_medicare_irmaa_holdout",
-            release_dir / "us_medicare_irmaa_holdout.json",
-        )
-    # Every post-export engine stage has run; remove the scorer's batch files.
-    # The manifest must pin the bytes those stages scored, and both manifests
-    # carry how they were scored (Route A remediation PR-3).
-    post_export_scoring = _post_export_scoring_manifest_block(post_export_scorer)
+            telemetry.attach_artifact(
+                "us_medicare_irmaa_holdout",
+                release_dir / "us_medicare_irmaa_holdout.json",
+            )
+        # Every post-export engine stage has run; remove the scorer's batch files.
+        # The manifest must pin the bytes those stages scored, and both manifests
+        # carry how they were scored (Route A remediation PR-3).
+        post_export_scoring = _post_export_scoring_manifest_block(post_export_scorer)
+    except BaseException:
+        _close_post_export_scorer_after_error(post_export_scorer)
+        raise
     scored_dataset_sha256 = _close_post_export_scorer(post_export_scorer)
     post_export_scorer = None
     # Reads the written H5 without an engine, after the scorer has closed,
@@ -22262,6 +22399,7 @@ def _certify_us_build(
         runtime_versions=record.runtime,
         certification=certification.manifest_block(record),
         resource_plan=resource_plan,
+        stage_resource_use=_certified_stage_resource_use(record, telemetry),
     )
     # Both manifests name the release and this build, in the build-folder
     # layout, before telemetry attaches them; the directory must then pass
