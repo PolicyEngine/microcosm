@@ -462,7 +462,12 @@ offline, and leaves publication to Max.
 H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
 on it with `--sample-receipt`, without staging and with every stage stopped
 above 28 GiB of memory, then stops at the build record with
-`ROUTE_A_SAMPLED.json`. Certification refuses such a build.
+`ROUTE_A_SAMPLED.json`. Certification refuses such a build. To check that a
+change leaves the 5% national run's outputs byte-identical, run
+`tools/run_us_before_after.py run` at the commits before and after it: it runs
+both on one sample with one thread count and compares their builds with
+`tools/compare_us_sample_builds.py`. Running it starts two data builds, so it
+needs the operator's go-ahead; see the runbook's "Comparing two commits".
 
 The US fiscal-refresh builder scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless
