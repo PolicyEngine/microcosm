@@ -11,6 +11,7 @@ household's values.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -29,6 +30,8 @@ from test_support.microcosm_build.sample_builds import (
     EVIDENCE_PATH,
     FINAL_WEIGHT_IDS_PATH,
     FINAL_WEIGHTS_PATH,
+    SHADOW_COMPARISON_PATH,
+    SHADOW_REPORT_PATH,
     default_households,
     default_persons,
     default_targets,
@@ -157,6 +160,8 @@ def test_builds_that_differ_only_in_run_metadata_and_folders_are_identical(
         EVIDENCE_PATH,
         DATASET_PATH,
         CALIBRATION_PATH,
+        SHADOW_REPORT_PATH,
+        SHADOW_COMPARISON_PATH,
     }
     ignored = {
         (entry["file"], entry["field"]) for entry in report["ignored_differences"]
@@ -1023,6 +1028,55 @@ def test_a_path_into_the_other_side_s_worktree_is_a_difference(
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 1
     difference = _difference(comparison.report, EVIDENCE_PATH, "check.read")
+    assert difference["values_different"] == 1
+
+
+def test_a_digest_of_a_build_file_compares_by_the_file_it_names(
+    tmp_path: Path,
+) -> None:
+    """The second evaluation's comparison record holds its report file's
+    SHA-256, which differs with the release ID inside the report. A digest
+    of a file in a side's build folder becomes a placeholder naming that
+    file, and the file itself is compared: a changed report is reported in
+    the report alone."""
+
+    def failed_check(report: dict[str, Any]) -> None:
+        report["entries"][1]["passed"] = False
+
+    before_root, after_root = _sides(
+        tmp_path, after={"shadow_report_changes": failed_check}
+    )
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    files = comparison.report["files"]
+    assert files[SHADOW_COMPARISON_PATH]["status"] == "identical"
+    difference = _difference(comparison.report, SHADOW_REPORT_PATH, "entries[*].passed")
+    assert difference["differing_rows"] == ["qrf_tail_concentration"]
+
+
+@pytest.mark.parametrize(
+    "digest",
+    ["another build file", "no build file"],
+    ids=["another_build_file", "no_build_file"],
+)
+def test_a_digest_of_another_file_is_a_difference(tmp_path: Path, digest: str) -> None:
+    """A digest that names another file of the build folder, or none, is
+    compared as such."""
+
+    def name_another_file(record: dict[str, Any], build_dir: Path) -> None:
+        if digest == "another build file":
+            record["report_sha256"] = hashlib.sha256(
+                (build_dir / EVIDENCE_PATH).read_bytes()
+            ).hexdigest()
+        else:
+            record["report_sha256"] = "f" * 64
+
+    before_root, after_root = _sides(
+        tmp_path, after={"shadow_comparison_changes": name_another_file}
+    )
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    difference = _difference(comparison.report, SHADOW_COMPARISON_PATH, "report_sha256")
     assert difference["values_different"] == 1
 
 

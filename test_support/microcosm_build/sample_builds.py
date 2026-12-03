@@ -13,7 +13,10 @@ the frame writer stores in fixed format with ``pd.NA``) and the calibration
 archive with the release's arrays (``target_names`` an object array); in
 ``build/`` ``calibration_diagnostics.json``, a check's evidence file, and,
 for a build that failed its release checks only, the final household
-weights with their IDs. Each side differs from another side in its folder,
+weights with their IDs; and in ``gate_battery_shadow/`` the two records of
+the release checks evaluated a second way: a report holding the release ID,
+and a comparison record holding the report file's SHA-256. Each side
+differs from another side in its folder,
 commit, release ID, times and file digests; a test changes the data it
 checks.
 """
@@ -41,6 +44,10 @@ DIAGNOSTICS_PATH = "build/calibration_diagnostics.json"
 EVIDENCE_PATH = "build/us_ssi_take_up.json"
 FINAL_WEIGHTS_PATH = "build/final_household_weights.npy"
 FINAL_WEIGHT_IDS_PATH = "build/final_household_weight_ids.npy"
+SHADOW_REPORT_PATH = "gate_battery_shadow/us_national.gate_battery_shadow_report.json"
+SHADOW_COMPARISON_PATH = (
+    "gate_battery_shadow/us_national.gate_battery_shadow_comparison.json"
+)
 SIDE_RECORD_FILENAME = "before_after_side.json"
 SAMPLED_RECORD_FILENAME = "ROUTE_A_SAMPLED.json"
 
@@ -159,12 +166,16 @@ def write_sample_side(
     build_record_changes: Callable[[dict[str, Any]], None] | None = None,
     diagnostics_changes: Callable[[dict[str, Any]], None] | None = None,
     evidence_changes: Callable[[dict[str, Any]], None] | None = None,
+    shadow_report_changes: Callable[[dict[str, Any]], None] | None = None,
+    shadow_comparison_changes: Callable[[dict[str, Any], Path], None] | None = None,
     extra_files: Mapping[str, str] | None = None,
     release_gates_failed: bool = False,
 ) -> Path:
     """Write a finished sample run under ``root`` and return its build directory.
 
-    The ``*_changes`` callables edit the JSON payload before it is written.
+    The ``*_changes`` callables edit the JSON payload before it is written;
+    ``shadow_comparison_changes`` is also given the build directory, whose
+    other files are written by then.
     ``tables_in_reverse_order`` writes the same H5 tables in the other order,
     which places them elsewhere in the file: other bytes, same datasets.
     """
@@ -266,6 +277,35 @@ def write_sample_side(
     if evidence_changes is not None:
         evidence_changes(evidence)
     (build_dir / EVIDENCE_PATH).write_text(json.dumps(evidence, indent=1))
+
+    # The release checks evaluated a second way, as us_runtime.gate_shadow
+    # writes them: the comparison record holds the report file's digest.
+    shadow_report: dict[str, Any] = {
+        "schema_version": 1,
+        "release_id": release_id,
+        "entries": [
+            {"id": "us_ssi_take_up", "passed": True},
+            {"id": "qrf_tail_concentration", "passed": True},
+        ],
+        "attestation": {"release_id": release_id},
+    }
+    if shadow_report_changes is not None:
+        shadow_report_changes(shadow_report)
+    report_path = build_dir / SHADOW_REPORT_PATH
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(shadow_report, indent=1))
+    shadow_comparison: dict[str, Any] = {
+        "schema_version": 1,
+        "release_id": release_id,
+        "report_file": report_path.name,
+        "report_sha256": _sha256(report_path),
+        "verdict_difference": False,
+    }
+    if shadow_comparison_changes is not None:
+        shadow_comparison_changes(shadow_comparison, build_dir)
+    (build_dir / SHADOW_COMPARISON_PATH).write_text(
+        json.dumps(shadow_comparison, indent=1)
+    )
 
     for relative, text in (extra_files or {}).items():
         (build_dir / relative).parent.mkdir(parents=True, exist_ok=True)
