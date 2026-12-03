@@ -37,14 +37,15 @@ and accepts 0 or 2. `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 there
 [route_a.sh#L1014-L1034](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1014-L1034),
 [route_a.env.example#L35-L58](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.env.example#L35-L58)).
 
-The driver retries a failed prefetch before the release. It runs one command per stage. On a pending
-release, `ROUTE_A_DRY_RUN=1` runs the release gates on the fresh base and accepts 0 or 2.
-If the release has no `ACCEPTED` marker, `STOP_BEFORE_RELEASE=1` exits 0 after preparing the release
-and running the dry run if enabled.
+The driver retries a failed prefetch before the release. It runs one command per stage. For a pending
+release it prepares the config. With `ROUTE_A_DRY_RUN=1`, it runs the release gates on the fresh base
+and accepts 0 or 2. If the release has no `ACCEPTED` marker, `STOP_BEFORE_RELEASE=1` writes
+`release.STOPPED` and exits 0, including on a restart that already has an acceptable release result.
 The release uses `--base-h5` with the pinned feed, SSI basis and SCF extract. The template selects dense
 `national_state`, 2,000-household batches and an export input-mass reference. Staging defaults to on
 for the release and certification. `ROUTE_A_STAGING=0` passes `--no-staging` to both
 ([route_a.sh#L504-L572](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L504-L572),
+[route_a.sh#L857-L864](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L857-L864),
 [route_a.sh#L1042-L1091](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1042-L1091),
 [route_a.env.example#L74-L99](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.env.example#L74-L99)).
 
@@ -164,10 +165,11 @@ restore 2022 dollars, leaving sentinel values alone
 [scf_wealth.py#L601-L629](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/scf_wealth.py#L601-L629)).
 
 The Federal Reserve's first replacement is tracked in [#1368](https://github.com/PolicyEngine/microcosm/issues/1368).
-The failure log's update `797bbc3fa4` records the 18 November 2026 (UTC) `curl -sI` check, which
+Max Ghenis's update `797bbc3fa4` records the 18 November 2026 (UTC) `curl -sI` check, which
 reported 3,715,841 bytes and a last-modified date of 9 October 2026. The observer's name is unrecorded.
 A [comment on #1368](https://github.com/PolicyEngine/microcosm/issues/1368#issuecomment-6966217460) the same
-day reported the replacement member's SHA-256 and its size of 34,487,960 bytes.
+day reported the replacement member's SHA-256 and its size of 34,487,960 bytes. The commenter's name
+is unrecorded in the local history.
 
 The 30 November 2026 (UTC) fetch recorded in `14b0a0ca` had
 `Last-Modified: Wed, 18 Nov 2026 15:38:13 GMT`. It was 3,668,441 bytes and hashed to
@@ -239,9 +241,11 @@ pins, and builds up to the November 2026 certified build keep the driver of thei
 ([route_a.sh#L346-L353](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L346-L353),
 [#L157-L160](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L157-L160)).
 
-The packaged crosswalk must exist at the build commit. At the pinned commit it hashes to
-`a347303f…`, so keeping the default pin records this second blocker
-([us-route-a-rerun-20261018.md#L45-L45](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/docs/us-route-a-rerun-20261018.md#L45-L45),
+The packaged crosswalk must exist at the build commit. Applying SHA-256 to the pinned crosswalk
+blob's raw bytes from `git show` gives
+`a347303fff3fea145f758488c43cb94355df5a8cb5e512552b2ee3791d2aa233`, so keeping the default pin
+records this second blocker
+([congressional_district_vintage_crosswalk.csv#L1-L1](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/data/congressional_district_vintage_crosswalk.csv#L1-L1),
 [route_a.sh#L354-L364](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L354-L364)):
 
 ```
@@ -411,13 +415,15 @@ release dry run at 50 GiB available RAM and 22 GiB free disk, and the release at
 [route_a.sh#L1089-L1091](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1089-L1091)).
 
 While a child runs, exceeding wall time, CPU time, RSS, supervisor-directory output or log bytes,
-or staying below the disk floor for the configured interval, kills the process group. The driver
-requires `RESULT.json` with `"refusal": null` and a child exit code accepted for that stage. See the
+or staying below the disk floor for the configured interval, kills the process group. When accepting
+a supervisor result, the driver requires `RESULT.json` with `"refusal": null` and a child exit code
+accepted for that stage. A stage with an existing `ACCEPTED` marker can be skipped on restart. See the
 Route A stage table for thresholds
 ([supervise.py#L124-L146](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/supervise.py#L124-L146),
 [supervise.py#L164-L187](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/supervise.py#L164-L187),
 [route_a.sh#L843-L864](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L843-L864),
 [route_a.sh#L895-L900](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L895-L900),
+[route_a.sh#L984-L989](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L984-L989),
 [README.md#L301-L313](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/README.md#L301-L313)).
 
 ### 14. The first donor prefetch can fail and let the base proceed (`from the code`)
@@ -435,7 +441,11 @@ The driver calls the helpers in the following order.
 - ASEC weeks unemployed verifies the cached or downloaded income-2022 archive `asecpub23csv.zip`.
   A bad download raises `ASEC 2023 archive download byte length mismatch` or
   `ASEC 2023 archive download SHA-256 mismatch: expected {expected_zip_sha256}, got {actual_digest}.`
-  ([weeks_unemployed.py#L343-L388](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/weeks_unemployed.py#L343-L388)).
+  The ZIP must contain exactly one copy of the expected person member with the pinned size and CRC32.
+  The helper separately refuses a cached person file with the wrong size or SHA-256 and checks the
+  same pins before keeping a fresh extraction
+  ([weeks_unemployed.py#L274-L336](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/weeks_unemployed.py#L274-L336),
+  [weeks_unemployed.py#L343-L431](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/weeks_unemployed.py#L343-L431)).
 - The SCF 2022 summary fetch uses its default cache even when the release's `--scf-summary-extract`
   points to a pinned member elsewhere. On a cache miss or mismatch, it verifies the zip before
   opening it and checks the extracted member before writing it. If it downloads the 30 November
@@ -465,8 +475,8 @@ free disk, and it caps the base at 100 GiB RSS. Checkpoints lower the disk admis
 the required and available RAM and disk, the wait time and any disk hint
 ([route_a.sh#L88-L88](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L88-L88),
 [#L818-L825](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L818-L825)).
-The driver's comment records 44 GB of frame checkpoints from a base measured on 16 September 2026 under policyengine-us
-1.819.0
+Max Ghenis's driver comment from `2d4155495f` records 44 GB of frame checkpoints from a base
+measured on 16 September 2026 under policyengine-us 1.819.0. The observer's name is unrecorded
 ([route_a.sh#L970-L973](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L970-L973)).
 
 The driver skips this stage when the run folder holds `base-sup/ACCEPTED`. A Modal hand-off supplies
@@ -535,7 +545,16 @@ specifies `cp -pRc` and records that the 18 October start did not happen
 [us-route-a-rerun-20261018.md#L12-L16](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/docs/us-route-a-rerun-20261018.md#L12-L16),
 [us-route-a-rerun-20261018.md#L474-L481](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/docs/us-route-a-rerun-20261018.md#L474-L481)).
 
-### 17. The staged base can fail at checkpoint setup, step hand-off or a stage gate (`from the code`)
+### 17. The staged base can fail at ASEC verification, checkpoint setup, step hand-off or a stage gate (`from the code`)
+
+After the driver's two input passes (gates 2 and 11) and emitter startup, the local base checks
+that its CLI ASEC pins match the canonical digests and rehashes the pinned files before opening
+the checkpoint context. A missing file or digest mismatch stops the base
+([route_a.sh#L989-L992](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L989-L992),
+[build_us_puf_support_base.py#L807-L860](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L807-L860),
+[build_us_puf_support_base.py#L922-L959](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L922-L959),
+[build_us_puf_support_base.py#L973-L986](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L973-L986),
+[build_us_puf_support_base.py#L1029-L1053](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L1029-L1053)).
 
 The base parent opens the locked checkpoint context before it starts a step. A changed BLAS library
 or thread count changes that context, so a resume can refuse even with the same arguments. The
@@ -591,8 +610,16 @@ its predecessor's checkpoint
 [build_us_puf_support_base.py#L3330-L3346](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L3330-L3346),
 [build_us_puf_support_base.py#L3368-L3409](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L3368-L3409)).
 
-In source construction, the local base calls the same weeks-unemployed fetch helper and can repeat
-the first prefetch's archive failure. The driver passes no source path for this income-2022 sidecar
+In source construction, the local base refuses a missing or mismatched ASEC digest in the source
+receipt. Re-entering the completed named stage checks the saved receipt. Route A's `--stage all`
+resume skips completed source construction
+([build_us_puf_support_base.py#L875-L909](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L875-L909),
+[build_us_puf_support_base.py#L1062-L1067](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L1062-L1067),
+[build_us_puf_support_base.py#L3425-L3437](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L3425-L3437),
+[build_us_puf_support_base.py#L5006-L5043](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L5006-L5043)).
+During fresh source construction, the base then calls the same weeks-unemployed fetch helper and
+can repeat the first prefetch's archive or person-member failure. The driver passes no source path
+for this income-2022 sidecar
 ([route_a.sh#L961-L966](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L961-L966),
   [route_a.sh#L974-L980](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L974-L980),
   [build_us_puf_support_base.py#L3601-L3609](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_puf_support_base.py#L3601-L3609)).
@@ -658,19 +685,21 @@ with `not_run` in its `legacy.status`
 [#L268-L270](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/gate_shadow.py#L268-L270),
 [#L746-L758](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/gate_shadow.py#L746-L758)).
 
-### 18. An accepted base needs a readable H5 and a valid digest (`from the code`)
+### 18. An accepted base needs an H5 and a valid digest (`from the code`)
 
-Once the local stage exits 0 or the driver skips it on `base-sup/ACCEPTED`, the driver refuses
-with `base stage accepted but $BASE_H5 is missing` if no H5 exists. If no digest file exists or
-the H5 is newer, it hashes the H5 and stops with `could not read $BASE_H5 to hash it` on a read
-failure. If the digest file's first 64 characters are empty or fail the lowercase SHA-256 format,
-the driver refuses with `$RUN/base.sha256 holds no sha256; delete it and rerun`. The Modal hand-off
+After accepting or skipping the base stage, the driver refuses with
+`base stage accepted but $BASE_H5 is missing` if no H5 exists. It reuses a current digest file.
+If no digest file exists or the H5 is newer, it hashes the H5 and stops with
+`could not read $BASE_H5 to hash it` on a read failure. If the digest file's first 64 characters
+are empty or fail the lowercase SHA-256 format, the driver refuses with
+`$RUN/base.sha256 holds no sha256; delete it and rerun`. The Modal hand-off
 hashes the H5 inside an `echo` argument, so an empty hash can reach that last check if the driver
 keeps the digest file
 ([route_a.sh#L984-L1008](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L984-L1008),
 [us-modal-stage-runbook.md#L1585-L1588](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/docs/us-modal-stage-runbook.md#L1585-L1588),
 [us-modal-stage-runbook.md#L1607-L1615](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/docs/us-modal-stage-runbook.md#L1607-L1615)).
-The driver removes frame checkpoints after hashing the base only with `PRUNE_BASE_CHECKPOINTS=1`, which the template sets
+After obtaining the digest, the driver removes frame checkpoints if `PRUNE_BASE_CHECKPOINTS=1`,
+which the template sets
 ([route_a.sh#L1009-L1012](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1009-L1012),
 [route_a.env.example#L42-L42](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.env.example#L42-L42)).
 
@@ -707,24 +736,44 @@ failed-build weight evidence. An evidence-certified build passes this particular
 [build_us_fiscal_refresh_release.py#L21531-L21535](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21531-L21535),
 [build_us_fiscal_refresh_release.py#L21602-L21604](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21602-L21604)).
 
+When base preflight runs, it authenticates an identified pool against its manifest before
+checking the capital-gains tail. It rejects terminal pool gate failures by default, and its
+generic H5 loader rejects denied digests. The release dry run and real release repeat
+these checks (step 22)
+([release_gate_preflight.py#L1027-L1043](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L1027-L1043),
+[#L1223-L1259](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L1223-L1259),
+[h5_io.py#L2841-L2865](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/h5_io.py#L2841-L2865),
+[l0_refit_export.py#L501-L513](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/l0_refit_export.py#L501-L513)).
+
 Under `--new-lineage`, the preflight skips selection carry-over and records a `FAIL` when the
 base carries no usable materialized PUF capital-gains own-tail
 ([release_gate_preflight.py#L458-L485](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L458-L485),
 [release_gate_preflight.py#L1035-L1043](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L1035-L1043)).
 Given `--ledger-facts`, its zero-support preview compiles the full fiscal-target registry with
-age targets and the packaged crosswalk, beside its export-mass, smoke-support and SPM composition
-checks
-([preflight_us_release_gates.py#L308-L315](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L308-L315),
-[#L373-L383](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L373-L383),
-[release_gate_preflight.py#L943-L977](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L943-L977),
-[#L1063-L1074](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L1063-L1074)).
+age targets and defaults to the packaged crosswalk. It records `FAIL` for any statically checkable
+positive target with no support records or an absolute base-weight estimate at or below `1e-9`
+([release_gate_preflight.py#L924-L977](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L924-L977),
+[#L1063-L1074](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L1063-L1074),
+[#L157-L160](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L157-L160),
+[#L549-L598](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L549-L598)).
+With a reference H5, the export-mass check reports `AT_RISK` when a checked column's mass is
+out of band at base weights. Next come smoke-support and SPM composition. When composition can
+be evaluated, any unit without a classified adult triggers `FAIL`. A report with any `FAIL` exits 1
+([release_gate_preflight.py#L667-L707](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L667-L707),
+[#L1088-L1171](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L1088-L1171),
+[spm_composition.py#L397-L402](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/spm_composition.py#L397-L402),
+[#L431-L462](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/spm_composition.py#L431-L462),
+[release_gate_preflight.py#L211-L218](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L211-L218),
+[route_a.sh#L1027-L1033](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1027-L1033)).
 The release applies Medicaid enrollment substitutions and narrows calibration to `national_state`
 under the template
 ([build_us_fiscal_refresh_release.py#L17968-L18011](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L17968-L18011),
 [build_us_fiscal_refresh_release.py#L18070-L18078](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L18070-L18078),
 [route_a.env.example#L91-L95](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.env.example#L91-L95)).
-The feed's re-pin record lists a historical release-style compile, 33,250 targets with 6,102 on the `national_state` surface
-([us-chronicle-feed-repin.md#L170-L186](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/docs/us-chronicle-feed-repin.md#L170-L186)).
+Claude recorded the release-style compile for the 3 November 2026 feed re-pin in `c624e6fe50`.
+The observer is unrecorded. The compile gave 33,250 targets with 6,102 on the `national_state` surface
+([us-chronicle-feed-repin.md#L140-L140](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/docs/us-chronicle-feed-repin.md#L140-L140),
+[us-chronicle-feed-repin.md#L170-L186](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/docs/us-chronicle-feed-repin.md#L170-L186)).
 
 Max Ghenis recorded the 17 November 2026 (UTC) standalone offline preflight in `7e7de1471a`
 and clarified its measurements in `bc0a8ed704`. The observer is unrecorded. The preflight ran at
@@ -797,10 +846,11 @@ driver gives each new attempt a fresh build ID and output directory
 [build_us_fiscal_refresh_release.py#L14480-L14490](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L14480-L14490),
 [route_a.sh#L1046-L1052](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1046-L1052)).
 
-The tool authenticates an identified base pool against its manifest and rejects a pool with
-terminal gate failures by default. For a generic H5 it hashes the file and refuses a denied digest
-even with the pool identity stripped. After these checks and release ID validation, it starts
-the release shadow before its first shadowed gate. A setup fault propagates. The comparison is
+As at base preflight, the tool authenticates an identified base pool against its manifest and
+rejects a pool with terminal gate failures by default. For a generic H5 it hashes the file and
+refuses a denied digest even with the pool identity stripped. After these checks and release ID
+validation, it starts the release shadow before its first shadowed gate unless
+`MICROCOSM_US_GATE_SHADOW=off`. A setup fault propagates. The comparison is
 `us_national.gate_battery_shadow_comparison.json` under `<out>/gate_battery_shadow/`, or under
 `release-dry-run.gate_battery_shadow/` beside the dry-run report. A wiring fault during shadow
 completion can also stop the tool. A completed shadow reports verdict differences as warnings
@@ -809,7 +859,7 @@ completion can also stop the tool. A completed shadow reports verdict difference
 [build_us_fiscal_refresh_release.py#L17230-L17242](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L17230-L17242),
 [build_us_fiscal_refresh_release.py#L17261-L17291](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L17261-L17291),
 [build_us_fiscal_refresh_release.py#L17404-L17446](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L17404-L17446),
-[gate_shadow.py#L128-L137](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/gate_shadow.py#L128-L137),
+[gate_shadow.py#L115-L137](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/gate_shadow.py#L115-L137),
 [gate_shadow.py#L1035-L1043](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/gate_shadow.py#L1035-L1043)).
 
 The shared checks continue in this order. Each failed check below raises unless the text says
@@ -852,25 +902,33 @@ the tool carries it forward.
   [build_us_fiscal_refresh_release.py#L18337-L18362](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L18337-L18362),
   [build_us_fiscal_refresh_release.py#L11292-L11332](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L11292-L11332),
   [build_us_fiscal_refresh_release.py#L810-L811](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L810-L811)).
-- Base income, deduction, benefit, household and demographic signals must pass as the source
-  stages run. These include QBI, farm income, domestic production ALD, child support, disability,
-  workers' compensation, educator expenses, Form 4952 elections, SALT refunds, capital-gain
-  details, childcare, energy subsidies, alimony, casualty losses, miscellaneous itemized deductions,
-  retirement contributions, immigration, take-up, hours worked, SNAP, relationships, SPM roles,
-  Medicare, prior-year income and housing. Retirement-distribution failures are carried forward
-  for the report or terminal batch. The eligibility, education, pregnancy, reported-coverage
-  vintage, WIC and SNAP discretionary-exemption checks then raise on failure
+- Source-signal refusals start with `Release gates failed:`. Each name below is followed by
+  `signal failed:` unless the prefix is given in full. In run order they are `QBI-input`,
+  `Farm-business-income`, `Domestic-production-ALD`, `Child-support input`,
+  `Disability-benefits input`, `Workers-compensation input`, `Educator-expense input`,
+  `Form 4952 election`, `SALT-refund-income`, `Capital-gain details`, `Childcare-input`,
+  `Energy-subsidy`, `Alimony-input`, `Casualty-loss`, `Miscellaneous-itemized`,
+  `Retirement-contribution`, `Immigration composition failed:`, `Take-up`, `Hours-worked`,
+  `SNAP take-up`, `Relationship-input`, `SPM independence role`, `Medicare take-up input`,
+  `Prior-year-income` and `Housing/tenure input`. The tool carries
+  `Retirement-distribution signal failed:` forward to the report or terminal batch. The next
+  checks raise with `Eligibility-inputs`, `Education-input`, `Pregnancy`,
+  `Reported-coverage vintage`, `WIC-claim input` or `SNAP discretionary-exemption` followed
+  by `signal failed:`
   ([build_us_fiscal_refresh_release.py#L18363-L18676](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L18363-L18676),
   [build_us_fiscal_refresh_release.py#L18677-L18969](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L18677-L18969),
   [build_us_fiscal_refresh_release.py#L18989-L19015](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L18989-L19015),
   [build_us_fiscal_refresh_release.py#L19027-L19200](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L19027-L19200)).
-- The SCF wealth signal refuses missing or constant financial assets or net worth, implausible
-  nonzero shares, or missing SIPP-blend evidence. The next signal refusals are the
-  SIPP-backed SSI disability criteria and Head Start, SSI take-up assignment, SCF auto loans,
-  SIPP vehicles, voluntary filing and tips, CPS ORG/FLSA wages, health inputs, Medicaid take-up,
-  SNAP state take-up, other health-insurance premiums and the base ESI premium signal
+- `SCF-wealth signal failed:` covers missing or constant financial assets or net worth,
+  nonfinite net worth, out-of-band asset nonzero shares or net-worth nonzero, positive or negative
+  shares, and missing, unverifiable or inconsistent SIPP/SCF blend evidence. The next prefixes
+  use `signal failed:` after `SSI disability-criteria` and `SIPP Head Start`, then
+  `SSI take-up failed:`. The sequence continues with `signal failed:` after `SCF auto-loan`,
+  `SIPP-vehicle`, `Voluntary-filing`, `SIPP-tip`, `CPS ORG/FLSA` and `Health input`, then
+  `Medicaid take-up failed:` and `SNAP state take-up failed:`. The last two use
+  `signal failed:` after `Other-health-insurance premium` and, by default, `ESI premium`
   ([build_us_fiscal_refresh_release.py#L19238-L19292](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L19238-L19292),
-  [scf_wealth.py#L1346-L1449](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/scf_wealth.py#L1346-L1449),
+  [scf_wealth.py#L1346-L1545](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/scf_wealth.py#L1346-L1545),
   [build_us_fiscal_refresh_release.py#L19304-L19368](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L19304-L19368),
   [build_us_fiscal_refresh_release.py#L19409-L19435](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L19409-L19435),
   [build_us_fiscal_refresh_release.py#L19463-L19498](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L19463-L19498),
@@ -947,14 +1005,33 @@ destined for the terminal batch
 ### 24. The driver can stop after the release-gate dry run (`from the code`)
 
 A reported pre-solve refusal or certain failure exits 1. A clean report exits 0 and an
-`AT-RISK`-only report exits 2. The driver accepts 0 or 2 with no supervisor refusal. Other results
-stop it before the real release.
-`STOP_BEFORE_RELEASE=1` writes `release.STOPPED` and exits 0 after config preparation and any
-enabled dry run, provided the release lacks an `ACCEPTED` marker
+`AT_RISK`-only report exits 2. The driver accepts 0 or 2 with no supervisor refusal. Other results
+stop it before the real release
 ([build_us_fiscal_refresh_release.py#L17404-L17417](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L17404-L17417),
-[route_a.sh#L1063-L1087](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1063-L1087)). If the release still needs to run, the driver launches it and the tool
-repeats the shared checks above before calibration
+[release_gate_dry_run.py#L1740-L1742](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_dry_run.py#L1740-L1742),
+[release_gate_preflight.py#L211-L218](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py#L211-L218),
+[route_a.sh#L1063-L1078](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1063-L1078)).
+
+For a pending release, the driver prepares the config and runs or reuses the enabled dry run before
+checking `STOP_BEFORE_RELEASE=1`. On restart, an acceptable release `RESULT.json` leaves
+`RELEASE_PENDING=0` even without an `ACCEPTED` marker. The stop branch checks that marker and can
+write `release.STOPPED` and exit 0 without preparing a new config or running the dry run
+([route_a.sh#L857-L864](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L857-L864),
+[route_a.sh#L1046-L1055](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1046-L1055),
+[route_a.sh#L1063-L1087](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1063-L1087)).
+If the release still needs to run, the driver launches it and the tool repeats the shared checks
+above before calibration
 ([route_a.sh#L1088-L1091](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1088-L1091)).
+
+Before calibration, the real release checks the target-frame checkpoint under Route A's persistent
+`$RUN/release-checkpoints` root. The tool raises if an existing checkpoint has the wrong schema
+or if its identity matches but its identity digest differs. A different identity triggers
+rematerialization
+([route_a.sh#L518-L525](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L518-L525),
+[route_a.sh#L1044-L1052](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1044-L1052),
+[build_us_fiscal_refresh_release.py#L20102-L20149](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L20102-L20149),
+[build_us_fiscal_refresh_release.py#L3350-L3378](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L3350-L3378),
+[build_us_fiscal_refresh_release.py#L8732-L8751](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L8732-L8751)).
 
 ### 25. The release can leave a failed build or refuse its written H5 (`from the code`)
 
@@ -968,9 +1045,17 @@ insurance and ESI premiums after the support changes
 [build_us_fiscal_refresh_release.py#L11637-L11671](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L11637-L11671),
 [build_us_fiscal_refresh_release.py#L20853-L20881](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L20853-L20881)).
 
-The batch includes calibration failures and an unbuildable post-export scoring plan. It then
-checks SPM units for a classified adult, stored columns against the installed engine and its
-reviewed register, and required eCPS input columns for non-default signal. The calibrated ESI
+The calibration batch records dropped or skipped targets, empty diagnostics, and positive targets
+whose initial and final estimates are each at most `1e-9` in absolute value. Diagnostic-only
+congressional-district targets can be exempt from the dropped, skipped and zero-support checks.
+It also records failures of critical target fit or national SOI Table 1.4 dollar fit, nonfinite
+loss or final loss above initial loss
+([build_us_fiscal_refresh_release.py#L12124-L12209](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L12124-L12209),
+[build_us_fiscal_refresh_release.py#L20858-L20881](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L20858-L20881)).
+
+An unbuildable post-export scoring plan also adds a failure. The tool then checks SPM units for a
+classified adult, stored columns against the installed engine and its reviewed register, and
+required eCPS input columns for non-default signal. The calibrated ESI
 premium anchor is red if the total misses BEA NIPA 7.8 line 17 beyond tolerance, the premium
 column is absent or zero-mass, or raw ASEC coverage columns are missing. Export input mass
 outside the reference tolerance and QRF concentration or register mismatches finish the batch
@@ -982,11 +1067,16 @@ outside the reference tolerance and QRF concentration or register mismatches fin
 [build_us_fiscal_refresh_release.py#L21306-L21327](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21306-L21327),
 [build_us_fiscal_refresh_release.py#L21365-L21403](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21365-L21403)).
 
-When the build writes its H5 and record with only release-gate failures, it exits 3. A failure in
-the written H5's own checks exits 1. For a located base the output attributes must match the
-base's. The driver accepts the release stage's 0 or 3 and then refuses if it cannot read the
-release ID from `release-sup/COMMAND.json`
-([build_us_fiscal_refresh_release.py#L21392-L21423](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21392-L21423),
+The stored-input integrity check requires the written H5 to be gradable against the installed
+engine and register. The list of refused columns must match the pre-export verdict, or be empty
+if the earlier check could not evaluate. For a located base the output attributes must match
+the base's. A failure in the written H5's own checks exits 1. When the build writes its H5 and
+record with only release-gate failures, it exits 3. The driver accepts the release stage's 0 or 3
+and then refuses if it cannot read the release ID from `release-sup/COMMAND.json`
+([build_us_fiscal_refresh_release.py#L9733-L9792](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L9733-L9792),
+[build_us_fiscal_refresh_release.py#L21454-L21476](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21454-L21476),
+[build_us_fiscal_refresh_release.py#L21392-L21423](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21392-L21423),
+[build_us_fiscal_refresh_release.py#L15954-L15959](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L15954-L15959),
 [build_us_fiscal_refresh_release.py#L21520-L21549](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21520-L21549),
 [build_us_fiscal_refresh_release.py#L21602-L21618](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L21602-L21618),
 [build_us_fiscal_refresh_release.py#L22212-L22225](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L22212-L22225),
@@ -1010,7 +1100,15 @@ The probe reads the export path and reference from the build record. It falls ba
 diagnostics on a failed build, a certification failure for that record (or one with no record digest),
 or an error reading or interpreting the certification-failure register. The fallback passes a target
 surface only when the record supplies one. A missing record or too few probe arguments stops the driver.
-The sample and probe stages each require exit 0. The probe runs five configured checks on the sample:
+The sample and probe stages each require exit 0. The probe raises a parser error when a supplied
+reference fails the build-provenance check described in step 19. For engine stages, an invalid
+`MICROCOSM_POST_EXPORT_WORKERS` setting or a host that cannot admit one worker in pooled mode
+stops the probe before loading the export
+([probe_us_post_export.py#L3504-L3525](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/probe_us_post_export.py#L3504-L3525),
+[#L3383-L3403](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/probe_us_post_export.py#L3383-L3403),
+[#L3550-L3556](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/probe_us_post_export.py#L3550-L3556),
+[build_us_fiscal_refresh_release.py#L7445-L7476](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/build_us_fiscal_refresh_release.py#L7445-L7476)).
+The probe runs five configured checks on the sample:
 take-up participation, reform coverage smoke, reform validation, demographics and source coverage
 ([route_a.sh#L619-L671](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L619-L671),
 [route_a.sh#L911-L915](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L911-L915),
@@ -1072,6 +1170,11 @@ register tracks attempts for that record and leaves the build record intact
 
 After certification the driver requires the release manifest for the selected tier. The release
 preflight takes that manifest and accepts 0 or 2 even when `RELEASE_DESPITE_PREFLIGHT_FAIL=1`.
+Under `--new-lineage` the manifest must attest `selection_source.enabled` is `false`. The
+manifest's carried pool receipt must exactly match the receipt for the authenticated base
+([preflight_us_release_gates.py#L220-L256](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L220-L256),
+[#L474-L488](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L474-L488),
+[#L515-L520](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/preflight_us_release_gates.py#L515-L520)).
 The publisher's offline `--preflight-only` checks the release and its artifacts against the contract
 for that tier. It must exit 0 for the driver to write its final hand-off
 ([route_a.sh#L1218-L1249](https://github.com/PolicyEngine/microcosm/blob/88fadfa8fc21a1b4418055d03a00ce7f3158ebd2/tools/route_a/route_a.sh#L1218-L1249),
