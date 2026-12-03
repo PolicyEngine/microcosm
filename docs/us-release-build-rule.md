@@ -224,6 +224,31 @@ A US national build and its certification are two steps (microcosm#1585 item
   certification.
 - **Timing.** Both manifests' `timing` blocks carry `build_seconds` and
   `certify_seconds`; `total_build_seconds` is their sum.
+- **Each stage's memory and CPU time.** The build run and certification each
+  record, for every telemetry stage, the memory footprint of the tool's
+  process and all its descendants (worker-pool processes, child interpreters
+  and the emitter), read every 0.5 seconds: the largest total
+  (`tree_peak_footprint_bytes`), the tool's own process's largest
+  (`main_process_peak_footprint_bytes`) and the largest any one descendant
+  reached (`largest_child_peak_footprint_bytes`). They also record the tree's
+  CPU time during the stage (`tree_cpu_user_seconds`,
+  `tree_cpu_system_seconds`), the number of footprint readings
+  (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). The
+  event that ends each stage carries these figures, and a running stage sends
+  them so far every 60 seconds. The tool ends each stage itself to attach
+  them, so the emitter records every stage end's `stage_span.closed_by` as
+  null (the build ended the stage) rather than naming what ended it. The build
+  record keeps the build run's stages,
+  and both manifests' `stage_resource_use` block lists the build run's stages
+  and then certification's. The build run's last stage (`write_calibration_npz`,
+  open while the record is written) and certification's `manifests` stage end
+  after what they write, so their figures are in telemetry only. The
+  local-area tool (`tools/build_us_acs_local_release.py`) records its stages
+  the same way, keeps them in its checkpoint's `stage_resource_use.json`, and
+  `package` writes them to both manifests. They are run metadata, like
+  `timing`: no data output and no digest of one changes with them.
+  `microcosm.build.stage_resource_use` says how each figure is read on macOS
+  and Linux.
 - **Drivers.** Route A (`tools/route_a/route_a.sh`) stops after the build with
   `ROUTE_A_BUILT.json`; `route_a.sh --certify` on the same `RUN_ROOT` certifies
   that build at the tier `ROUTE_A_CERTIFY_TIER` chooses (`certified` or
