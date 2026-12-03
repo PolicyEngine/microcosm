@@ -509,7 +509,7 @@ def test_certification_names_its_reference_and_summarises_the_comparison(
     green_certification_inputs,
 ):
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["schema_version"] == 2
+    assert certification["schema_version"] == 3
     assert certification["reference"] == {
         "release": GREEN_REFERENCE_RECORD["release"],
         "build": GREEN_REFERENCE_RECORD["build"],
