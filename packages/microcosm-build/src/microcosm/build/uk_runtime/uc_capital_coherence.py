@@ -24,13 +24,23 @@ import pandas as pd
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.uk_runtime.frs_spine import UC_CAPITAL_UNAVAILABLE
+from microcosm.build.uk_runtime.household_lineage import (
+    GEOGRAPHIC_FOLD_EVIDENCE,
+    fold_geographic_clones,
+    geographic_fold_receipt,
+)
 from microcosm.build.uk_runtime.national_frame import (
     uk_household_weight_kind,
     uk_national_frame,
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.build.uk_runtime.receipt_counts import rounded_count
+from microcosm.build.uk_runtime.receipt_counts import (
+    distinct_count,
+    record_clone_zero_rows,
+    record_source_households,
+    rounded_count,
+)
 from microcosm.build.uk_runtime.spi_support import (
     BASE_FRS_SUPPORT_CHANNEL,
     SPI_SYNTHETIC_SUPPORT_CHANNEL,
@@ -43,6 +53,7 @@ from microcosm.build.uk_runtime.uc_relationships import (
 )
 from microcosm.frame import Frame
 
+UC_CAPITAL_COHERENCE_STAGE_NAME = "uc_capital_coherence"
 UC_CAPITAL_REDRAW_OUTPUT = "frs_benunit_capital"
 UC_CAPITAL_REDRAW_SEED = 0
 UC_CAPITAL_REDRAW_SALT = UC_CAPITAL_REDRAW_OUTPUT
@@ -64,6 +75,13 @@ UC_CAPITAL_INVESTMENT_INCOME = (
 #: GBP 6,000, 16,000, 50,000 and 200,000 of capital yield at 4%, then above.
 UC_CAPITAL_INCOME_BAND_EDGES = (0.0, 240.0, 640.0, 2_000.0, 8_000.0)
 UC_CAPITAL_IMPLIED_YIELD = 0.04
+#: The donors a cell needs before it stops widening, counted in survey
+#: records (María's ruling of 2026-11-10, microcosm#931): a benefit unit's
+#: geographic clones count once, whether they fold into one row or differ and
+#: donate apart, and every other copy, a high-value support copy say, counts
+#: as a record of its own. A frame without geographic clones holds one
+#: record per row, so there the count is the cell's donor rows, as before.
+#: It is a donor threshold, not a disclosure floor.
 UC_CAPITAL_MINIMUM_CELL_DONORS = 20
 #: The declared order in which a cell short of donors widens; reporter status
 #: is never coarsened.
@@ -76,7 +94,7 @@ UC_CAPITAL_COARSENING = (
 _UC_CAPITAL_LEVELS = ("exact_cell", *UC_CAPITAL_COARSENING)
 #: The UC capital limits the receipt measures the redraw against.
 _UC_CAPITAL_RECEIPT_LIMITS = (6_000.0, 16_000.0)
-#: policyengine-uk 2.177.7 counts these household property values as Universal
+#: policyengine-uk 2.180.0 counts these household property values as Universal
 #: Credit capital (``property_sources`` under
 #: ``gov.dwp.universal_credit.means_test.capital``, at 90% of value less any
 #: secured debt since 2.136.1) and as Pension Credit capital (the ``sources``
@@ -215,12 +233,15 @@ class UKUCCapitalCoherenceResult:
         default_factory=dict
     )
     property_shares: Mapping[str, object] = field(default_factory=dict)
+    #: How the capital redraw's donor fold met its survey records, on a frame
+    #: of more than one geographic clone only (microcosm#931).
+    geographic_fold: Mapping[str, object] | None = None
 
     def evidence(self) -> dict[str, object]:
         """Return JSON-safe stage evidence."""
 
-        return {
-            "stage": "uc_capital_coherence",
+        evidence: dict[str, object] = {
+            "stage": UC_CAPITAL_COHERENCE_STAGE_NAME,
             "post_fill_reporter_count": self.post_fill_reporter_count,
             "redrawn_spi_reporter_count": self.redrawn_spi_reporter_count,
             "redrawn_spi_benefit_units": self.redrawn_spi_benefit_units,
@@ -234,6 +255,9 @@ class UKUCCapitalCoherenceResult:
             ),
             "property_shares": dict(self.property_shares),
         }
+        if self.geographic_fold is not None:
+            evidence[GEOGRAPHIC_FOLD_EVIDENCE] = dict(self.geographic_fold)
+        return evidence
 
 
 @dataclass(frozen=True)
@@ -341,10 +365,12 @@ def cohere_uc_capital(
     )
     redraw = spi
     levels: dict[str, int] = dict.fromkeys(_UC_CAPITAL_LEVELS, 0)
+    geographic_fold: dict[str, object] | None = None
     if redraw.any():
-        levels = _redraw_spi_capital(
+        levels, geographic_fold = _redraw_spi_capital(
             benunit,
             person=person,
+            household=household,
             weights=weights,
             reporter=reporter,
             base=base,
@@ -408,8 +434,20 @@ def cohere_uc_capital(
     sentinel_beside = (np.asarray(capital) == UC_CAPITAL_UNAVAILABLE) & np.isin(
         benunit_household, benunit_household[recording]
     )
+    # In distinct source households among geographic clone 0's units, a
+    # household's copies once: each clone draws its own reporters' capital
+    # (microcosm#931).
+    tables = {"person": person, "benunit": benunit, "household": household}
     property_receipt["sentinel_units_beside_recorded_property"] = rounded_count(
-        int(sentinel_beside.sum())
+        distinct_count(
+            record_source_households(
+                tables,
+                "benunit",
+                stage=UC_CAPITAL_COHERENCE_STAGE_NAME,
+                before_copies=True,
+            ),
+            sentinel_beside & record_clone_zero_rows(tables, "benunit"),
+        )
     )
 
     result_frame = uk_national_frame(
@@ -434,6 +472,7 @@ def cohere_uc_capital(
             "after": receipt_after,
         },
         property_shares=property_receipt,
+        geographic_fold=geographic_fold,
     )
 
 
@@ -628,6 +667,7 @@ def _redraw_spi_capital(
     benunit: pd.DataFrame,
     *,
     person: pd.DataFrame,
+    household: pd.DataFrame,
     weights: np.ndarray,
     reporter: np.ndarray,
     base: np.ndarray,
@@ -635,14 +675,23 @@ def _redraw_spi_capital(
     capital: np.ndarray,
     investment: np.ndarray,
     minimum_cell_donors: int = UC_CAPITAL_MINIMUM_CELL_DONORS,
-) -> dict[str, int]:
+) -> tuple[dict[str, int], dict[str, object] | None]:
     """Redraw ``redraw`` units' capital from base donors in their cell.
 
     A cell is reporter status x investment-income band x couple x
     dependent-children band. A cell with fewer than ``minimum_cell_donors``
     donors widens in the declared ``UC_CAPITAL_COARSENING`` order; reporter
     status is never coarsened, and an empty reporter-status pool refuses.
-    Returns the number of redrawn units drawn at each level.
+    Each survey benefit unit donates once: its geographic clones that agree
+    on its cell and capital fold into its lowest-id clone with their weight,
+    and clones that differ donate apart, each variant on its lowest-id clone
+    with its clones' weight (``household_lineage.fold_geographic_clones``,
+    microcosm#931). A cell's donors are counted in survey records, the
+    distinct replica keys among its rows, so neither identical nor differing
+    clones grow the count, while every other copy counts as a record of its
+    own. Returns the number of redrawn units drawn at each level, and the
+    fold's receipt on a frame of more than one geographic clone
+    (``household_lineage.geographic_fold_receipt``; None on one clone).
     """
 
     if not isinstance(minimum_cell_donors, int) or minimum_cell_donors <= 0:
@@ -651,8 +700,32 @@ def _redraw_spi_capital(
     couple = frs_uc_couple_mask(person, benunit)
     income_band = _investment_income_band(investment)
     last_band = len(UC_CAPITAL_INCOME_BAND_EDGES)
-    # Domain-validated upstream: every non-sentinel value is >= 0.
-    donor = base & (capital >= 0.0) & (weights > 0.0)
+    # Domain-validated upstream: every non-sentinel value is >= 0. A donor's
+    # clones fold onto its lowest-id clone where they agree on its cell and
+    # the capital it donates; clones that differ donate apart, each variant
+    # with its clones' weight. Every clone of a donor shares its key group.
+    fold = fold_geographic_clones(
+        {"person": person, "benunit": benunit, "household": household},
+        "benunit",
+        base & (capital >= 0.0) & (weights > 0.0),
+        weights,
+        inputs=pd.DataFrame(
+            {
+                "reporter": np.asarray(reporter),
+                "income_band": np.asarray(income_band),
+                "couple": np.asarray(couple),
+                "child_band": np.asarray(child_band),
+                "capital": np.asarray(capital),
+            }
+        ),
+    )
+    geographic_fold = geographic_fold_receipt(
+        {"person": person, "benunit": benunit, "household": household},
+        "benunit",
+        fold,
+        stage=UC_CAPITAL_COHERENCE_STAGE_NAME,
+    )
+    donor, donor_weight = fold.kept, fold.weights
     target_ids = benunit["benunit_id"].to_numpy()
     draws = stable_identity_uniforms(
         target_ids,
@@ -707,7 +780,7 @@ def _redraw_spi_capital(
             (
                 (name, pool)
                 for name, pool in candidates
-                if int(pool.sum()) >= minimum_cell_donors
+                if _survey_records(fold.key_group, pool) >= minimum_cell_donors
             ),
             candidates[-1],
         )
@@ -720,7 +793,7 @@ def _redraw_spi_capital(
             {
                 "benunit_id": target_ids[donor_cell],
                 "capital": source_capital[donor_cell],
-                "weight": weights[donor_cell],
+                "weight": donor_weight[donor_cell],
             }
         ).sort_values(["capital", "benunit_id"], kind="mergesort")
         donor_values = donor_rows["capital"].to_numpy(dtype=float)
@@ -729,7 +802,18 @@ def _redraw_spi_capital(
         selected = np.searchsorted(cdf, draws[target_cell], side="right")
         capital[target_cell] = donor_values[np.minimum(selected, len(cdf) - 1)]
         levels[level] += int(target_cell.sum())
-    return levels
+    return levels, geographic_fold
+
+
+def _survey_records(key_group: np.ndarray, pool: np.ndarray) -> int:
+    """The survey records among a donor pool's rows: its distinct key groups.
+
+    ``key_group`` is the geographic fold's code of each row's replica key, so
+    a record's clones count once whether they fold into one row or donate
+    apart; a frame without geographic clones holds one record per row.
+    """
+
+    return int(np.unique(key_group[pool]).size)
 
 
 def _investment_income_band(investment: np.ndarray) -> np.ndarray:

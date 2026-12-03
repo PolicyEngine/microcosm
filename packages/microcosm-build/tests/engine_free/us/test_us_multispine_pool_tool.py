@@ -1046,11 +1046,13 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # that skipped the CPS-reported Social Security restoration on resume.
         # microcosm#1258 moves the identity again (the late schedule and the
         # remaining-stage manifest gain the S-corp transfer target); pool_h5
-        # and agreement stay unchanged. microcosm#776 moves it again: the
-        # immigration family's entry clock re-derives the pool engine
-        # contracts and late registry identities; pool_h5 and agreement
-        # are still unchanged.
-        "manifest": "ba39a6940903f464ad9899edcbfee907d0ca8a03d189423f200b5a5de195fd8f",
+        # and agreement stay unchanged. The policyengine-us 2.145.3 lock
+        # (microcosm#1676) moves it once more: the pool engine contracts are
+        # re-derived and the late schedule drops the retired mortgage leg.
+        # microcosm#776 moves it again: the immigration family's entry clock
+        # re-derives the pool engine contracts and late registry identities;
+        # pool_h5 and agreement are still unchanged.
+        "manifest": "bdaacf54b0f8582f301221be9b2833301f75018ca12d40d9af7ad4f5639c1b01",
     }
 
 

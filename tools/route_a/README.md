@@ -1,17 +1,62 @@
 # Route A release driver
 
-`route_a.sh` builds a US PUF-support base, builds a fiscal-refresh release
-candidate from that base, a build of `microcosm-us-2024-national`, runs
-`preflight_us_release_gates.py` twice and runs `microcosm-publish-release-build`
-with `--preflight-only`. It leaves a hand-off with `published: false`.
-Publication remains a separate manual step that Max authorizes.
+`route_a.sh` builds a US PUF-support base, dry-runs the release's gates on
+it, then builds the fiscal-refresh release build of the national dataset from
+that base, and stops. The build is written and checked by its own gates, but
+it is not publishable: the run ends with `ROUTE_A_BUILT.json`, so the build
+can be evaluated first (microcosm#1585 item 11, PR 4a). A build has no tier:
+its own files are in `<release-out>/build`, and certification places them in
+the release of the tier it chooses.
+
+`route_a.sh --probe` on the same `RUN_ROOT` then probes that build on a 5%
+household sample with certification's own post-export checks, in about 10
+hours where certification takes about 48, and certifies nothing.
+`route_a.sh --rebuild` sets an accepted build aside, keeping it on disk, and
+builds the release again on the accepted base.
+
+`route_a.sh --certify` (or `ROUTE_A_CERTIFY=1`) on the same `RUN_ROOT` skips
+the accepted stages and certifies that build with
+`tools/certify_us_national_build.py`, which runs the release's post-export
+checks on the written H5 and writes the manifests publication requires.
+`ROUTE_A_CERTIFY_TIER` chooses the tier: `certified` (the default) certifies
+the build into `microcosm-us-2024-national`; `evidence` certifies it into
+`microcosm-us-2024-evidence`, never the US default, once every failure has an
+owner, from `ROUTE_A_EVIDENCE_FAILURE_OWNERS` (an absolute path to a JSON
+object of failure pattern and owner issue) or the standing register,
+`packages/microcosm-build/src/microcosm/build/us_runtime/data/evidence_failure_owners.json`.
+Once the build is accepted, the driver does not hash the raw inputs again,
+since certification reads none of them. It then runs
+`preflight_us_release_gates.py` against the release manifest and
+`microcosm-publish-release-build` with `--preflight-only`, and leaves a
+hand-off with `published: false`. Publication remains a separate manual step
+that Max authorizes. Only a run with `--certify` is a from-scratch build and
+certification receipt: a run that stops at `ROUTE_A_BUILT.json` has not been
+through the post-export checks or either preflight.
+
+A build whose release gates fail still writes its H5 and its record and exits
+3. The release stage accepts that exit, so the build is kept: a run without
+`--certify` ends with `ROUTE_A_BUILT.json` (`release_gates_failed: true`) and
+exit 3, and a run with `--certify` certifies it only at the evidence tier,
+refusing at the certified tier before the certify stage starts. Certifying at
+a later commit, which `tools/certify_us_national_build.py` allows when that
+commit changes only tests and their helpers (the root `conftest.py`
+included), docs (`docs/`, `LICENSE`, and Markdown or reStructuredText outside
+the packages' sources), changelog fragments and the standing register, is
+done by hand from a checkout of that commit; the driver certifies in the
+build's own worktree.
 
 The driver, `supervise.py`, `sample_series.py`, `check_flags.py` and
 `with_hf_token.sh` live together here. The driver, supervisor and sampler
-originated in the off-repository Route A tooling. The release stage now enables
-staging telemetry by default; `ROUTE_A_STAGING=0` restores `--no-staging`.
+originated in the off-repository Route A tooling. The release and certify
+stages enable staging telemetry by default; `ROUTE_A_STAGING=0` restores
+`--no-staging` for both; when the build staged and its certification does not,
+the build manifest records the opt-out.
 
 ## Configure and run
+
+For the next US national build (policyengine-us 2.145.3, `block_v1`), follow
+[the operator runbook](../../docs/us-national-build-runbook.md): it lists the
+settings, inputs, steps, times and stop points.
 
 Copy the example and edit its paths and commit before running:
 
@@ -19,9 +64,17 @@ Copy the example and edit its paths and commit before running:
 cp tools/route_a/route_a.env.example tools/route_a/route_a.env
 # Edit tools/route_a/route_a.env, then resolve without launching a stage:
 bash tools/route_a/route_a.sh --resolve
-# After reviewing inputs.resolved.json and every BLOCKER in resolve.log:
+# After reviewing inputs.resolved.json and every BLOCKER in resolve.log, build:
 bash tools/route_a/route_a.sh
+# Then, on the same RUN_ROOT, probe the build, or certify it:
+bash tools/route_a/route_a.sh --probe
+bash tools/route_a/route_a.sh --certify
 ```
+
+Each stage keeps its configuration, supervisor records, child log and
+resource samples in the run directory, beside the build's own records and
+diagnostics, so a run's evidence is collected from `RUN_ROOT` alone; the
+runbook's step 6 gives the command, which leaves every data file out.
 
 `ROUTE_A_ENV=<settings-file>` selects another settings file. The local
 `route_a.env` is ignored by git. The example uses shell defaults, so a
@@ -39,12 +92,17 @@ All machine locations come from the settings file:
 | `CHAIN_ROOT`, `CHAIN_LOG` | Previous overnight chain's supervisor run parent and chain log |
 | `DISK_PATH` | Filesystem checked by the driver's free-space wait |
 | `UV`, `PYTHON` | uv executable and engine-free interpreter for the static parser check |
-| `STORAGE`, `EDU` | Processed ASEC/PUF/ACS inputs and the three ASEC education person archives |
+| `STORAGE`, `EDU` | Processed ASEC/PUF/ACS inputs and the pooled years' three ASEC Census person archives (see "ASEC pool") |
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
 | `EXPORT_MASS_REF_H5`, `QRF_TAIL_EXCLUSIONS` | Export-mass reference and optional tail exclusion register |
 
-Choose a pushed `COMMIT`; the example deliberately leaves it empty. By default
+Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
+the driver from a checkout of it: the driver loads itself and its helpers
+from the directory it runs in, and the commit check refuses a copy that
+differs from `tools/route_a/` at `COMMIT`. With `EXPORT_MASS_REF_H5` set,
+the input check also reads that file, which no setting pins, so a
+reference it cannot read stops the run before the base. By default
 the build commit must be reachable from `origin/main`, carry the SPM role stage,
 pin the expected feed and ASEC inputs, carry the expected district crosswalk,
 and declare the driver's base and release flags. `PREFLIGHT_COMMIT` defaults to
@@ -53,32 +111,165 @@ The static release flag check
 reads `add_argument` declarations without importing the release tool, including
 flags in `RELEASE_EXTRA_ARGS`.
 
+## ASEC pool
+
+The base pools main's default ASEC years,
+`asec_sources.ASEC_DEFAULT_POOL_INCOME_YEARS`: income years 2023-2025 (ASEC
+2024-2026), passed newest first. Max moved Route A to this pool from the first
+certified build after November 2026 (d2603, 7 November 2026). `STORAGE` holds
+`census_cps_2025.h5`, `census_cps_2024.h5` and `census_cps_2023.h5`, and `EDU`
+holds `asecpub26csv.zip`, `asecpub25csv.zip` and `asecpub24csv.zip`.
+`tools/fetch_us_asec_sources.py` resolves each H5 against its pin and prints
+its path; copy or link the file into `STORAGE` under its own name.
+`fetch_asec_education_assistance_source(year, cache_dir=EDU)` downloads an
+archive into `EDU`, verifies it and extracts its person file there.
+`--resolve` hashes them all. The base also reads the LKWEEKS sidecar, the
+income-2022 archive `asecpub23csv.zip`, in every mode. The driver passes no
+path for it: the prefetch stage fills the fetcher's cache,
+`~/.cache/microcosm/cps/asec_2023/`, and the base checks the pin there.
+
+The driver writes each year and pin out. Its build-commit check refuses a
+commit whose `asec_sources.py` or `education_assistance_source.py` lacks one of
+them. `test_route_a_asec_pool.py` fails when the pooled years leave the
+default pool or a pin leaves its registry, so the PR that pins a newer year
+moves Route A too. Builds through the November 2026 certified build pooled
+2022-2024. Each keeps the driver of its own commit, and main keeps their Modal
+registrations, so their plans still validate.
+
+## Resolving
+
 `--resolve` (also `--dry-run`) fetches refs, hashes registered inputs, writes
 `inputs.resolved.json`, reports commit blockers and launches no stages. It exits
 nonzero for failed fetches or input problems; commit blockers are reported in
 `resolve.log` and do not alone change that mode's exit status. A real run refuses
 both input problems and commit blockers.
 
+### A build from main
+
+The feed and crosswalk defaults are the published run's, so a build from a
+newer main commit usually needs settings beyond `COMMIT`. Run `--resolve`
+first and set what its blockers name:
+
+- **Feed.** When `us/chronicle_feed.json` at the commit pins another
+  `facts_sha256`, the blocker names it. Set `FEED` to that feed's file,
+  `FEED_SHA` to the digest and `FEED_BYTES` to the file's size.
+- **Crosswalk.** When the packaged congressional-district vintage crosswalk
+  changed, the blocker gives the commit's digest. Set `CROSSWALK_SHA` to it
+  once the change is reviewed.
+- **Interpreter.** A fresh worktree syncs with
+  `uv sync --python "$UV_SYNC_PYTHON"` (default `3.14`). Without it uv takes
+  the newest installed CPython, and the lock's torch wheels stop at 3.14. The
+  sync marker records the setting, and a resumed chain whose setting changed
+  stops rather than keep the old venv silently. A worktree synced before the
+  marker recorded it keeps its venv whatever the setting, with a log line
+  saying so, so an in-flight chain is not re-synced under it; remove the
+  marker to re-sync. The sync drops `UV_FROZEN`: uv refuses `--locked`
+  beside `UV_FROZEN=1`, which a profile shell may export.
+- **Emitter.** `--resolve` reports the `microcosm-emitter` the release would
+  start against the commit's `minimum_emitter_version.json`.
+  `check_emitter.py` repeats the release's checks without importing
+  microcosm:
+  - the command is `MICROCOSM_EMITTER_COMMAND`, else `microcosm-emitter` on
+    `PATH`;
+  - `version` must exit 0 within 15 s and print a JSON object;
+  - the version must be a release at or above the floor;
+  - with telemetry required, the protocol list must hold version 1.
+
+  With `MICROCOSM_TELEMETRY_REQUIRED=1` a failed check is a blocker, because
+  the release would stop before any work. Otherwise it is a note: the release
+  would run without collector telemetry or staging hand-overs. A relative
+  command path is refused, because the stages run in the build worktree. A
+  `MICROCOSM_TELEMETRY_REQUIRED` other than `1`, `0` or unset is a blocker, and
+  so is a floor file without an `X.Y.Z` release, because the release refuses
+  both. The driver exports both settings when the settings file sets them.
+  Publisher preflight starts no emitter.
+- **Location rule.** `LOCATION_RULE` sets how the base locates households
+  (microcosm#1047, #696).
+  - `legacy`, the default, keeps the published run's command: a congressional
+    district drawn from SOI return counts, then a block within it.
+  - `block_v1` draws one 2020 census block per household within its CPS ASEC
+    source geography, and takes every other geography from that block. The
+    base then drops `--ledger-facts`, `--assign-congressional-districts` and
+    `--congressional-district-seed`, and passes
+    `--location-rule block_v1 --location-seed 0`. `--resolve` also checks that
+    the base tool at the commit declares those two flags.
+  - The driver refuses any other value. `block_v1` needs a block ladder that
+    carries each block's PUMA (see **Block ladder**).
+  - `block_v1` is for a base that the driver builds itself. The Modal base
+    registration keeps the legacy location flags, so a Modal base is always a
+    `legacy` base (see "Modal base hand-off").
+- **Block ladder.** `LADDER_SHA` and `LADDER_BYTES` default to the published
+  run's ladder (d713, rebuilt at microcosm#1072). A build with another ladder
+  sets `LADDER`, `LADDER_SHA` and `LADDER_BYTES` together.
+  - Under `block_v1`, `verify_inputs` also lists the ladder's arrays with
+    `PYTHON`. It refuses a ladder without the per-block `puma` array that
+    `load_us_location_ladder` requires, and names a file it cannot read.
+  - `tools/build_us_block_ladder_artifact.py` on main writes that array.
+    Rebuild the ladder with it and set the three settings to the new file.
+
 The example retains the historical d122 dense whole-base national/state
-settings, batch size 2000, export-mass reference and d490 tail register from the
-published run. Those are operator settings, not a new waiver. The driver permits
+settings, batch size 2000 and export-mass reference from the published run.
+Those are operator settings, not a new waiver. It no longer sets the d490 tail
+register: since 17 November 2026 the release decides the QRF tail gate at base
+(pre-calibration) weights, so a register measured at final weights would read
+as stale. Pass `QRF_TAIL_EXCLUSIONS` only for a register measured at base
+weights on the base that ships. The driver permits
 `--dense-default-dataset` only with `DENSE_RELEASE_D122=1`, and refuses the
 release-defeating, selection, evidence, exact-k, staging and driver-owned
 overrides listed in `refuse_bad_release_args`, including `--flag=value` forms.
 Use `ROUTE_A_STAGING=0` to opt out; `--no-staging` in extra arguments is refused.
 
-The next base uses the d713 CT-fixed ladder at
+By default the base uses the d713 CT-fixed ladder at
 `$PE/_build_artifacts/us-ct-cbsa/us_block_ladder_2020.npz`, verified against
-sha256 `6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233`
-and 18,991,218 bytes. Use a fresh `RUN_ROOT` for that attempt: an existing
+`LADDER_SHA` (default
+`6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233`) and
+`LADDER_BYTES` (default 18,991,218). Use a fresh `RUN_ROOT` for that attempt: an existing
 `base-sup/ACCEPTED` skips the base stage. Merely pointing `LADDER` at new bytes
 does not rebuild a previously accepted base.
 
-The driver uses macOS `stat -f` and requires bash, git, openssl, uv and the
-configured paths. It creates clean detached worktrees at the chosen commits,
+The driver runs on macOS and Linux (GNU or BSD `stat`, `df -P`) and requires
+bash, git, openssl, pgrep, uv and the configured paths. A file openssl cannot read is an input problem or a failed
+run, never an empty digest. Under launchd, macOS can refuse the system's own
+tools access to an external drive: on 2026-11-17, in a launchd job,
+`/usr/bin/openssl`, `/usr/bin/shasum` and `/usr/bin/python3` got "Operation
+not permitted" there, while a Homebrew openssl and the worktree's Python
+read the same files. Put Homebrew's `bin` before `/usr/bin` on such a job's
+`PATH`, or copy the inputs to the internal disk. It creates clean detached worktrees at the chosen commits,
 runs `uv sync --all-packages --locked --extra us`, and checks that their Python
 can import psutil and policyengine-us. The supervised stages use that worktree's
 interpreter.
+
+## Running on Linux
+
+The driver is the same on Linux. Set the machine paths in `route_a.env` for that
+host, at least:
+
+- `DISK_PATH` to the filesystem that holds `RUN_ROOT` and the worktrees (the
+  example's `/System/Volumes/Data` is the macOS data volume), for example `/`
+  or the data disk's mount point;
+- `UV` to the uv executable (`command -v uv`) and `PYTHON` to an engine-free
+  `python3`;
+- `AGENT_SECRET` to an executable that prints the Hugging Face token when it is
+  called as `AGENT_SECRET get HUGGING_FACE_TOKEN_MAX` (the release's
+  `with_hf_token.sh` wrapper calls it, and only when staging is on).
+
+launchd is macOS only. On Linux, keep the run alive after you log out with tmux
+or a systemd user unit:
+
+```bash
+tmux new-session -d -s route-a 'bash tools/route_a/route_a.sh 2>&1 | tee -a route-a.console.log'
+```
+
+```bash
+systemd-run --user --unit route-a --working-directory "$PWD" \
+  --setenv=ROUTE_A_ENV="$PWD/tools/route_a/route_a.env" \
+  bash tools/route_a/route_a.sh
+loginctl enable-linger "$USER"   # keeps user units running after logout
+```
+
+The driver holds a lock under `RUN_ROOT`, so a second start refuses while the
+first runs. `journalctl --user -u route-a` shows a systemd run's console output;
+the driver's own log stays in `RUN_ROOT`.
 
 ## Stages and gates
 
@@ -92,16 +283,20 @@ overnight chain is alive, unless `EARLY_START_AFTER_HEAVY=1` and its log records
 | `prefetch` | Fetches the ASEC unemployment archive, SCF summary/full extracts, SIPP financial-assets/tips donors and ORG donor through the release's fetch helpers. Exit 0 is required before release. An initial failure lets the base proceed; release retries it. |
 | `base` | Runs `build_us_puf_support_base.py --stage all` on the pinned raw inputs, with seed 0, 32 estimators, target year 2024, district assignment/crosswalk and block ladder. Requires exit 0 and the expected H5, then hashes it. |
 | `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and optional export-mass reference. Accepts 0 (clean) or 2 (AT-RISK); `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 here. |
-| `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments; its `--release-id` is the build ID. Requires exit 0 and `<release-out>/releases/microcosm-us-2024-national/release_manifest.json`. Staging telemetry is enabled for this stage. |
+| `release-dry-run` | With `ROUTE_A_DRY_RUN=1`, the default, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, and other settings dry-run again. |
+| `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. Without `--certify` the run ends here with `ROUTE_A_BUILT.json`. |
+| `certify` | With `--certify` only: runs `tools/certify_us_national_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_us_national_build.py` and the certification parser at the build commit, declaring them. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
+| `probe-sample`, `probe` | With `--probe` only, on an accepted build: `tools/sample_us_export_households.py` draws a 5% household sample of the written H5 into `<run>/probe/subsample`, and `tools/probe_us_post_export.py` runs certification's post-export checks on it into `<run>/probe/report`, without the QRF tail and stored-input stages. A build that passed its gates is the probe's reference (its build directory). A failed build is none, nor is one whose certification found gates failing (`certification_failures.json`, counting only attempts on its own record), so their fit and target surface come from the record. Both require exit 0, and the run then stops. |
 | `preflight-release` | Repeats the release-gate preflight with the candidate's release manifest. Accepts 0 or 2. |
-| `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory, `<release-out>/releases/microcosm-us-2024-national`, where a national run writes its build, and the artifacts. Requires exit 0. The command checks the build with its release contract, prints what it would publish, and starts no emitter. It takes no `--extra-file`: the command publishes every artifact the release manifest lists, including the two SCF education-debt fit tables of a release run with `--scf-education-debt` in `RELEASE_EXTRA_ARGS`. |
+| `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory certification placed the build in, `<release-out>/releases/<release>`, and the artifacts. Requires exit 0. The command checks the build with its release contract (the evidence contract for the evidence release), prints what it would publish, and starts no emitter. It takes no `--extra-file`: the command publishes every artifact the release manifest lists, including the two SCF education-debt fit tables of a release run with `--scf-education-debt` in `RELEASE_EXTRA_ARGS`. |
 
 Both gate preflights and the publisher preflight remove the HF credential
 variables and Slack webhook variables, set `POPULACE_RELEASE_ENV=/dev/null` and
 `HF_HUB_OFFLINE=1`. The base and prefetch retain their original command and
 `PYTHONUNBUFFERED=1` configuration. An empty `PREFLIGHT_NEW_LINEAGE_ARGS` records
-both gate preflights as `BLOCKED`, permits the build, and ends with
-`ROUTE_A_BLOCKED.json` and exit 4 instead of `ROUTE_A_DONE.json`.
+both gate preflights as `BLOCKED`, permits the build, and ends with exit 4:
+after a run without `--certify`, with `ROUTE_A_BUILT.json`; after
+certification, with `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json`.
 
 Every stage runs through the supervisor's admission check and limits:
 
@@ -110,8 +305,41 @@ Every stage runs through the supervisor's admission check and limits:
 | prefetch | 16 | 12 | 26 | 10800 | 20000 |
 | base | 100 | 80 | max(26, 70 − checkpoint GiB) | 21600 | 64800 |
 | gate preflights | 24 | 16 | 22 | 3600 | 7200 |
+| release-dry-run | 110 | `RELEASE_RAM_GIB` (example: 50) | 22 | 14400 | 50000 |
 | release | 110 | `RELEASE_RAM_GIB` (example: 50) | 45 | `RELEASE_WALL_SECONDS` (example: 345600) | 2000000 |
+| probe-sample | 16 | 8 | 10 | 7200 | 14400 |
+| probe | 64 | 32 | 10 | 172800 | 800000 |
+| certify | 110 | `RELEASE_RAM_GIB` (example: 50) | 45 | `CERTIFY_WALL_SECONDS` (default: 345600) | 2000000 |
 | publisher preflight | 24 | 16 | 22 | 7200 | 14400 |
+
+The certify stage runs the post-export stages' baseline passes itself and
+their reform passes in a pool of worker processes sized from the machine;
+`MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a number of workers, or
+`serial`) overrides it, and the driver exports it. Each worker is planned
+for the build's recorded batch size: 6 GiB for the 2,000-household batches
+this config sets (`--maximum-microsim-batch-size 2000`), 8 GiB for larger
+ones. On a machine under 16 GiB, certification of such a build refuses to
+start without the variable. The stage's 110 GiB RSS cap counts the workers
+too, and the worker plan is not sized to it. The plan's peak is 6 GiB for
+the certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
+128 GiB build Mac; 16 workers plan 102 GiB, 17 plan 108 GiB). Each worker's
+cap, though, is (0.75 × memory − 6 GiB) ÷ workers, at least 6 GiB, so the
+certifying process's 6 GiB and the workers' caps together come to 75% of the
+machine's memory whatever the worker count. On a machine over about 147 GiB
+that is more than 110 GiB (144 GiB on a 192 GiB machine). Setting
+`MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the formula gives more
+(about 144 GiB and 18 usable cores or more) keeps the plan at 102 GiB or
+less, leaving 8 GiB of the limit for what the plan does not count (17
+workers, at 108 GiB, would leave 2 GiB); workers that grow toward their caps
+can still reach the limit, and the supervisor then stops the stage. Sizing the plan to the stage's limit is
+task 2.6 · 4. The 6 GiB for the certifying process is a plan, not a
+full-size measurement (a 12% subsample at 5,000-household batches gave 4.05
+GiB): the certifying process runs every
+baseline pass before the workers start, and nothing has yet measured what
+those passes leave resident at full size (after a failed shared baseline pass
+it also holds every stage's own baseline values). Each run's manifests record
+it: the `post_export_scoring` `execution` record holds the process's
+footprint when the workers started.
 
 The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for admission and
 retries a supervisor admission race every five minutes. Every config includes
@@ -132,12 +360,31 @@ On restart, accepted stages are skipped; a result with `refusal: null` and an
 allowed return code can be accepted without rerunning. A live prior supervisor
 is waited for, and failed/refused directories are moved aside. Base stages
 resume by completed checkpoint prefix. Failed release attempts get a new
-release ID while retaining the shared checkpoint root. With
+release ID while retaining the shared checkpoint root. A rerun without
+`--certify` or `--probe` keeps an accepted build only for the release
+settings it was built with: with others, which its
+`release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`.
+It also compares `<run>/release-inputs.key`, the digest of what the
+release read by path when it was launched (the base H5, the release's
+pinned inputs and the export input-mass reference), so a file replaced
+in place under the same path stops it too. The dry run's settings key
+carries the same digest.
+`--rebuild` moves the accepted release, its probe and its
+`ROUTE_A_BUILT.json` aside (`*.set-aside-<time>`), so the release builds again on the accepted base
+under a new ID, and the dry run's settings key decides whether the dry run
+runs again; it refuses a certified build, and a change to the base's inputs
+needs a fresh `RUN_ROOT`. With
 `PRUNE_BASE_CHECKPOINTS=1`, base `*.frame.h5` files are removed after hashing the
-finished H5. The hand-off file written at the end (`ROUTE_A_DONE.json` or
-`ROUTE_A_BLOCKED.json`) records the candidate paths and preflight verdicts,
-plus two manual commands the driver never runs: `publish_command` publishes
-the build through the emitter into its folder of `microcosm-us-2024-national`,
+finished H5. A run without `--certify` ends with `ROUTE_A_BUILT.json`, which
+records the build, its directory and record, whether its release gates
+failed and the base preflight's verdict, and says how to certify it. A failed
+certification is its own stage, so a rerun with `--certify` repeats only it,
+never the build. Once certification is accepted the driver removes
+`ROUTE_A_BUILT.json`, and the hand-off file written at the end
+(`ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json`) records the tier, the release
+and the published build ID, the candidate paths and preflight verdicts, plus
+two manual commands the driver never runs: `publish_command` publishes the
+build through the emitter into its folder of the release certification chose,
 and `promote_command` then makes it that release's current build (the root
 README's "Releasing & alerts").
 
@@ -186,6 +433,11 @@ moves old local checkpoints aside, stores the receipt/comparison/run-context
 evidence in `base-sup`, and writes `ACCEPTED` last. Set that block's `RUN` to
 `$RUN_ROOT/run-<12-character-build-commit>` before rerunning this driver.
 
+A Modal base is a `legacy` base. Its registration passes the legacy location
+flags, and no plan can pass `--location-rule`. Do not hand a Modal base to a
+run with `LOCATION_RULE=block_v1`. The driver skips a base stage that is
+already accepted, so the release would use the `legacy` base.
+
 The committed Modal example plan and local reference target the historical
 `4b57d15a2` base and its `7ba39b95…` ladder. They do not qualify a new CT-fixed
 base: its plan and comparison evidence must match the chosen commit and CT
@@ -201,7 +453,8 @@ shell tracing, removes inherited HF credential aliases, calls the configured
 `agent-secret get HUGGING_FACE_TOKEN_MAX` at run time, refuses a failed/empty
 lookup, exports `HF_TOKEN` and immediately `exec`s the release. It does not put
 the returned value into argv, a config or a log. Do not fetch a token before
-starting the driver. With `ROUTE_A_STAGING=0`, the release gets `--no-staging`,
+starting the driver. The certify stage starts the same way. With
+`ROUTE_A_STAGING=0`, the release and certification get `--no-staging`,
 inherited HF credential variables are removed and the wrapper is not called.
 
 The release parser defaults to `policyengine/populace-us-staging` and reads
@@ -224,14 +477,19 @@ stride grows past ten only when the run's solves total more than 24,000
 epochs. Because each solve's rows start at epoch 1, the epoch falls wherever
 the refit begins, even when `--epochs` is ten or fewer. The builder emits
 stages for loading the base, source enrichments, target compilation,
-calibration, export/gates, diagnostics and manifests, and uploads attached
-diagnostics as they are written. Completion records status `passed`; reported
-failures record status `failed`.
+calibration, export/gates and diagnostics, and uploads attached diagnostics
+as they are written. Completion records status `passed`; reported failures
+record status `failed`. Certification opens a staging run of its own,
+`<release-id>-certify`, where its build staged: its stages are the post-export
+checks and the manifests, it attaches their files, and a failed certification
+records `failed` there. The release's build manifest names that run as its
+staging run and the build's inside it, so the publisher's staging check reads
+the run that scored what it publishes.
 
 Telemetry is written locally under
-`<release-out>/staging/runs/<release-id>/` and uploaded under
-`runs/<release-id>/`, with `run_manifest.json`, `latest_staging.json` and
-`runs.json` allowing discovery. The base, donor prefetch, offline preflights
+`<release-out>/staging/runs/<run-id>/` and uploaded under `runs/<run-id>/` as
+version 2 staging run files (microcosm#1135); the run's folder and its
+`run_manifest.json` are how it is found. The base, donor prefetch, offline preflights
 and supervisor resource series do not emit these staging records. If uploads
 fail, dashboard visibility is not guaranteed. A staging upload does not publish
 the build or change `releases.json` in `policyengine/populace-us`.

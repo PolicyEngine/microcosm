@@ -44,7 +44,7 @@ def _reuse_real_worker_binding_for_pin_checks() -> object:
             cached(
                 os.environ.get("POPULACE_FIT_N_JOBS"),
                 os.environ.get("POPULACE_FIT_PREDICT_WORKERS"),
-                os.cpu_count(),
+                worker_identity_module._default_predict_workers(),
             )
         )
 
@@ -82,22 +82,22 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert_coverage_complete(coverage_report)
     assert coverage_report["status"] == "pass"
     fields = coverage_report["field_usage"]
-    assert fields["configuration_field_count"] == 42457
-    assert fields["authored_normative_field_count"] == 32652
-    assert fields["resolved_binding_field_count"] == 9805
-    assert fields["consumed_field_count"] == 42457
+    assert fields["configuration_field_count"] == 51077
+    assert fields["authored_normative_field_count"] == 32854
+    assert fields["resolved_binding_field_count"] == 18223
+    assert fields["consumed_field_count"] == 51077
     assert fields["unused_field_count"] == 0
     assert fields["multiple_primary_use_field_count"] == 0
-    assert fields["claim_count"] == 48
+    assert fields["claim_count"] == 49
     assert fields["mode_counts"] == {
-        "legacy_behavior": 14287,
-        "compiler_semantic": 27718,
-        "front_end_validation": 349,
+        "legacy_behavior": 22732,
+        "compiler_semantic": 27711,
+        "front_end_validation": 531,
         "identity_only": 103,
     }
     assert fields["generation0_effect_counts"] == {
-        "legacy_behavior": 38811,
-        "no_generation0_effect": 3646,
+        "legacy_behavior": 47231,
+        "no_generation0_effect": 3846,
     }
 
     inventory = coverage_report["inventory_coverage"]
@@ -105,9 +105,9 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert inventory["covered_item_count"] == 41
     assert inventory["missing_item_count"] == 0
     assert inventory["missing_items"] == []
-    assert inventory["counts"]["producer_inputs"] == 2_748
+    assert inventory["counts"]["producer_inputs"] == 2745
     assert inventory["counts"]["ownership_rows"] == 18
-    assert inventory["counts"]["tail_control_fields"] == 942
+    assert inventory["counts"]["tail_control_fields"] == 938
     assert inventory["counts"]["seed_owner_bindings"] == 113
 
 

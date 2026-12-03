@@ -63,16 +63,20 @@ _TAKE_UP_PROGRAM_VARIABLES = (
     ("chip", "takes_up_chip_if_eligible"),
     ("basic_health_program", "takes_up_basic_health_program_if_eligible"),
     ("medicare", "takes_up_medicare_if_eligible"),
+    ("medicare_part_d", "takes_up_medicare_part_d_if_eligible"),
     ("ssi", "takes_up_ssi_if_eligible"),
     ("dc_ptc", "takes_up_dc_ptc"),
     ("head_start", "takes_up_head_start_if_eligible"),
     ("early_head_start", "takes_up_early_head_start_if_eligible"),
     ("housing_assistance", "takes_up_housing_assistance_if_eligible"),
     ("wic", "takes_up_wic_if_eligible"),
+    ("csfp", "takes_up_csfp_if_eligible"),
+    ("school_meals", "takes_up_school_meals_if_eligible"),
     ("aca", "takes_up_aca_if_eligible"),
     ("ca_premium_subsidy", "takes_up_ca_premium_subsidy_if_eligible"),
     ("co_premium_assistance", "takes_up_co_premium_assistance_if_eligible"),
     ("nm_premium_assistance", "takes_up_nm_premium_assistance_if_eligible"),
+    ("ak_permanent_fund_dividend", "takes_up_ak_permanent_fund_dividend_if_eligible"),
 )
 _TAKE_UP_PROGRAM_COUNT = len(_TAKE_UP_PROGRAM_VARIABLES)
 _TAKE_UP_SOURCE_RESOURCE = "source_stages.json"
@@ -290,7 +294,7 @@ def _program_source_stages(
 
 def _program_ownership(
     *,
-    populace_treatment: str,
+    microcosm_treatment: str,
     stages: Sequence[Mapping[str, object]],
 ) -> str:
     operation_kinds = {
@@ -300,14 +304,14 @@ def _program_ownership(
         if isinstance(operation, Mapping)
     }
     if not stages:
-        if populace_treatment == "seed":
+        if microcosm_treatment == "seed":
             return "modeled"
-        if populace_treatment == "rate_unsourced":
+        if microcosm_treatment == "rate_unsourced":
             return "engine"
         raise RuntimeError(
             "A take-up program without a source stage must be either seeded by "
             "the generic authority or deliberately left at the engine default; "
-            f"got treatment {populace_treatment!r}."
+            f"got treatment {microcosm_treatment!r}."
         )
     if {
         "derive_housing_tenure_inputs",
@@ -918,7 +922,7 @@ def _build_take_up_contract_cached() -> dict[str, object]:
         stages = _program_source_stages(program.variable, all_source_stages)
         relevant_stage_names.update(str(stage["stage"]) for stage in stages)
         ownership = _program_ownership(
-            populace_treatment=program.populace_treatment,
+            microcosm_treatment=program.populace_treatment,
             stages=stages,
         )
         if stages:
@@ -994,8 +998,10 @@ def _build_take_up_contract_cached() -> dict[str, object]:
         programs.append(row)
 
     ownership_counts = Counter(str(row["ownership"]) for row in programs)
+    # policyengine-us 2.145 added four take-up inputs left at their engine
+    # default (Medicare Part D, CSFP, school meals, Alaska PFD): 11 engine-owned.
     expected_ownership_counts = {
-        "engine": 7,
+        "engine": 11,
         "measured": 1,
         "mixed": 1,
         "modeled": 7,
@@ -1466,7 +1472,7 @@ def build_calibration_contract() -> dict[str, object]:
             },
         },
         "refit_contracts": {
-            "default_sparse": {
+            "l0_refit": {
                 "support": "selection_weight_above_prune_relative_atol",
                 "subset_source": "selection_stage_frame",
                 "starting_weights": "selection_stage_calibrated_weights",
@@ -1493,14 +1499,24 @@ def build_calibration_contract() -> dict[str, object]:
                 "seed": {"source": "run_request", "default": None},
             },
         },
+        # One mode per builder arm. The first two keys are the
+        # dataset.default.method values the builder writes for its arms:
+        # l0_refit when the caller sets neither --exact-k nor
+        # --dense-default-dataset, and dense_no_l0 for
+        # --dense-default-dataset. The third is the --exact-k arm. Every
+        # mode shares the solver block. Its kernel and l0_contract.default_mode
+        # are set by hand to the l0_refit arm's, and
+        # _fiscal_release_cli_defaults reads its other defaults from a builder
+        # parse with neither flag set. solver.l0.mode keeps the approved binding
+        # literal exact_k_projection, which neither of those sets.
         "release_modes": {
-            "default_sparse_l0_refit": {
+            "l0_refit": {
                 "kernel": _kernel_ref(solve.calibrate_l0_refit),
                 "solver_ref": "solver",
                 "selection_contract_ref": "solver.l0_contract",
-                "refit_contract_ref": "refit_contracts.default_sparse",
+                "refit_contract_ref": "refit_contracts.l0_refit",
             },
-            "dense_diagnostic": {
+            "dense_no_l0": {
                 "kernel": _kernel_ref(solve.calibrate),
                 "solver_ref": "solver",
                 "l0_mode": "none",

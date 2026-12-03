@@ -748,6 +748,111 @@ lock unchanged:
     independent review of #1125 (finding 1, Subfleet job 20261007-081708);
     adopted with the fix in #1140.
 
+30. **A caller may name the versions it retains.** `run_graph(...,
+    retain_populations=...)` names the population versions the caller will
+    read from the manifest. `None`, the default, keeps every version to the
+    end of the run and attaches all of them, as before. Given a collection,
+    the executor drops each version it does not name once its last reader
+    has applied its result, before that reader is observed or written. A
+    last reader that is not reached drops it at its turn in the run order.
+    Ordinary members read a version as their incumbent and structural nodes
+    as their base; nothing else does, so a version nothing reads goes with
+    the node that made it. Only the named versions and their mass ledgers
+    are attached, and `RunManifest.population` refuses any other with the
+    error it gives a manifest restored from JSON. An unknown name, an
+    ordinary member's id, a name that is not a string, a bare `str` or
+    `bytes`, and anything that is not a collection are refused before any
+    source is read. Each node reads the same population with or without the
+    keyword, and it enters no node key, receipt, cache record or portable
+    manifest field. Runtime-only, the interface lock is unchanged. Adopted
+    2026-11-06 for the 15-clone UK spine (#931), which cannot hold every
+    version it builds in 32 GiB.
+
+31. **Kernel inputs are read-only views, not copies.** The executor used to
+    deep-copy every table a kernel reads (`_freeze_frame`), so each node
+    held a second full copy of its input columns beside the stored
+    population before the kernel made its own working copy. Each table and
+    the strata are now new pandas objects whose buffers are read-only views
+    of the memory they are projected from: the population's own memory for
+    a node that reads every row, and the single copy `.loc` makes of the
+    selected rows for a node with a row mask. Kernels see the same columns,
+    order, dtypes, index, values and `attrs`, so no node key or output
+    moves. A column type with no known view (datetime, timedelta, period,
+    none of which the store accepts as a graph column) and an index with no
+    view (for example a `DatetimeIndex`) are copied and frozen; a table or
+    strata with a strided column is viewed through the old deep copy (BLAS
+    products such as `np.dot` can round differently when an operand's
+    layout or alignment changes, and that copy keeps the old layout); a
+    pandas subclass gets the old frozen copy, since it keeps its type and
+    metadata only through its own methods; and a categorical column's
+    categories are copied. A subclass and a `CategoricalIndex` still share
+    their categories with the population, as before; the store accepts no
+    categorical column, so only a direct caller of `_project_context` can
+    hand one to a kernel.
+
+    Two rules hold for every viewed column and every layout. A pandas write
+    (`.loc`, `.iloc`, `.at`, column assignment, `update`,
+    `clip(inplace=True)`, ...) lands only in the kernel's own table or
+    strata: each shares its memory with a second, kept-alive object, so
+    pandas copies a column before writing into it, and B4's before/after
+    comparison refuses the write if it changed a value. An item write into
+    an array a column hands out (`to_numpy()`, `.values`, `.array`,
+    `np.asarray`, `np.put`, `np.copyto`, `+=`), into its `.base`, or after
+    `setflags(write=True)` raises: each view's `.base` is a small object
+    that exposes no array, so neither reaches the population's writable
+    block, which holds columns the node never declared. In a copied column
+    or index, `setflags(write=True)` on the array behind `.base` succeeds,
+    and the write lands in the kernel's own copy. A validation kernel
+    that raises this way stores a failed verdict, like any exception it
+    raises. On the old copy the outcome depended on the column type: a
+    pandas write into a nullable or string column or the strata raised, and
+    an item write into a NumPy column's `.array` landed in the copy.
+
+    `np.<ufunc>.at` writes even into a read-only array, and so do the
+    in-place routines of `scipy.linalg.blas` and in-place operations on a
+    `torch` tensor over the array. With shared memory these change the
+    population, within the declared column. B4's comparison rejects that
+    node before its result is applied or stored and the run stops: the
+    store is unchanged, the failed run's in-memory population is not. The
+    comparison now also hashes the raw bytes of a NumPy bool column, whose
+    value stream reads every non-zero byte as `True`. Writes through private
+    attributes (`_data`, `_ndarray`, `_mgr`, the view object's `_owner`),
+    raw pointers and pyarrow `Buffer` memoryviews are not guarded and can
+    reach undeclared columns; the pyarrow case predates this change. A
+    kernel that keeps an array and writes into it with one of these while a
+    later node runs is caught only if that later node reads the column. A
+    table a kernel derives from its context without copying and keeps after
+    the context is freed holds read-only memory nothing else refers to, so
+    pandas writes into it raise; copy it first. No workspace code writes
+    into a column with `ufunc.at`, and the shared-buffer source scan refuses
+    one whose target the function did not create.
+
+    Two costs remain. A context table holds one pandas block per column, so
+    inserting into a shallow copy of a wide one gives pandas'
+    `PerformanceWarning`, and row-wise operations on it are slower; a deep
+    copy merges the blocks into the layout the old copy had, which is what
+    the UK and US graph kernels make before calling their runtimes. That
+    merge copies each block and then stacks the copies into one block per
+    dtype, and `Frame()` copies the result again, so a UK stage's peak falls
+    by less than the copy the context no longer holds: from projection to
+    the kernel's `Frame`, on an invented table of 20 float64 and 2 int64
+    columns, the peak goes from 3.45x the columns read to 2.86x, while what
+    stays held goes from 2.20x to 1.11x. The UK kernels' own copies
+    (`_minimal_frame`, `context_frame`) now copy each column once, straight
+    into its place in the block layout that merge gives
+    (`microcosm.frame.table_copies.copy_table`), and build the `Frame`
+    with `Frame.adopt`, which keeps the copies without a second one; on the
+    same table the peak is then 1.29x the columns read, and 1.09x stays
+    held. The transport and US kernels' copies still merge. And a
+    kernel that runs a BLAS product directly on input columns sees them at
+    their offsets in the population's blocks rather than in a fresh copy,
+    which on Apple's Accelerate can move the last bit of `np.dot`.
+    Adopted 2026-11-25 for #1679 (the 15-clone UK spine holds about 6 GiB
+    per copy); checking digests of every handed-out buffer before each
+    node's result is applied, which would also catch the kept array, was
+    declined for its cost of about one SHA-256 pass over the population per
+    node.
+
 Adding a normative field with a default changes the canonical projection
 of every node that carries it, so node keys moved with amendments 11 and
 13's sibling field `entrants`; no released artifact pins a graph key yet.

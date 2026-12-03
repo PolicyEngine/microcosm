@@ -66,7 +66,7 @@ Offline, the validator:
 
 `microcosm-publish-release-build` adds the online anchor
 (`require_parent_publication`). After the child passes its checks, and before
-anything is handed to the emitter, it checks two things where the parent is
+anything is handed to the emitter, it checks three things where the parent is
 read:
 
 - both parent manifests are byte for byte the carried ones, so a child is
@@ -75,7 +75,9 @@ read:
   folder, every file in that folder; at a tag, each release file under
   `releases/<parent>/` and each root artifact at its root path. It compares an
   LFS file's SHA-256, or the git blob id of the carried bytes. The child's H5
-  is read from the artifact root under its own name.
+  is read from the artifact root under its own name;
+- a build-folder parent is listed in the repository's `releases.json` and not
+  withdrawn (a withdrawn parent's data is not republished).
 
 For a parent that keeps only its tag, which artifacts count as release files
 rests offline on where the files sit locally, and this check is what stops a
@@ -348,6 +350,14 @@ recorded commit.
   nothing measured.
 - **Not numerical acceptance.** The replay proves loading; the drift reports
   movement; neither is a calibration to the new engine.
+- **Carried diagnostics.** The recertification copies each release file that
+  the parent's release manifest lists, byte for byte. It first checks each file
+  against the SHA-256 that manifest records. When the parent lists
+  `reform_validation.json` and `reform_coverage_smoke.json`, the child
+  therefore republishes the parent engine's scores under its own compatibility
+  claim. When the parent scored on policyengine-us 2.2.1, check those files for
+  the [child tax credit order dependence](us-known-issues.md#child-tax-credit-order-dependence-on-policyengine-us-221).
+  For a parent on another version before 2.29.9, check that version's source.
 
 ## Local checks
 

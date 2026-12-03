@@ -39,8 +39,12 @@ same cell and concept — e.g. congressional-district income binds from
 `irs_soi.congressional_district_2022`, while ACS (the
 `census_acs` source) supplies CD population and structure. Every US calibrated
 artifact compiles the same national + state + congressional-district target
-surface (`us_runtime/fiscal_targets.py::compile_us_fiscal_target_registry`);
-artifact record count changes L0, not target membership. The pinned
+registry (`us_runtime/fiscal_targets.py::compile_us_fiscal_target_registry`);
+artifact record count changes L0, not target membership. Each product then
+calibrates to the subset that `us/spec/target_sets.yaml` declares for its mode
+([US target sets](us-target-sets.md)). The national build's `national_state`
+mode and the local build's `state` mode are not the same set today
+(microcosm#1728). The pinned
 `census_acs.acs1_2023` family remains a reviewed `survey_derived` exclusion
 because all of its facts are state-grain, while the compiler admits ACS only at
 congressional-district geography
@@ -336,6 +340,19 @@ every vintage, as #564's concept mismatch does, add the key to
 should calibrate, add its id to `US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES`
 with a reason. `us_source_coverage.json`'s `fiscal_target_exclusion_receipt`
 lists the ids each rule dropped or allowed in a release.
+
+A fact whose package reads the wrong IRS column for its measure id is a
+different defect: every fact read from that column is wrong, at every
+geography and vintage, while the same measure read from the right column is
+fine. `US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS` is keyed by (measure id,
+`layout.source_column_id`) for these, so a package corrected to read the
+right column passes untouched; its receipt rule is
+`source_column_concept_exclusion` (microcosm#1038). Check the column against
+the IRS documentation guide before adding an entry, and list a column there
+only when it carries another concept. A column that is a component or a
+superset of the measure's concept (the district file's line 8a mortgage
+interest under `interest_paid_deduction_*`, its line 7 capital gains) needs a
+share-or-drop decision instead.
 
 ## 5. Add a reform-coverage probe
 

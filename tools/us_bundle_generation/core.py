@@ -1135,7 +1135,10 @@ def build_catalogs() -> dict[str, Any]:
         or output["column"] == "@resolved_weight"
     }
     missing_graph_contracts = graph_physical_keys - seen
-    if len(graph_physical_keys) != 136 or len(missing_graph_contracts) != 34:
+    # 133 since policyengine-us removed the PUF QRF's two tax-unit
+    # first/second_home_mortgage_interest outputs (policyengine-us#9605); 134
+    # with microcosm#776's years_since_us_entry.
+    if len(graph_physical_keys) != 134 or len(missing_graph_contracts) != 34:
         raise ValueError(
             "Canonical producer/catalog closure changed; "
             f"physical_outputs={len(graph_physical_keys)}, "
@@ -1212,8 +1215,11 @@ def build_catalogs() -> dict[str, Any]:
         seen.add(key)
     if not deferred <= {key.split(".", 1)[1] for key in seen}:
         raise ValueError("Deferred pool inputs are absent from the generated catalog.")
-    if len(seen) != 178:
-        raise ValueError(f"Closed US catalog must contain 178 keys, got {len(seen)}.")
+    # 179 on policyengine-us 2.145.3: four take-up inputs joined and the two
+    # tax-unit mortgage interest legs left (policyengine-us#9605); 180 with
+    # microcosm#776's years_since_us_entry.
+    if len(seen) != 180:
+        raise ValueError(f"Closed US catalog must contain 180 keys, got {len(seen)}.")
     # Every numeric column's unit comes from the engine index or the reviewed
     # table above, so the catalog declares no metadata waivers.
     return {"columns": sorted(columns, key=lambda row: str(row["key"]))}

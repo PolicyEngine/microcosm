@@ -755,6 +755,12 @@ _PACKAGED_EXCLUSION_CENSUS = {
     "obr.spirits_duties": 1,
     "obr.tobacco_duties": 1,
     "obr.betting_and_gaming_duties": 1,
+    # The #931 move (2026-11-06, microcosm#1521 workstream 2): the corporate
+    # column meets the engine's own aggregate at any weights, so bound it pins
+    # corporate-wealth mass, not land, and the total-economy row also counts
+    # sectors neither the household nor the corporate row covers. Both are
+    # measured diagnostics; the household row stays bound.
+    "ons.land.": 2,
 }
 
 # The carer and childcare rows were retired on 2026-09-16 with the repairs
@@ -810,11 +816,21 @@ def test_packaged_exclusions_load():
     # Scottish NSND outturn and taxpayers for 2024-25 (S4), DWP's people on UC
     # aged 16 to 24 as the check on its two bound parts (Y4), DWP's PIP cases
     # but for England's and Wales's award split, which binds (P3 and P2), and
-    # ONS's NEET count (Y3). PR3 holds PAYE RTI's payrolled employees aged 0 to
-    # 17 and 18 to 24 (B1), DWP's people on UC aged 16 to 21 and 22 to 24 in two
+    # ONS's NEET count (Y3). PR3 held PAYE RTI's payrolled employees aged 0 to
+    # 17 and 18 to 24 (B1); since María's go of 2026-11-18, 18 to 24 binds, counted
+    # at interview, and 0 to 17 stays held. PR3 holds DWP's people on UC aged 16 to
+    # 21 and 22 to 24 in two
     # conditionality groups (B5), and Social Security Scotland's ADP and Carer
-    # Support Payment caseloads (B10).
-    assert len(names) == len(set(names)) == 143
+    # Support Payment caseloads (B10). María's call of 2026-11-17 binds England's
+    # PIP cases at 16 to 19 and 20 to 24 and holds their sum, 16 to 24, out.
+    # PolicyEngine/microcosm#1663 holds RTI's pay of employees aged 18 to 24 and
+    # England's PIP cases aged 16 to 24 at each component's enhanced rate as
+    # checks (María's go of 2026-11-18). The #931 move holds the corporate and
+    # total-economy ONS land rows as measured diagnostics (María's ruling of
+    # 2026-11-06, microcosm#1521 workstream 2). PolicyEngine/microcosm#1710's
+    # B3 holds HMRC's one-child Child Benefit families in payment on its
+    # measured distortion (María's go of 2026-11-24).
+    assert len(names) == len(set(names)) == 147
     (gas,) = [
         entry
         for entry in exclusions
@@ -824,7 +840,7 @@ def test_packaged_exclusions_load():
     assert "bottled gas" in gas["reason"] and "liquid_fuel_consumption" in gas["reason"]
     rehold = [entry for entry in exclusions if "_1_000_000_to_inf" in entry["name"]]
     assert {(e["approved_on"], e["expires_on"], e["tracking"]) for e in rehold} == {
-        ("2026-10-23", "2027-01-23", "microcosm#1095")
+        ("2026-10-23", "2027-02-15", "microcosm#1095")
     }
     for entry in rehold:
         assert entry["reason"].startswith("Measured distortion"), entry["name"]
@@ -876,7 +892,7 @@ def test_packaged_exclusions_load():
     for entry in tranche:
         assert (entry["approved_on"], entry["expires_on"]) == (
             "2026-10-23",
-            "2027-01-23",
+            "2027-02-15",
         ), entry["name"]
         assert "renewed on 2026-10-23 to 2027-01-23" in entry["adjudication"]
     assert not [n for n in names if n.startswith("ons.household_composition.")]
@@ -905,9 +921,11 @@ def test_packaged_exclusions_load():
     # the plan-2 rows left the 2026-10-02 clock on their 2026-10-20 renewal.
     assert [e for e in exclusions if e["approved_on"] == "2026-10-02"] == []
     # The plan-2 rows were renewed again on 2026-10-23, on arm 1 of the next
-    # bump; the 2026-10-20 entry left is the rail-support hold-out (below).
+    # bump; the rail-support hold-out (below) left the 2026-10-20 clock on its
+    # renewal of 2026-11-27 with the uprating holds (microcosm#1736).
+    assert [e for e in exclusions if e["approved_on"] == "2026-10-20"] == []
     assert sorted(
-        e["name"] for e in exclusions if e["approved_on"] == "2026-10-20"
+        e["name"] for e in exclusions if e["approved_on"] == "2026-11-27"
     ) == ["orr.rail_government_support"]
     renewed = [
         e
@@ -918,9 +936,11 @@ def test_packaged_exclusions_load():
     # María's ruling of 2026-10-20 (microcosm#1278): the ORR row is held out
     # only on a national arm whose gates pass and whose share of rows within
     # 10 percent holds; the 7270 versus 7271 basis ruling stays open.
+    # Renewed on 2026-11-27 with the uprating holds, to their new expiry
+    # (microcosm#1736).
     (rail,) = [e for e in exclusions if e["name"] == "orr.rail_government_support"]
     assert rail["approved_by"] == "juaristi22"
-    assert (rail["approved_on"], rail["expires_on"]) == ("2026-10-20", "2026-12-11")
+    assert (rail["approved_on"], rail["expires_on"]) == ("2026-11-27", "2027-02-15")
     assert rail["tracking"] == "microcosm#1095"
     assert "7270" in rail["reason"] and "7271" in rail["reason"]
     assert "microcosm#890 G" in rail["reason"]
@@ -955,7 +975,7 @@ def test_packaged_exclusions_load():
     # again on its own entry for bottled gas (María's ruling of 2026-10-29).
     assert sorted(e["name"] for e in consumption_taxes) == ["obr.fuel_duties_cars"]
     for entry in consumption_taxes:
-        assert entry["expires_on"] == "2027-01-08", entry["name"]
+        assert entry["expires_on"] == "2027-02-15", entry["name"]
         assert "tools/diagnose_uk_consumption_taxes.py" in entry["reason"], entry[
             "name"
         ]
@@ -966,7 +986,7 @@ def test_packaged_exclusions_load():
     trackings = {e["name"]: e["tracking"] for e in consumption_taxes}
     assert trackings == {"obr.fuel_duties_cars": "microcosm#1095"}
     (vat,) = [e for e in exclusions if e["name"] == "obr.vat"]
-    assert (vat["approved_on"], vat["expires_on"]) == ("2026-10-24", "2027-01-24")
+    assert (vat["approved_on"], vat["expires_on"]) == ("2026-10-24", "2027-02-15")
     assert vat["tracking"] == "microcosm#1095"
     assert "circularity" in vat["reason"]
     assert "policyengine-uk#2319" in vat["reason"]
@@ -992,7 +1012,7 @@ def test_packaged_exclusions_load():
     }
     for entry in renewed:
         assert entry["approved_by"] == "juaristi22", entry["name"]
-        assert entry["expires_on"] == "2027-01-23", entry["name"]
+        assert entry["expires_on"] == "2027-02-15", entry["name"]
         assert "renewed on 2026-10-23 to 2027-01-23" in entry["adjudication"]
         assert entry["tracking"] == a16_issues[entry["name"]], entry["name"]
         assert "A16" in entry["adjudication"], entry["name"]
@@ -1011,7 +1031,7 @@ def test_packaged_exclusions_load():
     for name in _A16_READJUDICATED_ROWS:
         entry = next(e for e in exclusions if e["name"] == name)
         assert entry["approved_on"] == "2026-10-24", name
-        assert entry["expires_on"] == "2027-01-24", name
+        assert entry["expires_on"] == "2027-02-15", name
         assert entry["tracking"] == a16_issues[name], name
         assert "Renewed on 2026-10-24 to 2027-01-24" in entry["adjudication"], name
         assert "arm 2" in entry["reason"], name
@@ -1019,7 +1039,7 @@ def test_packaged_exclusions_load():
         entry = next(e for e in exclusions if e["name"] == name)
         # Ruling R3 of 2026-09-22, renewed on 2026-10-16 to 2027-01-08.
         assert entry["approved_on"] == "2026-10-16", name
-        assert entry["expires_on"] == "2027-01-08", name
+        assert entry["expires_on"] == "2027-02-15", name
         assert entry["tracking"] == a16_issues[name], name
         assert "microcosm#1006" in entry["adjudication"], name
         assert "renewed on 2026-10-16" in entry["adjudication"], name
@@ -1045,7 +1065,7 @@ def test_packaged_exclusions_load():
     ]
     assert len(repairs) == 3
     for entry in repairs:
-        assert entry["expires_on"] == "2027-01-24", entry["name"]
+        assert entry["expires_on"] == "2027-02-15", entry["name"]
         # Every entry of the tranche points at the ruling that exists (the
         # 2026-09-16 status comment) and explains the shared expiry.
         assert "issuecomment-5694598278" in entry["adjudication"], entry["name"]
@@ -1076,7 +1096,7 @@ def test_packaged_exclusions_load():
     ]
     assert sorted(e["name"] for e in elements) == sorted(_UC_ELEMENT_REGISTER_ROWS)
     for entry in elements:
-        assert entry["expires_on"] == "2027-01-23", entry["name"]
+        assert entry["expires_on"] == "2027-02-15", entry["name"]
         assert "renewed one month on 2026-10-14" in entry["adjudication"]
         assert "renewed on 2026-10-23 to 2027-01-23" in entry["adjudication"]
         assert entry["tracking"] == "microcosm#882", entry["name"]
@@ -1142,12 +1162,13 @@ def test_employer_nics_are_a_measured_diagnostic():
     assert entry["tracking"] == "policyengine-uk#2459"
     assert entry["approved_by"] == "juaristi22"
     assert entry["approved_on"] == "2026-10-16"
-    # Three months, the window the 2026-10-08 engine-factor diagnostic had.
-    assert entry["expires_on"] == "2027-01-16"
-    assert (
-        date.fromisoformat(entry["expires_on"])
-        - date.fromisoformat(entry["approved_on"])
-    ).days == (date(2027, 1, 8) - date(2026, 10, 8)).days
+    # Signed for three months, the window the 2026-10-08 engine-factor
+    # diagnostic had; on 2026-12-01 María moved every register expiry before
+    # 2027-02-15 to that date for a January review.
+    assert entry["expires_on"] == "2027-02-15"
+    assert date.fromisoformat(entry["expires_on"]) > date.fromisoformat(
+        entry["approved_on"]
+    )
     for phrase in (
         "Employment Allowance",
         "calendar-2025 window",
@@ -1160,6 +1181,291 @@ def test_employer_nics_are_a_measured_diagnostic():
     assert "policyengine-uk#2459" in entry["adjudication"]
     assert "obr.ni_employee" not in exclusions
     assert "obr.ni_self_employed" not in exclusions
+
+
+def test_the_corporate_and_total_land_rows_are_measured_diagnostics():
+    """The #931 move holds two ONS land rows out of the solve (María's ruling
+    of 2026-11-06, microcosm#1521 workstream 2).
+
+    policyengine-uk's corporate_land_value hands out its aggregate by each
+    household's share of the weighted corporate-sector wealth, so a released
+    file meets it at any weights and, bound, the row pins only that wealth's
+    mass. The total-economy row also counts sectors neither the household nor
+    the corporate row covers, and the engine's land_value is the sum of the two
+    columns those rows read, so the three land rows cannot all be met. The
+    household row stays bound, and its note names the one sector its series
+    covers; the two held rows' notes record the hold.
+    """
+
+    from importlib import resources as importlib_resources
+
+    def resource(name: str) -> dict:
+        return json.loads(
+            importlib_resources.files("microcosm.build.uk")
+            .joinpath(name)
+            .read_text(encoding="utf-8")
+        )
+
+    exclusions = {e["name"]: e for e in load_uk_calibration_measure_exclusions()}
+    corporate = exclusions["ons.land.corporate_land_value"]
+    total = exclusions["ons.land.land_value"]
+    for entry in (corporate, total):
+        assert entry["tracking"] == "microcosm#1521", entry["name"]
+        assert entry["approved_by"] == "juaristi22", entry["name"]
+        # Signed for three months, as the OBR council tax nation rows' window;
+        # moved to 2027-02-15 with every earlier register expiry (2026-12-01).
+        assert (entry["approved_on"], entry["expires_on"]) == (
+            "2026-11-06",
+            "2027-02-15",
+        ), entry["name"]
+        assert entry["reason"].startswith("Diagnostic by design"), entry["name"]
+        assert "Measured on every evaluation" in entry["reason"], entry["name"]
+        assert "2026-11-06" in entry["adjudication"], entry["name"]
+        assert "workstream 2 of microcosm#1521" in entry["adjudication"]
+    assert "ons.land.household_land_value" not in exclusions
+    assert "corporate_sector_wealth" in corporate["reason"]
+    assert "was_wealth" in corporate["reason"]
+
+    # The reasons quote the registry's published ONS series and their gap.
+    candidates = resource("target_reference_membership.json")["targets"]
+
+    def published_millions(name: str) -> int:
+        (candidate,) = candidates[name]["candidates"]
+        return round(candidate["resolved_value"] / 1e6)
+
+    series = {
+        "E44R": published_millions("ons.land.land_value"),
+        "E44N": published_millions("ons.land.household_land_value"),
+        "E43B": published_millions("ons.land.corporate_land_value"),
+    }
+    assert series == {"E44R": 6_872_455, "E44N": 4_485_171, "E43B": 2_063_534}
+    gap = series["E44R"] - series["E44N"] - series["E43B"]
+    assert gap == 323_750
+    assert f"£{gap:,}m" in total["reason"]
+    assert f"{100 * gap / series['E44R']:.1f} percent of the total" in total["reason"]
+    for code, millions in series.items():
+        assert code in total["reason"], code
+        assert f"£{millions:,}m" in total["reason"], code
+    assert "E43B" in corporate["reason"]
+    assert f"£{series['E43B']:,}m" in corporate["reason"]
+
+    # The household row binds E44N, the households sector alone, and its note
+    # says so (it said households_and_npish).
+    contract = {
+        target["target_id"]: target
+        for target in resource("uk_population_targets.json")["targets"]
+    }
+    household = contract["ons.land.household_land_value"]
+    assert household["ledger_selector"]["source_concept"] == "ons.e44n"
+    note = household["bindings"]["policyengine"]["notes"]
+    assert "households sector (ONS E44N, households alone" in note
+    assert "households_and_npish" not in note
+    assert "Held as a measured diagnostic" not in note
+    # The two held rows' notes record the hold, as the other held rows' do.
+    for name in ("ons.land.corporate_land_value", "ons.land.land_value"):
+        held = contract[name]["bindings"]["policyengine"]["notes"]
+        assert (
+            "Held as a measured diagnostic (calibration_measure_exclusions.json, "
+            "María's ruling of 2026-11-06, microcosm#1521 workstream 2)"
+        ) in held, name
+
+
+def test_the_two_land_diagnostics_leave_the_solve_but_stay_on_the_compiled_register():
+    """The packaged register's two land entries take their rows out of the
+    national solve and keep them on the compiled register (the #931 move,
+    María's ruling of 2026-11-06). No build step reports a held row's
+    estimate; a tool that scores the un-excluded register, such as
+    tools/evaluate_uk_incumbent_surface.py, measures them.
+
+    The test applies the register's land entries to the compiled rows as both
+    target loaders (load_uk_national_target_inputs and
+    load_uk_full_target_inputs) apply the register to the reconciled register,
+    without calling either: the solve surface loses the corporate and
+    total-economy rows, the run's exclusion receipt carries their review, and
+    the compiled register kept beside the solve surface (the band-edge
+    register; a national run writes it as national_contract_registry.json)
+    still holds all three. So the national problem binds the household row as
+    the ons_land family's only row, with the family's whole share of the
+    objective, while the compiled register materializes and scores the other
+    two on the same frame. A bound row of another family (obr.tv_licence_fee)
+    stands beside them and keeps its share. Synthetic weights and values.
+    """
+
+    from datetime import date
+
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime.graph_national import encode_uk_national_problem
+    from microcosm.build.uk_runtime.ledger_surface import (
+        _validate_band_edge_registry,
+    )
+    from microcosm.build.uk_runtime.ledger_targets import (
+        materialize_uk_ledger_targets,
+    )
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+    from microcosm.build.uk_runtime.national_doctrine import (
+        uk_national_target_loss_weights,
+    )
+    from microcosm.build.uk_runtime.national_frame import uk_national_frame
+    from microcosm.calibrate import score_targets
+    from microcosm.calibrate.artifacts import decode_problem
+    from microcosm.frame import WeightKind
+
+    land = (
+        "ons.land.corporate_land_value",
+        "ons.land.household_land_value",
+        "ons.land.land_value",
+    )
+    other = "obr.tv_licence_fee"
+    references = {
+        reference.name: reference
+        for reference in load_country_spec("uk").target_references
+    }
+    # The three committed land references and one bound row of another
+    # family, compiled with stand-in values.
+    compiled = TargetRegistry(
+        [
+            TargetSpec(
+                name=name,
+                entity=references[name].entity,
+                measure=references[name].measure,
+                value=1_000.0,
+                source="test",
+                family=references[name].family,
+                period=references[name].period,
+                metadata=dict(references[name].metadata),
+            )
+            for name in (*land, other)
+        ],
+        country="uk",
+    )
+    entries = tuple(
+        entry
+        for entry in load_uk_calibration_measure_exclusions()
+        if entry["name"] in land
+    )
+    evaluated_on = max(date.fromisoformat(entry["approved_on"]) for entry in entries)
+    approved, receipt = apply_uk_calibration_measure_exclusions(
+        compiled, entries, now=evaluated_on
+    )
+    assert [spec.name for spec in approved.specs] == [
+        "ons.land.household_land_value",
+        other,
+    ]
+    assert receipt == {
+        entry["name"]: {
+            **{field: value for field, value in entry.items() if field != "name"},
+            "evaluated_on": evaluated_on.isoformat(),
+        }
+        for entry in entries
+    }
+    assert sorted(receipt) == ["ons.land.corporate_land_value", "ons.land.land_value"]
+    # The compiled register is the solve surface plus the receipt, as both
+    # loaders require before the solve.
+    _validate_band_edge_registry(
+        register_registry=approved,
+        band_edge_registry=compiled,
+        exclusion_receipt=receipt,
+    )
+
+    ids = np.arange(4, dtype="int64")
+    weights = np.array([10.0, 20.0, 30.0, 40.0])
+    household_land = np.array([100.0, 200.0, 0.0, 50.0])
+    corporate_land = np.array([5.0, 0.0, 15.0, 30.0])
+    tv_licence = np.array([170.0, 170.0, 0.0, 170.0])
+    frame = uk_national_frame(
+        person=pd.DataFrame(
+            {
+                "person_id": ids,
+                "person_benunit_id": ids,
+                "person_household_id": ids,
+            }
+        ),
+        benunit=pd.DataFrame({"benunit_id": ids}),
+        household=pd.DataFrame(
+            {
+                "household_id": ids,
+                "source_household_id": ids,
+                "region": "LONDON",
+                "household_weight": weights,
+                "household_land_value": household_land,
+                "corporate_land_value": corporate_land,
+                "land_value": household_land + corporate_land,
+                "tv_licence": tv_licence,
+            }
+        ),
+        time_period="2025",
+        weight_kind=WeightKind.DESIGN,
+    )
+
+    # Not fitted: the national problem holds the household row as the only
+    # land row and binds the receipt and the compiled register beside it.
+    problem = decode_problem(
+        encode_uk_national_problem(
+            frame,
+            national_registry=approved,
+            band_edge_registry=compiled,
+            period=2025,
+            doctrine={
+                "target_weight_rule": "family_equal",
+                "target_loss_cap": 10.0,
+                "max_weight_ratio": 10.0,
+                "l0_lambda": 0.0,
+                "mass_rule": "free",
+                "scale_rule": "default_target_loss_scales",
+            },
+            measure_exclusions=receipt,
+            resolver_factory=None,
+        )
+    )
+    assert problem.problem.names == (
+        "ons.land.household_land_value@2025",
+        f"{other}@2025",
+    )
+    np.testing.assert_array_equal(
+        problem.problem.matrix.toarray(), [household_land, tv_licence]
+    )
+    assert problem.bindings["measure_exclusions"] == receipt
+    assert problem.bindings["register_sha256"] == approved.version
+    assert problem.bindings["band_edge_register_sha256"] == compiled.version
+    # family_equal splits each family's equal share over its bound rows, so the
+    # household row, now the ons_land family's only one, carries the whole
+    # share: three times its weight beside the other two land rows. The other
+    # family's row keeps its weight.
+    beside = dict(
+        zip(
+            [spec.name for spec in compiled.specs],
+            uk_national_target_loss_weights(
+                [spec.family for spec in compiled.specs], rule="family_equal"
+            ),
+            strict=True,
+        )
+    )
+    assert problem.bindings["target_loss_weights"] == pytest.approx(
+        [3 * beside["ons.land.household_land_value"], beside[other]]
+    )
+    assert problem.bindings["target_loss_weights"] == pytest.approx([0.5, 0.5])
+
+    # Scoreable: the compiled register materializes on the same frame, and
+    # scoring it, as a tool that scores the un-excluded register does, gives
+    # every row, the two held land rows included, its weighted estimate.
+    adapter = CalibrationFrameAdapter(frame)
+    materialized = materialize_uk_ledger_targets(
+        adapter, compiled, period=2025, band_edge_registry=compiled
+    )
+    assert materialized.skipped == ()
+    scored = score_targets(adapter.prepared_frame(), compiled.to_target_set())
+    assert {row.name: row.final_estimate for row in scored.diagnostics} == (
+        pytest.approx(
+            {
+                "ons.land.corporate_land_value@2025": weights @ corporate_land,
+                "ons.land.household_land_value@2025": weights @ household_land,
+                "ons.land.land_value@2025": weights @ (household_land + corporate_land),
+                f"{other}@2025": weights @ tv_licence,
+            }
+        )
+    )
 
 
 def test_measure_resolver_direct_and_scratch_receipts(monkeypatch, tmp_path: Path):
@@ -1963,6 +2269,304 @@ def test_resolver_writes_the_scaled_engine_frame_and_records_the_scale(
         )
 
 
+def _block_pool_shares(scale=4.0, **overrides):
+    from microcosm.frame.adapters.engine_population import PoolShare
+    from microcosm.frame.adapters.policyengine_uk_population import (
+        UK_ENGINE_POPULATION,
+    )
+
+    shares = {
+        formula: PoolShare(
+            formula=formula,
+            key_variable=key,
+            block_key_sum=1.0e6,
+            pool_key_sum=4.2e6,
+            weight_scale=scale,
+        )
+        for formula, key in UK_ENGINE_POPULATION.corrected.items()
+    }
+    shares.update(overrides)
+    return shares
+
+
+def _fake_engine_resolver(monkeypatch, tmp_path, *, year=2025, **kwargs):
+    stub_scratch_engine_window(monkeypatch)
+
+    class FakeMicrosimulation:
+        def __init__(self, *, dataset):
+            self.tax_benefit_system = SimpleNamespace(variables={})
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_uk",
+        SimpleNamespace(__version__="9.9.9", Microsimulation=FakeMicrosimulation),
+    )
+    monkeypatch.setattr(
+        measure_simulation, "write_uk_national_frame", lambda frame, path: path
+    )
+    monkeypatch.setattr(
+        measure_simulation, "validate_uc_claimant_input", lambda *args, **kw: None
+    )
+    return UKMeasureResolver(
+        simulation_source=None,
+        scratch_dir=tmp_path,
+        year=year,
+        frame=_tiny_national_frame([250.0, 125.0]),
+        **kwargs,
+    )
+
+
+def test_pool_shares_need_scratch_mode_and_one_blocks_shares(monkeypatch, tmp_path):
+    """An engine block's pool shares cover exactly the declared share formulas
+    over their keys, at the block's own weight scale, and need a scratch
+    export: a direct H5 is no block of a pool (microcosm#931)."""
+    from microcosm.frame.adapters.engine_population import PoolShare
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_uk",
+        SimpleNamespace(__version__="9.9.9", Microsimulation=lambda *, dataset: None),
+    )
+    with pytest.raises(ValueError, match="pool shares need scratch-mode"):
+        UKMeasureResolver(
+            simulation_source=tmp_path / "input.h5",
+            scratch_dir=tmp_path,
+            year=2025,
+            frame=FrameStub(),
+            engine_pool_shares=_block_pool_shares(scale=1.0),
+        )
+    shares = _block_pool_shares()
+    shares.pop("consumption_shareholding")
+    with pytest.raises(ValueError, match="must cover exactly"):
+        _fake_engine_resolver(
+            monkeypatch, tmp_path, engine_weight_scale=4.0, engine_pool_shares=shares
+        )
+    with pytest.raises(ValueError, match="engine weight scale"):
+        _fake_engine_resolver(
+            monkeypatch,
+            tmp_path,
+            engine_weight_scale=2.0,
+            engine_pool_shares=_block_pool_shares(),
+        )
+    misdeclared = _block_pool_shares(
+        shareholding=PoolShare(
+            formula="shareholding",
+            key_variable="consumption",
+            block_key_sum=1.0,
+            pool_key_sum=2.0,
+            weight_scale=4.0,
+        )
+    )
+    with pytest.raises(ValueError, match="not over corporate_sector_wealth"):
+        _fake_engine_resolver(
+            monkeypatch,
+            tmp_path,
+            engine_weight_scale=4.0,
+            engine_pool_shares=misdeclared,
+        )
+
+
+def test_an_engine_the_declaration_no_longer_matches_is_recorded_not_corrected(
+    monkeypatch, tmp_path
+):
+    """The measure pass records (María's ruling of 2026-11-06): an engine the
+    UK declaration does not validate against leaves the block uncorrected and
+    unjudged, says why, and raises nothing."""
+    resolver = _fake_engine_resolver(
+        monkeypatch,
+        tmp_path,
+        engine_weight_scale=4.0,
+        engine_pool_shares=_block_pool_shares(),
+    )
+    resolver.close_engine_block()
+    receipt = resolver.receipt()
+    shares = receipt["engine_pool_shares"]
+    assert shares["declaration_valid"] is False
+    assert shares["applied"] is False
+    assert shares["key_sums_verified"] is False
+    assert shares["siblings_match"] is None
+    assert shares["periods"] == ["2024", "2025"]
+    assert shares["corrections"] == {
+        formula: pytest.approx(4.0 * 1.0e6 / 4.2e6) for formula in shares["formulas"]
+    }
+    assert len(shares["refusals"]) == 1
+    assert "no longer matches the installed engine" in shares["refusals"][0]
+    assert "engine_population_reach" not in receipt
+
+
+@pytest.mark.parametrize("year", [2025, 2026])
+def test_only_an_engine_block_records_its_correction(monkeypatch, tmp_path, year):
+    """A resolver that is no engine block (the national line, scoring, tools)
+    keeps its receipt's keys, and the position window does not apply to it,
+    in a rebalancing year too (microcosm#931)."""
+    resolver = _fake_engine_resolver(
+        monkeypatch, tmp_path, year=year, engine_weight_scale=4.0
+    )
+    resolver.close_engine_block()
+    receipt = resolver.receipt()
+    assert "engine_pool_shares" not in receipt
+    assert "engine_population_reach" not in receipt
+    resolver._note_engine_request("household_income_decile")
+    assert resolver._engine_pool_block is None
+
+
+def test_an_engine_block_refuses_a_sibling_that_moves_what_its_correction_reads(
+    monkeypatch, tmp_path
+):
+    resolver = _fake_engine_resolver(
+        monkeypatch,
+        tmp_path,
+        engine_weight_scale=4.0,
+        engine_pool_shares=_block_pool_shares(),
+    )
+    for zeroed, folded in (
+        ("corporate_wealth", None),
+        ("salary_sacrifice", "household_weight"),
+        ("transport_consumption", None),
+    ):
+        with pytest.raises(ValueError, match="pool-share correction reads"):
+            resolver._counterfactual_simulation(zeroed, folded)
+    monkeypatch.setattr(
+        measure_simulation,
+        "_ANNUAL_INCOME_HELD_VARIABLES",
+        (*measure_simulation._ANNUAL_INCOME_HELD_VARIABLES, "private_pension_wealth"),
+    )
+    with pytest.raises(ValueError, match="annual-income simulation would set"):
+        resolver._annual_income_simulation()
+    # Outside an engine block nothing is refused for it.
+    plain = _fake_engine_resolver(monkeypatch, tmp_path, engine_weight_scale=4.0)
+    plain._refuse_pool_share_substitution(["corporate_wealth"], "a counterfactual")
+
+
+def test_an_engine_blocks_siblings_are_built_inside_the_year_window(
+    monkeypatch, tmp_path
+):
+    """An engine block's later simulations (its annual-income and
+    counterfactual siblings) come from the block's wrapped factory, built
+    inside the scratch engine's rebalancing cut at the resolver's year
+    (microcosm#931 with microcosm#1615)."""
+
+    from contextlib import contextmanager
+
+    resolver = _fake_engine_resolver(
+        monkeypatch,
+        tmp_path,
+        engine_weight_scale=4.0,
+        engine_pool_shares=_block_pool_shares(),
+    )
+    cuts = []
+
+    @contextmanager
+    def cut(end_year):
+        cuts.append(int(end_year))
+        yield range(0)
+
+    monkeypatch.setattr(measure_simulation, "uk_rebalancing_years_through", cut)
+    block = resolver._engine_pool_block
+    before = len(block.siblings)
+    resolver._new_simulation()
+    assert cuts == [2025]
+    assert len(block.siblings) == before + 1
+
+
+@pytest.mark.parametrize(
+    ("year", "periods"), [(2025, (2024, 2025)), (2026, (2024, 2025, 2026))]
+)
+def test_an_engine_block_computes_at_no_dated_year_after_the_resolvers(
+    monkeypatch, tmp_path, year, periods
+):
+    """A contract target dated after the resolver's year gives its engine
+    block no period: the scratch engine holds no later year and the measure
+    is refused before it is computed (microcosm#1615), so the block neither
+    checks the engine's growth nor sets the pool's shares there
+    (microcosm#931). Every dated year up to the resolver's stays a period.
+    The stand-in engine matches no declaration, so the block corrects
+    nothing; its periods are still the years it would correct at."""
+
+    dated = {
+        "cgt_2025_gains": 2025,
+        "cgt_2026_tax": 2026,
+        "company_car_benefit_2027": 2027,
+    }
+    monkeypatch.setattr(
+        measure_simulation,
+        "_uk_contract_targets",
+        lambda: {
+            name: {
+                "bindings": {
+                    "policyengine": {
+                        "value_variable": name,
+                        "measurement_period": measured,
+                    }
+                }
+            }
+            for name, measured in dated.items()
+        },
+    )
+    resolver = _fake_engine_resolver(
+        monkeypatch,
+        tmp_path,
+        year=year,
+        engine_weight_scale=4.0,
+        engine_pool_shares=_block_pool_shares(),
+    )
+    assert resolver._engine_pool_block.periods == periods
+    receipt = resolver.receipt()["engine_pool_shares"]
+    assert receipt["periods"] == [str(period) for period in periods]
+    later = [name for name, measured in dated.items() if measured > year]
+    assert later
+    for name in later:
+        with pytest.raises(ValueError, match=f"holds no year after {year}"):
+            resolver.compute("person", name)
+
+
+def test_the_other_spells_factor_is_the_engines_growth_parameters(
+    monkeypatch, tmp_path
+):
+    """The factor the other spells grow by is the product of the engine's own
+    rates in the input's growth series over the years after the dataset's,
+    not a statistic of whichever block ran (microcosm#931); the engine's rows
+    must agree with it."""
+
+    rates = {2023: 0.06, 2024: 0.04, 2025: 0.03}
+    then = np.array([100.0, 0.0, 50.0])
+    factor = (1 + rates[2023]) * (1 + rates[2024]) * (1 + rates[2025])
+    arrays = {2022: then, 2025: then * factor * (1 + 4e-6)}
+    resolver = UKMeasureResolver.__new__(UKMeasureResolver)
+    resolver.year = 2025
+    resolver.frame = SimpleNamespace(metadata={"time_period": "2022"})
+    resolver._annual_income_factors = {}
+    read = []
+
+    def get_child(path):
+        read.append(path)
+        return lambda year: rates[int(year)]
+
+    resolver.simulation = SimpleNamespace(
+        tax_benefit_system=SimpleNamespace(
+            parameters=SimpleNamespace(get_child=get_child)
+        ),
+        calculate=lambda name, year: arrays[int(year)],
+    )
+    # Every carrier is off the parameter by 4e-6, inside the tolerance: the
+    # factor is the parameter, which a median of the rows would not be.
+    assert resolver._engine_projection_factor("employment_income_before_lsr") == (
+        pytest.approx(factor, rel=1e-15)
+    )
+    assert read == ["gov.economic_assumptions.yoy_growth.obr.average_earnings"]
+    assert resolver._annual_income_factors == {
+        "employment_income_before_lsr": pytest.approx(factor, rel=1e-15)
+    }
+    arrays[2025] = then * factor * (1 + 2e-5)
+    with pytest.raises(ValueError, match="by one factor"):
+        resolver._engine_projection_factor("self_employment_income")
+    with pytest.raises(ValueError, match="No engine growth series"):
+        resolver._engine_projection_factor("private_pension_income")
+    resolver.year = 2021
+    with pytest.raises(ValueError, match="cannot be carried back"):
+        resolver._engine_projection_factor("employment_income_before_lsr")
+
+
 def _bus_frame() -> FrameStub:
     """Three households: North East, London and Wales, with NTS trips."""
 
@@ -2485,6 +3089,21 @@ class _AnnualFrameStub(FrameStub):
             self._tables["person"][column] = values
 
 
+class _AnnualGrowthParameters:
+    """The stub engine's parameters: only the growth series its projection
+    carries pay and profit by (no dated tree, so no bus pricing)."""
+
+    def __init__(self, engine):
+        self._engine = engine
+
+    def get_child(self, path):
+        variable = self._engine.growth_series[path]
+        return lambda year: self._engine.uprating[variable] - 1.0
+
+    def __call__(self, period):
+        raise AttributeError("the stub engine carries no dated parameters")
+
+
 class _AnnualSimulation:
     """A stub engine that uprates stored inputs and taxes total income."""
 
@@ -2496,6 +3115,17 @@ class _AnnualSimulation:
         "jsa_contrib_reported": 1.02,
         "esa_contrib_reported": 1.02,
         "incapacity_benefit_reported": 1.02,
+    }
+    #: The growth series the stub's projection carries pay and profit by, as
+    #: policyengine-uk's parameters hold them: the other spells grow by the
+    #: series' rate (microcosm#931).
+    growth_series = {
+        "gov.economic_assumptions.yoy_growth.obr.average_earnings": (
+            "employment_income_before_lsr"
+        ),
+        "gov.economic_assumptions.yoy_growth.obr.per_capita.mixed_income": (
+            "self_employment_income"
+        ),
     }
     extra_inputs: dict = {}
 
@@ -2521,6 +3151,7 @@ class _AnnualSimulation:
             "carer_support_payment",
             "scottish_carer_supplement",
             "total_income",
+            "adjusted_net_income",
             "income_tax",
             "income_tax_before_winter_fuel_payment_charge",
             "basic_rate_savings_income",
@@ -2539,7 +3170,9 @@ class _AnnualSimulation:
         variables["tax_band"] = SimpleNamespace(
             entity=SimpleNamespace(key="person"), value_type=str
         )
-        self.tax_benefit_system = SimpleNamespace(variables=variables)
+        self.tax_benefit_system = SimpleNamespace(
+            variables=variables, parameters=_AnnualGrowthParameters(type(self))
+        )
 
     def set_input(self, variable, year, values):
         self.stored[(variable, int(year))] = np.asarray(values, dtype=float)
@@ -2594,6 +3227,9 @@ class _AnnualSimulation:
             )
         )
         if variable == "total_income":
+            return total
+        if variable == "adjusted_net_income":
+            # No pension contributions or Gift Aid in the stub: ANI is total.
             return total
         # No stub person passes the Winter Fuel Payment charge's income test.
         if variable in ("income_tax", "income_tax_before_winter_fuel_payment_charge"):
@@ -2671,6 +3307,9 @@ def test_annual_measures_read_each_persons_year(monkeypatch, tmp_path):
     np.testing.assert_allclose(total, annual_total)
     tax, _ = resolver.compute("person", "income_tax_annual")
     np.testing.assert_allclose(tax, 0.2 * np.maximum(annual_total - 12_570.0, 0.0))
+    # CenTax's parent cells read the year's ANI (microcosm#1399).
+    ani, _ = resolver.compute("person", "adjusted_net_income_annual")
+    np.testing.assert_allclose(ani, annual_total)
     band, _ = resolver.compute("person", "tax_band_annual")
     assert list(band) == ["BASIC", "BASIC", "BASIC"]
     # The current measures are untouched, and one annual simulation serves all.
@@ -2821,3 +3460,204 @@ def test_no_committed_exclusion_is_about_to_lapse():
         f"{earliest.isoformat()}, in {days_left} day(s); every UK national "
         "refuses them from the next day."
     )
+
+
+# CenTax's parent cells (microcosm#1399): the parent of an age-eligible 3- or
+# 4-year-old, and employment as the year's main income source.
+
+
+def _centax_parent_simulation() -> SimulationStub:
+    # Person 1 is an adult in unit 10 with person 2, a DfE-age-3 child before
+    # school all year; person 3 is a DfE-age-4 child in reception for two
+    # terms, alone in unit 20, so it has no adult to mark.
+    simulation = _spring_term_simulation()
+    simulation.values["is_hbai_dependent_child"] = (
+        "person",
+        np.array([False, True, True]),
+    )
+    # The engine declares country on the household; the stub serves it at
+    # person grain, which the resolver reads natively.
+    simulation.values["country"] = ("person", np.array(["ENGLAND"] * 3))
+    return SimulationStub(simulation.values)
+
+
+def test_the_centax_parent_measure_marks_the_adults_of_eligible_units():
+    from microcosm.build.uk_runtime.centax_childcare_parents import (
+        CENTAX_EMPLOYEE_MAIN_SOURCE,
+        CENTAX_PARENT_OF_ELIGIBLE_3_4,
+    )
+
+    frame, simulation = FrameStub(), _centax_parent_simulation()
+    values, route = compute_uk_measure_input(
+        frame, simulation, "person", CENTAX_PARENT_OF_ELIGIBLE_3_4, 2025
+    )
+    assert values.tolist() == [1.0, 0.0, 0.0]
+    assert route == f"engine_terms_and_benunit_roles:{CENTAX_PARENT_OF_ELIGIBLE_3_4}"
+    with pytest.raises(KeyError, match="person-only"):
+        compute_uk_measure_input(
+            frame, simulation, "household", CENTAX_PARENT_OF_ELIGIBLE_3_4, 2025
+        )
+    # The main-source measure needs the annual measures, so only the resolver
+    # computes it.
+    with pytest.raises(KeyError, match="UKMeasureResolver"):
+        compute_uk_measure_input(
+            frame, simulation, "person", CENTAX_EMPLOYEE_MAIN_SOURCE, 2025
+        )
+
+
+def test_the_resolver_routes_the_centax_parent_measure_to_people(
+    monkeypatch, tmp_path: Path
+):
+    from microcosm.build.uk_runtime.centax_childcare_parents import (
+        CENTAX_PARENT_OF_ELIGIBLE_3_4,
+    )
+
+    resolver = _resolver_over(_centax_parent_simulation(), monkeypatch, tmp_path)
+    assert resolver.entity_for(CENTAX_PARENT_OF_ELIGIBLE_3_4) == "person"
+    assert resolver.knows("person", CENTAX_PARENT_OF_ELIGIBLE_3_4)
+    assert not resolver.knows("household", CENTAX_PARENT_OF_ELIGIBLE_3_4)
+    partial = _centax_parent_simulation()
+    del partial.tax_benefit_system.variables["is_hbai_dependent_child"]
+    resolver = _resolver_over(partial, monkeypatch, tmp_path)
+    assert not resolver.knows("person", CENTAX_PARENT_OF_ELIGIBLE_3_4)
+
+
+@pytest.mark.parametrize(
+    "column",
+    ["centax_parent_of_eligible_3_4_year_old", "centax_employment_main_income_source"],
+)
+def test_a_persisted_centax_column_is_refused(monkeypatch, tmp_path: Path, column):
+    frame = FrameStub()
+    frame._tables["person"][column] = [1.0, 0.0, 0.0]
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_uk",
+        SimpleNamespace(__version__="9.9.9", Microsimulation=lambda *, dataset: None),
+    )
+    with pytest.raises(ValueError, match="must not be persisted"):
+        UKMeasureResolver(
+            simulation_source=tmp_path / "input.h5",
+            scratch_dir=tmp_path,
+            year=2025,
+            frame=frame,
+        )
+
+
+class _CenTaxAnnualSimulation(_AnnualSimulation):
+    """The annual stub with the year's unearned income and remaining benefits."""
+
+    unearned = {
+        "property_income": np.array([0.0, 0.0, 20_000.0]),
+        "dividend_income": np.array([1_000.0, 12_000.0, 0.0]),
+        "savings_interest_income": np.array([0.0, 0.0, 0.0]),
+        "other_investment_income": np.array([0.0, 0.0, 0.0]),
+        "taxable_miscellaneous_income": np.array([0.0, 0.0, 0.0]),
+        "incapacity_benefit": np.array([0.0, 0.0, 0.0]),
+        "widowed_parents_allowance": np.array([0.0, 0.0, 0.0]),
+    }
+
+    def __init__(self, *, dataset):
+        super().__init__(dataset=dataset)
+        for name, values in self.unearned.items():
+            self.stored[(name, 2025)] = values
+            self.tax_benefit_system.variables[name] = SimpleNamespace(
+                entity=SimpleNamespace(key="person"), value_type=float
+            )
+
+
+def test_the_main_source_measure_compares_the_years_sources(monkeypatch, tmp_path):
+    from microcosm.build.uk_runtime.centax_childcare_parents import (
+        CENTAX_EMPLOYEE_MAIN_SOURCE,
+    )
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_uk",
+        SimpleNamespace(__version__="9.9.9", Microsimulation=_CenTaxAnnualSimulation),
+    )
+    resolver = UKMeasureResolver(
+        simulation_source=tmp_path / "input.h5",
+        scratch_dir=tmp_path,
+        year=2025,
+        frame=_AnnualFrameStub(),
+    )
+    assert resolver.entity_for(CENTAX_EMPLOYEE_MAIN_SOURCE) == "person"
+    assert resolver.knows("person", CENTAX_EMPLOYEE_MAIN_SOURCE)
+    assert not resolver.knows("household", CENTAX_EMPLOYEE_MAIN_SOURCE)
+    employee, route = resolver.compute("person", CENTAX_EMPLOYEE_MAIN_SOURCE)
+    # Person 1's pay and company car benefit are the largest source; person 2's
+    # year's pay (9,450) is below its dividends, and person 3's pay and car
+    # benefit (12,500) below its rents.
+    assert employee.tolist() == [1.0, 0.0, 0.0]
+    assert route.startswith(
+        "annual_income_sources:employment_income_with_benefits_in_kind_annual,"
+    )
+
+
+class _CenTaxInvestorSimulation(_CenTaxAnnualSimulation):
+    """Person 1's other investment income (SPI ``OTHERINV``) outranks its pay."""
+
+    unearned = {
+        **_CenTaxAnnualSimulation.unearned,
+        "other_investment_income": np.array([100_000.0, 0.0, 0.0]),
+    }
+
+
+def test_the_main_source_measure_reads_other_investment_income(monkeypatch, tmp_path):
+    from microcosm.build.uk_runtime.centax_childcare_parents import (
+        CENTAX_EMPLOYEE_MAIN_SOURCE,
+    )
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_uk",
+        SimpleNamespace(__version__="9.9.9", Microsimulation=_CenTaxInvestorSimulation),
+    )
+    resolver = UKMeasureResolver(
+        simulation_source=tmp_path / "input.h5",
+        scratch_dir=tmp_path,
+        year=2025,
+        frame=_AnnualFrameStub(),
+    )
+    employee, route = resolver.compute("person", CENTAX_EMPLOYEE_MAIN_SOURCE)
+    # Person 1's year's pay and car benefit (34,500) are below its 100,000 of
+    # other investment income, so it is not an employee.
+    assert employee.tolist() == [0.0, 0.0, 0.0]
+    assert "other_investment_income" in route.split(":", 1)[1].split(",")
+
+
+class _CenTaxClaimantSimulation(_CenTaxAnnualSimulation):
+    """Person 2 drew contributory ESA for a quarter of the year, and has no dividends."""
+
+    unearned = {
+        **_CenTaxAnnualSimulation.unearned,
+        "dividend_income": np.array([1_000.0, 0.0, 0.0]),
+    }
+
+    def __init__(self, *, dataset):
+        super().__init__(dataset=dataset)
+        self.stored[("esa_contrib_reported", 2024)] = np.array([0.0, 9_500.0, 0.0])
+
+
+def test_the_main_source_measure_reads_the_years_contributory_benefits(
+    monkeypatch, tmp_path
+):
+    from microcosm.build.uk_runtime.centax_childcare_parents import (
+        CENTAX_EMPLOYEE_MAIN_SOURCE,
+    )
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_uk",
+        SimpleNamespace(__version__="9.9.9", Microsimulation=_CenTaxClaimantSimulation),
+    )
+    resolver = UKMeasureResolver(
+        simulation_source=tmp_path / "input.h5",
+        scratch_dir=tmp_path,
+        year=2025,
+        frame=_AnnualFrameStub(),
+    )
+    employee, _route = resolver.compute("person", CENTAX_EMPLOYEE_MAIN_SOURCE)
+    # Person 2's current ESA (9,690) is above its year's pay (9,450), but it was
+    # paid for a quarter of the year (2,422.50), so pay is its main source.
+    assert employee.tolist() == [1.0, 1.0, 0.0]

@@ -26,12 +26,12 @@ milestone the plan assigns it to, and the
 [enforcement timeline](#enforcement-timeline) records how far each milestone
 had got by that date.
 
-The ruling set 2026-11-06 for publishing to start refusing. On 2026-11-12 both
-publication commands, `microcosm-publish-release-build` and the tagged
-publisher `microcosm-publish-release`, refuse a build that fails today's C1
-(`validate_release_dir`, or its evidence sibling) or that recorded staging it
-never delivered (today's C3, `publication_refusal`). Max decides when the
-version-1 refusals of C1 to C4 start.
+The ruling set 2026-11-06 for publishing to start refusing. The publication
+command, `microcosm-publish-release-build`, refuses a build that fails today's
+C1 (`validate_release_dir`, or its evidence sibling) or that recorded staging
+it never delivered (today's C3, `publication_refusal`). On 2026-11-12 the
+tagged publisher `microcosm-publish-release`, since removed, refused them too.
+Max decides when the version-1 refusals of C1 to C4 start.
 
 This document replaces `docs/us-uk-release-path.md`, a planning snapshot that
 never reached main. The snapshot's last version (363a9033b, 2026-09-15) lives
@@ -54,7 +54,8 @@ candidate bytes (C1's digest bindings).
   `microcosm-publish-release-build` publishes a build, and only that command
   makes one current (`--promote`, or `--make-current` at publication). Since
   microcosm#1571 merged on 2026-11-11, the UK national, dense and local-area
-  releases and the five US releases publish only this way.
+  releases and the US releases publish only this way (six since
+  microcosm#922 added `microcosm-us-2024-local-annual`).
 - **One registry.** `microcosm.data.registry` names every file any consumer
   serves, and policyengine.py's bundle mirrors it.
 - **Publishing refuses** any release that does not conform (from 2026-11-06, in
@@ -105,8 +106,8 @@ changed what the registry names and how the loader reaches it:
 - For every entry, the loader (`_resolve_certified_release`) reads the
   repository's `releases.json` and loads the release's current build, or a
   listed build that `build=` pins, from `releases/<release>/<build>/`. It
-  follows the entry's pointer file (`latest.json` or `latest-national.json`)
-  only where the repository has no `releases.json`.
+  refuses a repository without `releases.json` and reads no pointer file
+  (microcosm#1794).
 - The registry names no entry for the other four US releases or for any UK
   local-area release, so `microcosm.data.load` reaches none of them.
 - The US tools now write builds of standing releases. The fiscal-refresh tool
@@ -125,7 +126,7 @@ repository.
 | --- | --- | --- | --- | --- |
 | C1 | Release manifest and certification | The release directory's files, both manifests, and a certification that the certifier composes from gate-battery reports | `validate_release_dir` (`microcosm/data/contract.py`), which `prepare_build_folder_release` runs before every build-folder publication; a build of `microcosm-us-2024-evidence` answers to `validate_evidence_release_dir` instead | `v1/c1/` |
 | C2 | Loader compatibility | One rule admitting a model and Core version against a release | `microcosm.data.loader` and policyengine.py, separately | none |
-| C3 | Staging telemetry and run outcome | How a build records and delivers its end | `publication_refusal` (`microcosm/data/publish_cli.py`), through `_staging_undelivered`, in both publication commands | the staging fixtures |
+| C3 | Staging telemetry and run outcome | How a build records and delivers its end | `publication_refusal` (`microcosm/data/release.py`), through `_staging_undelivered`, in `microcosm-publish-release-build` | the staging fixtures |
 | C4 | Logbook | One durable row per terminal build attempt | nothing at publication | none |
 | C5 | Publish and registry | The build-folder layout, `releases.json`, release names and the registry | `microcosm-publish-release-build` (`publish_release_build` and `promote_release_build` in `microcosm.build.release_publication`), `prepare_build_folder_release`, `publishes_to_build_folder`, the emitter's release writer, `parse_releases_record` and `microcosm.data.registry` | `v1/c5/` |
 
@@ -139,8 +140,7 @@ command that publishes a build runs it, or its evidence-tier sibling
 `microcosm-publish-release-build` runs it through
 `prepare_build_folder_release` for every build it publishes except a build of
 `microcosm-us-2024-evidence`, which answers to the evidence contract instead.
-Before it validates anything, the tagged publisher's `prepare_release` refuses
-any release that publishes into build folders. Promotion
+No other command publishes a build. Promotion
 (`microcosm-publish-release-build --promote`, through `promote_release_build`)
 uploads no file and runs no contract: it reads the release and the build that
 the local release manifest names.
@@ -148,13 +148,15 @@ the local release manifest names.
 The validator reads the release's name from the directory. For a release that
 publishes each build into its own folder, the directory carries the release's
 name, such as `microcosm-us-2024-national`. `publishes_to_build_folder` lists
-those releases: the UK national, dense and local-area releases and the five US
-releases in `US_RELEASES`. For a build in the tagged layout the directory
+those releases: the UK national, dense and local-area releases, the six US
+releases in `US_RELEASES` and BE's two releases in `BE_RELEASES`. For a build
+in the tagged layout the directory
 carries the build id, such as `populace-us-2024-<sha>-<date>`. Before it
 dispatches, the validator refuses two kinds of misplaced build.
 `_refuse_misplaced_annual_years` refuses a build-folder build that declares
-annual years outside `microcosm-us-2024-annual`, and a build of that release
-that declares none. `_refuse_a_receipt_donor_that_is_not_an_enrichment`
+annual years outside the two annual releases (`US_ANNUAL_BASE_RELEASES`:
+`microcosm-us-2024-annual` and `microcosm-us-2024-local-annual`), and a build
+of either that declares none. `_refuse_a_receipt_donor_that_is_not_an_enrichment`
 refuses a build of `microcosm-us-2024-receipt-donor` that declares any release
 type but a source enrichment. The validator then dispatches in three steps:
 
@@ -171,17 +173,29 @@ type but a source enrichment. The validator then dispatches in three steps:
    build, or by build id and tag for a parent that kept only its tag. An absent
    `release_type`, or `calibration`, means a calibration build; the validator
    refuses any other value. When the manifest declares an annual-projection
-   extension, `validate_annual_projection_extension` checks it next.
+   extension, `validate_annual_projection_extension` checks it next. For a
+   build of `microcosm-us-2024-local-annual` it takes the local-area branch:
+   the base is a build of `microcosm-us-2024-local`, the release claims no
+   default dataset, the base-year H5 is the one microdata artifact that is
+   not a projected year, the projected years need not be consecutive, and
+   the H5s are read in their fixed-format layout through h5py.
 2. **Dataset role.** `dataset_role` is `national_default` (also when absent) or
    `non_default_local_area`. A local-area release goes to
    `_validate_local_area_release_dir`, or to `_validate_uk_dense_release_dir`
-   when its name is the UK dense release's.
+   when its name is the UK dense release's. A local-annual build is in the
+   local-area role: that validator accepts its base H5 plus one
+   `microcosm_us_<year>_acs_local.h5` per projected year in place of the one
+   microdata artifact, and holds the carried stored-input and SPM gates to
+   the base H5.
 3. **The release name.** Everything else keys on the directory name:
    - `required_release_files(release_id)` adds `us_source_coverage.json` for a
      US release, `terminal_gates.json` for a UK exact-k id
-     (`populace-uk-<year>-<tier>-k<N>`), and `release_certification.json` for
-     the literal `microcosm-uk-2024-25-national`. `is_us_release` decides the
-     first: it accepts the five `US_RELEASES` names and any `populace-us-`
+     (`populace-uk-<year>-<tier>-k<N>`), `release_certification.json` for
+     the literal `microcosm-uk-2024-25-national`, and the three files BE's
+     release contract adds (`source_coverage.json`, `demographics.json` and
+     `reform_validation.json`, which `BE_REQUIRED_RELEASE_FILES` lists) for
+     the two `BE_RELEASES` names (microcosm#1741). `is_us_release` decides the
+     first: it accepts the six `US_RELEASES` names and any `populace-us-`
      build id. For any other name `required_release_files` returns the three
      base files: `build_manifest.json`, `release_manifest.json` and
      `calibration_diagnostics.json`. The UK dense and local-area names are
@@ -237,6 +251,22 @@ carry:
     `release_artifact_role` fixes the role: `dataset` for the microdata,
     `calibration_weights` for the weights, and otherwise the artifact's key.
 
+  A build of a BE release (`BE_RELEASES`) runs on the Axiom rules engine and
+  EUROMOD, not on PolicyEngine packages (microcosm#1741). Its build manifest
+  need not record `runtime.policyengine-core`; it records instead, in
+  `engines`, each engine it ran on with the version of each package installed
+  for it (`packages`), the model it ran (`model`), or both, as BE's builds
+  published before the move do (`_check_be_engines`), in the local-area role
+  as in the national-default one. Its release manifest need not carry
+  `built_with_core_package`, `built_with_model_package` or
+  `compatible_core_packages`. A PolicyEngine record it does carry is checked
+  as above wherever the build's role checks it: the local-area contract checks
+  no `runtime` record for any build. It declares each file BE's release
+  contract adds as an artifact under its own key (`source_coverage`,
+  `demographics`, `reform_validation`), since a build folder's key is the
+  file's role and the emitter hands the demographics and the reform
+  validation to the collector by role (`_check_be_release_artifacts`).
+
   A new US build in a build folder declares exactly one microdata file, its
   release's (`US_RELEASE_DATASET_FILES`; `microcosm_us_2024.h5` for a national
   build); the validator holds no tagged `populace-us-` build to that name. An
@@ -254,9 +284,20 @@ national line's tagged `build_id` held the release's name and `attempt_id` and
 its top level. Each artifact carries its role. No artifact pins a revision,
 because `releases.json` and the folder locate a build's files. Both layouts
 carry `schema_version` 1, and `publishes_to_build_folder` tells them apart. A
-build that the switch tool (`microcosm.build.build_folder_switch`) moved from
-its tag also carries `migrated_from`, which names the tag, its commit and the
-SHA-256 of the manifest the tool rewrote.
+build that the one-time switch tool moved from its tag also carries
+`migrated_from`, which names the tag, its commit and the SHA-256 of the
+manifest the tool rewrote. The tool was removed once the US, UK and BE
+repositories had moved; its last version is in Git history at `d3b7f4b4a`. A
+build it moved from an untagged folder on `main` (BE's builds) carries
+instead the old folder, the commit that last changed it and that SHA-256. Its `artifacts`
+lists the files its folder holds, each with its `path`, `repo_id`, `role` and
+`sha256` but no `kind`, and `unpublished_artifacts` keeps, unchanged, the map
+the old manifest had, which declares files of the builder's output directory
+that were never published. Such a folder holds no dataset, so the release
+validator's build-folder checks (a `kind` on every artifact, a default dataset
+artifact) don't hold for it: it meets the emitter interface's checks and the
+collector's daily check that every listed file is in the folder and every
+file is listed, and nothing loads it as a dataset.
 
 Several writers produce the build-folder manifests on main. The UK national and
 dense assemblers build both dictionaries themselves and run
@@ -267,7 +308,7 @@ tagged-shape manifests in a directory named after the release and then call
 both manifests in place. The US annual assembler copies its base build's two
 manifests, changes `release` and `build` in both, drops `migrated_from`, and in
 the release manifest adds the annual metadata and an artifact for each file the
-projection adds. The switch tool rewrites the manifests of the builds it moves.
+projection adds. The switch tool rewrote the manifests of the builds it moved.
 
 The **certification** is UK-only. The validator requires
 `release_certification.json` of `microcosm-uk-2024-25-national`. Whatever its
@@ -308,23 +349,21 @@ Every country-specific check hangs off the release name. Two consequences
 follow, and `test_release_contract_keying.py` executes the id keying behind
 both:
 
-- **A new country fails open.** An NZ, BE or AM release, or a US release of
+- **A new country fails open.** An NZ or AM release, a BE name outside
+  `BE_RELEASES` such as `microcosm-be-2024-national`, or a US release of
   another vintage such as `microcosm-us-2025-national`, gets only the three
   base files and no model-package expectation: no certification, no source
   coverage, no `compatible_model_packages` check. It validates against the
   weakest contract by default.
 - **No other country can publish into a build folder.**
   `publishes_to_build_folder` names only the UK national, dense and local-area
-  releases and the five US releases. `microcosm-publish-release-build` refuses
+  releases, the six US releases and BE's two releases (microcosm#1741).
+  `microcosm-publish-release-build` refuses
   any other name, for publication and promotion alike: its `main` checks
   `publishes_to_build_folder` before anything else, and `build_folder_identity`
   refuses the same names inside `publish_release_build` and
-  `promote_release_build`. So only the tagged publisher accepts a new country's
-  release. `line_for_release_id` still knows only
-  `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-local-k<N>`. Its
-  remaining callers serve pointer files: `latest_line_release`, which the
-  loader's pointer reader calls, and `line_pointer_payload`, which no publisher
-  calls.
+  `promote_release_build`. So no command publishes a new country's release
+  until it joins `publishes_to_build_folder`.
 
 The registry also disagrees with the name about the year. The registry files
 the UK national release under `("uk", 2025, "compact")`, the UK 2025 default
@@ -337,7 +376,9 @@ release's name cannot match; microcosm#1144 reported the failure from a live
 run. On 2026-11-12 the test requires a release that the loader reads through
 `releases.json` to carry the registry entry's release name exactly, and
 requires a release that the loader reaches through a line pointer only to start
-with `microcosm-<country>-`.
+with `microcosm-<country>-`. Since microcosm#1794 the loader reaches no
+release through a pointer file, so the test requires the entry's release name
+for every entry.
 
 #### Version 1, planned for M3: dispatch on the declared country
 
@@ -392,7 +433,7 @@ C1 version 1 dispatches on what the manifest declares instead of on its name:
    comparisons in `contract.py` and 13 in `release.py`. `loader.py` holds
    none, and `compatibility_recertification.py`, `source_enrichment.py`,
    `annual_projections.py` and `build_folder_manifests.py` hold more.
-   `line_for_release_id` leaves with the pointer reader instead. A schema-2 US
+   `line_for_release_id` left with the pointer reader (microcosm#1794). A schema-2 US
    build then cannot skip the US checks by choosing another name.
 3. **Unknown countries fail closed.** The validator refuses them instead of
    falling back to the base set. The plan registers NZ before the switch to
@@ -445,8 +486,10 @@ The 2026-10-09 report's plan brings the US to this shape by adapter at M2: the
 fiscal-refresh tool declares its gates in `us/gates.json`, projects its own
 verdicts through the gate battery under `BlockingMode.MARKS_ARTIFACT`, and
 composes the certification from the projected reports. It projects; it does not
-re-evaluate. On 2026-11-12 neither `us/gates.json` nor that adapter exists, and
-no US build carries a certification. The US national golden,
+re-evaluate. microcosm#1585 item 11 takes another route: `us/gates.json` exists,
+and the four US build tools re-evaluate its entries in shadow beside their own
+gates, comparing verdicts (see the gate-battery contract), before a later step
+makes the battery authoritative. No US build carries a certification. The US national golden,
 [`v1/c1/microcosm-us-2024-national/`](#golden-fixtures), therefore freezes
 the two manifests the US fiscal-refresh tool writes today for a run that
 passes `_build_manifests` only its required arguments and a staging block. A
@@ -464,11 +507,11 @@ that `microcosm-publish-release-build` accepts.
 
 **microcosm.data's loader.** `_package_certification` reads
 `compatible_model_packages` and `compatible_core_packages` from the release
-manifest, in either layout. It keeps each entry that names the package and
+manifest of a build in its own folder. It keeps each entry that names the package and
 refuses a specifier that PEP 440 cannot parse. It then refuses the release
 unless an entry remains and the built version satisfies one of them. It reads
-the built version from a build-folder manifest's top level and from a tagged
-manifest's `build` object. At load, `_enforce_package_compatibility` refuses
+the built version from the manifest's top level; since microcosm#1794 the
+loader reads no tagged manifest. At load, `_enforce_package_compatibility` refuses
 unless the installed model package and the installed `policyengine-core` each
 satisfy one of their specifiers. Only `load` runs that check: `download`,
 `resolve_certified` and `download_certified` read and verify the same manifest
@@ -638,19 +681,24 @@ unchanged.
   block. When a US tool rewrites its directory for a build folder,
   `build_folder_build_manifest` keeps the block.
 - **The documents.** Staging version 3 adds a `blocked` lifecycle status beside
-  `running`, `completed` and `failed`. The UK producers write version 3 through
-  `StagingRunBundleWriterV2`. The US fiscal-refresh tool still writes version 1
-  through `microcosm.build.staging.StagingRunBundleWriter`; no other tool
-  imports version 1, and `microcosm.build` re-exports it. The ACS-local tool
-  writes no staging documents. Since microcosm#1410 (merged 2026-11-02), both
-  writers hand the run's files to the build's emitter, which commits them to
+  `running`, `completed` and `failed`. Every producer writes version 3 through
+  `StagingRunBundleWriterV2`: the UK producers and, since microcosm#1135, the
+  US fiscal-refresh tool for its builds (exact-count builds among them) and
+  their certifications. A US build whose release checks fail once its record
+  is written closes its run `blocked`, and its manifest's `staging` block is
+  the run's version 2 delivery summary. The US tool names the result files it
+  reviewed for the content rules, and those reviewed to hold rows of
+  aggregates (`StagingContentPolicy.aggregate_tables`). Microcosm has no
+  version 1 writer. The ACS-local tool writes no staging documents. The
+  writer hands the run's files to the build's emitter, which commits them to
   the staging repository with the build's own Hugging Face credential.
 - **The run outcome.** `microcosm.build.run_outcome` (microcosm#1147) decides
   once how a build ended (`completed`, `blocked`, `failed`, `interrupted`,
   `terminated`, `aborted`) and derives the staging status and the Logbook
   disposition from that decision. The UK full build, spine build and row-wise
-  staging use it. On the US side only `program_telemetry` calls it, and only to
-  label a termination; no US tool takes a staging status or a Logbook
+  staging use it. On the US side `program_telemetry` calls it to label a
+  termination, and the fiscal-refresh tool classifies a failure with it for
+  its hosted telemetry and its staging run; no US tool takes a Logbook
   disposition from it.
 - **The emitter.** microcosm#1153 moved the local emitter out of this repository
   into the external `microcosm-emitter` package on 2026-10-13, and Max accepted
@@ -659,8 +707,9 @@ unchanged.
   installs the `microcosm-emitter` command on its own (for example with
   `uv tool install microcosm-emitter`). The adapter,
   `microcosm.build.telemetry_emitter`, starts it as the build's child process
-  with three modules: telemetry, Orrery graph publication, and the Hugging Face
-  hand-over, which commits staging run files and staged dataset bundles. The
+  with two modules: telemetry, and the Hugging Face hand-over, which commits
+  staging run files and staged dataset bundles (until microcosm#1745 it also
+  started an Orrery graph publication module). The
   adapter supplies build identity and never starts an emitter older than
   `MINIMUM_EMITTER_VERSION`. `_packaged_minimum_emitter_version` reads that
   floor from the package's `minimum_emitter_version.json` (0.14.0 on
@@ -683,21 +732,20 @@ unchanged.
   (`start_bundle_emitter`): `tools/stage_uk_rowwise_candidate.py`,
   `tools/run_uk_cut.py` and `microcosm-publish-release-build`, which hands a
   release build to it.
-- **The publish gate.** `publish_cli.publication_refusal` holds the checks
-  every publication shares: non-release smoke output, a reform validation that
-  skipped its out-of-sample reforms, and undelivered staging
-  (`_staging_undelivered`). Both publication commands run it before they check
-  the build's release contract: `microcosm-publish-release-build`, once it has
-  confirmed that the release publishes into build folders, and
-  `microcosm-publish-release`, the tagged publisher. `_staging_undelivered`
+- **The publication checks.** `publication_refusal` (`microcosm.data.release`)
+  holds the checks that run before a build's release contract: non-release
+  smoke output, a reform validation that skipped its out-of-sample reforms,
+  and undelivered staging (`_staging_undelivered`).
+  `microcosm-publish-release-build` runs it once it has confirmed that the
+  release publishes into build folders. `_staging_undelivered`
   refuses a build whose manifest records staging the build intended but never
   delivered: an empty block, a version-2 record in `local_only` mode or with a
   failed read-back, or an enabled run with no successful upload. It passes a
   disabled record with a non-empty reason as an opt-out. It also passes a
   manifest with no `staging` key, and a US ACS-local build publishes that way.
-  `--allow-missing-staging` overrides the gate on both commands. Neither
+  `--allow-missing-staging` overrides the staging check. Neither
   `prepare_build_folder_release` nor the function `publish_release_build` runs
-  the gate, and promotion (`--promote`) runs none. The Route A candidate in the
+  these checks, and promotion (`--promote`) runs none. The Route A candidate in the
   2026-10-15 table carried the version-1 opt-out.
 
 #### Version 1 (planned)
@@ -762,8 +810,9 @@ unchanged.
   folder publishes only its two manifests, its checksum ledger and the
   artifacts the release manifest declares. The publisher accepts the build only
   if the receipt's read-back passed and its digest matches the shipped
-  `progress.json`. M3 also moves the delivery gate from the two commands into
-  `prepare_build_folder_release`, so every publication runs it.
+  `progress.json`. M3 also moves the staging delivery check from
+  `microcosm-publish-release-build` into `prepare_build_folder_release`, so
+  every publication runs it.
 - The build folder ships the build's staging version-3 terminal document (its
   `progress.json`) as an artifact that `release_manifest.json` names, and
   `build_manifest.json` binds it by digest. The build manifest records the
@@ -773,12 +822,12 @@ unchanged.
   and the publisher never reads it from the build host.
 - The publisher never requires telemetry delivery, so a collector outage cannot
   block a release.
-- The plan deletes staging version 1, its re-export from `microcosm.build` and
-  the version-1 branch of `_staging_undelivered` at M2, once the US writes
-  version 3 (microcosm#933). On 2026-11-12 the fiscal-refresh tool still writes
-  version 1, and `microcosm-publish-release-build` gates its builds through
-  that branch. Under the plan the staging dashboard keeps a version-1 reader
-  for history; this document has not read the dashboard's code.
+- microcosm#1135 deleted staging version 1 and its re-export from
+  `microcosm.build` once the US wrote version 3. The version-1 branch of
+  `_staging_undelivered` stays, so a US build certified before that change
+  can still be published. Under the plan the staging dashboard keeps a
+  version-1 reader for history; this document has not read the dashboard's
+  code.
 
 ### C4: the Logbook
 
@@ -835,30 +884,44 @@ either. No publication command reads a Logbook row.
 
 #### Today
 
-The UK national, dense and local-area releases and the five US releases
+The UK national, dense and local-area releases and the six US releases
 publish each build into its own folder, `releases/<release>/<build>/`. The
 repository's `releases.json` records each release's builds and names the
-current one. For those releases the `latest*.json` pointer files survive as
-read-only legacy: nothing writes one for them, and code reads one only for a
-repository that has no `releases.json`.
+current one. No repository holds a `latest*.json` pointer file: each
+repository's switch to `releases.json` deleted them, and Microcosm neither
+reads nor writes one (microcosm#1794).
 
 - **The releases.** `publishes_to_build_folder` names the releases that
   publish into build folders: the UK national release
   `microcosm-uk-2024-25-national`, the dense release
   `microcosm-uk-2024-25-dense`, each local-area release
   `microcosm-uk-2024-25-local-k<N>` that a UK registry entry names as its
-  `release`, and the five US releases in `US_RELEASES`. The function reads
-  the registry on each call. `validate_release_dir` and
+  `release`, the six US releases in `US_RELEASES`, and BE's two releases in
+  `BE_RELEASES`, `microcosm-be-2025-national` and `microcosm-be-2026-national`,
+  one for each population year (microcosm#1741). As for the UK releases, no
+  BE release is tied to a role in `releases.json`: a build takes the role its
+  `dataset_role` gives it, and the collector provenance names a BE build with
+  the country code `BE` and `licensed_data` true, as it names a UK build with
+  `UK`. BE's inputs carry no restricting licence, so for BE the flag is a
+  privacy setting: it keeps the collector's Orrery graph files of BE builds
+  private while BE's repository stays private. Under the collector's rules a
+  build's calibration tree may be public either way. A BE build declares each
+  file its release contract adds as an artifact, as a US build declares its
+  source coverage (`_check_be_release_artifacts`). The function reads the
+  registry on each call. `validate_release_dir` and
   `validate_evidence_release_dir` refuse every layout of a local-area name
-  that no entry names, and neither publisher takes one (microcosm#1586).
+  that no entry names, and `microcosm-publish-release-build` takes none
+  (microcosm#1586).
   `microcosm-us-2024-national` holds every national build:
   calibrated builds, SPM source enrichments, compatibility recertifications
   and exact-k builds. `microcosm-us-2024-local` holds the ACS local-area
   builds, `microcosm-us-2024-receipt-donor` the reported-receipt source
-  enrichments, `microcosm-us-2024-evidence` the evidence-tier builds and
-  `microcosm-us-2024-annual` the annual projections. `US_RELEASES` gives each
-  its role in `releases.json`: `local_area` for the local release and
-  `national` for the other four. `RELEASE_ROLES` maps a build's
+  enrichments, `microcosm-us-2024-evidence` the evidence-tier builds,
+  `microcosm-us-2024-annual` the annual projections of a national build and
+  `microcosm-us-2024-local-annual` the annual projections of a local-area
+  build (the County Files, microcosm#922). `US_RELEASES` gives each its role
+  in `releases.json`: `local_area` for the local and local-annual releases
+  and `national` for the other four. `RELEASE_ROLES` maps a build's
   `dataset_role` onto those two roles. The registry reads the June 2023 UK
   build as the one build of release `populace-uk-2023`, which
   `publishes_to_build_folder` does not name, so that release takes no new
@@ -885,8 +948,13 @@ repository that has no `releases.json`.
      (`prepare_build_folder_release`);
   8. a recertification whose parent the Hub does not serve as the child
      carries it (`require_parent_publication`), and an annual build whose
-     base national build the Hub does not serve
-     (`require_base_publication`);
+     base build the Hub does not serve as the annual build carries it
+     (`require_base_publication`; for a local-annual build, every carried
+     artifact entry and inherited manifest claim, read from the Hub into a
+     new cache, and no artifact the published base and the annual projection
+     do not declare); for either, a build-folder parent or base build that
+     `releases.json` has withdrawn or does not list, or a repository with no
+     `releases.json` (`require_offered_build`);
   9. an emitter whose credential cannot write the repository
      (`write_access_problem`).
 
@@ -916,54 +984,41 @@ repository that has no `releases.json`.
   listed release or `null`) and `releases`; for each release its `role`, its
   `current` build or `null`, and each build's `published_at` and `withdrawn`;
   a current build that the record lists and has not withdrawn; at most 4 MiB.
-  The record carries no country, vintage or line. The one-time `switch` step
-  of `microcosm.build.build_folder_switch` writes a repository's first record
-  itself and deletes the repository's `latest*.json` files in the same
-  commit; after that only the emitter's release writer changes the record.
-  The switch's `copy` step moves each tagged build into a folder and rewrites
-  its manifests, as C1 describes. Its `delete-old-layout` step then deletes,
-  in one commit, the files the tagged layout leaves on `main`: every file
+  The record carries no country, vintage or line. The one-time switch tool's
+  `switch` step wrote the first record of each of the US, UK and BE
+  repositories itself and deleted the repository's `latest*.json` files in
+  the same commit; after that only the emitter's release writer changes the
+  record. Before it, the tool's `copy` step moved each build into a folder and
+  rewrote its manifests, as C1 describes. Its `delete-old-layout` step then
+  deleted, in one commit, the files the old layout left on `main`: every file
   under `releases/` outside a build folder, and every dataset file (`.h5`,
-  `.hdf5`, `.npz`) at the repository's root. It keeps `releases.json`, every
+  `.hdf5`, `.npz`) at the repository's root. It kept `releases.json`, every
   build folder the record lists, the other root files and every directory
-  outside `releases/`, and it refuses a repository without `releases.json`,
-  one that still has a `latest*.json` pointer file, and a build folder the
-  record does not list. Each tagged build stays readable at its tag, and each
-  deleted file stays in `main`'s history.
-- **The tagged publisher and the pointer files.** `microcosm-publish-release`
-  (`publish_cli`, which `tools/publish_release.sh` wraps) still publishes a
-  release that keeps tags. It runs `publication_refusal`, then
-  `publish_release`. That function runs `prepare_release` (the release contract
-  and the pointer and tag guards), then `require_parent_publication` for a
-  recertification, then uploads the release files, creates the immutable tag
-  and writes `latest.json` or `latest-evidence.json` last. Each pointer is a
-  schema-1 JSON document at the repository root; `latest.json` holds
-  `schema_version`, `release_id`, `updated_at`, and `paths` to the contract
-  files (`latest_pointer_payload`). Only a `national_default` release whose tag
-  is its own id may move `latest.json`, and never a reported-receipt source
-  enrichment or a recertification. The tagged publisher refuses by release name
-  and by repository state: `prepare_release` refuses every release that
-  `publishes_to_build_folder` names, and `publish_release` refuses every
-  repository that has `releases.json` (`_refuse_releases_record`; only the
-  Hub's answer that the file is absent lets it go on). Nothing writes
-  `latest-<line>.json`: `publish_release` takes no line, although
-  `line_pointer_payload` remains. Three readers of pointer files remain. The
-  loader follows `latest.json` (`latest_release`) or `latest-<line>.json`
-  (`latest_line_release`) only for an entry whose repository has no
-  `releases.json`. `latest_evidence_release` returns the evidence release's
-  current build from `releases.json` where the file exists, and reads
-  `latest-evidence.json` otherwise. The switch reads the pointer files once, to
-  set each release's current build and the record's `default`.
+  outside `releases/`. Each tagged build stays readable at its tag, and each
+  deleted file stays in `main`'s history. The tool was removed once BE had
+  moved.
+- **The pointer files.** Nothing reads or writes a pointer file. The tagged
+  publisher, `microcosm-publish-release`, which uploaded a tagged build's
+  files, created its immutable tag and wrote `latest.json` or
+  `latest-evidence.json` last, has been removed, with
+  `tools/publish_release.sh`. Each pointer was a schema-1 JSON document at
+  the repository root; `latest.json` held `schema_version`, `release_id`,
+  `updated_at`, and `paths` to the contract files. microcosm#1794 removed the
+  loader's fallback to them, the readers `latest_release`,
+  `latest_line_release` and `latest_evidence_release`, and the payload
+  builders `latest_pointer_payload`, `line_pointer_payload` and
+  `latest_evidence_pointer_payload`. Before it was removed, the one-time
+  switch tool read each repository's pointer files once, to set each
+  release's current build and the record's `default`.
 - **The registry.** `microcosm.data.registry.REGISTRY` maps `(country, year,
   variant)` to a `DatasetSpec`. Each names the Hub repository, the dataset
-  file, the engine class, the `release` the loader reads through
-  `releases.json`, and the pointer file the loader follows where the
-  repository has no `releases.json`. The registry holds four entries:
+  file, the engine class, and the `release` the loader reads through
+  `releases.json`, which every entry must name. The registry holds four
+  entries:
   - `("uk", 2023, "compact")`: the June 2023 build, release
     `populace-uk-2023`;
   - `("uk", 2025, "compact")`: release `microcosm-uk-2024-25-national`, the
-    UK 2025 default load since microcosm#1432 (2026-11-02), with
-    `latest-national.json` as its pointer file;
+    UK 2025 default load since microcosm#1432 (2026-11-02);
   - `("uk", 2025, "dense")`: release `microcosm-uk-2024-25-dense`;
   - `("us", 2024, "compact")`: release `microcosm-us-2024-national`, whose
     builds declare `microcosm_us_2024.h5` (`build_folder_filename`) or
@@ -977,11 +1032,12 @@ repository that has no `releases.json`.
   release or build, declares a role other than the release's role in
   `releases.json`, pins a revision on any artifact, or declares a dataset whose
   role differs from `dataset`, whose repository differs from the registry's, or
-  whose file name the entry does not list. The loader goes to the entry's
-  pointer file only when the Hub answers that `releases.json` is absent or,
-  offline, when the cache never held the record. The loader ignores the
-  record's `default`: the registry chooses the release.
-  `load(unverified_root=True)` refuses a repository that has `releases.json`.
+  whose file name the entry does not list. When the Hub answers that
+  `releases.json` is absent, or offline when the cache never held the
+  record, the loader refuses the entry, naming the file; any other failure to
+  read it propagates. The loader ignores the record's `default`: the registry
+  chooses the release. `load` has no option to read a root dataset file,
+  which no repository holds.
 - **The gaps.** The registry has no entry for the US local-area release
   `microcosm-us-2024-local`, whose builds carry the US state and district
   file, or for any UK `local-k<N>` release. policyengine.py's bundle, read on
@@ -1019,7 +1075,8 @@ work.
   The lines in service on 2026-11-12:
   - UK: `national` and `dense`, and a local-area line `local-k<N>` for each
     `N` that the registry names;
-  - US: `national`, `local`, `receipt-donor`, `evidence` and `annual`.
+  - US: `national`, `local`, `receipt-donor`, `evidence`, `annual` and
+    `local-annual`.
 
   `evidence` is a registered line on the retire list. A UK local-area release
   takes the name `microcosm-uk-2024-25-local-k<N>` for each `N` that the
@@ -1033,19 +1090,63 @@ work.
   facts, not rules: a UK national build takes its calibration attempt's id
   (`uk-frs-calibration-attempt-<stamp>-<hex8>`), a UK dense build takes the
   `build_id` of its Logbook row, a US build takes a `populace-us-2024-…` id,
-  and an annual build takes `<base build>-annual-<stamp>-<hex8>`.
+  and an annual or local-annual build takes `<base build>-annual-<stamp>-<hex8>`.
 - **Every country and line publishes into build folders.** A new country's
   release joins `publishes_to_build_folder` and the registry in the pull
-  request that authorizes its first publication. The gaps on 2026-11-12:
-  - *A new country's tagged publish.* Nothing refuses it: the tagged
-    publisher accepts any release outside `publishes_to_build_folder`, except
-    a UK local-area name that the registry does not name, into a repository
-    without `releases.json`. M3's refusal of unknown countries closes the gap,
-    under M3's owners.
-  - *The NZ, AM and BE declarations.* Each country's `release_contract.json`
+  request that authorizes its first publication. The gaps on 2026-11-12, with
+  what has changed since:
+  - *A new country's tagged publish.* On 2026-11-12 nothing refused it: the
+    tagged publisher accepted any release outside `publishes_to_build_folder`
+    into a repository without `releases.json` (from 2026-11-14, microcosm#1586,
+    except a UK local-area name that the registry does not name). Since #1796
+    removed the tagged publisher, no command publishes such a release.
+  - *The NZ and AM declarations.* Each country's `release_contract.json`
     (under `packages/microcosm-build/src/microcosm/build/`) names
-    `latest.json` in its boundary. Each country's owner changes its file
-    before that country's first publication.
+    `releases.json` in its boundary and the `releases/<release>/<build>/`
+    folders in its policy since microcosm#1794, as BE's has since
+    microcosm#1741. Neither country has a release name in
+    `publishes_to_build_folder` or a registry entry yet, so neither
+    publishes; each country's owner adds them before its first publication.
+    BE's required files are the ones `BE_REQUIRED_RELEASE_FILES` lists,
+    which a build-shard test holds equal.
+  - *BE's registry entry and staging* (microcosm#1741). BE's releases joined
+    `publishes_to_build_folder` without a registry entry: there is no
+    policyengine-be package, so an entry would name the Axiom adapter's
+    dataset class, the two builds moved from BE's old folders hold no
+    dataset file, and the loader's compatibility check reads
+    `compatible_core_packages`, which a BE build need not carry. BE's release contract names a staging repository, but no
+    BE builder in this repository stages and the collector registers no BE
+    staging repository; a BE build whose manifest records no staging is not
+    refused for it.
+  - *BE's release files and release step* (microcosm#1800). A BE build's
+    three added files come from `microcosm.build.spec_release_files`, which
+    reads only the country's spec and the build's calibration diagnostics:
+    `source_coverage.json` has the US file's fields under the contract name
+    `be_source_coverage`, with the spec's target categories (or, where it
+    declares none, each reference's `family`) as its source families;
+    `demographics.json` has the US file's fields (each age band without
+    `min_age` and `max_age`, which the spec does not give) for the spec's
+    demography references, whose fit is in-sample because BE calibrates
+    them; and `reform_validation.json` lists no reforms, with
+    `out_of_sample_simulated` true as the US writer records it when no
+    out-of-sample reform exists, until microcosm#264. The release step for a
+    transport build, `tools/assemble_spec_release_dir.py`
+    (`microcosm.build.spec_release_assembly`), reads the build's `--out`
+    folder as the UK national assembler reads its candidate's outputs:
+    `build-status.json` (nothing owed; a clean Microcosm commit, the runtime
+    and the digest of each JSON spec resource, which a transport build
+    records there and which must equal those of the spec the step loads),
+    the H5 read back against its export descriptor (under the pandas and
+    NumPy versions the build used, which the descriptor records), the
+    calibration diagnostics and the run manifest (every gate passed). It
+    writes `<out-dir>/<release>/` with each file the country's release
+    contract requires, puts the H5 and a weights file beside the build under
+    the manifests' names, validates the directory and prints the publish and
+    promote commands; it uploads nothing. The release is
+    `microcosm-<country>-<year>-national` for the export's year, and only a
+    name `publishes_to_build_folder` admits is taken. BE's spec declares no
+    transport graph yet, so no BE build runs through this step until it
+    does.
   - *The first build of a new UK `k`* (2026-11-13). `validate_release_dir`
     refuses every layout of a local-area release until a registry entry names
     it, and `build_folder_identity` and `microcosm-publish-release-build`
@@ -1053,32 +1154,24 @@ work.
     first build validates. Until that build publishes, the registry names a
     release with no published build: `available_variants()` lists the entry,
     and `load` raises because `releases.json` does not list the release.
-    `line_for_release_id` keeps its pattern, because the pointer reader still
-    calls it.
-  - *The tagged publisher.* `microcosm-publish-release` and
-    `tools/publish_release.sh` stay installed and sit on the
-    [retire list](#retire-list-as-of-2026-10-15). Their removal waits on the
-    refusal of a new country's tagged publish. Loading a tagged build that
-    never moved into a folder stays.
-  - *Pointer readers.* The loader's fallback (`DatasetSpec.pointer_path`,
-    `latest_release`, `latest_line_release`) and the `latest-evidence.json`
-    fallback in `latest_evidence_release` still resolve through `latest*.json`.
-    `microcosm.data` still exports `latest_release`, which reads `latest.json`
-    without looking for `releases.json`, and `publish_release`, which writes
-    it. They leave once no registered repository lacks `releases.json`. The
-    plan names no owner or milestone for them yet.
-  - *The UK cut runner.* `tools/run_uk_cut.py` still builds the tagged
-    publisher's arguments for the UK national release, and
-    `docs/uk-cut-anyone.md` still describes them; `prepare_release` refuses
-    that release. Moving the runner to `microcosm-publish-release-build` falls
-    to the UK cut's owner.
+  - *The tagged publisher.* On 2026-11-12 `microcosm-publish-release` and
+    `tools/publish_release.sh` stayed installed and sat on the
+    [retire list](#retire-list-as-of-2026-10-15); #1796 removed them. A
+    tagged build that never moved into a folder stays readable by its path
+    at its tag; the loader reads no tagged build (microcosm#1794).
   - *policyengine.py's pins.* Its bundle, read on 2026-11-11 at 5b6d7901c,
     pins builds by tag; version 1 pins each by release and build in its
-    folder.
+    folder. Its UK national and local-area builds have been pinned that way
+    since policyengine.py#759 (merged 2026-11-16), and
+    `tools/certify_uk_cut_in_policyengine_py.py` certifies a UK build only
+    from its folder (#1762).
   - *The default.* The loader takes each country's default release from the
-    registry. `releases.json` also names a `default`: in this repository only
-    the switch tool sets it, and no loader reads it. The gap: no check at
-    publication confirms that the record's `default` agrees with the registry.
+    registry. `releases.json` also names a `default`: the one-time switch
+    tool set it once in each of the US, UK and BE repositories, nothing in
+    this repository sets it in a live record now (the fixture generator sets
+    it only in the C5 golden records), and no loader reads it. The gap: no check at
+    publication confirms that the record's `default` agrees with the registry,
+    and nothing here sets it for a new repository, such as AM's or NZ's.
   - *The evidence release.* Its builds answer to
     `validate_evidence_release_dir` and fail C1 by design. The
     [retire list](#retire-list-as-of-2026-10-15) names it as an exception:
@@ -1141,8 +1234,8 @@ version 1 takes that shape.
 | Milestone | Planned | Contract change | Owner | On main, 2026-11-12 |
 | --- | --- | --- | --- | --- |
 | M0 | 2026-10-16 | This document and the golden fixtures; nothing refuses | Max's session | microcosm#1285, which adds this document |
-| M1 | 2026-10-23 | A UK national cut on policyengine-uk ≥ 2.122.2 with staging version 3, a Logbook row and a certification; the registry's UK default flips to it | juaristi22 | The registry flip, in microcosm#1432 (merged 2026-11-02). Since microcosm#1505 the entry also names release `microcosm-uk-2024-25-national`, and the loader reads that release's current build from `releases.json` where the repository has one. microcosm#1574 (merged 2026-11-11) moved the national certification to schema 2, which adds `reference` and `since_baseline`, and renamed the score receipt to `score_vs_reference.json`. This document does not check the current build's staging, Logbook row or certification on the Hub |
-| M2 | 2026-10-30 | `us/gates.json` and the US adapter (C1); the US writes staging version 3 and a Logbook row and records `producer` (C3, C4); staging version 1 goes; the registry gains an entry for the US local-area release, which carries the state and district file (C5); one compatibility rule in both loaders and, at publication, for every role (C2) | Max's session, PavelMakarchuk, anth-volk | None of it: only am, be, nz and uk carry a `gates.json`; the fiscal-refresh tool composes no certification, still writes staging version 1 through `StagingRunBundleWriter` and records no Logbook row; no release manifest records a `producer`; the registry has no entry for `microcosm-us-2024-local`; `_check_local_area_release_manifest` checks no compatibility list; and microcosm.data's loader keeps today's containment rule. policyengine.py, at 5b6d7901c on 2026-11-11, keeps its three bases and the `legacy_compatible_model_package` label |
+| M1 | 2026-10-23 | A UK national cut on policyengine-uk ≥ 2.122.2 with staging version 3, a Logbook row and a certification; the registry's UK default flips to it | juaristi22 | The registry flip, in microcosm#1432 (merged 2026-11-02). Since microcosm#1505 the entry also names release `microcosm-uk-2024-25-national`, and the loader reads that release's current build from `releases.json`. microcosm#1574 (merged 2026-11-11) moved the national certification to schema 2, which adds `reference` and `since_baseline`, and renamed the score receipt to `score_vs_reference.json`. This document does not check the current build's staging, Logbook row or certification on the Hub |
+| M2 | 2026-10-30 | `us/gates.json` and the US adapter (C1); the US writes staging version 3 and a Logbook row and records `producer` (C3, C4); staging version 1 goes; the registry gains an entry for the US local-area release, which carries the state and district file (C5); one compatibility rule in both loaders and, at publication, for every role (C2) | Max's session, PavelMakarchuk, anth-volk | Only `us/gates.json`, which the US tools evaluate in shadow without the adapter (microcosm#1585 item 11); the fiscal-refresh tool composes no certification, still writes staging version 1 through `StagingRunBundleWriter` and records no Logbook row; no release manifest records a `producer`; the registry has no entry for `microcosm-us-2024-local`; `_check_local_area_release_manifest` checks no compatibility list; and microcosm.data's loader keeps today's containment rule. policyengine.py, at 5b6d7901c on 2026-11-11, keeps its three bases and the `legacy_compatible_model_package` label |
 | M3 | 2026-11-06 | Release manifest schema 2 and declared-country dispatch; the validator refuses unknown countries, which also closes a new country's tagged publish; `microcosm-publish-release-build` refuses non-conforming builds, derived builds included; the staging re-delivery command; policyengine.py's registry check | Max's session, juaristi22, anth-volk | None of it: `RELEASE_MANIFEST_SCHEMA_VERSION` is 1; `required_release_files`, `_expected_model_package` and `publishes_to_build_folder` still key on the release name, and an unknown name still gets the base file set; `microcosm-publish-release-build` runs the nine checks that C5 lists under "Order" and adds none of M3's: no check it runs asks for a `run_outcome`, a Logbook row or a manifest's declared `country`, and `required_release_files` names `release_certification.json` for `microcosm-uk-2024-25-national` alone; C1's other certification rule keys on the gate files a directory carries, not on a declared country. `test_release_contract_keying.py`, which arrives with this document, pins today's keying. This document has not looked for policyengine.py's registry check |
 
 Max's rulings still decide anything that changes published numbers, such as
@@ -1247,7 +1340,7 @@ with the interface's own functions, in the order a repository lives it.
 `add_build(make_current=False)` lists the build, as a publication does.
 `make_current` makes it current, as a promotion does.
 `dataclasses.replace(default=...)` then names the national release as the
-record's `default`, as the switch tool's `_switch_record` does; interface
+record's `default`, as the one-time switch tool did; interface
 0.14.0 has no function that sets `default`. `ReleasesRecord.serialize` writes
 the bytes. Each release takes the role `national`: the UK's from
 `RELEASE_ROLES` and the national line's dataset role, the US's from
@@ -1370,7 +1463,7 @@ fixtures:
   roles or retired fields;
 - the emitter interface's `add_build`, `make_current` or
   `ReleasesRecord.serialize` (the repository requires
-  `microcosm-emitter-interface>=0.14.0,<1`);
+  `microcosm-emitter-interface>=0.18.0,<1`);
 - the registry;
 - the generator's `WRITERS` table, or one of its synthetic inputs, such as a
   build name, the fixture instant or a runtime version. A change of that kind
@@ -1402,8 +1495,8 @@ release and the tagged publisher joined the table on 2026-11-11.
 | `tools/build_uk_rowwise_dataset.py` | Kept. The report's reason, that the graph driver already takes `--candidate-clone-counts`, does not settle it: both drivers accept the flag only for a dry run. `docs/uk-full-build-graph.md` keeps the row-wise driver as a separate driver, and Max had not ruled on UK-3 (dense or local-k) by 2026-10-15 | Both drivers still accept the flag only for a dry run |
 | `format_uk_release_id`, `apply_uk_release_identity` | This milestone deletes them, with `UKReleaseIdentity`, which builds on `format_uk_release_id`: none had a caller outside its own tests and the `uk_runtime` re-export. The tier vocabulary and the line ids stay | On main none has a caller outside its own tests and the `uk_runtime` re-export |
 | Stale text, microcosm.institute `/calibration`, the evidence tier | A separate task owns them (task_d2b70813) | Not read again. For the evidence tier, see the next row |
-| The US evidence release, `microcosm-us-2024-evidence` | On this list since 2026-10-15, as the evidence tier | A named exception: version 1 neither admits it to the contract nor retires it. microcosm#1571 made it a standing release in `US_RELEASES`, with the `national` role. `tools/build_us_fiscal_refresh_release.py` writes its builds under `--evidence-release`. `prepare_build_folder_release` checks them with `validate_evidence_release_dir`; they carry schema `1-evidence` and fail C1's certified contract by design. The registry names no entry for it, so `microcosm.data.load` never serves it. No module under `packages/*/src` or `tools/` calls `latest_evidence_release`. Whoever retires the release must first find, from code, the readers of the evidence release and of `latest_evidence_release` |
-| The tagged publisher: `microcosm-publish-release` and `tools/publish_release.sh` | Not on the report's list | On the list from 2026-11-11. It refuses every release that `publishes_to_build_folder` names and every repository that has `releases.json`. Its removal waits on the refusal of a new country's tagged publish (C5 version 1, M3). Loading a tagged build that never moved into a folder stays |
+| The US evidence release, `microcosm-us-2024-evidence` | On this list since 2026-10-15, as the evidence tier | A named exception: version 1 neither admits it to the contract nor retires it. microcosm#1571 made it a standing release in `US_RELEASES`, with the `national` role. `tools/certify_us_national_build.py --evidence-release` places its builds there: a build has no tier, and certification chooses it (microcosm#1585 item 11). `prepare_build_folder_release` checks them with `validate_evidence_release_dir`; they carry schema `1-evidence` and fail C1's certified contract by design. The registry names no entry for it, so `microcosm.data.load` never serves it. `latest_evidence_release`, which no module called, left with the pointer readers (microcosm#1794). Whoever retires the release must first find, from code, the readers of the evidence release |
+| The tagged publisher: `microcosm-publish-release` and `tools/publish_release.sh` | Not on the report's list | On the list from 2026-11-11. Since then removed (#1796), once the US, UK and BE repositories all recorded their builds in `releases.json`: the command, the wrapper, `publish_release`, `prepare_release` and the Slack alert only `publish_release` sent. No command publishes a release that `publishes_to_build_folder` does not name. A tagged build that never moved into a folder stays readable by its path at its tag; the loader reads no tagged build (microcosm#1794) |
 | microcosm-benchmarks, the calibration-diagnostics evaluation harness, policyengine-data's calibrate module | Each lives in another repository; proposed as a separate task (task_18c2af98) | Not read again |
 | cos d816 | Ruled 2026-10-09 (per-country Core pins, microcosm#1143) | The same |
 | cos d928 | Parked; its 2026-10-10 note records it resolved on main (the plan-2 exclusions renewed to 2026-11-03). Nothing to rule | Still parked. On main the plan-2 exclusions read approved on 2026-10-23 and expire on 2027-01-23 |

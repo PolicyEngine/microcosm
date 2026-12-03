@@ -299,6 +299,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # treatment. Remains subject to the all-runtime source-identity scan.
         "asec_sources.py",
         "base_pool.py",
+        # The gate battery's US bindings (#1585 item 11): each declared check
+        # calls the gate its site calls today, on the evidence it is handed;
+        # no population treatment. Remains subject to the all-runtime
+        # source-identity scan.
+        "battery_bindings.py",
         "block_ladder_sources.py",
         "capital_gain_distributions.py",
         "casualty_losses.py",
@@ -312,6 +317,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "congressional_district_geography.py",
         "congressional_district_vintage.py",
         "congressional_district_vintage_crosswalk.py",
+        # Pinned county facts loader for the ACS-local county rung
+        # (microcosm#922): hashes, checks and projects Chronicle rows; assigns
+        # no households and applies no population treatment. Remains subject
+        # to the all-runtime source-identity scan.
+        "county_facts.py",
         # 2020 tract/county -> 2023 county-equivalent metadata and its gate;
         # writes calibration geography only, no population treatment.
         "county_vintage.py",
@@ -343,11 +353,36 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # facts into target specs and sums the stored person balances for
         # them; no population treatment.
         "fsa_student_loan_targets.py",
+        # The four tool scopes of us/gates.json (#1585 item 11): manifests and
+        # their pinned digests only; no population treatment.
+        "gate_scopes.py",
+        # The gate battery in shadow beside today's US gates (#1585 item 11):
+        # compares verdicts and writes shadow files; no population treatment.
+        # Remains subject to the all-runtime source-identity scan.
+        "gate_shadow.py",
         "geography_ladder.py",
         "hours_worked.py",
+        # Lists the engine columns a household pass reads, from the installed
+        # policyengine-us; reads no frame and treats no population.
+        "household_pass_inputs.py",
         "h5_io.py",  # US artifact I/O; no population treatment.
+        # Household batches for the release's policyengine-us passes: the
+        # partition, the frame checks, the population-aggregate refusal and
+        # engine release; reads no spine or support-channel column and applies
+        # no population treatment.
+        "household_batches.py",
         "immigration.py",
         "input_mass.py",
+        # The national materializer's ledger filter rules (moved from the
+        # release tool, microcosm#1728); reads spec metadata only, no frame.
+        "ledger_filter_rules.py",
+        # Names and loads the ACS local release's declared target
+        # construction (us/local_target_construction.json, microcosm#1728);
+        # reads no frame and treats no population.
+        "local_target_construction.py",
+        # Names the reviewed registers of the fiscal target compile
+        # (us/fiscal_target_registers.json, microcosm#1728); reads no frame.
+        "fiscal_target_registers.py",
         "l0_refit_export.py",
         "late_producer_dag.py",  # Pure contract/schedule derivation; no treatment.
         "medicaid_take_up.py",
@@ -361,6 +396,12 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reviewed held-out population-structure diagnostic over the written
         # H5; no population treatment.
         "population_structure_holdout.py",
+        # The units, results and worker entry points of the release's pooled
+        # post-export scoring; reads no frame and treats no population.
+        "post_export_pool.py",
+        # Picklable descriptions of the release's post-export scoring requests
+        # and the reforms they carry; reads no frame and treats no population.
+        "post_export_requests.py",
         "pregnancy.py",
         # Pinned-archive sidecar restore (PAW_TYP); no population treatment.
         "public_assistance_type_source.py",
@@ -401,6 +442,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # stage shaped like scf_auto_loans.
         "scf_education_debt.py",
         "scf_wealth.py",
+        # Reads the December rows of the SIPP person file once for the five
+        # SIPP donor builders; reads no frame and treats no population.
+        "sipp_december_person_rows.py",
         "sipp_financial_assets.py",
         "sipp_tips.py",
         "sipp_vehicles.py",
@@ -409,6 +453,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "snap_take_up.py",
         "source_coverage.py",
         "source_runtime.py",
+        # Restamped-fact period correction over compiled target specs
+        # (chronicle#117); reads Ledger facts only, no population treatment.
+        "source_vintage.py",
         "sources.py",
         "spine_agreement.py",
         "spine_assembly.py",
@@ -438,6 +485,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Bake-off arm accounting, split mirror and ESS; evaluates support mixes,
         # never transforms a population.
         "support_mix.py",
+        # d2283's one-population selection over support_mix's order: unit
+        # keys, eligibility flags, the nested plan, starting weights and a
+        # manifest. Reads no frame and treats no population itself.
+        "one_population_selection.py",
         "support_provenance.py",
         "take_up.py",
         "take_up_contract.py",
@@ -445,6 +496,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Calibration loss weights computed from target specs alone; reads no
         # frame and treats no population.
         "target_loss_weights.py",
+        # Names and loads the declared US target sets (us/spec/target_sets.yaml);
+        # selects target specs only, reads no frame and treats no population.
+        "target_sets.py",
         # Data-only final-owner matrix; provenance owner above.
         "us_late_overlap_ownership.py",
         # Data-only late input/output registry; provenance owner above.
@@ -3847,9 +3901,13 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # reached module. 81 adds puf_source_schedule_e.py, the PUF donor's
         # Schedule E line-32 and passive supplement (#1239). 83 adds
         # block_location.py and cps_source_geography.py, which the
-        # --location-rule block_v1 household location reaches (#696).
-        assert len(runtime_graph) == 83, (
-            f"{tool.name} must reach the pinned 83-module runtime graph; "
+        # --location-rule block_v1 household location reaches (#696). 86 adds
+        # battery_bindings.py, gate_scopes.py and gate_shadow.py, the gate
+        # battery the pool runs in shadow beside its gates (#1585 item 11).
+        # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
+        # read that sipp_financial_assets.py now builds its donor from.
+        assert len(runtime_graph) == 87, (
+            f"{tool.name} must reach the pinned 87-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

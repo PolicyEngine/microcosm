@@ -10,38 +10,71 @@ Telemetry: after parsing its arguments the builder starts the emitter
 records completion, or failure with the error. With
 ``MICROCOSM_TELEMETRY_REQUIRED=1``, which the Modal stage runner sets, an
 emitter that cannot be used stops the builder before it reads any input. A
-checkpointed ``--stage all`` run records a stage change before each child
-interpreter and fails with the first child that exits nonzero; the children
-start no emitter. The compatibility path records the single stage ``all``,
-and a named ``--stage`` run by hand records that stage.
+checkpointed ``--stage all`` run records one stage change per step and fails
+with the first child that exits nonzero; the children start no emitter. It
+records the change before each child interpreter starts, and, for the child
+that runs several of ``ONE_PROCESS_STEPS``, when that child reports starting
+each later one. The compatibility path records the single stage ``all``, and
+a named ``--stage`` run by hand records that stage.
 """
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+if __name__ == "__main__":
+    # The one thread setting, MICROCOSM_THREADS, fills the OpenMP, BLAS,
+    # numexpr and joblib thread variables, and the libraries read those when
+    # they load, so this comes before numpy. Without the setting nothing is
+    # set. It runs only for the command: tests and other tools import this
+    # file. The helper is loaded from this file's folder, which is not on the
+    # import path under ``python -m`` or ``python -P``. Stage subprocesses
+    # inherit the values, and the run configuration records them, except
+    # LOKY_MAX_CPU_COUNT and NUMEXPR_MAX_THREADS (``_stage_run_config``). E402
+    # is ignored for this file in pyproject for this block.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from us_build_thread_environment import set_build_thread_environment
+
+    del sys.path[0]
+    set_build_thread_environment()
+
 import argparse
+import copy
+import fcntl
 import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
-import sys
-from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
+from collections.abc import (
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from dataclasses import replace
-from pathlib import Path
+from typing import NoReturn
 
 import numpy as np
 import pandas as pd
+from threadpoolctl import threadpool_info
 
-from microcosm.build import FitWeightRecord, weights_audit_gate
+from microcosm.build import FitWeightRecord, GateResult, weights_audit_gate
 from microcosm.build.frame_checkpoint import write_frame_checkpoint
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.outer_stage_runtime import (
+    FrameIdentity,
+    LoadedStageCheckpoint,
     Stage,
     StagePipeline,
     StageRuntime,
     assert_clone_expansion,
-    assert_unchanged_identity,
     frame_identity,
 )
 from microcosm.build.program_telemetry import (
@@ -172,6 +205,7 @@ from microcosm.build.us_runtime import (
     write_puf_capital_gains_tail_manifest,
 )
 from microcosm.build.us_runtime.asec_sources import ASEC_SOURCE_ARTIFACTS
+from microcosm.build.us_runtime.battery_bindings import us_gate_registry
 from microcosm.build.us_runtime.block_location import (
     POPULACE_BLOCK_LADDER_SHA256_ATTR,
     POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
@@ -191,6 +225,18 @@ from microcosm.build.us_runtime.cps_source_geography import (
     cps_source_geography,
     household_source_keys,
     load_cps_household_geography,
+)
+from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_shadow import (
+    GATE_BATTERY_SHADOW_DIRECTORY,
+    GateBatteryShadow,
+    LegacyVerdict,
+    active_gate_shadow,
+    current_gate_shadow,
+    shadow_file_paths,
+    shadow_gate,
+    shadow_not_run,
+    tool_gate_shadows_enabled,
 )
 from microcosm.build.us_runtime.h5_io import (
     assert_h5_unchanged,
@@ -363,6 +409,43 @@ BLOCK_V1_OUTER_STAGE_PIPELINE = StagePipeline(
 # Every stage name --stage accepts under either rule; a rule's own pipeline
 # refuses the other rule's location stages at run time.
 ALL_STAGE_NAMES = (*STAGE_NAMES, HOUSEHOLD_LOCATION_STAGE_NAME)
+#: The steps that share one step process in a ``--stage all`` run (decision
+#: 1.5 · 6): the 16 from the capital-gains tail transfer to the education
+#: inputs, which follow each other under both location rules. The parent
+#: starts one child for those still to run. The child reads the first one's
+#: predecessor checkpoint and hands each later step the frame the step before
+#: it completed. Each step still writes its checkpoint, completion record,
+#: profile record and saved check observations, so a stopped run resumes
+#: after the last finished step. Before each step the child compares the run
+#: config with the locked one, as each step process does when it starts, so
+#: a change to the builder's source files during the run stops it before the
+#: next step. What sharing a process gives up: memory is not returned to the
+#: system between these steps; on macOS each step's recorded peak is the
+#: process's peak so far; and a frame handed over in memory is not read back,
+#: so its checkpoint's SHA-256 and identity are next checked when a later
+#: process reads the file. A frame handed over also keeps the records of the
+#: column memory it shares with earlier frames (``Frame.check_shared_columns``),
+#: which a frame read from disk does not have: a step that wrote into shared
+#: column memory in place would be refused at its checkpoint write here,
+#: where a step that read its input from disk would not. No step does that.
+#: Reading a checkpoint also turns NumPy scalars in object columns into
+#: Python values, so before a step takes a frame from memory the child stops
+#: if it holds any (``_refuse_values_a_checkpoint_read_changes``). Two other
+#: differences are not checked, since a check could stop a run whose output
+#: would be the same: reading gives each missing value in an object column
+#: its own NaN object, where a frame in memory may repeat one (so ``set``
+#: and ``in`` on the raw values can differ), and it gives each table's
+#: column labels the ``str`` dtype a new table gets. A frame
+#: handed over keeps its columns' memory layout, where a checkpoint read
+#: gives contiguous arrays. pandas 3 copies a column into new, contiguous
+#: memory when it builds a table unless given ``copy=False``, and a review
+#: of the 16 steps' code found no table built that way, so this is not
+#: checked.
+ONE_PROCESS_STEPS = PIPELINE_STEPS[
+    PIPELINE_STEPS.index(PUF_CAPITAL_GAINS_TAIL_STAGE_NAME) : (
+        PIPELINE_STEPS.index("education_inputs_post_clone") + 1
+    )
+]
 
 
 def _location_rule(args: object) -> str:
@@ -826,29 +909,54 @@ def _require_completed_source_receipt_matches_pins(
     )
 
 
-def _verify_asec_source_digests(args: argparse.Namespace) -> None:
+#: Steps that read the pinned ASEC files and hash them nowhere else, so they
+#: hash them for the pin check themselves rather than take the parent's
+#: digests. ``household_location_assignment`` reads the CPS household
+#: geography from them under ``block_v1``. ``source_construction``, the
+#: other step that reads them, hashes each file again once it has read it
+#: and compares that digest with the pin
+#: (``_require_receipt_digests_match_pins``).
+_STEPS_HASHING_THEIR_ASEC_SOURCES = frozenset({HOUSEHOLD_LOCATION_STAGE_NAME})
+
+
+def _verify_asec_source_digests(args: argparse.Namespace) -> dict[str, str]:
     """Refuse a raw ASEC input whose bytes differ from its declared digest.
 
     Every pin is parsed and compared with the canonical roster first
     (:func:`_parse_asec_source_pins`, which reads no file), then each pinned
     file is hashed in year order. Runs before any stage, so a wrong input
-    refuses in seconds rather than surfacing as drift hours later.
+    refuses in seconds rather than surfacing as drift hours later. A step
+    process of a ``--stage all`` run compares each pin with the digest its
+    parent computed for the same resolved path (``PARENT_DIGESTS_VARIABLE``)
+    instead of hashing the file, except in
+    ``_STEPS_HASHING_THEIR_ASEC_SOURCES``.
+
+    Returns each pinned file's digest under its resolved path, empty when
+    nothing is pinned.
     """
 
     pins = _parse_asec_source_pins(args)
     if pins is None:
-        return
+        return {}
+    parent_digests = (
+        None
+        if getattr(args, "stage", "all") in _STEPS_HASHING_THEIR_ASEC_SOURCES
+        else _parent_digests(args)
+    )
     paths = _asec_source_paths(args)
+    verified: dict[str, str] = {}
     for year, sha in sorted(pins.items()):
         path = paths[year]
         if not path.is_file():
             raise SystemExit(f"ASEC {year} source {path} does not exist.")
-        actual = _sha256(path)
+        actual = _input_sha256(path, parent_digests)
         if actual != sha:
             raise SystemExit(
                 f"ASEC {year} source {path} failed digest "
                 f"verification: expected {sha}, got {actual}."
             )
+        verified[str(path.resolve())] = actual
+    return verified
 
 
 #: The telemetry pipeline this builder reports under.
@@ -875,7 +983,7 @@ def _dispatch(
 ) -> None:
     """Run the parsed command, recording stage changes on ``telemetry`` if any."""
 
-    _verify_asec_source_digests(args)
+    verified_asec_sha256 = _verify_asec_source_digests(args)
     stage = getattr(args, "stage", "all")
     checkpoint_dir = getattr(args, "checkpoint_dir", None)
     if stage != "all":
@@ -895,9 +1003,10 @@ def _dispatch(
         return
     if checkpoint_dir is None:
         # This is intentionally a direct call with no profiler, checkpoint
-        # directory creation, or other side effect, except telemetry: the
-        # emitter started in main() and the one stage change below, which
-        # change no output byte. It is the pre-refactor pipeline and remains
+        # directory creation, or other side effect, except telemetry (the
+        # emitter started in main() and the one stage change below) and the
+        # gate battery's shadow files beside the outputs, none of which
+        # changes an output byte. It is the pre-refactor pipeline and remains
         # the byte-for-byte compatibility path.
         if telemetry is not None:
             telemetry.transition_stage("all")
@@ -909,30 +1018,46 @@ def _dispatch(
                 boundary_dir, pipeline_steps=_pipeline_steps_for(args)
             )
         )
-        if observer is None:
-            _run_all(args)
-        else:
-            _run_all(args, boundary_observer=observer)
+        with _armed_base_gate_shadow(args):
+            if observer is None:
+                _run_all(args)
+            else:
+                _run_all(args, boundary_observer=observer)
+        if observer is not None:
             observer.assert_complete()
         return
-    _run_staged_all(args, telemetry)
+    _run_staged_all(args, telemetry, verified_asec_sha256=verified_asec_sha256)
 
 
 def _run_staged_all(
-    args: argparse.Namespace, telemetry: LocalTelemetryEmitter | None = None
+    args: argparse.Namespace,
+    telemetry: LocalTelemetryEmitter | None = None,
+    *,
+    verified_asec_sha256: Mapping[str, str] | None = None,
 ) -> None:
-    """Run every outer boundary in a fresh interpreter, resuming by prefix.
+    """Run the pipeline's steps in fresh interpreters, resuming by prefix.
 
-    Before each child, ``telemetry`` (the parent's, if any) records that
-    child's stage; a child that exits nonzero stops the run, which main()
-    records as that stage's failure. The children start no emitter.
+    Each step still to run gets a child interpreter of its own, except that
+    the ``ONE_PROCESS_STEPS`` still to run share one
+    (``_run_one_process_steps``). ``telemetry`` (the parent's, if any)
+    records each step's stage as it starts; a child that exits nonzero stops
+    the run, which main() records as the failure of the step it was running.
+    The children start no emitter.
+    ``verified_asec_sha256`` holds the digests this process's pin check
+    computed (``_verify_asec_source_digests``), which the children's pin
+    checks use, except in ``_STEPS_HASHING_THEIR_ASEC_SOURCES``.
     """
 
     pipeline_steps = _pipeline_steps_for(args)
-    runtime = StageRuntime(
-        args.checkpoint_dir,
-        _pipeline_for(args),
-        run_config=_stage_run_config(args),
+    run_config = _stage_run_config(args)
+    runtime = _open_stage_runtime(args, run_config)
+    # Each step process takes the PUF and ladder digests from this run
+    # config, which the resume check just compared with the locked one, and
+    # the ASEC digests from the pin check, instead of hashing those files
+    # again; household_location_assignment hashes the ASEC files itself, and
+    # every step hashes the builder's source files itself.
+    digests_environment = _parent_digests_environment(
+        run_config, verified_asec_sha256 or {}
     )
     completed_prefix = runtime.context.completed
     remaining = pipeline_steps[len(completed_prefix) :]
@@ -940,23 +1065,478 @@ def _run_staged_all(
         # Re-enter only the fresh final child so it can validate/repair the
         # export and stage_all alias after a crash in the post-context window.
         remaining = ("final_export",)
-    for stage in remaining:
-        if telemetry is not None:
-            telemetry.transition_stage(stage)
-        completed = subprocess.run(
-            [
+    # Each child observes its own stage's gates; this parent finishes the
+    # shadow scope from what they saved, completed stages included.
+    directory = _final_gate_shadow_directory(args)
+    shadow = None if directory is None else _base_gate_shadow(args, directory)
+    # The stages that ran, in an earlier run of this checkpoint or here: each
+    # one should have saved its observations.
+    stages_run = list(completed_prefix)
+    try:
+        for steps in _step_process_runs(remaining):
+            stage = steps[0]
+            command = [
                 sys.executable,
                 str(Path(__file__).resolve()),
                 *_stage_cli_args(args, stage),
-            ],
-            check=False,
-            env=_staged_subprocess_environment(),
-        )
-        if completed.returncode != 0:
-            raise SystemExit(
-                f"Checkpointed stage {stage!r} failed with exit code "
-                f"{completed.returncode}."
+            ]
+            environment = {**_staged_subprocess_environment(), **digests_environment}
+            # Only the child for several of ONE_PROCESS_STEPS gets a report
+            # pipe; a value this process inherited goes to no child.
+            environment.pop(STEP_REPORT_VARIABLE, None)
+            if len(steps) > 1:
+                _run_one_process_steps(
+                    command,
+                    environment,
+                    steps,
+                    telemetry=telemetry,
+                    stages_run=stages_run,
+                )
+                continue
+            if stage not in stages_run:
+                stages_run.append(stage)
+            if telemetry is not None:
+                telemetry.transition_stage(stage)
+            completed = subprocess.run(command, check=False, env=environment)
+            if completed.returncode != 0:
+                raise SystemExit(
+                    f"Checkpointed stage {stage!r} failed with exit code "
+                    f"{completed.returncode}."
+                )
+    except BaseException as error:
+        if shadow is not None:
+            _load_stage_gate_shadows(shadow, args, stages_run)
+            shadow.stop(error)
+        raise
+    if shadow is not None:
+        _load_stage_gate_shadows(shadow, args, stages_run)
+        shadow.finish()
+
+
+def _step_process_runs(remaining: Sequence[str]) -> list[tuple[str, ...]]:
+    """The steps still to run, grouped by the step process that runs them.
+
+    Each step has a process of its own, except that the ``ONE_PROCESS_STEPS``
+    in ``remaining`` (a suffix of the pipeline, so from one of them through
+    the last) share one.
+    """
+
+    runs: list[tuple[str, ...]] = []
+    for step in remaining:
+        if runs and step in ONE_PROCESS_STEPS and runs[-1][-1] in ONE_PROCESS_STEPS:
+            runs[-1] = (*runs[-1], step)
+        else:
+            runs.append((step,))
+    for run in runs:
+        if len(run) > 1 and run != ONE_PROCESS_STEPS[ONE_PROCESS_STEPS.index(run[0]) :]:
+            raise AssertionError(
+                f"steps {run} are not the ONE_PROCESS_STEPS from {run[0]!r} on."
             )
+    return runs
+
+
+def _run_one_process_steps(
+    command: Sequence[str],
+    environment: Mapping[str, str],
+    steps: Sequence[str],
+    *,
+    telemetry: LocalTelemetryEmitter | None,
+    stages_run: list[str],
+) -> None:
+    """Run ``steps`` in the one child ``command`` starts, step by step.
+
+    The child, started with ``STEP_REPORT_VARIABLE``, writes each step's name
+    to a pipe as the step starts (``_report_step_start``). Each step is added
+    to ``stages_run`` and recorded on ``telemetry`` as it starts: the first
+    before the child starts, as for any child, and each later one when the
+    child reports it, so a failure is recorded against the step that failed.
+    A report that is not the next step stops the child and raises
+    ``RuntimeError``; so does a child that exits cleanly before its last
+    step started. As with ``subprocess.run``, an exception raised here while
+    the child runs (a SIGTERM the build turns into one, say) stops the child
+    before it propagates; after a Ctrl-C, which the child gets too, it first
+    waits up to ``_SIGINT_WAIT_SECONDS`` for the child to finish its own
+    handling.
+    """
+
+    def step_started(step: str) -> None:
+        if step not in stages_run:
+            stages_run.append(step)
+        if telemetry is not None:
+            telemetry.transition_stage(step)
+
+    step_started(steps[0])
+    read_fd, write_fd = _report_pipe_fds()
+    try:
+        process = subprocess.Popen(
+            list(command),
+            env={**environment, **_step_report_environment(write_fd)},
+            pass_fds=(write_fd,),
+        )
+    except BaseException:
+        os.close(read_fd)
+        raise
+    finally:
+        # The child has its own copy; the reports end when it exits.
+        os.close(write_fd)
+    with process, os.fdopen(read_fd, "rb") as reports:
+        try:
+            reported = _follow_step_reports(reports, steps, step_started)
+            returncode = process.wait()
+        except BaseException as error:
+            if isinstance(error, KeyboardInterrupt):
+                try:
+                    process.wait(timeout=_SIGINT_WAIT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    pass
+            process.kill()
+            raise
+    if returncode != 0:
+        raise SystemExit(
+            f"Checkpointed stage {steps[max(reported - 1, 0)]!r} failed with "
+            f"exit code {returncode}."
+        )
+    if reported == 0:
+        raise RuntimeError(
+            f"The step process for {steps[0]!r} through {steps[-1]!r} exited "
+            "cleanly without reporting any step: a step process that finds no "
+            f"report pipe in {STEP_REPORT_VARIABLE} runs one step and reports "
+            "nothing."
+        )
+    if reported < len(steps):
+        raise RuntimeError(
+            f"The step process for {steps[0]!r} through {steps[-1]!r} exited "
+            f"cleanly before step {steps[reported]!r} started."
+        )
+
+
+#: How long the parent waits for the child after a Ctrl-C before stopping
+#: it: what ``Popen.wait`` waits under ``subprocess.run``, which starts the
+#: single-step children (``Popen._sigint_wait_secs``).
+_SIGINT_WAIT_SECONDS = 0.25
+
+
+def _report_pipe_fds() -> tuple[int, int]:
+    """A new pipe for step reports, neither end at descriptor 0, 1 or 2.
+
+    ``os.pipe`` returns the lowest free descriptors. In a process started
+    with a standard stream closed they include that stream's, and a write
+    end there would become the child's standard input, output or error.
+    Both ends are non-inheritable, as ``os.pipe``'s are.
+    """
+
+    read_fd, write_fd = os.pipe()
+    if min(read_fd, write_fd) > 2:
+        return read_fd, write_fd
+    moved: list[int] = []
+    try:
+        for fd in (read_fd, write_fd):
+            moved.append(fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3))
+    except BaseException:
+        for fd in moved:
+            os.close(fd)
+        raise
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+    return moved[0], moved[1]
+
+
+def _follow_step_reports(
+    reports: Iterable[bytes],
+    steps: Sequence[str],
+    step_started: Callable[[str], None],
+) -> int:
+    """Call ``step_started`` for each later step the child reports starting.
+
+    Returns how many of ``steps`` the child reported, the first included.
+    """
+
+    reported = 0
+    for line in reports:
+        try:
+            text = line.decode("utf-8")
+        except UnicodeDecodeError:
+            text = ""
+        if not text.endswith("\n"):
+            raise RuntimeError(
+                f"The step process for {steps[0]!r} through {steps[-1]!r} wrote "
+                f"a report that is not a step name and a newline: {line!r}."
+            )
+        name = text[:-1]
+        if reported == len(steps):
+            raise RuntimeError(
+                f"The step process for {steps[0]!r} through {steps[-1]!r} "
+                f"reported {name!r} after its last step."
+            )
+        if name != steps[reported]:
+            raise RuntimeError(
+                f"The step process for {steps[0]!r} through {steps[-1]!r} "
+                f"reported {name!r} as starting; expected {steps[reported]!r}."
+            )
+        if reported > 0:
+            step_started(name)
+        reported += 1
+    return reported
+
+
+#: Set by a ``--stage all`` parent for the child it starts for several of
+#: ``ONE_PROCESS_STEPS``: the write end of a pipe the child inherits, and the
+#: parent's process ID. A step process uses it only when the process that set
+#: it is its parent (the recorded ID equals ``os.getppid()``) and its
+#: ``--stage`` is one of ``ONE_PROCESS_STEPS``. It then runs from that step
+#: through the last of them, writing each step's name and a newline to the
+#: pipe as the step starts. Otherwise it runs its one step, as a named
+#: ``--stage`` run by hand does. A malformed variable stops any step process
+#: that finds it; one naming a descriptor that is not an open pipe stops a
+#: process the variable would take effect in. The process-ID comparison does not identify the run: a copy of the variable
+#: used where process IDs repeat (a fresh container) can match, as
+#: ``MICROCOSM_TELEMETRY_PARENT_PID`` can.
+STEP_REPORT_VARIABLE = "MICROCOSM_US_BASE_STEP_REPORT"
+_STEP_REPORT_SCHEMA_VERSION = 1
+_STEP_REPORT_KEYS = frozenset({"fd", "parent_pid", "schema_version"})
+
+
+def _step_report_environment(report_fd: int) -> dict[str, str]:
+    """``STEP_REPORT_VARIABLE`` naming ``report_fd`` and this process."""
+
+    payload = {
+        "fd": report_fd,
+        "parent_pid": os.getpid(),
+        "schema_version": _STEP_REPORT_SCHEMA_VERSION,
+    }
+    return {STEP_REPORT_VARIABLE: json.dumps(payload, sort_keys=True)}
+
+
+def _step_report_fd(stage: str) -> int | None:
+    """The pipe this step process reports its steps on, or ``None``.
+
+    ``None`` unless this process's parent set ``STEP_REPORT_VARIABLE`` and
+    ``stage`` is one of ``ONE_PROCESS_STEPS``. A variable that names a
+    descriptor that is not an open pipe stops the process.
+    """
+
+    raw = os.environ.get(STEP_REPORT_VARIABLE)
+    if raw is None:
+        return None
+    payload = _parse_step_report(raw)
+    if payload["parent_pid"] != os.getppid() or stage not in ONE_PROCESS_STEPS:
+        return None
+    report_fd = payload["fd"]
+    try:
+        mode = os.fstat(report_fd).st_mode
+    except OSError:
+        mode = None
+    if mode is None or not stat.S_ISFIFO(mode):
+        raise SystemExit(
+            f"{STEP_REPORT_VARIABLE} names file descriptor {report_fd}, which is "
+            f"{'not open' if mode is None else 'not a pipe'} in this process. A "
+            "--stage all run sets it for its step processes; unset it to run a "
+            "named --stage by hand."
+        )
+    return report_fd
+
+
+def _parse_step_report(raw: str) -> dict[str, int]:
+    """Validate ``STEP_REPORT_VARIABLE``, refusing what no parent writes."""
+
+    def refuse(problem: str) -> NoReturn:
+        raise SystemExit(
+            f"{STEP_REPORT_VARIABLE} {problem}. A --stage all run sets it "
+            "for its step processes; unset it to run a named --stage by hand."
+        )
+
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as error:
+        refuse(f"is not JSON ({error})")
+    if not isinstance(payload, dict) or set(payload) != _STEP_REPORT_KEYS:
+        refuse(
+            f"is not a JSON object with exactly the keys {sorted(_STEP_REPORT_KEYS)}"
+        )
+    if (
+        type(payload["schema_version"]) is not int
+        or payload["schema_version"] != _STEP_REPORT_SCHEMA_VERSION
+    ):
+        refuse(
+            f"has schema_version {payload['schema_version']!r}; this tool "
+            f"reads {_STEP_REPORT_SCHEMA_VERSION}"
+        )
+    if type(payload["fd"]) is not int or payload["fd"] < 0:
+        refuse(f"has an fd that is not a file descriptor: {payload['fd']!r}")
+    if type(payload["parent_pid"]) is not int or payload["parent_pid"] < 1:
+        refuse(f"has a parent_pid that is not a process ID: {payload['parent_pid']!r}")
+    return payload
+
+
+def _report_step_start(report_fd: int, step: str) -> None:
+    """Tell the parent, on the pipe it opened, that ``step`` starts."""
+
+    message = f"{step}\n".encode()
+    while message:
+        message = message[os.write(report_fd, message) :]
+
+
+#: This tool's scope of us/gates.json, evaluated in shadow beside today's
+#: gates (microcosm#1585 item 11, PR 2 of 4).
+US_BASE_GATE_SCOPE = "us_base"
+_GEOGRAPHY_LADDER_WAIVER = "--allow-geography-ladder-gate-failures"
+
+
+def _final_gate_shadow_directory(args: argparse.Namespace) -> Path | None:
+    """Where the finished shadow files go: beside the outputs.
+
+    ``None``, and the run goes without a shadow, when the switch is off (the
+    test suite) or for stand-in arguments without ``--out``, which have
+    nowhere to write; the parser requires ``--out`` of every real run.
+    """
+
+    out = getattr(args, "out", None)
+    if out is None or not tool_gate_shadows_enabled():
+        return None
+    return Path(out).resolve() / GATE_BATTERY_SHADOW_DIRECTORY
+
+
+def _stage_gate_shadow_observations(args: argparse.Namespace, stage: str) -> Path:
+    return (
+        args.checkpoint_dir
+        / GATE_BATTERY_SHADOW_DIRECTORY
+        / f"{stage}.observations.json"
+    )
+
+
+def _base_gate_shadow(args: argparse.Namespace, directory: Path) -> GateBatteryShadow:
+    """This build's gate battery in shadow, its files in ``directory``."""
+
+    report_path, comparison_path = shadow_file_paths(directory, US_BASE_GATE_SCOPE)
+    waived = (
+        ("us_base_geography_ladder", "us_base_block_location")
+        if getattr(args, "allow_geography_ladder_gate_failures", False)
+        else ()
+    )
+    target_year = getattr(args, "target_year", PERIOD)
+    return GateBatteryShadow(
+        us_scoped_gate_manifest(US_BASE_GATE_SCOPE),
+        scope=US_BASE_GATE_SCOPE,
+        release_id=f"populace-us-{target_year}-puf-support-base",
+        report_path=report_path,
+        comparison_path=comparison_path,
+        registry=us_gate_registry(US_BASE_GATE_SCOPE, tool=globals()),
+        waivers={entry_id: (_GEOGRAPHY_LADDER_WAIVER,) for entry_id in waived},
+    )
+
+
+@contextmanager
+def _armed_base_gate_shadow(
+    args: argparse.Namespace,
+) -> Iterator[GateBatteryShadow | None]:
+    """The single-process run's shadow, finished when the block exits."""
+
+    directory = _final_gate_shadow_directory(args)
+    if directory is None:
+        yield None
+        return
+    shadow = _base_gate_shadow(args, directory)
+    with shadow, active_gate_shadow(shadow):
+        yield shadow
+
+
+@contextmanager
+def _armed_stage_gate_shadow(args: argparse.Namespace) -> Iterator[Callable[[], None]]:
+    """Arm one checkpointed stage's shadow; yield the call that saves it.
+
+    The stage saves before it marks itself complete, so a resumed build finds
+    the observations of every stage it does not run again. A stage that
+    raises saves what it saw on the way out, so the parent's report says
+    where the build stopped. A save that fails warns and is otherwise left to
+    the parent, which then notes that the stage saved nothing and reports its
+    entries as unobserved. With
+    the switch off the stage runs without a shadow and saves nothing.
+    """
+
+    if not tool_gate_shadows_enabled():
+        yield lambda: None
+        return
+    shadow = _base_gate_shadow(
+        args, args.checkpoint_dir / GATE_BATTERY_SHADOW_DIRECTORY / args.stage
+    )
+    path = _stage_gate_shadow_observations(args, args.stage)
+    saved = False
+
+    def save() -> None:
+        nonlocal saved
+        if saved:
+            return
+        saved = True
+        try:
+            shadow.save_observations(path)
+        except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
+            print(
+                f"warning: could not save gate battery shadow observations to "
+                f"{path}: {type(error).__name__}: {error}",
+                file=sys.stderr,
+            )
+
+    with active_gate_shadow(shadow):
+        try:
+            yield save
+        except BaseException:
+            save()
+            raise
+    save()
+
+
+def _load_stage_gate_shadows(
+    shadow: GateBatteryShadow,
+    args: argparse.Namespace,
+    stages_run: Sequence[str],
+) -> None:
+    """Load what each stage that ran saved.
+
+    A stage that ran but saved nothing (its save failed, or it ran with the
+    shadow off) is noted, so a stopped run never names its entries unreached.
+    """
+
+    for stage in stages_run:
+        path = _stage_gate_shadow_observations(args, stage)
+        if path.is_file():
+            shadow.load_observations(path)
+        else:
+            shadow.note_missing_observations(f"the {stage} stage saved no observations")
+
+
+def _shadow_frame_gate(
+    entry_id: str, evaluate: Callable[[], GateResult], frame: Frame
+) -> GateResult:
+    """Today's frame signal gate, with the battery's entry beside it."""
+
+    return shadow_gate(entry_id, evaluate, lambda: EvidenceContext(frame=frame))
+
+
+def _observe_frame_gate(entry_id: str, result: GateResult, frame: Frame) -> None:
+    """Observe a frame gate verdict today's code reached by itself."""
+
+    shadow = current_gate_shadow(entry_id)
+    if shadow is None:
+        return
+    try:
+        legacy = LegacyVerdict.from_result(result)
+    except TypeError as error:
+        shadow.record_error(entry_id, f"today's verdict is not comparable: {error}")
+        return
+    shadow.check(entry_id, lambda: EvidenceContext(frame=frame), legacy)
+
+
+def _shadow_legacy_location_not_run(args: argparse.Namespace) -> None:
+    """The location entries the legacy location rule never evaluates."""
+
+    shadow_not_run("us_base_block_location", "the legacy location rule draws no block")
+    if getattr(args, "block_ladder_artifact", None) is None:
+        shadow_not_run(
+            "us_base_geography_ladder",
+            "the legacy location rule assigns no geography ladder without "
+            "--block-ladder-artifact",
+        )
 
 
 def _stage_cli_args(args: argparse.Namespace, stage: str) -> list[str]:
@@ -1029,8 +1609,15 @@ def _append_path_argument(command: list[str], flag: str, value: Path | None) -> 
 
 
 def _staged_subprocess_environment() -> dict[str, str]:
+    from microcosm.build.us_runtime.take_up_contract import (
+        us_engine_abi_lock_check_environment,
+    )
+
     environment = os.environ.copy()
     environment.setdefault("PYTHONHASHSEED", "0")
+    # Each child compares the policyengine-us lock file and engine version with
+    # this process's check instead of deriving the lock again.
+    environment.update(us_engine_abi_lock_check_environment())
     # The child starts no emitter: this process records its telemetry.
     return child_stage_environment(environment)
 
@@ -1067,11 +1654,64 @@ def _pooled_income_years(args: argparse.Namespace) -> tuple[int, ...]:
     return tuple(sorted(set(years)))
 
 
+#: QRF thread counts the first run records and a resume does not compare: they
+#: change no imputed value. Everything else in ``thread_environment`` stays
+#: compared, including ``blas_threads_in_use``: on Linux the OpenBLAS count
+#: changes output bytes, and with no thread variable set it follows the host's
+#: CPUs, so a resume on a host where OpenBLAS uses a different count is refused.
+_RESUME_IGNORED_RUN_CONFIG_PATHS = (
+    ("thread_environment", "POPULACE_FIT_N_JOBS"),
+    ("thread_environment", "POPULACE_FIT_PREDICT_WORKERS"),
+)
+
+
+def _blas_threads_in_use() -> list[list[object]]:
+    """Each loaded BLAS library, as ``[name, thread count]``, in sorted order.
+
+    threadpoolctl reads the counts from the libraries themselves, so this holds
+    whatever chose them: a thread variable, ``MICROCOSM_THREADS`` or, with
+    neither, the CPUs OpenBLAS found on the host. It does not report Apple's
+    Accelerate, so where numpy and scipy use Accelerate, as on Apple-silicon
+    Macs, the list is empty.
+    """
+
+    return sorted(
+        [pool["internal_api"], pool["num_threads"]]
+        for pool in threadpool_info()
+        if pool["user_api"] == "blas"
+    )
+
+
+def _open_stage_runtime(
+    args: argparse.Namespace, run_config: Mapping[str, object] | None = None
+) -> StageRuntime:
+    """Open the checkpoint directory, refusing a resume with changed settings.
+
+    ``run_config`` is ``_stage_run_config(args)``, when the caller has it.
+    """
+
+    return StageRuntime(
+        args.checkpoint_dir,
+        _pipeline_for(args),
+        run_config=_stage_run_config(args) if run_config is None else run_config,
+        resume_ignored_run_config_paths=_RESUME_IGNORED_RUN_CONFIG_PATHS,
+    )
+
+
 def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
-    """Return the canonical inputs and settings locked across stage resumes."""
+    """Return the canonical inputs and settings recorded by the first run.
+
+    A resume must supply equal values, except for
+    ``_RESUME_IGNORED_RUN_CONFIG_PATHS``. A step process of a ``--stage all``
+    run takes the PUF and location ladder digests its parent passed
+    (``PARENT_DIGESTS_VARIABLE``) instead of hashing those files again; it
+    hashes the builder's source files itself.
+    """
 
     def path(value: Path | None) -> str | None:
         return None if value is None else str(value.resolve())
+
+    parent_digests = _parent_digests(args)
 
     asec_sources: list[str] | None = None
     if args.asec_h5 is not None:
@@ -1087,6 +1727,7 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
             else os.environ.get(name)
         )
         for name in (
+            "MICROCOSM_THREADS",
             "OMP_NUM_THREADS",
             "OPENBLAS_NUM_THREADS",
             "MKL_NUM_THREADS",
@@ -1098,6 +1739,7 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
             "PYTHONHASHSEED",
         )
     }
+    thread_environment["blas_threads_in_use"] = _blas_threads_in_use()
     config: dict[str, object] = {
         "allow_geography_ladder_gate_failures": bool(
             args.allow_geography_ladder_gate_failures
@@ -1140,13 +1782,13 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
         "out": path(args.out),
         "puf_h5": path(args.puf_h5),
         "puf_h5_sha256": (
-            _sha256(args.puf_h5)
+            _input_sha256(args.puf_h5, parent_digests)
             if args.puf_h5 is not None and Path(args.puf_h5).is_file()
             else None
         ),
         "puf_source_year_csv": path(args.puf_source_year_csv),
         "puf_source_year_csv_sha256": (
-            _sha256(args.puf_source_year_csv)
+            _input_sha256(args.puf_source_year_csv, parent_digests)
             if args.puf_source_year_csv is not None
             else None
         ),
@@ -1156,6 +1798,13 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
         "thread_environment": thread_environment,
         "without_block_ladder": bool(args.without_block_ladder),
     }
+    if not tool_gate_shadows_enabled():
+        # microcosm#1585 item 11: a stage run with the gate battery's shadow
+        # off saves no observations, and the run that finishes the scope
+        # could then only call its entries unwired. The switch is locked
+        # when off only, so a resume cannot mix the two, and a real build's
+        # config, with the shadow on, is unchanged.
+        config["gate_battery_shadow"] = "off"
     if _is_block_v1(args):
         # Off the legacy rule only, so a legacy run config (and every legacy
         # checkpoint directory that locked one) is unchanged. The ladder's
@@ -1167,7 +1816,7 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
                 "location_seed": int(args.location_seed),
                 "location_clones": int(args.location_clones),
                 "block_ladder_artifact_sha256": (
-                    _sha256(args.block_ladder_artifact)
+                    _input_sha256(args.block_ladder_artifact, parent_digests)
                     if Path(args.block_ladder_artifact).is_file()
                     else None
                 ),
@@ -1193,6 +1842,137 @@ def _builder_code_identity() -> dict[str, object]:
             "scikit-learn",
         ),
     )
+
+
+#: The variable in which a ``--stage all`` parent passes each step process,
+#: as JSON, the SHA-256 of the input files it hashed, each under the file's
+#: resolved path: the PUF H5 and CSV and, under ``block_v1``, the location
+#: ladder (from its run config), and each pinned ASEC file (from its pin
+#: check). So the step's own run config (``_stage_run_config``) and pin check
+#: (``_verify_asec_source_digests``) do not read those files again, except
+#: where a step hashes the ASEC files itself
+#: (``_STEPS_HASHING_THEIR_ASEC_SOURCES``). The builder's source files are not
+#: passed: every step hashes them again (about 0.12 s), so a ``git pull`` or
+#: an edit in the checkout after the parent started is refused by the next
+#: step. A step process uses a digest only for the same path, and only when
+#: the process that set the variable is its parent (the recorded process ID
+#: equals ``os.getppid()``); otherwise it hashes the file itself, as a named
+#: ``--stage`` run by hand does when the variable is unset. A malformed
+#: variable stops the process. The parent ignores the variable and hashes
+#: these files at every start, comparing the result with the locked run
+#: config and the ASEC pins before it starts a step, so a resume after one of
+#: them changed is still refused. (Other inputs, such as ``--acs-h5``, are
+#: recorded by path only, as before.) What goes unnoticed, in the steps that
+#: take the parent's digests, is one of these input files changing while the
+#: run is under way. The process-ID comparison does not identify the run: a
+#: copy of the variable used where process IDs repeat (a fresh container)
+#: can match, as ``MICROCOSM_TELEMETRY_PARENT_PID`` can.
+PARENT_DIGESTS_VARIABLE = "MICROCOSM_US_BASE_PARENT_DIGESTS"
+_PARENT_DIGESTS_SCHEMA_VERSION = 1
+_PARENT_DIGESTS_KEYS = frozenset({"file_sha256", "parent_pid", "schema_version"})
+#: The run-config keys of each input path the parent passes a digest for,
+#: and of that digest. The ladder's digest is in the run config only under
+#: ``block_v1``.
+_PARENT_DIGEST_FILE_KEYS = (
+    ("puf_h5", "puf_h5_sha256"),
+    ("puf_source_year_csv", "puf_source_year_csv_sha256"),
+    ("block_ladder_artifact", "block_ladder_artifact_sha256"),
+)
+
+
+def _parent_digests_environment(
+    run_config: Mapping[str, object], verified_asec_sha256: Mapping[str, str]
+) -> dict[str, str]:
+    """``PARENT_DIGESTS_VARIABLE`` carrying this process's input digests.
+
+    They are ``run_config``'s and ``verified_asec_sha256``, the pinned ASEC
+    files' digests under their resolved paths.
+    """
+
+    file_sha256 = dict(verified_asec_sha256)
+    for path_key, digest_key in _PARENT_DIGEST_FILE_KEYS:
+        path, digest = run_config.get(path_key), run_config.get(digest_key)
+        if isinstance(path, str) and isinstance(digest, str):
+            file_sha256[path] = digest
+    payload = {
+        "file_sha256": file_sha256,
+        "parent_pid": os.getpid(),
+        "schema_version": _PARENT_DIGESTS_SCHEMA_VERSION,
+    }
+    return {PARENT_DIGESTS_VARIABLE: json.dumps(payload, sort_keys=True)}
+
+
+def _parent_digests(args: argparse.Namespace) -> Mapping[str, str] | None:
+    """The input digests this step process's parent passed it, or ``None``.
+
+    The digests are keyed by resolved path. ``None`` for a ``--stage all``
+    run, which hashes its own inputs, and for a process whose parent did not
+    set ``PARENT_DIGESTS_VARIABLE``.
+    """
+
+    if getattr(args, "stage", "all") == "all":
+        return None
+    raw = os.environ.get(PARENT_DIGESTS_VARIABLE)
+    if raw is None:
+        return None
+    payload = _parse_parent_digests(raw)
+    if payload["parent_pid"] != os.getppid():
+        return None
+    return payload["file_sha256"]
+
+
+def _parse_parent_digests(raw: str) -> dict[str, object]:
+    """Validate ``PARENT_DIGESTS_VARIABLE``, refusing what no parent writes."""
+
+    def refuse(problem: str) -> NoReturn:
+        raise SystemExit(
+            f"{PARENT_DIGESTS_VARIABLE} {problem}. A --stage all run sets it "
+            "for its step processes; unset it to run a named --stage by hand."
+        )
+
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as error:
+        refuse(f"is not JSON ({error})")
+    if not isinstance(payload, dict) or set(payload) != _PARENT_DIGESTS_KEYS:
+        refuse(
+            f"is not a JSON object with exactly the keys {sorted(_PARENT_DIGESTS_KEYS)}"
+        )
+    if payload["schema_version"] != _PARENT_DIGESTS_SCHEMA_VERSION:
+        refuse(
+            f"has schema_version {payload['schema_version']!r}; this tool "
+            f"reads {_PARENT_DIGESTS_SCHEMA_VERSION}"
+        )
+    if type(payload["parent_pid"]) is not int:
+        refuse("has a parent_pid that is not an integer")
+    files = payload["file_sha256"]
+    if not isinstance(files, dict) or not all(
+        Path(path).is_absolute() and _is_sha256(digest)
+        for path, digest in files.items()
+    ):
+        refuse(
+            "has a file_sha256 that does not map absolute paths to lowercase "
+            "SHA-256 digests"
+        )
+    return payload
+
+
+def _is_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and set(value) <= set("0123456789abcdef")
+    )
+
+
+def _input_sha256(path: Path, parent_digests: Mapping[str, str] | None) -> str:
+    """``path``'s SHA-256: the parent's digest for its resolved path, else hashed."""
+
+    if parent_digests is not None:
+        digest = parent_digests.get(str(Path(path).resolve()))
+        if digest is not None:
+            return digest
+    return _sha256(path)
 
 
 class _EquivalenceBoundaryObserver:
@@ -1390,11 +2170,23 @@ def _block_v1_household_location(
     )
     household = located.table("household")
     household_weights = located.weights_for("household").values
-    location_gate = us_block_location_gate(household, ladder)
+    location_gate = shadow_gate(
+        "us_base_block_location",
+        lambda: us_block_location_gate(household, ladder),
+        lambda: EvidenceContext(
+            artifacts={"household": household, "location_ladder": ladder}
+        ),
+    )
     # The L0/refit release export re-runs the legacy geography-ladder gate
     # (l0_refit_export.py:export_us_l0_refit_h5) on frames built from this
     # base, so the block draw must pass it here too.
-    ladder_gate = us_geography_ladder_gate(household, household_weights)
+    ladder_gate = shadow_gate(
+        "us_base_geography_ladder",
+        lambda: us_geography_ladder_gate(household, household_weights),
+        lambda: EvidenceContext(
+            artifacts={"household": household, "household_weights": household_weights}
+        ),
+    )
     failures = [
         *(f"us_block_location: {failure}" for failure in location_gate.failures),
         *(f"geography_ladder: {failure}" for failure in ladder_gate.failures),
@@ -1527,7 +2319,11 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    relationship_inputs_gate = us_relationship_inputs_signal_gate(base)
+    relationship_inputs_gate = _shadow_frame_gate(
+        "us_base_relationship_inputs",
+        lambda: us_relationship_inputs_signal_gate(base),
+        base,
+    )
     if not relationship_inputs_gate.passed:
         raise SystemExit(
             "Relationship-input signal gate failed:\n  "
@@ -1539,7 +2335,11 @@ def _run_all(
         time_period=args.target_year,
         asec_spm_role_source_paths=_asec_education_source_paths(args),
     )
-    spm_independence_role_gate = us_spm_independence_role_signal_gate(base)
+    spm_independence_role_gate = _shadow_frame_gate(
+        "us_base_spm_independence_role",
+        lambda: us_spm_independence_role_signal_gate(base),
+        base,
+    )
     if not spm_independence_role_gate.passed:
         raise SystemExit(
             "SPM independence role signal gate failed:\n  "
@@ -1550,7 +2350,11 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    medicare_take_up_gate = us_medicare_take_up_signal_gate(base)
+    medicare_take_up_gate = _shadow_frame_gate(
+        "us_base_medicare_take_up_pre_clone",
+        lambda: us_medicare_take_up_signal_gate(base),
+        base,
+    )
     if not medicare_take_up_gate.passed:
         raise SystemExit(
             "Medicare take-up input signal gate failed before support cloning:\n  "
@@ -1560,6 +2364,9 @@ def _run_all(
     acs_rent_donor: pd.DataFrame | None = None
     if not housing_inputs_gate.passed:
         if args.acs_h5 is None:
+            _observe_frame_gate(
+                "us_base_housing_inputs_pre_clone", housing_inputs_gate, base
+            )
             raise SystemExit(
                 "Housing-input signal gate is not already green and --acs-h5 "
                 "was not provided; exact pre_subsidy_rent restoration requires "
@@ -1573,6 +2380,7 @@ def _run_all(
             acs_rent_donor=acs_rent_donor,
         )
         housing_inputs_gate = us_housing_inputs_signal_gate(base)
+    _observe_frame_gate("us_base_housing_inputs_pre_clone", housing_inputs_gate, base)
     if not housing_inputs_gate.passed:
         raise SystemExit(
             "Housing-input signal gate failed before support cloning:\n  "
@@ -1583,7 +2391,11 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    eligibility_inputs_gate = us_eligibility_inputs_signal_gate(base)
+    eligibility_inputs_gate = _shadow_frame_gate(
+        "us_base_eligibility_inputs",
+        lambda: us_eligibility_inputs_signal_gate(base),
+        base,
+    )
     if not eligibility_inputs_gate.passed:
         raise SystemExit(
             "Eligibility-input signal gate failed before support cloning:\n  "
@@ -1594,7 +2406,9 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    pregnancy_gate = us_pregnancy_signal_gate(base)
+    pregnancy_gate = _shadow_frame_gate(
+        "us_base_pregnancy", lambda: us_pregnancy_signal_gate(base), base
+    )
     if not pregnancy_gate.passed:
         raise SystemExit(
             "Pregnancy signal gate failed before support cloning:\n  "
@@ -1605,7 +2419,9 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    wic_claim_gate = us_wic_claim_signal_gate(base)
+    wic_claim_gate = _shadow_frame_gate(
+        "us_base_wic_claim_pre_clone", lambda: us_wic_claim_signal_gate(base), base
+    )
     if not wic_claim_gate.passed:
         raise SystemExit(
             "WIC-claim signal gate failed before support cloning:\n  "
@@ -1657,7 +2473,11 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    esi_premiums_gate = us_esi_premiums_signal_gate(base)
+    esi_premiums_gate = _shadow_frame_gate(
+        "us_base_esi_premiums_pre_clone",
+        lambda: us_esi_premiums_signal_gate(base),
+        base,
+    )
     if not esi_premiums_gate.passed:
         raise SystemExit(
             "ESI premium signal gate failed before support cloning:\n  "
@@ -1726,13 +2546,21 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    wic_claim_gate = us_wic_claim_signal_gate(imputed)
+    wic_claim_gate = _shadow_frame_gate(
+        "us_base_wic_claim_post_clone",
+        lambda: us_wic_claim_signal_gate(imputed),
+        imputed,
+    )
     if not wic_claim_gate.passed:
         raise SystemExit(
             "WIC-claim signal gate failed after support cloning:\n  "
             + "\n  ".join(wic_claim_gate.failures)
         )
-    medicare_take_up_gate = us_medicare_take_up_signal_gate(imputed)
+    medicare_take_up_gate = _shadow_frame_gate(
+        "us_base_medicare_take_up_post_clone",
+        lambda: us_medicare_take_up_signal_gate(imputed),
+        imputed,
+    )
     if not medicare_take_up_gate.passed:
         raise SystemExit(
             "Medicare take-up input signal gate failed after support cloning:\n  "
@@ -1749,38 +2577,58 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    prior_year_income_gate = us_prior_year_income_signal_gate(imputed)
+    prior_year_income_gate = _shadow_frame_gate(
+        "us_base_prior_year_income",
+        lambda: us_prior_year_income_signal_gate(imputed),
+        imputed,
+    )
     if not prior_year_income_gate.passed:
         raise SystemExit(
             "Prior-year-income signal gate failed:\n  "
             + "\n  ".join(prior_year_income_gate.failures)
         )
-    prior_year_income_reconciliation_gate = (
-        us_prior_year_income_source_reconciliation_gate(imputed)
+    prior_year_income_reconciliation_gate = _shadow_frame_gate(
+        "us_base_prior_year_income_source_reconciliation",
+        lambda: us_prior_year_income_source_reconciliation_gate(imputed),
+        imputed,
     )
     if not prior_year_income_reconciliation_gate.passed:
         raise SystemExit(
             "Prior-year-income source reconciliation failed:\n  "
             + "\n  ".join(prior_year_income_reconciliation_gate.failures)
         )
-    housing_inputs_gate = us_housing_inputs_signal_gate(imputed)
+    housing_inputs_gate = _shadow_frame_gate(
+        "us_base_housing_inputs_post_clone",
+        lambda: us_housing_inputs_signal_gate(imputed),
+        imputed,
+    )
     if not housing_inputs_gate.passed:
         raise SystemExit(
             "Housing-input signal gate failed after PUF-support imputation:\n  "
             + "\n  ".join(housing_inputs_gate.failures)
         )
-    qbi_inputs_gate = us_qbi_inputs_signal_gate(imputed)
+    qbi_inputs_gate = _shadow_frame_gate(
+        "us_base_qbi_inputs", lambda: us_qbi_inputs_signal_gate(imputed), imputed
+    )
     if not qbi_inputs_gate.passed:
         raise SystemExit(
             "QBI-input signal gate failed:\n  " + "\n  ".join(qbi_inputs_gate.failures)
         )
-    farm_business_income_gate = us_farm_business_income_signal_gate(imputed)
+    farm_business_income_gate = _shadow_frame_gate(
+        "us_base_farm_business_income",
+        lambda: us_farm_business_income_signal_gate(imputed),
+        imputed,
+    )
     if not farm_business_income_gate.passed:
         raise SystemExit(
             "Farm-business-income signal gate failed:\n  "
             + "\n  ".join(farm_business_income_gate.failures)
         )
-    domestic_production_ald_gate = us_domestic_production_ald_signal_gate(imputed)
+    domestic_production_ald_gate = _shadow_frame_gate(
+        "us_base_domestic_production_ald",
+        lambda: us_domestic_production_ald_signal_gate(imputed),
+        imputed,
+    )
     if not domestic_production_ald_gate.passed:
         raise SystemExit(
             "Domestic-production-ALD signal gate failed:\n  "
@@ -1792,7 +2640,9 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    child_support_gate = us_child_support_signal_gate(imputed)
+    child_support_gate = _shadow_frame_gate(
+        "us_base_child_support", lambda: us_child_support_signal_gate(imputed), imputed
+    )
     if not child_support_gate.passed:
         raise SystemExit(
             "Child-support signal gate failed:\n  "
@@ -1804,7 +2654,11 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    disability_benefits_gate = us_disability_benefits_signal_gate(imputed)
+    disability_benefits_gate = _shadow_frame_gate(
+        "us_base_disability_benefits",
+        lambda: us_disability_benefits_signal_gate(imputed),
+        imputed,
+    )
     if not disability_benefits_gate.passed:
         raise SystemExit(
             "Disability-benefits signal gate failed:\n  "
@@ -1818,7 +2672,11 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    workers_compensation_gate = us_workers_compensation_signal_gate(imputed)
+    workers_compensation_gate = _shadow_frame_gate(
+        "us_base_workers_compensation",
+        lambda: us_workers_compensation_signal_gate(imputed),
+        imputed,
+    )
     if not workers_compensation_gate.passed:
         raise SystemExit(
             "Workers-compensation signal gate failed:\n  "
@@ -1833,31 +2691,51 @@ def _run_all(
         time_period=args.target_year,
         asec_2023_source=weeks_unemployed_source,
     )
-    weeks_unemployed_gate = us_weeks_unemployed_signal_gate(imputed)
+    weeks_unemployed_gate = _shadow_frame_gate(
+        "us_base_weeks_unemployed",
+        lambda: us_weeks_unemployed_signal_gate(imputed),
+        imputed,
+    )
     if not weeks_unemployed_gate.passed:
         raise SystemExit(
             "Weeks-unemployed signal gate failed:\n  "
             + "\n  ".join(weeks_unemployed_gate.failures)
         )
-    educator_expense_gate = us_educator_expense_signal_gate(imputed)
+    educator_expense_gate = _shadow_frame_gate(
+        "us_base_educator_expense",
+        lambda: us_educator_expense_signal_gate(imputed),
+        imputed,
+    )
     if not educator_expense_gate.passed:
         raise SystemExit(
             "Educator-expense signal gate failed:\n  "
             + "\n  ".join(educator_expense_gate.failures)
         )
-    form_4952_election_gate = us_form_4952_election_signal_gate(imputed)
+    form_4952_election_gate = _shadow_frame_gate(
+        "us_base_form_4952_election",
+        lambda: us_form_4952_election_signal_gate(imputed),
+        imputed,
+    )
     if not form_4952_election_gate.passed:
         raise SystemExit(
             "Form 4952 election signal gate failed:\n  "
             + "\n  ".join(form_4952_election_gate.failures)
         )
-    salt_refund_income_gate = us_salt_refund_income_signal_gate(imputed)
+    salt_refund_income_gate = _shadow_frame_gate(
+        "us_base_salt_refund_income",
+        lambda: us_salt_refund_income_signal_gate(imputed),
+        imputed,
+    )
     if not salt_refund_income_gate.passed:
         raise SystemExit(
             "SALT-refund-income signal gate failed:\n  "
             + "\n  ".join(salt_refund_income_gate.failures)
         )
-    capital_gain_details_gate = us_capital_gain_details_signal_gate(imputed)
+    capital_gain_details_gate = _shadow_frame_gate(
+        "us_base_capital_gain_details",
+        lambda: us_capital_gain_details_signal_gate(imputed),
+        imputed,
+    )
     if not capital_gain_details_gate.passed:
         raise SystemExit(
             "Capital-gain details signal gate failed:\n  "
@@ -1869,7 +2747,9 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    childcare_gate = us_childcare_signal_gate(imputed)
+    childcare_gate = _shadow_frame_gate(
+        "us_base_childcare", lambda: us_childcare_signal_gate(imputed), imputed
+    )
     if not childcare_gate.passed:
         raise SystemExit(
             "Childcare-input signal gate failed:\n  "
@@ -1881,7 +2761,9 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    adult_care_gate = us_adult_care_signal_gate(imputed)
+    adult_care_gate = _shadow_frame_gate(
+        "us_base_adult_care", lambda: us_adult_care_signal_gate(imputed), imputed
+    )
     if not adult_care_gate.passed:
         raise SystemExit(
             "Adult-care input signal gate failed:\n  "
@@ -1893,24 +2775,34 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    energy_subsidy_gate = us_energy_subsidy_signal_gate(imputed)
+    energy_subsidy_gate = _shadow_frame_gate(
+        "us_base_energy_subsidy",
+        lambda: us_energy_subsidy_signal_gate(imputed),
+        imputed,
+    )
     if not energy_subsidy_gate.passed:
         raise SystemExit(
             "Energy-subsidy signal gate failed:\n  "
             + "\n  ".join(energy_subsidy_gate.failures)
         )
-    alimony_gate = us_alimony_signal_gate(imputed)
+    alimony_gate = _shadow_frame_gate(
+        "us_base_alimony", lambda: us_alimony_signal_gate(imputed), imputed
+    )
     if not alimony_gate.passed:
         raise SystemExit(
             "Alimony-input signal gate failed:\n  " + "\n  ".join(alimony_gate.failures)
         )
-    casualty_loss_gate = us_casualty_loss_signal_gate(imputed)
+    casualty_loss_gate = _shadow_frame_gate(
+        "us_base_casualty_loss", lambda: us_casualty_loss_signal_gate(imputed), imputed
+    )
     if not casualty_loss_gate.passed:
         raise SystemExit(
             "Casualty-loss signal gate failed:\n  "
             + "\n  ".join(casualty_loss_gate.failures)
         )
-    misc_itemized_gate = us_misc_itemized_signal_gate(imputed)
+    misc_itemized_gate = _shadow_frame_gate(
+        "us_base_misc_itemized", lambda: us_misc_itemized_signal_gate(imputed), imputed
+    )
     if not misc_itemized_gate.passed:
         raise SystemExit(
             "Miscellaneous-itemized signal gate failed:\n  "
@@ -1922,7 +2814,11 @@ def _run_all(
         seed=args.seed,
         time_period=args.target_year,
     )
-    retirement_contributions_gate = us_retirement_contributions_signal_gate(imputed)
+    retirement_contributions_gate = _shadow_frame_gate(
+        "us_base_retirement_contributions",
+        lambda: us_retirement_contributions_signal_gate(imputed),
+        imputed,
+    )
     if not retirement_contributions_gate.passed:
         raise SystemExit(
             "Retirement-contribution signal gate failed:\n  "
@@ -1940,7 +2836,11 @@ def _run_all(
         # preserve this completed draw even after selecting a narrower support.
         force_puf_imputation=True,
     )
-    retirement_distributions_gate = us_retirement_distributions_signal_gate(imputed)
+    retirement_distributions_gate = _shadow_frame_gate(
+        "us_base_retirement_distributions",
+        lambda: us_retirement_distributions_signal_gate(imputed),
+        imputed,
+    )
     if not retirement_distributions_gate.passed:
         raise SystemExit(
             "Retirement-distribution signal gate failed:\n  "
@@ -1955,7 +2855,11 @@ def _run_all(
         time_period=args.target_year,
         asec_education_source=education_assistance_source,
     )
-    education_inputs_gate = us_education_inputs_signal_gate(imputed)
+    education_inputs_gate = _shadow_frame_gate(
+        "us_base_education_inputs",
+        lambda: us_education_inputs_signal_gate(imputed),
+        imputed,
+    )
     if not education_inputs_gate.passed:
         raise SystemExit(
             "Education-input signal gate failed:\n  "
@@ -1963,7 +2867,11 @@ def _run_all(
         )
     # The ESI premium inputs ride the support clone unchanged; re-prove clone
     # agreement and the cell multiples on the cloned frame.
-    esi_premiums_post_clone_gate = us_esi_premiums_signal_gate(imputed)
+    esi_premiums_post_clone_gate = _shadow_frame_gate(
+        "us_base_esi_premiums_post_clone",
+        lambda: us_esi_premiums_signal_gate(imputed),
+        imputed,
+    )
     if not esi_premiums_post_clone_gate.passed:
         raise SystemExit(
             "ESI premium signal gate failed after support cloning:\n  "
@@ -2038,6 +2946,7 @@ def _run_all(
             "applied": False,
             "opted_out": bool(args.without_block_ladder),
         }
+        _shadow_legacy_location_not_run(args)
         if args.block_ladder_artifact is not None:
             ladder = load_us_block_ladder(args.block_ladder_artifact)
             imputed = with_household_us_geography_ladder(
@@ -2050,7 +2959,16 @@ def _run_all(
             )
             household = imputed.table("household")
             household_weights = imputed.weights_for("household").values
-            gate = us_geography_ladder_gate(household, household_weights)
+            gate = shadow_gate(
+                "us_base_geography_ladder",
+                lambda: us_geography_ladder_gate(household, household_weights),
+                lambda: EvidenceContext(
+                    artifacts={
+                        "household": household,
+                        "household_weights": household_weights,
+                    }
+                ),
+            )
             if not gate.passed and not args.allow_geography_ladder_gate_failures:
                 raise SystemExit(
                     "Geography-ladder gate failed:\n  " + "\n  ".join(gate.failures)
@@ -2341,7 +3259,14 @@ def _run_configured_stage(args: argparse.Namespace) -> None:
 
 
 def _run_outer_stage(args: argparse.Namespace) -> None:
-    """Run one exact pipeline step through the lossless outer-stage runtime."""
+    """Run one exact pipeline step through the lossless outer-stage runtime.
+
+    A step process its ``--stage all`` parent started for several of
+    ``ONE_PROCESS_STEPS`` (``STEP_REPORT_VARIABLE``) runs every one of them
+    from ``--stage`` on, in order, telling the parent as each starts. Only
+    the first reads its predecessor's checkpoint; each later step takes the
+    frame the step before it completed.
+    """
 
     pipeline_steps = _pipeline_steps_for(args)
     if args.stage not in pipeline_steps:
@@ -2350,12 +3275,156 @@ def _run_outer_stage(args: argparse.Namespace) -> None:
             f"--location-rule {_location_rule(args)} pipeline "
             f"{list(pipeline_steps)}."
         )
-    runtime = StageRuntime(
-        args.checkpoint_dir,
-        _pipeline_for(args),
-        run_config=_stage_run_config(args),
+    report_fd = _step_report_fd(args.stage)
+    runtime = _open_stage_runtime(args)
+    if report_fd is None:
+        _run_outer_step(args, runtime)
+        return
+    steps = ONE_PROCESS_STEPS[ONE_PROCESS_STEPS.index(args.stage) :]
+    print(
+        f"Running steps {steps[0]} through {steps[-1]} in this process.",
+        file=sys.stderr,
+        flush=True,
     )
+    # A process a step starts gets no copy of the write end, so the reports
+    # end when this process exits.
+    os.set_inheritable(report_fd, False)
+    carried = _CarriedCheckpoint()
+    for step in steps:
+        _report_step_start(report_fd, step)
+        step_args = copy.copy(args)
+        step_args.stage = step
+        if step != steps[0]:
+            # As each step process does when it starts (_open_stage_runtime
+            # above, for the first): a change to the builder's source files,
+            # its dependencies or its thread settings since the run started
+            # stops the run before this step.
+            runtime.require_run_config(_stage_run_config(step_args))
+        _run_outer_step(step_args, runtime, carried)
+
+
+class _CarriedCheckpoint:
+    """The checkpoint the last step completed, held for the next step.
+
+    ``take`` hands it over and keeps no reference, so the next step can free
+    its input frame before it writes its own checkpoint.
+    """
+
+    def __init__(self) -> None:
+        self._checkpoint: LoadedStageCheckpoint | None = None
+
+    def put(self, checkpoint: LoadedStageCheckpoint) -> None:
+        self._checkpoint = checkpoint
+
+    def take(self) -> LoadedStageCheckpoint | None:
+        checkpoint, self._checkpoint = self._checkpoint, None
+        return checkpoint
+
+
+def _predecessor_checkpoint(
+    args: argparse.Namespace,
+    runtime: StageRuntime,
+    carried: _CarriedCheckpoint | None,
+) -> LoadedStageCheckpoint | None:
+    """The previous step's checkpoint: the one ``carried`` holds, if any,
+    otherwise read from disk."""
+
+    handed_over = None if carried is None else carried.take()
+    if handed_over is None:
+        return runtime.load_predecessor(args.stage)
+    runtime.require_ready(args.stage)
+    pipeline_steps = _pipeline_steps_for(args)
+    previous = pipeline_steps[pipeline_steps.index(args.stage) - 1]
+    if handed_over.stage != previous:
+        raise AssertionError(
+            f"step {args.stage!r} was handed {handed_over.stage!r}'s frame, "
+            f"not {previous!r}'s."
+        )
+    _refuse_values_a_checkpoint_read_changes(
+        handed_over.frame, step=previous, next_step=args.stage
+    )
+    return handed_over
+
+
+#: The types of the values that reading a frame checkpoint gives an object
+#: column, an object index or object strata (``frame_checkpoint``'s object
+#: codec). It writes a NumPy integer, float, bool, string or bytes scalar as
+#: the matching Python value, so a frame read from disk holds only these.
+_CHECKPOINT_READ_OBJECT_VALUE_TYPES = frozenset(
+    {str, int, float, bool, bytes, type(None), type(pd.NA), type(pd.NaT)}
+)
+
+
+def _holds_python_objects(dtype: object) -> bool:
+    """Whether a series or index of ``dtype`` stores one Python object per
+    value: the object dtype, and the python-backed ``str`` dtype, which
+    keeps the ``np.str_`` values it is given."""
+
+    return pd.api.types.is_object_dtype(dtype) or (
+        isinstance(dtype, pd.StringDtype) and dtype.storage == "python"
+    )
+
+
+def _refuse_values_a_checkpoint_read_changes(
+    frame: Frame, *, step: str, next_step: str
+) -> None:
+    """Stop before ``next_step`` takes ``frame`` from memory if reading
+    ``step``'s checkpoint would give it values of other types.
+
+    Reading a checkpoint turns NumPy scalars into Python values
+    (``np.float32`` into a 64-bit ``float``, ``np.str_`` into ``str``) in
+    object columns and indexes, python-backed ``str`` columns and indexes,
+    the strata and the strata's index; a frame handed over in memory keeps
+    them. ``next_step`` would then compute on other values than in a run
+    with one process per step. ``step`` has completed, so a resume reads
+    its checkpoint and goes on. Checking the post-clone frame's 2.3 million
+    such values took 30 ms, and 117 ms on a heavily loaded machine.
+    """
+
+    places: list[tuple[str, pd.Series | pd.Index]] = []
+    for name in (*frame.entities, *frame.links):
+        table = frame.table(name) if name in frame.entities else frame.link(name)
+        if _holds_python_objects(table.index.dtype):
+            places.append((f"{name} index", table.index))
+        for column in table.columns:
+            if _holds_python_objects(table[column].dtype):
+                places.append((f"{name} column {column!r}", table[column]))
+    if _holds_python_objects(frame.strata.dtype):
+        places.append(("strata", frame.strata))
+    if _holds_python_objects(frame.strata.index.dtype):
+        places.append(("strata index", frame.strata.index))
+    for place, values in places:
+        found = set(map(type, values.to_numpy(dtype=object)))
+        changed = found - _CHECKPOINT_READ_OBJECT_VALUE_TYPES
+        if changed:
+            type_names = ", ".join(
+                sorted(f"{kind.__module__}.{kind.__qualname__}" for kind in changed)
+            )
+            raise RuntimeError(
+                f"Step {step!r} left {type_names} values in the {place}. Reading "
+                f"its checkpoint gives Python values there, but {next_step!r} would "
+                "take the frame from memory as it is, so the checkpoints from "
+                f"{next_step!r} on could differ from a run with one process per "
+                f"step. Store Python values in {step!r}, or resume the run: a "
+                f"resume reads {step!r}'s checkpoint."
+            )
+
+
+def _run_outer_step(
+    args: argparse.Namespace,
+    runtime: StageRuntime,
+    carried: _CarriedCheckpoint | None = None,
+) -> None:
+    """Run the step ``args.stage`` names, unless it is already complete.
+
+    With ``carried``, the step takes its input from it when it holds the
+    previous step's checkpoint, and leaves its own completed checkpoint there
+    for the next step.
+    """
+
     if args.stage in runtime.context.completed:
+        if carried is not None:
+            carried.take()
         if args.stage == "source_construction" and args.asec_h5 is not None:
             _require_completed_source_receipt_matches_pins(
                 args, runtime.metadata["source_construction"]
@@ -2374,7 +3443,10 @@ def _run_outer_stage(args: argparse.Namespace) -> None:
             )
         return
 
-    with profile_stage(args.stage, args.checkpoint_dir):
+    with (
+        profile_stage(args.stage, args.checkpoint_dir),
+        _armed_stage_gate_shadow(args) as save_gate_shadow,
+    ):
         if args.stage == "source_construction":
             predecessor = runtime.load_predecessor(args.stage)
             if predecessor is not None:
@@ -2400,10 +3472,19 @@ def _run_outer_stage(args: argparse.Namespace) -> None:
             )
             return
 
-        predecessor = runtime.load_predecessor(args.stage)
+        predecessor = _predecessor_checkpoint(args, runtime, carried)
         if predecessor is None:
             raise AssertionError(f"stage {args.stage!r} requires a predecessor")
         before = predecessor.frame
+        # StageRuntime.load computed this identity from the loaded frame and
+        # checked it against the run context. Each step whose result must keep
+        # the input's identity and row order passes it to runtime.complete,
+        # which compares the result with it before writing the checkpoint or
+        # recording the step, so the input frame is not needed once the step
+        # (and the clone check) ran.
+        input_identity = predecessor.identity
+        del predecessor
+        expected_identity: FrameIdentity | None = None
         stage_metadata = runtime.metadata
         if args.stage == "pre_clone_enrichment":
             after, metadata = _pre_clone_enrichment_stage(
@@ -2411,7 +3492,7 @@ def _run_outer_stage(args: argparse.Namespace) -> None:
                 before,
                 stage_metadata["source_construction"],
             )
-            assert_unchanged_identity(before, after, stage=args.stage)
+            expected_identity = input_identity
         elif args.stage == "clone_feature_extraction":
             after, metadata = _clone_feature_extraction_stage(args, before)
             assert_clone_expansion(
@@ -2424,22 +3505,30 @@ def _run_outer_stage(args: argparse.Namespace) -> None:
             )
         elif args.stage == "qrf_finalization":
             after, metadata = _qrf_finalization_stage(args, before)
-            assert_unchanged_identity(before, after, stage=args.stage)
+            expected_identity = input_identity
         elif args.stage == PUF_CAPITAL_GAINS_TAIL_STAGE_NAME:
             after, metadata = _capital_gains_tail_transfer_stage(args, before)
         elif args.stage == CAPITAL_GAIN_DISTRIBUTIONS_STAGE_NAME:
             after, metadata = _capital_gain_distributions_stage(args, before)
-            assert_unchanged_identity(before, after, stage=args.stage)
+            expected_identity = input_identity
         elif args.stage == "final_export":
-            after = before
-            metadata = _export_staged_result(args, after, stage_metadata)
-            assert_unchanged_identity(before, after, stage=args.stage)
+            # The export reads the frame and changes no table, so this step
+            # writes no checkpoint of its own: its record names the previous
+            # step's checkpoint file, SHA-256 and identity, and the alias is a
+            # hard link to that file.
+            metadata = _export_staged_result(args, before, stage_metadata)
+            save_gate_shadow()
+            previous_checkpoint = runtime.complete_without_frame(
+                args.stage, metadata=metadata
+            )
+            _link_all_stage_checkpoint(args.checkpoint_dir, previous_checkpoint)
+            return
         elif args.stage == HOUSEHOLD_LOCATION_STAGE_NAME:
             after, household_location = _block_v1_household_location(args, before)
             metadata = {"household_location": household_location}
             # --location-clones is 1 on this line (refused at parse time), so
             # the draw adds geography columns and changes no row or id.
-            assert_unchanged_identity(before, after, stage=args.stage)
+            expected_identity = input_identity
         else:
             after, metadata = _post_qrf_frame_stage(
                 args.stage,
@@ -2447,10 +3536,19 @@ def _run_outer_stage(args: argparse.Namespace) -> None:
                 before,
                 stage_metadata,
             )
-            assert_unchanged_identity(before, after, stage=args.stage)
-        completed = runtime.complete(args.stage, after, metadata=metadata)
-        if args.stage == "final_export":
-            _link_all_stage_checkpoint(args.checkpoint_dir, completed.path)
+            expected_identity = input_identity
+        # Free the input frame before the checkpoint write; nothing below
+        # reads it.
+        del before
+        save_gate_shadow()
+        completed = runtime.complete(
+            args.stage,
+            after,
+            metadata=metadata,
+            expected_identity=expected_identity,
+        )
+        if carried is not None:
+            carried.put(completed)
 
 
 def _link_all_stage_checkpoint(checkpoint_dir: Path, source: Path) -> None:
@@ -2466,6 +3564,16 @@ def _repair_completed_final_stage(
     args: argparse.Namespace,
     runtime: StageRuntime,
 ) -> None:
+    """Re-create a missing or changed export and relink the alias.
+
+    ``runtime.load`` follows the ``final_export`` record to the checkpoint it
+    names, the previous step's, and checks that file against the record. A
+    record in which ``final_export`` wrote its own ``NNN_final_export.frame.h5``
+    is read the same way, although this command does not resume such a
+    directory with later builder code: the recorded run config holds the
+    builder's source digest, and a resume compares it.
+    """
+
     _ensure_capital_gains_tail_manifest(
         runtime.metadata[PUF_CAPITAL_GAINS_TAIL_STAGE_NAME]
     )
@@ -2722,7 +3830,11 @@ def _pre_clone_enrichment_stage(
     )
     signals: dict[str, object] = {
         "relationship_inputs_signal": _checked_gate_payload(
-            us_relationship_inputs_signal_gate(base),
+            _shadow_frame_gate(
+                "us_base_relationship_inputs",
+                lambda: us_relationship_inputs_signal_gate(base),
+                base,
+            ),
             "Relationship-input signal gate failed",
         )
     }
@@ -2733,7 +3845,11 @@ def _pre_clone_enrichment_stage(
         asec_spm_role_source_paths=_asec_education_source_paths(args),
     )
     signals["spm_independence_role_signal"] = _checked_gate_payload(
-        us_spm_independence_role_signal_gate(base),
+        _shadow_frame_gate(
+            "us_base_spm_independence_role",
+            lambda: us_spm_independence_role_signal_gate(base),
+            base,
+        ),
         "SPM independence role signal gate failed before support cloning",
     )
     base = with_us_medicare_take_up_input(
@@ -2742,13 +3858,18 @@ def _pre_clone_enrichment_stage(
         time_period=args.target_year,
     )
     signals["medicare_take_up_input_signal"] = _checked_gate_payload(
-        us_medicare_take_up_signal_gate(base),
+        _shadow_frame_gate(
+            "us_base_medicare_take_up_pre_clone",
+            lambda: us_medicare_take_up_signal_gate(base),
+            base,
+        ),
         "Medicare take-up input signal gate failed before support cloning",
     )
     housing_gate = us_housing_inputs_signal_gate(base)
     acs_rent_donor: pd.DataFrame | None = None
     if not housing_gate.passed:
         if args.acs_h5 is None:
+            _observe_frame_gate("us_base_housing_inputs_pre_clone", housing_gate, base)
             raise SystemExit(
                 "Housing-input signal gate is not already green and --acs-h5 "
                 "was not provided; exact pre_subsidy_rent restoration requires "
@@ -2762,6 +3883,7 @@ def _pre_clone_enrichment_stage(
             acs_rent_donor=acs_rent_donor,
         )
         housing_gate = us_housing_inputs_signal_gate(base)
+    _observe_frame_gate("us_base_housing_inputs_pre_clone", housing_gate, base)
     signals["housing_inputs_signal"] = _checked_gate_payload(
         housing_gate,
         "Housing-input signal gate failed before support cloning",
@@ -2772,7 +3894,11 @@ def _pre_clone_enrichment_stage(
         time_period=args.target_year,
     )
     signals["eligibility_inputs_signal"] = _checked_gate_payload(
-        us_eligibility_inputs_signal_gate(base),
+        _shadow_frame_gate(
+            "us_base_eligibility_inputs",
+            lambda: us_eligibility_inputs_signal_gate(base),
+            base,
+        ),
         "Eligibility-input signal gate failed before support cloning",
     )
     base = with_us_pregnancy_inputs(
@@ -2781,7 +3907,9 @@ def _pre_clone_enrichment_stage(
         time_period=args.target_year,
     )
     signals["pregnancy_signal"] = _checked_gate_payload(
-        us_pregnancy_signal_gate(base),
+        _shadow_frame_gate(
+            "us_base_pregnancy", lambda: us_pregnancy_signal_gate(base), base
+        ),
         "Pregnancy signal gate failed before support cloning",
     )
     base = with_us_wic_claim_input(
@@ -2790,7 +3918,9 @@ def _pre_clone_enrichment_stage(
         time_period=args.target_year,
     )
     signals["wic_claim_signal"] = _checked_gate_payload(
-        us_wic_claim_signal_gate(base),
+        _shadow_frame_gate(
+            "us_base_wic_claim_pre_clone", lambda: us_wic_claim_signal_gate(base), base
+        ),
         "WIC-claim signal gate failed before support cloning",
     )
     base = with_us_child_support_inputs(
@@ -2840,7 +3970,11 @@ def _pre_clone_enrichment_stage(
         time_period=args.target_year,
     )
     signals["esi_premiums_signal"] = _checked_gate_payload(
-        us_esi_premiums_signal_gate(base),
+        _shadow_frame_gate(
+            "us_base_esi_premiums_pre_clone",
+            lambda: us_esi_premiums_signal_gate(base),
+            base,
+        ),
         "ESI premium signal gate failed before support cloning",
     )
     base = with_us_immigration_inputs(
@@ -2929,7 +4063,12 @@ def _qrf_finalization_stage(
         args.checkpoint_dir / "primary_qrf",
         tail_bound_diagnostics=tail_bound_diagnostics,
     )
-    report = weights_audit_gate([FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, weight_kind)])
+    fit_records = [FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, weight_kind)]
+    report = shadow_gate(
+        "us_base_weights_audit",
+        lambda: weights_audit_gate(fit_records),
+        lambda: EvidenceContext(artifacts={"fit_weight_records": fit_records}),
+    )
     if not report.passed:
         raise SystemExit("Weights audit failed:\n  " + "\n  ".join(report.failures))
     return imputed, {
@@ -3205,11 +4344,19 @@ def _post_qrf_frame_stage(
             time_period=args.target_year,
         )
         signals["wic_claim_signal"] = _checked_gate_payload(
-            us_wic_claim_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_wic_claim_post_clone",
+                lambda: us_wic_claim_signal_gate(frame),
+                frame,
+            ),
             "WIC-claim signal gate failed after support cloning",
         )
         signals["medicare_take_up_input_signal"] = _checked_gate_payload(
-            us_medicare_take_up_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_medicare_take_up_post_clone",
+                lambda: us_medicare_take_up_signal_gate(frame),
+                frame,
+            ),
             "Medicare take-up input signal gate failed after support cloning",
         )
     elif stage == "housing_assistance":
@@ -3221,27 +4368,49 @@ def _post_qrf_frame_stage(
             time_period=args.target_year,
         )
         signals["prior_year_income_signal"] = _checked_gate_payload(
-            us_prior_year_income_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_prior_year_income",
+                lambda: us_prior_year_income_signal_gate(frame),
+                frame,
+            ),
             "Prior-year-income signal gate failed",
         )
         signals["prior_year_income_source_reconciliation"] = _checked_gate_payload(
-            us_prior_year_income_source_reconciliation_gate(frame),
+            _shadow_frame_gate(
+                "us_base_prior_year_income_source_reconciliation",
+                lambda: us_prior_year_income_source_reconciliation_gate(frame),
+                frame,
+            ),
             "Prior-year-income source reconciliation failed",
         )
         signals["housing_inputs_signal"] = _checked_gate_payload(
-            us_housing_inputs_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_housing_inputs_post_clone",
+                lambda: us_housing_inputs_signal_gate(frame),
+                frame,
+            ),
             "Housing-input signal gate failed after PUF-support imputation",
         )
         signals["qbi_inputs_signal"] = _checked_gate_payload(
-            us_qbi_inputs_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_qbi_inputs", lambda: us_qbi_inputs_signal_gate(frame), frame
+            ),
             "QBI-input signal gate failed",
         )
         signals["farm_business_income_signal"] = _checked_gate_payload(
-            us_farm_business_income_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_farm_business_income",
+                lambda: us_farm_business_income_signal_gate(frame),
+                frame,
+            ),
             "Farm-business-income signal gate failed",
         )
         signals["domestic_production_ald_signal"] = _checked_gate_payload(
-            us_domestic_production_ald_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_domestic_production_ald",
+                lambda: us_domestic_production_ald_signal_gate(frame),
+                frame,
+            ),
             "Domestic-production-ALD signal gate failed",
         )
     elif stage == "child_support_post_clone":
@@ -3251,7 +4420,12 @@ def _post_qrf_frame_stage(
             time_period=args.target_year,
         )
         signals["child_support_signal"] = _checked_gate_payload(
-            us_child_support_signal_gate(frame), "Child-support signal gate failed"
+            _shadow_frame_gate(
+                "us_base_child_support",
+                lambda: us_child_support_signal_gate(frame),
+                frame,
+            ),
+            "Child-support signal gate failed",
         )
     elif stage == "disability_benefits_post_clone":
         frame = with_us_disability_benefits(
@@ -3260,7 +4434,11 @@ def _post_qrf_frame_stage(
             time_period=args.target_year,
         )
         signals["disability_benefits_signal"] = _checked_gate_payload(
-            us_disability_benefits_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_disability_benefits",
+                lambda: us_disability_benefits_signal_gate(frame),
+                frame,
+            ),
             "Disability-benefits signal gate failed",
         )
     elif stage == "workers_compensation_post_clone":
@@ -3270,7 +4448,11 @@ def _post_qrf_frame_stage(
             time_period=args.target_year,
         )
         signals["workers_compensation_signal"] = _checked_gate_payload(
-            us_workers_compensation_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_workers_compensation",
+                lambda: us_workers_compensation_signal_gate(frame),
+                frame,
+            ),
             "Workers-compensation signal gate failed",
         )
     elif stage == "weeks_unemployed_post_clone":
@@ -3294,23 +4476,43 @@ def _post_qrf_frame_stage(
             asec_2023_source=weeks_source,
         )
         signals["weeks_unemployed_signal"] = _checked_gate_payload(
-            us_weeks_unemployed_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_weeks_unemployed",
+                lambda: us_weeks_unemployed_signal_gate(frame),
+                frame,
+            ),
             "Weeks-unemployed signal gate failed",
         )
         signals["educator_expense_signal"] = _checked_gate_payload(
-            us_educator_expense_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_educator_expense",
+                lambda: us_educator_expense_signal_gate(frame),
+                frame,
+            ),
             "Educator-expense signal gate failed",
         )
         signals["form_4952_election_signal"] = _checked_gate_payload(
-            us_form_4952_election_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_form_4952_election",
+                lambda: us_form_4952_election_signal_gate(frame),
+                frame,
+            ),
             "Form 4952 election signal gate failed",
         )
         signals["salt_refund_income_signal"] = _checked_gate_payload(
-            us_salt_refund_income_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_salt_refund_income",
+                lambda: us_salt_refund_income_signal_gate(frame),
+                frame,
+            ),
             "SALT-refund-income signal gate failed",
         )
         signals["capital_gain_details_signal"] = _checked_gate_payload(
-            us_capital_gain_details_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_capital_gain_details",
+                lambda: us_capital_gain_details_signal_gate(frame),
+                frame,
+            ),
             "Capital-gain details signal gate failed",
         )
     elif stage == "childcare_post_clone":
@@ -3320,7 +4522,10 @@ def _post_qrf_frame_stage(
             time_period=args.target_year,
         )
         signals["childcare_inputs_signal"] = _checked_gate_payload(
-            us_childcare_signal_gate(frame), "Childcare-input signal gate failed"
+            _shadow_frame_gate(
+                "us_base_childcare", lambda: us_childcare_signal_gate(frame), frame
+            ),
+            "Childcare-input signal gate failed",
         )
     elif stage == "adult_care_post_clone":
         frame = with_us_adult_care_inputs(
@@ -3329,7 +4534,10 @@ def _post_qrf_frame_stage(
             time_period=args.target_year,
         )
         signals["adult_care_inputs_signal"] = _checked_gate_payload(
-            us_adult_care_signal_gate(frame), "Adult-care input signal gate failed"
+            _shadow_frame_gate(
+                "us_base_adult_care", lambda: us_adult_care_signal_gate(frame), frame
+            ),
+            "Adult-care input signal gate failed",
         )
     elif stage == "energy_subsidy_post_clone":
         frame = with_us_energy_subsidy_input(
@@ -3338,17 +4546,33 @@ def _post_qrf_frame_stage(
             time_period=args.target_year,
         )
         signals["energy_subsidy_signal"] = _checked_gate_payload(
-            us_energy_subsidy_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_energy_subsidy",
+                lambda: us_energy_subsidy_signal_gate(frame),
+                frame,
+            ),
             "Energy-subsidy signal gate failed",
         )
         signals["alimony_inputs_signal"] = _checked_gate_payload(
-            us_alimony_signal_gate(frame), "Alimony-input signal gate failed"
+            _shadow_frame_gate(
+                "us_base_alimony", lambda: us_alimony_signal_gate(frame), frame
+            ),
+            "Alimony-input signal gate failed",
         )
         signals["casualty_loss_signal"] = _checked_gate_payload(
-            us_casualty_loss_signal_gate(frame), "Casualty-loss signal gate failed"
+            _shadow_frame_gate(
+                "us_base_casualty_loss",
+                lambda: us_casualty_loss_signal_gate(frame),
+                frame,
+            ),
+            "Casualty-loss signal gate failed",
         )
         signals["misc_itemized_signal"] = _checked_gate_payload(
-            us_misc_itemized_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_misc_itemized",
+                lambda: us_misc_itemized_signal_gate(frame),
+                frame,
+            ),
             "Miscellaneous-itemized signal gate failed",
         )
     elif stage == "retirement_contributions_post_clone":
@@ -3358,7 +4582,11 @@ def _post_qrf_frame_stage(
             time_period=args.target_year,
         )
         signals["retirement_contributions_signal"] = _checked_gate_payload(
-            us_retirement_contributions_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_retirement_contributions",
+                lambda: us_retirement_contributions_signal_gate(frame),
+                frame,
+            ),
             "Retirement-contribution signal gate failed",
         )
     elif stage == "retirement_distributions_post_clone":
@@ -3371,7 +4599,11 @@ def _post_qrf_frame_stage(
             force_puf_imputation=True,
         )
         signals["retirement_distributions_signal"] = _checked_gate_payload(
-            us_retirement_distributions_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_retirement_distributions",
+                lambda: us_retirement_distributions_signal_gate(frame),
+                frame,
+            ),
             "Retirement-distribution signal gate failed",
         )
     elif stage == "education_inputs_post_clone":
@@ -3386,11 +4618,19 @@ def _post_qrf_frame_stage(
             asec_education_source=education_assistance_source,
         )
         signals["education_inputs_signal"] = _checked_gate_payload(
-            us_education_inputs_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_education_inputs",
+                lambda: us_education_inputs_signal_gate(frame),
+                frame,
+            ),
             "Education-input signal gate failed",
         )
         signals["esi_premiums_post_clone_signal"] = _checked_gate_payload(
-            us_esi_premiums_signal_gate(frame),
+            _shadow_frame_gate(
+                "us_base_esi_premiums_post_clone",
+                lambda: us_esi_premiums_signal_gate(frame),
+                frame,
+            ),
             "ESI premium signal gate failed after support cloning",
         )
     elif stage == "congressional_district_assignment":
@@ -3440,6 +4680,7 @@ def _post_qrf_frame_stage(
             "applied": False,
             "opted_out": bool(args.without_block_ladder),
         }
+        _shadow_legacy_location_not_run(args)
         if args.block_ladder_artifact is not None:
             ladder = load_us_block_ladder(args.block_ladder_artifact)
             frame = with_household_us_geography_ladder(
@@ -3452,7 +4693,16 @@ def _post_qrf_frame_stage(
             )
             household = frame.table("household")
             household_weights = frame.weights_for("household").values
-            gate = us_geography_ladder_gate(household, household_weights)
+            gate = shadow_gate(
+                "us_base_geography_ladder",
+                lambda: us_geography_ladder_gate(household, household_weights),
+                lambda: EvidenceContext(
+                    artifacts={
+                        "household": household,
+                        "household_weights": household_weights,
+                    }
+                ),
+            )
             if not gate.passed and not args.allow_geography_ladder_gate_failures:
                 raise SystemExit(
                     "Geography-ladder gate failed:\n  " + "\n  ".join(gate.failures)
@@ -3722,7 +4972,11 @@ def impute_and_audit_us_puf_support(
         raw_predictions_callback=raw_predictions_callback,
         tail_bound_diagnostics=tail_bound_diagnostics,
     )
-    report = weights_audit_gate(fit_records)
+    report = shadow_gate(
+        "us_base_weights_audit",
+        lambda: weights_audit_gate(fit_records),
+        lambda: EvidenceContext(artifacts={"fit_weight_records": list(fit_records)}),
+    )
     if not report.passed:
         raise SystemExit("Weights audit failed:\n  " + "\n  ".join(report.failures))
     weights_audit = {

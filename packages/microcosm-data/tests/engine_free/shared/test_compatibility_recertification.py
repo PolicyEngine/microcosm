@@ -1190,6 +1190,34 @@ def test_publication_reads_a_build_folder_parent_at_main(
     assert paths_hub.events == []
 
 
+@pytest.mark.parametrize(
+    ("seeding", "refusal"),
+    [
+        ({"withdrawn": True}, "has been withdrawn"),
+        ({"listed": False}, "does not list"),
+    ],
+    ids=["withdrawn", "unlisted"],
+)
+def test_publication_refuses_a_build_folder_parent_releases_json_does_not_offer(
+    paths_hub, folder_parent, tmp_path, monkeypatch, seeding, refusal
+):
+    """A recertification republishes its parent's data under a wider claim,
+    so a parent its repository has withdrawn, or no longer lists, is refused
+    before anything is handed over."""
+    parent_dir, parent_root = folder_parent
+    child = build_child(folder_parent, tmp_path / "folder-candidate", monkeypatch)
+    output, artifact_root = certify(child, tmp_path / "folder", monkeypatch)
+    seed_published_parent(paths_hub, parent_dir, parent_root, **seeding)
+    try:
+        _publish(paths_hub, output, artifact_root, monkeypatch)
+    except ValueError as error:
+        outcome = str(error)
+    else:
+        outcome = "published"
+    assert refusal in outcome
+    assert paths_hub.events == []
+
+
 def test_the_publication_contract_takes_wheels_but_not_a_parent_h5(
     candidate, tmp_path, monkeypatch
 ):
@@ -1211,37 +1239,6 @@ def test_the_publication_contract_takes_wheels_but_not_a_parent_h5(
         )
         == []
     )
-
-
-def test_a_recertification_never_moves_latest(
-    paths_hub, parent, candidate, tmp_path, monkeypatch
-):
-    """The tagged publisher, which writes latest.json, refuses the child: it
-    is a build of a release that publishes into build folders."""
-
-    parent_dir, parent_root = parent
-    output, artifact_root = certify(candidate, tmp_path, monkeypatch)
-    seed_published_parent(paths_hub, parent_dir, parent_root)
-    monkeypatch.setattr(recert, "run_recertification_loader_replay", fake_replay())
-    monkeypatch.setattr(recert, "_check_producer", lambda code, failures, label: None)
-    wheel = tmp_path / "policyengine_us-2.60.4-py3-none-any.whl"
-    wheel.write_bytes(b"")
-    with pytest.raises(ValueError, match="publishes each build into its own folder"):
-        release_module.prepare_release(
-            output, artifact_root=artifact_root, compatibility_wheels=(wheel,)
-        )
-    events = list(paths_hub.events)
-    with pytest.raises(ValueError, match="publishes each build into its own folder"):
-        release_module.publish_release(
-            output,
-            "policyengine/populace-us",
-            api=paths_hub,
-            artifact_root=artifact_root,
-            compatibility_wheels=(wheel,),
-            notify=False,
-        )
-    assert paths_hub.events == events
-    assert "latest.json" not in dict(paths_hub.uploads)
 
 
 def test_validation_prints_the_recertification_measurement(

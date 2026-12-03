@@ -120,7 +120,7 @@ def _input_specs():
             ledger_geography_level="state",
             target_role="medicaid_spending",
         ),
-        spec("national_snap", "usda_snap", 500.0, ledger_geography_level="national"),
+        spec("national_snap", "usda_snap", 500.0, ledger_geography_level="country"),
     ]
     for name, measure, value, district, record_set in _SOI_INPUTS:
         variable = "count" if measure == "return_count" else measure
@@ -281,7 +281,7 @@ def test_no_county_materialization_matches_pre_county_surface(
             cd_overlap_population=np.asarray([30.0, 40.0, 60.0]),
         ),
     )
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_: frame)
+    monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_: None)
     monkeypatch.setattr(
         module, "_require_acs_self_employment_identity", lambda *_: None

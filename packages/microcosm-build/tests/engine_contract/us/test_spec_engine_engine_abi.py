@@ -21,10 +21,10 @@ def test_checked_in_us_lock_is_fresh_schema_valid_and_not_authored() -> None:
     )
     assert payload["engine"] == {
         "package": "policyengine-us",
-        "version": "2.2.1",
+        "version": "2.145.3",
     }
-    assert len(payload["programs"]) == 17
-    assert len({row["variable"] for row in payload["programs"].values()}) == 17
+    assert len(payload["programs"]) == 21
+    assert len({row["variable"] for row in payload["programs"].values()}) == 21
     assert all(
         set(row)
         == {
@@ -38,15 +38,15 @@ def test_checked_in_us_lock_is_fresh_schema_valid_and_not_authored() -> None:
         for row in payload["programs"].values()
     )
     remaining = payload["remaining_stage_input_manifest"]
-    assert len(remaining["rows"]) == 1059
-    assert remaining["receipt"]["entry_count"] == 1059
+    assert len(remaining["rows"]) == 2106
+    assert remaining["receipt"]["entry_count"] == 2106
     assert remaining["receipt"]["stage_counts"] == {
         "derive": 34,
-        "seed": 33,
-        "simulate": 992,
+        "seed": 37,
+        "simulate": 2035,
     }
     assert remaining["receipt"]["manifest_sha256"] == (
-        "7ae93314d1aa09fd9d250cc1d8faea5767fd53a9c6ad32afcbb7c72c2af0d740"
+        "40553a5ded3ecde39ffb408ae7ad8419bca75115e8d61db9b4bae44463b59a38"
     )
     assert (
         remaining["receipt"]["ssi_dependency_contract"]["engine_version_ref"]

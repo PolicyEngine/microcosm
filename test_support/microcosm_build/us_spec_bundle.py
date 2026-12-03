@@ -64,7 +64,8 @@ def _load_generator_module():
 
 generator = _load_generator_module()
 
-TYPED_DOMAIN_KINDS = frozenset(
+#: The typed domains that the generator builds from the constants-era code.
+GENERATED_DOMAIN_KINDS = frozenset(
     {
         "battery",
         "bundle",
@@ -80,6 +81,9 @@ TYPED_DOMAIN_KINDS = frozenset(
         "vintages",
     }
 )
+#: The typed domains that are written by hand (the declared target sets).
+AUTHORED_DOMAIN_KINDS = frozenset({"target_sets"})
+TYPED_DOMAIN_KINDS = GENERATED_DOMAIN_KINDS | AUTHORED_DOMAIN_KINDS
 
 F_P_WAIVED_TARGETS = frozenset(
     {
@@ -195,13 +199,13 @@ EXPECTED_RUNGS = [
 
 LEGACY_COMPATIBILITY_SHA256 = {
     "source_stages.json": (
-        "17cf0c2e0039c85f670b1ce9c325e9d90eca5d76be6f7c712433083ee72d8e8a"
+        '31d9fa9c9b08cada9b8d36d144aefb6d2c90858ee12317fe6d01f4712185ca7a'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
     ),
     "take_up_contract.json": (
-        "282dbc4c31e30134d008152138a95dd1a84f4355b44ac83607760dcaeef35db5"
+        "d9e63334b57cb1a1f46c868b5649bf40ebab2da9c83745bb71f21f1b75f46eda"
     ),
 }
 

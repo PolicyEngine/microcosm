@@ -28,6 +28,11 @@
       "schema_id": "spine.schema.json"
     },
     {
+      "path": "spec/target_sets.yaml",
+      "kind": "target_sets",
+      "schema_id": "target_sets.schema.json"
+    },
+    {
       "path": "spec/vintages.yaml",
       "kind": "vintages",
       "schema_id": "vintages.schema.json"
@@ -123,6 +128,11 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "scotgov_band_d_council_tax_2024_25.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "dwp_move_to_uc_facts.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
@@ -139,6 +149,11 @@
     },
     {
       "path": "dwp_uc_lcwra_households_facts.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "dwp_uc_young_lcwra_people_facts.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -194,16 +209,6 @@
     },
     {
       "path": "slc_liable_stocks.json",
-      "kind": "legacy_json",
-      "schema_id": "legacy_json"
-    },
-    {
-      "path": "hmrc_income_release_gate_report.json",
-      "kind": "legacy_json",
-      "schema_id": "legacy_json"
-    },
-    {
-      "path": "hmrc_income_replay_report.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -283,6 +288,11 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "centax_childcare_parent_facts.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "high_value_home_value_knots.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
@@ -324,6 +334,11 @@
     },
     {
       "path": "rfdr_area_layer.provenance.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "council_tax_band_d_england_wales_2024_25.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -399,11 +414,6 @@
     },
     {
       "path": "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
-      "kind": "legacy_json",
-      "schema_id": "legacy_json"
-    },
-    {
-      "path": "national_staging_build_record.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -498,6 +508,11 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "uk_atomic_area_conditioned_supports.provenance.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "target_references.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
@@ -574,6 +589,11 @@
     },
     {
       "path": "ons_household_expenditure_facts.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "ons_family_spending_income_decile_facts.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
