@@ -653,6 +653,13 @@ def _synthetic_builder_source(plan) -> str:
         "ACS_LOCAL_SSI_DISABILITY_ISSUE = 'microcosm#1022'\n"
         "US_LOCATION_RULE_CHOICES = ('legacy', 'block_v1')\n"
         "US_LOCATION_RULE_LEGACY = 'legacy'\n"
+        # The parser adds --memory-budget and --max-cores from host_resources,
+        # loaded from its file as the build commands load it (tracker task
+        # 1.8 · 1).
+        + f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+        + "from load_host_resources import load_host_resources\n"
+        + "del sys.path[0]\n"
+        + "host_resources = load_host_resources()\n"
         + parser_source
         + "\n_legacy = types.SimpleNamespace(_parse_args=_parse_args)\n"
         + "if __name__ == '__main__':\n"
