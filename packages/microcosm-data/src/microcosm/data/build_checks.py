@@ -248,7 +248,8 @@ def staging_failure(release_dir: Path | str, *, override: bool = True) -> str | 
     if not staging_undelivered(release_dir):
         return None
     remedy = _remedy(
-        "Rebuild with staging reaching its repository",
+        "Build it again (or, where a certification's own uploads never "
+        "arrived, certify it again) with staging reaching its repository",
         ALLOW_MISSING_STAGING,
         override=override,
     )

@@ -16,9 +16,11 @@ contract and lists its files with their roles. A build's last step ran the
 contract's data checks and refused an incomplete reform validation and
 progress uploads that never arrived, and recorded that it did
 (:mod:`microcosm.data.build_checks`); for such a build the contract runs its
-upload checks only, except a UK dense build's, which runs whole. A build made before builds recorded their own checks is
-refused here for either, and gets the data checks too. Nothing here writes to
-the Hub. No command publishes a release that
+upload checks only, except a UK dense build's, which runs whole. Any other
+build made before builds recorded their own checks is refused here for
+either, and gets the data checks too; a compatibility recertification, which
+carries its published parent's files, is not refused for them. Nothing here
+writes to the Hub. No command publishes a release that
 ``publishes_to_build_folder`` does not name: the June 2023 UK release and
 ``populace-uk-<year>-<tier>-k<N>`` releases take no new builds, and a new
 country's releases join it in the pull request that authorizes their first
@@ -387,7 +389,9 @@ def publication_refusal(release_dir: Path) -> str | None:
             "refusing to publish: build_manifest.json identifies this as "
             "non-release smoke output."
         )
-    if recorded_build_checks(release_dir) is not None or _is_recertification(
+    from microcosm.data.compatibility_recertification import is_recertification
+
+    if recorded_build_checks(release_dir) is not None or is_recertification(
         release_dir
     ):
         return None
@@ -400,22 +404,6 @@ def publication_refusal(release_dir: Path) -> str | None:
         f"refusing to publish: {failure} This build records no checks of its "
         "own (it was made before builds ran them when they finished), and "
         "upload takes no override."
-    )
-
-
-def _is_recertification(release_dir: Path) -> bool:
-    """Whether the release manifest declares a compatibility recertification."""
-    from microcosm.data.compatibility_recertification import (
-        RECERTIFICATION_RELEASE_TYPE,
-    )
-
-    try:
-        manifest = json.loads((release_dir / "release_manifest.json").read_text())
-    except (OSError, ValueError):
-        return False
-    return (
-        isinstance(manifest, Mapping)
-        and manifest.get("release_type") == RECERTIFICATION_RELEASE_TYPE
     )
 
 

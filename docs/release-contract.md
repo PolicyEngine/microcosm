@@ -821,8 +821,9 @@ unchanged.
   `microcosm-publish-release-build` has no C3 or C4 refusal for a derived
   build. Each lane's own validator checks its parent reference. The staging
   gate has no rule for a derived build: it passes the disabled block that a
-  source enrichment or a recertification declares, and it judges an annual
-  build by the `staging` block the assembler copied from its base. Version 1
+  source enrichment or a recertification declares, and no step judges an
+  annual build's `staging` block, which the assembler copied from its base
+  and the base's own checks judged. Version 1
   adds the refusal: a derived build must carry the pinned parent reference and
   its own step's outcome record, and may carry no staging or Logbook record
   that another run wrote.
