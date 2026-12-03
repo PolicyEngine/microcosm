@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 31d9fa9c9b08cada9b8d36d144aefb6d2c90858ee12317fe6d01f4712185ca7a
+  sha256: 01b8b748089cead7ad03b98b792f03634c8d08d6f11cd5072cab6675d983a99f
 stage_manifest:
   version: 1
   country: us
@@ -962,17 +962,16 @@ stages:
     vintage: '2022'
     locator: https://www.federalreserve.gov/econres/files/scfp2022s.zip
     member: rscfp2022.dta
-    sha256: d4e139c69f6acf72c47512c7a204ae9a38d263781a9f0f51cdaecdf101d2d657
-    member_sha256: 6ff73d5206ed9344a955ba66f8edee2d9f74297188f03e823346413cfacfc4e0
+    sha256: 474753142e74a474a93a46de2a3ffa3c11ba716fef6467006fe2413f31d23e79
+    member_sha256: ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a
   - kind: public_microdata
     format: stata_in_zip
     vintage: '2022'
     locator: https://www.federalreserve.gov/econres/files/scf2022s.zip
     member: p22i6.dta
     expected_rows: 22975
-    integrity_note: Full-file SHA-256 pending one network-enabled provisioning fetch; do not reuse the
-      unrelated summary-extract hashes. Runtime validates the exact member plus a complete one-to-one
-      (y1, yy1) implicate join.
+    sha256: 409e6811df895766d50b2f597c10b1b3c5813e7d3e0e45d910ad26c0cb07f4eb
+    member_sha256: 61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a
   - kind: public_microdata
     format: pipe_delimited_csv
     vintage: '2023'

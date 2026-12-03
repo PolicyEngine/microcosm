@@ -363,12 +363,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '18c85a38248f4047721b780a4194e9ed4a93741ce50454e972804dc66bd76a35',
     "early_families": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd",
-    "full_checkpoint": '69229501153c1cfa904102f481ee4199450520c2907809c88cc4ffe393ae81e2',
+    "full_checkpoint": 'd0e466b0c698a30780bcc0192500618dfc106083800eb3827e21b643f4d087ec',
     "gap_fill_schedule": "1c31f9868f7884347cc19cf1ff65da43f950b9114941a715bab168246db414a7",
     "graph_nodes": '56b601390db7604cdfb78ff74313a81b08a10907fc6a975fcd56f57a9fc4ea5a',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": '3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462',
-    "late_resource_semantics": '93c0f60db0b1033b2c03a64540be25bb96b73cb145a2e45283c993d75db4d3b8',
+    "late_resource_semantics": '241abbc259dd10d667c9ac11f241d4638cb97fed50ee1a0832f40753996bcad7',
     "late_schedule": 'e71040b6eed8b9d5b49f75bed113dc80480318282064b448aa43ff3d511ebf6e',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "dbb5314f85727d4734a37b5e2de9d775a3044e362a18d831521460e1d261ac98",
@@ -436,11 +436,14 @@ EXPECTED_HASHES = {
     # move both again; stable_identity_uniforms, the one function the US
     # keyed draws call, is unchanged, so no draw changes.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
+    # Pinning the SCF 2022 reissue and caching SCF members by digest move both
+    # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
+    # does.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
-    "seed_map": 'fe2f06ac067ee2cd8204b40944185e71ab9d0bf635b3514a1f33270c97359bfe',
-    "seed_protocol": '240f953b96aeaa8832cc569657e2d020f43dad1b254a0d386b42c9c4097791d9',
-    "source_manifest": '4d396dde6b526b4a4dce86b807e6ebb5496c75f345adca3f15a08b0c04cce3a0',
+    "seed_map": '76c5a36bff7a6443567af73ae02e427ae86602991f0a9b2c1c0aae1249e1279e',
+    "seed_protocol": 'b2f3f011597cdef223617859f029889850eec211449de728f81c4c24f40cbee0',
+    "source_manifest": '11395d31938a6f9284b43e89f800812af448174b5c01bcddd17904c06eb23907',
     "take_up": 'ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c',
     "tail": 'f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936',
 }

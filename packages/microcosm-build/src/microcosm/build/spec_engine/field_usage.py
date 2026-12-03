@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 32854
+EXPECTED_AUTHORED_FIELD_COUNT = 32856
 EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18223
-EXPECTED_CONFIGURATION_FIELD_COUNT = 51077
+EXPECTED_CONFIGURATION_FIELD_COUNT = 51079
 
 
 class FieldUsageError(AssertionError):
@@ -468,7 +468,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (1923, '3e69618ef751fdf880236df2826b55a9e971e83d0c1fff1530602dbb30613770'),
+    "source_stages": (1925, '38ad5f6f45d96d81068b44808a1b60fc98a872632e13c56e0b65c2375f2de98f'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",

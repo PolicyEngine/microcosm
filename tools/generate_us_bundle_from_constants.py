@@ -130,7 +130,7 @@ LEGACY_COMPATIBILITY_PROJECTIONS = {
 # frozen files, is the forward YAML -> legacy-payload path.
 FROZEN_LEGACY_RESOURCE_SHA256 = {
     "source_stages.json": (
-        '31d9fa9c9b08cada9b8d36d144aefb6d2c90858ee12317fe6d01f4712185ca7a'
+        '01b8b748089cead7ad03b98b792f03634c8d08d6f11cd5072cab6675d983a99f'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"

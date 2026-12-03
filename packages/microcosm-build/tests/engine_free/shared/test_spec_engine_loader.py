@@ -46,12 +46,14 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # passing its workers a lock-file check record, move it again.
     # #931's additions to stochastic_assignment move it again.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+    # Pinning the SCF 2022 reissue and caching SCF members by digest moves it
+    # again.
     # The immigration stage's entry clock and its new seed site,
     # immigration_arrival_year_draw (microcosm#776), move the immigration
     # stage's attested bytes and the seed protocol, and the clock's years
     # catalog unit moves the schema-set receipt.
     assert first.spec_sha256 == (
-        '61040a67e48eb767b84427ac37a445edca38a3a312b4e37083f5e95c41d3064e'
+        'f1be55dc66dfe9391013fc939d21ee2ced89c8e302465b886a12aaa68fe2fa9c'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
