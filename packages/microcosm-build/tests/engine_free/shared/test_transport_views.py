@@ -571,10 +571,13 @@ def test_compose_leaves_graph_node_inputs_to_the_node_that_writes_them(
     tmp_path, monkeypatch
 ):
     """``child_supplement`` is closed through a graph node, so the slice may omit it."""
-    registry, _, document, _ = _prepared(tmp_path, monkeypatch)
-    compose_module._require_relation_inputs(
-        _spec(document), "child_benefit", _rules_node().inputs
-    )
+    _, _, document, _ = _prepared(tmp_path, monkeypatch)
+    spec = _spec(document)
+    compose_module._require_relation_inputs(spec, "child_benefit", _rules_node().inputs)
+    with pytest.raises(ValueError, match=r"closed inputs \['age', 'child_income'\]"):
+        compose_module._require_relation_inputs(
+            spec, "child_benefit", _rules_node(("is_child",)).inputs
+        )
 
 
 def test_compose_refuses_a_view_binding_in_a_spec_without_a_closure(
@@ -630,19 +633,20 @@ _RELATION = {
 
 
 @pytest.mark.parametrize(
-    ("fields", "columns"),
+    ("fields", "columns", "required_column"),
     (
-        ({}, ("is_child", "age", "child_income")),
-        ({"relations": []}, ("is_child", "age", "child_income")),
+        ({}, ("is_child", "age", "child_income"), None),
+        ({"relations": []}, ("is_child", "age", "child_income"), None),
         (
             {"entity": "family", "engine_entity": "Family", "relations": [_RELATION]},
             ("income", "person_family_role"),
+            "person_family_role",
         ),
     ),
     ids=("plain", "relations-only", "real-relation"),
 )
 def test_a_binding_without_views_needs_no_closure_at_compose(
-    tmp_path, monkeypatch, fields, columns
+    tmp_path, monkeypatch, fields, columns, required_column
 ):
     _, _, document, _ = _prepared(tmp_path, monkeypatch)
     document["bindings"][0].pop("views")
@@ -652,6 +656,14 @@ def test_a_binding_without_views_needs_no_closure_at_compose(
     compose_module._require_relation_inputs(
         spec, "child_benefit", _rules_node(columns).inputs
     )
+    if required_column is not None:
+        incomplete = tuple(column for column in columns if column != required_column)
+        with pytest.raises(
+            ValueError, match=rf"whole-table relation inputs.*{required_column}"
+        ):
+            compose_module._require_relation_inputs(
+                spec, "child_benefit", _rules_node(incomplete).inputs
+            )
 
 
 def _toy_spec_without_a_closure(tmp_path):
@@ -884,7 +896,10 @@ def test_several_view_bindings_keep_their_roots_in_order(tmp_path, monkeypatch):
 
 def test_the_closure_no_longer_refuses_a_view_binding(tmp_path, monkeypatch):
     _, document, _ = _fixture(tmp_path, monkeypatch)
-    _partition(document)
+    result = _partition(document)
+    (module,) = result["modules"]
+    assert module["binding"] == "child_benefit"
+    assert result["check"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -926,9 +941,10 @@ def test_shared_path_closure_does_not_depend_on_binding_order(tmp_path, monkeypa
     document["bindings"].reverse()
     backward = _partition(document)
     assert forward["check"] == backward["check"] == []
-    assert {row["binding"]: row for row in forward["modules"]} == {
-        row["binding"]: row for row in backward["modules"]
-    }
+    forward_by_binding = {row["binding"]: row for row in forward["modules"]}
+    backward_by_binding = {row["binding"]: row for row in backward["modules"]}
+    assert forward_by_binding.keys() == {"child_benefit", "no_view"}
+    assert forward_by_binding == backward_by_binding
 
 
 @pytest.mark.parametrize("reverse", [False, True])
