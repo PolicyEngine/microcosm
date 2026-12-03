@@ -9065,10 +9065,29 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "fetch_scf_2022_summary_extract",
         lambda *args, **kwargs: Path("rscfp2022.dta"),
     )
+
+    scf_summary_checked_sha256 = "5c" * 32
+
+    def fake_require_pinned_scf_2022_summary_extract(path, *, require_current):
+        captured["scf_summary_extract_checked"] = path
+        captured["scf_summary_require_current"] = require_current
+        return scf_summary_checked_sha256
+
+    def fake_load_scf_financial_asset_donor(path, *, expected_member_sha256=None):
+        # The guard has already checked this path, and its digest comes along.
+        assert captured["scf_summary_extract_checked"] == path
+        captured["scf_wealth_expected_sha256"] = expected_member_sha256
+        return pd.DataFrame()
+
+    monkeypatch.setattr(
+        builder,
+        "require_pinned_scf_2022_summary_extract",
+        fake_require_pinned_scf_2022_summary_extract,
+    )
     monkeypatch.setattr(
         builder,
         "load_scf_2022_financial_asset_donor",
-        lambda path: pd.DataFrame(),
+        fake_load_scf_financial_asset_donor,
     )
 
     class FakeSippDecemberPersonRows:
@@ -9161,9 +9180,18 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         lambda *args, **kwargs: Path("p22i6.dta"),
     )
 
-    def fake_load_scf_auto_loan_donor(summary_path, full_path):
+    def fake_load_scf_auto_loan_donor(
+        summary_path,
+        full_path,
+        *,
+        expected_summary_member_sha256=None,
+        expected_full_member_sha256=None,
+    ):
+        assert captured["scf_summary_extract_checked"] == summary_path
         captured["scf_auto_summary_path"] = summary_path
         captured["scf_auto_full_path"] = full_path
+        captured["scf_auto_expected_summary_sha256"] = expected_summary_member_sha256
+        captured["scf_auto_expected_full_sha256"] = expected_full_member_sha256
         return pd.DataFrame()
 
     def fake_with_scf_auto_loan_inputs(
@@ -10737,8 +10765,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     assert captured["org_donor_path"] == Path("census_cps_org_2024_wages.csv.gz")
     assert captured["org_donor_sha256"] == builder.ORG_2024_DONOR_CONTENT_SHA256
     assert captured["org_stage_called"] is True
+    assert captured["scf_summary_extract_checked"] == Path("rscfp2022.dta")
+    # The fetched file must be the reissue the fetch verified.
+    assert captured["scf_summary_require_current"] is True
+    assert captured["scf_wealth_expected_sha256"] == "5c" * 32
     assert captured["scf_auto_summary_path"] == Path("rscfp2022.dta")
     assert captured["scf_auto_full_path"] == Path("p22i6.dta")
+    assert captured["scf_auto_expected_summary_sha256"] == "5c" * 32
+    assert captured["scf_auto_expected_full_sha256"] == (
+        "61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a"
+    )
     assert captured["scf_auto_stage_called"] is True
     assert captured["child_support_gate_called"] is True
     assert captured["disability_benefits_gate_called"] is True
