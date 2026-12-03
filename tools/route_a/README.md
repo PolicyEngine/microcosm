@@ -245,7 +245,11 @@ names, other rows by position), JSON files value by value, and other files
 by their bytes or lines. Values are compared bit for bit: `-0.0` differs
 from `0.0`. Each side's sample, build, run and worktree folders and its
 release ID are replaced by placeholders before comparing; for a run with no
-side record, any path to a worktree route_a.sh made becomes `<worktree>`. The fields that hold run metadata or fingerprints of how
+side record, any path to a worktree route_a.sh made becomes `<worktree>`. A
+SHA-256 equal to the digest of a file in the side's build folder becomes
+`<sha256 of PATH>`, naming that file, which is compared itself: the release
+records digests of files that hold its release ID, such as the report of its
+release checks evaluated a second way in `gate_battery_shadow/`. The fields that hold run metadata or fingerprints of how
 the build works (run IDs, times, commits, code digests, the full target-set
 digest, the target caches under `build.target_compilation`) are named in one
 place, `IGNORED_FIELDS`, `IGNORED_KEY_NAMES` and `IGNORED_KEY_SUFFIXES` in the

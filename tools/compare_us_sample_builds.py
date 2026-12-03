@@ -37,7 +37,9 @@ a change in a float's last bit. Before comparing, each side's sample
 folder, build folder, run folder, root folder, worktree and release ID are
 replaced in every string by placeholders (``<build>``, ``<run>``, ...), so
 a path into a side's own folders compares equal and a path to anything
-else does not. For a side whose worktree no side record names, any path
+else does not. A SHA-256 equal to the digest of a file in the side's build
+folder becomes ``<sha256 of PATH>``, naming that file, which is compared
+itself: the release records digests of files that hold its release ID. For a side whose worktree no side record names, any path
 to a worktree ``route_a.sh`` made (``.../microcosm-route-a-<commit>``)
 becomes ``<worktree>``.
 
@@ -502,13 +504,22 @@ _WORKTREE_PATH = re.compile(
     rf"microcosm-route-a-[0-9a-f]{{12}}(?![{_NAME_CHARACTERS}])"
 )
 _WORKTREE_NAME = re.compile(r"microcosm-route-a-[0-9a-f]{12}")
+#: A SHA-256 in hexadecimal, as the build writes digests.
+_DIGEST = re.compile(r"(?<![0-9A-Fa-f])[0-9a-f]{64}(?![0-9A-Fa-f])")
 
 
 @dataclass
 class Placeholders:
-    """Replaces one side's own folders and release ID in strings."""
+    """Replaces one side's own folders, release ID and file digests in strings.
+
+    ``digests`` maps the SHA-256 of each file in the side's build folder to
+    the file's path there: a record of a build file's digest, such as the
+    second evaluation's ``report_sha256``, then names the file, which is
+    compared itself, rather than bytes that hold the side's release ID.
+    """
 
     replacements: list[tuple[re.Pattern[str], str]] = field(default_factory=list)
+    digests: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def for_side(
@@ -517,6 +528,7 @@ class Placeholders:
         folders: Iterable[tuple[Path | None, str]],
         release_id: str | None,
         worktree_known: bool,
+        file_digests: Mapping[str, str],
     ) -> Placeholders:
         literals: dict[str, str] = {}
         for folder, placeholder in folders:
@@ -550,9 +562,18 @@ class Placeholders:
                     "<release-id>",
                 )
             )
-        return cls(replacements)
+        digests: dict[str, str] = {}
+        for relative, digest in sorted(file_digests.items()):
+            digests.setdefault(digest, relative)
+        return cls(replacements, digests)
+
+    def _digest(self, match: re.Match[str]) -> str:
+        relative = self.digests.get(match.group(0))
+        return f"<sha256 of {relative}>" if relative else match.group(0)
 
     def text(self, value: str) -> str:
+        if self.digests:
+            value = _DIGEST.sub(self._digest, value)
         for pattern, placeholder in self.replacements:
             value = pattern.sub(placeholder, value)
         return value
@@ -1339,7 +1360,9 @@ def _compare_file(
     after: Side,
     tolerance: Tolerance | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    if _sha256(before_path) == _sha256(after_path):
+    before_digest = before.file_digests.get(relative) or _sha256(before_path)
+    after_digest = after.file_digests.get(relative) or _sha256(after_path)
+    if before_digest == after_digest:
         return [], []
     suffix = before_path.suffix.lower()
     try:
@@ -1395,6 +1418,8 @@ class Side:
     build_record: dict[str, Any]
     side_record: dict[str, Any] | None
     placeholders: Placeholders
+    #: Each file in the build folder, by its path there: its SHA-256.
+    file_digests: dict[str, str]
 
     @property
     def commit(self) -> str | None:
@@ -1499,6 +1524,9 @@ def read_side(label: str, root: Path) -> tuple[Side | None, list[str]]:
     )
     sample_h5 = sampled.get("sample_h5")
     worktree = side_record.get("worktree") if side_record else None
+    file_digests = {
+        relative: _sha256(path) for relative, path in _files(build_dir).items()
+    }
     placeholders = Placeholders.for_side(
         folders=(
             (Path(str(sample_h5)).parent if sample_h5 else None, "<sample-dir>"),
@@ -1509,6 +1537,7 @@ def read_side(label: str, root: Path) -> tuple[Side | None, list[str]]:
         ),
         release_id=sampled.get("release_id"),
         worktree_known=bool(worktree),
+        file_digests=file_digests,
     )
     side = Side(
         label=label,
@@ -1518,6 +1547,7 @@ def read_side(label: str, root: Path) -> tuple[Side | None, list[str]]:
         build_record=build_record if isinstance(build_record, dict) else {},
         side_record=side_record,
         placeholders=placeholders,
+        file_digests=file_digests,
     )
     return side, []
 
