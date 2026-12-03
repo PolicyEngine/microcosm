@@ -1,0 +1,43 @@
+{
+  "files": {
+    "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z": {
+      "bytes": 31484175,
+      "diagnostics_schema_version": 9,
+      "sha256": "e3b3b6a0d0709b202395ff957105bc403e7c3d5a5f0d08f48256fb0a935de4ca"
+    },
+    "populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9": {
+      "bytes": 33402336,
+      "diagnostics_schema_version": 8,
+      "sha256": "ca757086e2b6dba9e511ef6de86180558f536346603f849f84fea1e2277b55c0"
+    },
+    "populace-us-2024-buildp-sparse-rmloss100-cae8640-20260728T011454Z": {
+      "bytes": 19512724,
+      "diagnostics_schema_version": 5,
+      "sha256": "870449b44e86b13b25bcea1a57f0e7af37f4d4db18be815eea3acdf9fe6eb40e"
+    },
+    "populace-us-2024-sparse-l0-refit-57k-71a0887-national-only-20260701": {
+      "bytes": 128665782,
+      "diagnostics_schema_version": 3,
+      "sha256": "d05b5862ded4c06de4354dff7ab198eb0870efbfe3184ef38b4d416735ff4c36"
+    },
+    "populace-us-2024-spm-20260909": {
+      "bytes": 19512724,
+      "diagnostics_schema_version": 5,
+      "sha256": "870449b44e86b13b25bcea1a57f0e7af37f4d4db18be815eea3acdf9fe6eb40e"
+    },
+    "populace-us-2024-spm-20260915": {
+      "bytes": 19512724,
+      "diagnostics_schema_version": 5,
+      "sha256": "870449b44e86b13b25bcea1a57f0e7af37f4d4db18be815eea3acdf9fe6eb40e"
+    }
+  },
+  "kind": "us_published_national_target_surfaces_fixture",
+  "recorded_on": "2026-12-04",
+  "schema_version": 1,
+  "selection": "Every national calibration_diagnostics.json the dataset listed on 2026-12-03; only each file's target_surface block is kept.",
+  "source": {
+    "hugging_face_dataset": "policyengine/populace-us",
+    "path_template": "releases/microcosm-us-2024-national/<build>/calibration_diagnostics.json"
+  },
+  "verification": "For every file, names_sha256, values_sha256 and sha256 were recomputed from the file's own targets rows with microcosm.calibrate.diagnostics.target_surface_payload's formula and equalled the recorded values."
+}
