@@ -355,9 +355,10 @@ So anyone can resume a build that someone else started.
 
 Builds published while reports and certifications still carried an
 HMAC-SHA256 signature keep it, and stay usable as references. A build
-finished then but not yet uploaded must be built again: upload accepts only
-reports with attestation schema 7 and certifications with schema 3, neither
-of which carries a signature.
+finished then but not yet uploaded must be built again. Upload accepts only
+national certifications of schema 3, and the certifier writes one only from
+check reports of attestation schema 7. A dense release's check report must
+itself be of attestation schema 7. Neither schema carries a signature.
 
 The digests show that the files are the ones the build wrote and the
 certification recorded, not who wrote them. policyengine.py and anyone
