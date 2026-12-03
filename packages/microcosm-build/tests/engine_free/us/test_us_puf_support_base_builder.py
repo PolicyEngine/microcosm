@@ -208,6 +208,7 @@ def _raw_asec_frame() -> Frame:
     person["P_SEQ"] = np.asarray([1, 2, 1], dtype=np.int64)
     person["A_LINENO"] = np.asarray([1, 2, 1], dtype=np.int64)
     person["A_AGE"] = np.asarray([31, 29, 50], dtype=np.int64)
+    person["PERRP"] = np.asarray([40, 43, 41], dtype=np.int64)
     tables["person"] = person
     return Frame(
         tables,
@@ -847,6 +848,7 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert raw.table("person")["LKWEEKS"].tolist() == [7.0, -1.0, 12.0]
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
+    assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
     assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP"}
     assert all(
         mapping["operation"] == "exact_source_join"
@@ -1041,6 +1043,7 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
     assert raw.table("person")["LKWEEKS"].tolist() == [7.0, -1.0, 12.0]
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
+    assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
     assert "age" not in raw.table("person")
     assert [path.name for path in args.checkpoint_dir.glob("*.frame.h5")] == [
         "000_source_construction.frame.h5"
@@ -1092,6 +1095,7 @@ def test_completed_source_stage_repairs_raw_auxiliary_without_rewriting_legacy(
     repaired, _metadata = builder.load_asec_raw_stage_checkpoint(raw_path)
     assert repaired.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert repaired.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
+    assert repaired.table("person")["PERRP"].tolist() == [40, 43, 41]
 
 
 @pytest.mark.parametrize(

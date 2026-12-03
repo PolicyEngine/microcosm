@@ -3794,3 +3794,24 @@ def test_post_operator_checkpoint_without_parent_ids_is_stale(
         )
         == []
     )
+    # Pre-#38 assembled/transferred/simulated checkpoints carry
+    # is_household_head from relationship_inputs without
+    # is_unmarried_partner_of_household_head and must be invalidated.
+    pre_38_person = [
+        "person_id",
+        "is_household_head",
+        "is_separated",
+        "is_surviving_spouse",
+        *US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
+    ]
+    for stage in ("assembled", "transferred", "simulated"):
+        assert pool_tool._checkpoint_missing_person_outputs(
+            manifest(pre_38_person), stage=stage
+        ) == ["is_unmarried_partner_of_household_head"]
+    # Pre-operator assembled checkpoints (no is_household_head yet) remain valid.
+    assert (
+        pool_tool._checkpoint_missing_person_outputs(
+            manifest(["person_id", "age"]), stage="assembled"
+        )
+        == []
+    )
