@@ -57,7 +57,6 @@ _DROPPED_ROW_IDENTITY_FIELDS = ("target", "county_fips", "cell_members", "concep
 VALIDATION_DESIGN_FILENAME = "county_validation.json"
 VALIDATION_MEASURES_FILENAME = "county_validation_measures.npz"
 SOI_MODE = "state_county"
-COUNTY_PREFIX = "0500000US"
 # The LWI release contract covers the 50 states and DC on planning-region
 # county boundaries. A self-consistent but incomplete ladder is not complete.
 REQUIRED_COUNTY_COUNT = 3_144
@@ -97,6 +96,8 @@ COUNTY_SOI_REQUIRED_MEASURES = _COUNTY_SOI_NESTING.required_measures
 #: drops its municipios with a count; a row that still reaches this module is
 #: a defect, never a county to fit.
 PUERTO_RICO_STATE = _target_nesting().PUERTO_RICO_STATE
+#: The GEOID prefix of a county-equivalent in the ledger feeds.
+COUNTY_PREFIX = _target_nesting().COUNTY_PREFIX
 
 #: Counties absent from an IRS SOI county file, each merged into one declared
 #: host county of the same state for the SOI families only (Kalawao County,
@@ -209,8 +210,8 @@ def with_county_populations(
     ):
         raise ValueError("County overlap populations must be finite and nonnegative.")
     # The shared cross-grain operator divides each state's total among its
-    # counties (microcosm#1760); the rounding residual goes to the largest
-    # county, never a small one.
+    # counties (microcosm#1760): each county takes its overlap population
+    # times the state total over the sum of its state's overlap populations.
     result["county"] = _target_nesting().county_population_rows(
         result["state"], counties, values
     )

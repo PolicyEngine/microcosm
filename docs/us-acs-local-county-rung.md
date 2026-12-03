@@ -62,9 +62,11 @@ agree with each household's `state_fips`.
 
 The population measure is `household_size * 1[county]`. County targets aggregate
 the ladder's `county_overlap_population` by `county_overlap_county`, then scale
-each state's counties to that state's PUMA population total. Floating-point
-rounding residuals go to the largest county. Census PEP county facts are useful
-future evidence, but do not replace these default ladder targets.
+each state's counties to that state's PUMA population total: each county takes
+its overlap population times the state total over the sum of its state's
+overlap populations (the shared cross-grain operator's rule, microcosm#1760).
+Census PEP county facts are useful future evidence, but do not replace these
+default ladder targets.
 
 County SOI shares use the same measure and source period as an unsliced,
 all-return state parent:

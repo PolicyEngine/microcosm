@@ -169,8 +169,12 @@ every concept that the district file's bound rows measure.
   differ in the hold-out draw only.
 - **District capital gains** keep their share of the district file's US
   total times the Table 1.4 control (row 1). The file has no US row now, so
-  its US total is the sum of its district rows. The nesting then divides the
-  Historic Table 2 state row among them.
+  its US total is the sum of its own district rows: one file only, each
+  district one time, and, when the compile translates the district facts onto
+  the current plan, each district of that plan, or the compile refuses. Two
+  district files of one tax year (two boundary vintages, say) each divide by
+  their own sum. The nesting then divides the Historic Table 2 state row among
+  them.
 - **Row 4 is retired.** It scaled the district rows to the district file's
   own state row, which is gone. Its completeness check is the members check
   of the district pass.
@@ -257,13 +261,24 @@ with no concept is refused too. The pass has no bound on its factor: the
 factor is the change of the quantity between two tax years, which can be
 large in a real year. It refuses a factor that is zero or negative.
 
-**What the pass leaves, and what it refuses.** A pair is left as it is when
-the registry holds no newer row for it, no row of the state rows' own file,
-or a control that is older than that file. Where the newer row binds beside
-state rows, the pass needs the US total of the state rows' own file and tax
-year. Without one the compile refuses: the state rows would keep the level of
-their own year under a control of another. With the newer row, the US total
-and no state row, the US total stops binding and no row is scaled.
+**What the pass leaves, and what it refuses.** The pass plans each pair into
+one shape, then applies the plans
+(`fiscal_targets._plan_national_soi_pair`, `_NationalSoiShape`):
+
+| Shape | What the registry holds for the pair | What the pass does |
+|---|---|---|
+| Absent | No row | Nothing |
+| No control | Rows of the pair, and no newer national row | Leaves them, and records it |
+| Control only | The newer row, and no row of the own file or of the district file | Leaves it, and records it |
+| Older control | A control older than the state rows' own file | Leaves the rows, and records it |
+| Scale | The newer row and the US total of the own file | The US total stops binding. Every row below the control, the state rows and the district-file rows, takes the pair's factor in one step |
+
+Where the newer row binds beside rows below it (state rows or district-file
+rows), the pass needs the US total of the state rows' own file and tax year.
+Without one the compile refuses: those rows would keep the level of their own
+year under a control of another. With no state row, the factor is the newer
+row over the US total, the ratio that the operator gives state rows, so the
+district-file rows of a pair with no state rows take it too.
 
 **The record.** Each state row names the total it is a share of
 (`soi_share_total_source_record_id`) and its control

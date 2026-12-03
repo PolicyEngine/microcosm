@@ -317,6 +317,27 @@ def translate_congressional_district_facts_to_current_vintage(
     return tuple([*passthrough, *(translated[key] for key in contribution_order)])
 
 
+def current_congressional_district_plan(
+    crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
+    *,
+    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+    target_prefix: str = CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
+) -> frozenset[str]:
+    """The geography ids of the current plan's districts, as the crosswalk names them.
+
+    :func:`translate_congressional_district_facts_to_current_vintage` puts
+    every district fact on these ids, so a district file that covers every
+    district holds one row of each of them for a quantity.
+    """
+
+    prepared = _prepare_crosswalk(
+        crosswalk,
+        source_prefix=source_prefix,
+        target_prefix=target_prefix,
+    )
+    return frozenset(prepared["target_geography_id"])
+
+
 def crosswalk_source_geography_id(geography_id: str, *, source_prefix: str) -> str:
     """The crosswalk's id of a source district: seat 98 is read at seat 00.
 

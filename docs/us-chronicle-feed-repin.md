@@ -185,7 +185,8 @@ The US feed and the county facts moved there together, on 30 November 2026.
     new id. Table 2.1 keeps its national `interest_paid_deduction` target;
   - the restamp register is empty: no fact of the feed is restamped;
   - the district file has no US row, so the capital-gains share denominator
-    of its rows is the sum of its district rows.
+    of its rows is the sum of its own district rows (one file, each district
+    one time, and each district of the current plan).
 - **What moved.** The release compile: 31,748 to 28,116 targets;
   `national_state` 6,102 to 6,316 (+204 Historic Table 2 state rows of
   charitable contributions and the QBI deduction, +2 national QBI rows, +8

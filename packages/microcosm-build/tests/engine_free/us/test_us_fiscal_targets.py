@@ -5570,6 +5570,230 @@ def test_a_district_file_without_its_us_row_divides_by_its_district_rows() -> No
     )
 
 
+_CG_MEASURES = ("net_capital_gains_returns", "net_capital_gains_amount")
+#: The Table 1.4 controls of ``_capital_gains_t14_facts``, by measure.
+_CG_CONTROLS = {"net_capital_gains_returns": 40.0, "net_capital_gains_amount": 800.0}
+
+
+def _district_file_capital_gains_facts(
+    record_set_id: str, values: dict[tuple[str, str], float]
+) -> list[dict[str, object]]:
+    """One district file's capital-gains district rows, with no US row.
+
+    ``values[(measure, district)]`` is the value of a district row; a
+    district is a two-digit number in Hawaii.
+    """
+
+    return [
+        _dynamic_ledger_fact(
+            source_record_id=f"{record_set_id}.hi_{district}.{measure}",
+            source_name="irs_soi",
+            measure_id=measure,
+            value=value,
+            period_value=2022,
+            geography_level="congressional_district",
+            geography_id=f"5001700US15{district}",
+            dimensions={"income_range": "all", "filing_status": "all"},
+            layout_record_set_id=record_set_id,
+            groupby_dimension="irs_soi.congressional_district",
+            groupby_value_id=f"hi_{district}",
+        )
+        for (measure, district), value in values.items()
+    ]
+
+
+def _assert_each_district_row_divides_by_its_own_file(registry, files) -> None:
+    """Each district capital-gains row is its share of its own file's sum."""
+
+    kept = 0
+    for spec in _congressional_district_capital_gains_specs(registry).values():
+        record_set = spec.metadata["ledger_layout_record_set_id"]
+        values = files[record_set]
+        measure = spec.metadata["source_measure_id"]
+        own_rows = [
+            value
+            for (row_measure, _), value in values.items()
+            if row_measure == measure
+        ]
+        district = spec.name.split(".hi_")[1].split(".")[0]
+        raw = values[(measure, district)]
+        assert math.isclose(
+            spec.value,
+            raw / math.fsum(own_rows) * _CG_CONTROLS[measure],
+            rel_tol=1e-12,
+        ), spec.name
+        assert spec.metadata["soi_share_total_source_record_id"] == (
+            f"sum_of_{len(own_rows)}_district_rows:"
+            f"{fiscal_targets._normalized_record_set_id(record_set)}.{measure}"
+        )
+        kept += 1
+    assert kept
+
+
+def test_two_district_files_of_one_tax_year_each_divide_by_their_own_rows() -> None:
+    """Two district files of one tax year (two boundary vintages, say), with no
+    US row of their own: a district row is its share of the sum of its own
+    file's district rows, never of a sum over both files, and it names that
+    file. Review of microcosm#1791: the sum was keyed by the family label, so
+    the rows of both files added into one denominator, about twice the
+    total."""
+
+    files = {
+        "irs_soi.ty2022.congressional_district_2022.all_returns": {
+            ("net_capital_gains_returns", "01"): 1.5,
+            ("net_capital_gains_returns", "02"): 2.5,
+            ("net_capital_gains_amount", "01"): 10.0,
+            ("net_capital_gains_amount", "02"): 30.0,
+        },
+        "irs_soi.ty2022.congressional_district_2024.all_returns": {
+            ("net_capital_gains_returns", "01"): 3.0,
+            ("net_capital_gains_returns", "02"): 1.0,
+            ("net_capital_gains_amount", "01"): 5.0,
+            ("net_capital_gains_amount", "02"): 15.0,
+        },
+    }
+    facts = [
+        *packaged_reference_facts(),
+        *(
+            fact
+            for record_set, values in files.items()
+            for fact in _district_file_capital_gains_facts(record_set, values)
+        ),
+        *_capital_gains_t14_facts(),
+    ]
+
+    denominators = fiscal_targets._soi_capital_gains_share_denominators(tuple(facts))
+    assert {
+        (sum_.record_set, sum_.measure_id): (len(sum_.members), sum_.value)
+        for sum_ in denominators.district_sums.values()
+    } == {
+        (
+            "irs_soi.congressional_district_2022.all_returns",
+            "net_capital_gains_returns",
+        ): (2, 4.0),
+        (
+            "irs_soi.congressional_district_2022.all_returns",
+            "net_capital_gains_amount",
+        ): (2, 40.0),
+        (
+            "irs_soi.congressional_district_2024.all_returns",
+            "net_capital_gains_returns",
+        ): (2, 4.0),
+        (
+            "irs_soi.congressional_district_2024.all_returns",
+            "net_capital_gains_amount",
+        ): (2, 20.0),
+    }
+    registry = compile_us_fiscal_target_registry(
+        facts, allow_unaged_dollar_targets=True
+    )
+    _assert_each_district_row_divides_by_its_own_file(registry, files)
+
+
+def test_district_files_divide_by_their_own_rows_whatever_their_number() -> None:
+    """Property: one to three district files of one tax year, with no US row,
+    each with its own districts and values. Every district row compiles as
+    its share of its own file's sum times the Table 1.4 control."""
+
+    pytest.importorskip("hypothesis")
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    vintages = (
+        "congressional_district_2022",
+        "congressional_district_2024",
+        "congressional_district_2026",
+    )
+    values = st.integers(min_value=1, max_value=1_000_000)
+
+    @settings(max_examples=40, deadline=None)
+    @given(
+        files=st.lists(
+            st.lists(st.tuples(values, values), min_size=1, max_size=3),
+            min_size=1,
+            max_size=len(vintages),
+        )
+    )
+    def check(files):
+        drawn = {}
+        for vintage, districts in zip(vintages, files, strict=False):
+            record_set = f"irs_soi.ty2022.{vintage}.all_returns"
+            drawn[record_set] = {
+                (measure, f"{number:02d}"): float(pair[index])
+                for number, pair in enumerate(districts, start=1)
+                for index, measure in enumerate(_CG_MEASURES)
+            }
+        facts = [
+            *packaged_reference_facts(),
+            *(
+                fact
+                for record_set, rows in drawn.items()
+                for fact in _district_file_capital_gains_facts(record_set, rows)
+            ),
+            *_capital_gains_t14_facts(),
+        ]
+        registry = compile_us_fiscal_target_registry(
+            facts, allow_unaged_dollar_targets=True
+        )
+        _assert_each_district_row_divides_by_its_own_file(registry, drawn)
+
+    check()
+
+
+def test_a_district_file_sum_holds_each_district_of_the_plan_one_time() -> None:
+    """A sum of a district file's rows must hold each district one time, and
+    with the current plan (when the compile translates the district facts
+    onto it) each district of the plan: a district counted twice, or a
+    missing one, would give every share of the file a wrong denominator. A
+    quantity whose family has a US row builds no sum and needs no check."""
+
+    record_set = "irs_soi.ty2022.congressional_district_2022.all_returns"
+    values = {(measure, "01"): 1.0 for measure in _CG_MEASURES} | {
+        (measure, "02"): 3.0 for measure in _CG_MEASURES
+    }
+    facts = tuple(_district_file_capital_gains_facts(record_set, values))
+    plan = frozenset({"5001700US1501", "5001700US1502"})
+
+    sums = fiscal_targets._soi_capital_gains_share_denominators(
+        facts, district_plan=plan
+    ).district_sums
+    assert {sum_.members for sum_ in sums.values()} == {tuple(sorted(plan))}
+
+    with pytest.raises(
+        fiscal_targets.IncompleteSoiDistrictFileError, match="missing .'5001700US1503'"
+    ):
+        fiscal_targets._soi_capital_gains_share_denominators(
+            facts, district_plan=plan | {"5001700US1503"}
+        )
+    twice = _district_file_capital_gains_facts(
+        record_set, {("net_capital_gains_returns", "01"): 2.0}
+    )
+    twice[0]["lineage"] = {
+        "source_record_id": f"{record_set}.hi_01_twin.net_capital_gains_returns"
+    }
+    with pytest.raises(fiscal_targets.IncompleteSoiDistrictFileError, match="two rows"):
+        fiscal_targets._soi_capital_gains_share_denominators((*facts, *twice))
+    # With the file's US row, the US row is the denominator: no sum is built.
+    us_rows = tuple(
+        _dynamic_ledger_fact(
+            source_record_id=f"{record_set}.us.{measure}",
+            source_name="irs_soi",
+            measure_id=measure,
+            value=10.0,
+            period_value=2022,
+            dimensions={"income_range": "all", "filing_status": "all"},
+            layout_record_set_id=record_set,
+            groupby_dimension="irs_soi.congressional_district",
+            groupby_value_id="us",
+        )
+        for measure in _CG_MEASURES
+    )
+    denominators = fiscal_targets._soi_capital_gains_share_denominators(
+        (*facts, *us_rows), district_plan=plan | {"5001700US1503"}
+    )
+    assert denominators.district_sums == {}
+
+
 def test_capital_gains_share_family_refuses_two_national_totals() -> None:
     """Two different national totals for one share family, quantity and period
     refuse the compile: feed order must not pick a share denominator."""

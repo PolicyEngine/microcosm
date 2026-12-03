@@ -11964,16 +11964,30 @@ def _select_target_surface(
         raise ValueError(f"Target surface {mode!r} keeps no targets.")
     kept_ids = {id(spec) for spec in kept}
     dropped = [spec for spec in specs if id(spec) not in kept_ids]
-    districts = sum(1 for spec in dropped if _target_is_congressional_district(spec))
-    held_out = len(dropped) - districts
+    # Each dropped row is counted by the exclusion that names it, a district
+    # row first. A dropped row that neither names is refused, so the receipt
+    # stays exact if the mode gains a clause that drops other rows.
+    districts = [spec for spec in dropped if _target_is_congressional_district(spec)]
+    held_out = [
+        spec
+        for spec in dropped
+        if not _target_is_congressional_district(spec)
+        and us_target_is_held_out_known_gap(spec)
+    ]
+    unnamed = len(dropped) - len(districts) - len(held_out)
+    if unnamed:
+        raise ValueError(
+            f"Target surface {mode!r} dropped {unnamed} target(s) that neither "
+            "of its exclusions names."
+        )
     return kept, {
         "mode": mode,
         "compiled_targets": len(specs),
         "calibrated_targets": len(kept),
-        "dropped_congressional_district_targets": districts,
+        "dropped_congressional_district_targets": len(districts),
         # Present only when a known gap holds rows out, so the receipt of a
         # surface with none is unchanged.
-        **({"held_out_known_gap_targets": held_out} if held_out else {}),
+        **({"held_out_known_gap_targets": len(held_out)} if held_out else {}),
     }
 
 

@@ -20841,6 +20841,41 @@ def test_national_state_surface_holds_out_the_rows_of_a_known_gap() -> None:
     assert full == specs and "held_out_known_gap_targets" not in full_receipt
 
 
+def test_national_state_surface_refuses_a_drop_that_no_exclusion_names(
+    monkeypatch,
+) -> None:
+    """The receipt counts each dropped row under the exclusion that names it.
+    A selection that drops a row that neither exclusion names, as a clause
+    added to the mode later could, is refused instead of being counted as a
+    held-out row."""
+
+    from types import SimpleNamespace
+
+    from microcosm.calibrate import target_sets
+
+    builder = _load_builder_module()
+    specs = (
+        _surface_spec("us_income_tax", ledger_geography_level="us"),
+        _surface_spec("ca_agi", ledger_geography_level="state", state_fips="06"),
+        _surface_spec(
+            "cd_0601_agi",
+            ledger_geography_level="congressional_district",
+            congressional_district_geoid="0601",
+        ),
+    )
+    real = target_sets.select_target_set
+
+    def drops_the_state_row_too(*args, **kwargs):
+        selection = real(*args, **kwargs)
+        return SimpleNamespace(
+            specs=tuple(spec for spec in selection.specs if spec.name != "ca_agi")
+        )
+
+    monkeypatch.setattr(target_sets, "select_target_set", drops_the_state_row_too)
+    with pytest.raises(ValueError, match="dropped 1 target.s. that neither"):
+        builder._select_target_surface(specs, "national_state")
+
+
 def test_full_surface_keeps_every_target() -> None:
     builder = _load_builder_module()
     specs = (
