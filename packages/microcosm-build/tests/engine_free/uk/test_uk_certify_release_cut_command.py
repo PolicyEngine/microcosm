@@ -29,6 +29,9 @@ from test_support.microcosm_build.uk_full_build_cli import (
     geography_first_sidecar_fields,
     release_spine_supports,
 )
+from test_support.microcosm_build.uk_reform_validation import (
+    complete_uk_reform_validation,
+)
 from tools import certify_uk_release_cut as certify
 
 
@@ -52,6 +55,7 @@ def test_certifier_pins_carry_the_byte_sizes_the_logbook_digest_requires(
         "reference_surface.json",
         "score_vs_reference.json",
         "reference.json",
+        "reform_validation.json",
     ):
         placeholders[name] = tmp_path / name
         placeholders[name].write_text("{}")
@@ -97,6 +101,8 @@ def test_certifier_pins_carry_the_byte_sizes_the_logbook_digest_requires(
                 str(placeholders["reference_surface.json"]),
                 "--score-receipt",
                 str(placeholders["score_vs_reference.json"]),
+                "--reform-validation-json",
+                str(placeholders["reform_validation.json"]),
                 "--reference-record",
                 str(placeholders["reference.json"]),
                 "--release-id",
@@ -208,6 +214,8 @@ def test_certifier_refuses_a_spine_that_is_not_the_candidates_recorded_parent(
                 str(tmp_path / "reference_surface.json"),
                 "--score-receipt",
                 str(tmp_path / "score.json"),
+                "--reform-validation-json",
+                str(tmp_path / "reform_validation.json"),
                 "--reference-record",
                 str(tmp_path / "reference.json"),
                 "--release-id",
@@ -307,6 +315,7 @@ def _certify_bound_inputs(
     edit=None,
     supports=None,
     ledger_read=None,
+    reform_validation=None,
 ) -> None:
     """Run the certifier on stand-in inputs whose spine is the candidate's
     recorded parent, its build record recording ``recorded_sidecar`` as the
@@ -320,7 +329,9 @@ def _certify_bound_inputs(
     (``release_spine_supports``), and the package's pins for its stages. The
     certifier is handed those supports, or the flags ``supports`` gives.
     ``sidecar_fields`` replaces any of the sidecar's fields, and ``edit``
-    changes the sidecar in place before it is written.
+    changes the sidecar in place before it is written. The reform
+    validation scores every configured reform on the candidate, unless
+    ``reform_validation`` changes it in place before it is written.
     """
     candidate = tmp_path / "microcosm_uk_2024_25.h5"
     candidate.write_bytes(b"candidate bytes")
@@ -370,6 +381,12 @@ def _certify_bound_inputs(
         "reference.json",
     ):
         (tmp_path / name).write_text("{}")
+    validation = complete_uk_reform_validation(
+        dataset_sha256=hashlib.sha256(candidate.read_bytes()).hexdigest()
+    )
+    if reform_validation is not None:
+        reform_validation(validation)
+    (tmp_path / "reform_validation.json").write_text(json.dumps(validation))
     monkeypatch.setattr(certify, "resolve_predecessor", lambda digest: None)
     monkeypatch.setattr(certify, "record_terminal_attempt", lambda **kwargs: None)
 
@@ -411,6 +428,8 @@ def _certify_bound_inputs(
             str(tmp_path / "reference_surface.json"),
             "--score-receipt",
             str(tmp_path / "score.json"),
+            "--reform-validation-json",
+            str(tmp_path / "reform_validation.json"),
             "--reference-record",
             str(tmp_path / "reference.json"),
             "--release-id",
@@ -465,6 +484,59 @@ def test_certifier_binds_the_spine_sidecar_the_calibration_recorded(
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
         )
+
+
+def _drop_the_vat_reform(payload: dict) -> None:
+    payload["reforms"] = [
+        row
+        for row in payload["reforms"]
+        if row["id"] != "uk_vat_standard_rate_plus_1pp"
+    ]
+
+
+def _another_candidate(payload: dict) -> None:
+    payload["dataset"]["sha256"] = "0" * 64
+
+
+@pytest.mark.parametrize(
+    ("reform_validation", "named"),
+    [
+        (_drop_the_vat_reform, "uk_vat_standard_rate_plus_1pp"),
+        (_another_candidate, "0" * 64),
+    ],
+)
+def test_certifier_refuses_an_incomplete_reform_validation_before_any_gate(
+    monkeypatch, tmp_path: Path, reform_validation, named
+) -> None:
+    """A reform validation that is missing a configured reform, or that was
+    scored on another file, is refused with the inputs, before the Ledger
+    read: no release-cut battery runs and no signed report is written."""
+    with pytest.raises(SystemExit) as refused:
+        _certify_bound_inputs(
+            tmp_path,
+            monkeypatch,
+            recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+            reform_validation=reform_validation,
+        )
+    assert "reform validation" in str(refused.value)
+    assert named in str(refused.value)
+    assert not (tmp_path / "release_cut_gates.json").exists()
+
+
+def test_certifier_refuses_an_empty_reform_validation_before_any_gate(
+    monkeypatch, tmp_path: Path
+) -> None:
+    def remove(payload: dict) -> None:
+        payload.clear()
+
+    with pytest.raises(SystemExit, match="reform validation"):
+        _certify_bound_inputs(
+            tmp_path,
+            monkeypatch,
+            recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+            reform_validation=remove,
+        )
+    assert not (tmp_path / "release_cut_gates.json").exists()
 
 
 _GEOGRAPHY_LEAD = (

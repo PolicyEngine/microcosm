@@ -166,6 +166,17 @@ def test_compose_green_certification(green_certification_inputs):
     certification = compose_uk_release_certification(**green_certification_inputs)
     assert certification["shippable"] is True
     assert certification["kind"] == "uk_release_certification"
+    # Schema 3 adds the reform validation the certification checked.
+    assert certification["schema_version"] == 3
+    validation = green_certification_inputs["reform_validation_path"]
+    assert certification["reform_validation"] == {
+        "filename": "reform_validation.json",
+        "sha256": _sha(validation),
+        "reform_ids": [
+            row["id"] for row in json.loads(validation.read_text())["reforms"]
+        ],
+    }
+    assert len(certification["reform_validation"]["reform_ids"]) == 7
     assert set(certification["parts"]) == {"spine", "calibration_seam", "release_cut"}
     declared = {entry.id for entry in load_country_spec("uk").gates.gates}
     union = set()
@@ -357,6 +368,53 @@ def test_compose_refuses_foreign_release_id(green_certification_inputs):
     green_certification_inputs["release_id"] = "uk-some-other-cut"
     with pytest.raises(UKReleaseCertificationError, match="release id"):
         compose_uk_release_certification(**green_certification_inputs)
+
+
+def _without_a_reform(payload: dict) -> None:
+    payload["reforms"] = payload["reforms"][:-1]
+
+
+def _without_an_effect(payload: dict) -> None:
+    payload["reforms"][0]["microcosm"]["budget_effect"] = None
+
+
+def _on_another_dataset(payload: dict) -> None:
+    payload["dataset"]["sha256"] = "0" * 64
+
+
+def _out_of_sample_skipped(payload: dict) -> None:
+    payload["out_of_sample_simulated"] = False
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (_without_a_reform, "uk_vat_standard_rate_plus_1pp"),
+        (_without_an_effect, "no finite simulated budget effect"),
+        (_on_another_dataset, "0" * 64),
+        (_out_of_sample_skipped, "out_of_sample_simulated"),
+    ],
+)
+def test_compose_refuses_an_incomplete_reform_validation(
+    green_certification_inputs, change, message
+):
+    path = green_certification_inputs["reform_validation_path"]
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    change(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(
+        UKReleaseCertificationError, match="reform validation"
+    ) as raised:
+        compose_uk_release_certification(**green_certification_inputs)
+    assert message in str(raised.value)
+    assert not green_certification_inputs["certification_path"].exists()
+
+
+def test_compose_refuses_a_missing_reform_validation(green_certification_inputs):
+    green_certification_inputs["reform_validation_path"].unlink()
+    with pytest.raises(UKReleaseCertificationError, match="reform validation"):
+        compose_uk_release_certification(**green_certification_inputs)
+    assert not green_certification_inputs["certification_path"].exists()
 
 
 def test_compose_refuses_unpinned_score_receipt(green_certification_inputs):

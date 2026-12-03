@@ -1835,6 +1835,9 @@ def _write_uk_national_release_dir(tmp_path: Path) -> Path:
         json.dumps({"fixture": "release_cut"})
     )
     (national / "score_vs_reference.json").write_text(json.dumps({"fixture": "score"}))
+    (national / "reform_validation.json").write_text(
+        json.dumps({"fixture": "reform_validation"})
+    )
     certification = _green_uk_certification(
         TEST_UK_TERMINAL_GATE_SIGNING_KEY_BYTES,
         release_id=UK_NATIONAL_RELEASE_ID,
@@ -1845,6 +1848,7 @@ def _write_uk_national_release_dir(tmp_path: Path) -> Path:
             "release_cut": _sha256(national / "release_cut_gates.json"),
         },
         score_receipt_sha256=_sha256(national / "score_vs_reference.json"),
+        reform_validation_sha256=_sha256(national / "reform_validation.json"),
     )
     certification_path = national / "release_certification.json"
     certification_path.write_text(json.dumps(certification))
@@ -2966,6 +2970,49 @@ def test_uk_national_release_requires_signed_evidence_files(tmp_path: Path) -> N
         validate_release_dir(directory)
 
 
+def test_uk_national_release_requires_the_reform_validation(tmp_path: Path) -> None:
+    directory = _write_uk_national_release_dir(tmp_path)
+    (directory / "reform_validation.json").unlink()
+
+    with pytest.raises(ReleaseContractError, match="missing 'reform_validation.json'"):
+        validate_release_dir(directory)
+
+
+def test_uk_national_release_binds_the_reform_validation_bytes(tmp_path: Path) -> None:
+    directory = _write_uk_national_release_dir(tmp_path)
+    (directory / "reform_validation.json").write_text(
+        json.dumps({"fixture": "rescored"})
+    )
+
+    with pytest.raises(
+        ReleaseContractError,
+        match=r"does not match the certification's signed reform_validation\.sha256",
+    ):
+        validate_release_dir(directory)
+
+
+def test_uk_release_certification_names_the_reform_validation(monkeypatch) -> None:
+    key = bytes(range(32))
+    certification = _green_uk_certification(key)
+    del certification["reform_validation"]
+    assert any(
+        "exactly the certification fields" in line
+        for line in _certification_failures(certification, monkeypatch, key)
+    )
+    for broken in (
+        {"filename": "reforms.json"},
+        {"reform_ids": []},
+        {"reform_ids": ["uk_basic_rate_plus_1p", 7]},
+        {"extra": True},
+    ):
+        certification = _green_uk_certification(key)
+        certification["reform_validation"].update(broken)
+        assert any(
+            "reform_validation must name" in line
+            for line in _certification_failures(certification, monkeypatch, key)
+        ), broken
+
+
 def test_uk_national_release_refuses_unbindable_score_digest(
     tmp_path: Path,
 ) -> None:
@@ -2982,6 +3029,7 @@ def test_uk_national_release_refuses_unbindable_score_digest(
             "release_cut": _sha256(directory / "release_cut_gates.json"),
         },
         score_receipt_sha256="not-a-digest",
+        reform_validation_sha256=_sha256(directory / "reform_validation.json"),
     )
     certification_path = directory / "release_certification.json"
     certification_path.write_text(json.dumps(certification))
@@ -6432,6 +6480,7 @@ def _green_uk_certification(
     diagnostics_sha256: str = "c" * 64,
     part_shas: dict[str, str] | None = None,
     score_receipt_sha256: str = "d" * 64,
+    reform_validation_sha256: str = "e" * 64,
 ) -> dict:
     parts = {}
     for part_name, scope in contract._UK_CERTIFICATION_PART_SCOPES.items():
@@ -6450,7 +6499,7 @@ def _green_uk_certification(
             "statuses": {"passed": len(scope)},
         }
     certification = {
-        "schema_version": 2,
+        "schema_version": 3,
         "kind": "uk_release_certification",
         "country": "uk",
         "release_id": release_id,
@@ -6509,6 +6558,11 @@ def _green_uk_certification(
         "score_receipt": {
             "filename": "score_vs_reference.json",
             "sha256": score_receipt_sha256,
+        },
+        "reform_validation": {
+            "filename": "reform_validation.json",
+            "sha256": reform_validation_sha256,
+            "reform_ids": ["uk_basic_rate_plus_1p", "uk_vat_standard_rate_plus_1pp"],
         },
         "exclusions_evaluated_on": "2026-08-27",
         "shippable": True,
@@ -6682,9 +6736,9 @@ def test_uk_release_certification_refusals(monkeypatch) -> None:
             restarted_from,
         )
     certification = _green_uk_certification(key)
-    certification["schema_version"] = 1
+    certification["schema_version"] = 2
     assert any(
-        "schema_version must be the integer 2" in line
+        "schema_version must be the integer 3" in line
         for line in _certification_failures(certification, monkeypatch, key)
     )
 
