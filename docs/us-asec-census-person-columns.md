@@ -291,17 +291,8 @@ ACS rows in the national multispine pool never reach this stage. They map
 PUMS `RELSHIPP` 22 and 24 (opposite-sex and same-sex unmarried partner) to the
 flag natively, as they map `RELSHIPP` 20 to `is_household_head`.
 
-A frame built before this change lacks `PERRP`. That includes the
-`asec_raw_stage` checkpoint the US spec has pinned since 2026-08-17 and any
-`--base-h5` base exported before #38. The stage refuses such a frame wherever
-it runs on it: the PUF support-base builder reruns it on a `--base-h5` base
-that lacks the flag. The national release refuses an older base either way:
-the stage refuses a generic base, and on a stacked-pool base, where the stage
-is skipped, the relationship gate refuses the missing flag. That includes the
-release's default base, the published national build.
+A frame built before this change lacks `PERRP`, with three distinct outcomes:
 
-The ACS local lane loads its base without rerunning the stage. When that base
-lacks the flag, the lane leaves the ACS spine's `RELSHIPP` flag off too
-(`withheld_native_inputs` in its provenance), so neither spine carries the
-column, as before #38. A fresh base built from the pinned inputs and Census
-members, as Route A builds for each commit, carries the flag.
+- **Raw stage and `--base-h5` inputs fail closed.** The schema-v4 raw loader rejects the old `asec_raw_stage` pin (which the US spec has pinned since 2026-08-17) and any pre-#38 raw checkpoint lacking `PERRP`. Any `--base-h5` base exported before #38 is likewise refused: the PUF support-base builder reruns `relationship_inputs` on it and fails, and the national release refuses it either in the stage (generic base) or in `us_relationship_inputs_signal_gate` (stacked-pool base, including the release's default published national build).
+- **Resumed multispine pool checkpoints recompute stale stages.** When `build_us_multispine_pool` resumes from an `assembled`, `transferred` or `simulated` checkpoint that already carries `is_household_head` without `is_unmarried_partner_of_household_head`, it ignores the stale checkpoint and recomputes those stages rather than reusing it (pre-operator `assembled` checkpoints remain valid).
+- **ACS local simulations withhold the missing input at `False`.** The ACS local lane loads its donor base without rerunning `relationship_inputs`. When that base lacks `is_unmarried_partner_of_household_head`, staging leaves the flag off both spines (`withheld_native_inputs` in `us_source_coverage.json` and `reviewed_limitations`) so ACS local simulations use `False` for the missing `is_unmarried_partner_of_household_head` input when calculating `spm_unit_head_spouse_earned_cap`. A fresh base built from the pinned inputs and Census members, as Route A builds for each commit, carries the flag.

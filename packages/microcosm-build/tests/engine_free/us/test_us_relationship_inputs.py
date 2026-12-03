@@ -322,6 +322,22 @@ class TestFrameAndGate:
         assert not gate.passed
         assert any("Boolean values" in f for f in gate.failures)
 
+        nullable_int = pd.Series(
+            [1 if bool(v) else 0 for v in result.table("person")[_HEAD]],
+            index=person.index,
+            dtype="Int64",
+        )
+        nullable_int.iloc[0] = pd.NA
+        person[_UNMARRIED_PARTNER] = nullable_int
+        assert not _relationship_surface_carries_signal(result)
+        gate = us_relationship_inputs_signal_gate(result)
+        assert not gate.passed
+        assert "invalid_output_columns" in gate.details
+        assert gate.details["null_counts"][_UNMARRIED_PARTNER] == 1
+        assert _UNMARRIED_PARTNER in gate.details["non_boolean_columns"]
+        assert any("null value" in f for f in gate.failures)
+        assert any("Boolean values" in f for f in gate.failures)
+
     def test_gate_allows_verified_acs_gq_zero_head_and_rejects_unverified_or_partner_gq(
         self,
     ) -> None:
@@ -350,7 +366,10 @@ class TestFrameAndGate:
         gq_mask = person["PH_SEQ"] == 51
         person["RELSHIPP"] = np.nan
         person["A_EXPRRP"] = np.nan
-        person["person_spine"] = np.where(gq_mask, "acs_2024_1yr", "asec_puf")
+        person["person_spine_source_id"] = np.arange(1, len(person) + 1, dtype=np.int64)
+        person["person_source_id"] = np.arange(1, len(person) + 1, dtype=np.int64)
+        person["person_support_channel"] = np.where(gq_mask, "acs", "asec")
+        person["person_support_clone_index"] = np.zeros(len(person), dtype=np.int64)
         person["PERIDNUM"] = np.where(gq_mask, np.nan, np.arange(1, len(person) + 1, dtype=float))
         person.loc[gq_mask, _HEAD] = False
         person.loc[gq_mask, "RELSHIPP"] = 37
@@ -376,6 +395,17 @@ class TestFrameAndGate:
         assert gate.passed
         assert gate.details["verified_acs_group_quarters_households"] == 1
         assert gate.details["households_without_exactly_one_head"] == 0
+
+        # Non-ACS support channel disqualifies GQ verification and fails on head count 0.
+        asec_channel_person = person.copy()
+        asec_channel_person["person_support_channel"] = "asec"
+        bad_channel = Frame(
+            {**{e: gq_frame.table(e) for e in gq_frame.entities}, "person": asec_channel_person},
+            gq_frame.schema,
+            {e: gq_frame.weights_for(e) for e in gq_frame.weighted_entities},
+            gq_frame.strata,
+        )
+        assert not us_relationship_inputs_signal_gate(bad_channel).passed
 
         # Non-GQ TYPEHUGQ == 1 disqualifies verification and fails on head count 0.
         non_gq_hh = household_table.copy()
