@@ -7470,3 +7470,55 @@ def test_property_the_manifest_block_is_the_verdict_for_the_pinned_bytes() -> No
         assert block["dataset_sha256"] == dataset_sha256
 
     check()
+
+
+def test_upload_leaves_the_us_data_checks_to_the_build(release_dir: Path) -> None:
+    """A build whose own checks ran when it finished (US certification, for
+    a US national build) is uploaded on the contract's upload checks alone:
+    the required files, manifests that agree and SHA-256 values that match.
+    The critical-target set, source coverage and stored-input checks are the
+    build's (``data_checks=False``)."""
+    _breach_critical_target(release_dir)
+    coverage = _source_coverage_diagnostics()
+    coverage["gate"] = {
+        "name": "us_source_coverage",
+        "passed": False,
+        "failures": ["a hard target family has no source"],
+    }
+    _write_json_and_refresh_manifest_hash(
+        release_dir,
+        filename=US_SOURCE_COVERAGE_DIAGNOSTICS_FILE,
+        artifact_key="us_source_coverage",
+        payload=coverage,
+    )
+
+    with pytest.raises(ReleaseContractError) as refused:
+        validate_release_dir(release_dir)
+
+    failures = "\n".join(refused.value.failures)
+    assert "relative_error=-0.65" in failures
+    assert "gate.passed must be true" in failures
+    assert validate_release_dir(release_dir, data_checks=False) == []
+
+    # The upload checks still run: a file whose bytes differ is refused.
+    diagnostics_path = release_dir / "calibration_diagnostics.json"
+    diagnostics_path.write_text(diagnostics_path.read_text() + "\n")
+    with pytest.raises(ReleaseContractError) as refused:
+        validate_release_dir(release_dir, data_checks=False)
+    assert any(
+        "calibration_diagnostics" in failure and "observed" in failure
+        for failure in refused.value.failures
+    )
+
+
+def test_upload_leaves_the_evidence_tier_s_data_checks_to_the_build(
+    evidence_release_dir: Path,
+) -> None:
+    """At the evidence tier the build's checks bind each critical-target
+    breach into known_failures; upload checks only files and manifests."""
+    _breach_critical_target(evidence_release_dir)
+
+    with pytest.raises(ReleaseContractError):
+        validate_evidence_release_dir(evidence_release_dir)
+
+    validate_evidence_release_dir(evidence_release_dir, data_checks=False)

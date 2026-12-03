@@ -43,33 +43,54 @@ def test_publication_refused_when_out_of_sample_skipped(tmp_path):
     assert "--allow-incomplete-reform-validation" in refusal
 
 
-def test_allow_incomplete_reform_validation_lifts_the_refusal(tmp_path):
-    _write_rv(tmp_path, out_of_sample_simulated=False)
-
-    assert (
-        publication_refusal(tmp_path, allow_incomplete_reform_validation=True) is None
-    )
-
-
 def _write_bm(release_dir: Path, manifest: dict) -> None:
     (release_dir / "build_manifest.json").write_text(json.dumps(manifest))
 
 
-def test_publication_refuses_non_release_smoke_even_with_staging_override(
+def _checked(manifest: dict) -> dict:
+    """``manifest`` with the record a build's own checks write once they pass:
+    the build refused an incomplete reform validation and undelivered progress
+    uploads, or recorded the override it was given, before upload."""
+    return {
+        **manifest,
+        "build": "x",
+        "build_checks": {
+            "schema_version": 1,
+            "build": "x",
+            "command": "tools/certify_us_national_build.py",
+            "overrides": [],
+        },
+    }
+
+
+def test_a_build_whose_own_checks_ran_is_not_refused_for_its_reform_validation(
+    tmp_path,
+):
+    """Its reform validation was refused, or its override recorded, when the
+    build finished; upload takes no override of its own."""
+    _write_rv(tmp_path, out_of_sample_simulated=False)
+    _write_bm(tmp_path, _checked({"staging": {"enabled": False, "reason": "x"}}))
+
+    assert publication_refusal(tmp_path) is None
+
+
+def test_publication_refuses_non_release_smoke_even_after_its_own_checks(
     tmp_path,
 ):
     _write_bm(
         tmp_path,
-        {
-            "build_id": "uk-frs-spine-h0100-s578-x",
-            "non_release": True,
-            "release_posture": "non_release_smoke",
-            "staging": {"enabled": False, "reason": "--no-staging"},
-        },
+        _checked(
+            {
+                "build_id": "uk-frs-spine-h0100-s578-x",
+                "non_release": True,
+                "release_posture": "non_release_smoke",
+                "staging": {"enabled": False, "reason": "--no-staging"},
+            }
+        ),
     )
     assert _non_release_artifact(tmp_path) is True
 
-    refusal = publication_refusal(tmp_path, allow_missing_staging=True)
+    refusal = publication_refusal(tmp_path)
 
     assert refusal is not None
     assert "non-release smoke output" in refusal
@@ -314,7 +335,7 @@ def test_publication_refuses_a_certified_build_whose_own_staging_never_arrived(
 
     assert refusal is not None
     assert "for the build itself under staging.build" in refusal
-    assert publication_refusal(tmp_path, allow_missing_staging=True) is None
+    assert "--allow-missing-staging" in refusal
 
 
 def test_publication_refused_when_staging_never_delivered(tmp_path):
@@ -360,10 +381,12 @@ def test_publication_allowed_when_the_builder_has_no_staging_path(tmp_path):
     assert publication_refusal(tmp_path) is None
 
 
-def test_allow_missing_staging_lifts_the_staging_refusal(tmp_path):
-    _write_bm(tmp_path, {"build_id": "x", "staging": None})
+def test_a_build_whose_own_checks_ran_is_not_refused_for_its_staging(tmp_path):
+    """Its progress uploads were refused, or its override recorded, when the
+    build finished; upload takes no override of its own."""
+    _write_bm(tmp_path, _checked({"build_id": "x", "staging": None}))
 
-    assert publication_refusal(tmp_path, allow_missing_staging=True) is None
+    assert publication_refusal(tmp_path) is None
 
 
 def test_publication_proceeds_when_staging_delivered(tmp_path):
@@ -416,19 +439,18 @@ def test_version_2_publication_decisions(tmp_path, delivery, refused):
     assert (publication_refusal(tmp_path) is not None) is refused
 
 
-def test_version_2_local_only_can_use_explicit_override(tmp_path):
-    _write_bm(
-        tmp_path,
-        {
-            "build_id": "x",
-            "staging": _version_2_delivery(
-                mode="local_only",
-                configured_repository=None,
-                upload_attempts=0,
-                upload_successes=0,
-            ),
-        },
-    )
-
+def test_version_2_local_only_is_judged_by_the_build_s_own_checks(tmp_path):
+    local_only = {
+        "build_id": "x",
+        "staging": _version_2_delivery(
+            mode="local_only",
+            configured_repository=None,
+            upload_attempts=0,
+            upload_successes=0,
+        ),
+    }
+    _write_bm(tmp_path, local_only)
     assert publication_refusal(tmp_path) is not None
-    assert publication_refusal(tmp_path, allow_missing_staging=True) is None
+
+    _write_bm(tmp_path, _checked(local_only))
+    assert publication_refusal(tmp_path) is None
