@@ -740,10 +740,10 @@ _UK_GATE_BATTERY_POLICY_SHA256 = (
     "428d83b4e0c6c67b23efeb7b26c5df974d1dfae49742d51f192c2dcccba5e090"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "bc51ce79f517e0d0773f825204395544c494bb27f0c1eba031b342aa5f32b3ac"
+    "5b5f9b63f599a0f59b8aadfe170c88d28fa5fa7018cfbbb017f3111e1003e71f"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "90a56b7829f8a4ea8d2557c1cd052abc3918371782df04acff51a9477b890667"
+    "8e0250adccbfbb2e1df37b728d93fdd03acc783f7185b87f82ad51fb8421c973"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1375,7 +1375,7 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "calibration_seam": {
         "gates_manifest_sha256": (
-            "a643c32dba77c7ac8989110ae3e6e8631932f1809a1ab73d9087f28d8b1a808f"
+            "b40f4da4c77c8c60e2c53f57b6e94e73681b350586c0eb181a3fa05eede0073c"
         ),
         "policy_sha256": (
             "275812d2a6af018e28989de403bb0239e9e90717723a9bde9a13bb7643725c5c"

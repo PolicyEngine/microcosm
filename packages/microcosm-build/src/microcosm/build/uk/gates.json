@@ -1818,7 +1818,7 @@
         ],
         "max_abs_relative_error": 0.1
       },
-      "notes": "Universal Credit coverage: the Great Britain benefit units on Universal Credit (dwp.uc.households, DWP Stat-Xplore's mean monthly paid households in 2025) and the Universal Credit spend (obr.universal_credit, the OBR's spend over calendar 2025) each within ten percent absolute relative error of the figures the build calibrates to. The check reads the calibration's own relative error for each target's rows at the build's calibration period, and a named target with no calibration row fails. No reviewed exclusion applies: changing the bound needs a reviewed edit to this entry."
+      "notes": "Great Britain benefit units on Universal Credit (DWP Stat-Xplore) and Universal Credit spend (OBR) each within ten percent of the calibrated figures, on every calibration row of the two targets; a target with no row fails, and no reviewed exclusion applies (microcosm#1876)."
     },
     {
       "id": "uk_cgt_projection_entrants",
