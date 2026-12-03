@@ -12,6 +12,7 @@ from __future__ import annotations
 import enum
 import json
 import math
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
@@ -29,7 +30,10 @@ from microcosm.build.ledger_targets import (
     hierarchy_seed_from_catalog,
 )
 from microcosm.build.us_runtime.congressional_district_vintage import (
-    current_congressional_district_plan,
+    CongressionalDistrictPlans,
+    congressional_district_plans,
+    congressional_district_vintage_sources,
+    prepare_congressional_district_vintage_crosswalk,
     translate_congressional_district_facts_to_current_vintage,
 )
 from microcosm.build.us_runtime.cross_grain_declarations import (
@@ -417,17 +421,19 @@ def compile_us_fiscal_target_registry(
             otherwise the facts are inert.
     """
     materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
-    # The districts of the current plan, when the compile puts the district
-    # facts on it: a sum of a district file's rows must hold each of them.
-    district_plan: frozenset[str] | None = None
+    # The districts of both plans, when the compile puts the district facts on
+    # the current plan: a sum of a district file's rows must hold each of them.
+    district_plans: CongressionalDistrictPlans | None = None
     if congressional_district_vintage_crosswalk is not None:
-        materialized_facts = translate_congressional_district_facts_to_current_vintage(
-            materialized_facts,
-            congressional_district_vintage_crosswalk,
-        )
-        district_plan = current_congressional_district_plan(
+        # One read: the crosswalk may be a one-shot iterable of rows.
+        crosswalk = prepare_congressional_district_vintage_crosswalk(
             congressional_district_vintage_crosswalk
         )
+        materialized_facts = translate_congressional_district_facts_to_current_vintage(
+            materialized_facts,
+            crosswalk,
+        )
+        district_plans = congressional_district_plans(crosswalk)
     student_loan_plan = (
         plan_fsa_student_loan_targets(materialized_facts, target_period=target_period)
         if student_loan_targets
@@ -475,7 +481,7 @@ def compile_us_fiscal_target_registry(
         registry,
         materialized_facts,
         target_period=target_period,
-        district_plan=district_plan,
+        district_plans=district_plans,
     )
     # After rows 2 and 1, which own taxable interest and capital gains, and
     # before the state AGI bands, which are shares of the state total that
@@ -976,25 +982,25 @@ def _rebase_stale_soi_capital_gains_distributions(
     facts: tuple[object, ...],
     *,
     target_period: int | str,
-    district_plan: frozenset[str] | None = None,
+    district_plans: CongressionalDistrictPlans | None = None,
 ) -> TargetRegistry:
     """Use line-7 capital-gains rows as shares of a Table 1.4 level.
 
     Historic Table 2 and congressional-district rows count Form 1040 line 7
     (gain or loss), a population ``capital_gains_gross`` cannot measure, so
-    they never ship as levels. Each one ships as its share of its own family's
-    national total at its own period (an HT2 row of the HT2 US row, a
-    congressional-district state or district row of that file's US row, or,
-    for a district file with no US row, of the sum of its own file's district
-    rows), scaled to the concept-matched control of
+    they never ship as levels. Each one ships as its share of its own national
+    total at its own period (an HT2 row of the HT2 US row, a
+    congressional-district state or district row of its own file's US row,
+    or, for a district file with no US row, of the sum of its own file's
+    district rows), scaled to the concept-matched control of
     ``_soi_capital_gains_active_totals`` at or after that period, and declares
     the bridge in ``soi_source_concept`` / ``soi_control_concept``. Without
     such a control or a nonzero denominator of its own the row is dropped,
     never shipped as a line-7 level. Each family's national all-AGI row
     retires because the control's own row owns the national concept.
-    ``district_plan`` names the current plan's districts when the compile put
-    the district facts on it: a sum of a district file's rows must hold each
-    of them (:func:`_soi_capital_gains_share_denominators`).
+    ``district_plans`` names the districts of both plans when the compile put
+    the district facts on the current plan: a sum of a district file's rows
+    must hold each of them (:func:`_soi_capital_gains_share_denominators`).
 
     One factor per family, quantity and period scales a family's state and
     district rows alike, so the district-to-state hierarchy reconciliation that
@@ -1009,7 +1015,7 @@ def _rebase_stale_soi_capital_gains_distributions(
         target_period=target_period,
     )
     denominators = _soi_capital_gains_share_denominators(
-        facts, district_plan=district_plan
+        facts, district_plans=district_plans
     )
     specs: list[TargetSpec] = []
     for spec in registry.specs:
@@ -1021,14 +1027,14 @@ def _rebase_stale_soi_capital_gains_distributions(
 
         key = _soi_capital_gains_control_key_from_spec(spec)
         control = controls.get(key)
-        source_total = denominators.total_for(spec, family)
+        source_total = denominators.total_for(spec)
         if control is None or not _period_not_before(
             control.period_key, _period_key_from_value(spec.metadata["source_period"])
         ):
             continue
         if source_total is None or source_total.value == 0:
-            # Unanchored: a share needs its own family's national row. Never
-            # divided by another family's total, never shipped as a level.
+            # Unanchored: a share needs a national total of its own scope.
+            # Never divided by another scope's total, never shipped as a level.
             continue
 
         if _is_national_all_agi_spec(spec):
@@ -1053,9 +1059,9 @@ def _rebase_stale_soi_capital_gains_distributions(
                     "stale_distribution_rebased_to_active_total": "true",
                     "soi_source_concept": _SOI_CAPITAL_GAINS_FAMILY_CONCEPTS[family],
                     "soi_control_concept": _SOI_CAPITAL_GAINS_MODEL_CONCEPT,
-                    # The share's denominator: this family's own national
-                    # row, from the same release as the row itself, or the
-                    # sum of the row's own district file.
+                    # The share's denominator: the national row of the row's
+                    # own scope (the HT2 US row, or the US row of the row's
+                    # own district file), or the sum of its own district file.
                     "soi_share_total_source_record_id": source_total.source_record_id,
                 },
             )
@@ -1154,11 +1160,29 @@ def _soi_capital_gains_share_family_from_spec(spec: TargetSpec) -> str | None:
 
 
 class AmbiguousSoiCapitalGainsShareTotalError(ValueError):
-    """One share family carries two different national totals for one period."""
+    """One share scope carries two different national totals for one period."""
 
 
 class IncompleteSoiDistrictFileError(ValueError):
     """A district file's rows of a quantity do not hold each district one time."""
+
+
+def _soi_capital_gains_share_scope(record_set_id: str) -> str | None:
+    """Where a capital-gains share row finds its denominator, or ``None``.
+
+    A Historic Table 2 row divides by the HT2 US row of its period. HT2 puts
+    each state and the US in a record set of its own, so the scope is the
+    family. A congressional-district row divides within its own file, the
+    record set id without the period: by the file's US row, or by the sum of
+    the file's district rows when the file has no US row. Two district files
+    of one tax year, such as two boundary vintages, are two scopes, so one
+    file's US row is never the denominator of another file's rows.
+    """
+
+    family = _soi_capital_gains_share_family(record_set_id)
+    if family == "congressional_district":
+        return _normalized_record_set_id(record_set_id)
+    return family
 
 
 @dataclass(frozen=True)
@@ -1204,121 +1228,202 @@ class _SoiSumOfDistrictRows:
 class _SoiShareDenominators:
     """The denominator of every share row of the capital-gains pass.
 
-    ``published`` holds each share family's national rows by ``(family,
-    measure, filing status, universe, period)``. ``district_sums`` holds the
-    sum of each district file's rows by ``(file, measure, filing status,
-    universe, period)``, for the quantities whose family has no national row.
+    Both maps are keyed by ``(scope, measure, filing status, universe,
+    period)``, with the scope of :func:`_soi_capital_gains_share_scope`.
+    ``published`` holds the national rows. ``district_sums`` holds the sum of
+    a district file's rows, for each quantity where the file has no national
+    row of its own.
     """
 
     published: Mapping[tuple[str, str, str, str, str], _SoiShareTotal]
     district_sums: Mapping[tuple[str, str, str, str, str], _SoiSumOfDistrictRows]
 
     def total_for(
-        self, spec: TargetSpec, family: str
+        self, spec: TargetSpec
     ) -> _SoiShareTotal | _SoiSumOfDistrictRows | None:
-        """The one denominator of a share row of ``family``, or ``None``.
+        """The one denominator of a share row, or ``None``.
 
-        A national row of the family comes first. Without one, a row of a
-        district file divides by the sum of its own file's district rows,
-        never by another file's, and a row of another family has none.
+        The national row of the row's own scope comes first. Without one, a
+        row of a district file divides by the sum of its own file's district
+        rows. A row never divides by the total of another scope.
         """
 
-        quantity = (
+        key = (
+            _soi_capital_gains_share_scope(
+                spec.metadata.get("ledger_layout_record_set_id", "")
+            ),
             *_soi_capital_gains_control_key_from_spec(spec),
             spec.metadata["source_period"],
         )
-        published = self.published.get((family, *quantity))
-        if published is not None or family != "congressional_district":
+        published = self.published.get(key)
+        if published is not None:
             return published
-        own_file = _normalized_record_set_id(
-            spec.metadata.get("ledger_layout_record_set_id", "")
-        )
-        return self.district_sums.get((own_file, *quantity))
+        return self.district_sums.get(key)
+
+
+@dataclass(frozen=True)
+class _SoiDistrictRow:
+    """One district row of a district file's capital-gains quantity.
+
+    ``sources`` holds the source districts that the crosswalk added into the
+    row, one entry for each source row
+    (:func:`congressional_district_vintage_sources`). It is empty when the
+    row did not come through the crosswalk.
+    """
+
+    district: str
+    value: float
+    sources: tuple[str, ...]
 
 
 def _soi_capital_gains_share_denominators(
     facts: tuple[object, ...],
     *,
-    district_plan: frozenset[str] | None = None,
+    district_plans: CongressionalDistrictPlans | None = None,
 ) -> _SoiShareDenominators:
     """The share denominators of the capital-gains pass: published, then summed.
 
-    A district file's sum is built only for a quantity whose family has no
-    national row, and only from that file's rows. It must hold each district
-    one time, and with ``district_plan`` (the current plan, when the compile
-    put the district facts on it) each district of the plan, or the compile
-    refuses: a district counted twice, or a missing one, would give every
-    share of the file a wrong denominator.
+    A district file's sum is built only for a quantity where the file has no
+    national row of its own, and only from that file's rows. The sum must
+    hold each district one time, or the compile refuses: a district counted
+    twice, or a missing one, would give every share of the file a wrong
+    denominator (:func:`_require_soi_district_file_roster`).
     """
 
     published = _soi_capital_gains_share_national_totals(facts)
     district_sums: dict[tuple[str, str, str, str, str], _SoiSumOfDistrictRows] = {}
     for key, rows in _soi_capital_gains_district_rows(facts).items():
-        record_set, *quantity = key
-        if ("congressional_district", *quantity) in published:
+        if key in published:
             continue
-        members: dict[str, float] = {}
-        for district, value in rows:
-            if district in members:
-                raise IncompleteSoiDistrictFileError(
-                    f"District file {record_set} gives district {district} two "
-                    f"rows of {tuple(quantity)}; a sum of the file's district rows "
-                    "counts each district one time."
-                )
-            members[district] = value
-        if district_plan is not None and set(members) != district_plan:
-            missing = sorted(district_plan - set(members))
-            extra = sorted(set(members) - district_plan)
-            raise IncompleteSoiDistrictFileError(
-                f"District file {record_set} gives {len(members)} district rows of "
-                f"{tuple(quantity)}, and the current plan has {len(district_plan)} "
-                f"districts (missing {missing[:5]}, not in the plan {extra[:5]}). A "
-                "share of the file divides by the sum of its district rows, so the "
-                "sum must hold each district of the plan."
-            )
+        record_set, *quantity = key
+        _require_soi_district_file_roster(
+            record_set, tuple(quantity), rows, district_plans
+        )
         district_sums[key] = _SoiSumOfDistrictRows(
             record_set=record_set,
             measure_id=quantity[0],
-            members=tuple(sorted(members)),
-            value=math.fsum(members.values()),
+            members=tuple(sorted(row.district for row in rows)),
+            value=math.fsum(row.value for row in rows),
         )
     return _SoiShareDenominators(published=published, district_sums=district_sums)
+
+
+def _require_soi_district_file_roster(
+    record_set: str,
+    quantity: tuple[str, ...],
+    rows: Sequence[_SoiDistrictRow],
+    district_plans: CongressionalDistrictPlans | None,
+) -> None:
+    """Refuse district rows that do not hold each district one time.
+
+    With ``district_plans`` (when the compile put the district facts on the
+    current plan), the check runs on both plans. First the source rows, as
+    the lineage of the translated rows records them, the state-total proxies
+    included: each source district of the crosswalk one time. The crosswalk
+    adds every source row of one district into one translated row, so a
+    source row twice, or a missing one whose current districts take other
+    source districts too, cannot be seen after it. Then the translated rows:
+    each district of the current plan one time. Without the plans, each
+    district one time.
+    """
+
+    translated = [row for row in rows if row.sources]
+    if district_plans is not None and translated:
+        for row in translated:
+            twice = sorted(
+                source for source, count in Counter(row.sources).items() if count > 1
+            )
+            if twice:
+                raise IncompleteSoiDistrictFileError(
+                    f"District file {record_set} gives source district {twice[0]} "
+                    f"two rows of {quantity}, and the crosswalk adds both into "
+                    f"{row.district}; a sum of the file's district rows counts each "
+                    "district one time."
+                )
+        _require_soi_district_plan(
+            record_set,
+            quantity,
+            {source for row in translated for source in row.sources},
+            district_plans.source,
+            plan_name="source districts of the crosswalk",
+        )
+    twice = sorted(
+        district
+        for district, count in Counter(row.district for row in rows).items()
+        if count > 1
+    )
+    if twice:
+        raise IncompleteSoiDistrictFileError(
+            f"District file {record_set} gives district {twice[0]} two rows of "
+            f"{quantity}; a sum of the file's district rows counts each district "
+            "one time."
+        )
+    if district_plans is not None:
+        _require_soi_district_plan(
+            record_set,
+            quantity,
+            {row.district for row in rows},
+            district_plans.current,
+            plan_name="districts of the current plan",
+        )
+
+
+def _require_soi_district_plan(
+    record_set: str,
+    quantity: tuple[str, ...],
+    members: set[str],
+    plan: frozenset[str],
+    *,
+    plan_name: str,
+) -> None:
+    """Refuse a district file's rows that do not hold each district of a plan."""
+
+    if members == plan:
+        return
+    missing = sorted(plan - members)
+    extra = sorted(members - plan)
+    raise IncompleteSoiDistrictFileError(
+        f"District file {record_set} gives {len(members)} districts of "
+        f"{quantity}, and there are {len(plan)} {plan_name} (missing "
+        f"{missing[:5]}, not in the plan {extra[:5]}). A share of the file "
+        "divides by the sum of its district rows, so the sum must hold each "
+        "district of the plan."
+    )
 
 
 def _soi_capital_gains_share_national_totals(
     facts: tuple[object, ...],
 ) -> dict[tuple[str, str, str, str, str], _SoiShareTotal]:
-    """Each share family's national all-AGI total, the denominator of its shares.
+    """Each share scope's national all-AGI total, the denominator of its shares.
 
-    Keyed by (family, measure, filing status, universe, period), so an HT2 row
-    divides by the HT2 US row and a congressional-district row by that file's
-    US row, never by another family's. Two different values under one key
-    refuse the compile instead of letting feed order pick the denominator;
-    equal values under two record ids keep the smaller id, so the named
-    denominator does not depend on feed order either. Congressional-district
-    packages of different boundary vintages for one tax year share the
-    ``congressional_district`` family, so their US rows must agree or the
-    compile refuses.
+    Keyed by (scope, measure, filing status, universe, period), with the
+    scope of :func:`_soi_capital_gains_share_scope`: an HT2 row divides by the
+    HT2 US row and a congressional-district row by its own file's US row,
+    never by the total of another family or another file. Two different
+    values under one key refuse the compile instead of letting feed order
+    pick the denominator. The one duplicate that is expected is one total
+    under two record ids of one scope: it keeps the smaller id, so the named
+    denominator does not depend on feed order either. Two district files of
+    one tax year (two boundary vintages, say) are two scopes, so their US rows
+    are not duplicates: each file divides by its own.
     """
     totals: dict[tuple[str, str, str, str, str], _SoiShareTotal] = {}
     for fact in facts:
         key = _soi_capital_gains_control_key_from_fact(fact)
         if key is None:
             continue
-        family = _soi_capital_gains_share_family(
-            _str_at(fact, "layout", "record_set_id")
-        )
-        if family is None:
+        scope = _soi_capital_gains_share_scope(_str_at(fact, "layout", "record_set_id"))
+        if scope is None:
             continue
         source_record_id = _source_record_id(fact)
         if not source_record_id:
             continue
-        total_key = (family, *key, str(_period_value(fact)))
+        total_key = (scope, *key, str(_period_value(fact)))
         candidate = _SoiShareTotal(_numeric_value(fact), source_record_id)
         current = totals.get(total_key)
         if current is not None and current.value != candidate.value:
             raise AmbiguousSoiCapitalGainsShareTotalError(
-                "SOI capital-gains share family has two national totals for "
+                "SOI capital-gains share scope has two national totals for "
                 f"{total_key}: {current.value!r} ({current.source_record_id}) "
                 f"and {candidate.value!r} ({candidate.source_record_id}). "
                 "Deduplicate them upstream."
@@ -1330,16 +1435,16 @@ def _soi_capital_gains_share_national_totals(
 
 def _soi_capital_gains_district_rows(
     facts: tuple[object, ...],
-) -> dict[tuple[str, str, str, str, str], list[tuple[str, float]]]:
+) -> dict[tuple[str, str, str, str, str], list[_SoiDistrictRow]]:
     """Each district file's capital-gains district rows, by file and quantity.
 
     Keyed by ``(file, measure, filing status, universe, period)``, where the
-    file is the record set id without its period, with the district and the
-    value of each row. Only full-AGI-range rows of the
-    ``congressional_district`` share family count.
+    file is the record set id without its period (the file's share scope).
+    Only full-AGI-range rows of the ``congressional_district`` share family
+    count.
     """
 
-    rows: dict[tuple[str, str, str, str, str], list[tuple[str, float]]] = {}
+    rows: dict[tuple[str, str, str, str, str], list[_SoiDistrictRow]] = {}
     for fact in facts:
         if _source_name(fact) != "irs_soi" or _geography_level(fact) != (
             "congressional_district"
@@ -1365,7 +1470,11 @@ def _soi_capital_gains_district_rows(
             str(_period_value(fact)),
         )
         rows.setdefault(key, []).append(
-            (_str_at(fact, "geography", "id"), _numeric_value(fact))
+            _SoiDistrictRow(
+                district=_str_at(fact, "geography", "id"),
+                value=_numeric_value(fact),
+                sources=congressional_district_vintage_sources(fact),
+            )
         )
     return rows
 

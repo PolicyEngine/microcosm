@@ -168,13 +168,20 @@ every concept that the district file's bound rows measure.
   the rule of `state_cd`. The two modes now give the same SOI rows; they
   differ in the hold-out draw only.
 - **District capital gains** keep their share of the district file's US
-  total times the Table 1.4 control (row 1). The file has no US row now, so
-  its US total is the sum of its own district rows: one file only, each
-  district one time, and, when the compile translates the district facts onto
-  the current plan, each district of that plan, or the compile refuses. Two
-  district files of one tax year (two boundary vintages, say) each divide by
-  their own sum. The nesting then divides the Historic Table 2 state row among
-  them.
+  total times the Table 1.4 control (row 1). A district row divides within its
+  own file only: by the file's own US row, or, when the file has none (as on
+  the pinned feed), by the sum of the file's own district rows. Two district
+  files of one tax year (two boundary vintages, say) each divide by their own
+  total, and one file's US row is never the denominator of another file's
+  rows. A sum must hold each district one time, or the compile refuses. When
+  the compile translates the district facts onto the current plan, the check
+  runs on both plans. Before the crosswalk, the rows hold each source district
+  of the crosswalk one time, the state-total proxies included, as the lineage
+  of each translated row records them. After it, they hold each district of
+  the current plan one time. The crosswalk adds every source row of one
+  district into one row, so a source row twice, or a missing one whose current
+  districts also take other source districts, cannot be seen after it. The
+  nesting then divides the Historic Table 2 state row among the district rows.
 - **Row 4 is retired.** It scaled the district rows to the district file's
   own state row, which is gone. Its completeness check is the members check
   of the district pass.

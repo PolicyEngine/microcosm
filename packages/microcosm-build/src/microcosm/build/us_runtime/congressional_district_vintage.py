@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -317,25 +318,87 @@ def translate_congressional_district_facts_to_current_vintage(
     return tuple([*passthrough, *(translated[key] for key in contribution_order)])
 
 
-def current_congressional_district_plan(
+def prepare_congressional_district_vintage_crosswalk(
     crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
     *,
     source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
     target_prefix: str = CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
-) -> frozenset[str]:
-    """The geography ids of the current plan's districts, as the crosswalk names them.
+) -> pd.DataFrame:
+    """Check a crosswalk and read it into a frame, one time.
 
-    :func:`translate_congressional_district_facts_to_current_vintage` puts
-    every district fact on these ids, so a district file that covers every
-    district holds one row of each of them for a quantity.
+    The translation and :func:`congressional_district_plans` accept a frame or
+    any iterable of row mappings. A one-shot iterable can be read only one
+    time, so a caller that needs both reads the crosswalk here and passes the
+    frame to each.
     """
+
+    return _prepare_crosswalk(
+        crosswalk,
+        source_prefix=source_prefix,
+        target_prefix=target_prefix,
+    )
+
+
+@dataclass(frozen=True)
+class CongressionalDistrictPlans:
+    """The district ids of the two plans that a crosswalk joins.
+
+    ``source`` holds the old plan's districts and ``current`` the current
+    plan's, as the crosswalk names them.
+    :func:`translate_congressional_district_facts_to_current_vintage` puts
+    every district fact on a ``current`` id, so a district file that covers
+    every district holds one row of each source district before the
+    translation and one row of each current district after it.
+    """
+
+    source: frozenset[str]
+    current: frozenset[str]
+
+
+def congressional_district_plans(
+    crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
+    *,
+    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+    target_prefix: str = CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
+) -> CongressionalDistrictPlans:
+    """The districts of the old and the current plan, as the crosswalk names them."""
 
     prepared = _prepare_crosswalk(
         crosswalk,
         source_prefix=source_prefix,
         target_prefix=target_prefix,
     )
-    return frozenset(prepared["target_geography_id"])
+    return CongressionalDistrictPlans(
+        source=frozenset(prepared["source_geography_id"]),
+        current=frozenset(prepared["target_geography_id"]),
+    )
+
+
+def congressional_district_vintage_sources(
+    fact: Mapping[str, Any],
+    *,
+    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+) -> tuple[str, ...]:
+    """The source districts that the translation added into a fact.
+
+    One entry for each source fact that the crosswalk sent to this fact's
+    district, the state-total proxies included, as the crosswalk names the
+    source district (seat 98 is read at seat 00). The translation writes them
+    in the fact's lineage. A fact that did not come through the crosswalk
+    has none.
+    """
+
+    contributions = (
+        _mapping_at(fact, "lineage").get("congressional_district_vintage_contributions")
+        or ()
+    )
+    return tuple(
+        crosswalk_source_geography_id(
+            str(contribution.get("source_geography_id") or ""),
+            source_prefix=source_prefix,
+        )
+        for contribution in contributions
+    )
 
 
 def crosswalk_source_geography_id(geography_id: str, *, source_prefix: str) -> str:

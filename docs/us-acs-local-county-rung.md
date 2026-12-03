@@ -208,8 +208,10 @@ including rows after the first county.
 
 **Trained: `acs_households`.** Each state gets a new households target equal
 to the sum of its counties' B11001_001E estimates, and each county a child
-target that splits it by its public share, with largest-residual rounding so
-the children sum exactly to the parent. These state rows are new state
+target that splits it by its public share. The shared cross-grain operator
+gives each county its estimate times the state total over the sum of the
+state's county estimates, with no rounding, so the children sum to the parent
+within the operator's closure tolerance (microcosm#1760). These state rows are new state
 targets: they move state household counts to ACS 5-year levels (the county
 pilot, microcosm#1377, found the release 6.0% under ACS B11001 nationally).
 The receipt records this as `new_state_targets`. The measure is 1 per

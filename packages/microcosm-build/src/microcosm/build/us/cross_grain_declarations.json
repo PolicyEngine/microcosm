@@ -218,7 +218,7 @@
       "family": "census_population",
       "higher_grain": "state",
       "lower_grain": "county",
-      "reason": "The state total from the 2020 PUMA ladder. The county rows are the ladder's (PUMA, county) population overlaps, summed by county and scaled to the state total; the rounding residual goes to the largest county, never a small one. One source at two levels has one measurement, so nothing else is declared."
+      "reason": "The state total from the 2020 PUMA ladder. The county rows are the ladder's (PUMA, county) population overlaps, summed by county. The shared operator divides the state total among them: each county takes its overlap population times the state total over the sum of its state's overlap populations, with no rounding, so the counties sum to the state total within the closure tolerance. One source at two levels has one measurement, so nothing else is declared."
     }
   ],
   "partitions": [],
