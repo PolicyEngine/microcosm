@@ -23430,3 +23430,35 @@ def test_a_sample_build_prints_no_command_to_certify_it(capsys, tmp_path: Path) 
     assert "certify_command" not in printed
     assert "evidence_certify_command" not in printed
     assert "sample build" in printed["next"]
+
+
+def test_a_sample_builds_files_start_no_later_build_from_its_support(
+    tmp_path: Path, capsys
+) -> None:
+    """A later build given a sample build's H5 as its frozen support, its
+    selection manifest or its weights as a warm start would calibrate a
+    sample of households under an ID that claims no sample, which
+    certification would accept."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path, sample={"households": _SAMPLED_HOUSEHOLDS}
+    )
+    base = [
+        "--ledger-facts",
+        "facts.jsonl",
+        "--out",
+        str(tmp_path / "next"),
+        "--no-staging",
+    ]
+    for flag, held in (
+        ("--selection-source-h5", path.parent / "artifacts" / "sample.h5"),
+        ("--selection-source-manifest", path.parent / "build_manifest.json"),
+        ("--warm-start-calibration-npz", path.parent / "artifacts" / "weights.npz"),
+    ):
+        try:
+            builder._parse_args([*base, flag, str(held)])
+        except SystemExit:
+            refusal = capsys.readouterr().err
+        else:
+            refusal = ""
+        assert f"{flag} {held} belongs to sample build" in refusal, flag
