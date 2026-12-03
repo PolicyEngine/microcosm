@@ -44,8 +44,10 @@ certainty model and the evidence behind its default margins are in
 ``microcosm.build.us_runtime.release_gate_dry_run``.
 
 A config whose release runs on a base sample (``--sample-receipt``) gets a
-sample build's report: the checks such a build records as information
-instead of failing on are graded and reported SKIPPED, outside the exit code
+sample build's report: of the checks such a build records as information
+instead of failing on, those the dry run grades are reported SKIPPED with
+their results, and those the build evaluates before the dry run stops are in
+the report's ``inputs.sample``; none counts in the exit code
 (docs/us-release-build-rule.md, "Running the release on a base sample").
 """
 

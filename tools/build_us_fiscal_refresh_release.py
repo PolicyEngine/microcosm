@@ -16412,7 +16412,9 @@ def _release_dry_run_checks(
     and those the build records as information instead of failing on are
     marked SKIPPED (:func:`_sample_dry_run_set_aside`), so the exit code
     reflects only the checks that fail a sample build. An evaluation error
-    is not set aside: it certifies nothing, on any build.
+    is not set aside: it certifies nothing, on any build. Nor is a QRF tail
+    register the dry run cannot read: the build records the check's verdict,
+    not a register it cannot load, which fails it after the solve.
     """
 
     checks: list[CheckResult] = []
@@ -16421,6 +16423,9 @@ def _release_dry_run_checks(
     release_lines: dict[str, list[str]] = {}
     # A namespace without the attribute is a build without --sample-receipt.
     sample_build = getattr(args, "sample", None) is not None
+    # Groups whose result is a failure the sample build meets too, which
+    # stays out of _sample_dry_run_set_aside.
+    not_set_aside: set[str] = set()
 
     def owner_of(line: str) -> str | None:
         return _evidence_owner(line, evidence_owner_patterns)
@@ -16433,7 +16438,7 @@ def _release_dry_run_checks(
         except Exception as error:
             checks.append(_dry_run_evaluation_error(name, error))
             return
-        if sample_build and recorded:
+        if sample_build and recorded and name not in not_set_aside:
             check = _sample_dry_run_set_aside(check, recorded)
         checks.append(check)
 
@@ -16458,9 +16463,12 @@ def _release_dry_run_checks(
             "pre_solve_battery",
             lines=lines,
             passed_summary=(
-                "every signal, take-up, input-mass-reference and early terminal "
-                "gate the release grades before the solve passes on the staged "
-                "frame"
+                "every check a sample build enforces before the solve passes on "
+                "the staged frame"
+                if sample_build
+                else "every signal, take-up, input-mass-reference and early "
+                "terminal gate the release grades before the solve passes on "
+                "the staged frame"
             ),
             failed_summary=(
                 f"{len(lines)} line(s) the release has already decided before "
@@ -16499,6 +16507,7 @@ def _release_dry_run_checks(
         except Exception as error:
             # The release reads this file only at its terminal gates; under
             # earlier failures it records this owned-prefix line instead.
+            not_set_aside.add("qrf_tail_register")
             return qrf_tail_register_unloadable_check(
                 _dry_run_register_source(path, guarded=True),
                 error,

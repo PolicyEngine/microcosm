@@ -1028,9 +1028,11 @@ It differs from a full build in these ways:
   `pre_solve_battery` for `pre_solve_battery_recorded_on_sample`, and the
   export re-grade of the reported-coverage vintage leaves
   `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
-  A check the dry run could not evaluate still fails it. The report's
+  A check the dry run could not evaluate, or a QRF tail register it could
+  not read, still fails it, as either fails the build. The report's
   `inputs.sample` names the sample and the checks the build recorded before
-  the dry run stopped.
+  the dry run stopped, with their results; those include recorded checks no
+  group grades.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
   `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a
