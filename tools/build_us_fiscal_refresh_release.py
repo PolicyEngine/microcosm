@@ -1171,6 +1171,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--sample-receipt",
+        type=Path,
+        help="Placeholder: not read yet.",
+    )
+    parser.add_argument(
         "--pool-manifest",
         type=Path,
         help=(
@@ -2014,6 +2019,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         )
     host_resources.add_resource_arguments(parser)
     args = parser.parse_args(argv)
+    args.sample = None
     margin_overrides = {
         flag: getattr(args, flag.removeprefix("--").replace("-", "_"))
         for flag, _default, _meaning in _DRY_RUN_MARGIN_FLAGS
@@ -2917,6 +2923,66 @@ def _failed_build_holding(path: Path) -> str | None:
                 "microcosm#568)"
             )
         return None
+    return None
+
+
+#: Placeholders for the sample build (--sample-receipt); not used yet.
+US_SAMPLE_RECEIPT_KIND = "us_base_source_household_sample"
+US_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
+SAMPLE_BUILD_ID_SEGMENT = "-sample-"
+US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS = 30
+US_SAMPLE_MINIMUM_BATCHES = 3
+
+
+class _SampleInformationalCheck:
+    def __init__(self, *, entry: str | None, classification: str, reason: str) -> None:
+        self.entry = entry
+        self.classification = classification
+        self.reason = reason
+
+
+US_SAMPLE_INFORMATIONAL_CHECKS: Mapping[str, _SampleInformationalCheck] = {}
+
+
+def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
+    return {}
+
+
+def _sample_batch_size(requested: int | None, *, sampled_households: int) -> int:
+    return DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE if requested is None else requested
+
+
+def _assert_sample_release_id(release_id: str, *, sample: bool) -> None:
+    return None
+
+
+def _sample_supported_targets(
+    specs: Sequence[TargetSpec],
+    household: pd.DataFrame,
+    *,
+    minimum_source_households: int = US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS,
+) -> tuple[tuple[TargetSpec, ...], dict[str, object]]:
+    return tuple(specs), {}
+
+
+class _SampleInformationalChecks:
+    def __init__(self, *, enabled: bool) -> None:
+        self.enabled = bool(enabled)
+
+    def is_informational(self, check: str) -> bool:
+        return False
+
+    def fails(self, check: str, gate: GateResult) -> bool:
+        return not gate.passed
+
+    def enforced(self, check: str, failures: Sequence[str]) -> list[str]:
+        return list(failures)
+
+    def record(self) -> dict[str, object]:
+        return {}
+
+
+def _sample_build_holding(path: Path) -> str | None:
     return None
 
 
@@ -12155,6 +12221,16 @@ def _pre_solve_gate_failures(
     return failures
 
 
+def _release_gate_target_fit_failures(
+    result,
+    compilation: Mapping[str, object],
+    *,
+    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
+    target_registry: TargetRegistry | None = None,
+) -> dict[str, list[str]]:
+    return {}
+
+
 def _release_gate_failures(
     result,
     compilation: Mapping[str, object],
@@ -16261,6 +16337,7 @@ def _us_build_record(
     staging: Mapping[str, object],
     staging_settings: Mapping[str, object],
     stage_resource_use: Sequence[Mapping[str, object]] = (),
+    sample: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -16480,6 +16557,7 @@ class _USBuildRecord:
         self.manifest_inputs = dict(payload["manifest"])
         self.source_coverage = dict(payload["source_coverage"])
         self.take_up = dict(payload["take_up"])
+        self.sample = None
 
     def certify_args(self, *, evidence_release: bool) -> argparse.Namespace:
         """The build's options its post-export checks read, with the tier
