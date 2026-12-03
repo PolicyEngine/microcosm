@@ -446,6 +446,65 @@ def test_two_attributes_that_cannot_be_read_are_a_difference(
     assert difference["kind"] == "unreadable"
 
 
+def test_an_attribute_only_one_side_can_read_is_a_difference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report names what each side holds without the readable side's
+    bytes, so it can be written."""
+    tool = _load_tool()
+    read = tool._attribute_token
+    name = "populace_congressional_district_vintage_target"
+
+    def unreadable_after(node, attribute: str):
+        if attribute == name and "/after/" in node.file.filename:
+            return ("unreadable", "OSError")
+        return read(node, attribute)
+
+    monkeypatch.setattr(tool, "_attribute_token", unreadable_after)
+    before_root, after_root = _sides(tmp_path, after={"tables_in_reverse_order": True})
+    comparison = _compare_with(tool, tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    difference = _difference(comparison.report, DATASET_PATH, f"/@{name}")
+    assert difference["kind"] == "unreadable"
+    assert "OSError" in json.dumps(difference)
+
+
+def test_a_zero_dimensional_array_made_one_dimensional_is_a_difference(
+    tmp_path: Path,
+) -> None:
+    """The archive's registry version as a one-element array reads back
+    differently from the same text as a zero-dimensional array."""
+    before_root, after_root = _sides(tmp_path)
+    archive = next(after_root.rglob(Path(CALIBRATION_PATH).name))
+    with np.load(archive, allow_pickle=True) as stored:
+        arrays = {name: stored[name] for name in stored.files}
+    arrays["registry_version"] = np.asarray([str(arrays["registry_version"])])
+    np.savez_compressed(archive, **arrays)
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    difference = _difference(comparison.report, CALIBRATION_PATH, "registry_version")
+    assert difference["kind"] == "shape"
+
+
+def test_a_stopped_comparison_leaves_no_earlier_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report left from an earlier comparison in the same folder would
+    show that comparison's verdict as this one's."""
+    tool = _load_tool()
+    before_root, after_root = _sides(tmp_path)
+    assert _compare_with(tool, tmp_path, before_root, after_root).exit_code == 0
+
+    def broken(*arguments: Any, **options: Any) -> None:
+        raise RuntimeError("the comparison stopped")
+
+    monkeypatch.setattr(tool, "compare", broken)
+    comparison = _compare_with(tool, tmp_path, before_root, after_root)
+    assert comparison.exit_code == 2
+    assert not (comparison.out / "comparison.json").exists()
+    assert not (comparison.out / "comparison.md").exists()
+
+
 def test_a_damaged_file_is_reported_as_unreadable(tmp_path: Path) -> None:
     before_root, after_root = _sides(tmp_path)
     archive = next(after_root.rglob(Path(CALIBRATION_PATH).name))
@@ -882,6 +941,70 @@ def test_a_worktree_path_compares_equal_whether_or_not_a_side_record_names_it(
     )
     comparison = _compare(tmp_path, before_root, after_root)
     assert comparison.exit_code == 0, comparison.report_text
+
+
+def test_text_joined_to_a_worktree_path_by_a_colon_is_compared(
+    tmp_path: Path,
+) -> None:
+    """A search path that joins another folder to a worktree path with a
+    colon keeps the other folder compared."""
+    before_root, after_root = tmp_path / "before", tmp_path / "after"
+    search = "{folder}:{worktree}/src"
+    before_root, after_root = _sides(
+        tmp_path,
+        before={
+            "side_record": False,
+            "evidence_changes": _set(
+                ("check", "search_path"),
+                search.format(
+                    folder="/usr/lib",
+                    worktree=_worktree(before_root, BEFORE_COMMIT),
+                ),
+            ),
+        },
+        after={
+            "side_record": False,
+            "evidence_changes": _set(
+                ("check", "search_path"),
+                search.format(
+                    folder="/usr/lib64",
+                    worktree=_worktree(after_root, AFTER_COMMIT),
+                ),
+            ),
+        },
+    )
+    comparison = _compare(tmp_path, before_root, after_root)
+    assert comparison.exit_code == 1
+    difference = _difference(comparison.report, EVIDENCE_PATH, "check.search_path")
+    assert difference["values_different"] == 1
+
+
+@pytest.mark.parametrize(
+    ("before_text", "after_text", "expected"),
+    [
+        ("rescaled before calibration", "rescaled before calibration", 0),
+        ("rescaled before calibration", "rescaled after calibration", 1),
+    ],
+    ids=["same_text", "changed_text"],
+)
+def test_runs_named_by_relative_folders_compare_their_text_as_written(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    before_text: str,
+    after_text: str,
+    expected: int,
+) -> None:
+    """Run folders named relative to the current folder (``before`` and
+    ``after`` in the run tool's output folder) become placeholders only as
+    paths, never as words in text."""
+    _sides(
+        tmp_path,
+        before={"evidence_changes": _set(("check", "reason"), before_text)},
+        after={"evidence_changes": _set(("check", "reason"), after_text)},
+    )
+    monkeypatch.chdir(tmp_path)
+    comparison = _compare(tmp_path, Path("before"), Path("after"))
+    assert comparison.exit_code == expected, comparison.report_text
 
 
 def test_a_path_into_the_other_side_s_worktree_is_a_difference(

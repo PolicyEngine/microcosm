@@ -431,6 +431,27 @@ def test_one_command_runs_both_sides_on_one_sample_and_compares_them(
     assert (out / "comparison" / "comparison.md").is_file()
 
 
+def test_an_after_folder_another_run_used_is_refused_before_the_before_side(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The after side's folder is checked before the before side builds
+    for hours."""
+    out = machine.root / "out"
+    assert _side(machine, machine.commits["changed"], out / "after") == 0
+    code = _run(
+        machine,
+        "--before",
+        machine.commits["before"],
+        "--after",
+        machine.commits["same"],
+        "--out",
+        str(out),
+    )
+    assert code == 2
+    assert "commit" in capsys.readouterr().err
+    assert not (out / "before").exists()
+
+
 def test_a_failed_before_side_stops_the_run(
     machine: Machine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
