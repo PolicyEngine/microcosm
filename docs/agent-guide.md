@@ -520,7 +520,10 @@ describes (`tools/sample_us_export_households.py`,
 `tools/probe_us_post_export.py`). The probe's verdicts are diagnostics, not
 certification. To run the release on a 5% sample of a base H5 instead, sample
 the base with `tools/sample_us_base_households.py`
-([Sampling a base H5](us-release-build-rule.md#sampling-a-base-h5-for-the-5-national-run)).
+([Sampling a base H5](us-release-build-rule.md#sampling-a-base-h5-for-the-5-national-run))
+and run the release with `--sample-receipt`
+([Running the release on a base sample](us-release-build-rule.md#running-the-release-on-a-base-sample)).
+No tier certifies such a build.
 Both samplers' tests must stay off `microcosm.build.us_runtime`:
 importing that package builds the policyengine-us tax-benefit system wherever
 the engine is installed.

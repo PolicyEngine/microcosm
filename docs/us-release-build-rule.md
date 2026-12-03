@@ -970,6 +970,75 @@ differences:
 
 The sample is diagnostic input, not a base to publish from.
 
+## Running the release on a base sample
+
+`--sample-receipt` runs the national release on that sample. Pass the
+sample as `--base-h5` and its receipt beside it:
+
+```bash
+uv run --no-sync python tools/build_us_fiscal_refresh_release.py \
+  --base-h5 /path/to/base-sample/base_populace_us_2024_puf_support.h5 \
+  --sample-receipt /path/to/base-sample/sample_receipt.json \
+  --ledger-facts /path/to/facts.jsonl \
+  --out /path/to/sample-build \
+  --no-staging
+```
+
+The build reads the receipt before it starts and refuses a receipt of another
+kind or schema, and an H5 whose SHA-256 is not the receipt's sampled H5.
+After loading the H5 it refuses a household count other than the receipt's.
+It differs from a full build in these ways:
+
+- Targets. The target surface is `national_state`, and another
+  `--target-surface` is refused. After the targets are materialized, a state
+  target is kept only when at least 30 sampled source households hold a
+  nonzero value of its measure inside its filter. A source household counts
+  once, whatever number of its copies hold the value. National targets are
+  all kept.
+- Batch size. `--maximum-microsim-batch-size` defaults to the smaller of the
+  full build's default and a third of the sampled households, so every
+  batched step runs in at least three batches. An explicit value above that
+  third, or `0`, is refused.
+- Checks. 35 checks are recorded as information instead of failing the
+  build: the 25 whose verdict can change with about twenty times fewer
+  households, and the 10 whose dependence on the household count the code
+  does not settle (the full-file value that decides them is not recorded).
+  `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
+  its reason. Every other check fails a sample build as it fails a full one.
+  Each recorded check's verdict and failure lines go to the build record,
+  not to `terminal_gate_failures`, and a check before the solve does not stop
+  the build. The second evaluation of the checks from `us/gates.json` still
+  evaluates every entry, and its files name `--sample-receipt` beside each
+  entry a recorded check belongs to, as they name an `--allow-*` option.
+- Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,
+  and a `--release-id` must contain `-sample-`. No build without the flag may
+  use an ID containing `-sample-`. Telemetry run IDs begin
+  `populace-us-sample-build-`.
+- Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
+  (the staging contract records full runs only), and refuses
+  `--pool-manifest`, `--exact-k` and `--dry-run-gates-report`.
+
+The build record's `sample` section names the receipt (path and SHA-256),
+the sampled and full bases' SHA-256, the fraction and seed, the sampled
+households and source households, the batch size, the state targets it kept
+and dropped (each dropped target with its source-household count), and the
+recorded checks: each one's verdict, failure lines and reason, the ones that
+failed, and the ones the build did not reach. A build without the flag writes
+no `sample` key, and its outputs are unchanged.
+
+No tier certifies a sample build: `tools/certify_us_national_build.py`
+refuses it with or without `--evidence-release`. Its files start no later
+build and are no check's reference, since a later build would otherwise
+calibrate a sample under an ID that claims none. The release refuses any
+file under its `--out` as `--base-h5` (even beside
+`--export-input-mass-reference-h5`), `--selection-source-h5`,
+`--selection-source-manifest`, `--warm-start-calibration-npz`,
+`--input-mass-reference-h5`, `--export-input-mass-reference-h5` or
+`--incumbent-diagnostics`. The release-gate
+preflight refuses its H5 as `--export-input-mass-reference-h5`, and the
+post-export probe refuses its directories and files as the reference. Its
+`--out` awaits no certification, so a later build may write into it.
+
 ## Measured stage times
 
 From the September attempt, on one 128 GiB machine, under policyengine-us
