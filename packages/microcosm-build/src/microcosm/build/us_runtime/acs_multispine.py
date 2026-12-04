@@ -77,6 +77,9 @@ from microcosm.build.us_runtime.block_location import (
 from microcosm.build.us_runtime.congressional_district_vintage import (
     CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
 )
+from microcosm.build.us_runtime.educational_attainment import (
+    US_CPS_EDUCATIONAL_ATTAINMENT_STAGE_COLUMNS,
+)
 from microcosm.build.us_runtime.puma_ladder import (
     UsPumaLadder,
     us_puma_ladder_assignment_summary,
@@ -440,6 +443,19 @@ def build_optional_acs_multispine(
                 ),
             }
         )
+    # Only ASEC rows carry the attainment stage's A_HGA and auxiliary class
+    # (microcosm#297), and no ACS transfer target fills them, so pooling would
+    # leave both missing on every ACS row. The pool leaves them out where it
+    # aligns its tables, so its memory preflight sees the base as it is, and
+    # the provenance names them.
+    base_person = base.table("person")
+    dropped_base_columns = [
+        column
+        for column in US_CPS_EDUCATIONAL_ATTAINMENT_STAGE_COLUMNS
+        if column in base_person.columns
+    ]
+    if dropped_base_columns:
+        pool_options["dropped_base_person_columns"] = dropped_base_columns
     pooled = with_optional_acs_spine(base, transferred_frame, **pool_options)
     del transferred_frame
 
@@ -470,6 +486,8 @@ def build_optional_acs_multispine(
         provenance["local_hours_source"] = hours_source
     if modeled_hours is not None:
         provenance["hours_modeled_completion"] = modeled_hours
+    if dropped_base_columns:
+        provenance["dropped_base_person_columns"] = dropped_base_columns
     if income_receipt is not None:
         provenance["fit_configuration"]["income_donor_channel"] = income_receipt[
             "resolved_donor_channel"

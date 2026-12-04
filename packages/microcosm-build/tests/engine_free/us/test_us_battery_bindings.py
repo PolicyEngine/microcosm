@@ -85,15 +85,16 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # Moved by the SSI take-up and release-gate entries that pin the
         # thresholds they compare against (review of #1635, round 2), and by
         # the QRF tail gate's notes, which now say it grades base weights, and
-        # by the child-support channel floor (0.002 to 0.001, #1676).
+        # by the child-support channel floor (0.002 to 0.001, #1676), and by
+        # the CPS educational-attainment signal gate's entry (#1356).
         "gates_manifest_sha256": (
-            "8fabd65c1ce270b2b0e2a6e591a07907dada5cb786355ba94cbf18d9f697e01d"
+            "5ae2bb8e3eca61ed9771831726d6e257b2c17dd6e954793b6a6cd513500bd0a3"
         ),
         "policy_sha256": (
-            "bee124e504211d4fe2db398eaeb17e48fc7c6582e8c4ea86bfeba48ffed4d911"
+            "a112472e91d0b60494bd018706fd53357aada0263a05edf7b66750b52ca7f8e3"
         ),
         "spec_fingerprint": (
-            "a3f1a2f9fcecd3dbf8fdc07fcac418ca534619ccbafba3a3b3e38912614d6350"
+            "c51a403a1d315fabe6ae074ea71ff3a7d5977d6ebfe2baf5a4c236fcf4e43852"
         ),
     },
     "us_local": {

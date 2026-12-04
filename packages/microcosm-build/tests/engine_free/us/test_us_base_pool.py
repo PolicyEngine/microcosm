@@ -848,6 +848,149 @@ def test__given_peak_estimate_above_limit__then_assembly_fails_before_copying() 
     assert _frame_digest(acs) == acs_digest
 
 
+def test__given_dropped_base_person_columns__then_the_pool_leaves_them_out() -> None:
+    """microcosm#297 review: the pool, not its caller, projects a base-only
+    column away, so the base is never copied without it."""
+
+    # Given
+    base = _base_frame()
+    acs = _acs_frame()
+    base_digest = _frame_digest(base)
+
+    # When
+    result = with_optional_acs_spine(
+        base, acs, dropped_base_person_columns=["base_only_income"]
+    )
+
+    # Then
+    person = result.table("person")
+    assert "base_only_income" not in person
+    assert person["acs_only_income"].isna().sum() == base.n("person")
+    assert len(person) == base.n("person") + acs.n("person")
+    assert result.weights_for("household").total == pytest.approx(BASE_HOUSEHOLD_MASS)
+    assert _frame_digest(base) == base_digest
+    assert "base_only_income" in base.table("person")
+
+
+def test__given_dropped_base_person_columns__then_the_preflight_budgets_the_output() -> (
+    None
+):
+    """The estimate counts the inputs as received and an output without the
+    dropped column, and the preflight inside the pool uses that estimate."""
+
+    # Given
+    base = _base_frame()
+    acs = _acs_frame()
+    dropped = ["base_only_income"]
+
+    # When
+    kept = estimate_optional_acs_pool_peak_bytes(base, acs)
+    projected = estimate_optional_acs_pool_peak_bytes(
+        base, acs, dropped_base_person_columns=dropped
+    )
+
+    # Then: two aligned output copies of a float column over every pooled row.
+    rows = base.n("person") + acs.n("person")
+    assert kept - projected == 2 * 8 * rows
+    with pytest.raises(MemoryError, match="estimated to require"):
+        with_optional_acs_spine(
+            base,
+            acs,
+            max_peak_bytes=projected - 1,
+            dropped_base_person_columns=dropped,
+        )
+    with_optional_acs_spine(
+        base, acs, max_peak_bytes=projected, dropped_base_person_columns=dropped
+    )
+
+
+def test__given_no_copy_on_write__then_the_preflight_budgets_the_drop_copy(
+    monkeypatch,
+) -> None:
+    """Without copy-on-write (pandas 2 with the option off) the base person
+    view's drop copies every kept column, so the estimate adds that copy;
+    with it, nothing is added."""
+
+    from microcosm.build.us_runtime import base_pool
+
+    # Given
+    base = _base_frame()
+    acs = _acs_frame()
+    dropped = ["base_only_income"]
+    kept_columns = (
+        base.table("person")
+        .drop(columns=dropped)
+        .memory_usage(index=True, deep=True)
+        .sum()
+    )
+
+    # When
+    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: True)
+    shared = estimate_optional_acs_pool_peak_bytes(
+        base, acs, dropped_base_person_columns=dropped
+    )
+    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: False)
+    copied = estimate_optional_acs_pool_peak_bytes(
+        base, acs, dropped_base_person_columns=dropped
+    )
+    undropped = estimate_optional_acs_pool_peak_bytes(base, acs)
+
+    # Then
+    assert copied - shared == kept_columns
+    # Nothing is dropped, so nothing is copied, whatever the mode.
+    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: True)
+    assert estimate_optional_acs_pool_peak_bytes(base, acs) == undropped
+
+
+def test__given_pandas_3__then_copy_on_write_is_active() -> None:
+    from microcosm.build.us_runtime import base_pool
+
+    assert base_pool._copy_on_write_active() is (
+        int(pd.__version__.split(".", 1)[0]) >= 3
+        or pd.get_option("mode.copy_on_write") is True
+    )
+
+
+@pytest.mark.parametrize(
+    ("columns", "match"),
+    [
+        (["not_a_column"], "does not carry"),
+        (["acs_only_income"], "does not carry"),
+        (["person_id"], "a column the pool needs"),
+        (["base_only_income", "base_only_income"], "repeats a name"),
+        ("base_only_income", "sequence of names"),
+    ],
+)
+def test__given_an_unusable_dropped_column__then_the_pool_refuses(
+    columns, match
+) -> None:
+    base = _base_frame()
+    acs = _acs_frame()
+    with pytest.raises((ValueError, TypeError), match=match):
+        with_optional_acs_spine(base, acs, dropped_base_person_columns=columns)
+
+
+def test__given_a_dropped_column_the_acs_carries__then_the_pool_refuses() -> None:
+    base = _base_frame()
+    acs = _acs_frame()
+    shared = Frame(
+        {
+            entity: (
+                acs.table(entity).assign(base_only_income=[1.0, 2.0])
+                if entity == "person"
+                else acs.table(entity)
+            )
+            for entity in acs.entities
+        },
+        US_SCHEMA,
+        {"household": acs.weights_for("household")},
+    )
+    with pytest.raises(ValueError, match="which the ACS person table carries"):
+        with_optional_acs_spine(
+            base, shared, dropped_base_person_columns=["base_only_income"]
+        )
+
+
 @pytest.mark.parametrize("invalid_limit", [0, -1, 1.5, True, "30GB"])
 def test__given_invalid_peak_limit__then_validation_fails(
     invalid_limit: object,

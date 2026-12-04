@@ -207,7 +207,9 @@ STOP_BEFORE_RELEASE=1 bash tools/route_a/route_a.sh
   variable reads.
 - The gate battery shadow (#1635) runs each gate's `gates.json` entry beside
   today's gate and records every difference: in the base, its 37 entries; in
-  the dry run, the 60 release entries before the solve. It never stops a run,
+  the dry run, the 61 release entries before the solve (preflight and assembled;
+  the attainment entry records not run unless the build sets
+  `--cps-educational-attainment`). It never stops a run,
   so step 3 reads it.
 
 ### Step 3: read the quick check (minutes)
