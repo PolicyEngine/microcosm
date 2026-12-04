@@ -147,6 +147,10 @@ The run:
   `SAMPLE_DRAWN_SHA`, hashes the sampled H5 beside the receipt and stops
   unless it is `SAMPLE_DRAWN_SHA`, then builds on that H5 with that receipt.
   A run directory that drew a sample of its own stops instead;
+- gives the build an ID of the form
+  `populace-us-2024-sample-<7 characters of the sample's sha256>-<12-character commit>-<UTC time>`:
+  the release requires `-sample-` in a sample build's ID and refuses it in any
+  other build's, and the dry run reads the release's own ID;
 - runs no base preflight, never stages (it sets `ROUTE_A_STAGING=0`, whatever
   the settings say) and refuses `ROUTE_A_CERTIFY=1`;
 - stops every stage whose processes' resident memory passes 28 GiB;
@@ -486,10 +490,12 @@ start without the variable. The stage's 110 GiB RSS cap counts the workers
 too, and the worker plan is not sized to it. The plan's peak is 6 GiB for
 the certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
 128 GiB build Mac; 16 workers plan 102 GiB, 17 plan 108 GiB). Each worker's
-cap, though, is (0.75 × memory − 6 GiB) ÷ workers, at least 6 GiB, so the
-certifying process's 6 GiB and the workers' caps together come to 75% of the
-machine's memory whatever the worker count. On a machine over about 147 GiB
-that is more than 110 GiB (144 GiB on a 192 GiB machine). Setting
+cap, though, is (memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the
+certifying process's 6 GiB and the workers' caps together come to the memory
+budget, 75% of the machine's memory by default, whatever the worker count. On
+a machine over about 147 GiB the default is more than 110 GiB (144 GiB on a
+192 GiB machine); `MICROCOSM_MEMORY_BUDGET=100GiB` in `route_a.env` keeps it
+within the limit. Setting
 `MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the formula gives more
 (about 144 GiB and 18 usable cores or more) keeps the plan at 102 GiB or
 less, leaving 8 GiB of the limit for what the plan does not count (17

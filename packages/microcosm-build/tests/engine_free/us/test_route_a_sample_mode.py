@@ -354,6 +354,38 @@ def test_extra_release_arguments_may_not_name_a_sample_receipt(extra: str) -> No
     assert extra in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("mode", "id_prefix"),
+    [
+        ("sample", "populace-us-2024-sample-"),
+        ("run", "populace-us-2024-"),
+        ("rebuild", "populace-us-2024-"),
+    ],
+)
+def test_only_a_sample_build_s_id_carries_the_sample_segment(
+    mode: str, id_prefix: str
+) -> None:
+    # The release requires "-sample-" in the ID of a build with
+    # --sample-receipt and refuses it in any other build's ID, and the dry run
+    # passes the release's own ID on, so the driver's ID follows the release's
+    # default shape: populace-us-2024-[sample-]<base digest>-<commit>-<time>.
+    settings = {"MODE": mode, "BASE_SHA": "c" * 64, "C": "d" * 40}
+    script = "set -eu\n" + _shell_settings(settings)
+    script += _function("new_release_id") + "\nnew_release_id\n"
+    result = _run_script(script)
+    assert result.returncode == 0, result.stderr
+    build_id = result.stdout.strip()
+    assert re.fullmatch(re.escape(id_prefix) + r"c{7}-d{12}-\d{8}T\d{6}Z", build_id), (
+        build_id
+    )
+    assert ("-sample-" in build_id) == (mode == "sample")
+    source = _driver_source()
+    pending = _position(source, "  RELEASE_PENDING=1\n")
+    assigned = _position(source, "  RID=$(new_release_id)\n", pending)
+    assert assigned < _position(source, "  release_command\n", pending)
+    assert "RID=populace-us-2024-" not in source
+
+
 def _tiny_main(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
     """A throwaway local repository standing in for ``$MAIN`` at one commit."""
     main = tmp_path / "main-repo"

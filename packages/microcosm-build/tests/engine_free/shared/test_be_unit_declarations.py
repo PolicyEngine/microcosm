@@ -7,8 +7,8 @@ that the bindings' ``entity_names`` matches its schema as the registry
 requires, that a ``transport.create@2`` node can select it, that no income
 default still ties the unit to another pull request, and what it does to a
 few households. A property over generated valid frames pins who is a
-dependent child and which unit each dependent child joins. Every value is a
-METHOD-CARD-BE proposal under d1902.
+dependent child and which unit each dependent child joins. Max adopted the
+values under d1902 (METHOD-CARD-BE row BE-MC7, 2026-11-28).
 """
 
 import copy
