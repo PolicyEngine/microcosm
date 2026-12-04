@@ -21,7 +21,7 @@ from typing import Any, Literal, assert_never
 
 from microcosm.build.cross_grain import cross_grain_metadata
 from microcosm.build.gates import TargetCoverageRequirement
-from microcosm.build.ledger_cells import one_target_per_ledger_cell
+from microcosm.build.ledger_cells import one_target_per_ledger_cell, restricts_nothing
 from microcosm.build.ledger_targets import (
     LedgerTargetParityReport,
     LedgerTargetReference,
@@ -527,7 +527,28 @@ def compile_us_fiscal_target_registry(
     # targets of one cell with one value are one target (reviews of
     # microcosm#1791).
     return TargetRegistry(
-        one_target_per_ledger_cell(registry.specs), country=registry.country
+        one_target_per_ledger_cell(registry.specs, prefer=_dropped_by_solve_filters),
+        country=registry.country,
+    )
+
+
+def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool, bool]:
+    """Which solve filters of the declared US target sets drop a target.
+
+    ``national_state`` (``spec/target_sets.yaml``) drops a congressional-
+    district target, a row of the district file whatever its level
+    (``is_congressional_district_target``), and a row that a known gap holds
+    out (:func:`us_target_is_held_out_known_gap`). Where targets of one cell
+    give one value, the compile keeps one that these filters keep, so a
+    surface that drops the other sources still has the cell (review of
+    microcosm#1791).
+    """
+
+    from microcosm.data.us_critical_targets import is_congressional_district_target
+
+    return (
+        is_congressional_district_target(spec.name, spec.metadata),
+        us_target_is_held_out_known_gap(spec),
     )
 
 
@@ -3402,7 +3423,7 @@ def _dynamic_target_key(fact: object) -> tuple[str, ...]:
         _normalized_record_set_id(_str_at(fact, "layout", "record_set_id")),
         _str_at(fact, "layout", "groupby_dimension"),
         _str_at(fact, "layout", "groupby_value_id"),
-        json.dumps(_dimensions(fact), sort_keys=True, separators=(",", ":")),
+        json.dumps(_canonical_dimensions(fact), sort_keys=True, separators=(",", ":")),
         json.dumps(_constraint_rows(fact), sort_keys=True, separators=(",", ":")),
     )
 
@@ -3437,9 +3458,26 @@ def _model_target_key(fact: object) -> tuple[str, ...] | None:
         _geography_id(fact),
         _state_fips(fact) or "",
         _str_at(fact, "layout", "groupby_value_id"),
-        json.dumps(_dimensions(fact), sort_keys=True, separators=(",", ":")),
+        json.dumps(_canonical_dimensions(fact), sort_keys=True, separators=(",", ":")),
         json.dumps(_constraint_rows(fact), sort_keys=True, separators=(",", ":")),
     )
+
+
+def _canonical_dimensions(fact: object) -> dict[str, object]:
+    """A fact's dimensions without those that restrict nothing.
+
+    ``income_range=all`` and a missing ``income_range`` count one population,
+    as the compile reads them (``restricts_nothing`` of
+    :mod:`microcosm.build.ledger_cells`). So the selection keys compare them as
+    one, and the latest period of a source wins whichever way a year writes it
+    (review of microcosm#1791).
+    """
+
+    return {
+        key: value
+        for key, value in _dimensions(fact).items()
+        if not restricts_nothing(value)
+    }
 
 
 def _normalized_record_set_id(record_set_id: str) -> str:

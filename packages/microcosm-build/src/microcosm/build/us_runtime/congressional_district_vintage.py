@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.ledger_cells import restricts_nothing
 from microcosm.calibrate.geography_constants import (
     US_STATE_FIPS_TO_NAME,
     US_STATE_FIPS_TO_POSTAL,
@@ -611,13 +612,25 @@ def _source_state_fips(source_geography_id: str, *, source_prefix: str) -> str:
 
 
 def _proxy_shape_key(fact: Mapping[str, Any]) -> tuple[str, ...]:
+    """The quantity of a fact, as the fill of a one-seat state compares it.
+
+    A dimension whose value restricts nothing (``all``, or empty) is left
+    out, so a state total that states ``income_range=all`` has the shape of
+    district rows that leave it out (review of microcosm#1791).
+    """
+
+    dimensions = {
+        key: value
+        for key, value in _mapping_at(fact, "dimensions").items()
+        if not restricts_nothing(value)
+    }
     return (
         _source_name(fact),
         _measure_id(fact),
         _str_at(fact, "entity", "name"),
         _str_at(fact, "aggregation", "method"),
         _soi_return_universe(fact),
-        json.dumps(_mapping_at(fact, "dimensions"), sort_keys=True),
+        json.dumps(dimensions, sort_keys=True),
         json.dumps(_mapping_at(fact, "universe_constraints"), sort_keys=True),
     )
 

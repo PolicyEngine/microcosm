@@ -6,7 +6,7 @@
   "country": "us",
   "documentation_sha256": "52622780046ad2b32957acc582e3f2732bba2d78794c2e4ecafc8cf33ab24091",
   "field_usage": {
-    "authored_normative_field_count": 32818,
+    "authored_normative_field_count": 32819,
     "claim_count": 49,
     "claims": [
       {
@@ -108,8 +108,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 318,
-        "pointer_sha256": "0cce138fea5e0bcdb2bd5b43c2a38b97228ef9d5eb5aa18e28921a146b6dd5a0",
+        "pointer_count": 319,
+        "pointer_sha256": "3d8380258467bcfad9e405f8b7eac0b8ea80fbf0c3ace496b1ae65e59b06547c",
         "rationale": null,
         "relative_sink_prefix": "/calibration_contract",
         "source_prefix": "/authored/spec~1calibration.yaml",
@@ -772,20 +772,20 @@
         "verifier": "vintages"
       }
     ],
-    "configuration_field_count": 51022,
-    "consumed_field_count": 51022,
+    "configuration_field_count": 51023,
+    "consumed_field_count": 51023,
     "generation0_effect_counts": {
-      "legacy_behavior": 47202,
+      "legacy_behavior": 47203,
       "no_generation0_effect": 3820
     },
     "mode_counts": {
       "compiler_semantic": 27667,
       "front_end_validation": 536,
       "identity_only": 103,
-      "legacy_behavior": 22716
+      "legacy_behavior": 22717
     },
     "multiple_primary_use_field_count": 0,
-    "pointer_inventory_sha256": "15415b038ebb18e0c4d91d39e4190310a18cdef61fad57b338bf56d8d57576e4",
+    "pointer_inventory_sha256": "c5a9b38aceee33bf27a1a9032d93f32c991f5118caa8308c0eec110a37949d8c",
     "resolved_binding_field_count": 18204,
     "unused_field_count": 0
   },
@@ -2687,7 +2687,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "1b9b3538703fbc49f3ff170043fc3861e074f3727eef25329fc4d4d39b0abd5b"
+      "spec_sha256": "9faea99bc7a47d559f203bdce7abe7929265e8c592144bce6daf2c135b805260"
     }
   },
   "report_schema_version": 3,
@@ -2697,7 +2697,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "1b9b3538703fbc49f3ff170043fc3861e074f3727eef25329fc4d4d39b0abd5b"
+    "spec_sha256": "9faea99bc7a47d559f203bdce7abe7929265e8c592144bce6daf2c135b805260"
   },
   "status": "pass"
 }

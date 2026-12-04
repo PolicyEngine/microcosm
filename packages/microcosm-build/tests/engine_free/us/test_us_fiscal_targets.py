@@ -4,7 +4,7 @@
 import dataclasses
 
 from microcosm.build.ledger_cells import LedgerCellConflictError
-from microcosm.build.us_runtime import source_vintage
+from microcosm.build.us_runtime import source_vintage, target_loss_weights
 from test_support.microcosm_build.us_fiscal_targets import *
 from test_support.microcosm_build.us_restamp_register_c5e5bf8 import (
     REVIEWED_AT_C5E5BF8,
@@ -5708,7 +5708,8 @@ def _toy_district_feed(entries, *, ht2_dc: bool) -> list[dict[str, object]]:
     """The feed of ``entries`` (``{(file, year, measure): _ToyRows}``).
 
     With ``ht2_dc``, Historic Table 2 gives a D.C. state total of 5 for each
-    measure, beside its own US and California rows.
+    measure, beside its own US and California rows. A count of returns has
+    the unit ``count``, as in the feed; the shared builders give ``usd``.
     """
 
     facts = [
@@ -5768,6 +5769,9 @@ def _toy_district_feed(entries, *, ht2_dc: bool) -> list[dict[str, object]]:
             )
             for measure in _CG_MEASURES
         ]
+    for fact in facts:
+        if fact["observed_measure"]["source_measure_id"] == _CG_MEASURES[0]:
+            fact["observed_measure"]["unit"] = "count"
     return facts
 
 
@@ -5792,7 +5796,10 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
        bind. A Historic Table 2 row is its share of the HT2 US row.
     4. One target for each cell, a measure at a place: targets of two values
        refuse (``LedgerCellConflictError``), and targets of one value are one
-       target. A file that leaves ``income_range`` out states it as ``all``.
+       target, one that the solve filters keep where there is one (a
+       Historic Table 2 row before a district file's row). A file that leaves
+       ``income_range`` out states it as ``all``, in the selection of step 2
+       too.
     """
 
     shares = None
@@ -5867,8 +5874,10 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
                 value / total * _CG_CONTROLS[measure],
                 name,
             )
-    # The values that the D.C. state cell takes, by measure.
-    state_values: dict[str, list[float]] = {}
+    # The targets of the D.C. state cell, by measure: (value, denominator,
+    # kept by every solve filter). A district file's row is dropped by
+    # ``national_state``; a Historic Table 2 row is not.
+    state_targets: dict[str, list[tuple[float, str, bool]]] = {}
     for file in _TOY_FILES:
         for measure in _CG_MEASURES:
             years = [
@@ -5878,15 +5887,21 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
             ]
             latest = (file, max(years), measure) if years else None
             if latest in total_of:
-                total, _name = total_of[latest]
-                state_values.setdefault(measure, []).append(
-                    entries[latest].dc_value / total * _CG_CONTROLS[measure]
+                total, name = total_of[latest]
+                state_targets.setdefault(measure, []).append(
+                    (
+                        entries[latest].dc_value / total * _CG_CONTROLS[measure],
+                        name,
+                        False,
+                    )
                 )
     if ht2_dc:
         dc_seat = "5001700US1198" if shares is None else "5001900US1100"
         for measure in _CG_MEASURES:
             share = 5.0 / _CG_HT2_US[measure] * _CG_CONTROLS[measure]
-            state_values.setdefault(measure, []).append(share)
+            state_targets.setdefault(measure, []).append(
+                (share, f"irs_soi.ty2022.historic_table_2.us.all.{measure}", True)
+            )
             if measure in filled:
                 by_source[("historic_table_2", measure, dc_seat)] = (
                     share,
@@ -5896,17 +5911,27 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
     for (_source, measure, district), target in by_source.items():
         cells.setdefault((measure, district), []).append(target)
     values = [[value for value, _ in targets] for targets in cells.values()]
-    values += list(state_values.values())
+    values += [[value for value, _, _ in targets] for targets in state_targets.values()]
     if any(not math.isclose(min(cell), max(cell), rel_tol=1e-9) for cell in values):
         return LedgerCellConflictError
-    return {
+    expected = {
         cell: (targets[0][0], {name for _, name in targets})
         for cell, targets in cells.items()
     }
+    for measure, targets in state_targets.items():
+        # Targets of one value are one target: one that the solve filters
+        # keep, where one of them does.
+        kept = {name for _, name, kept in targets if kept}
+        expected[(measure, "0400000US11")] = (
+            targets[0][0],
+            kept or {name for _, name, _ in targets},
+        )
+    return expected
 
 
 def _toy_district_targets(registry) -> dict[tuple[str, str], tuple[float, str]]:
-    """The capital-gains targets of a registry at the district level.
+    """The capital-gains targets of a registry at the districts and at the D.C.
+    state.
 
     One target for each measure and place, or the test fails.
     """
@@ -5915,7 +5940,10 @@ def _toy_district_targets(registry) -> dict[tuple[str, str], tuple[float, str]]:
         spec
         for spec in registry.specs
         if spec.metadata.get("source_measure_id") in _CG_MEASURES
-        and spec.metadata.get("ledger_geography_level") == "congressional_district"
+        and (
+            spec.metadata.get("ledger_geography_level") == "congressional_district"
+            or spec.metadata.get("ledger_geography_id") == "0400000US11"
+        )
     ]
     found = {
         (spec.metadata["source_measure_id"], spec.metadata["ledger_geography_id"]): (
@@ -6015,6 +6043,22 @@ _TOY_REVIEW_CASES = {
             (_F24, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
         },
     },
+    "the copy that national_state keeps stays (round 5, C5)": {
+        "entries": {(_F22, 2022, _R): _ToyRows(dc="state", dc_value=1, us=20)},
+        "ht2_dc": True,
+    },
+    "a newer year that leaves income_range out wins (round 5, C6)": {
+        "entries": {
+            (_F22, 2022, _A): _ToyRows(dc="district", dc_value=1),
+            (_F22, 2023, _A): _ToyRows(dc="district", dc_value=1, us=2, bare=True),
+        },
+    },
+    "the newer year wins with one value too (round 5, C6)": {
+        "entries": {
+            (_F22, 2022, _A): _ToyRows(dc="district", dc_value=1),
+            (_F22, 2023, _A): _ToyRows(dc="district", dc_value=1, us=1, bare=True),
+        },
+    },
 }
 
 
@@ -6026,9 +6070,10 @@ def test_district_capital_gains_give_each_cell_one_target() -> None:
     may give a D.C. state total. The compile runs with no crosswalk or with
     one of two, read from a list or a one-shot iterator. It gives one target
     for each measure and place, with the values, or the refusal, that
-    ``_toy_district_outcome`` states. A seat is drawn twice only for a file
-    with no US row: a published total takes no roster check. The examples are
-    the cases of the reviews of microcosm#1791."""
+    ``_toy_district_outcome`` states, and the loss of the local release
+    takes the district targets of each share total. A seat is drawn twice
+    only for a file with no US row: a published total takes no roster check.
+    The examples are the cases of the reviews of microcosm#1791."""
 
     pytest.importorskip("hypothesis")
     from hypothesis import example, given, settings
@@ -6067,25 +6112,36 @@ def test_district_capital_gains_give_each_cell_one_target() -> None:
         rows = None if crosswalk is None else _TOY_CROSSWALKS[crosswalk]
 
         def compiled():
-            return _toy_district_targets(
-                compile_us_fiscal_target_registry(
-                    _toy_district_feed(entries, ht2_dc=ht2_dc),
-                    congressional_district_vintage_crosswalk=(
-                        iter(rows) if rows is not None and one_shot else rows
-                    ),
-                    allow_unaged_dollar_targets=True,
-                )
+            return compile_us_fiscal_target_registry(
+                _toy_district_feed(entries, ht2_dc=ht2_dc),
+                congressional_district_vintage_crosswalk=(
+                    iter(rows) if rows is not None and one_shot else rows
+                ),
+                allow_unaged_dollar_targets=True,
             )
 
         if isinstance(expected, type):
             with pytest.raises(expected):
                 compiled()
             return
-        found = compiled()
+        registry = compiled()
+        found = _toy_district_targets(registry)
         assert found.keys() == expected.keys()
         for cell, (value, names) in expected.items():
             assert found[cell][0] == pytest.approx(value, rel=1e-9), cell
             assert found[cell][1] in names, cell
+        # The loss of the local release keeps the districts of one concept and
+        # one share total in one group, whatever facts a kept target stands
+        # for (round 5, A3). The districts of one state from two share totals
+        # carry two of them and two uprating factors, so that loss refuses
+        # them; a pinned feed has one district file.
+        by_total: dict[str, list] = {}
+        for spec in registry.specs:
+            if spec.metadata.get("ledger_geography_level") == "congressional_district":
+                total = spec.metadata["soi_share_total_source_record_id"]
+                by_total.setdefault(total, []).append(spec)
+        for specs in by_total.values():
+            target_loss_weights.us_acs_local_target_loss_weights(specs)
 
     for case in _TOY_REVIEW_CASES.values():
         check = example(
