@@ -301,6 +301,9 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_: None)
+    # Nor does it record the staging's engine, which materialize refuses
+    # (microcosm#1661); the release-tool tests cover that refusal.
+    monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
     # microcosm#1022: the ACS SSI/Medicaid take-up stage compiles SSA and CMS
     # counts from the ledger feed and runs an engine pre-pass this fixture
     # cannot support; this test checks county hooks only.
