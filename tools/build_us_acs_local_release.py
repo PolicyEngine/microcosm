@@ -170,6 +170,7 @@ from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
     BatchSize,
     InvocationPlans,
+    SampleSize,
     invocation_plans,
     read_invocation_plans,
     resource_plan,
@@ -9410,10 +9411,22 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
     return LegacyVerdict.from_failures(district_ess_collapse_failures(entry))
 
 
-def _local_resource_plan(args, budget) -> dict[str, object]:
-    """Interface only."""
+def _local_resource_plan(
+    args: argparse.Namespace, budget: host_resources.ResourceBudget
+) -> dict[str, object]:
+    """This invocation's resource plan (tracker task 1.8 · 4). A run at a
+    reduced size (``--sample-fraction`` below 1) records its fraction, so the
+    per-stage cost model keeps its figures apart from full-size runs'
+    (tracker task 2.6 · 1); how many households it draws is not known until
+    materialize draws them."""
+    fraction = args.sample_fraction
     return resource_plan(
-        budget, options=args, batch_size=BatchSize("--hh-chunk", args.hh_chunk)
+        budget,
+        options=args,
+        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
+        sample=(
+            None if fraction is None or fraction >= 1 else SampleSize(fraction=fraction)
+        ),
     )
 
 
@@ -9423,11 +9436,7 @@ def main(argv: list[str] | None = None) -> int:
     # run's first event carries it, and the checkpoint directory keeps it,
     # with the stages this invocation finished, beside the other invocations'
     # for the package stage's manifests.
-    plan = resource_plan(
-        host_resources.report_resource_budget(args),
-        options=args,
-        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
-    )
+    plan = _local_resource_plan(args, host_resources.report_resource_budget(args))
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE,
         resource_plan=plan,

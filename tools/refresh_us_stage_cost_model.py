@@ -1,13 +1,61 @@
 """Refresh the US per-stage cost model from builds' telemetry (tracker task
 2.6 · 1).
 
-Interface only; nothing is read or written yet.
+Reads runs from the telemetry collector's read API, or from saved run
+documents (what ``GET /v2/runs/{run_id}`` returns), takes each completed
+stage's reading (:mod:`microcosm.build.stage_cost_readings`), merges them into
+the model (:func:`microcosm.build.stage_cost_model.merge_readings`: each
+entry keeps its three newest runs), prints every figure that moved, and
+rewrites the model file in place for a person to review and commit. The
+packaged model (``stage_cost_model.json`` in ``microcosm.build``) is the
+default.
+
+Usage::
+
+    # Every US run the collector holds that started at or after the newest
+    # run the model has read (that run itself is read again, since its later
+    # stages may have ended since):
+    MICROCOSM_TELEMETRY_URL=https://<collector host> \\
+    MICROCOSM_TELEMETRY_READ_TOKEN=<read token> \\
+        uv run python tools/refresh_us_stage_cost_model.py
+
+    # Named runs, or runs saved from the collector, without writing:
+    uv run python tools/refresh_us_stage_cost_model.py --run-id <run ID> --dry-run
+    uv run python tools/refresh_us_stage_cost_model.py --run-file run.json
+
+The read token comes only from ``MICROCOSM_TELEMETRY_READ_TOKEN`` and is never
+printed. The tool only reads the collector; it sends it nothing.
+
+Exit codes: 0 when the model was refreshed (or a dry run printed what would
+change), 1 when the collector refused a request or a run file could not be
+read, 2 for a usage error (no collector address, no read token, or a model
+file that is not a model).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import argparse
+import json
+import os
+import sys
+from collections.abc import Iterator, Sequence
+from datetime import datetime
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+from microcosm.build.stage_cost_model import (
+    Figure,
+    FigureChange,
+    KeyedReading,
+    StageCostModelError,
+    load_stage_cost_model,
+    merge_readings,
+    model_text,
+    write_stage_cost_model,
+)
+from microcosm.build.stage_cost_readings import readings_from_run
 
 DEFAULT_MODEL = (
     Path(__file__).resolve().parents[1]
@@ -18,9 +66,246 @@ DEFAULT_MODEL = (
     / "build"
     / "stage_cost_model.json"
 )
+URL_VARIABLE = "MICROCOSM_TELEMETRY_URL"
+TOKEN_VARIABLE = "MICROCOSM_TELEMETRY_READ_TOKEN"
+TOKEN_HEADER = "X-Telemetry-Read-Token"
+COUNTRY = "US"
+PAGE_SIZE = 50
+REQUEST_TIMEOUT_SECONDS = 120.0
+
+
+class _RefreshError(Exception):
+    """A request or file the refresh cannot go on without."""
+
+
+class _UsageError(Exception):
+    """The collector's address or read token is missing."""
+
+
+def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Refresh the US per-stage cost model from builds' telemetry: "
+            "read runs from the collector or saved run documents, merge each "
+            "completed stage's reading, print what moved and rewrite the model."
+        )
+    )
+    parser.add_argument(
+        "--model",
+        type=Path,
+        default=DEFAULT_MODEL,
+        help="The model file to refresh; the packaged model by default.",
+    )
+    parser.add_argument(
+        "--run-file",
+        type=Path,
+        action="append",
+        default=[],
+        help=(
+            "A saved run document (what the collector's GET /v2/runs/{run_id} "
+            "returns). Repeatable. With run files and no --run-id, the "
+            "collector is not read."
+        ),
+    )
+    parser.add_argument(
+        "--run-id",
+        action="append",
+        default=[],
+        help="Read this run from the collector. Repeatable.",
+    )
+    parser.add_argument(
+        "--collector-url",
+        default=None,
+        help=f"The collector's address; ${URL_VARIABLE} by default.",
+    )
+    parser.add_argument(
+        "--since",
+        default=None,
+        help=(
+            "Read the collector's US runs that started at or after this ISO "
+            "8601 time; by default, the start of the newest run the model has "
+            "read (every run when it has read none)."
+        ),
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print what would change and write nothing.",
+    )
+    return parser.parse_args(argv)
+
+
+def _instant(text: str, what: str) -> datetime:
+    try:
+        instant = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise _RefreshError(f"{what} {text!r} is not an ISO 8601 time") from None
+    if instant.tzinfo is None:
+        raise _RefreshError(f"{what} {text!r} names no time zone")
+    return instant
+
+
+class _Collector:
+    """The collector's read API, with the read token on every request."""
+
+    def __init__(self, url: str, token: str) -> None:
+        self._url = url.rstrip("/")
+        self._token = token
+
+    def get(self, path: str) -> object:
+        request = Request(
+            f"{self._url}{path}",
+            headers={TOKEN_HEADER: self._token, "Accept": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            raise _RefreshError(
+                f"the collector answered {error.code} ({error.reason}) to GET "
+                f"{path.split('?')[0]}"
+            ) from None
+        except URLError as error:
+            raise _RefreshError(
+                f"the collector could not be reached for GET {path.split('?')[0]}: "
+                f"{error.reason}"
+            ) from None
+        except ValueError as error:
+            raise _RefreshError(
+                f"the collector's answer to GET {path.split('?')[0]} is not JSON: "
+                f"{error}"
+            ) from None
+
+    def run_ids_since(self, since: datetime | None) -> Iterator[str]:
+        """The US runs that started at or after ``since``, as the collector
+        lists them (newest first). Listing stops after a page whose runs all
+        started before ``since``."""
+        before: str | None = None
+        while True:
+            query: dict[str, object] = {"country": COUNTRY, "limit": PAGE_SIZE}
+            if before is not None:
+                query["before"] = before
+            page = self.get(f"/v2/runs?{urlencode(query)}")
+            if not isinstance(page, dict) or not isinstance(page.get("runs"), list):
+                raise _RefreshError("the collector's run list is not one")
+            recent = 0
+            for summary in page["runs"]:
+                run_id = summary.get("run_id") if isinstance(summary, dict) else None
+                started_at = summary.get("started_at") if run_id else None
+                if not isinstance(run_id, str) or not isinstance(started_at, str):
+                    raise _RefreshError(f"the collector listed a run as {summary!r}")
+                if since is None or _instant(started_at, run_id) >= since:
+                    recent += 1
+                    yield run_id
+            before = page.get("next_before")
+            if not recent or not isinstance(before, str) or not before:
+                return
+
+    def run(self, run_id: str) -> object:
+        return self.get(f"/v2/runs/{quote(run_id, safe='')}")
+
+
+def _collector(args: argparse.Namespace) -> _Collector:
+    url = args.collector_url or os.environ.get(URL_VARIABLE, "")
+    if not url:
+        raise _UsageError(
+            f"give --collector-url or set {URL_VARIABLE} to read the collector, "
+            "or pass --run-file"
+        )
+    token = os.environ.get(TOKEN_VARIABLE, "")
+    if not token:
+        raise _UsageError(
+            f"set {TOKEN_VARIABLE} to the collector's read token to read the collector"
+        )
+    return _Collector(url, token)
+
+
+def _documents(args: argparse.Namespace, since: datetime | None) -> Iterator[object]:
+    for path in args.run_file:
+        try:
+            yield json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise _RefreshError(
+                f"the run file {path} cannot be read: {error}"
+            ) from None
+    if args.run_file and not args.run_id:
+        return
+    collector = _collector(args)
+    run_ids = args.run_id or list(collector.run_ids_since(since))
+    for run_id in run_ids:
+        yield collector.run(run_id)
+
+
+def _value(figure: Figure | None, name: str) -> str:
+    if figure is None:
+        return "none"
+    if name.endswith("_peak"):
+        return f"{figure.value / 2**30:.2f} GiB {figure.measure}"
+    return f"{figure.value:,.1f} s"
+
+
+def _change_line(change: FigureChange) -> str:
+    after = change.after
+    run = "no kept reading measures it" if after is None else f"run {after.run_id}"
+    return (
+        f"  {change.key.describe()}: {change.figure} "
+        f"{_value(change.before, change.figure)} -> "
+        f"{_value(after, change.figure)} ({run})"
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    args = _parse_args(argv)
+    try:
+        model = load_stage_cost_model(args.model)
+    except StageCostModelError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    try:
+        since = (
+            _instant(args.since, "--since")
+            if args.since is not None
+            else (
+                None
+                if model.newest_run_started_at() is None
+                else _instant(model.newest_run_started_at(), "the model's newest run")
+            )
+        )
+        readings: list[KeyedReading] = []
+        runs_read = 0
+        for document in _documents(args, since):
+            result = readings_from_run(document if isinstance(document, dict) else {})
+            runs_read += 1
+            if result.skipped is not None:
+                print(f"{result.run_id or 'a run'}: skipped: {result.skipped}")
+                continue
+            print(f"{result.run_id}: {len(result.readings)} stage readings")
+            readings.extend(result.readings)
+    except _UsageError as error:
+        print(f"error: {error}; the model is unchanged.", file=sys.stderr)
+        return 2
+    except _RefreshError as error:
+        print(f"error: {error}; the model is unchanged.", file=sys.stderr)
+        return 1
+    try:
+        merged, changes = merge_readings(model, readings)
+    except StageCostModelError as error:
+        print(f"error: {error}; the model is unchanged.", file=sys.stderr)
+        return 1
+    if changes:
+        print(f"{len(changes)} figures changed:")
+        for change in changes:
+            print(_change_line(change))
+    else:
+        print("No figure changed.")
+    if model_text(merged) == model_text(model):
+        print(f"{args.model} is unchanged ({runs_read} runs read).")
+        return 0
+    if args.dry_run:
+        print(f"Dry run: {args.model} not written ({runs_read} runs read).")
+        return 0
+    write_stage_cost_model(merged, args.model)
+    print(f"Wrote {args.model} ({runs_read} runs read); review and commit it.")
     return 0
 
 

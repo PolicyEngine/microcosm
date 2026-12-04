@@ -117,7 +117,7 @@ from microcosm.build.household_pass_reuse import (
     reuse_household_pass,
 )
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
-from microcosm.build.resource_plan import BatchSize
+from microcosm.build.resource_plan import BatchSize, SampleSize
 from microcosm.build.resource_plan import resource_plan as run_resource_plan
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
@@ -8396,7 +8396,11 @@ def _release_resource_plan(
     its telemetry and its record carry, or certification's, with the
     post-export workers it chose. ``options`` are the run's parsed arguments,
     which tell ``--memory-budget`` and ``--max-cores`` from their variables;
-    certification takes neither option."""
+    certification takes neither option. ``sample`` is a sample build's
+    ``args.sample`` (its receipt's fraction and households), which the plan
+    records so the per-stage cost model keeps the run's figures apart from
+    full builds' (tracker task 2.6 · 1); certification refuses a sample
+    build, so its plan has none."""
     return run_resource_plan(
         budget,
         options=options,
@@ -8405,6 +8409,13 @@ def _release_resource_plan(
         ),
         post_export_workers=(
             None if post_export_workers is None else post_export_workers.record()
+        ),
+        sample=(
+            None
+            if sample is None
+            else SampleSize(
+                fraction=sample["fraction"], households=sample.get("households")
+            )
         ),
     )
 
@@ -18981,6 +18992,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         host_resources.report_resource_budget(args),
         options=args,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        sample=args.sample,
     )
     build_started = time.perf_counter()
     attempt_started_at = datetime.now(UTC)

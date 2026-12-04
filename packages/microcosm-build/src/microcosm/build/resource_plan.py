@@ -19,7 +19,10 @@ costs and the plan they ran under:
   would start with them, and how each was found;
 - ``batch_size``: the command's batch or chunk option and its value;
 - ``post_export_workers``: certification's post-export worker plan, when the
-  run scores the written H5.
+  run scores the written H5;
+- ``sample``: the fraction of the households a run on a sample built on, and
+  how many households that is when known (:class:`SampleSize`); a full-size
+  run records none.
 
 The plan is run metadata (decision 1.1 · 1): no output and no output
 comparison depends on it. It goes in the run's first telemetry event
@@ -101,10 +104,44 @@ class BatchSize:
 
 @dataclass(frozen=True)
 class SampleSize:
-    """Interface only."""
+    """The sample a run built on, for a run on part of its households.
+
+    The per-stage cost model (tracker task 2.6 · 1) keeps a sample run's
+    figures apart from full-size runs'; a run whose plan records no sample is
+    full-size.
+
+    Attributes:
+        fraction: The fraction of the households the run built on, above 0
+            and below 1.
+        households: How many households the sample holds, ``None`` when the
+            run does not know before it loads them.
+    """
 
     fraction: float
     households: int | None = None
+
+    def __post_init__(self) -> None:
+        fraction = self.fraction
+        if (
+            isinstance(fraction, bool)
+            or not isinstance(fraction, int | float)
+            or not 0 < fraction < 1
+        ):
+            raise ValueError(
+                f"A sample's fraction is above 0 and below 1, not {fraction!r}."
+            )
+        households = self.households
+        if households is not None and (
+            isinstance(households, bool)
+            or not isinstance(households, int)
+            or households < 0
+        ):
+            raise ValueError(
+                f"A sample's household count is a whole number, not {households!r}."
+            )
+
+    def record(self) -> dict[str, object]:
+        return {"fraction": float(self.fraction), "households": self.households}
 
 
 def _setting_source(
@@ -159,6 +196,8 @@ def resource_plan(
         post_export_workers: The post-export worker plan
             (``PostExportWorkerPlan.record()``), for a run that scores the
             written H5.
+        sample: The sample a run on part of its households built on; a
+            full-size run records none.
     """
     environment = os.environ if environment is None else environment
     plan: dict[str, object] = {
@@ -199,6 +238,8 @@ def resource_plan(
     }
     if post_export_workers is not None:
         plan["post_export_workers"] = dict(post_export_workers)
+    if sample is not None:
+        plan["sample"] = sample.record()
     return plan
 
 

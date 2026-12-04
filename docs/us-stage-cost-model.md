@@ -1,0 +1,214 @@
+# The US per-stage cost model
+
+Tracker task 2.6 · 1 (microcosm#1897). The model records what each stage of the
+US builds costs, as measured by recent builds. Its figures come only from
+telemetry; any margin belongs to the planner that reads them.
+
+- The data: `packages/microcosm-build/src/microcosm/build/stage_cost_model.json`,
+  shipped in the `microcosm-build` wheel.
+- The loader: `microcosm.build.stage_cost_model`. It imports only the standard
+  library, so a script can load it from its file before the microcosm packages
+  are installed, as `tools/load_host_resources.py` loads `host_resources`.
+- The reader of runs: `microcosm.build.stage_cost_readings`.
+- The refresh tool: `tools/refresh_us_stage_cost_model.py`.
+
+## What an entry holds
+
+One entry per telemetry stage, keyed by:
+
+- the pipeline (`us_fiscal_refresh`, `us_puf_support_base`,
+  `us_acs_multispine_staging`, `us_acs_local_release`);
+- the run kind (`release`, `dry_run`, `certification`, `build`);
+- the stage ID;
+- the sample fraction the run built at (1.0 for a full-size run);
+- for a pooled stage, the batch band: up to 2,000 households (`up_to_2000`) or
+  more (`over_2000`). A whole-file batch, or a batch size not known, counts as
+  more.
+
+Each entry keeps the readings of the three newest runs that completed the
+stage, newest first. Each reading records the run, when the run started and
+when the stage ended, the commit, the machine (operating system,
+architecture, CPU model, logical CPUs, total memory), the run's
+`MICROCOSM_THREADS`, and these figures:
+
+- `tree_peak`: the largest memory of the run's whole process tree while the
+  stage ran;
+- `main_process_peak`: the largest memory of the build's own process;
+- `worker_peak`: for a pooled stage, the largest memory any one worker reached;
+- `cpu_seconds`: user and system CPU time;
+- `wall_seconds`: elapsed time.
+
+A figure the run did not measure is `null`. The planner reads each figure as
+the largest over the kept readings, with the run it came from
+(`StageCost.figure`). Readings from every machine go into the same entry.
+
+An entry that no run has measured keeps no readings. Its `unmeasured` field
+says why. A stage the model has no entry for has not been measured either.
+
+## How each figure was measured
+
+Each peak records its measure:
+
+- `footprint`: the memory a process holds whether or not it is in RAM. On macOS
+  this is `phys_footprint`, which counts compressed pages; on Linux it is
+  `VmRSS + VmSwap`.
+- `rss`: resident memory only.
+
+Each peak and each CPU figure also records its source. The reader takes the
+first of these that the run sent:
+
+1. `stage_end_figures`: the build's own figures on the event that ends the
+   stage (`microcosm.build.stage_resource_use`). Peaks are footprints read
+   every half second.
+2. `base_step_figures`: the base's figures for a step's own process
+   (`microcosm.build.stage_profile`). The peak is resident memory; the CPU time
+   covers the step's process and the children it waited for.
+3. `heartbeat_readings`: the emitter's heartbeats, about every 30 seconds.
+   - Each heartbeat names the stage open when it was taken.
+   - The peak is the largest of the tree's interval peaks over the heartbeats
+     taken while the stage was open. It is the footprint on macOS and resident
+     memory elsewhere.
+   - CPU time is each heartbeat's cores in use, multiplied by the part of its
+     interval that overlaps the stage.
+4. `stage_events`: the stage's start and end events.
+   - The peak is the larger of the tree's resident memory at the two events.
+     It is used for a stage that was not open when any heartbeat was taken.
+   - CPU time is the difference between the two events' CPU totals. It is
+     left out when negative.
+
+Heartbeats come before the events for CPU time because on macOS an exited
+process's CPU time leaves the events' totals. Each base step runs in a process
+of its own, and so does each pool worker. A heartbeat keeps an exited
+process's last total. On the 27 November 2026 runs, the two agree within a few
+percent wherever no process exits. For the base's `primary_qrf_chain` step,
+the heartbeats give 5,402 CPU seconds; the events' difference gives 39.
+
+When a stage runs more than once in a run, its reading takes the largest peak
+and adds up the CPU and wall seconds. Only completed stages are read.
+
+### The post-export worker pool
+
+Pooled post-export scoring has its own entry, `post_export_scoring`, under
+`us_fiscal_refresh` / `certification`, one per batch band. A certification run
+gives it a reading when:
+
+- its resource plan says the pool ran (`post_export_workers.mode` is
+  `pooled`);
+- it sent stage-end figures for its post-export stages: `reform_coverage_smoke`,
+  `reform_validation`, `demographics`, `ssi_social_security_holdout` and
+  `medicare_irmaa_holdout`.
+
+Over those stages, the reading takes:
+
+- the certifying process's largest peak;
+- the largest peak any one of its child processes reached (a worker);
+- the tree's largest peak;
+- the CPU and wall seconds added up.
+
+The batch band comes from the plan's `maximum_batch_size`.
+`post_export_pool.SMALL_BATCH_HOUSEHOLDS` is the model's band boundary, so the
+planned worker peak and the measured one split batches the same way.
+
+### Sample runs
+
+A run that builds on a sample of its households records its sample in its
+resource plan:
+
+- The national release's sample build (`--sample-receipt`) records the
+  receipt's fraction and household count.
+- The local-area release records `--sample-fraction` when it is below 1.
+
+Its readings go into entries of that sample fraction, apart from full-size
+runs. A run whose plan records no sample counts as full-size. A sample build
+from before this change is skipped: its run ID carries `-sample-`, but its plan
+records no fraction.
+
+## What the packaged model holds
+
+The seed is the refresh tool's output from every US run the collector held on
+5 December 2026. Runs before 27 November 2026 are skipped, because they record
+no machine (they predate the emitter's machine readings). Eight runs gave
+readings; all ran on the 18-core, 128 GiB build Mac with emitter 0.17.0:
+
+- the 27 November base (a failed run and a completed one);
+- the national release build and its certification;
+- two release dry runs;
+- two ACS staging runs (a failed one and a completed one).
+
+None of them sent the build's stage-end figures or a resource plan: each
+predates tracker tasks 1.8 · 2 and 1.8 · 4, or ran a command 1.8 · 2 does not
+cover. So every peak comes from heartbeats or events, no reading has a
+main-process peak, and no reading records its thread count.
+
+These entries are unmeasured, with their reasons:
+
+- the `post_export_scoring` pool, in both batch bands: the 27 November
+  certification scored serially, and no pooled run has sent stage-end figures
+  since. Until one does, the planner (tracker task 2.6 · 2) keeps its own
+  setting for post-export scoring.
+- the local-area release's five stages (`materialize`, `calibrate`, `qa`,
+  `finalize`, `package`): its only run, on 4 December 2026, stopped reporting
+  during `materialize`.
+
+The model has no entries for:
+
+- 5% runs: no sample build has reported yet;
+- Route A's steps that send no telemetry (prefetch, the preflight checks, the
+  publisher's dry run);
+- the QRF targets inside the base's `primary_qrf_chain`.
+
+## Refreshing it
+
+The tool reads the collector's read API and merges every completed stage's
+reading. Each entry keeps its three newest runs, a run's new reading replaces
+its old one, and no entry is ever removed. The tool prints each figure that
+moved, then rewrites the model file in place for review and a commit. It only
+reads the collector.
+
+```bash
+export MICROCOSM_TELEMETRY_URL=https://<collector host>
+export MICROCOSM_TELEMETRY_READ_TOKEN=<read token>   # never printed
+uv run python tools/refresh_us_stage_cost_model.py --dry-run   # what would change
+uv run python tools/refresh_us_stage_cost_model.py             # rewrite the model
+```
+
+By default the tool reads every US run that started at or after the newest
+run the model has a reading of. It reads that run again, since its later
+stages may have ended since. A run that was still running when an earlier
+refresh read it is read again only if it is the newest, or when named. Other
+options:
+
+- `--run-id <run ID>`: read named runs; repeatable.
+- `--since <time>`: read runs that started at or after an ISO 8601 time.
+- `--run-file <file>`: read saved run documents (what `GET /v2/runs/{run_id}`
+  returns) instead of the collector; repeatable.
+- `--model <file>`: refresh another model file.
+
+Exit codes:
+
+- 0: refreshed, or a dry run printed what would change.
+- 1: the collector refused a request (its HTTP status is printed), or a run
+  file could not be read. The model is unchanged.
+- 2: no collector address, no read token, or a model file that is not a model.
+  Nothing is requested.
+
+## Reading it from code
+
+```python
+from microcosm.build.stage_cost_model import load_stage_cost_model
+
+model = load_stage_cost_model()  # the packaged model
+entry = model.find("us_fiscal_refresh", "target_compilation", run_kind="release")
+peak = entry.figure("tree_peak")  # Figure(value, run_id, measure, source) or None
+
+pool = model.find(
+    "us_fiscal_refresh",
+    "post_export_scoring",
+    run_kind="certification",
+    maximum_batch_size=2_000,
+)
+```
+
+`find` returns `None` for a stage with no entry; `entry.measured` is false for
+an entry with no readings, and `entry.unmeasured` says why. The loader refuses
+a file that is not a model (`StageCostModelError`).
