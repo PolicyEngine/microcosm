@@ -739,6 +739,13 @@ IGNORED_CASES = (
         DIAGNOSTICS_PATH,
     ),
     IgnoredCase(
+        "build.target_compilation.target_compilation_workers",
+        "diagnostics_changes",
+        ("build", "target_compilation", "target_compilation_workers", "pool"),
+        "build.target_compilation.target_compilation_workers",
+        DIAGNOSTICS_PATH,
+    ),
+    IgnoredCase(
         "build.target_compilation.target_frame_materializer_identity_sha256",
         "diagnostics_changes",
         ("build", "target_compilation", "target_frame_materializer_identity_sha256"),
