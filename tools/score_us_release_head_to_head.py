@@ -18,6 +18,9 @@ through the same population repair, target materialization, constraint
 matrix, scoring, loss attribution, contract checks, and rendering path.
 Scoring defaults to sequential execution; optional spawned workers score
 independent slices on the shared worker pool (microcosm.build.worker_pool).
+A worker never holds the whole artifact: the parent writes each household
+slice to its own file and records its SHA-256, and a worker reads one slice
+at a time, so its memory is one slice's, not the artifact's.
 Every process refuses a peak at or above 20 GiB RSS.
 
 Memory design, from measurements on the live incumbent (57,240 households,
@@ -315,13 +318,15 @@ class ScoredSlice:
 
 @dataclass(frozen=True)
 class _SliceWorkerState:
-    base_frame: Frame
+    #: The household slices, read one at a time from the files the parent
+    #: wrote (``release._PostExportBatchFiles``), each refused unless its
+    #: bytes have the SHA-256 the parent recorded.
+    slices: Sequence[Frame]
     specs: Sequence
     loss_weights: np.ndarray
     artifact_name: str
     chunk_size: int
     maximum_microsim_batch_size: int | None
-    slice_batches: tuple[np.ndarray, ...]
 
 
 def _positive_workers(value: str) -> int:
@@ -1044,35 +1049,31 @@ def _score_chunk_household_sliced(
 
 
 def _initialize_slice_worker(
-    base_frame: Frame,
+    slice_files: Sequence[tuple[str, str]],
     specs: Sequence,
     loss_weights: np.ndarray,
     artifact_name: str,
     chunk_size: int,
     maximum_microsim_batch_size: int | None,
 ) -> _SliceWorkerState:
-    """Receive the parent's exact repaired frame and compiled specs once.
+    """Receive the slice files' paths and digests and the compiled specs once.
 
-    Spawn pickles initializer arguments once per worker process. Passing the
-    already normalized, authenticated, repaired frame avoids reopening the
-    artifact or repeating any loader/repair decisions in a worker. Tasks contain
-    only two indices; neither the full frame nor the registry is sent per slice.
-    The returned state reaches every slice the worker scores.
+    Spawn pickles initializer arguments once per worker process. The parent
+    wrote each household slice of its already normalized, authenticated,
+    repaired frame to its own file (:func:`_score_chunks_parallel`), so a
+    worker repeats no loader or repair decision and never holds the whole
+    frame: it reads one slice per task. Tasks contain only two indices; the
+    registry is not sent per slice. The returned state reaches every slice
+    the worker scores.
     """
 
-    slice_batches = tuple(
-        household_position_batches(
-            base_frame.n("household"), maximum_microsim_batch_size
-        )
-    )
     state = _SliceWorkerState(
-        base_frame=base_frame,
+        slices=release._PostExportBatchFiles.written(slice_files),
         specs=specs,
         loss_weights=loss_weights,
         artifact_name=artifact_name,
         chunk_size=chunk_size,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
-        slice_batches=slice_batches,
     )
     _assert_rss_below_limit(f"after initializing {artifact_name} slice worker")
     return state
@@ -1083,25 +1084,29 @@ def _score_slice_worker(state: _SliceWorkerState, task: tuple[int, int]) -> Scor
 
     chunk_index, slice_index = task
     chunk_count = max(1, math.ceil(len(state.specs) / state.chunk_size))
+    slice_count = len(state.slices)
     slice_label = (
-        f"chunk {chunk_index + 1}/{chunk_count} "
-        f"slice {slice_index + 1}/{len(state.slice_batches)}"
+        f"chunk {chunk_index + 1}/{chunk_count} slice {slice_index + 1}/{slice_count}"
     )
     label = f"{state.artifact_name} {slice_label}"
     try:
         start = chunk_index * state.chunk_size
         chunk_specs = state.specs[start : start + state.chunk_size]
+        # The slice's own households, as the parent selected them: scoring
+        # every position of it is scoring those positions of the frame.
+        slice_frame = state.slices[slice_index]
         scored_slice = _score_household_slice(
-            state.base_frame,
+            slice_frame,
             chunk_specs,
-            state.slice_batches[slice_index],
+            np.arange(slice_frame.n("household"), dtype=np.int64),
             chunk_loss_weights=state.loss_weights[start : start + len(chunk_specs)],
             artifact_name=state.artifact_name,
             chunk_label=f"chunk {chunk_index + 1}/{chunk_count}",
             slice_index=slice_index,
-            slice_count=len(state.slice_batches),
+            slice_count=slice_count,
             maximum_microsim_batch_size=state.maximum_microsim_batch_size,
         )
+        del slice_frame
         gc.collect()
         _assert_rss_below_limit(f"after scoring {label}")
         return scored_slice
@@ -1221,8 +1226,15 @@ def _score_chunks_parallel(
     workers: int,
     worker_max_slices: int | None = None,
     worker_memory_cap_bytes: int | None = None,
+    slice_batch_parent: Path | None = None,
 ) -> Iterator[ScoredChunk]:
     """Stream (chunk, slice) tasks through one shared worker pool per artifact.
+
+    Each household slice of ``base_frame`` is written to its own file in a
+    new directory inside ``slice_batch_parent`` (the system's temporary
+    directory without one), with the SHA-256 of its bytes, and the workers
+    read one slice per task, so no worker holds the whole frame. The files
+    are removed once the artifact is scored or its scoring stops.
 
     The pool returns slice results in task order, so each chunk reduces its
     slices in the sequential order whatever order the workers finish in. A
@@ -1244,6 +1256,58 @@ def _score_chunks_parallel(
         assert_medicaid_claiming_tax_units_local(
             base_frame, work=release.TARGET_MATERIALIZATION_PASS
         )
+    slice_directory, made_parent = release._new_post_export_batch_directory(
+        slice_batch_parent
+    )
+    try:
+        slice_files = release._PostExportBatchFiles(
+            slice_directory,
+            _household_slices(base_frame, maximum_microsim_batch_size),
+        ).files
+        yield from _score_slice_files_in_pool(
+            slice_files,
+            specs,
+            loss_weights=loss_weights,
+            artifact_name=artifact_name,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            workers=workers,
+            worker_max_slices=worker_max_slices,
+            worker_memory_cap_bytes=worker_memory_cap_bytes,
+        )
+    finally:
+        release._remove_post_export_batch_files(slice_directory, made_parent)
+
+
+def _household_slices(
+    base_frame: Frame, maximum_microsim_batch_size: int | None
+) -> Iterator[Frame]:
+    """Each household slice of ``base_frame``, one at a time, in slice order."""
+
+    household_count = base_frame.n("household")
+    for positions in household_position_batches(
+        household_count, maximum_microsim_batch_size
+    ):
+        yield (
+            base_frame
+            if len(positions) == household_count
+            else select_households_by_position(base_frame, positions)
+        )
+
+
+def _score_slice_files_in_pool(
+    slice_files: Sequence[tuple[str, str]],
+    specs: Sequence,
+    *,
+    loss_weights: np.ndarray,
+    artifact_name: str,
+    maximum_microsim_batch_size: int | None,
+    workers: int,
+    worker_max_slices: int | None,
+    worker_memory_cap_bytes: int | None,
+) -> Iterator[ScoredChunk]:
+    """Score every (chunk, slice) task of the slices in ``slice_files``."""
+
+    slice_count = len(slice_files)
     chunk_size = MATERIALIZE_SCORE_CHUNK_SPECS
     chunk_count = max(1, math.ceil(len(specs) / chunk_size))
     # Tasks span chunk boundaries so short chunks still use the pool.
@@ -1271,7 +1335,7 @@ def _score_chunks_parallel(
         ),
         initializer=_initialize_slice_worker,
         initargs=(
-            base_frame,
+            tuple(slice_files),
             specs,
             loss_weights,
             artifact_name,
@@ -1863,12 +1927,15 @@ def score_loaded_artifact(
     workers: int = 1,
     worker_max_slices: int | None = None,
     worker_memory_cap_bytes: int | None = None,
+    slice_batch_parent: Path | None = None,
 ) -> tuple[dict[str, object], tuple[tuple[str, str, str], ...]]:
     """Run the common scoring path for one already-normalized artifact.
 
     ``worker_memory_cap_bytes`` stops and reruns a spawned worker whose memory
     goes over it, as the shared pool does (``WorkerPoolSettings``); it applies
-    only when slices are scored in spawned workers.
+    only when slices are scored in spawned workers. Those workers read their
+    household slices from files written in a new directory inside
+    ``slice_batch_parent`` (the system's temporary directory without one).
     """
 
     if workers < 1:
@@ -1908,6 +1975,7 @@ def score_loaded_artifact(
             workers=workers,
             worker_max_slices=worker_max_slices,
             worker_memory_cap_bytes=worker_memory_cap_bytes,
+            slice_batch_parent=slice_batch_parent,
         )
         if workers > 1 or worker_max_slices is not None
         else None
@@ -2190,10 +2258,12 @@ def score_head_to_head(
     workers: int = 1,
     worker_max_slices: int | None = None,
     worker_memory_cap_bytes: int | None = None,
+    slice_batch_parent: Path | None = None,
 ) -> dict[str, object]:
     """Compile once, then score incumbent and optional candidate sequentially.
 
-    ``worker_memory_cap_bytes`` is each spawned worker's memory cap (see
+    ``worker_memory_cap_bytes`` is each spawned worker's memory cap, and
+    ``slice_batch_parent`` where its household slice files are written (see
     :func:`score_loaded_artifact`).
     """
 
@@ -2245,6 +2315,7 @@ def score_head_to_head(
             workers=workers,
             worker_max_slices=worker_max_slices,
             worker_memory_cap_bytes=worker_memory_cap_bytes,
+            slice_batch_parent=slice_batch_parent,
         )
         artifacts[name] = artifact_payload
         contracts[name] = contract

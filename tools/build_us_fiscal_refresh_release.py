@@ -83,7 +83,7 @@ from datetime import UTC, datetime
 from functools import partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -6319,11 +6319,13 @@ class _PostExportBatchFiles(Sequence):
     unpickled, so only bytes this process wrote are loaded and a batch file
     that changed is refused. Unpickling gives back the same tables, dtypes,
     index, values, weights and strata, so every batch scores the values the
-    in-memory batch did. (A plain class, for the reason
+    in-memory batch did. The head-to-head scoring tool
+    (``tools/score_us_release_head_to_head.py``) writes its workers'
+    household slices the same way. (A plain class, for the reason
     :class:`_PostExportScoringPlan` gives.)
     """
 
-    def __init__(self, directory: Path, batch_frames: Sequence[Frame]) -> None:
+    def __init__(self, directory: Path, batch_frames: Iterable[Frame]) -> None:
         self.directory = Path(directory)
         files: list[tuple[Path, str]] = []
         for number, batch_frame in enumerate(batch_frames):
@@ -21892,9 +21894,11 @@ class _PreparedComparison:
 
     ``build`` is the build compared with and ``dataset`` its downloaded H5;
     ``ledger_facts`` and ``crosswalk`` are the inputs the build compiled its
-    targets from, each held to the digest the build recorded; ``settings``
-    are the build's target-period options and batch size. (A plain class, for the
-    reason :class:`_RecordedCalibrationResult` gives.)
+    targets from, each held to the digest the build recorded;
+    ``age_targets``, ``allow_unaged_dollar_targets`` and
+    ``maximum_microsim_batch_size`` are the build's target-period options and
+    batch size. (A plain class, for the reason
+    :class:`_RecordedCalibrationResult` gives.)
     """
 
     def __init__(
@@ -21904,13 +21908,17 @@ class _PreparedComparison:
         dataset: Path,
         ledger_facts: Path,
         crosswalk: Path,
-        settings: Mapping[str, object],
+        age_targets: bool,
+        allow_unaged_dollar_targets: bool,
+        maximum_microsim_batch_size: int,
     ) -> None:
         self.build = build
         self.dataset = Path(dataset)
         self.ledger_facts = Path(ledger_facts)
         self.crosswalk = Path(crosswalk)
-        self.settings = dict(settings)
+        self.age_targets = bool(age_targets)
+        self.allow_unaged_dollar_targets = bool(allow_unaged_dollar_targets)
+        self.maximum_microsim_batch_size = int(maximum_microsim_batch_size)
 
 
 def _prepare_certification_comparison(
@@ -21921,10 +21929,13 @@ def _prepare_certification_comparison(
     The feed (``--ledger-facts``, else the path the build recorded) and the
     congressional-district crosswalk must have the digests the build
     recorded, so the comparison compiles its registry from the build's
-    inputs, with the build's target-period options. The build compared with is the national
-    release's current build, or the listed build ``--reference-build`` names,
-    never the build being certified
-    (:mod:`microcosm.build.us_runtime.certification_comparison`).
+    inputs, with the build's target-period options. The build compared with
+    is the national release's current build, or the listed build
+    ``--reference-build`` names, never the build being certified
+    (:mod:`microcosm.build.us_runtime.certification_comparison`). An H5 that
+    records the crosswalk it was built with must name the build's: the
+    scoring tool refuses any other, and this reads only the H5's attributes,
+    so the refusal comes before the post-export checks.
     """
 
     feed = certification.ledger_facts or record.ledger_facts_path
@@ -21946,6 +21957,13 @@ def _prepare_certification_comparison(
         candidate_sha256=str(record.payload["files"]["dataset"]["sha256"]),
         build=certification.reference_build,
     )
+    provenance = _read_cd_vintage_support_provenance(dataset)
+    if provenance.get(CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR):
+        # As the scoring tool's strict check (``_validate_cd_provenance``); an
+        # H5 from before the attributes is left to its recorded waiver.
+        _assert_cd_vintage_support_matches(
+            dataset, record.source_coverage["congressional_district_vintage_crosswalk"]
+        )
     print(
         f"Certification compares {record.build} with {build.release}@{build.build} "
         f"({build.selection} build, H5 SHA-256 {build.sha256}).",
@@ -21957,25 +21975,18 @@ def _prepare_certification_comparison(
         dataset=dataset,
         ledger_facts=ledger_facts,
         crosswalk=crosswalk,
-        settings={
-            "age_targets": bool(settings["age_targets"]),
-            "allow_unaged_dollar_targets": bool(
-                settings["allow_unaged_dollar_targets"]
-            ),
-            "maximum_microsim_batch_size": settings["maximum_microsim_batch_size"],
-        },
+        age_targets=settings["age_targets"],
+        allow_unaged_dollar_targets=settings["allow_unaged_dollar_targets"],
+        maximum_microsim_batch_size=settings["maximum_microsim_batch_size"],
     )
 
 
 def _comparison_worker_options(
-    post_export_pooling: _PostExportPooling | None,
+    post_export_pooling: _PostExportPooling,
 ) -> dict[str, int | None]:
     """The scoring tool's worker options under certification's pool settings:
-    its worker count, each worker's memory cap and replacement interval;
-    one process when certification scores serially."""
+    its worker count, each worker's memory cap and replacement interval."""
 
-    if post_export_pooling is None:
-        return {"workers": 1}
     settings = post_export_pooling.settings
     return {
         "workers": settings.workers,
@@ -21984,7 +21995,37 @@ def _comparison_worker_options(
     }
 
 
-def _head_to_head_scorer():
+def _head_to_head_command(
+    record: _USBuildRecord, comparison: _PreparedComparison, *, out_prefix: Path
+) -> list[str]:
+    """The scoring tool's command for the comparison, run in a process of its
+    own: one process, writing ``<out_prefix>.json`` and ``.md``."""
+
+    return [
+        sys.executable,
+        str(Path(__file__).resolve().parent / "score_us_release_head_to_head.py"),
+        "--incumbent",
+        str(comparison.dataset),
+        "--candidate",
+        str(record.artifact_root / record.dataset_filename),
+        "--ledger-facts",
+        str(comparison.ledger_facts),
+        "--congressional-district-vintage-crosswalk",
+        str(comparison.crosswalk),
+        "--age-targets" if comparison.age_targets else "--no-age-targets",
+        (
+            "--allow-unaged-dollar-targets"
+            if comparison.allow_unaged_dollar_targets
+            else "--no-allow-unaged-dollar-targets"
+        ),
+        "--maximum-microsim-batch-size",
+        str(comparison.maximum_microsim_batch_size),
+        "--out-prefix",
+        str(out_prefix),
+    ]
+
+
+def _head_to_head_scorer() -> ModuleType:
     """``tools/score_us_release_head_to_head.py``, imported when certification
     scores its comparison: it imports this module by name, so it is read
     only here."""
@@ -21995,6 +22036,19 @@ def _head_to_head_scorer():
     import score_us_release_head_to_head
 
     return score_us_release_head_to_head
+
+
+def _refuse_other_scored_inputs(
+    payload: Mapping[str, object], expected: Mapping[str, object]
+) -> None:
+    """Stop certification unless the scorecard scored what it checked."""
+
+    scored = scorecard_identity(payload)
+    if scored != dict(expected):
+        raise RuntimeError(
+            "The comparison scored other inputs than certification "
+            f"checked: expected {dict(expected)}, scored {scored}."
+        )
 
 
 def _score_against_comparison_build(
@@ -22008,14 +22062,21 @@ def _score_against_comparison_build(
     """Score the build and the comparison build on the build's registry.
 
     Runs ``tools/score_us_release_head_to_head.py``'s scoring, the build as
-    its candidate and the comparison build as its incumbent, on the shared
-    worker pool with certification's settings, and keeps the scorecard under
-    the build's ``--out`` (:data:`US_CERTIFICATION_COMPARISON_DIRECTORY`). A
+    its candidate and the comparison build as its incumbent, and keeps the
+    scorecard under the build's ``--out``
+    (:data:`US_CERTIFICATION_COMPARISON_DIRECTORY`). With
+    ``post_export_pooling`` it scores here, on the shared worker pool with
+    the post-export checks' settings: each worker reads one household slice
+    at a time from a file in the post-export batch directory, so it fits
+    their per-worker memory cap. Without it, the post-export passes all ran
+    in this process, whose lifetime peak the scoring tool's 20 GiB check
+    reads, so the tool's own command scores in a process of its own. A
     rerun reuses a kept scorecard that scored the same two H5s, feed,
     crosswalk and target options at this commit. The scorecard is copied
-    into the release directory, which both manifests declare, and the
-    returned record, the certification block's ``comparison``, names the
-    build compared with, the scorecard's digest and its losses.
+    into the release directory, which the release manifest declares, and
+    the returned record, the certification block's ``comparison`` in both
+    manifests, names the build compared with, the scorecard's digest and
+    its losses.
     """
 
     if telemetry is not None:
@@ -22026,7 +22087,6 @@ def _score_against_comparison_build(
                 f"{comparison.build.build}."
             ),
         )
-    settings = comparison.settings
     expected = {
         "candidate_sha256": str(record.payload["files"]["dataset"]["sha256"]),
         "incumbent_sha256": comparison.build.sha256,
@@ -22036,8 +22096,8 @@ def _score_against_comparison_build(
         "crosswalk_sha256": str(
             record.source_coverage["congressional_district_vintage_crosswalk"]["sha256"]
         ),
-        "age_targets": settings["age_targets"],
-        "allow_unaged_dollar_targets": settings["allow_unaged_dollar_targets"],
+        "age_targets": comparison.age_targets,
+        "allow_unaged_dollar_targets": comparison.allow_unaged_dollar_targets,
         "microcosm_commit": certification.commit,
     }
     kept = record.release_root / US_CERTIFICATION_COMPARISON_DIRECTORY
@@ -22045,24 +22105,35 @@ def _score_against_comparison_build(
     payload = reusable_scorecard(scorecard, expected=expected)
     if payload is not None:
         print(f"Reusing the comparison scored earlier, {scorecard}.", flush=True)
+    elif post_export_pooling is None:
+        command = _head_to_head_command(
+            record, comparison, out_prefix=kept / US_CERTIFICATION_COMPARISON_STEM
+        )
+        completed = subprocess.run(command, check=False)
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f"The comparison's scoring process ({command[1]}) exited with "
+                f"code {completed.returncode}; certification stops before the "
+                "manifests."
+            )
+        payload = json.loads(scorecard.read_text(encoding="utf-8"))
+        _refuse_other_scored_inputs(payload, expected)
     else:
         scorer = _head_to_head_scorer()
         payload = scorer.score_head_to_head(
             incumbent=comparison.dataset,
             candidate=record.artifact_root / record.dataset_filename,
             ledger_facts=comparison.ledger_facts,
-            age_targets=settings["age_targets"],
-            allow_unaged_dollar_targets=settings["allow_unaged_dollar_targets"],
+            age_targets=comparison.age_targets,
+            allow_unaged_dollar_targets=comparison.allow_unaged_dollar_targets,
             congressional_district_vintage_crosswalk=comparison.crosswalk,
-            maximum_microsim_batch_size=settings["maximum_microsim_batch_size"],
+            maximum_microsim_batch_size=comparison.maximum_microsim_batch_size,
+            # Certification clears this directory of a killed attempt's
+            # files before it places the build.
+            slice_batch_parent=record.release_root / US_POST_EXPORT_BATCH_DIRECTORY,
             **_comparison_worker_options(post_export_pooling),
         )
-        scored = scorecard_identity(payload)
-        if scored != expected:
-            raise RuntimeError(
-                "The comparison scored other inputs than certification "
-                f"checked: expected {expected}, scored {scored}."
-            )
+        _refuse_other_scored_inputs(payload, expected)
         scorer.write_scorecard(payload, kept / US_CERTIFICATION_COMPARISON_STEM)
     copied = certification.release_dir / US_CERTIFICATION_COMPARISON_FILE
     shutil.copyfile(scorecard, copied)

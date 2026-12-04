@@ -12,7 +12,9 @@ release's current build the same way
 the national release's current build when certification starts, as the Hub's
 ``releases.json`` names it, or a listed build the operator names with
 ``--reference-build``; a named build is refused if withdrawn, and recorded as
-pinned. Both tiers compare with the national release.
+pinned. Both tiers compare with the national release. Offline mode
+(``HF_HUB_OFFLINE``) is refused, as the UK reference resolver refuses it: a
+cached ``releases.json`` can name a build that is no longer current.
 
 The comparison applies no threshold: it records each build's loss on that
 registry for whoever decides whether to make the new build current. Any
@@ -33,7 +35,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from microcosm.data.contract import US_NATIONAL_RELEASE_ID
 
@@ -58,8 +60,8 @@ US_COMPARISON_RELEASE_ID = US_NATIONAL_RELEASE_ID
 #: The scorecard's name without its suffix: the scoring tool writes
 #: ``<stem>.json`` and ``<stem>.md``.
 US_CERTIFICATION_COMPARISON_STEM = "us_certification_comparison"
-#: The scorecard certification copies into the release directory and both
-#: manifests declare.
+#: The scorecard certification copies into the release directory; the release
+#: manifest declares it, and both manifests' certification block names it.
 US_CERTIFICATION_COMPARISON_FILE = f"{US_CERTIFICATION_COMPARISON_STEM}.json"
 #: Where, under the build's ``--out``, the scorecard is kept between runs.
 US_CERTIFICATION_COMPARISON_DIRECTORY = "certification_comparison"
@@ -84,7 +86,7 @@ class USComparisonBuild:
     built_with_model_package: Mapping[str, str]
     built_with_core_package: Mapping[str, str]
     resolved_at: str
-    selection: str = "current"
+    selection: Literal["current", "pinned"] = "current"
 
     def __post_init__(self) -> None:
         if self.selection not in _SELECTIONS:
@@ -160,10 +162,19 @@ def resolve_us_comparison_build(
     build, SHA-256-verified against the release record. Refuses a release the
     Hub does not record, a named build that is withdrawn, and the build being
     certified itself (the same build ID or the same H5 bytes): a build
-    compared with itself shows no change.
+    compared with itself shows no change. Refuses offline mode before
+    anything is read.
     """
 
+    from microcosm.build.staging_dataset import hub_offline
     from microcosm.data.loader import download_certified
+
+    if hub_offline():
+        raise RuntimeError(
+            f"Certification compares the build with a build of "
+            f"{US_COMPARISON_RELEASE_ID}, which only the Hub's releases.json can "
+            "name, and HF_HUB_OFFLINE is set; unset it to certify."
+        )
 
     with warnings.catch_warnings():
         # The loader only warns on a withdrawn pin; it is refused below.

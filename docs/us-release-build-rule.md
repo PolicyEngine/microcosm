@@ -86,21 +86,35 @@ A US national build and its certification are two steps (microcosm#1585 item
   scored, including any the build's `--target-surface` left out of
   calibration, but not FSA's student loan targets, which only a
   `--scf-education-debt` build compiles: the scoring tool takes no option that
-  adds or removes targets. It runs on the shared worker pool with the
-  post-export checks' settings and reports each build's weighted loss and how
-  many targets each fits more closely. The build it compares with is the national
-  release's current build when certification starts, or any listed build that
-  is not withdrawn, named with `--reference-build <build>`, at either tier;
-  never the build being certified. The feed is the path the build recorded,
-  or `--ledger-facts <feed>`, refused unless its facts have the SHA-256 the
-  build recorded. The comparison sets no threshold. Both manifests' `certification`
-  block records it (`comparison`: the build compared with, how it was chosen,
-  the scorecard's digest and the losses), and the scorecard is
-  `us_certification_comparison.json` in the release directory. A failure to
-  download, check or score stops certification before the manifests, and is
-  not added to `certification_failures.json`. The scorecard is kept in
-  `<out>/certification_comparison/`, and a rerun reuses it when it scored the
-  same two builds, feed, crosswalk and target options at the same commit.
+  adds or removes targets. It reports each build's weighted loss and how many
+  targets each fits more closely.
+  - **Where it runs.** On the shared worker pool with the post-export checks'
+    worker count, per-worker memory cap and replacement interval. Each worker
+    reads one household slice at a time from a file in the post-export batch
+    directory, never the whole build, so it fits that cap. With
+    `MICROCOSM_POST_EXPORT_WORKERS=serial` the scoring tool's own command
+    scores it in a process of its own: every post-export pass ran in the
+    certifying process, and the tool's 20 GiB check reads its process's
+    lifetime peak.
+  - **The build it compares with** is the national release's current build
+    when certification starts, or any listed build that is not withdrawn,
+    named with `--reference-build <build>`, at either tier; never the build
+    being certified. Offline mode (`HF_HUB_OFFLINE`) is refused, since a
+    cached `releases.json` can name a build that is no longer current. Where
+    its H5 records the congressional-district crosswalk it was built with,
+    that must be the build's, checked before the post-export checks.
+  - **The feed** is the path the build recorded, or `--ledger-facts <feed>`,
+    refused unless its facts have the SHA-256 the build recorded.
+  - **What is recorded.** The comparison sets no threshold. Both manifests'
+    `certification` block records it (`comparison`: the build compared with,
+    how it was chosen, the scorecard's digest and the losses), and the
+    scorecard is `us_certification_comparison.json` in the release
+    directory, which the release manifest declares. The scorecard is kept in
+    `<out>/certification_comparison/`, and a rerun reuses it when it scored
+    the same two builds, feed, crosswalk and target options at the same
+    commit.
+  - **Failures.** A failure to download, check or score stops certification
+    before the manifests, and is not added to `certification_failures.json`.
 - **The tier** (microcosm#1585 item 11). A build is just a build, with no
   tier: its ID never carries the `-evidence-` segment, and it records every
   release-gate failure and writes its H5 and record. Certification chooses the
