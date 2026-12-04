@@ -95,12 +95,33 @@ A US national build and its certification are two steps (microcosm#1585 item
     one JCT tax-expenditure reform at a time, so it builds at most one
     reformed tax-benefit system, as a post-export reform unit does. Workers
     are handed certification's policyengine-us lock check, and certification
-    releases each build's frame once its slice files are written. No run has
-    measured a comparison worker's peak against the cap; a unit over it runs
-    once more in a new worker, then stops certification. With
-    `MICROCOSM_POST_EXPORT_WORKERS=serial` the scoring tool's own command
-    scores it in a separate process, under the tool's 20 GiB check of that
-    process's own peak.
+    releases each build's frame once its slice files are written. A unit
+    over the cap runs once more in a new worker, then stops certification.
+    With `MICROCOSM_POST_EXPORT_WORKERS=serial` the scoring tool's own
+    command scores it in a separate process, under the tool's 20 GiB check
+    of that process's own peak.
+  - **Measured worker memory** (2026-12-05, microcosm#1889). The national
+    release's current build, `populace-us-2024-spm-20260915` (57,240
+    households, so 29 slices of 2,000), was scored on the registry compiled
+    from the pinned feed (`chronicle_feed.json`, Chronicle `41b2fb2`: 31,747
+    targets in 14 chunks), with policyengine-us 2.145.3, on macOS. For each
+    of three chunks, one new worker, handed the lock check, scored the
+    build's first two slices, and the pool read its memory as the cap does,
+    every 0.1 seconds. Peaks: 2.87 GiB for a chunk of 8,192 targets and no
+    reform; 3.68 GiB for 7,161 targets and the SALT deduction reform; 3.53
+    GiB for one target and the child and dependent care reform. All are
+    under the 6 GiB cap at batches of up to 2,000 households. On macOS the
+    pool reads the process's physical footprint; on Linux it reads resident
+    plus swapped memory, so a Linux worker's reading can differ. A candidate
+    build with more columns than this build has not been measured.
+  - **Running time.** Scoring adds hours to certification. Each chunk runs a
+    baseline simulation of every slice of both builds, and a chunk that
+    holds a reform's targets also runs that reform. The one-reform rule
+    gives the registry above 14 chunks where 4 would hold its targets: 10
+    more chunks, each of one reform target, so about 290 more slice units for
+    each build. Measured on macOS, a slice unit took 80 to 215 seconds, the
+    first in each new worker the longest, since it imports the engine; the
+    pool divides the units among its workers.
   - **The build it compares with** is the national release's current build
     when certification starts, or any listed build that is not withdrawn,
     named with `--reference-build <build>`, at either tier; never the build

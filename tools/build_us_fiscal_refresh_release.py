@@ -23379,12 +23379,13 @@ def _score_against_comparison_build(
     the post-export checks' settings: each worker reads one household slice
     at a time from a file in the post-export batch directory and scores the
     targets of at most one JCT tax-expenditure reform at a time, as a
-    post-export reform unit does, though no run has measured a comparison
-    worker's peak against their per-worker memory cap. Without it, the tool's
-    own command scores in a separate process, under the tool's 20 GiB check
-    of that process's own peak. A
-    rerun reuses a kept scorecard that scored the same two H5s, feed,
-    crosswalk and target options at this commit. The scorecard is copied
+    post-export reform unit does. Measured on the national release's
+    current build, a comparison worker's peak was 2.87 to 3.68 GiB, under
+    the post-export checks' 6 GiB cap (``docs/us-release-build-rule.md``).
+    Without it, the tool's own command scores in a separate process, under
+    the tool's 20 GiB check of that process's own peak. A rerun reuses a
+    kept scorecard that scored the same two H5s, feed, crosswalk and target
+    options at this commit. The scorecard is copied
     into the release directory, which the release manifest declares, and
     the returned record, the certification block's ``comparison`` in both
     manifests, names the build compared with, the scorecard's digest and
