@@ -773,6 +773,80 @@ def test_the_post_export_worker_setting_reaches_certification(tmp_path: Path) ->
     assert "MICROCOSM_POST_EXPORT_WORKERS" in example
 
 
+def test_the_resource_settings_reach_every_stage(tmp_path: Path) -> None:
+    """Settings-file ``MICROCOSM_MEMORY_BUDGET`` and ``MICROCOSM_MAX_CORES`` are
+    exported, so every stage (which inherits the driver's environment) holds
+    to them (tracker task 1.8 · 1)."""
+
+    main, _ = _tiny_main(tmp_path, {_EMITTER_FLOOR_REL: _FLOOR})
+    exported = run_driver_settings(
+        tmp_path,
+        {
+            "MAIN": str(main),
+            "MICROCOSM_MEMORY_BUDGET": "24GiB",
+            "MICROCOSM_MAX_CORES": "6",
+        },
+        "\nprintenv MICROCOSM_MEMORY_BUDGET\nprintenv MICROCOSM_MAX_CORES\n",
+    )
+    assert exported.stdout.decode().splitlines() == ["24GiB", "6"]
+    unset = run_driver_settings(
+        tmp_path,
+        {"MAIN": str(main)},
+        "\nprintenv MICROCOSM_MEMORY_BUDGET || echo unset\n",
+    )
+    assert unset.stdout.decode().splitlines() == ["unset"]
+    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
+    assert "MICROCOSM_MEMORY_BUDGET" in example
+    assert "MICROCOSM_MAX_CORES" in example
+
+
+def test_the_driver_waits_on_the_builds_one_reading_of_free_memory(
+    tmp_path: Path,
+) -> None:
+    """``avail_ram_bytes`` prints ``host_resources.available_memory_bytes``
+    (through ``tools/load_host_resources.py``), which a container's limits
+    also bound, not psutil's machine-wide figure alone. Inside a Modal
+    container that requested 1 MiB, with psutil reporting 1 KiB free of the
+    machine's memory, the room left in the request is none."""
+
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    (fake / "psutil.py").write_text(
+        "from types import SimpleNamespace\n"
+        "def virtual_memory():\n    return SimpleNamespace(available=1024)\n",
+        encoding="utf-8",
+    )
+    script = (
+        f"PY={shlex.quote(sys.executable)}\n"
+        f"SCRIPT_DIR={shlex.quote(str(ROUTE_A_TOOLS))}\n"
+        f"{_function('avail_ram_bytes')}\n"
+        "avail_ram_bytes\n"
+    )
+
+    def available(modal_request: dict | None) -> int:
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if name != "MICROCOSM_MODAL_RESOURCES"
+        }
+        environment["PYTHONPATH"] = str(fake)
+        if modal_request is not None:
+            environment["MICROCOSM_MODAL_RESOURCES"] = json.dumps(modal_request)
+        completed = subprocess.run(
+            ["bash", "-c", script],
+            capture_output=True,
+            env=environment,
+            check=False,
+            timeout=60,
+        )
+        assert completed.returncode == 0, completed.stderr.decode()
+        return int(completed.stdout)
+
+    assert 0 <= available(None) <= 1024
+    request = {"class": "check", "cpu": 2.0, "cpu_limit": None, "memory_mib": 1}
+    assert available(request) == 0
+
+
 def test_the_emitter_floor_is_read_at_the_requested_commit(tmp_path: Path) -> None:
     """``--resolve`` reads the floor of the commit it checks, not of the
     checkout: an older commit with a lower floor accepts an older emitter."""
@@ -2330,8 +2404,8 @@ def test_check_commit_refuses_a_driver_that_is_not_the_build_commits(
 ) -> None:
     """The driver loads itself and its helpers from the checkout it runs in,
     so check_commit compares that copy with tools/route_a at the build commit
-    and refuses another commit's driver: main's has no STOP_BEFORE_RELEASE and
-    no --probe (review of #1676)."""
+    and refuses another commit's driver, which can run other stages under the
+    same settings."""
     own = {"route_a.sh": "echo driver\n", "README.md": "readme\n"}
     main, sha = _tiny_main(
         tmp_path / "with-driver",

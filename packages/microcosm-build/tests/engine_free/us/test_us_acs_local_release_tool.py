@@ -317,8 +317,14 @@ def _snap_qa_frame(*, households, spm_unit_columns, person_spines=None):
     )
 
 
-def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk):
-    """Run do_qa on ``frame`` under a fake engine; return (calls, payload)."""
+def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk, engine_frames=None):
+    """Write ``frame`` as the calibrated H5 and run do_qa on it under a fake
+    engine; return (calls, payload).
+
+    qa reads the file one household chunk at a time; the whole-frame load
+    fails the test. ``engine_frames``, when given, receives each frame the
+    engine was handed.
+    """
 
     from microcosm.frame.adapters import policyengine_us as adapter_module
 
@@ -327,6 +333,8 @@ def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk):
     class _Engine:
         def materialize(self, sub_frame, variables, period):
             calls.append(tuple(variables))
+            if engine_frames is not None:
+                engine_frames.append(sub_frame)
             spm = sub_frame.table("spm_unit")
             return {
                 "ssi": np.zeros(sub_frame.n("person")),
@@ -341,16 +349,142 @@ def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk):
                 "state_code_str": sub_frame.table("household")["_state"].to_numpy(),
             }
 
+    out_h5 = tmp_path / "calibrated.h5"
+    _write_frame_h5(out_h5, frame)
     monkeypatch.setattr(adapter_module, "PolicyEngineUSEngine", _Engine)
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a, **_k: frame)
-    monkeypatch.setattr(module, "_sha256", lambda *_a, **_k: "artifact-sha")
-    args = SimpleNamespace(
-        out_h5=tmp_path / "calibrated.h5", hh_chunk=hh_chunk, checkpoint_dir=tmp_path
+    monkeypatch.setattr(
+        module,
+        "_load_staging_frame",
+        lambda *_a, **_k: pytest.fail("qa loaded the whole calibrated frame"),
     )
+    monkeypatch.setattr(module, "_sha256", lambda *_a, **_k: "artifact-sha")
+    args = SimpleNamespace(out_h5=out_h5, hh_chunk=hh_chunk, checkpoint_dir=tmp_path)
     module.do_qa(args)
     return calls, json.loads((tmp_path / "spine_qa.json").read_text())
 
 
+@requires_pytables
+def test_do_qa_refuses_a_file_without_person_spine_before_any_engine_pass(
+    tmp_path, monkeypatch
+) -> None:
+    """The whole load read the person spine tags before the first engine pass;
+    a file without them is still refused then, not after a chunk ran."""
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    tagged = _snap_qa_frame(
+        households={1: (1.0, "CA", 1), 2: (2.0, "TX", 1)},
+        spm_unit_columns={
+            spine_column("spm_unit"): ["acs_2024_1yr"] * 2,
+            "takes_up_snap_if_eligible": [True, False],
+            "_eligible": [True, True],
+            "_snap": [1.0, 0.0],
+            "_elderly_or_disabled": [False, False],
+            "_children": [0, 0],
+            "_earned": [0.0, 0.0],
+        },
+    )
+    frame = Frame(
+        {
+            **{entity: tagged.table(entity) for entity in tagged.entities},
+            "person": tagged.table("person").drop(columns=[spine_column("person")]),
+        },
+        tagged.schema,
+        {"household": tagged.weights_for("household")},
+    )
+    engine_frames: list = []
+    with pytest.raises(KeyError, match=spine_column("person")):
+        _run_snap_qa(
+            module,
+            frame,
+            tmp_path,
+            monkeypatch,
+            hh_chunk=1,
+            engine_frames=engine_frames,
+        )
+    assert engine_frames == []
+    assert not (tmp_path / "spine_qa.json").exists()
+
+
+@requires_pytables
+def test_do_qa_hands_the_engine_the_whole_frames_household_chunks(
+    tmp_path, monkeypatch
+) -> None:
+    """Each chunk qa reads from the file is the chunk it used to select from
+    the whole loaded frame: the same rows, values, dtypes and row labels, also
+    when a household's persons are not next to each other in the file."""
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    grouped = _snap_qa_frame(
+        households={
+            unit: (float(unit), state, size)
+            for unit, state, size in zip(
+                range(1, 8),
+                ["CA", "TX", "CA", "NY", "TX", "CA", "NY"],
+                [2, 1, 3, 1, 2, 4, 1],
+                strict=True,
+            )
+        },
+        spm_unit_columns={
+            spine_column("spm_unit"): ["asec_puf"] * 3 + ["acs_2024_1yr"] * 4,
+            "takes_up_snap_if_eligible": [True, False, True, True, False, True, True],
+            "_eligible": [True, True, False, True, True, False, True],
+            "_snap": [10.0, 0.0, 0.0, 30.0, 0.0, 0.0, 5.0],
+            "_elderly_or_disabled": [False, True, False, False, True, False, False],
+            "_children": [1, 0, 2, 0, 0, 3, 0],
+            "_earned": [0.0, 5.0, 0.0, 9.0, 0.0, 1.0, 0.0],
+        },
+        # Households 1-3 (6 persons) are donor rows, 4-7 (8 persons) ACS rows.
+        person_spines=["asec_puf"] * 6 + ["acs_2024_1yr"] * 8,
+    )
+    shuffled_person = grouped.table("person").iloc[
+        np.random.default_rng(3).permutation(grouped.n("person"))
+    ]
+    frame = Frame(
+        {
+            **{entity: grouped.table(entity) for entity in grouped.entities},
+            "person": shuffled_person,
+        },
+        grouped.schema,
+        {"household": grouped.weights_for("household")},
+    )
+    engine_frames: list = []
+    _calls, payload = _run_snap_qa(
+        module, frame, tmp_path, monkeypatch, hh_chunk=3, engine_frames=engine_frames
+    )
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5
+
+    whole = load_legacy_calibrated_us_h5(tmp_path / "calibrated.h5")
+    household_ids = whole.table("household")["household_id"].to_numpy()
+    position_by_id = pd.Series(np.arange(len(household_ids)), index=household_ids)
+    person_positions = position_by_id.reindex(
+        whole.table("person")["person_household_id"].to_numpy()
+    ).to_numpy()
+    assert len(engine_frames) == 3
+    for chunk_index, sub_frame in enumerate(engine_frames):
+        low, high = 3 * chunk_index, min(3 * chunk_index + 3, len(household_ids))
+        expected = whole.select((person_positions >= low) & (person_positions < high))
+        for entity in whole.entities:
+            pd.testing.assert_frame_equal(
+                sub_frame.table(entity), expected.table(entity), check_exact=True
+            )
+            pd.testing.assert_index_equal(
+                sub_frame.table(entity).index, expected.table(entity).index, exact=True
+            )
+        assert (
+            sub_frame.weights_for("household").values.tobytes()
+            == expected.weights_for("household").values.tobytes()
+        )
+    assert set(payload["per_spine"]) == {"asec_puf", "acs_2024_1yr"}
+
+
+@requires_pytables
 def test_do_qa_reports_a_december_eligible_snap_snapshot(tmp_path, monkeypatch):
     """#1051 review: informational SNAP take-up by spine, state and type.
 
@@ -432,6 +566,7 @@ def test_do_qa_reports_a_december_eligible_snap_snapshot(tmp_path, monkeypatch):
     }
 
 
+@requires_pytables
 def test_do_qa_snap_snapshot_weights_people_by_unit_size(tmp_path, monkeypatch) -> None:
     """#1051 review A1 (round 4): her example, through do_qa.
 
@@ -1380,18 +1515,53 @@ def test_release_names_a_rebuild_only_for_income_counted_twice(
 def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
     module = _load_tool_module()
 
-    for stage in (module.do_materialize, module._write_calibrated_artifact):
+    # Materialize loads the staging H5 only in _staging_rung, whole at full
+    # size or as a column subset for a reduced-size run, and hands each load
+    # straight to _checked_staging_rung, which runs both checks.
+    materialize = ast.unparse(ast.parse(inspect.getsource(module.do_materialize)))
+    assert "_staging_rung(args, staging_summary" in materialize
+    assert "_load_staging" not in materialize
+    (rung,) = ast.parse(textwrap.dedent(inspect.getsource(module._staging_rung))).body
+    calls = [
+        node
+        for node in ast.walk(rung)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    # Every call in _staging_rung that loads is a staging load, and each one
+    # is the frame _checked_staging_rung receives.
+    loads = [node for node in calls if "load" in node.func.id.lower()]
+    checked_frames = [
+        node.args[0] for node in calls if node.func.id == "_checked_staging_rung"
+    ]
+    assert sorted(node.func.id for node in loads) == [
+        "_load_staging_columns",
+        "_load_staging_frame",
+    ]
+    assert all(any(load is frame for frame in checked_frames) for load in loads)
+
+    simple_statements = (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)
+    for stage in (module._checked_staging_rung, module._write_calibrated_artifact):
         # Each check may run inside the lambda its gate battery shadow site
         # evaluates at once (microcosm#1585 item 11), so the statements are
-        # compared, not the lines.
+        # compared, not the lines. The statements may sit in a nested block
+        # (the calibrated write runs them inside the try that closes the
+        # staging H5), so every block of the function is searched.
         (function,) = ast.parse(textwrap.dedent(inspect.getsource(stage))).body
-        statements = [ast.unparse(statement) for statement in function.body]
-        hours = next(
-            index
-            for index, statement in enumerate(statements)
-            if "_require_local_hours(frame" in statement
-        )
-        assert "_require_acs_self_employment_identity(frame)" in statements[hours + 1]
+        checked = 0
+        for node in ast.walk(function):
+            for field in ("body", "orelse", "finalbody"):
+                block = getattr(node, field, None)
+                if not isinstance(block, list):
+                    continue
+                for index, statement in enumerate(block):
+                    if isinstance(statement, simple_statements) and (
+                        "_require_local_hours(frame" in ast.unparse(statement)
+                    ):
+                        assert "_require_acs_self_employment_identity(frame)" in (
+                            ast.unparse(block[index + 1])
+                        )
+                        checked += 1
+        assert checked == 1, stage.__name__
 
 
 def test_local_hours_failure_propagates_to_release_boundary(monkeypatch) -> None:
@@ -1572,8 +1742,6 @@ def test_reviewed_null_fill_allows_the_acs_owned_vehicle_count(
     default fill again. The fill gets past the never-default refusal and on to
     the engine import, which this engine-free test blocks, instead of raising
     DeniedDefaultFillError."""
-
-    import sys
 
     from microcosm.frame import Frame
 
@@ -2255,8 +2423,8 @@ def test_consumer_export_refuses_a_pre_ssi_disability_staging_before_loading_it(
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"SSI disability-criteria stage"):
         module._write_calibrated_artifact(
@@ -2432,8 +2600,8 @@ def test_consumer_export_refuses_a_pre_anchor_staging_before_loading_it(
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"SNAP receipt anchor \(microcosm#1022\)"):
         module._write_calibrated_artifact(
@@ -2649,8 +2817,8 @@ def test_consumer_export_refuses_a_checkpoint_without_the_ssi_medicaid_assignmen
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"SSI/Medicaid take-up assignment"):
         module._write_calibrated_artifact(
@@ -2976,8 +3144,8 @@ def test_consumer_export_refuses_a_pre_1021_staging_before_loading_it(
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"microcosm#1021.*Re-run staging"):
         module._write_calibrated_artifact(
@@ -3143,7 +3311,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
         (ckpt / name).write_text(json.dumps(payload))
     (tmp_path / "out.summary.json").write_text(json.dumps({"simulation_ready": True}))
     monkeypatch.setattr(
-        module, "_load_staging_frame", lambda *_a, **_k: _plausible_hours_frame()
+        module, "_load_calibrated_columns", lambda *_a, **_k: _plausible_hours_frame()
     )
     monkeypatch.setattr(
         module,
@@ -3230,7 +3398,7 @@ def test_package_refuses_a_checkpoint_calibrated_from_stacked_staging(
         loaded.append(Path(path))
         return stacked
 
-    monkeypatch.setattr(module, "_load_staging_frame", load_frame)
+    monkeypatch.setattr(module, "_load_calibrated_columns", load_frame)
     with pytest.raises(
         SystemExit, match="ACS self-employment identity failed: 1 ACS person row"
     ):
@@ -3316,7 +3484,7 @@ def test_package_refuses_when_the_packaged_bytes_fail_the_hours_gate(
         loaded.append(Path(path))
         return _plausible_hours_frame()
 
-    monkeypatch.setattr(module, "_load_staging_frame", load_frame)
+    monkeypatch.setattr(module, "_load_calibrated_columns", load_frame)
     monkeypatch.setattr(
         module,
         "acs_local_hours_signal_gate",
@@ -4066,7 +4234,7 @@ def _patch_finalize_collaborators(module, monkeypatch, frame=None, *, identity=T
     _stub_local_ssi_medicaid_take_up_gate(module, monkeypatch)
     _stub_local_receipt_anchor_gate(module, monkeypatch)
     if frame is not None:
-        monkeypatch.setattr(module, "_load_staging_frame", lambda *a, **k: frame)
+        monkeypatch.setattr(module, "_load_calibrated_columns", lambda *a, **k: frame)
     if identity:
         monkeypatch.setattr(
             module,
@@ -4866,11 +5034,14 @@ def test_finalize_binds_the_hours_gate_to_the_calibrated_artifact_bytes(
 
     monkeypatch.setattr(module, "_sha256", recording_sha)
     loads = []
-    real_load = module._load_staging_frame
+    real_load = module._load_calibrated_columns
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda p: (loads.append(len(hashed)), real_load(p))[1],
+        "_load_calibrated_columns",
+        lambda path, columns, *prefixes: (
+            loads.append(len(hashed)),
+            real_load(path, columns, *prefixes),
+        )[1],
     )
     _message, report = _run_finalize(module, monkeypatch, args)
     gate = report["gates"]["hours_worked_signal"]
@@ -7039,20 +7210,21 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
 def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: list):
     """Drive ``do_calibrate`` through a tiny real solve into the real write.
 
-    The write's heavy collaborators (staging load, take-up, projection,
-    reviewed-null fill, live inputs, the lean checkpoint and the H5 writer)
-    are stubbed. The git reader answers from ``reads`` in order and raises an
-    exception it finds there. Returns the args and the ordered events: each
-    ``git`` read, the ``solve``, ``prepare`` when the last collaborator before
-    the H5 has run, and the ``write`` of the H5.
+    The write's heavy collaborators (the staging read, take-up, the planning
+    of the streamed tables with its projection, reviewed-null fill and live
+    inputs, the lean checkpoint and the H5 writer) are stubbed. The git reader
+    answers from ``reads`` in order and raises an exception it finds there.
+    Returns the args and the ordered events: each ``git`` read, the
+    ``solve``, ``prepare`` when the last collaborator before the H5 has run,
+    and the ``write`` of the H5.
     """
-
-    import types
 
     from scipy import sparse
 
+    import microcosm.build.us_runtime.h5_io as h5_io
     import microcosm.calibrate as calibrate_package
     from microcosm.calibrate import TargetSpec
+    from microcosm.frame import WeightKind, Weights
 
     events: list[str] = []
     answers = iter(reads)
@@ -7123,7 +7295,23 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
 
     monkeypatch.setattr(module, "calibrate_surface", recording_solve)
 
-    monkeypatch.setattr(module, "_load_staging_frame", lambda path: frame)
+    class StagingRead:
+        def require_unchanged(self):
+            pass
+
+        def close(self):
+            pass
+
+    def open_staging(path, **kwargs):
+        # The write compares the staging H5 with the digest the run identity
+        # records, on the solve's path and the completed resume's alike.
+        assert kwargs == {"expected_sha256": identity["staging_sha256"]}
+        return StagingRead()
+
+    monkeypatch.setattr(module, "_open_staging_for_calibrated_write", open_staging)
+    monkeypatch.setattr(
+        module, "_staging_frame_for_calibrated_write", lambda staging: frame
+    )
     monkeypatch.setattr(module, "_require_local_hours", lambda *a: None)
     monkeypatch.setattr(module, "_require_acs_self_employment_identity", lambda f: None)
     monkeypatch.setattr(
@@ -7132,14 +7320,21 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
         lambda f, seed: (f, {"assigned_sha256": _TAKE_UP_RECEIPT["assigned_sha256"]}),
     )
     monkeypatch.setattr(module, "_with_recorded_ssi_medicaid_take_up", lambda f, *a: f)
-    monkeypatch.setattr(module, "project_input_only", lambda f, **k: (f, {}))
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *a, **k: ([], None))
 
-    def live_stored_inputs(f):
+    def streamed_tables(args, staging, staged_frame, *, weights, **kwargs):
+        # The retired-input step is the last collaborator before the H5.
         events.append("prepare")
-        return SimpleNamespace(frame=f, provenance={})
+        return (
+            {},
+            {},
+            [],
+            {},
+            staged_frame,
+            Weights(weights, WeightKind.CALIBRATED),
+            1,
+        )
 
-    monkeypatch.setattr(module, "_with_live_stored_inputs", live_stored_inputs)
+    monkeypatch.setattr(module, "_streamed_calibrated_tables", streamed_tables)
 
     class LeanCheckpoint:
         def __init__(self, path, mode):
@@ -7153,13 +7348,11 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
 
     monkeypatch.setattr(pd, "HDFStore", LeanCheckpoint)
 
-    def write_dataset(calibrated, path, **kwargs):
+    def write_streamed(tables, path, **kwargs):
         events.append("write")
         path.write_bytes(b"calibrated")
 
-    builder = types.ModuleType("build_us_acs_multispine_base")
-    builder._write_dataset = write_dataset
-    monkeypatch.setitem(sys.modules, "build_us_acs_multispine_base", builder)
+    monkeypatch.setattr(h5_io, "write_streamed_nullable_us_h5", write_streamed)
 
     args = module._parse_args(
         _calibrate_stage_argv(tmp_path, "--epochs", "2", "--epoch-batch", "2")
@@ -7846,12 +8039,28 @@ def _write_calibrated(
         path.write_text(json.dumps(summary))
     with pd.HDFStore(args.checkpoint_dir / "target_frame_lean.h5", mode="w") as store:
         store.put("household", frame.table("household")[["household_id"]])
-    monkeypatch.setattr(module, "_load_staging_frame", lambda path: frame)
+    # The calibrated write reads the staging H5 in parts, so the frame is
+    # written as the staging file.
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
+    )
+
+    write_nullable_us_h5(
+        frame,
+        args.staging_h5,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
     monkeypatch.setattr(module, "_require_local_hours", lambda *a, **k: None)
     monkeypatch.setattr(
-        module, "project_input_only", lambda base, period=None: (base, {})
+        module, "_formula_owned_column_names", lambda columns_by_entity: set()
     )
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *a, **k: ([], None))
+    monkeypatch.setattr(
+        module,
+        "_reviewed_null_context",
+        lambda *a, **k: module._ReviewedNullContext({}, frozenset(), set(), None),
+    )
     # The local-input checks, take-up replays and stored-input contract main
     # gained since September pass through: these tests read the root
     # attributes the location rule writes, and the tests above cover those.
@@ -7890,8 +8099,10 @@ def _write_calibrated(
     )
     if code is None:
         code = module._repo_code_identity(allow_dirty=True)
+    # The run identity materialize records for this staging H5.
+    identity = {"staging_sha256": module._sha256(args.staging_h5)}
     module._write_calibrated_artifact(
-        args, frame.weights_for("household").values.copy(), {}, {}, code=code
+        args, frame.weights_for("household").values.copy(), identity, {}, code=code
     )
     export = json.loads((args.checkpoint_dir / "consumer_export.json").read_text())
     assert export["code"] == code
@@ -8034,12 +8245,18 @@ def test_block_location_gate_passes_on_the_written_calibrated_bytes(
     )
 
     module = _load_tool_module()
-    load_written = module._load_staging_frame
+    load_columns = module._load_calibrated_columns
     ladder_path, frame = _block_located_hours_frame(tmp_path)
     household = frame.table("household")
     assert (household["place_fips"] == "").any() or (household["sldl"] == "").any()
     _write_calibrated(module, monkeypatch, tmp_path, frame, block_ladder=ladder_path)
-    written = load_written(tmp_path / "out.h5").table("household")
+    # Through finalize's own column list, which must carry every column the
+    # block-location check reads.
+    written = load_columns(
+        tmp_path / "out.h5",
+        module._finalize_columns(),
+        module._finalize_column_prefixes(),
+    ).table("household")
     gate = us_block_location_gate(written, load_us_location_ladder(ladder_path))
     assert gate.passed, gate.failures
 
@@ -8067,3 +8284,627 @@ def test_finalize_refuses_a_block_v1_run_whose_targets_ladder_is_not_the_staged_
     for key in ("location_rule", "location_seed", "location_clones"):
         legacy["orchestration"].pop(key, None)
     module.require_block_v1_targets_ladder(legacy, "e" * 64)
+
+
+# --- finalize and package read only the columns their checks read ---
+
+#: Columns some check reads only when the file stores them; the comparison
+#: below runs with and without them.
+_CONDITIONALLY_READ_COLUMNS = {
+    "person": (
+        "weeks_worked",
+        "AGEP",
+        "ssi_reported",
+        "person_support_clone_index",
+        "person_spine_source_id",
+        "person_support_channel",
+        "person_source_id",
+    ),
+    "household": ("tract_geoid", "VEH", "household_support_channel"),
+    "spm_unit": ("spm_unit_spm_universe_status",),
+}
+
+
+def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = False):
+    """A calibrated frame storing every column a finalize or package check
+    reads, columns no check reads, and (``conditional``) the columns some
+    checks read only when stored. ``asec_record_type`` also stores an ASEC
+    record-type field, whose presence the SPM check refuses."""
+
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    generator = np.random.default_rng(29)
+    household_ids = np.arange(1, 7, dtype=np.int64)
+    household_spines = ["asec_puf"] * 3 + ["acs_2024_1yr"] * 3
+    person_households = np.repeat(household_ids, 2)
+    persons = len(person_households)
+    person_spines = [household_spines[household - 1] for household in person_households]
+    acs = np.asarray([spine == "acs_2024_1yr" for spine in person_spines])
+
+    def strings(values):
+        return pd.array(values, dtype=pd.StringDtype("python", na_value=np.nan))
+
+    def flags(probability=0.5):
+        return generator.random(persons) < probability
+
+    def amounts(scale=1_000.0):
+        return np.round(generator.uniform(0, scale, persons), 2)
+
+    person = {
+        "person_id": np.arange(1, persons + 1, dtype=np.int64),
+        "person_household_id": person_households,
+        "person_tax_unit_id": person_households * 10,
+        "person_spm_unit_id": person_households * 100,
+        "person_family_id": person_households * 1000,
+        "person_marital_unit_id": np.arange(1, persons + 1, dtype=np.int64),
+        "person_spine": strings(person_spines),
+        "weekly_hours_worked_before_lsr": generator.choice([0.0, 20.0, 40.0], persons),
+        "hours_worked_last_week": generator.choice([0.0, 18.0, 41.0], persons),
+        "weeks_worked": generator.choice([0.0, 26.0, 52.0], persons),
+        "age": generator.choice([8.0, 16.0, 35.0, 70.0], persons),
+        "AGEP": np.where(
+            acs, generator.choice([8.0, 16.0, 35.0, 70.0], persons), np.nan
+        ),
+        "is_snap_abawd_discretionary_exempt": flags(0.1),
+        "takes_up_medicare_if_eligible": flags(0.9),
+        "takes_up_head_start_if_eligible": flags(0.4),
+        "HINS3": np.where(acs, generator.choice([1.0, 2.0], persons), np.nan),
+        "ssn_card_type": strings(
+            generator.choice(["CITIZEN", "NONE", "OTHER_NON_CITIZEN"], persons)
+        ),
+        "immigration_status_str": strings(
+            generator.choice(
+                ["CITIZEN", "LEGAL_PERMANENT_RESIDENT", "UNDOCUMENTED"], persons
+            )
+        ),
+        "years_since_us_entry": generator.choice([2.0, 5.0, 30.0], persons),
+        "CIT": np.where(acs, generator.choice([1.0, 4.0, 5.0], persons), np.nan),
+        "is_disabled": flags(0.2),
+        "is_blind": flags(0.05),
+        **{
+            item: np.where(acs, generator.choice([1.0, 2.0], persons), np.nan)
+            for item in ("DDRS", "DEAR", "DEYE", "DOUT", "DPHY", "DREM")
+        },
+        "SSIP": np.where(acs, generator.choice([0.0, 500.0], persons), np.nan),
+        **{
+            column: amounts()
+            for column in (
+                "child_support_received",
+                "child_support_expense",
+                "workers_compensation",
+                "disability_benefits",
+                "taxable_401k_distributions",
+                "taxable_403b_distributions",
+                "taxable_sep_distributions",
+                "keogh_distributions",
+                "tax_exempt_ira_distributions",
+            )
+        },
+        "meets_ssi_disability_criteria": flags(0.3),
+        "ssi_reported": flags(0.1),
+        "takes_up_ssi_if_eligible": flags(0.6),
+        "takes_up_medicaid_if_eligible": flags(0.7),
+        "HINS4": np.where(acs, generator.choice([1.0, 2.0], persons), np.nan),
+        "RELSHIPP": np.where(
+            acs, generator.choice([20.0, 21.0, 25.0], persons), np.nan
+        ),
+        "PAP": np.where(acs, generator.choice([0.0, 100.0], persons), np.nan),
+        "detailed_occupation_recode": generator.integers(1, 50, persons),
+        "detailed_industry_recode": generator.integers(1, 50, persons),
+        "major_industry_recode": generator.integers(1, 15, persons),
+        "worked_last_year": flags(0.6),
+        "SEMP": np.where(acs, 0.0, np.nan),
+        "ADJINC": np.where(acs, 1_021_000.0, np.nan),
+        "self_employment_income_before_lsr": np.zeros(persons),
+        "farm_operations_income": np.zeros(persons),
+        "partnership_self_employment_net_earnings": np.zeros(persons),
+        "sstb_self_employment_income_before_lsr": np.zeros(persons),
+        "partnership_income": np.zeros(persons),
+        "s_corp_income": np.zeros(persons),
+        "passive_partnership_s_corp_income": np.zeros(persons),
+        "tax_unit_role_input": strings(["HEAD", "SPOUSE"] * (persons // 2)),
+        "is_spm_independent_minor_role": np.zeros(persons, dtype=bool),
+        "SPM_ID": np.where(acs, np.nan, person_households * 7.0),
+        "person_support_clone_index": np.zeros(persons, dtype=np.int64),
+        "person_spine_source_id": np.arange(500, 500 + persons, dtype=np.int64),
+        "person_support_channel": strings(person_spines),
+        "person_source_id": np.arange(900, 900 + persons, dtype=np.int64),
+        # Read by no finalize or package check.
+        "employment_income": amounts(50_000.0),
+        "unread_text": strings(["unread"] * persons),
+        "unread_flag": flags(),
+    }
+    household = {
+        "household_id": household_ids,
+        "household_spine": strings(household_spines),
+        "state_fips": np.array([6, 36, 48, 6, 36, 48], dtype=np.int64),
+        "puma": strings(
+            ["0603701", "3603801", "4804601", "0603702", "3603802", "4804602"]
+        ),
+        "congressional_district_geoid": strings(
+            ["0601", "3610", "4807", "0602", "3611", "4808"]
+        ),
+        "county_fips": strings(["06037", "36061", "48201", "06037", "36047", "48113"]),
+        "county_fips_2023": strings(
+            ["06037", "36061", "48201", "06037", "36047", "48113"]
+        ),
+        "tract_geoid": strings(
+            [
+                "06037101110",
+                # In Kings County, not county_fips_2023's New York County: the
+                # PUMA ladder check reports the disagreement.
+                "36047000100",
+                "48201100000",
+                "06037101120",
+                "36047000200",
+                "48113000100",
+            ]
+        ),
+        "household_vehicles_owned": np.array([1.0, 2.0, 0.0, 1.0, 3.0, 2.0]),
+        "VEH": np.array([np.nan, np.nan, np.nan, 1.0, 3.0, 2.0]),
+        # Housing units only: a group-quarters household of two persons stops
+        # the SPM check before most of its reads.
+        "TYPEHUGQ": np.array([np.nan, np.nan, np.nan, 1.0, 1.0, 1.0]),
+        "FS": np.array([np.nan, np.nan, np.nan, 1.0, 2.0, 2.0]),
+        # The other origin's tag: the SPM check reads it only when
+        # household_spine is not stored, and would then classify differently.
+        "household_support_channel": strings(
+            ["acs" if spine == "asec_puf" else "asec_puf" for spine in household_spines]
+        ),
+        "net_worth": np.round(generator.uniform(0, 1e5, 6), 2),
+    }
+    spm_unit = {
+        "spm_unit_id": household_ids * 100,
+        "spm_unit_spine": strings(household_spines),
+        "takes_up_snap_if_eligible": np.array([True, False, True, True, False, True]),
+        "takes_up_tanf_if_eligible": np.array([False, True, False, True, False, False]),
+        "receives_snap": np.array([True, False, False, True, False, False]),
+        "receives_tanf": np.array([False, False, False, True, False, False]),
+        "receives_housing_assistance": np.array(
+            [False, True, False, False, True, False]
+        ),
+        "takes_up_housing_assistance_if_eligible": np.array(
+            [True, True, False, True, True, False]
+        ),
+        "spm_unit_spm_universe_status": strings(["IN_UNIVERSE"] * 6),
+        "spm_unit_energy_subsidy": np.zeros(6),
+    }
+    tables = {
+        "person": pd.DataFrame(person),
+        "household": pd.DataFrame(household),
+        "tax_unit": pd.DataFrame(
+            {
+                "tax_unit_id": household_ids * 10,
+                "filing_status_input": strings(["JOINT"] * 6),
+            }
+        ),
+        "spm_unit": pd.DataFrame(spm_unit),
+        "family": pd.DataFrame({"family_id": household_ids * 1000}),
+        "marital_unit": pd.DataFrame(
+            {"marital_unit_id": np.arange(1, persons + 1, dtype=np.int64)}
+        ),
+    }
+    if not conditional:
+        for entity, columns in _CONDITIONALLY_READ_COLUMNS.items():
+            tables[entity] = tables[entity].drop(columns=list(columns))
+    if asec_record_type:
+        tables["household"]["H_TYPE"] = 1.0
+    return Frame(
+        tables,
+        US_SCHEMA,
+        {
+            "household": Weights(
+                np.array([120.0, 80.0, 45.5, 300.25, 12.0, 61.0]),
+                WeightKind.CALIBRATED,
+            )
+        },
+    )
+
+
+def _check_outcome(check, frame) -> str:
+    """A check's result, or the exception it raised, as comparable text."""
+
+    from dataclasses import asdict, is_dataclass
+
+    try:
+        result = check(frame)
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - compared, not handled
+        return f"raised {type(error).__name__}: {error}"
+    if is_dataclass(result):
+        result = asdict(result)
+    return json.dumps(result, default=repr)
+
+
+def _finalize_checks(module):
+    from microcosm.build.us_runtime.hours_worked import (
+        US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+        us_hours_worked_signal_gate,
+    )
+    from microcosm.build.us_runtime.puma_ladder import us_puma_ladder_gate
+
+    def household_weights(frame):
+        return np.asarray(frame.weights_for("household").values, dtype=np.float64)
+
+    return {
+        "local hours": lambda frame: module._local_hours_gate(
+            frame, {"reviewed_engine_input_nulls": []}
+        ),
+        "PUMA ladder": lambda frame: us_puma_ladder_gate(
+            frame.table("household"), household_weights(frame)
+        ),
+        "spine composition": lambda frame: module.spine_composition(
+            frame.table("household"), frame.table("person"), household_weights(frame)
+        ),
+        "hours worked": lambda frame: us_hours_worked_signal_gate(
+            frame, required_columns=US_HOURS_WORKED_POOL_OUTPUT_COLUMNS
+        ),
+        "take-up": lambda frame: module.acs_local_take_up_signal_gate(frame),
+        "immigration": lambda frame: module.acs_local_immigration_signal_gate(frame),
+        "work disability": lambda frame: module.acs_local_work_disability_signal_gate(
+            frame, receipt=None, require_weeks_worked=False
+        ),
+        "income transfer": lambda frame: module.acs_local_income_transfer_signal_gate(
+            frame, receipt=None
+        ),
+        "SSI disability": lambda frame: module.acs_local_ssi_disability_signal_gate(
+            frame, receipt=None
+        ),
+        "SSI and Medicaid take-up": (
+            lambda frame: module.acs_local_ssi_medicaid_take_up_signal_gate(
+                frame, receipt=None
+            )
+        ),
+        "receipt anchors": lambda frame: module.acs_local_receipt_anchor_signal_gate(
+            frame, receipt=None
+        ),
+    }
+
+
+def _package_checks(module):
+    # The real SPM check: an autouse fixture in this module replaces the
+    # module attribute with one that always passes.
+    check_release_spm_measurement = _REAL_CHECK_RELEASE_SPM_MEASUREMENT
+
+    return {
+        "work experience": lambda frame: (
+            module.require_us_occupation_and_work_experience_inputs(
+                frame.table("person"), label="calibrated H5"
+            )
+        ),
+        "SPM measurement, universe not an engine input": lambda frame: (
+            check_release_spm_measurement(frame, engine_scopes_universe=False)
+        ),
+        "SPM measurement, universe an engine input": lambda frame: (
+            check_release_spm_measurement(frame, engine_scopes_universe=True)
+        ),
+        "local hours": lambda frame: module._local_hours_gate(
+            frame, {"reviewed_engine_input_nulls": []}
+        ),
+        "self-employment identity": lambda frame: (
+            module._require_acs_self_employment_identity(frame)
+        ),
+    }
+
+
+_FIXTURE_VARIANTS = {
+    "stored": {"conditional": True},
+    "not-stored": {"conditional": False},
+    "asec-record-type": {"conditional": True, "asec_record_type": True},
+}
+
+
+def _step_columns_and_checks(module, step: str):
+    if step == "finalize":
+        return module._finalize_columns(), _finalize_checks(module)
+    return module._package_columns(), _package_checks(module)
+
+
+@requires_pytables
+@pytest.mark.parametrize("variant", list(_FIXTURE_VARIANTS))
+@pytest.mark.parametrize("step", ["finalize", "package"])
+def test_finalize_and_package_checks_give_the_whole_loads_results(
+    tmp_path, step, variant
+) -> None:
+    """Each check finalize or package runs gives, on the columns the step
+    loads, exactly what it gives on the whole frame: the same result or the
+    same refusal. A check that reads a stored column the step leaves out
+    raises instead of reading it as absent, so a short column list fails here.
+    """
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5
+
+    module = _load_tool_module()
+    path = tmp_path / "calibrated.h5"
+    _write_frame_h5(path, _every_checked_column_frame(**_FIXTURE_VARIANTS[variant]))
+    whole = load_legacy_calibrated_us_h5(path)
+    columns, checks = _step_columns_and_checks(module, step)
+    loaded = module._load_calibrated_columns(path, columns)
+    # The step loads a strict subset of the stored person columns.
+    assert set(loaded.table("person").columns) < set(whole.table("person").columns)
+    assert "employment_income" not in set(loaded.table("person").columns)
+    for name, check in checks.items():
+        assert _check_outcome(check, loaded) == _check_outcome(check, whole), name
+
+
+#: Listed columns whose absence no check's result on the comparison fixture
+#: shows, per step and fixture variant, and why. Every other listed column the
+#: fixture stores must change some check's result when the step does not
+#: load it.
+_CHANNEL_FALLBACK = (
+    "the SPM check reads it only when household_spine is not stored, and the "
+    "fixture stores household_spine"
+)
+_AFTER_RECORD_TYPE_REFUSAL = (
+    "the SPM check refuses the stored ASEC record-type field before it reads this"
+)
+_COLUMNS_THE_FIXTURE_DOES_NOT_EXERCISE = {
+    ("finalize", "stored"): {},
+    ("finalize", "asec-record-type"): {},
+    ("package", "stored"): {"household_support_channel": _CHANNEL_FALLBACK},
+    ("package", "asec-record-type"): {
+        "household_support_channel": _CHANNEL_FALLBACK,
+        "SPM_ID": _AFTER_RECORD_TYPE_REFUSAL,
+        "spm_unit_spm_universe_status": _AFTER_RECORD_TYPE_REFUSAL,
+    },
+}
+
+
+@requires_pytables
+@pytest.mark.parametrize("variant", ["stored", "asec-record-type"])
+@pytest.mark.parametrize("step", ["finalize", "package"])
+def test_the_comparison_fixture_exercises_every_listed_column(
+    tmp_path, step, variant
+) -> None:
+    """Leaving any listed column out of the step's load changes some check's
+    result (or raises), so the comparison above would catch a short list for
+    every column the fixture stores, including columns read only through
+    ``table.columns``, which the unloaded-column guard does not see."""
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5
+
+    module = _load_tool_module()
+    path = tmp_path / "calibrated.h5"
+    _write_frame_h5(path, _every_checked_column_frame(**_FIXTURE_VARIANTS[variant]))
+    whole = load_legacy_calibrated_us_h5(path)
+    columns, checks = _step_columns_and_checks(module, step)
+    expected = {name: _check_outcome(check, whole) for name, check in checks.items()}
+    unexercised = []
+    for entity, listed in columns.items():
+        for column in listed:
+            if column not in whole.table(entity).columns:
+                continue
+            shorter = {
+                **columns,
+                entity: tuple(name for name in listed if name != column),
+            }
+            loaded = module._load_calibrated_columns(path, shorter)
+            if all(
+                _check_outcome(check, loaded) == expected[name]
+                for name, check in checks.items()
+            ):
+                unexercised.append(column)
+    assert set(unexercised) == set(
+        _COLUMNS_THE_FIXTURE_DOES_NOT_EXERCISE[step, variant]
+    )
+
+
+@requires_pytables
+def test_finalize_loads_every_stored_congressional_district_plan(tmp_path) -> None:
+    """The block-location check reads one column per congressional district
+    plan the ladder carries; finalize loads every stored plan column."""
+
+    module = _load_tool_module()
+    frame = _every_checked_column_frame(conditional=True)
+    path = tmp_path / "calibrated.h5"
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["household"] = tables["household"].assign(
+        congressional_district_geoid__cd118="0601"
+    )
+    from microcosm.frame import US_SCHEMA, Frame
+
+    _write_frame_h5(
+        path,
+        Frame(tables, US_SCHEMA, {"household": frame.weights_for("household")}),
+    )
+    loaded = module._load_calibrated_columns(
+        path, module._finalize_columns(), module._finalize_column_prefixes()
+    )
+    assert "congressional_district_geoid__cd118" in loaded.table("household")
+
+
+# ---------------------------------------------------------------------------
+# Each stage's memory footprint and CPU time (microcosm.build.stage_resource_use)
+# ---------------------------------------------------------------------------
+
+#: The checkpoint file each stage's resource use is kept in until ``package``
+#: writes it to the manifests; stages may run in separate invocations.
+_STAGE_RESOURCE_USE_FILE = "stage_resource_use.json"
+_LOCAL_STAGE_FIGURES = (
+    "tree_peak_footprint_bytes",
+    "main_process_peak_footprint_bytes",
+    "largest_child_peak_footprint_bytes",
+    "tree_cpu_user_seconds",
+    "tree_cpu_system_seconds",
+    "footprint_readings",
+    "wall_seconds",
+)
+
+
+def _local_stage_entry(stage_id: str, run_id: str = "earlier-run") -> dict:
+    return {
+        "run_id": run_id,
+        "stage_id": stage_id,
+        "status": "completed",
+        **{name: 1 for name in _LOCAL_STAGE_FIGURES},
+    }
+
+
+def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages):
+    """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
+    import contextlib
+
+    args = SimpleNamespace(stages=list(stages), checkpoint_dir=checkpoint)
+    monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    for name in (
+        "do_materialize",
+        "do_calibrate",
+        "do_qa",
+        "do_finalize",
+        "do_package",
+    ):
+        monkeypatch.setattr(module, name, lambda stage_args: None)
+    monkeypatch.setattr(
+        module,
+        "_local_gate_shadow_stage",
+        lambda stage_args, stage: contextlib.nullcontext(),
+    )
+    return module.main([])
+
+
+def test_each_stage_s_resource_use_reaches_its_end_event_and_the_checkpoint(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize", "calibrate"]
+        )
+        == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    ended = {
+        event["stage_id"]: event["details"]
+        for event in emitter.events
+        if event["event_type"] == "stage" and event["status"] == "completed"
+    }
+    assert set(ended) == {"materialize", "calibrate"}
+    for details in ended.values():
+        assert set(_LOCAL_STAGE_FIGURES) <= set(details)
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [(entry["stage_id"], entry["status"]) for entry in entries] == [
+        ("materialize", "completed"),
+        ("calibrate", "completed"),
+    ]
+    assert {entry["run_id"] for entry in entries} == {emitter.run.run_id}
+
+
+def test_a_stage_run_again_replaces_its_entry_and_those_of_later_stages(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    """The checkpoint describes the stages that made its current files: a stage
+    run again replaces them, and the files of every stage after it."""
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    (checkpoint / _STAGE_RESOURCE_USE_FILE).write_text(
+        json.dumps(
+            [
+                _local_stage_entry("materialize"),
+                _local_stage_entry("calibrate"),
+                _local_stage_entry("qa"),
+            ]
+        )
+    )
+
+    _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, ["calibrate"])
+
+    [emitter] = fake_telemetry_emitters
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [(entry["stage_id"], entry["run_id"]) for entry in entries] == [
+        ("materialize", "earlier-run"),
+        ("calibrate", emitter.run.run_id),
+    ]
+
+
+def test_package_records_each_stage_s_resource_use_in_both_manifests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    entries = [_local_stage_entry(stage) for stage in ("materialize", "calibrate")]
+    (args.checkpoint_dir / _STAGE_RESOURCE_USE_FILE).write_text(json.dumps(entries))
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    expected = {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": entries,
+    }
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("stage_resource_use") == expected
+    # The build-folder layout moves the build object's fields to the release
+    # manifest's top level (microcosm#1570), as it moves the others.
+    assert release_manifest.get("stage_resource_use") == expected
+
+
+def test_package_without_recorded_stages_records_an_empty_list(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest.get("stage_resource_use", {}).get("stages") == []
+
+
+def test_a_malformed_checkpoint_entry_file_stops_no_stage(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters, capsys
+) -> None:
+    """The entries are run metadata: a file that can't be read warns, and the
+    stage runs and records its entry afresh."""
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    (checkpoint / _STAGE_RESOURCE_USE_FILE).write_text("{not json")
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize"]
+        )
+        == 0
+    )
+
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [entry["stage_id"] for entry in entries] == ["materialize"]
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err
+
+
+def test_package_with_a_malformed_entry_file_records_no_stages(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    (args.checkpoint_dir / _STAGE_RESOURCE_USE_FILE).write_text("[1, 2")
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest["stage_resource_use"]["stages"] == []
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err

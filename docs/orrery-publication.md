@@ -93,17 +93,52 @@ reviewed aggregate summaries are registered.
 
 ## Status
 
-Builds made before microcosm#1590 and run with `--publish-orrery` queued
-uploads to the runs application in the emitter's local queue. The runs
+From 2026-10-12 (microcosm#1151) until microcosm#1590, the UK full-build
+command (dense and national roles) queued an upload of the build's graph to the
+runs application in the emitter's local queue, with the upload's files in the
+attempt's preserved `orrery-publication/` directory. Its graph step queued the
+upload before staging began, so an attempt that failed or was interrupted after
+writing its schema queued one too. Until 2026-10-26 it did so unless the build
+was given `--no-staging`, `--staging-local-only`, `--no-staged-dataset` or
+`--no-publish-orrery` (`--publish-orrery` queued one even with the first
+three); after that, only when the build was given `--publish-orrery`. The runs
 application accepts an upload only after the collector authorizes it, and the
-collector has no authorization endpoint (PolicyEngine/calibration-diagnostics#208,
-which would have added one, was closed unmerged), so none of them can
-succeed. Each stays pending in its machine's queue, with its files in the
-attempt's preserved `orrery-publication/` directory, until a later emitter
-change removes the direct upload and handles them. That directory never holds
-an execution overlay: the overlay is in the build's staged bundle
-(`graph.execution.json`), where the collector's rebuild of past builds reads
-it.
+collector has no authorization endpoint
+(PolicyEngine/calibration-diagnostics#208, which would have added one, was
+closed unmerged), so none of them succeeded.
+
+From microcosm-emitter 0.20.0 the emitter uploads nothing to the runs
+application: it has no Orrery module and no `microcosm-emitter-publish-graph`
+command. On a machine whose queue holds such uploads, run:
+
+```bash
+microcosm-emitter resubmit-queued-graphs --python <checkout>/.venv/bin/python
+```
+
+The command re-submits each upload to the collector as an `orrery-inputs`
+submission with no Hugging Face location. The preserved directory never holds
+an execution overlay (the overlay is in the build's staged bundle,
+`graph.execution.json`, where the collector's rebuild of past builds reads
+it), so the command computes one by running
+`python -m microcosm.build.uk_runtime.orrery_inputs` with `--python`, the
+interpreter of the environment of a Microcosm checkout that includes
+microcosm#1748 (2026-11-26) or later, such as current `main`; an older
+checkout has no such module, and the uploads stay pending. That needs the
+preserved directory with the files the upload listed, including the schema
+and the evidence index; the attempt's `request.json` beside it, naming the
+build; and the build's content store, the graph store three directories above
+the preserved directory. Keep all three until the upload is re-submitted.
+
+The command records each upload in the event queue file as re-submitted, with
+the collector's submission ID, or as not re-submitted, with a reason such as
+missing or changed files, no recorded execution or no content store. It
+changes or removes none of the preserved files, and an upload whose failure
+may pass, such as an unreachable collector, stays pending for a later run.
+`--dry-run` shows what it would send and records nothing. The command does not
+check whether the collector already has a document for the build: a
+re-submitted build whose staged bundle the collector rebuilt gets a second
+document, which becomes the current one. The emitter's README, "Graph uploads
+queued before 0.20.0", lists the command's options, reasons and exit codes.
 
 Builds made before microcosm#1745 also wrote `graph.orrery.json`, the
 publication inventory `orrery.upload.json` and the receipt snapshot
@@ -268,15 +303,16 @@ later; a build does not start an older emitter, says how to upgrade it and
 continues without it). It keeps using the emitter's existing event queue
 file, `$XDG_CACHE_HOME/microcosm/telemetry/events.sqlite3`, at the same
 Alembic revision the pinned 0.2.1 release used, so queued telemetry events,
-and the graph uploads that builds before microcosm#1590 queued (see
-[Status](#status)), keep their IDs and eligibility; do not delete a queue to
-migrate. The Hugging Face module keeps its hand-overs in its own SQLite file
-beside it, `events.handovers.sqlite3`, so emitters of every release can share
-the event queue file on one machine. The emitter rejects unversioned
-databases without modification. The emitter's README describes the repair
-for a machine that ran an earlier, unreleased build of the hand-over queue.
-No new credential, hosted service or infrastructure is required by this
-migration.
+and the graph uploads that builds before microcosm#1590 queued, keep their
+IDs and eligibility, and `microcosm-emitter resubmit-queued-graphs` (0.20.0
+or later; see [Status](#status)) re-submits those uploads from the same
+file; do not delete a queue to migrate. The Hugging Face module keeps its
+hand-overs in its own SQLite file beside it, `events.handovers.sqlite3`, so
+emitters of every release can share the event queue file on one machine. The
+emitter rejects unversioned databases without modification. The emitter's
+README describes the repair for a machine that ran an earlier, unreleased build
+of the hand-over queue. No new credential, hosted service or infrastructure is
+required by this migration.
 
 To upgrade a machine whose emitter is older than 0.17.0, run
 `uv tool install --upgrade 'microcosm-emitter>=0.17.0'`; it also replaces a
