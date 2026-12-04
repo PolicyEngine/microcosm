@@ -82,6 +82,7 @@ from microcosm.build import (
     weights_audit_gate,
 )
 from microcosm.build.program_telemetry import program_telemetry
+from microcosm.build.resource_plan import BatchSize, InvocationPlans, resource_plan
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -503,6 +504,9 @@ def _donor_release_identity(
 
 #: The telemetry pipeline this builder reports under.
 TELEMETRY_PIPELINE = "us_acs_multispine_staging"
+#: The run's resource plan, beside the summary (tracker task 1.8 · 4): one
+#: entry per invocation, with the stages it finished.
+RESOURCE_PLAN_FILENAME = "resource_plan.json"
 
 
 def _validate_location_arguments(args: argparse.Namespace) -> None:
@@ -566,9 +570,27 @@ def _attribute_text(value: object) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    host_resources.report_resource_budget(args)
-    with program_telemetry(pipeline=TELEMETRY_PIPELINE) as telemetry:
-        return _build(args, telemetry)
+    # The run's resource plan (tracker task 1.8 · 4): its telemetry run's
+    # first event carries it, and a file beside the summary keeps it once the
+    # run has finished.
+    plan = resource_plan(
+        host_resources.report_resource_budget(args),
+        options=args,
+        batch_size=BatchSize("--chunksize", args.chunksize),
+    )
+    with program_telemetry(
+        pipeline=TELEMETRY_PIPELINE, resource_plan=plan
+    ) as telemetry:
+        summary_path = args.summary or args.out_h5.with_suffix(".summary.json")
+        invocation = InvocationPlans(
+            Path(summary_path).parent / RESOURCE_PLAN_FILENAME,
+            plan,
+            telemetry_run_id=telemetry.run.run_id,
+        )
+        result = _build(args, telemetry)
+        if result == 0:
+            invocation.add(["all"])
+        return result
 
 
 def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:

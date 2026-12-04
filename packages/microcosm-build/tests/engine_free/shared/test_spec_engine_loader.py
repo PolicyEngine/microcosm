@@ -51,8 +51,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#1760's feed re-pin moves it again: congressional_district_geography
     # reads the district file's ty2022 record set and the District of Columbia's
     # Census seat 98 as seat 00.
+    # microcosm#1841's helpers for the QRF chain's target order and each
+    # target's profile record name move puf_qrf_chain's attested bytes.
     assert first.spec_sha256 == (
-        '0ab9011c29a6cdccdcddb27e151ba7c132ef56bf9f8994e5ebfb32b9f5773940'
+        'f8c562f1867cf3ae12d37c2de17dba15af6a8b22d47e07576626d0e8b62b5533'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

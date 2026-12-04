@@ -169,20 +169,64 @@ def _uc_hierarchy() -> CalibrationHierarchy:
     )
 
 
-def _registry():
+def _uc_spend_hierarchy() -> CalibrationHierarchy:
+    return CalibrationHierarchy(
+        provider=HierarchyNode(
+            id="obr",
+            label="Office for Budget Responsibility",
+        ),
+        category=HierarchyCategory(
+            id="obr.efo_expenditure",
+            label="Economic and fiscal outlook expenditure",
+            provider_id="obr",
+        ),
+        geography=HierarchyGeography(
+            id="K03000001",
+            label="Great Britain",
+            level="country",
+        ),
+        dimensions=(),
+        target=HierarchyNode(
+            id="obr.universal_credit",
+            label="Universal Credit expenditure",
+        ),
+    )
+
+
+def _uc_households_spec(value: float = 20.0) -> TargetSpec:
+    return TargetSpec(
+        name="dwp.uc.households",
+        entity="benunit",
+        measure="dwp/uc/households",
+        value=value,
+        source="test",
+        family="dwp_universal_credit",
+        metadata={"contract_target_id": "dwp.uc.households"},
+        hierarchy=_uc_hierarchy(),
+    )
+
+
+def _uc_spend_spec(value: float = 20.0) -> TargetSpec:
+    return TargetSpec(
+        name="obr.universal_credit",
+        entity="benunit",
+        measure="obr/universal_credit",
+        value=value,
+        source="test",
+        family="obr",
+        metadata={"contract_target_id": "obr.universal_credit"},
+        hierarchy=_uc_spend_hierarchy(),
+    )
+
+
+def _registry(specs=None):
+    """The fixture register: the two Universal Credit targets the release
+    checks hold the build to, Great Britain benefit units on Universal Credit
+    and Universal Credit spend. The frame's two claiming benefit units at
+    weight ten give 20 of each, so both rows fit at the design weights."""
+
     return TargetRegistry(
-        [
-            TargetSpec(
-                name="dwp.uc.households",
-                entity="benunit",
-                measure="dwp/uc/households",
-                value=20.0,
-                source="test",
-                family="dwp_universal_credit",
-                metadata={"contract_target_id": "dwp.uc.households"},
-                hierarchy=_uc_hierarchy(),
-            )
-        ],
+        [_uc_households_spec(), _uc_spend_spec()] if specs is None else specs,
         country="uk",
     )
 
