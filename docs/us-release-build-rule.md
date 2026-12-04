@@ -74,10 +74,73 @@ A US national build and its certification are two steps (microcosm#1585 item
 - **Certification** (`tools/certify_us_national_build.py <out>`) runs from the
   record: the reform-coverage smoke, reform validation, demographics and the
   holdouts on the written H5, then source coverage and take-up participation,
-  then both manifests. It needs the build's directory, a checkout of the
-  build's commit (or of a later commit, as below), the packages the build ran
-  on and, where the build staged, its staging credential; it needs none of the
-  build's raw inputs.
+  then a comparison with a build of the national release, then both
+  manifests. It needs the build's directory, a checkout of the build's commit
+  (or of a later commit, as below), the packages the build ran on, the feed
+  the build was calibrated with and, where the build staged, its staging
+  credential; it needs none of the build's other raw inputs.
+- **The comparison.** Certification scores the build and a build of the
+  national release on the target registry compiled from the build's feed with
+  its target-period options (`age_targets`, `allow_unaged_dollar_targets`),
+  with `tools/score_us_release_head_to_head.py`. Every compiled target is
+  scored, including any the build's `--target-surface` left out of
+  calibration, but not FSA's student loan targets, which only a
+  `--scf-education-debt` build compiles: the scoring tool takes no option that
+  adds or removes targets. It reports each build's weighted loss and how many
+  targets each fits more closely.
+  - **Where it runs.** On the shared worker pool with the post-export checks'
+    worker count, per-worker memory cap and replacement interval. A worker
+    holds one household slice at a time, read from a file in the post-export
+    batch directory, never the whole build, and scores the targets of at most
+    one JCT tax-expenditure reform at a time, so it builds at most one
+    reformed tax-benefit system, as a post-export reform unit does. Workers
+    are handed certification's policyengine-us lock check, and certification
+    releases each build's frame once its slice files are written. A unit
+    over the cap runs once more in a new worker, then stops certification.
+    With `MICROCOSM_POST_EXPORT_WORKERS=serial` the scoring tool's own
+    command scores it in a separate process, under the tool's 20 GiB check
+    of that process's own peak.
+  - **Measured worker memory** (2026-12-05, microcosm#1889). The national
+    release's current build, `populace-us-2024-spm-20260915` (57,240
+    households, so 29 slices of 2,000), was scored on the registry compiled
+    from the pinned feed (`chronicle_feed.json`, Chronicle `41b2fb2`: 31,747
+    targets in 14 chunks), with policyengine-us 2.145.3, on macOS. For each
+    of three chunks, one new worker, handed the lock check, scored the
+    build's first two slices, and the pool read its memory as the cap does,
+    every 0.1 seconds. Peaks: 2.87 GiB for a chunk of 8,192 targets and no
+    reform; 3.68 GiB for 7,161 targets and the SALT deduction reform; 3.53
+    GiB for one target and the child and dependent care reform. All are
+    under the 6 GiB cap at batches of up to 2,000 households. On macOS the
+    pool reads the process's physical footprint; on Linux it reads resident
+    plus swapped memory, so a Linux worker's reading can differ. A candidate
+    build with more columns than this build has not been measured.
+  - **Running time.** Scoring adds hours to certification. Each chunk runs a
+    baseline simulation of every slice of both builds, and a chunk that
+    holds a reform's targets also runs that reform. The one-reform rule
+    gives the registry above 14 chunks where 4 would hold its targets: 10
+    more chunks, each of one reform target, so about 290 more slice units for
+    each build. Measured on macOS, a slice unit took 80 to 215 seconds, the
+    first in each new worker the longest, since it imports the engine; the
+    pool divides the units among its workers.
+  - **The build it compares with** is the national release's current build
+    when certification starts, or any listed build that is not withdrawn,
+    named with `--reference-build <build>`, at either tier; never the build
+    being certified. Offline mode (`HF_HUB_OFFLINE`) is refused, since a
+    cached `releases.json` can name a build that is no longer current. Where
+    its H5 records the congressional-district crosswalk it was built with,
+    that must be the build's, checked before the post-export checks.
+  - **The feed** is the path the build recorded, or `--ledger-facts <feed>`,
+    refused unless its facts have the SHA-256 the build recorded.
+  - **What is recorded.** The comparison sets no threshold. Both manifests'
+    `certification` block records it (`comparison`: the build compared with,
+    how it was chosen, the scorecard's digest and the losses), and the
+    scorecard is `us_certification_comparison.json` in the release
+    directory, which the release manifest declares. The scorecard is kept in
+    `<out>/certification_comparison/`, and a rerun reuses it when it scored
+    the same two builds, feed, crosswalk and target options at the same
+    commit.
+  - **Failures.** A failure to download, check or score stops certification
+    before the manifests, and is not added to `certification_failures.json`.
 - **The tier** (microcosm#1585 item 11). A build is just a build, with no
   tier: its ID never carries the `-evidence-` segment, and it records every
   release-gate failure and writes its H5 and record. Certification chooses the
@@ -495,10 +558,11 @@ one Microsimulation over the whole file.
   stops certification in every stage, the held-out reports included.
 - Certification's scorer keeps the files in a directory of its own inside
   `post_export_batches/` in the build's `--out`: about as much disk as the
-  export H5 itself, until the scorer closes. Placing a build for
-  certification removes the scorer directories a killed attempt left there
-  and keeps anything else, so two certifications of one `--out` must not run
-  at once.
+  export H5 itself, until the scorer closes. The comparison later keeps each
+  build's household slice files in a directory of its own there, while that
+  build is scored. Placing a build for certification removes the directories
+  a killed attempt left there and keeps anything else, so two certifications
+  of one `--out` must not run at once.
 - It refuses a file whose group units do not each nest in one household, or
   whose batches do not partition every entity, before any engine exists.
 - Batches hold at most `--maximum-microsim-batch-size` households (default

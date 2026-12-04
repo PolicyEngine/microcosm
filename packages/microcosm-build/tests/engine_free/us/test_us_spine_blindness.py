@@ -311,6 +311,12 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # validating loader and 2010->2020 plan crosswalk. Assigns no
         # households and applies no population treatment.
         "cd_plan_registry.py",
+        # Certification's comparison with a national release build
+        # (microcosm#1889): chooses the build to compare with, downloads and
+        # checks its H5, checks the feed and crosswalk files, and summarizes
+        # the scorecard; reads no frame and applies no population treatment.
+        # Remains subject to the all-runtime source-identity scan.
+        "certification_comparison.py",
         # Reviewed Chronicle feed pin loader; no population treatment. Remains
         # subject to the all-runtime source-identity scan.
         "chronicle_feed.py",
