@@ -11,7 +11,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.frame_checkpoint import write_frame_checkpoint
+from microcosm.build.frame_checkpoint import (
+    load_frame_checkpoint,
+    write_frame_checkpoint,
+)
 from microcosm.build.source_manifest import SourceOperationSpec
 from microcosm.build.source_runtime import (
     SourceRuntimeConfig,
@@ -408,11 +411,13 @@ class TestCapitalGainDistributionsStage:
         )
 
 
-# SHA-256 of the checkpoint `write_frame_checkpoint` writes for the base step's
-# output on `_toy_us_frame_with_receipts()`, recorded on main at 5842909 (merge
-# of #1887), before the step built its result with `Frame.with_columns`.
+# SHA-256 of what a checkpoint of the base step's output on
+# `_toy_us_frame_with_receipts()` holds once read back
+# (`_decoded_checkpoint_sha256`), recorded with the step as it was on main at
+# 5842909 (merge of #1887), before it built its result with
+# `Frame.with_columns`.
 _STEP_OUTPUT_CHECKPOINT_SHA256 = (
-    "1ae9c1ef62429834de077ea2b4608ae8bb319293a192e330a63b8bd7c2cb789e"
+    "355443476308e6c21d5fddfc62e2339223c488637b2dfacf4e484f1bd2965c35"
 )
 
 
@@ -447,6 +452,35 @@ def _columns_in_other_memory(result: pd.DataFrame, source: pd.DataFrame) -> list
         if isinstance(source[column].dtype, np.dtype)
         and not np.shares_memory(result[column].to_numpy(), source[column].to_numpy())
     ]
+
+
+def _decoded_checkpoint_sha256(frame: Frame, path: Path) -> str:
+    """SHA-256 of what a checkpoint of ``frame`` holds once read back.
+
+    It covers each table's name, column names, dtypes, index and values, the
+    weights, the strata and the mass log, so it changes with the data a
+    checkpoint holds and not with the HDF5 library's file layout.
+    """
+
+    write_frame_checkpoint(path, frame)
+    loaded = load_frame_checkpoint(path).frame
+    digest = hashlib.sha256()
+    for name in loaded.entities:
+        table = loaded.table(name)
+        header = (name, list(table.columns), [str(dtype) for dtype in table.dtypes])
+        digest.update(repr(header).encode())
+        digest.update(
+            pd.util.hash_pandas_object(table, index=True).to_numpy().tobytes()
+        )
+    for entity in loaded.weighted_entities:
+        weights = loaded.weights_for(entity)
+        digest.update(repr((entity, weights.kind.value)).encode())
+        digest.update(np.ascontiguousarray(weights.values).tobytes())
+    digest.update(
+        pd.util.hash_pandas_object(loaded.strata, index=True).to_numpy().tobytes()
+    )
+    digest.update(repr(loaded.mass_log).encode())
+    return digest.hexdigest()
 
 
 def test_base_step_shares_its_input_columns_and_carries_metadata(
@@ -500,16 +534,16 @@ def test_base_step_hands_the_split_a_shallow_copy_of_the_tax_unit_table(
     assert list(frame.table("tax_unit").columns) == input_tax_unit_columns
 
 
-def test_base_step_writes_the_checkpoint_bytes_main_wrote(tmp_path: Path) -> None:
+def test_base_step_checkpoint_holds_the_data_main_wrote(tmp_path: Path) -> None:
     builder = _load_support_builder_module()
 
     result, _metadata = builder._capital_gain_distributions_stage(
         _capital_gain_stage_args(builder, tmp_path), _toy_us_frame_with_receipts()
     )
 
-    checkpoint = tmp_path / "capital_gain_distributions.frame.h5"
-    write_frame_checkpoint(checkpoint, result)
     assert (
-        hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+        _decoded_checkpoint_sha256(
+            result, tmp_path / "capital_gain_distributions.frame.h5"
+        )
         == _STEP_OUTPUT_CHECKPOINT_SHA256
     )

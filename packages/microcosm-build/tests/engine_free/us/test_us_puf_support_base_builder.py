@@ -11,7 +11,10 @@ import pandas as pd
 import pytest
 
 from microcosm.build import FitWeightRecord
-from microcosm.build.frame_checkpoint import write_frame_checkpoint
+from microcosm.build.frame_checkpoint import (
+    load_frame_checkpoint,
+    write_frame_checkpoint,
+)
 from microcosm.build.outer_stage_runtime import frame_identity
 from microcosm.build.us_runtime import (
     US_PUF_SUPPORT_FIT_NAME,
@@ -864,14 +867,15 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     builder.assert_operator_free_source_frame(raw, label="raw-stage fixture")
 
 
-# SHA-256 of the checkpoints `write_frame_checkpoint` writes for the frames
-# these steps build from the fixtures below, recorded on main at 5842909
-# (merge of #1887), before the steps stopped copying every table.
+# SHA-256 of what checkpoints of the frames these steps build from the
+# fixtures below hold once read back (`_decoded_checkpoint_sha256`), recorded
+# with the steps as they were on main at 5842909 (merge of #1887), before they
+# stopped copying every table. Both H5 formats give the loader the same data.
 _RAW_STAGE_CHECKPOINT_SHA256 = (
-    "66c69371a6abe812e3db6224efc6a55447771a2ac6ae5d03e51be8ce13bbd9b5"
+    "b5da29369d950ad12ad474784e554bc395a7b846a70f6ac7875a28e7032788cf"
 )
 _LOADED_BASE_CHECKPOINT_SHA256 = (
-    "e739ca5ce79af06cf52d7c2ecd67d83b31dcc42528322d3aa701f642c595e585"
+    "49fccc0927e192335ae49774af361723702353ac68f4adad11d948fa4197bf8d"
 )
 
 
@@ -926,9 +930,33 @@ def _columns_in_other_memory(result: pd.DataFrame, source: pd.DataFrame) -> list
     ]
 
 
-def _checkpoint_sha256(frame: Frame, path: Path) -> str:
+def _decoded_checkpoint_sha256(frame: Frame, path: Path) -> str:
+    """SHA-256 of what a checkpoint of ``frame`` holds once read back.
+
+    It covers each table's name, column names, dtypes, index and values, the
+    weights, the strata and the mass log, so it changes with the data a
+    checkpoint holds and not with the HDF5 library's file layout.
+    """
+
     write_frame_checkpoint(path, frame)
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    loaded = load_frame_checkpoint(path).frame
+    digest = hashlib.sha256()
+    for name in loaded.entities:
+        table = loaded.table(name)
+        header = (name, list(table.columns), [str(dtype) for dtype in table.dtypes])
+        digest.update(repr(header).encode())
+        digest.update(
+            pd.util.hash_pandas_object(table, index=True).to_numpy().tobytes()
+        )
+    for entity in loaded.weighted_entities:
+        weights = loaded.weights_for(entity)
+        digest.update(repr((entity, weights.kind.value)).encode())
+        digest.update(np.ascontiguousarray(weights.values).tobytes())
+    digest.update(
+        pd.util.hash_pandas_object(loaded.strata, index=True).to_numpy().tobytes()
+    )
+    digest.update(repr(loaded.mass_log).encode())
+    return digest.hexdigest()
 
 
 def test_raw_stage_copy_shares_every_table_the_source_joins_leave_alone(
@@ -960,7 +988,7 @@ def test_raw_stage_copy_shares_every_table_the_source_joins_leave_alone(
     assert raw.metadata == source.metadata
 
 
-def test_raw_stage_copy_writes_the_checkpoint_bytes_main_wrote(
+def test_raw_stage_copy_checkpoint_holds_the_data_main_wrote(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -974,13 +1002,18 @@ def test_raw_stage_copy_writes_the_checkpoint_bytes_main_wrote(
     )
 
     assert (
-        _checkpoint_sha256(raw, tmp_path / "raw_stage.frame.h5")
+        _decoded_checkpoint_sha256(raw, tmp_path / "raw_stage.frame.h5")
         == _RAW_STAGE_CHECKPOINT_SHA256
     )
 
 
-def _write_base_h5(path: Path) -> None:
-    """A two-household US H5 in the table layout the base H5 loader reads."""
+def _write_base_h5(path: Path, h5_format: str) -> None:
+    """A two-household US H5 in the table layout the base H5 loader reads.
+
+    ``h5_format`` is pandas' HDF format. US base H5s are written in
+    ``"table"`` format with data columns, which pandas reads back as views
+    into one record array per table; ``"fixed"`` gives one array per block.
+    """
 
     tables = {
         "person": pd.DataFrame(
@@ -1015,7 +1048,10 @@ def _write_base_h5(path: Path) -> None:
     }
     with pd.HDFStore(path, mode="w") as store:
         for name, table in tables.items():
-            store.put(name, table)
+            if h5_format == "table":
+                store.put(name, table, format="table", data_columns=True)
+            else:
+                store.put(name, table, format="fixed")
 
 
 def _install_recording_dataset_reader(
@@ -1050,13 +1086,15 @@ def _install_recording_dataset_reader(
     return datasets
 
 
+@pytest.mark.parametrize("h5_format", ["fixed", "table"])
 def test_base_h5_loader_takes_the_tables_it_reads_without_copying(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    h5_format: str,
 ) -> None:
     builder = _load_support_builder_module()
     base_h5 = tmp_path / "base.h5"
-    _write_base_h5(base_h5)
+    _write_base_h5(base_h5, h5_format)
     datasets = _install_recording_dataset_reader(monkeypatch)
 
     frame = builder._load_frame(base_h5)
@@ -1080,19 +1118,21 @@ def test_base_h5_loader_takes_the_tables_it_reads_without_copying(
     assert frame.weights_for("household").kind is WeightKind.CALIBRATED
 
 
-def test_base_h5_loader_writes_the_checkpoint_bytes_main_wrote(
+@pytest.mark.parametrize("h5_format", ["fixed", "table"])
+def test_base_h5_loader_checkpoint_holds_the_data_main_wrote(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    h5_format: str,
 ) -> None:
     builder = _load_support_builder_module()
     base_h5 = tmp_path / "base.h5"
-    _write_base_h5(base_h5)
+    _write_base_h5(base_h5, h5_format)
     _install_recording_dataset_reader(monkeypatch)
 
     frame = builder._load_frame(base_h5)
 
     assert (
-        _checkpoint_sha256(frame, tmp_path / "loaded_base.frame.h5")
+        _decoded_checkpoint_sha256(frame, tmp_path / "loaded_base.frame.h5")
         == _LOADED_BASE_CHECKPOINT_SHA256
     )
 
