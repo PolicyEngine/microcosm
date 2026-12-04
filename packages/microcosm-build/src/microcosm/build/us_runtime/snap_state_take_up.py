@@ -28,9 +28,10 @@ Caseload semantics are **fiscal-year average monthly** stocks: the targets
 are the FNS ``average_monthly_households`` facts (the same rows the
 ``snap_households`` calibration targets compile from), and the taker set is
 the model counterpart of the average monthly caseload — the take-up flag
-carries no within-year churn. Persons targets are deliberately absent: the
-real SNAP assistance unit is often a subset of the SPM unit, so a person
-count over taker-unit members overcounts FNS participants by roughly half.
+carries no within-year churn. The stage fills to household counts only.
+FNS average monthly persons is a weight-calibration target (``snap_persons``,
+microcosm#1843) over the SNAP-unit members of these units, so it moves weight
+between taker units rather than choosing them.
 
 Two deliberate carry-overs from the Medicaid stage:
 

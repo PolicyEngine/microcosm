@@ -212,8 +212,9 @@ def test_parity_resources_and_generator_restate_the_pin() -> None:
     assert feed_families["feed"] == generator.DEFAULT_FEED_NAME
     assert manifest["reference"]["feed"] == generator.DEFAULT_FEED_NAME
     assert generator.DEFAULT_FEED_PATH.name == generator.DEFAULT_FEED_NAME
-    assert manifest["reference"]["compiled_families"] == "32"
-    assert manifest["reference"]["reviewed_exclusions"] == "64"
+    # The two FNS persons families compile since microcosm#1843.
+    assert manifest["reference"]["compiled_families"] == "34"
+    assert manifest["reference"]["reviewed_exclusions"] == "62"
 
 
 #: The dimension values the pinned feed labels more than one way, as the

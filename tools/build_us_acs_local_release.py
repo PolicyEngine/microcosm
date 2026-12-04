@@ -7594,7 +7594,9 @@ def do_finalize(args) -> None:
             key = "population_state"
         elif name.startswith("pop_cd"):
             key = "population_cd"
-        elif name.startswith("usda_snap") and "average_monthly_households" in name:
+        elif name.startswith("usda_snap") and (
+            "average_monthly_households" in name or "average_monthly_persons" in name
+        ):
             key = "snap_caseloads"
         elif name.startswith("usda_snap"):
             key = "snap_benefits"
