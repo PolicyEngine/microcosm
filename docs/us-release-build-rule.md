@@ -74,10 +74,33 @@ A US national build and its certification are two steps (microcosm#1585 item
 - **Certification** (`tools/certify_us_national_build.py <out>`) runs from the
   record: the reform-coverage smoke, reform validation, demographics and the
   holdouts on the written H5, then source coverage and take-up participation,
-  then both manifests. It needs the build's directory, a checkout of the
-  build's commit (or of a later commit, as below), the packages the build ran
-  on and, where the build staged, its staging credential; it needs none of the
-  build's raw inputs.
+  then a comparison with a build of the national release, then both
+  manifests. It needs the build's directory, a checkout of the build's commit
+  (or of a later commit, as below), the packages the build ran on, the feed
+  the build was calibrated with and, where the build staged, its staging
+  credential; it needs none of the build's other raw inputs.
+- **The comparison.** Certification scores the build and a build of the
+  national release on the target registry compiled from the build's feed with
+  its target-period options (`age_targets`, `allow_unaged_dollar_targets`),
+  with `tools/score_us_release_head_to_head.py`. Every compiled target is
+  scored, including any the build's `--target-surface` left out of
+  calibration, but not FSA's student loan targets, which only a
+  `--scf-education-debt` build compiles: the scoring tool takes no option that
+  adds or removes targets. It runs on the shared worker pool with the
+  post-export checks' settings and reports each build's weighted loss and how
+  many targets each fits more closely. The build it compares with is the national
+  release's current build when certification starts, or any listed build that
+  is not withdrawn, named with `--reference-build <build>`, at either tier;
+  never the build being certified. The feed is the path the build recorded,
+  or `--ledger-facts <feed>`, refused unless its facts have the SHA-256 the
+  build recorded. The comparison sets no threshold. Both manifests' `certification`
+  block records it (`comparison`: the build compared with, how it was chosen,
+  the scorecard's digest and the losses), and the scorecard is
+  `us_certification_comparison.json` in the release directory. A failure to
+  download, check or score stops certification before the manifests, and is
+  not added to `certification_failures.json`. The scorecard is kept in
+  `<out>/certification_comparison/`, and a rerun reuses it when it scored the
+  same two builds, feed, crosswalk and target options at the same commit.
 - **The tier** (microcosm#1585 item 11). A build is just a build, with no
   tier: its ID never carries the `-evidence-` segment, and it records every
   release-gate failure and writes its H5 and record. Certification chooses the

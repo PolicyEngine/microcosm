@@ -1220,6 +1220,7 @@ def _score_chunks_parallel(
     maximum_microsim_batch_size: int | None,
     workers: int,
     worker_max_slices: int | None = None,
+    worker_memory_cap_bytes: int | None = None,
 ) -> Iterator[ScoredChunk]:
     """Stream (chunk, slice) tasks through one shared worker pool per artifact.
 
@@ -1263,7 +1264,11 @@ def _score_chunks_parallel(
     # At most 2 * workers slices run or wait with a result, which bounds the
     # results held here even if an early slice stalls.
     with WorkerPool(
-        WorkerPoolSettings(workers=workers, max_units_per_worker=worker_max_slices),
+        WorkerPoolSettings(
+            workers=workers,
+            memory_cap_bytes=worker_memory_cap_bytes,
+            max_units_per_worker=worker_max_slices,
+        ),
         initializer=_initialize_slice_worker,
         initargs=(
             base_frame,
@@ -1857,8 +1862,14 @@ def score_loaded_artifact(
     maximum_microsim_batch_size: int | None,
     workers: int = 1,
     worker_max_slices: int | None = None,
+    worker_memory_cap_bytes: int | None = None,
 ) -> tuple[dict[str, object], tuple[tuple[str, str, str], ...]]:
-    """Run the common scoring path for one already-normalized artifact."""
+    """Run the common scoring path for one already-normalized artifact.
+
+    ``worker_memory_cap_bytes`` stops and reruns a spawned worker whose memory
+    goes over it, as the shared pool does (``WorkerPoolSettings``); it applies
+    only when slices are scored in spawned workers.
+    """
 
     if workers < 1:
         raise ValueError("workers must be at least 1.")
@@ -1896,6 +1907,7 @@ def score_loaded_artifact(
             maximum_microsim_batch_size=maximum_microsim_batch_size,
             workers=workers,
             worker_max_slices=worker_max_slices,
+            worker_memory_cap_bytes=worker_memory_cap_bytes,
         )
         if workers > 1 or worker_max_slices is not None
         else None
@@ -2177,8 +2189,13 @@ def score_head_to_head(
     candidate_worker_identity_attestation: Path | None = None,
     workers: int = 1,
     worker_max_slices: int | None = None,
+    worker_memory_cap_bytes: int | None = None,
 ) -> dict[str, object]:
-    """Compile once, then score incumbent and optional candidate sequentially."""
+    """Compile once, then score incumbent and optional candidate sequentially.
+
+    ``worker_memory_cap_bytes`` is each spawned worker's memory cap (see
+    :func:`score_loaded_artifact`).
+    """
 
     if workers < 1:
         raise ValueError("workers must be at least 1.")
@@ -2227,6 +2244,7 @@ def score_head_to_head(
             maximum_microsim_batch_size=maximum_microsim_batch_size,
             workers=workers,
             worker_max_slices=worker_max_slices,
+            worker_memory_cap_bytes=worker_memory_cap_bytes,
         )
         artifacts[name] = artifact_payload
         contracts[name] = contract

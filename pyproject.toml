@@ -51,14 +51,16 @@ ignore = ["E501"]
 # listing of the repository (its parent and annual base checks, and its
 # refusal of any latest*.json pointer file in the repository), a UK
 # national build's reference build and releases.json (run_uk_cut.py also
-# fetches its build inputs), the policyengine.py certification, the US
-# recertification and the quick-start notebook. release.py's Hub error checks
+# fetches its build inputs), the build a US certification compares with and
+# releases.json, the policyengine.py certification, the US recertification
+# and the quick-start notebook. release.py's Hub error checks
 # (missing_on_hub, never_cached_offline), which the loader's releases.json
 # read uses, also import it.
 "packages/microcosm-data/src/microcosm/data/loader.py" = ["TID251"]
 "packages/microcosm-data/src/microcosm/data/release.py" = ["TID251"]
 "packages/microcosm-build/src/microcosm/build/release_publication.py" = ["TID251"]
 "packages/microcosm-build/src/microcosm/build/uk_runtime/cut_reference.py" = ["TID251"]
+"packages/microcosm-build/src/microcosm/build/us_runtime/certification_comparison.py" = ["TID251"]
 "tools/run_uk_cut.py" = ["TID251"]
 "tools/certify_uk_cut_in_policyengine_py.py" = ["TID251"]
 "tools/build_us_compatibility_recertification.py" = ["TID251"]

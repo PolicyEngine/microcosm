@@ -304,6 +304,18 @@ from microcosm.build.us_runtime.block_location import (
     POPULACE_LOCATION_RULE_ATTR,
     POPULACE_LOCATION_SEED_ATTR,
 )
+from microcosm.build.us_runtime.certification_comparison import (
+    US_CERTIFICATION_COMPARISON_DIRECTORY,
+    US_CERTIFICATION_COMPARISON_FILE,
+    US_CERTIFICATION_COMPARISON_STEM,
+    USComparisonBuild,
+    checked_crosswalk,
+    checked_feed_facts,
+    comparison_summary,
+    resolve_us_comparison_build,
+    reusable_scorecard,
+    scorecard_identity,
+)
 from microcosm.build.us_runtime.chronicle_feed import (
     USChronicleFeed,
     load_us_chronicle_feed,
@@ -14139,6 +14151,20 @@ def _build_manifests(
                 if (release_dir / "us_population_structure_holdout.json").exists()
                 else {}
             ),
+            # The scorecard of certification's comparison with a build of
+            # the national release, which the certification block names.
+            **(
+                {
+                    "us_certification_comparison": _artifact_entry(
+                        US_CERTIFICATION_COMPARISON_FILE,
+                        _sha256(release_dir / US_CERTIFICATION_COMPARISON_FILE),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / US_CERTIFICATION_COMPARISON_FILE).exists()
+                else {}
+            ),
             **(
                 {
                     "reform_validation": _artifact_entry(
@@ -16071,15 +16097,21 @@ US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: dropped the tier: a build has no release, no ``evidence_release`` setting
 #: and no owner patterns, and its own directory is ``layout.build_dir``; it
 #: lists the failures of the written H5's own checks apart, as
-#: ``artifact_integrity_failures`` (microcosm#1585 item 11). A record of
-#: another schema is certified with the code that built it.
-US_BUILD_RECORD_SCHEMA_VERSION = 3
-#: The options of the build that its post-export checks read. Certification
-#: takes them from the record, never from its own command line, so a build is
-#: certified exactly as it was configured. The tier is certification's own
-#: option.
+#: ``artifact_integrity_failures`` (microcosm#1585 item 11). Schema 4 added
+#: what certification needs to compile the build's target registry again for
+#: its comparison with a build of the national release: the target options
+#: ``age_targets`` and ``allow_unaged_dollar_targets`` among the settings, and
+#: the feed's path (``ledger_facts_path``). A record of another schema is
+#: certified with the code that built it.
+US_BUILD_RECORD_SCHEMA_VERSION = 4
+#: The options of the build that its post-export checks and its comparison
+#: with a build of the national release read. Certification takes them from
+#: the record, never from its own command line, so a build is certified
+#: exactly as it was configured. The tier is certification's own option.
 US_BUILD_RECORD_SETTINGS = (
+    "age_targets",
     "allow_reform_coverage_smoke_failures",
+    "allow_unaged_dollar_targets",
     "maximum_microsim_batch_size",
     "scf_education_debt",
     "skip_demographics",
@@ -16261,6 +16293,7 @@ def _us_build_record(
     staging: Mapping[str, object],
     staging_settings: Mapping[str, object],
     stage_resource_use: Sequence[Mapping[str, object]] = (),
+    ledger_facts_path: str | None = None,
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -16270,7 +16303,9 @@ def _us_build_record(
     receipts that ride the manifests. The files themselves are pinned by
     digest: the H5, the calibration weights, the diagnostics and every other
     file of the build that certification reads
-    (:func:`_us_build_files_certification_reads`).
+    (:func:`_us_build_files_certification_reads`). ``ledger_facts_path`` is
+    where the feed was, which certification reads again, held to the feed's
+    recorded SHA-256, to compile the registry its comparison scores on.
     """
 
     if set(gates) != set(US_BUILD_RECORD_GATES):
@@ -16329,6 +16364,7 @@ def _us_build_record(
             for role, path in files.items()
         },
         "settings": {name: getattr(args, name) for name in US_BUILD_RECORD_SETTINGS},
+        "ledger_facts_path": ledger_facts_path,
         "terminal_gate_failures": list(terminal_gate_failures),
         # The ones the written H5 failed in its own checks, which no tier
         # certifies; each is also among terminal_gate_failures.
@@ -16463,6 +16499,7 @@ class _USBuildRecord:
         self.calibration_key = str(layout["calibration_key"])
         self.calibration_filename = str(layout["calibration_filename"])
         self.settings = dict(payload["settings"])
+        self.ledger_facts_path = payload["ledger_facts_path"]
         self.terminal_gate_failures = tuple(
             str(line) for line in payload["terminal_gate_failures"]
         )
@@ -16615,6 +16652,7 @@ US_CERTIFICATION_OUTPUT_FILES = (
     "us_take_up_participation.json",
     "us_medicaid_take_up.json",
     "us_snap_state_take_up.json",
+    US_CERTIFICATION_COMPARISON_FILE,
     "build_manifest.json",
 )
 
@@ -16695,6 +16733,27 @@ def _certify_parser() -> argparse.ArgumentParser:
         help=(
             "Local root for the certification's version 2 staging run files, "
             "which go to <dir>/runs/<run id>/. Defaults to <build_dir>/staging."
+        ),
+    )
+    parser.add_argument(
+        "--ledger-facts",
+        type=Path,
+        help=(
+            "The feed the build was calibrated with: a Ledger consumer "
+            "artifact directory or a bare consumer_facts.jsonl file. "
+            "Certification compiles the build's target registry from it again "
+            "to score the build against a build of the national release, and "
+            "refuses a feed whose facts do not have the SHA-256 the build "
+            "recorded. Defaults to the path the build read it from."
+        ),
+    )
+    parser.add_argument(
+        "--reference-build",
+        help=(
+            f"The build of {US_NATIONAL_RELEASE_ID} to score this build "
+            "against, instead of the release's current build: any build the "
+            "Hub's releases.json lists that is not withdrawn. Recorded as "
+            "pinned in the manifests' certification block."
         ),
     )
     return parser
@@ -16919,9 +16978,14 @@ class _Certification:
     """What certification chose and where it runs (microcosm#1585 item 11).
 
     The tier and its owner patterns; the release directory it places the
-    build in and the ID it publishes the build under; and the commit it
-    certifies at, with the paths changed since the build's. (A plain class,
-    for the reason :class:`_RecordedCalibrationResult` gives.)
+    build in and the ID it publishes the build under; the commit it
+    certifies at, with the paths changed since the build's; and what its
+    comparison with a build of the national release reads: the feed
+    (``--ledger-facts``, else the path the build recorded) and the build to
+    compare with (``--reference-build``, else the release's current build).
+    ``comparison`` is the comparison's record once it is scored, which both
+    manifests carry. (A plain class, for the reason
+    :class:`_RecordedCalibrationResult` gives.)
     """
 
     def __init__(
@@ -16935,6 +16999,8 @@ class _Certification:
         build: str,
         commit: str,
         changed_since_build: Sequence[str],
+        ledger_facts: Path | None = None,
+        reference_build: str | None = None,
     ) -> None:
         self.evidence_release = bool(evidence_release)
         self.owner_patterns = tuple(owner_patterns)
@@ -16944,13 +17010,17 @@ class _Certification:
         self.build = build
         self.commit = commit
         self.changed_since_build = tuple(changed_since_build)
+        self.ledger_facts = ledger_facts
+        self.reference_build = reference_build
+        self.comparison: dict[str, object] | None = None
 
     def manifest_block(self, record: _USBuildRecord) -> dict[str, object]:
         """Both manifests' ``certification`` block, beside the build's ``code``.
 
         The manifests' ``code`` is the build's commit, as the release
         contract reads it; this records the commit that certified it, what
-        changed between the two, the tier, and the record certified.
+        changed between the two, the tier, the record certified and, once
+        scored, the comparison with a build of the national release.
         """
 
         block: dict[str, object] = {
@@ -16978,6 +17048,8 @@ class _Certification:
                 },
                 "per_run_file_sha256": self.owners_file_sha256,
             }
+        if self.comparison is not None:
+            block["comparison"] = self.comparison
         return block
 
 
@@ -17048,7 +17120,11 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
     worktree (the build directory aside), with the packages the build was
     built with, so the checks and the manifests are the build's own code and
     score the H5 on the versions its manifests name. A build certified at
-    either tier is refused: a certified build is never changed.
+    either tier is refused: a certified build is never changed. Before the
+    manifests, certification scores the build against a build of the
+    national release (its current build, or ``--reference-build``) on the
+    build's own target registry, and both manifests record the comparison
+    (:func:`_score_against_comparison_build`).
     Certification opens its own staging run where the build staged
     (:func:`_certify_progress`) and marks it failed if it does not finish.
     A SIGTERM is recorded as a termination, as in :func:`main`, and the
@@ -17164,6 +17240,8 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         ),
         commit=head,
         changed_since_build=changed_since_build,
+        ledger_facts=args.ledger_facts,
+        reference_build=args.reference_build,
     )
     _place_build_for_certification(record, certification.release_dir)
     run_id = args.staging_run_id or (
@@ -21711,6 +21789,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "repo_id": args.staging_repo_id or None,
             },
             stage_resource_use=_ACTIVE_EMITTER.completed_stage_resource_use(),
+            ledger_facts_path=str(Path(args.ledger_facts).expanduser().resolve()),
         ),
     )
     # The record pins the H5 now, so the build is complete.
@@ -21808,6 +21887,195 @@ def _certified_stage_resource_use(
     return stage_resource_use_block([*record.stage_resource_use, *certification_stages])
 
 
+class _PreparedComparison:
+    """The comparison with a build of the national release, ready to score.
+
+    ``build`` is the build compared with and ``dataset`` its downloaded H5;
+    ``ledger_facts`` and ``crosswalk`` are the inputs the build compiled its
+    targets from, each held to the digest the build recorded; ``settings``
+    are the build's target-period options and batch size. (A plain class, for the
+    reason :class:`_RecordedCalibrationResult` gives.)
+    """
+
+    def __init__(
+        self,
+        *,
+        build: USComparisonBuild,
+        dataset: Path,
+        ledger_facts: Path,
+        crosswalk: Path,
+        settings: Mapping[str, object],
+    ) -> None:
+        self.build = build
+        self.dataset = Path(dataset)
+        self.ledger_facts = Path(ledger_facts)
+        self.crosswalk = Path(crosswalk)
+        self.settings = dict(settings)
+
+
+def _prepare_certification_comparison(
+    record: _USBuildRecord, certification: _Certification
+) -> _PreparedComparison:
+    """Check the comparison's inputs and download the build it compares with.
+
+    The feed (``--ledger-facts``, else the path the build recorded) and the
+    congressional-district crosswalk must have the digests the build
+    recorded, so the comparison compiles its registry from the build's
+    inputs, with the build's target-period options. The build compared with is the national
+    release's current build, or the listed build ``--reference-build`` names,
+    never the build being certified
+    (:mod:`microcosm.build.us_runtime.certification_comparison`).
+    """
+
+    feed = certification.ledger_facts or record.ledger_facts_path
+    if feed is None:
+        raise RuntimeError(
+            f"Build {record.build} recorded no feed path; pass the feed it was "
+            "built with by --ledger-facts."
+        )
+    ledger_facts = checked_feed_facts(
+        Path(feed),
+        facts_sha256=str(record.manifest_inputs["ledger_artifact"]["facts_sha256"]),
+    )
+    crosswalk = checked_crosswalk(
+        record.source_coverage["congressional_district_vintage_crosswalk"],
+        default=default_congressional_district_vintage_crosswalk_path(),
+    )
+    dataset, build = resolve_us_comparison_build(
+        candidate_build=record.build,
+        candidate_sha256=str(record.payload["files"]["dataset"]["sha256"]),
+        build=certification.reference_build,
+    )
+    print(
+        f"Certification compares {record.build} with {build.release}@{build.build} "
+        f"({build.selection} build, H5 SHA-256 {build.sha256}).",
+        flush=True,
+    )
+    settings = record.settings
+    return _PreparedComparison(
+        build=build,
+        dataset=dataset,
+        ledger_facts=ledger_facts,
+        crosswalk=crosswalk,
+        settings={
+            "age_targets": bool(settings["age_targets"]),
+            "allow_unaged_dollar_targets": bool(
+                settings["allow_unaged_dollar_targets"]
+            ),
+            "maximum_microsim_batch_size": settings["maximum_microsim_batch_size"],
+        },
+    )
+
+
+def _comparison_worker_options(
+    post_export_pooling: _PostExportPooling | None,
+) -> dict[str, int | None]:
+    """The scoring tool's worker options under certification's pool settings:
+    its worker count, each worker's memory cap and replacement interval;
+    one process when certification scores serially."""
+
+    if post_export_pooling is None:
+        return {"workers": 1}
+    settings = post_export_pooling.settings
+    return {
+        "workers": settings.workers,
+        "worker_max_slices": settings.max_units_per_worker,
+        "worker_memory_cap_bytes": settings.memory_cap_bytes,
+    }
+
+
+def _head_to_head_scorer():
+    """``tools/score_us_release_head_to_head.py``, imported when certification
+    scores its comparison: it imports this module by name, so it is read
+    only here."""
+
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import score_us_release_head_to_head
+
+    return score_us_release_head_to_head
+
+
+def _score_against_comparison_build(
+    record: _USBuildRecord,
+    comparison: _PreparedComparison,
+    *,
+    certification: _Certification,
+    post_export_pooling: _PostExportPooling | None,
+    telemetry: _BuildProgress | None,
+) -> dict[str, object]:
+    """Score the build and the comparison build on the build's registry.
+
+    Runs ``tools/score_us_release_head_to_head.py``'s scoring, the build as
+    its candidate and the comparison build as its incumbent, on the shared
+    worker pool with certification's settings, and keeps the scorecard under
+    the build's ``--out`` (:data:`US_CERTIFICATION_COMPARISON_DIRECTORY`). A
+    rerun reuses a kept scorecard that scored the same two H5s, feed,
+    crosswalk and target options at this commit. The scorecard is copied
+    into the release directory, which both manifests declare, and the
+    returned record, the certification block's ``comparison``, names the
+    build compared with, the scorecard's digest and its losses.
+    """
+
+    if telemetry is not None:
+        telemetry.stage(
+            "comparison",
+            message=(
+                f"Scoring the build against {comparison.build.release}@"
+                f"{comparison.build.build}."
+            ),
+        )
+    settings = comparison.settings
+    expected = {
+        "candidate_sha256": str(record.payload["files"]["dataset"]["sha256"]),
+        "incumbent_sha256": comparison.build.sha256,
+        "ledger_facts_sha256": str(
+            record.manifest_inputs["ledger_artifact"]["facts_sha256"]
+        ),
+        "crosswalk_sha256": str(
+            record.source_coverage["congressional_district_vintage_crosswalk"]["sha256"]
+        ),
+        "age_targets": settings["age_targets"],
+        "allow_unaged_dollar_targets": settings["allow_unaged_dollar_targets"],
+        "microcosm_commit": certification.commit,
+    }
+    kept = record.release_root / US_CERTIFICATION_COMPARISON_DIRECTORY
+    scorecard = kept / US_CERTIFICATION_COMPARISON_FILE
+    payload = reusable_scorecard(scorecard, expected=expected)
+    if payload is not None:
+        print(f"Reusing the comparison scored earlier, {scorecard}.", flush=True)
+    else:
+        scorer = _head_to_head_scorer()
+        payload = scorer.score_head_to_head(
+            incumbent=comparison.dataset,
+            candidate=record.artifact_root / record.dataset_filename,
+            ledger_facts=comparison.ledger_facts,
+            age_targets=settings["age_targets"],
+            allow_unaged_dollar_targets=settings["allow_unaged_dollar_targets"],
+            congressional_district_vintage_crosswalk=comparison.crosswalk,
+            maximum_microsim_batch_size=settings["maximum_microsim_batch_size"],
+            **_comparison_worker_options(post_export_pooling),
+        )
+        scored = scorecard_identity(payload)
+        if scored != expected:
+            raise RuntimeError(
+                "The comparison scored other inputs than certification "
+                f"checked: expected {expected}, scored {scored}."
+            )
+        scorer.write_scorecard(payload, kept / US_CERTIFICATION_COMPARISON_STEM)
+    copied = certification.release_dir / US_CERTIFICATION_COMPARISON_FILE
+    shutil.copyfile(scorecard, copied)
+    return {
+        "comparison_build": comparison.build.record(),
+        "scorecard": {
+            "path": US_CERTIFICATION_COMPARISON_FILE,
+            "sha256": _sha256(copied),
+        },
+        "summary": comparison_summary(payload),
+    }
+
+
 def _certify_us_build(
     record: _USBuildRecord,
     *,
@@ -21897,6 +22165,11 @@ def _certify_us_build(
     fsa_target_receipt = source_coverage["fsa_student_loan_target_receipt"]
     medicaid_take_up_diagnostics = record.take_up["medicaid"]
     snap_state_take_up_diagnostics = record.take_up["snap_state"]
+    # The comparison with a build of the national release is scored last,
+    # but its inputs are checked and the build it compares with downloaded
+    # first, so a missing feed or build stops certification before hours of
+    # scoring.
+    comparison = _prepare_certification_comparison(record, certification)
     # Route A remediation (microcosm#956): every post-export stage below (the
     # smoke, reform validation, demographics) scores THIS file through one
     # household-batched scorer instead of one whole-pool Microsimulation each.
@@ -22258,9 +22531,6 @@ def _certify_us_build(
             "us_snap_state_take_up",
             release_dir / "us_snap_state_take_up.json",
         )
-        telemetry.stage("manifests", message="Writing release manifests.")
-    timing["certify_seconds"] = time.perf_counter() - certify_started
-    timing["total_build_seconds"] = timing["build_seconds"] + timing["certify_seconds"]
     evidence_known_failures = None
     if args.evidence_release:
         if not terminal_gate_failures:
@@ -22274,6 +22544,19 @@ def _certify_us_build(
         evidence_known_failures = _evidence_known_failures(
             terminal_gate_failures, evidence_failure_owner_patterns
         )
+    # After every check, so a build any check refuses is never scored; a
+    # failure here stops certification before the manifests.
+    certification.comparison = _score_against_comparison_build(
+        record,
+        comparison,
+        certification=certification,
+        post_export_pooling=post_export_pooling,
+        telemetry=telemetry,
+    )
+    if telemetry is not None:
+        telemetry.stage("manifests", message="Writing release manifests.")
+    timing["certify_seconds"] = time.perf_counter() - certify_started
+    timing["total_build_seconds"] = timing["build_seconds"] + timing["certify_seconds"]
     _build_manifests(
         release_id=release_id,
         release_dir=release_dir,
