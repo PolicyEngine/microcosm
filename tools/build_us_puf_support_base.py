@@ -465,8 +465,11 @@ ALL_STAGE_NAMES = (*STAGE_NAMES, HOUSEHOLD_LOCATION_STAGE_NAME)
 #: handed over keeps its columns' memory layout, where a checkpoint read
 #: gives contiguous arrays. pandas 3 copies a column into new, contiguous
 #: memory when it builds a table unless given ``copy=False``, and a review
-#: of the 16 steps' code found no table built that way, so this is not
-#: checked.
+#: of the 16 steps' code found no table built that way. The
+#: capital-gain-distributions step builds its result from shallow copies of
+#: its input's tables (``Frame.with_columns``), so it keeps the layout of a
+#: frame built by the step before it, whose columns are contiguous. So this
+#: is not checked.
 ONE_PROCESS_STEPS = PIPELINE_STEPS[
     PIPELINE_STEPS.index(PUF_CAPITAL_GAINS_TAIL_STAGE_NAME) : (
         PIPELINE_STEPS.index("education_inputs_post_clone") + 1
@@ -4564,8 +4567,9 @@ def _capital_gain_distributions_stage(
             f"{CAPITAL_GAIN_DISTRIBUTIONS_STAGE_NAME!r} read_table contract "
             "must name its tax_unit table and weight."
         )
-    # run_source_stage reads its tables only through a deep copy of its own,
-    # so a shallow copy is enough to keep the weight column off ``staged``.
+    # Adding the weight column to a shallow copy leaves ``staged`` unchanged,
+    # and run_source_stage reads its tables only through a deep copy of its
+    # own, so its operations cannot write into ``staged`` either.
     stage_data = staged.table(stage.grain).copy(deep=False)
     stage_data[weight_column] = frame.resolve_weights(stage.grain).values
     source_output = run_source_stage(
