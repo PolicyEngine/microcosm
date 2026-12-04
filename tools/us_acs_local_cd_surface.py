@@ -989,6 +989,36 @@ class SparseTargetAssembler:
         self._cols.append(coo.col.astype(np.int32))
         self._data.append(coo.data.astype(np.float32))
 
+    def parts(
+        self,
+    ) -> tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...], tuple[np.ndarray, ...]]:
+        """The row, column and value arrays added so far, in the order added.
+
+        A pool worker returns its chunk's parts, and the materialize process
+        adds them (:meth:`add_parts`) in chunk order, so its matrix is built
+        from the same arrays in the same order as a serial run's.
+        """
+
+        return tuple(self._rows), tuple(self._cols), tuple(self._data)
+
+    def add_parts(
+        self,
+        parts: tuple[
+            tuple[np.ndarray, ...], tuple[np.ndarray, ...], tuple[np.ndarray, ...]
+        ],
+    ) -> None:
+        """Add another assembler's :meth:`parts` after what this one holds."""
+
+        rows, cols, data = parts
+        if not len(rows) == len(cols) == len(data):
+            raise ValueError(
+                f"Assembler parts hold {len(rows)} row, {len(cols)} column and "
+                f"{len(data)} value arrays; they must be equal in number."
+            )
+        self._rows.extend(rows)
+        self._cols.extend(cols)
+        self._data.extend(data)
+
     def to_csr(self) -> sparse.csr_array:
         if self._data:
             rows = np.concatenate(self._rows)

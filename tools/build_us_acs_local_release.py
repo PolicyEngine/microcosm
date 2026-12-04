@@ -147,10 +147,12 @@ if __name__ == "__main__":
     set_build_thread_environment(capped_default_count=release_default_thread_count())
 
 import argparse
+import dataclasses
 import functools
 import gc
 import hashlib
 import json
+import os
 import resource
 import shutil
 import subprocess
@@ -1465,7 +1467,8 @@ class MaterializedSurface:
         self.chunk_stats = chunk_stats
         #: Direct-vs-carrier evidence from the first chunk (district rows).
         self.carrier_check = carrier_check
-        #: Placeholder: how the chunks ran.
+        #: How the chunks ran: the worker plan's record and, for a pooled
+        #: run, the pool's report; ``None`` when no plan was given.
         self.workers = workers
 
     @property
@@ -1557,6 +1560,601 @@ def _household_codes(release_tool, households, column: str) -> np.ndarray:
     )
 
 
+#: The SHA-256 of the bytes this tool runs. A materialize pool worker loads
+#: the tool itself and refuses one whose bytes differ
+#: (``local_materialize_pool.local_release_tool``).
+_LOCAL_TOOL_SHA256 = (
+    globals().get("__loaded_sha256__")
+    or hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+)
+
+
+def _different_measure_set(chunk_index: int, compiled, expected) -> str:
+    return (
+        f"chunk {chunk_index} compiled a different measure set "
+        f"({len(compiled)} vs {len(expected)}); refusing to assemble."
+    )
+
+
+def _materialize_chunk(
+    release_tool,
+    plan,
+    chunk,
+    *,
+    batch: int,
+    refuse_population_aggregates,
+    expected_compiled_names=None,
+):
+    """Run one prepared household chunk through the engine.
+
+    Returns what the chunk adds to the target matrix and to the checks
+    (``LocalMaterializeChunkResult``), the same in the materialize process (a
+    serial run) and in a pool worker. The chunk's own district rows are
+    compared with their state parents' columns, and chunk 0 also compares one
+    directly materialized district row per carrier with the row stored from
+    its carrier.
+
+    ``expected_compiled_names``, chunk 0's compiled targets, refuses a later
+    chunk of a serial run that compiled others before its matrix entries are
+    built; a pooled run compares them as the results come back.
+    """
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        LocalMaterializeChunkResult,
+    )
+
+    started = time.time()
+    chunk_index, low = chunk.chunk_index, chunk.low
+    n_chunk = len(chunk.household_ids)
+    sub_frame = chunk.frame
+    chunk_households = sub_frame.table("household")
+    state_codes = district_codes = None
+    if plan.split:
+        state_codes = _household_codes(release_tool, chunk_households, "state_fips")
+        district_codes = _household_codes(
+            release_tool, chunk_households, "congressional_district_geoid"
+        )
+    check_specs = (
+        cd_surface.carrier_check_specs(plan, district_codes)
+        if chunk_index == 0 and plan.split
+        else ()
+    )
+    target_frame, compiled_registry, _ = release_tool._materialize_target_frame(
+        sub_frame,
+        plan.engine_specs + check_specs,
+        maximum_microsim_batch_size=batch,
+        refuse_population_aggregates=refuse_population_aggregates,
+    )
+    compiled = {spec.name for spec in compiled_registry.specs}
+    compiled_names = frozenset(compiled - {spec.name for spec in check_specs})
+    if (
+        expected_compiled_names is not None
+        and compiled_names != expected_compiled_names
+    ):
+        raise RuntimeError(
+            _different_measure_set(chunk_index, compiled_names, expected_compiled_names)
+        )
+    target_households = target_frame.table("household")
+    got_ids = target_households["household_id"].to_numpy()
+    if len(got_ids) != n_chunk or not np.array_equal(got_ids, chunk.household_ids):
+        raise RuntimeError(
+            f"chunk {chunk_index} household order/id mismatch; refusing to assemble."
+        )
+    assembler = cd_surface.SparseTargetAssembler(plan.n_rows, low + n_chunk)
+    for index, measure in plan.direct_rows:
+        if plan.declared[index].name in compiled_names:
+            assembler.add_column(
+                index,
+                low,
+                target_households[measure].to_numpy(dtype=np.float64),
+                name=plan.declared[index].name,
+            )
+    rows_without_parent_check = None
+    parent_check_counts: dict[str, int] = {}
+    direct_check = None
+    if plan.split:
+        by_name = {spec.name: spec for spec in plan.declared}
+        carriers = {
+            carrier: target_households[carrier].to_numpy(dtype=np.float64)
+            for carrier in sorted(set(plan.carrier_of.values()))
+            if carrier in compiled_names
+        }
+        split = tuple(row for row in plan.split if row[3] in carriers)
+        index_of = {spec.name: index for index, spec in enumerate(plan.declared)}
+        captured = cd_surface.split_carriers_into(
+            assembler,
+            cd_surface.CarrierPlan(
+                declared=plan.declared,
+                engine_specs=plan.engine_specs,
+                direct_rows=plan.direct_rows,
+                split=split,
+                carrier_of=plan.carrier_of,
+            ),
+            carriers,
+            low=low,
+            state_codes=state_codes,
+            district_codes=district_codes,
+            capture=frozenset(index for index, *_rest in split),
+        )
+        parents, unchecked = cd_surface.district_row_parents(plan, compiled_names)
+        rows_without_parent_check = len(unchecked)
+        _check_district_rows_against_parents(
+            parents,
+            captured,
+            target_households,
+            {name: by_name[name].measure for name, _strict in parents.values()},
+            n_chunk=n_chunk,
+            tally=parent_check_counts,
+        )
+        if check_specs:
+            checked = []
+            for spec in check_specs:
+                carrier = plan.carrier_of[spec.name]
+                if spec.name not in compiled or carrier not in carriers:
+                    raise RuntimeError(
+                        f"carrier check spec {spec.name} or its carrier "
+                        f"{carrier} did not materialize."
+                    )
+                direct = target_households[spec.measure].to_numpy(dtype=np.float64)
+                positions, values = captured[index_of[spec.name]]
+                stored = np.zeros(n_chunk, dtype=np.float32)
+                stored[positions] = values
+                if not np.array_equal(stored, direct.astype(np.float32)):
+                    differing = int((stored != direct.astype(np.float32)).sum())
+                    raise RuntimeError(
+                        f"District row {spec.name} materialized directly "
+                        "differs from the row stored from its carrier "
+                        f"({differing} household(s)); the carrier split is "
+                        "not exact for this surface."
+                    )
+                checked.append(
+                    {
+                        "target": spec.name,
+                        "carrier": carrier,
+                        "nonzero_households": int(np.count_nonzero(direct)),
+                    }
+                )
+            direct_check = {
+                "carriers": len(carriers),
+                "checked_district_rows": len(checked),
+                "checked_nonzero_households": sum(
+                    entry["nonzero_households"] for entry in checked
+                ),
+                "compared": "stored CSR row vs direct materialization",
+                "all_equal": True,
+                "checked": checked,
+            }
+    matrix_parts = assembler.parts()
+    del target_frame, compiled_registry, target_households, sub_frame, assembler
+    return LocalMaterializeChunkResult(
+        chunk_index=chunk_index,
+        households=n_chunk,
+        compiled_names=compiled_names,
+        matrix_parts=matrix_parts,
+        rows_without_parent_check=rows_without_parent_check,
+        parent_check_counts=parent_check_counts,
+        direct_check=direct_check,
+        wall_seconds=time.time() - started,
+        worker_pid=os.getpid(),
+        footprint_bytes=None,
+    )
+
+
+class _ChunkAssembly:
+    """The materialize process's side of the chunks: adds each chunk's matrix
+    entries and check counts in chunk order, as a serial run always has."""
+
+    def __init__(self, plan, n_households: int, n_chunks: int) -> None:
+        self.plan = plan
+        self.n_chunks = n_chunks
+        self.assembler = cd_surface.SparseTargetAssembler(plan.n_rows, n_households)
+        self.compiled_names = None
+        self.carrier_check: dict[str, object] = {"district_rows": len(plan.split)}
+        self.chunk_stats: list[dict[str, object]] = []
+
+    def add(self, result, stat: dict[str, object]) -> None:
+        if self.compiled_names is None:
+            self.compiled_names = result.compiled_names
+        elif result.compiled_names != self.compiled_names:
+            raise RuntimeError(
+                _different_measure_set(
+                    result.chunk_index, result.compiled_names, self.compiled_names
+                )
+            )
+        self.assembler.add_parts(result.matrix_parts)
+        if result.rows_without_parent_check is not None:
+            self.carrier_check.setdefault(
+                "rows_without_parent_check", result.rows_without_parent_check
+            )
+        for key, value in result.parent_check_counts.items():
+            self.carrier_check[key] = self.carrier_check.get(key, 0) + value
+        if result.direct_check is not None:
+            self.carrier_check.update(result.direct_check)
+        self.chunk_stats.append(stat)
+        log(
+            f"materialize chunk {result.chunk_index + 1}/{self.n_chunks}: "
+            f"{stat['wall_s']}s"
+        )
+
+    def surface(self, workers) -> MaterializedSurface:
+        plan, compiled_names = self.plan, self.compiled_names
+        by_name = {spec.name: spec for spec in plan.declared}
+        matrix = self.assembler.to_csr()
+        keep = [
+            index
+            for index, spec in enumerate(plan.declared)
+            if spec.name in compiled_names
+            or plan.carrier_of.get(spec.name) in (compiled_names or set())
+        ]
+        compiled_specs = [by_name[plan.declared[index].name] for index in keep]
+        if len(keep) != plan.n_rows:
+            matrix = sparse_rows(matrix, keep)
+        return MaterializedSurface(
+            matrix, compiled_specs, self.chunk_stats, self.carrier_check, workers
+        )
+
+
+def _household_chunk(
+    projected, household_ids, person_position, chunk_index, low, hh_chunk
+):
+    """Chunk ``chunk_index``: the households from position ``low``, with their
+    persons and groups."""
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        LocalMaterializeChunk,
+    )
+
+    high = min(low + hh_chunk, len(household_ids))
+    mask = (person_position >= low) & (person_position < high)
+    return LocalMaterializeChunk(
+        chunk_index=chunk_index,
+        low=low,
+        household_ids=household_ids[low:high],
+        frame=projected.select(mask),
+    )
+
+
+class _MaterializeChunks:
+    """Prepared household chunks of one materialize run.
+
+    Made by :func:`prepare_materialize_chunks`; a context manager whose exit
+    removes the chunk files of a pooled run.
+    """
+
+    def __init__(
+        self,
+        *,
+        projected,
+        files,
+        household_ids,
+        person_position,
+        plan,
+        specs,
+        hh_chunk: int,
+        batch: int,
+        workers,
+        worker_setup,
+    ) -> None:
+        self._projected = projected
+        self._files = files
+        self._household_ids = household_ids
+        self._person_position = person_position
+        self._plan = plan
+        self._specs = specs
+        self._hh_chunk = hh_chunk
+        self._batch = batch
+        self._workers = workers
+        self._worker_setup = worker_setup
+        n_households = len(household_ids)
+        self._n_chunks = (n_households + hh_chunk - 1) // hh_chunk
+        self._refuse = True if self._n_chunks > 1 else None
+
+    def __enter__(self) -> _MaterializeChunks:
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Drop the prepared frame and remove the chunk files."""
+        self._projected = None
+        if self._files is not None:
+            self._files.remove()
+
+    @staticmethod
+    def frame_after_chunks(frame):
+        """:func:`frame_for_later_steps`: what the caller keeps of ``frame``."""
+        return frame_for_later_steps(frame)
+
+    def materialize(self) -> MaterializedSurface:
+        """Run every chunk and assemble the target matrix, in chunk order."""
+        if self._files is None:
+            return self._materialize_here()
+        return self._materialize_in_pool()
+
+    def _materialize_here(self) -> MaterializedSurface:
+        import build_us_fiscal_refresh_release as release_tool
+
+        assembly = _ChunkAssembly(self._plan, len(self._household_ids), self._n_chunks)
+        n_households = len(self._household_ids)
+        for chunk_index, low in enumerate(range(0, n_households, self._hh_chunk)):
+            started = time.time()
+            chunk = _household_chunk(
+                self._projected,
+                self._household_ids,
+                self._person_position,
+                chunk_index,
+                low,
+                self._hh_chunk,
+            )
+            result = _materialize_chunk(
+                release_tool,
+                self._plan,
+                chunk,
+                batch=self._batch,
+                refuse_population_aggregates=self._refuse,
+                expected_compiled_names=assembly.compiled_names,
+            )
+            del chunk
+            gc.collect()
+            assembly.add(
+                result,
+                {
+                    "chunk": chunk_index + 1,
+                    "of": self._n_chunks,
+                    "households": result.households,
+                    "wall_s": round(time.time() - started, 1),
+                    "peak_rss_gb": round(rss(), 2),
+                },
+            )
+        self._projected = None
+        gc.collect()
+        return assembly.surface(
+            None if self._workers is None else self._workers.record()
+        )
+
+    def _materialize_in_pool(self) -> MaterializedSurface:
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            materialize_local_chunk,
+            start_local_materialize_worker,
+        )
+        from microcosm.build.worker_pool import WorkerPool, process_memory_bytes
+
+        n_chunks = len(self._files)
+        assembly = _ChunkAssembly(self._plan, len(self._household_ids), n_chunks)
+        settings = self._workers.pool_settings(chunks=n_chunks)
+        parent_footprint = process_memory_bytes(os.getpid())
+        log(
+            f"materialize: {n_chunks} chunk(s) in up to {settings.workers} pool "
+            "worker(s)"
+        )
+        with WorkerPool(
+            settings,
+            unit_function=materialize_local_chunk,
+            initializer=start_local_materialize_worker,
+            initargs=(
+                __name__,
+                str(Path(__file__).resolve()),
+                _LOCAL_TOOL_SHA256,
+                self._files.files,
+                self._specs,
+                self._batch,
+                self._refuse,
+                self._worker_setup,
+            ),
+            describe_unit=lambda _position, chunk_index: (
+                f"materialize chunk {chunk_index + 1}/{n_chunks}"
+            ),
+        ) as pool:
+            for result in pool.map(range(n_chunks)):
+                footprint = result.footprint_bytes
+                assembly.add(
+                    result,
+                    {
+                        "chunk": result.chunk_index + 1,
+                        "of": n_chunks,
+                        "households": result.households,
+                        "wall_s": round(result.wall_seconds, 1),
+                        "worker_pid": result.worker_pid,
+                        "worker_footprint_gb": (
+                            None if footprint is None else round(footprint / 1e9, 2)
+                        ),
+                    },
+                )
+                del result
+            report = pool.report()
+        return assembly.surface(
+            {
+                **self._workers.record(),
+                "chunks": n_chunks,
+                "pool_workers": settings.workers,
+                "parent_footprint_bytes_at_pool_start": parent_footprint,
+                "pool": dataclasses.asdict(report),
+            }
+        )
+
+
+class _LocalMaterializeWorker:
+    """A materialize pool worker's state: its chunk files, the carrier plan and
+    the engine settings (``start_local_materialize_worker`` makes it)."""
+
+    def __init__(
+        self, files, specs, batch: int, refuse_population_aggregates, worker_setup
+    ) -> None:
+        import build_us_fiscal_refresh_release as release_tool
+
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            MaterializeChunkFiles,
+        )
+
+        if worker_setup is not None:
+            worker_setup(release_tool)
+        self._release_tool = release_tool
+        self._chunks = MaterializeChunkFiles(files)
+        self._plan = cd_surface.plan_carriers(specs)
+        self._batch = batch
+        self._refuse = refuse_population_aggregates
+
+    def materialize(self, chunk_index: int):
+        """Read chunk ``chunk_index``'s file, and only it, and materialize it."""
+        from microcosm.build.worker_pool import process_memory_bytes
+
+        started = time.time()
+        chunk = self._chunks[chunk_index]
+        result = _materialize_chunk(
+            self._release_tool,
+            self._plan,
+            chunk,
+            batch=self._batch,
+            refuse_population_aggregates=self._refuse,
+        )
+        del chunk
+        gc.collect()
+        return dataclasses.replace(
+            result,
+            wall_seconds=time.time() - started,
+            footprint_bytes=process_memory_bytes(os.getpid()),
+        )
+
+
+def prepare_materialize_chunks(
+    base_frame,
+    specs,
+    *,
+    hh_chunk: int = 40_000,
+    batch: int = 5_000,
+    period: int = PERIOD,
+    dropped_manifest_path: Path | None = None,
+    summary_path: Path | None = None,
+    fills_manifest_path: Path | None = None,
+    workers=None,
+    chunk_directory: Path | None = None,
+    worker_setup=None,
+) -> _MaterializeChunks:
+    """Prepare the frame for the engine pass and divide it into household chunks.
+
+    The input projection, the reviewed-null fill and, for several chunks, the
+    nesting checks run here, on the whole frame. Then:
+
+    - with ``workers`` a pooled plan
+      (:func:`microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
+      each chunk's households, persons and groups are written to a file of its
+      own in ``chunk_directory`` (``MaterializeChunkFiles``), and the prepared
+      frame is dropped; ``materialize()`` runs the chunks in the shared worker
+      pool, each worker reading only its chunks' files;
+    - otherwise (``None``, or a serial plan) the prepared frame is kept and
+      ``materialize()`` runs the chunks in this process, as before.
+
+    Returns a context manager: its exit removes the chunk files. Between the
+    two steps the caller replaces its own frame with
+    ``frame_after_chunks(frame)``, so only the columns the steps after the
+    engine pass read stay in memory while the chunks run::
+
+        with prepare_materialize_chunks(frame, specs, ...) as chunks:
+            frame = chunks.frame_after_chunks(frame)
+            materialized = chunks.materialize()
+
+    ``worker_setup``, a module-level function, is called in each pool worker
+    with the national release tool before its first chunk; tests install a
+    fake engine with it.
+    """
+
+    import build_us_fiscal_refresh_release as release_tool
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        MaterializeChunkFiles,
+    )
+
+    pooled = workers is not None and not workers.serial
+    if pooled and chunk_directory is None:
+        raise ValueError(
+            "A pooled materialize run needs a chunk_directory for its chunk files."
+        )
+    projected, dropped = project_input_only(base_frame, period=period)
+    del base_frame
+    total_held = sum(len(columns) for columns in dropped.values())
+    log(f"input-schema projection held back {total_held} formula-owned column(s)")
+    if dropped_manifest_path is not None:
+        Path(dropped_manifest_path).write_text(
+            json.dumps(
+                {
+                    "period": period,
+                    "held_back_formula_owned_columns": dropped,
+                    "total": total_held,
+                },
+                indent=2,
+            )
+        )
+    if summary_path is not None:
+        fill_reviewed_nulls(
+            projected,
+            summary_path,
+            manifest_path=fills_manifest_path,
+            period=period,
+        )
+    else:
+        raise ValueError(
+            "materialize_chunked requires the staging summary; the "
+            "nullable-artifact engine-pass contract needs its "
+            "reviewed_engine_input_nulls register."
+        )
+
+    n_households = projected.n("household")
+    # A copy: a view would keep the prepared frame's household columns in
+    # memory after the prepared frame is dropped.
+    household_ids = projected.table("household")["household_id"].to_numpy().copy()
+    position_by_id = pd.Series(np.arange(n_households), index=household_ids)
+    person_household = projected.table("person")["person_household_id"].to_numpy()
+    person_position = position_by_id.reindex(person_household).to_numpy()
+    if np.isnan(person_position).any():
+        raise RuntimeError(
+            "person rows reference household ids absent from the household "
+            "table; frame is invalid."
+        )
+
+    plan = cd_surface.plan_carriers(specs)
+    n_chunks = (n_households + hh_chunk - 1) // hh_chunk
+    if n_chunks > 1:
+        assert_group_entities_nest_in_households(projected)
+        assert_medicaid_claiming_tax_units_local(
+            projected, work=release_tool.TARGET_MATERIALIZATION_PASS
+        )
+    files = None
+    if pooled:
+        files = MaterializeChunkFiles.write(
+            Path(chunk_directory),
+            (
+                _household_chunk(
+                    projected,
+                    household_ids,
+                    person_position,
+                    chunk_index,
+                    low,
+                    hh_chunk,
+                )
+                for chunk_index, low in enumerate(range(0, n_households, hh_chunk))
+            ),
+        )
+        log(
+            f"materialize: wrote {len(files)} chunk file(s) of up to "
+            f"{hh_chunk:,} households to {chunk_directory}"
+        )
+        projected = None
+        gc.collect()
+    return _MaterializeChunks(
+        projected=projected,
+        files=files,
+        household_ids=household_ids,
+        person_position=person_position,
+        plan=plan,
+        specs=specs,
+        hh_chunk=hh_chunk,
+        batch=batch,
+        workers=workers,
+        worker_setup=worker_setup,
+    )
+
+
 def materialize_chunked(
     base_frame,
     specs,
@@ -1588,232 +2186,63 @@ def materialize_chunked(
     materialization because the SOI slice masks a tax unit by its household's
     state and district. The first chunk also materializes one district row
     per carrier directly and refuses any difference.
+
+    With ``workers`` a pooled plan, the chunks run in the shared worker pool
+    (:func:`prepare_materialize_chunks`) and give the same matrix and check
+    counts, added in chunk order.
     """
 
-    import build_us_fiscal_refresh_release as release_tool
-
-    projected, dropped = project_input_only(base_frame, period=period)
-    total_held = sum(len(columns) for columns in dropped.values())
-    log(f"input-schema projection held back {total_held} formula-owned column(s)")
-    if dropped_manifest_path is not None:
-        Path(dropped_manifest_path).write_text(
-            json.dumps(
-                {
-                    "period": period,
-                    "held_back_formula_owned_columns": dropped,
-                    "total": total_held,
-                },
-                indent=2,
-            )
-        )
-    if summary_path is not None:
-        fill_reviewed_nulls(
-            projected,
-            summary_path,
-            manifest_path=fills_manifest_path,
-            period=period,
-        )
-    else:
-        raise ValueError(
-            "materialize_chunked requires the staging summary; the "
-            "nullable-artifact engine-pass contract needs its "
-            "reviewed_engine_input_nulls register."
-        )
-
-    n_households = projected.n("household")
-    household_ids = projected.table("household")["household_id"].to_numpy()
-    position_by_id = pd.Series(np.arange(n_households), index=household_ids)
-    person_household = projected.table("person")["person_household_id"].to_numpy()
-    person_position = position_by_id.reindex(person_household).to_numpy()
-    if np.isnan(person_position).any():
-        raise RuntimeError(
-            "person rows reference household ids absent from the household "
-            "table; frame is invalid."
-        )
-
-    plan = cd_surface.plan_carriers(specs)
-    by_name = {spec.name: spec for spec in plan.declared}
-    assembler = cd_surface.SparseTargetAssembler(plan.n_rows, n_households)
-    compiled_names: set[str] | None = None
-    carrier_check: dict[str, object] = {"district_rows": len(plan.split)}
-    parents: dict[int, tuple[str, bool]] | None = None
-    chunk_stats = []
-    n_chunks = (n_households + hh_chunk - 1) // hh_chunk
-    if n_chunks > 1:
-        assert_group_entities_nest_in_households(projected)
-        assert_medicaid_claiming_tax_units_local(
-            projected, work=release_tool.TARGET_MATERIALIZATION_PASS
-        )
-    for chunk_index, low in enumerate(range(0, n_households, hh_chunk)):
-        high = min(low + hh_chunk, n_households)
-        started = time.time()
-        mask = (person_position >= low) & (person_position < high)
-        sub_frame = projected.select(mask)
-        chunk_households = sub_frame.table("household")
-        state_codes = district_codes = None
-        if plan.split:
-            state_codes = _household_codes(release_tool, chunk_households, "state_fips")
-            district_codes = _household_codes(
-                release_tool, chunk_households, "congressional_district_geoid"
-            )
-        check_specs = (
-            cd_surface.carrier_check_specs(plan, district_codes)
-            if chunk_index == 0 and plan.split
-            else ()
-        )
-        target_frame, compiled_registry, _ = release_tool._materialize_target_frame(
-            sub_frame,
-            plan.engine_specs + check_specs,
-            maximum_microsim_batch_size=batch,
-            refuse_population_aggregates=True if n_chunks > 1 else None,
-        )
-        compiled = {spec.name for spec in compiled_registry.specs}
-        engine_compiled = compiled - {spec.name for spec in check_specs}
-        if compiled_names is None:
-            compiled_names = engine_compiled
-        elif engine_compiled != compiled_names:
-            raise RuntimeError(
-                f"chunk {chunk_index} compiled a different measure set "
-                f"({len(engine_compiled)} vs {len(compiled_names)}); refusing "
-                "to assemble."
-            )
-        target_households = target_frame.table("household")
-        got_ids = target_households["household_id"].to_numpy()
-        if len(got_ids) != high - low or not np.array_equal(
-            got_ids, household_ids[low:high]
-        ):
-            raise RuntimeError(
-                f"chunk {chunk_index} household order/id mismatch; refusing "
-                "to assemble."
-            )
-        for index, measure in plan.direct_rows:
-            if plan.declared[index].name in compiled_names:
-                assembler.add_column(
-                    index,
-                    low,
-                    target_households[measure].to_numpy(dtype=np.float64),
-                    name=plan.declared[index].name,
-                )
-        if plan.split:
-            carriers = {
-                carrier: target_households[carrier].to_numpy(dtype=np.float64)
-                for carrier in sorted(set(plan.carrier_of.values()))
-                if carrier in compiled_names
-            }
-            split = tuple(row for row in plan.split if row[3] in carriers)
-            index_of = {spec.name: index for index, spec in enumerate(plan.declared)}
-            captured = cd_surface.split_carriers_into(
-                assembler,
-                cd_surface.CarrierPlan(
-                    declared=plan.declared,
-                    engine_specs=plan.engine_specs,
-                    direct_rows=plan.direct_rows,
-                    split=split,
-                    carrier_of=plan.carrier_of,
-                ),
-                carriers,
-                low=low,
-                state_codes=state_codes,
-                district_codes=district_codes,
-                capture=frozenset(index for index, *_rest in split),
-            )
-            if parents is None:
-                parents, unchecked = cd_surface.district_row_parents(
-                    plan, compiled_names
-                )
-                carrier_check["rows_without_parent_check"] = len(unchecked)
-            _check_district_rows_against_parents(
-                parents,
-                captured,
-                target_households,
-                {name: by_name[name].measure for name, _strict in parents.values()},
-                n_chunk=high - low,
-                tally=carrier_check,
-            )
-            if check_specs:
-                checked = []
-                for spec in check_specs:
-                    carrier = plan.carrier_of[spec.name]
-                    if spec.name not in compiled or carrier not in carriers:
-                        raise RuntimeError(
-                            f"carrier check spec {spec.name} or its carrier "
-                            f"{carrier} did not materialize."
-                        )
-                    direct = target_households[spec.measure].to_numpy(dtype=np.float64)
-                    positions, values = captured[index_of[spec.name]]
-                    stored = np.zeros(high - low, dtype=np.float32)
-                    stored[positions] = values
-                    if not np.array_equal(stored, direct.astype(np.float32)):
-                        differing = int((stored != direct.astype(np.float32)).sum())
-                        raise RuntimeError(
-                            f"District row {spec.name} materialized directly "
-                            "differs from the row stored from its carrier "
-                            f"({differing} household(s)); the carrier split is "
-                            "not exact for this surface."
-                        )
-                    checked.append(
-                        {
-                            "target": spec.name,
-                            "carrier": carrier,
-                            "nonzero_households": int(np.count_nonzero(direct)),
-                        }
-                    )
-                carrier_check.update(
-                    {
-                        "carriers": len(carriers),
-                        "checked_district_rows": len(checked),
-                        "checked_nonzero_households": sum(
-                            entry["nonzero_households"] for entry in checked
-                        ),
-                        "compared": "stored CSR row vs direct materialization",
-                        "all_equal": True,
-                        "checked": checked,
-                    }
-                )
-        del target_frame, compiled_registry, target_households, sub_frame, got_ids
-        gc.collect()
-        stat = {
-            "chunk": chunk_index + 1,
-            "of": n_chunks,
-            "households": high - low,
-            "wall_s": round(time.time() - started, 1),
-            "peak_rss_gb": round(rss(), 2),
-        }
-        chunk_stats.append(stat)
-        log(f"materialize chunk {chunk_index + 1}/{n_chunks}: {stat['wall_s']}s")
-    del projected
-    gc.collect()
-    matrix = assembler.to_csr()
-    keep = [
-        index
-        for index, spec in enumerate(plan.declared)
-        if spec.name in compiled_names
-        or plan.carrier_of.get(spec.name) in (compiled_names or set())
-    ]
-    compiled_specs = [by_name[plan.declared[index].name] for index in keep]
-    if len(keep) != plan.n_rows:
-        matrix = sparse_rows(matrix, keep)
-    return MaterializedSurface(matrix, compiled_specs, chunk_stats, carrier_check)
+    with prepare_materialize_chunks(
+        base_frame,
+        specs,
+        hh_chunk=hh_chunk,
+        batch=batch,
+        period=period,
+        dropped_manifest_path=dropped_manifest_path,
+        summary_path=summary_path,
+        fills_manifest_path=fills_manifest_path,
+        workers=workers,
+        chunk_directory=chunk_directory,
+        worker_setup=worker_setup,
+    ) as chunks:
+        del base_frame
+        return chunks.materialize()
 
 
 def frame_for_later_steps(frame):
-    """Placeholder: the frame unchanged."""
+    """The parts of the materialize frame the steps after the engine pass read.
 
-    return frame
+    Those steps read nothing else: ``attach_surface`` (the household table,
+    and in a county run the person earnings and income inputs of the county
+    validation measures, ``county_surface.VALIDATION_PERSON_COLUMNS``),
+    ``population_targets`` (the household table and each person's household)
+    and ``extract_struct_tables`` (household columns, each person's
+    memberships, each group's id and the household weights).
 
+    The household table is kept whole; the person table keeps its id, its
+    memberships (``PERSON_STRUCT``) and the county validation's columns; each
+    other group table keeps its id. The new frame shares those columns with
+    ``frame`` rather than copying them, so once the caller drops ``frame``
+    the rest of its columns are freed.
+    """
 
-@contextmanager
-def prepare_materialize_chunks(base_frame, specs, **options):
-    """Placeholder: ``materialize_chunked`` run serially."""
-
-    from types import SimpleNamespace
-
-    for name in ("workers", "chunk_directory", "worker_setup"):
-        options.pop(name, None)
-    yield SimpleNamespace(
-        frame_after_chunks=frame_for_later_steps,
-        materialize=lambda: materialize_chunked(base_frame, specs, **options),
-    )
+    schema = frame.schema
+    person = frame.table("person")
+    kept_person_columns = {
+        schema.person_id_column,
+        *(schema.membership_column(group) for group in schema.group_entities),
+        *PERSON_STRUCT,
+        *county_surface.VALIDATION_PERSON_COLUMNS,
+    }
+    replacements = {
+        "person": person[
+            [column for column in person.columns if column in kept_person_columns]
+        ]
+    }
+    for group in schema.group_entities:
+        if group != "household":
+            replacements[group] = frame.table(group)[[schema.id_column(group)]]
+    return frame.replace_tables(**replacements)
 
 
 def sparse_rows(matrix, rows):
@@ -2983,13 +3412,25 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
 
 
 def _local_materialize_workers(args):
-    """Placeholder: a serial plan."""
+    """How this run's materialize chunks run, printed.
+
+    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` and the machine decide
+    (:func:`~microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
+    for engine batches of ``--batch`` households. A setting that is not one,
+    or a machine without room for one worker, stops the stage.
+    """
 
     from microcosm.build.us_runtime.local_materialize_pool import (
+        LocalMaterializeWorkersError,
         plan_local_materialize_workers,
     )
 
-    return plan_local_materialize_workers(batch_size=args.batch)
+    try:
+        plan = plan_local_materialize_workers(batch_size=args.batch)
+    except LocalMaterializeWorkersError as error:
+        raise SystemExit(str(error)) from None
+    log(plan.describe())
+    return plan
 
 
 def do_materialize(args) -> None:
@@ -3043,6 +3484,9 @@ def do_materialize(args) -> None:
     # microcosm#1022: the SSI and Medicaid take-up counts, from the same feed
     # and compile path, before the staging frame is loaded.
     ssi_medicaid_targets = acs_local_ssi_medicaid_take_up_targets(args.feed)
+    # Tracker task 2.5 · 1: how the engine pass's household chunks run, read
+    # before anything is hashed or loaded.
+    materialize_workers = _local_materialize_workers(args)
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
     ladder_sha = _sha256(args.ladder)
@@ -3095,7 +3539,7 @@ def do_materialize(args) -> None:
         dropped_manifest_path=args.checkpoint_dir / "held_back_columns.json",
         summary_path=summary_path,
         fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
-        workers=_local_materialize_workers(args),
+        workers=materialize_workers,
         chunk_directory=args.checkpoint_dir / "materialize_chunks",
     ) as chunks:
         frame = chunks.frame_after_chunks(frame)
@@ -3222,6 +3666,7 @@ def do_materialize(args) -> None:
                 "population_cells_dropped": pop_dropped,
                 "hh_chunk": args.hh_chunk,
                 "chunk_stats": chunk_stats,
+                "materialize_workers": materialized.workers,
                 "target_matrix": {"shape": matrix_shape, "nnz": matrix_nnz},
                 "carrier_check": materialized.carrier_check,
                 "soi_surface": surface.soi_receipt,
