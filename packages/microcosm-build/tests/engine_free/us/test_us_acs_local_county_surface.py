@@ -943,7 +943,14 @@ def _materialize_county_fixture(
     }
     monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
     monkeypatch.setattr(module, "ladder_population", lambda *_a, **_k: populations)
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a: frame)
+    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a, **_k: frame)
+    # A reduced-size run reads the staging H5 in two parts: the columns the
+    # steps before the draw read, then the drawn households' rows. This
+    # fixture's frame stands for both.
+    monkeypatch.setattr(module, "_load_staging_columns", lambda *_a, **_k: frame)
+    monkeypatch.setattr(
+        module, "_with_drawn_households", lambda _path, drawn, **_k: drawn
+    )
     monkeypatch.setattr(module, "_require_local_hours", lambda *_a: None)
     monkeypatch.setattr(
         module, "_require_acs_self_employment_identity", lambda *_a: None
@@ -1196,6 +1203,9 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
         lambda frame: SimpleNamespace(frame=frame, provenance={}),
     )
     identity = json.loads((run.args.checkpoint_dir / "run_identity.json").read_text())
+    # Materialize hashed the fixture's placeholder staging bytes; the H5
+    # written above stands for that file, so the run identity names its digest.
+    identity["staging_sha256"] = module._sha256(run.args.staging_h5)
     run.args.out_h5 = out_h5
     module._write_calibrated_artifact(
         run.args,

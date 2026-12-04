@@ -103,6 +103,10 @@ package; each is separately resumable):
 Telemetry: after parsing its arguments the tool starts the emitter
 (``microcosm.build.program_telemetry``, pipeline ``us_acs_local_release``),
 records each stage it runs and then completion, or failure with the error.
+The event that ends each stage carries the stage's memory footprint and CPU
+time over the tool's process tree (``microcosm.build.stage_resource_use``),
+which the checkpoint's ``stage_resource_use.json`` keeps until ``package``
+writes them to both manifests.
 With ``MICROCOSM_TELEMETRY_REQUIRED=1``, which the Modal stage runner sets, an
 emitter that cannot be used stops the tool before any stage. The runner also
 names the telemetry run (``MICROCOSM_TELEMETRY_RUN_ID``); run by hand, the tool
@@ -125,12 +129,25 @@ if __name__ == "__main__":
     # not on the import path under ``python -m`` or ``python -P``. E402 is
     # ignored for this file in pyproject for this block.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from us_build_thread_environment import set_build_thread_environment
+    from us_build_thread_environment import (
+        apply_resource_options,
+        release_default_thread_count,
+        set_build_thread_environment,
+    )
 
     del sys.path[0]
-    set_build_thread_environment()
+    # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES first, so every thread count, and every child
+    # process, is held to them (tracker task 1.8 · 1). Under a cap that binds,
+    # this start-up fills the release default, held to the cap, rather than
+    # the cap itself: the release tool this command imports later fills only
+    # what is still unset, so filling the cap here would keep the libraries it
+    # loads above the release default.
+    apply_resource_options(sys.argv[1:])
+    set_build_thread_environment(capped_default_count=release_default_thread_count())
 
 import argparse
+import functools
 import gc
 import hashlib
 import json
@@ -146,8 +163,10 @@ from datetime import UTC, datetime
 import numpy as np
 import pandas as pd
 
+from microcosm.build import host_resources
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
+from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_hours import acs_local_hours_signal_gate
@@ -2107,10 +2126,20 @@ def _staging_summary_path(args) -> Path:
     return Path(str(args.staging_h5)).with_suffix(".summary.json")
 
 
-def _load_staging_frame(path: Path):
-    from build_us_acs_multispine_base import _load_base_frame
+def _load_staging_frame(path: Path, *, expected_sha256: str | None = None):
+    """The whole staging H5, as the legacy calibrated loader loads it.
 
-    return _load_base_frame(Path(path))
+    With ``expected_sha256``, a file whose bytes are not those when the load
+    opens it is refused before any table is read for the frame (the check
+    against refused pool files before it reads the stored household
+    weights). Materialize passes the
+    digest it hashed for the run identity; a caller with no recorded digest
+    (``tools/check_us_acs_county_agi_support.py``) passes none.
+    """
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5
+
+    return load_legacy_calibrated_us_h5(Path(path), expected_sha256=expected_sha256)
 
 
 def _load_calibrated_columns(
@@ -2139,6 +2168,262 @@ def _open_calibrated_households(path: Path):
     from microcosm.build.us_runtime.h5_io import LegacyCalibratedUSH5Households
 
     return LegacyCalibratedUSH5Households(Path(path))
+
+
+def _load_staging_columns(
+    path: Path, columns: dict[str, tuple[str, ...]], *, expected_sha256: str
+):
+    """The staging H5 with only ``columns`` of each table, every row.
+
+    Ids, memberships and household weights are always loaded; a listed column
+    the file does not store is absent, as in the whole load. Asking the frame
+    for a stored column that is not listed raises ``KeyError``. The file is
+    refused exactly as the whole load refuses it, and so is a file whose
+    bytes are not ``expected_sha256``.
+    """
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5_columns
+
+    return load_legacy_calibrated_us_h5_columns(
+        Path(path), columns, expected_sha256=expected_sha256
+    )
+
+
+def _open_staging_households(path: Path, *, expected_sha256: str):
+    """The staging H5, opened to read some households' rows of every column.
+
+    A file whose bytes are not ``expected_sha256`` is refused.
+    """
+
+    from microcosm.build.us_runtime.h5_io import LegacyCalibratedUSH5Households
+
+    return LegacyCalibratedUSH5Households(Path(path), expected_sha256=expected_sha256)
+
+
+def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
+    """The staging H5 columns materialize's steps before the draw read.
+
+    A reduced-size run (``--sample-fraction`` below 1) loads these columns of
+    every row, runs the hours and self-employment refusals, ACS take-up and
+    the development-rung draw on them, and only then reads the drawn
+    households' other columns (:func:`_staging_rung`). The second evaluation
+    of the two refusals through the check registry calls the same functions
+    on the same frame. Take-up keys its draws on the source-identity columns
+    and the SPM unit's source id, and cross-tabulates ``receives_tanf``, only
+    when the file stores them: they are loaded when stored and absent
+    otherwise, as in the whole load. Ids, memberships and the household
+    weights are always loaded.
+    """
+
+    from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
+        ACS_VEHICLES_AVAILABLE,
+    )
+    from microcosm.build.us_runtime.acs_transfer import (
+        ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+    )
+    from microcosm.build.us_runtime.hours_worked import (
+        US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+    )
+    from microcosm.build.us_runtime.support_provenance import (
+        support_source_id_column,
+    )
+    from microcosm.build.us_runtime.take_up import _SOURCE_IDENTITY_COLUMNS
+
+    person = (
+        spine_column("person"),
+        # The hours refusal.
+        *US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+        # The self-employment refusal: SEMP and its leaves, the line-32
+        # leaves and the tax-unit role; age when stored.
+        "SEMP",
+        "ADJINC",
+        "self_employment_income_before_lsr",
+        *ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
+        "partnership_income",
+        "s_corp_income",
+        "passive_partnership_s_corp_income",
+        "tax_unit_role_input",
+        "age",
+        # ACS take-up: the person fills, Medicare coverage, the draw keys
+        # (with household SERIALNO) and the draws' source identity.
+        *(
+            column
+            for entity, column in ACS_LOCAL_ENGINE_FREE_FILL_COLUMNS
+            if entity == "person"
+        ),
+        "HINS3",
+        "SPORDER",
+        *_SOURCE_IDENTITY_COLUMNS,
+    )
+    household = (
+        spine_column("household"),
+        # The draw's strata (with the source population).
+        "congressional_district_geoid",
+        # ACS take-up: the draw keys, vehicles available and household kind.
+        "SERIALNO",
+        ACS_VEHICLES_AVAILABLE,
+        "TYPEHUGQ",
+    )
+    spm_unit = (
+        spine_column("spm_unit"),
+        # ACS take-up: SNAP and TANF, the SNAP and TANF receipts, the housing
+        # fill and its transferred flag, and the units' source identity.
+        *ACS_LOCAL_TAKE_UP_COLUMNS,
+        "receives_snap",
+        "receives_tanf",
+        *(
+            column
+            for entity, column in ACS_LOCAL_ENGINE_FREE_FILL_COLUMNS
+            if entity == "spm_unit"
+        ),
+        "takes_up_housing_assistance_if_eligible",
+        support_source_id_column("spm_unit"),
+    )
+    return {
+        "person": tuple(dict.fromkeys(person)),
+        "household": tuple(dict.fromkeys(household)),
+        "spm_unit": tuple(dict.fromkeys(spm_unit)),
+    }
+
+
+def _checked_staging_rung(frame, args, staging_summary: dict):
+    """Materialize's steps before the draw on ``frame``, then the draw.
+
+    The hours and self-employment refusals (each also evaluated through the
+    check registry), ACS take-up and the development-rung draw, in that
+    order. Returns the drawn frame and the take-up and sampling receipts.
+    """
+
+    _shadow_local_refusal(
+        "us_local_hours_materialize",
+        lambda frame=frame: _require_local_hours(frame, staging_summary),
+        frame,
+        staging_summary=staging_summary,
+    )
+    _shadow_local_refusal(
+        "us_local_self_employment_identity_materialize",
+        lambda frame=frame: _require_acs_self_employment_identity(frame),
+        frame,
+    )
+    # microcosm#1019: seed ACS take-up on every staging row, before any
+    # development rung is drawn, so a rung keeps the flags the full build
+    # assigns and the export can re-derive them the same way.
+    frame, take_up = _with_local_take_up(frame, seed=args.seed)
+    frame, sampling = cd_surface.sample_staging_frame(
+        frame, fraction=args.sample_fraction, seed=args.sample_seed
+    )
+    return frame, take_up, sampling
+
+
+def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
+    """The staging frame materialize works on, and its take-up and sampling receipts.
+
+    A full-size run loads the whole staging frame. A reduced-size run reads
+    the staging H5 twice, so that it never holds the whole frame: first the
+    columns the steps before the draw read (:func:`_materialize_columns_before_draw`)
+    of every row, on which the refusals, ACS take-up and the draw run exactly
+    as on the whole frame; then every column of the drawn households' rows
+    only (:func:`_with_drawn_households`). Every read, the full-size load
+    among them, refuses every file the whole load refuses, including one that
+    changes while that read runs, and a file whose bytes when it opens it are
+    not the ones hashed for the run identity (``staging_sha256``). So a file
+    replaced before the first read, or between the two, is refused rather
+    than mixed into one frame or named wrongly by the run identity.
+
+    Memory: the listed columns are held for every row while the steps before
+    the draw run, and during the second read the household reader keeps
+    every string column, every object column and every nullable-Boolean
+    column holding a missing value, for every row (it can only decode those
+    whole); the drawn households' other columns grow with the fraction. Read
+    time does not shrink with the fraction: each read passes over the stored
+    arrays it needs and hashes the whole file when it opens and when it
+    closes it.
+    A file with a table the reader cannot read in parts is loaded whole by
+    both reads.
+    """
+
+    if cd_surface.rung_token(args.sample_fraction) == "f100":
+        return _checked_staging_rung(
+            _load_staging_frame(args.staging_h5, expected_sha256=staging_sha256),
+            args,
+            staging_summary,
+        )
+    drawn, take_up, sampling = _checked_staging_rung(
+        _load_staging_columns(
+            args.staging_h5,
+            _materialize_columns_before_draw(),
+            expected_sha256=staging_sha256,
+        ),
+        args,
+        staging_summary,
+    )
+    gc.collect()
+    frame = _with_drawn_households(
+        args.staging_h5, drawn, expected_sha256=staging_sha256
+    )
+    del drawn
+    return frame, take_up, sampling
+
+
+def _with_drawn_households(path: Path, drawn, *, expected_sha256: str):
+    """``drawn`` with every stored column of its households' rows.
+
+    ``drawn`` is the development rung drawn from the column subset. The
+    result keeps its rows, row labels, weights, strata, mass log and
+    metadata, and its columns' values (ACS take-up's filled cells among
+    them); every other stored column comes from ``path``, in stored column
+    order and exactly as the whole load holds it. Number and Boolean columns
+    are read for the drawn rows; string, object and nullable-Boolean columns
+    are decoded whole by the household reader, which keeps only the drawn
+    rows. A file whose bytes are not ``expected_sha256`` is refused.
+    """
+
+    from microcosm.frame import Frame
+
+    household_ids = drawn.table("household")["household_id"].to_numpy()
+    with _open_staging_households(path, expected_sha256=expected_sha256) as staging:
+        positions = np.searchsorted(staging.household_ids, household_ids)
+        found = positions < staging.n_households
+        if not found.all() or not np.array_equal(
+            staging.household_ids[positions], household_ids
+        ):
+            raise SystemExit(
+                f"The staging H5 {path} does not hold every household the "
+                "development rung drew; refusing to read it again."
+            )
+        selected = staging.select(positions)
+    tables = {}
+    for entity in drawn.entities:
+        table = selected.table(entity)
+        drawn_table = drawn.table(entity)
+        id_column = drawn.schema.entity_id_column(entity)
+        if not table.index.equals(drawn_table.index) or not np.array_equal(
+            table[id_column].to_numpy(), drawn_table[id_column].to_numpy()
+        ):
+            raise SystemExit(
+                f"The staging H5 {path} read for the drawn households gives "
+                f"other {entity} rows than the development rung drew."
+            )
+        unknown = [
+            column for column in drawn_table.columns if column not in table.columns
+        ]
+        if unknown:
+            raise SystemExit(
+                f"The drawn {entity} table holds column(s) {unknown} the staging "
+                f"H5 {path} does not store."
+            )
+        table = table.copy(deep=False)
+        for column in drawn_table.columns:
+            table[column] = drawn_table[column]
+        tables[entity] = table
+    return Frame.adopt(
+        tables,
+        drawn.schema,
+        {entity: drawn.weights_for(entity) for entity in drawn.weighted_entities},
+        drawn.strata,
+        mass_log=drawn.mass_log,
+        metadata=drawn.metadata,
+    )
 
 
 def _finalize_columns() -> dict[str, tuple[str, ...]]:
@@ -2716,24 +3001,8 @@ def do_materialize(args) -> None:
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
     ladder_sha = _sha256(args.ladder)
-    frame = _load_staging_frame(args.staging_h5)
-    _shadow_local_refusal(
-        "us_local_hours_materialize",
-        lambda frame=frame: _require_local_hours(frame, staging_summary),
-        frame,
-        staging_summary=staging_summary,
-    )
-    _shadow_local_refusal(
-        "us_local_self_employment_identity_materialize",
-        lambda frame=frame: _require_acs_self_employment_identity(frame),
-        frame,
-    )
-    # microcosm#1019: seed ACS take-up on the full staging frame, before
-    # any development rung is drawn, so a rung keeps the flags the full
-    # build assigns and the export can re-derive them the same way.
-    frame, take_up = _with_local_take_up(frame, seed=args.seed)
-    frame, sampling = cd_surface.sample_staging_frame(
-        frame, fraction=args.sample_fraction, seed=args.sample_seed
+    frame, take_up, sampling = _staging_rung(
+        args, staging_summary, staging_sha256=staging_sha
     )
     gc.collect()
     log(
@@ -4141,18 +4410,31 @@ class _StagingRead:
     """The staging H5 opened for the calibrated write and read in parts.
 
     Opening refuses a denied pool by its bytes and its content, as
-    ``load_legacy_calibrated_us_h5`` does; :meth:`require_unchanged` refuses a
-    file whose bytes changed since it was opened.
+    ``load_legacy_calibrated_us_h5`` does, and then a file whose bytes are not
+    ``expected_sha256``, the staging digest ``run_identity.json`` records, so
+    a staging file replaced since materialize hashed it is refused before the
+    store is opened for the write (the check against refused pool files
+    before it reads the stored household weights); :meth:`require_unchanged`
+    refuses a file whose bytes changed since it was opened.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, expected_sha256: str) -> None:
         from microcosm.build.fixed_frame_tables import FixedFrameTableReader
-        from microcosm.build.us_runtime.h5_io import refuse_denied_pool_h5
+        from microcosm.build.us_runtime.h5_io import (
+            refuse_denied_pool_h5,
+            refuse_unexpected_h5_digest,
+        )
         from microcosm.frame.units import US_SCHEMA
 
         self.path = Path(path)
         self.sha256 = refuse_denied_pool_h5(
             self.path, consumer=_CALIBRATED_EXPORT_CONSUMER
+        )
+        refuse_unexpected_h5_digest(
+            self.path,
+            self.sha256,
+            expected_sha256,
+            consumer=_CALIBRATED_EXPORT_CONSUMER,
         )
         self.store = pd.HDFStore(self.path, mode="r")
         try:
@@ -4185,8 +4467,10 @@ class _StagingRead:
         self.store.close()
 
 
-def _open_staging_for_calibrated_write(path: Path) -> _StagingRead:
-    return _StagingRead(path)
+def _open_staging_for_calibrated_write(
+    path: Path, *, expected_sha256: str
+) -> _StagingRead:
+    return _StagingRead(path, expected_sha256=expected_sha256)
 
 
 def _staging_frame_for_calibrated_write(staging: _StagingRead):
@@ -4783,7 +5067,9 @@ def _write_calibrated_artifact(
     person column is copied from the staging H5 in row ranges, with the same
     projection, reviewed-null fill and export conversions, by
     ``write_streamed_nullable_us_h5``, which verifies the written file before
-    it replaces ``--out-h5``. The staging H5 must not change until then.
+    it replaces ``--out-h5``. The staging H5 must be the file materialize
+    hashed (``identity["staging_sha256"]``) when it is opened here, not only
+    when the stage started, and must not change until then.
     """
 
     if args.out_h5 is None:
@@ -4803,7 +5089,9 @@ def _write_calibrated_artifact(
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
-    staging = _open_staging_for_calibrated_write(args.staging_h5)
+    staging = _open_staging_for_calibrated_write(
+        args.staging_h5, expected_sha256=identity["staging_sha256"]
+    )
     try:
         frame = _staging_frame_for_calibrated_write(staging)
         loaded_columns = {
@@ -8250,6 +8538,9 @@ def do_package(args) -> dict:
 
     # Both manifests are written in the tagged shape and rewritten into the
     # build-folder layout below, by rewrite_release_dir.
+    stage_resource_use = stage_resource_use_block(
+        _stage_resource_entries(args.checkpoint_dir)
+    )
     build_manifest = {
         "build_id": build_id,
         "build_sha": code["sha"],
@@ -8263,6 +8554,9 @@ def do_package(args) -> dict:
             "policyengine_us": _version("policyengine-us"),
             "python": sys.version.split()[0],
         },
+        # Each stage's memory footprint and CPU time, run metadata: the
+        # stages that ended before this one (microcosm.build.stage_resource_use).
+        "stage_resource_use": stage_resource_use,
         "dataset": {
             "kind": "acs_local_area_multispine",
             "staging_h5_sha256": (staging_summary.get("output", {}) or {}).get(
@@ -8445,6 +8739,7 @@ def do_package(args) -> dict:
                 "name": "policyengine-us",
                 "version": _version("policyengine-us"),
             },
+            "stage_resource_use": stage_resource_use,
         },
         "calibration_diagnostics": diagnostics_status,
         "artifacts": artifacts,
@@ -8796,6 +9091,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "manifest and the reviewed limitations, and passes."
         ),
     )
+    host_resources.add_resource_arguments(parser)
     args = parser.parse_args(argv)
     try:
         args.target_family_loss_multipliers = (
@@ -8872,6 +9168,72 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 #: The telemetry pipeline this tool reports under.
 TELEMETRY_PIPELINE = "us_acs_local_release"
+#: The checkpoint file that keeps each ended stage's memory footprint and CPU
+#: time (microcosm.build.stage_resource_use) until ``package`` writes them to
+#: the manifests: the stages may run in separate invocations.
+STAGE_RESOURCE_USE_FILENAME = "stage_resource_use.json"
+#: The stages in the order they run.
+_STAGES_IN_ORDER = ("materialize", "calibrate", "qa", "finalize", "package")
+
+
+def _stage_resource_entries(checkpoint_dir: Path) -> list[dict]:
+    """The checkpoint's stage entries, in the order the stages ended.
+
+    They are run metadata: a file that can't be read, or holds anything but
+    a list of entries, warns and counts as none, and no stage stops for it.
+    """
+    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
+    if not path.is_file():
+        return []
+    try:
+        entries = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        entries = error
+    if isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries):
+        return entries
+    print(
+        f"warning: {path} holds no list of stage entries "
+        f"({type(entries).__name__}: {entries}); the stages ended before this "
+        "run are not recorded.",
+        file=sys.stderr,
+    )
+    return []
+
+
+def _write_stage_resource_entries(checkpoint_dir: Path, entries: list[dict]) -> None:
+    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
+    staged = path.with_name(f".{path.name}.tmp")
+    staged.write_text(json.dumps(entries, indent=1))
+    staged.replace(path)
+
+
+def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
+    """Keep an ended stage's entry in the checkpoint."""
+    _write_stage_resource_entries(
+        checkpoint_dir, [*_stage_resource_entries(checkpoint_dir), entry]
+    )
+
+
+def _start_local_stage(telemetry, args, stage: str) -> None:
+    """Start ``stage`` in the telemetry run.
+
+    The checkpoint describes the stages that made its current files, so the
+    entries of ``stage`` and of every stage after it, which this run replaces,
+    are dropped first.
+    """
+    replaced = set(_STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :])
+    entries = _stage_resource_entries(args.checkpoint_dir)
+    kept = [entry for entry in entries if entry.get("stage_id") not in replaced]
+    if kept != entries:
+        try:
+            _write_stage_resource_entries(args.checkpoint_dir, kept)
+        except OSError as error:
+            print(
+                f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
+                f"({type(error).__name__}: {error}); the stage runs.",
+                file=sys.stderr,
+            )
+    telemetry.transition_stage(stage)
 
 
 #: This tool's scope of us/gates.json, evaluated in shadow beside today's
@@ -9019,30 +9381,37 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    with program_telemetry(pipeline=TELEMETRY_PIPELINE) as telemetry:
+    host_resources.report_resource_budget(args)
+    with program_telemetry(
+        pipeline=TELEMETRY_PIPELINE, record_stage_resources=True
+    ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        if telemetry.stage_resources is not None:
+            telemetry.stage_resources.add_stage_end_listener(
+                functools.partial(_add_stage_resource_entry, args.checkpoint_dir)
+            )
         sampler = RssSampler()
         sampler.start()
         started = time.time()
         try:
             if "materialize" in args.stages:
-                telemetry.transition_stage("materialize")
+                _start_local_stage(telemetry, args, "materialize")
                 with _local_gate_shadow_stage(args, "materialize"):
                     do_materialize(args)
             if "calibrate" in args.stages:
-                telemetry.transition_stage("calibrate")
+                _start_local_stage(telemetry, args, "calibrate")
                 with _local_gate_shadow_stage(args, "calibrate"):
                     do_calibrate(args)
             if "qa" in args.stages:
-                telemetry.transition_stage("qa")
+                _start_local_stage(telemetry, args, "qa")
                 with _local_gate_shadow_stage(args, "qa"):
                     do_qa(args)
             if "finalize" in args.stages:
-                telemetry.transition_stage("finalize")
+                _start_local_stage(telemetry, args, "finalize")
                 with _local_gate_shadow_stage(args, "finalize"):
                     do_finalize(args)
             if "package" in args.stages:
-                telemetry.transition_stage("package")
+                _start_local_stage(telemetry, args, "package")
                 with _local_gate_shadow_stage(args, "package"):
                     do_package(args)
         finally:
