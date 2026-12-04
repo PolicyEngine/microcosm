@@ -1,0 +1,1019 @@
+"""A reduced-size ``materialize`` loads only the sampled households.
+
+``tools/build_us_acs_local_release.py --stage materialize --sample-fraction``
+draws a 1%, 4%, 10% or 25% household sample of the staging H5. These tests
+write a staging H5 fixture and hold a reduced-size materialize to the
+whole-file load it replaces: the frame it hands to the steps after the draw,
+the take-up and sampling receipts, and the files it writes are the ones the
+whole load gives (with run metadata excluded), at every fraction and at full
+size. They also check that its peak memory falls with the fraction, that it
+never loads the whole staging frame, and that its refusals still cover every
+row of the file.
+"""
+
+from __future__ import annotations
+
+import gc
+import hashlib
+import importlib.util
+import json
+import tracemalloc
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+from scipy import sparse
+
+from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
+from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
+from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
+from microcosm.build.us_runtime.h5_io import (
+    LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    write_nullable_us_h5,
+)
+from microcosm.calibrate import TargetRegistry, TargetSpec
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
+    load_tool_module,
+)
+
+pytestmark = pytest.mark.skipif(
+    importlib.util.find_spec("tables") is None,
+    reason="PyTables is required for HDF5 frame tables",
+)
+
+#: The state of each district stratum; every source population has one
+#: stratum per district.
+_DISTRICT_OF_STATE = {6: 601, 36: 3601}
+_FRACTIONS = (0.01, 0.04, 0.10, 0.25, 1.0)
+#: Households in each (source population, district) stratum of the small
+#: fixture: enough for the 1% sample to draw one household in each.
+_SMALL_STRATUM = 100
+
+
+def _strings(values) -> pd.arrays.StringArray:
+    return pd.array(values, dtype=CANONICAL_STRING_DTYPE)
+
+
+def _flags(values: np.ndarray, missing: np.ndarray) -> pd.arrays.BooleanArray:
+    """Nullable flags, missing where ``missing`` is set."""
+
+    flags = pd.array(values.astype(bool), dtype="boolean")
+    flags[missing] = pd.NA
+    return flags
+
+
+def _staging_frame(
+    *, households_per_stratum: int, extra_person_columns: int = 3
+) -> Frame:
+    """An invented staging frame that passes materialize's checks before the draw.
+
+    Two source populations (donor and ACS) times two districts, with
+    ``households_per_stratum`` households in each stratum and one to three
+    persons per household. Persons are stored out of household order, so a
+    household's persons are scattered rows. Every column the hours and
+    self-employment refusals, ACS take-up and the draw read is stored, the
+    optional source-identity columns included, alongside unrelated columns of
+    every stored kind: floats, integers, Booleans, strings with missing
+    values, and nullable Booleans with missing values. Some ACS persons carry
+    a complete source identity and some ACS SPM units a source id, so ACS
+    take-up's draws for them are keyed on those columns: a column list that
+    left them out would give other flags.
+    """
+
+    generator = np.random.default_rng(20261201)
+    strata = [
+        (spine, state)
+        for spine in (ASEC_PUF_DONOR_SPINE, ACS_2024_1YR_SPINE)
+        for state in _DISTRICT_OF_STATE
+    ]
+    household_spine = np.repeat([spine for spine, _ in strata], households_per_stratum)
+    household_state = np.repeat([state for _, state in strata], households_per_stratum)
+    household_count = len(household_spine)
+    household_ids = np.arange(1, household_count + 1, dtype=np.int64)
+    acs_household = household_spine == ACS_2024_1YR_SPINE
+    group_quarters = acs_household & (household_ids % 10 == 3)
+
+    sizes = 1 + household_ids % 3
+    person_household = np.repeat(household_ids, sizes)
+    person_count = len(person_household)
+    person_ids = np.arange(1, person_count + 1, dtype=np.int64)
+    order_in_household = np.concatenate([np.arange(1, size + 1) for size in sizes])
+    acs_person = np.repeat(acs_household, sizes)
+    donor_person = ~acs_person
+    person_spine = np.repeat(household_spine, sizes)
+    has_source_identity = donor_person | (person_household % 4 == 0)
+
+    age = generator.integers(18, 85, person_count).astype(np.float64)
+    child = order_in_household == 3
+    age[child] = 3 + person_household[child] % 3
+    head_start_child = child & (person_household % 10 == 2)
+
+    reports_semp = acs_person & (age >= 15) & (generator.random(person_count) < 0.2)
+    semp = np.where(
+        reports_semp, generator.integers(1, 50, person_count) * 1_000.0, np.nan
+    )
+    zeros = np.zeros(person_count)
+    roles = np.asarray(["HEAD", "SPOUSE", "DEPENDENT"])[order_in_household - 1]
+
+    person = pd.DataFrame(
+        {
+            "person_id": person_ids,
+            "person_household_id": person_household,
+            "person_tax_unit_id": person_household,
+            "person_spm_unit_id": person_household,
+            "person_family_id": person_household,
+            "person_marital_unit_id": person_ids,
+            "person_spine": _strings(person_spine),
+            "age": age,
+            "weekly_hours_worked_before_lsr": generator.integers(
+                0, 60, person_count
+            ).astype(np.float64),
+            "hours_worked_last_week": generator.integers(0, 60, person_count).astype(
+                np.float64
+            ),
+            "SEMP": semp,
+            "ADJINC": np.full(person_count, 1_000_000.0),
+            "self_employment_income_before_lsr": np.where(reports_semp, semp, 0.0),
+            "farm_operations_income": zeros,
+            "partnership_self_employment_net_earnings": zeros,
+            "sstb_self_employment_income_before_lsr": zeros,
+            "partnership_income": zeros,
+            "s_corp_income": zeros,
+            "passive_partnership_s_corp_income": zeros,
+            "tax_unit_role_input": _strings(roles),
+            "is_snap_abawd_discretionary_exempt": _flags(
+                (age >= 18) & (age <= 64) & (person_ids % 10 == 0), acs_person
+            ),
+            "takes_up_medicare_if_eligible": _flags(
+                (age >= 65) & (person_ids % 5 != 0), acs_person
+            ),
+            "takes_up_head_start_if_eligible": _flags(head_start_child, acs_person),
+            "takes_up_wic_if_eligible": person_ids % 3 != 0,
+            "HINS3": np.where(acs_person, np.where(age >= 65, 1.0, 2.0), np.nan),
+            "SPORDER": np.where(acs_person, order_in_household, np.nan),
+            "source_year": np.where(has_source_identity, 2024.0, np.nan),
+            "source_household_id": np.where(
+                has_source_identity, person_household + 10_000, np.nan
+            ),
+            "source_person_id": np.where(
+                has_source_identity, person_ids + 20_000, np.nan
+            ),
+            "immigration_status_str": _strings(
+                [None if row % 7 == 0 else "CITIZEN" for row in range(person_count)]
+            ),
+            "extra_count": generator.integers(0, 9, person_count),
+            "extra_flag": generator.random(person_count) < 0.5,
+            "extra_nullable": _flags(
+                generator.random(person_count) < 0.5,
+                generator.random(person_count) < 0.2,
+            ),
+            **{
+                f"extra_value_{number}": generator.normal(size=person_count)
+                for number in range(extra_person_columns)
+            },
+        }
+    )
+    # Persons of one household are scattered through the stored person rows.
+    person = person.iloc[generator.permutation(person_count)].reset_index(drop=True)
+
+    serials = [f"2024HU{household:07d}" for household in household_ids]
+    household = pd.DataFrame(
+        {
+            "household_id": household_ids,
+            "household_spine": _strings(household_spine),
+            "state_fips": household_state.astype(np.int64),
+            "congressional_district_geoid": np.asarray(
+                [_DISTRICT_OF_STATE[state] for state in household_state],
+                dtype=np.int64,
+            ),
+            "SERIALNO": _strings(
+                [
+                    serial if is_acs else None
+                    for serial, is_acs in zip(serials, acs_household, strict=True)
+                ]
+            ),
+            "TYPEHUGQ": np.where(
+                acs_household, np.where(group_quarters, 2.0, 1.0), np.nan
+            ),
+            "VEH": np.where(
+                acs_household & ~group_quarters,
+                generator.integers(0, 7, household_count),
+                np.nan,
+            ),
+            "household_vehicles_owned": np.where(
+                acs_household, 0.0, generator.integers(0, 4, household_count)
+            ),
+            "household_source_id": household_ids + 40_000,
+            "county_label": _strings(
+                [
+                    None if household % 9 == 0 else f"county {household % 5}"
+                    for household in household_ids
+                ]
+            ),
+            "household_extra_value": generator.normal(size=household_count),
+        }
+    )
+    housing_take_up = generator.random(household_count) < 0.1
+    spm_unit = pd.DataFrame(
+        {
+            "spm_unit_id": household_ids,
+            "spm_unit_spine": _strings(household_spine),
+            "takes_up_snap_if_eligible": _flags(
+                generator.random(household_count) < 0.85, acs_household
+            ),
+            "takes_up_tanf_if_eligible": _flags(
+                generator.random(household_count) < 0.25, acs_household
+            ),
+            "receives_snap": generator.random(household_count) < 0.15,
+            "receives_tanf": generator.random(household_count) < 0.05,
+            "receives_housing_assistance": _flags(housing_take_up, acs_household),
+            "takes_up_housing_assistance_if_eligible": housing_take_up,
+            "spm_unit_source_id": np.where(
+                acs_household & (household_ids % 4 != 1),
+                np.nan,
+                household_ids + 30_000.0,
+            ),
+            "spm_unit_extra_value": generator.normal(size=household_count),
+        }
+    )
+    tax_unit = pd.DataFrame(
+        {
+            "tax_unit_id": household_ids,
+            "tax_unit_spine": _strings(household_spine),
+            "takes_up_eitc": _flags(
+                generator.random(household_count) < 0.8, acs_household
+            ),
+            "tax_unit_source_id": np.where(
+                acs_household & (household_ids % 4 != 1),
+                np.nan,
+                household_ids + 50_000.0,
+            ),
+            "filing_status_input": _strings(["SINGLE"] * household_count),
+            "tax_unit_extra_value": generator.normal(size=household_count),
+        }
+    )
+    family = pd.DataFrame(
+        {
+            "family_id": household_ids,
+            "family_extra_value": generator.normal(size=household_count),
+        }
+    )
+    marital_unit = pd.DataFrame({"marital_unit_id": person_ids})
+    return Frame(
+        {
+            "person": person,
+            "household": household,
+            "spm_unit": spm_unit,
+            "tax_unit": tax_unit,
+            "family": family,
+            "marital_unit": marital_unit,
+        },
+        US_SCHEMA,
+        {
+            "household": Weights(
+                generator.uniform(50.0, 150.0, household_count),
+                WeightKind.CALIBRATED,
+            )
+        },
+    )
+
+
+def _write_staging(directory: Path, frame: Frame) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "staging.h5"
+    write_nullable_us_h5(
+        frame, path, period=2024, artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND
+    )
+    path.with_suffix(".summary.json").write_text(
+        json.dumps({"reviewed_engine_input_nulls": []})
+    )
+    for name in ("facts.jsonl", "ladder.npz"):
+        (directory / name).write_bytes(f"invented {name}".encode())
+    return path
+
+
+@pytest.fixture(scope="module")
+def small_staging(tmp_path_factory) -> Path:
+    return _write_staging(
+        tmp_path_factory.mktemp("small_staging"),
+        _staging_frame(households_per_stratum=_SMALL_STRATUM),
+    )
+
+
+@pytest.fixture(scope="module")
+def module():
+    return load_tool_module()
+
+
+def _state_spec(name: str, state: str, value: float) -> TargetSpec:
+    return TargetSpec(
+        name=name,
+        entity="household",
+        measure=name,
+        value=value,
+        period=2024,
+        source="invented state targets",
+        family="usda_snap",
+        metadata={"state_fips": state, "ledger_geography_level": "state"},
+    )
+
+
+_SPECS = (
+    _state_spec("persons_06", "06", 2_000.0),
+    _state_spec("medicare_36", "36", 300.0),
+)
+
+
+def _frame_digest(frame: Frame) -> str:
+    """A digest of every table's values, dtypes and row labels, and the weights."""
+
+    digest = hashlib.sha256()
+    for entity in US_SCHEMA.entities:
+        table = frame.table(entity)
+        digest.update(json.dumps([str(column) for column in table.columns]).encode())
+        digest.update(json.dumps([str(dtype) for dtype in table.dtypes]).encode())
+        digest.update(
+            pd.util.hash_pandas_object(table, index=True).to_numpy().tobytes()
+        )
+    digest.update(np.asarray(frame.weights_for("household").values).tobytes())
+    return digest.hexdigest()
+
+
+def _household_sums(frame: Frame, values: np.ndarray) -> np.ndarray:
+    households = frame.table("household")["household_id"].to_numpy()
+    positions = np.searchsorted(
+        households, frame.table("person")["person_household_id"].to_numpy()
+    )
+    return np.bincount(positions, weights=values, minlength=len(households))
+
+
+class _StoppedAfterDrawError(Exception):
+    """Raised by the stand-in SSI and Medicaid step to stop after the draw."""
+
+
+def _run_materialize(
+    module,
+    monkeypatch,
+    staging: Path,
+    checkpoint_dir: Path,
+    fraction: float,
+    *,
+    seen: list | None = None,
+    replacement: Frame | None = None,
+    stop_after_draw=None,
+    observe_checks: bool = False,
+):
+    """Run ``do_materialize`` on the staging fixture with invented targets.
+
+    The target surface, ladder populations, the staging summary's receipt
+    checks and the engine passes are stand-ins; everything before the draw
+    (the loads, the hours and self-employment refusals, ACS take-up and the
+    draw) and the population targets, checkpoint and run identity are the
+    real code. ``seen`` collects the frame materialize hands to the SSI and
+    Medicaid step; ``replacement`` replaces that frame for every later step;
+    ``stop_after_draw`` is called with that frame and then stops the run.
+    ``observe_checks`` runs the stage as ``main`` does, with the check
+    registry's second evaluation recording what it observes.
+    """
+
+    directory = staging.parent
+    args = module._parse_args(
+        [
+            "--stage",
+            "materialize",
+            "--staging-h5",
+            str(staging),
+            "--feed",
+            str(directory / "facts.jsonl"),
+            "--ladder",
+            str(directory / "ladder.npz"),
+            "--checkpoint-dir",
+            str(checkpoint_dir),
+            "--geographies",
+            "state,cd",
+            "--sample-fraction",
+            str(fraction),
+        ]
+    )
+    surface = SimpleNamespace(
+        registry=TargetRegistry(list(_SPECS), country="us"),
+        ri_substitutions=[],
+        soi_receipt={},
+        levels_left_out=[],
+    )
+    populations = {
+        "state": {6: 3_000.0, 36: 3_000.0},
+        "cd": {601: 3_000.0, 3601: 3_000.0},
+    }
+    monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
+    monkeypatch.setattr(module, "ladder_population", lambda *_a, **_k: populations)
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *_a: None)
+    # The staging summary's receipts of earlier staging steps are not what
+    # these tests check.
+    for check in (
+        "_require_local_immigration",
+        "_require_local_work_disability",
+        "_require_local_income_transfer",
+        "_require_local_ssi_disability",
+        "_require_local_receipt_anchors",
+        "_require_staging_engine",
+    ):
+        monkeypatch.setattr(module, check, lambda *_a: None)
+    # microcosm#1720: materialize compiles the feed once for both take-up
+    # stages, and the invented feed is not a ledger feed.
+    monkeypatch.setattr(
+        module,
+        "_compiled_fiscal_registry",
+        lambda *_a, **_k: (SimpleNamespace(specs=[]), []),
+    )
+    monkeypatch.setattr(
+        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_a, **_k: {}
+    )
+
+    def ssi_medicaid_step(frame, *, seed, **_kwargs):
+        if seen is not None:
+            seen.append(frame)
+        if stop_after_draw is not None:
+            stop_after_draw(frame)
+            raise _StoppedAfterDrawError
+        handed_on = replacement if replacement is not None else frame
+        return handed_on, {"seed": seed, "assigned_sha256": _frame_digest(handed_on)}
+
+    def write_ssi_medicaid_assignment(frame, path):
+        Path(path).write_text(_frame_digest(frame))
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    monkeypatch.setattr(module, "_with_local_ssi_medicaid_take_up", ssi_medicaid_step)
+    monkeypatch.setattr(
+        module, "_write_ssi_medicaid_take_up", write_ssi_medicaid_assignment
+    )
+    # microcosm#1720: likewise the ACA take-up stage, which follows the SSI
+    # and Medicaid step and hands its frame on unchanged here.
+    monkeypatch.setattr(module, "acs_local_aca_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_aca_take_up",
+        lambda frame, *, seed, **_k: (
+            frame,
+            {"seed": seed, "assigned_sha256": _frame_digest(frame)},
+        ),
+    )
+    monkeypatch.setattr(module, "_write_aca_take_up", write_ssi_medicaid_assignment)
+
+    def materialize_chunked(frame, specs, **_kwargs):
+        person = frame.table("person")
+        medicare = (
+            person["takes_up_medicare_if_eligible"]
+            .astype("boolean")
+            .fillna(False)
+            .to_numpy(dtype=np.float64)
+        )
+        rows = [
+            _household_sums(frame, np.ones(len(person))),
+            _household_sums(frame, medicare + person["extra_value_0"].to_numpy()),
+        ]
+        return SimpleNamespace(
+            compiled_specs=list(specs),
+            matrix=sparse.csr_array(np.asarray(rows, dtype=np.float32)),
+            chunk_stats=[],
+            carrier_check={},
+        )
+
+    monkeypatch.setattr(module, "materialize_chunked", materialize_chunked)
+    if stop_after_draw is not None:
+        with pytest.raises(_StoppedAfterDrawError):
+            module.do_materialize(args)
+    elif observe_checks:
+        with module._local_gate_shadow_stage(args, "materialize"):
+            module.do_materialize(args)
+    else:
+        module.do_materialize(args)
+    return args
+
+
+def _whole_load_rung(module, staging: Path, fraction: float, *, seed: int, sample_seed):
+    """Materialize's steps before the draw as they ran on origin/main 9fb126fd8.
+
+    The whole staging frame is loaded, the hours and self-employment refusals
+    and ACS take-up run on it, and then the sample is drawn.
+    """
+
+    summary = json.loads(staging.with_suffix(".summary.json").read_text())
+    frame = module._load_staging_frame(staging)
+    module._require_local_hours(frame, summary)
+    module._require_acs_self_employment_identity(frame)
+    frame, take_up = module._with_local_take_up(frame, seed=seed)
+    sampled, sampling = module.cd_surface.sample_staging_frame(
+        frame, fraction=fraction, seed=sample_seed
+    )
+    return sampled, take_up, sampling
+
+
+def _assert_same_frame(actual: Frame, expected: Frame) -> None:
+    for entity in US_SCHEMA.entities:
+        actual_table = actual.table(entity)
+        expected_table = expected.table(entity)
+        assert type(actual_table) is type(expected_table), entity
+        pd.testing.assert_frame_equal(
+            actual_table, expected_table, check_exact=True, check_index_type=True
+        )
+    actual_weights = actual.weights_for("household")
+    expected_weights = expected.weights_for("household")
+    assert actual_weights.kind == expected_weights.kind
+    assert np.asarray(actual_weights.values).tobytes() == (
+        np.asarray(expected_weights.values).tobytes()
+    )
+    assert actual.weighted_entities == expected.weighted_entities
+    pd.testing.assert_series_equal(actual.strata, expected.strata, check_exact=True)
+    assert actual.mass_log == expected.mass_log
+    assert dict(actual.metadata) == dict(expected.metadata)
+
+
+def _json_ready(value):
+    return json.loads(json.dumps(value))
+
+
+def _lean_tables(checkpoint_dir: Path) -> dict[str, pd.DataFrame | pd.Series]:
+    with pd.HDFStore(checkpoint_dir / "target_frame_lean.h5", mode="r") as store:
+        return {key: store[key] for key in store.keys()}
+
+
+def _without_run_metadata(identity: dict) -> dict:
+    """``run_identity.json`` without the lean checkpoint's file digest.
+
+    The lean checkpoint is an HDF5 file written through PyTables, which
+    records each object's modification time to the second, so its bytes
+    differ between two runs with the same data; its decoded tables are
+    compared instead.
+    """
+
+    return {key: value for key, value in identity.items() if key != "lean_h5_sha256"}
+
+
+@pytest.mark.parametrize("fraction", _FRACTIONS)
+def test_sampled_materialize_hands_on_the_whole_load_frame_and_receipts(
+    module, monkeypatch, tmp_path, small_staging, fraction
+) -> None:
+    """The frame after the draw and both receipts are the whole load's."""
+
+    seen: list[Frame] = []
+    args = _run_materialize(
+        module, monkeypatch, small_staging, tmp_path / "checkpoint", fraction, seen=seen
+    )
+    expected_frame, expected_take_up, expected_sampling = _whole_load_rung(
+        module,
+        small_staging,
+        fraction,
+        seed=args.seed,
+        sample_seed=args.sample_seed,
+    )
+    (handed_on,) = seen
+    _assert_same_frame(handed_on, expected_frame)
+    identity = json.loads((tmp_path / "checkpoint" / "run_identity.json").read_text())
+    assert identity["acs_local_take_up"] == _json_ready(expected_take_up)
+    assert identity["sampling"] == _json_ready(expected_sampling)
+    assert identity["households"] == expected_frame.n("household")
+    if fraction < 1.0:
+        assert expected_frame.n("household") < 4 * _SMALL_STRATUM
+        # Calibrate re-draws the same households from the whole frame ...
+        whole = module._load_staging_frame(small_staging)
+        whole, _take_up = module._with_local_take_up(whole, seed=args.seed)
+        redrawn = module._resample_like_materialize(whole, identity)
+        np.testing.assert_array_equal(
+            redrawn.table("household")["household_id"].to_numpy(),
+            handed_on.table("household")["household_id"].to_numpy(),
+        )
+        # ... and package refuses the reduced-size run.
+        with pytest.raises(SystemExit, match="development rung"):
+            module._require_full_rung(identity)
+
+
+@pytest.mark.parametrize("fraction", _FRACTIONS)
+def test_sampled_materialize_writes_the_whole_load_checkpoint(
+    module, monkeypatch, tmp_path, small_staging, fraction
+) -> None:
+    """Every file materialize writes is the one the whole load's frame gives.
+
+    A second run hands the whole load's frame to the steps after the draw;
+    the two checkpoints must be the same, apart from the lean checkpoint's
+    file digest (see :func:`_without_run_metadata`).
+    """
+
+    args = _run_materialize(
+        module, monkeypatch, small_staging, tmp_path / "sampled", fraction
+    )
+    expected_frame, _take_up, _sampling = _whole_load_rung(
+        module,
+        small_staging,
+        fraction,
+        seed=args.seed,
+        sample_seed=args.sample_seed,
+    )
+    _run_materialize(
+        module,
+        monkeypatch,
+        small_staging,
+        tmp_path / "whole",
+        fraction,
+        replacement=expected_frame,
+    )
+    sampled, whole = tmp_path / "sampled", tmp_path / "whole"
+    assert _without_run_metadata(
+        json.loads((sampled / "run_identity.json").read_text())
+    ) == _without_run_metadata(json.loads((whole / "run_identity.json").read_text()))
+    sampled_rss = json.loads((sampled / "materialize_rss.json").read_text())
+    whole_rss = json.loads((whole / "materialize_rss.json").read_text())
+    for receipt in (sampled_rss, whole_rss):
+        receipt.pop("materialize_peak_rss_gb")
+    assert sampled_rss == whole_rss
+    for name in (
+        module.TARGET_MATRIX_FILENAME,
+        module.TARGET_ROLES_FILENAME,
+        "target_registry.json",
+        module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME,
+    ):
+        assert (sampled / name).read_bytes() == (whole / name).read_bytes(), name
+    sampled_lean, whole_lean = _lean_tables(sampled), _lean_tables(whole)
+    assert sampled_lean.keys() == whole_lean.keys()
+    for key, stored in sampled_lean.items():
+        if isinstance(stored, pd.Series):
+            # ``_time_period`` is stored as a series.
+            pd.testing.assert_series_equal(stored, whole_lean[key], check_exact=True)
+        else:
+            pd.testing.assert_frame_equal(stored, whole_lean[key], check_exact=True)
+
+
+@pytest.mark.parametrize("fraction", (0.01, 0.10, 0.25))
+def test_sampled_materialize_never_loads_the_whole_staging_frame(
+    module, monkeypatch, tmp_path, small_staging, fraction
+) -> None:
+    """Neither the stage's whole load nor the loaders' whole-load fallback runs.
+
+    The column loader and the household reader load the whole file when it
+    has a table they cannot read in parts; this fixture has none.
+    """
+
+    import microcosm.build.us_runtime.h5_io as h5_io
+
+    whole_loads: list[Path] = []
+    stage_load = module._load_staging_frame
+    monkeypatch.setattr(
+        module,
+        "_load_staging_frame",
+        lambda path: (whole_loads.append(Path(path)), stage_load(path))[1],
+    )
+    loader = h5_io.load_legacy_calibrated_us_h5
+    monkeypatch.setattr(
+        h5_io,
+        "load_legacy_calibrated_us_h5",
+        lambda path: (whole_loads.append(Path(path)), loader(path))[1],
+    )
+    _run_materialize(
+        module, monkeypatch, small_staging, tmp_path / "checkpoint", fraction
+    )
+    assert whole_loads == []
+
+
+#: The check registry entries that evaluate materialize's two refusals a
+#: second time.
+_SECOND_EVALUATIONS = (
+    "us_local_hours_materialize",
+    "us_local_self_employment_identity_materialize",
+)
+
+
+def test_sampled_materialize_second_evaluation_observes_what_full_size_does(
+    module, monkeypatch, tmp_path, small_staging
+) -> None:
+    """The second evaluation of the hours and self-employment refusals.
+
+    Real builds also evaluate both refusals through the check registry, on
+    the same frame. On the column subset a reduced-size run loads, it must
+    record what it records on the whole frame, with no evaluation error.
+    """
+
+    from test_support.microcosm_build.us_gate_shadow import (
+        arm_us_tool_gate_shadows,
+    )
+
+    arm_us_tool_gate_shadows(monkeypatch)
+    observed = {}
+    for fraction in (0.10, 1.0):
+        checkpoint_dir = tmp_path / f"checkpoint_{fraction}"
+        _run_materialize(
+            module,
+            monkeypatch,
+            small_staging,
+            checkpoint_dir,
+            fraction,
+            observe_checks=True,
+        )
+        saved = json.loads(
+            (
+                checkpoint_dir / "gate_battery_shadow" / "materialize.observations.json"
+            ).read_text()
+        )
+        assert not [
+            error
+            for error in saved["shadow_errors"]
+            if any(entry in error for entry in _SECOND_EVALUATIONS)
+        ], saved["shadow_errors"]
+        observed[fraction] = {
+            observation["id"]: observation
+            for observation in saved["observations"]
+            if observation["id"] in _SECOND_EVALUATIONS
+        }
+    assert set(observed[0.10]) == set(_SECOND_EVALUATIONS)
+    assert observed[0.10] == observed[1.0]
+
+
+@pytest.fixture(scope="module")
+def wide_staging(tmp_path_factory) -> Path:
+    """A staging file whose person table is mostly columns no step before the
+    draw reads, as in the real staging file (337 person columns)."""
+
+    return _write_staging(
+        tmp_path_factory.mktemp("wide_staging"),
+        _staging_frame(households_per_stratum=600, extra_person_columns=300),
+    )
+
+
+def test_sampled_materialize_peak_memory_falls_with_the_fraction(
+    module, monkeypatch, tmp_path, wide_staging
+) -> None:
+    """Traced peak memory from the start of materialize to the end of the draw.
+
+    At full size the whole frame is loaded. A reduced-size run holds the
+    columns the steps before the draw read and then the drawn households'
+    rows, so its peak grows with the fraction. Its smallest peak is set by
+    the reader's row ranges (up to 64 MiB of one stored array at a time),
+    which in this fixture cover the whole person table; in a real staging
+    file they are a small part of it. ``tracemalloc`` counts what Python and
+    NumPy allocate, not pyarrow's or the HDF5 library's own buffers.
+    """
+
+    peaks: dict[float, int] = {}
+    for fraction in (0.01, 0.10, 0.25, 1.0):
+        gc.collect()
+        tracemalloc.start()
+        try:
+            tracemalloc.reset_peak()
+            _run_materialize(
+                module,
+                monkeypatch,
+                wide_staging,
+                tmp_path / f"checkpoint_{fraction}",
+                fraction,
+                stop_after_draw=lambda _frame, fraction=fraction: peaks.__setitem__(
+                    fraction, tracemalloc.get_traced_memory()[1]
+                ),
+            )
+        finally:
+            tracemalloc.stop()
+    assert peaks[0.01] < peaks[0.10] < peaks[0.25] < peaks[1.0], peaks
+    assert peaks[0.25] < 0.5 * peaks[1.0], peaks
+
+
+def _write_variant(
+    directory: Path, *, households_per_stratum: int = _SMALL_STRATUM, edit
+) -> Path:
+    frame = _staging_frame(households_per_stratum=households_per_stratum)
+    tables = {entity: frame.table(entity).copy() for entity in US_SCHEMA.entities}
+    edit(tables)
+    return _write_staging(
+        directory,
+        Frame(tables, US_SCHEMA, {"household": frame.weights_for("household")}),
+    )
+
+
+def _undrawn_person_row(module, staging: Path, fraction: float, *, acs: bool) -> int:
+    """A stored person row of a household the ``fraction`` sample does not draw."""
+
+    whole = module._load_staging_frame(staging)
+    sampled, _receipt = module.cd_surface.sample_staging_frame(
+        whole, fraction=fraction, seed=module.cd_surface.DEFAULT_SAMPLE_SEED
+    )
+    drawn = set(sampled.table("household")["household_id"].tolist())
+    person = whole.table("person")
+    candidates = np.flatnonzero(
+        ~person["person_household_id"].isin(drawn).to_numpy()
+        & (person["person_spine"].eq(ACS_2024_1YR_SPINE).to_numpy(dtype=bool) == acs)
+        & (person["age"].to_numpy() >= 18)
+    )
+    return int(candidates[0])
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "acs", "message"),
+    [
+        ("weekly_hours_worked_before_lsr", 150.0, False, "Local hours coverage failed"),
+        ("hours_worked_last_week", np.nan, True, "Local hours coverage failed"),
+        (
+            "self_employment_income_before_lsr",
+            5_000.0,
+            True,
+            "ACS self-employment identity failed",
+        ),
+    ],
+)
+def test_sampled_materialize_refuses_a_bad_row_outside_the_sample(
+    module, monkeypatch, tmp_path, small_staging, column, value, acs, message
+) -> None:
+    """The hours and self-employment refusals still read every row."""
+
+    row = _undrawn_person_row(module, small_staging, 0.01, acs=acs)
+
+    def edit(tables):
+        person = tables["person"]
+        if column == "self_employment_income_before_lsr":
+            # Self-employment income on a row that reports no SEMP.
+            person.loc[row, "SEMP"] = np.nan
+        person.loc[row, column] = value
+
+    staging = _write_variant(tmp_path / "staging", edit=edit)
+    with pytest.raises(SystemExit, match=message):
+        _run_materialize(module, monkeypatch, staging, tmp_path / "checkpoint", 0.01)
+
+
+def _replacement_staging(module, tmp_path: Path) -> tuple[Path, Path]:
+    """A staging file and a replacement whose values differ, so reading the
+    two in one run would mix them in one frame."""
+
+    staging = _write_staging(
+        tmp_path / "staging", _staging_frame(households_per_stratum=_SMALL_STRATUM)
+    )
+
+    def shift_a_column(tables):
+        person = tables["person"]
+        person["extra_value_0"] = person["extra_value_0"] + 1.0
+
+    replacement = _write_variant(tmp_path / "replacement", edit=shift_a_column)
+    original_values = module._load_staging_frame(staging).table("person")
+    replaced_values = module._load_staging_frame(replacement).table("person")
+    np.testing.assert_array_equal(
+        replaced_values["extra_value_0"].to_numpy(),
+        original_values["extra_value_0"].to_numpy() + 1.0,
+    )
+    return staging, replacement
+
+
+#: How a loader refuses a file whose bytes are not the ones materialize hashed
+#: for the run identity.
+_NOT_THE_HASHED_FILE = "is not the file the caller hashed"
+
+
+def test_sampled_materialize_refuses_a_file_replaced_between_its_reads(
+    module, monkeypatch, tmp_path
+) -> None:
+    """A staging file replaced after the draw is refused by the second read."""
+
+    staging, replacement = _replacement_staging(module, tmp_path)
+    draw = module.cd_surface.sample_staging_frame
+
+    def draw_then_replace(frame, **kwargs):
+        drawn = draw(frame, **kwargs)
+        staging.write_bytes(replacement.read_bytes())
+        return drawn
+
+    monkeypatch.setattr(module.cd_surface, "sample_staging_frame", draw_then_replace)
+    with pytest.raises(ValueError, match=_NOT_THE_HASHED_FILE):
+        _run_materialize(module, monkeypatch, staging, tmp_path / "checkpoint", 0.10)
+
+
+def test_sampled_materialize_refuses_a_file_swapped_and_restored_between_its_reads(
+    module, monkeypatch, tmp_path
+) -> None:
+    """A staging file replaced after materialize hashed it, and restored after
+    the draw, is refused by the first read.
+
+    Each read is consistent with itself and the restored file has the hashed
+    bytes again, so only a read that compares the file with the run identity's
+    digest when it opens it can refuse it.
+    """
+
+    staging, replacement = _replacement_staging(module, tmp_path)
+    original_bytes = staging.read_bytes()
+    load_columns = module._load_staging_columns
+
+    def replace_then_load(path, columns, **kwargs):
+        staging.write_bytes(replacement.read_bytes())
+        return load_columns(path, columns, **kwargs)
+
+    draw = module.cd_surface.sample_staging_frame
+
+    def draw_then_restore(frame, **kwargs):
+        drawn = draw(frame, **kwargs)
+        staging.write_bytes(original_bytes)
+        return drawn
+
+    monkeypatch.setattr(module, "_load_staging_columns", replace_then_load)
+    monkeypatch.setattr(module.cd_surface, "sample_staging_frame", draw_then_restore)
+    with pytest.raises(ValueError, match=_NOT_THE_HASHED_FILE):
+        _run_materialize(module, monkeypatch, staging, tmp_path / "checkpoint", 0.10)
+
+
+def test_full_size_materialize_refuses_a_file_swapped_and_restored_around_its_load(
+    module, monkeypatch, tmp_path
+) -> None:
+    """A full-size run refuses a staging file replaced after materialize
+    hashed it for the run identity, before any step reads the frame.
+
+    The file is put back as soon as the whole load returns, so the load is
+    consistent with itself and the run identity would name the bytes now on
+    disk: only a load that compares the file with that digest when it opens
+    it can refuse it.
+    """
+
+    staging, replacement = _replacement_staging(module, tmp_path)
+    original_bytes = staging.read_bytes()
+    load_whole = module._load_staging_frame
+
+    def replace_load_restore(path, **kwargs):
+        staging.write_bytes(replacement.read_bytes())
+        try:
+            return load_whole(path, **kwargs)
+        finally:
+            staging.write_bytes(original_bytes)
+
+    take_up_inputs: list[Frame] = []
+    take_up = module._with_local_take_up
+
+    def recorded_take_up(frame, **kwargs):
+        take_up_inputs.append(frame)
+        return take_up(frame, **kwargs)
+
+    monkeypatch.setattr(module, "_load_staging_frame", replace_load_restore)
+    monkeypatch.setattr(module, "_with_local_take_up", recorded_take_up)
+    checkpoint = tmp_path / "checkpoint"
+    with pytest.raises(ValueError, match=_NOT_THE_HASHED_FILE):
+        _run_materialize(module, monkeypatch, staging, checkpoint, 1.0)
+    assert take_up_inputs == []
+    assert not (checkpoint / "run_identity.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("fraction", "households_per_stratum", "error", "message"),
+    [
+        (0.3, _SMALL_STRATUM, ValueError, "is not a rung"),
+        (0.01, 50, ValueError, "floors to zero"),
+    ],
+)
+def test_sampled_materialize_keeps_the_sampling_refusals(
+    module,
+    monkeypatch,
+    tmp_path,
+    fraction,
+    households_per_stratum,
+    error,
+    message,
+) -> None:
+    staging = _write_staging(
+        tmp_path / "staging",
+        _staging_frame(households_per_stratum=households_per_stratum),
+    )
+    monkeypatch.setattr(
+        module, "_parse_args", _parse_args_without_rung_check(module._parse_args)
+    )
+    with pytest.raises(error, match=message):
+        _run_materialize(
+            module, monkeypatch, staging, tmp_path / "checkpoint", fraction
+        )
+
+
+def test_sampled_materialize_refuses_a_source_population_that_draws_no_weight(
+    module, monkeypatch, tmp_path
+) -> None:
+    """The donor population's strata are too small to draw at 1%."""
+
+    frame = _staging_frame(households_per_stratum=_SMALL_STRATUM)
+    households = frame.table("household")
+    donor = households["household_spine"].eq(ASEC_PUF_DONOR_SPINE).to_numpy(dtype=bool)
+    # Households are stored stratum by stratum: keep the first 50 donor
+    # households of each district, so each donor stratum floors to zero.
+    position_in_stratum = (households["household_id"].to_numpy() - 1) % _SMALL_STRATUM
+    dropped = households["household_id"].to_numpy()[donor & (position_in_stratum >= 50)]
+    kept = frame.select(
+        ~frame.table("person")["person_household_id"].isin(dropped).to_numpy()
+    )
+    staging = _write_staging(tmp_path / "staging", kept)
+    with pytest.raises(ValueError, match="drew no weight on spine 'asec_puf'"):
+        _run_materialize(module, monkeypatch, staging, tmp_path / "checkpoint", 0.01)
+
+
+def _parse_args_without_rung_check(parse_args):
+    """``_parse_args`` that lets any fraction through, so the stage's own
+    refusal is what a test sees."""
+
+    def parse(argv):
+        argv = list(argv)
+        position = argv.index("--sample-fraction")
+        fraction = argv[position + 1]
+        argv[position + 1] = "1.0"
+        args = parse_args(argv)
+        args.sample_fraction = float(fraction)
+        return args
+
+    return parse

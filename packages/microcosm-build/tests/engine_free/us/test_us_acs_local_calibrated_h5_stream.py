@@ -382,6 +382,15 @@ def _run_inputs(
     return args, weights
 
 
+def _run_identity(module, args) -> dict:
+    """The run identity as materialize would record it for the staging H5
+    now at ``args.staging_h5``: its SHA-256, which the write compares the
+    file with when it opens it. The steps that read the rest of the run
+    identity are stand-ins."""
+
+    return {"staging_sha256": module._sha256(args.staging_h5)}
+
+
 def _whole_frame_reference(module, args, weights, out_path: Path, manifest: Path):
     """The calibrated H5 as the stage wrote it before 1.7 · 3: the whole
     staging frame loaded, the same steps, then ``write_nullable_us_h5``."""
@@ -460,7 +469,9 @@ def _write_both(module, monkeypatch, tmp_path, *, sampled=False, range_bytes=Non
     if range_bytes is not None:
         monkeypatch.setattr(module, "_CALIBRATED_EXPORT_RANGE_BYTES", range_bytes)
     code = module._repo_code_identity(allow_dirty=True)
-    module._write_calibrated_artifact(args, weights, {}, {}, code=code)
+    module._write_calibrated_artifact(
+        args, weights, _run_identity(module, args), {}, code=code
+    )
     return args, weights, reference, code
 
 
@@ -639,7 +650,11 @@ def test_calibrated_write_never_loads_the_staging_frame_whole(
 
     monkeypatch.setattr(module, "_staging_frame_for_calibrated_write", recorded)
     module._write_calibrated_artifact(
-        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        args,
+        weights,
+        _run_identity(module, args),
+        {},
+        code=module._repo_code_identity(allow_dirty=True),
     )
     assert Path(args.out_h5).exists()
     assert set(loaded_person_columns) <= set(module.CALIBRATED_EXPORT_PERSON_COLUMNS)
@@ -661,10 +676,14 @@ def _traced_peaks(module, monkeypatch, tmp_path: Path, *, extra_float_columns: i
     del frame
     code = module._repo_code_identity(allow_dirty=True)
     # One untraced run imports everything the write imports.
-    module._write_calibrated_artifact(args, weights, {}, {}, code=code)
+    module._write_calibrated_artifact(
+        args, weights, _run_identity(module, args), {}, code=code
+    )
     tracemalloc.start()
     try:
-        module._write_calibrated_artifact(args, weights, {}, {}, code=code)
+        module._write_calibrated_artifact(
+            args, weights, _run_identity(module, args), {}, code=code
+        )
         _, streamed_peak = tracemalloc.get_traced_memory()
         tracemalloc.reset_peak()
         _whole_frame_reference(
@@ -714,7 +733,11 @@ def test_a_step_reading_an_unloaded_person_column_is_refused(
     # The shared unloaded-column table from microcosm.build.fixed_frame_tables.
     with pytest.raises(KeyError, match="were not loaded"):
         module._write_calibrated_artifact(
-            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
         )
     assert not Path(args.out_h5).exists()
 
@@ -737,7 +760,11 @@ def test_a_step_adding_a_person_column_is_refused(tmp_path, monkeypatch) -> None
     args, weights = _run_inputs(module, tmp_path, frame)
     with pytest.raises(SystemExit, match="added, removed or reordered person"):
         module._write_calibrated_artifact(
-            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
         )
     assert not Path(args.out_h5).exists()
 
@@ -761,7 +788,11 @@ def test_a_staging_file_that_changes_during_the_write_is_refused(
     (Path(args.out_h5)).write_bytes(b"previous artifact")
     with pytest.raises(ValueError, match="changed while being read"):
         module._write_calibrated_artifact(
-            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
         )
     assert Path(args.out_h5).read_bytes() == b"previous artifact"
     assert not (args.checkpoint_dir / "consumer_export.json").exists()
@@ -785,7 +816,11 @@ def test_an_unregistered_null_in_a_streamed_column_is_refused_before_the_h5(
     summary_path.write_text(json.dumps(summary))
     with pytest.raises(module.UnregisteredNullError, match=r"person\.rental_income"):
         module._write_calibrated_artifact(
-            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
         )
     assert not Path(args.out_h5).exists()
     manifest = json.loads(
@@ -871,7 +906,11 @@ def test_an_object_column_missing_on_the_first_rows_is_written(
         module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
     )
     module._write_calibrated_artifact(
-        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        args,
+        weights,
+        _run_identity(module, args),
+        {},
+        code=module._repo_code_identity(allow_dirty=True),
     )
     _assert_tables_match_the_reference(args, tmp_path / "reference.h5")
 
@@ -898,7 +937,11 @@ def test_a_copied_number_column_filled_with_a_text_default_is_written(
         module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
     )
     module._write_calibrated_artifact(
-        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        args,
+        weights,
+        _run_identity(module, args),
+        {},
+        code=module._repo_code_identity(allow_dirty=True),
     )
     _assert_tables_match_the_reference(args, tmp_path / "reference.h5")
 
@@ -946,7 +989,11 @@ def test_a_mixed_object_column_is_refused_at_load_even_when_it_is_dropped(
         TypeError, match=r"ambiguous object column person\.mixed_formula"
     ):
         module._write_calibrated_artifact(
-            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
         )
     assert not Path(args.out_h5).exists()
 
@@ -972,9 +1019,65 @@ def test_a_staging_change_is_refused_before_the_fill_manifest_is_written(
     monkeypatch.setattr(module, "_staging_frame_for_calibrated_write", then_change)
     with pytest.raises(ValueError, match="changed while being read"):
         module._write_calibrated_artifact(
-            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
         )
     assert not (args.checkpoint_dir / "consumer_reviewed_null_fills.json").exists()
+    assert not Path(args.out_h5).exists()
+
+
+def test_a_staging_file_replaced_since_materialize_hashed_it_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    """Calibrate's staging read compares the file with the staging digest
+    run_identity.json records, before any table is read for the write.
+
+    The replacement is a valid staging H5 with the same households and other
+    values, so it is consistent with itself while it is read: only a read
+    that compares the file with the run identity's digest can refuse it.
+    """
+
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
+    )
+
+    module = _load_tool_module()
+    frame = _staging_frame()
+    _install_stand_ins(module, monkeypatch)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    identity = _run_identity(module, args)
+    person = frame.table("person").copy()
+    person["employment_income"] = person["employment_income"] + 1.0
+    write_nullable_us_h5(
+        _with_person_table(frame, person),
+        args.staging_h5,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
+    assert module._sha256(args.staging_h5) != identity["staging_sha256"]
+    tables_read: list[object] = []
+    real_frame = module._staging_frame_for_calibrated_write
+
+    def recorded(staging):
+        tables_read.append(staging)
+        return real_frame(staging)
+
+    monkeypatch.setattr(module, "_staging_frame_for_calibrated_write", recorded)
+    with pytest.raises(ValueError, match="is not the file the caller hashed"):
+        module._write_calibrated_artifact(
+            args,
+            weights,
+            identity,
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
+        )
+    assert tables_read == []
+    assert not (args.checkpoint_dir / "consumer_reviewed_null_fills.json").exists()
+    assert not (args.checkpoint_dir / "consumer_export.json").exists()
     assert not Path(args.out_h5).exists()
 
 
@@ -1055,7 +1158,9 @@ def test_the_real_take_up_step_gives_the_same_result_on_the_narrow_load(
     whole, whole_receipt = with_acs_local_take_up_inputs(
         load_legacy_calibrated_us_h5(staging), seed=3
     )
-    read = module._open_staging_for_calibrated_write(staging)
+    read = module._open_staging_for_calibrated_write(
+        staging, expected_sha256=module._sha256(staging)
+    )
     try:
         narrow_frame = module._staging_frame_for_calibrated_write(read)
         assert "employment_income" not in set(narrow_frame.table("person").columns)
@@ -1100,7 +1205,11 @@ def test_a_fill_that_fails_on_a_copied_column_fails_before_the_manifest(
     assert not (tmp_path / "fills.json").exists()
     with pytest.raises(pd.errors.IntCastingNaNError):
         module._write_calibrated_artifact(
-            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
         )
     assert not (args.checkpoint_dir / "consumer_reviewed_null_fills.json").exists()
     assert not Path(args.out_h5).exists()
@@ -1131,7 +1240,11 @@ def test_a_codec_listed_boolean_array_column_is_written_as_the_whole_load_reads_
         module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
     )
     module._write_calibrated_artifact(
-        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        args,
+        weights,
+        _run_identity(module, args),
+        {},
+        code=module._repo_code_identity(allow_dirty=True),
     )
     _assert_tables_match_the_reference(args, tmp_path / "reference.h5")
 
@@ -1148,7 +1261,11 @@ def test_a_codec_listed_number_column_is_refused_at_load(tmp_path, monkeypatch) 
     _list_in_person_codec(args.staging_h5, ["employment_income"])
     with pytest.raises(ValueError, match="employment_income.*non-boolean"):
         module._write_calibrated_artifact(
-            args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
         )
     assert not Path(args.out_h5).exists()
 
@@ -1173,7 +1290,11 @@ def test_the_column_labels_name_is_kept(tmp_path, monkeypatch) -> None:
         module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
     )
     module._write_calibrated_artifact(
-        args, weights, {}, {}, code=module._repo_code_identity(allow_dirty=True)
+        args,
+        weights,
+        _run_identity(module, args),
+        {},
+        code=module._repo_code_identity(allow_dirty=True),
     )
     with pd.HDFStore(tmp_path / "reference.h5", mode="r") as reference:
         assert reference["person"].columns.name == "variable"

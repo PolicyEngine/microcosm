@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "be_ngi_communes_2025_fixture",
+  "use": "tools/build_be_geography.py pins this file as ngi-communes-2025, its fifth input, and reads each commune's language region from mun_off_language (METHOD-CARD-BE row BE-MC12, d1902). test_be_geography.py checks the pin, parses the file with the builder and on its own, and checks Rule 8 and the committed support's community_code on all 565 communes.",
+  "source": {
+    "publisher": "National Geographic Institute of Belgium (NGI-IGN)",
+    "attribution": "National Geographic Institute (NGI-IGN, ngi.be)",
+    "portal": "Open Data Wallonie-Bruxelles (ODWB), dataset communes-gemeente-vintage-millesime-belgium, which Huwise federates from NGI-IGN; the selected fields are NGI's (inferred: Huwise lists only an ISO 3166-3 code and simplified geometries as its additions)",
+    "url": "https://www.odwb.be/api/explore/v2.1/catalog/datasets/communes-gemeente-vintage-millesime-belgium/exports/csv?select=mun_code,mun_off_language,year,mun_name_fr,mun_name_nl,mun_name_de&refine=year:2025&order_by=mun_code&timezone=UTC&delimiter=%2C",
+    "retrieved_at": "2026-11-28T18:33:04Z",
+    "licence": "CC BY 4.0",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "licence_evidence": [
+      {
+        "url": "https://www.odwb.be/api/explore/v2.1/catalog/datasets/communes-gemeente-vintage-millesime-belgium",
+        "retrieved_at": "2026-11-28T18:30:53Z",
+        "states": "license 'Belgian NGI - ngi-standard-open', license_url NGI's download portal with open=true, attributions 'National Geographic Institute (NGI-IGN, ngi.be)'"
+      },
+      {
+        "url": "https://ngi.be/fr/politique-douverture-et-de-reutilisation-des-donnees-geographiques-de-lign/",
+        "retrieved_at": "2026-11-28",
+        "states": "NGI's free open datasets are grouped in its portal folder ngi-standard-open and are under CC BY 4.0, with NGI credited as the source in the form '<dataset> - © NGI-IGN, <year>, licence CC BY 4.0: https://creativecommons.org/licenses/by/4.0/'"
+      },
+      {
+        "url": "https://ngi.be/faq-open-data-en/",
+        "retrieved_at": "2026-11-28T18:31:58Z",
+        "states": "products in NGI's open data folder are under CC BY 4.0: credit NGI as creator, link the licence, indicate changes, and add no restriction"
+      }
+    ],
+    "licence_inference": "The tie from the portal's licence name 'Belgian NGI - ngi-standard-open' to CC BY 4.0 is by the folder name, which NGI's policy page uses for its CC BY 4.0 open data."
+  },
+  "credit": "Communes/Gemeente - Vintage/Millésimé - Belgium (2025) - © NGI-IGN, 2025, licence CC BY 4.0: https://creativecommons.org/licenses/by/4.0/",
+  "licence_note": "This file is NGI-IGN data under CC BY 4.0, copied unmodified. The repository's MIT licence does not cover it. The builder's mapping of each value to a language region is the change it makes, stated in the community_code source string.",
+  "modified": false,
+  "format": "UTF-8 with a byte order mark, CRLF line ends, the header mun_code,mun_off_language,year,mun_name_fr,mun_name_nl,mun_name_de and 565 rows for the year 2025, ordered by mun_code",
+  "sha256": "9aad1cb0239b962dde14d647f134dea187f8a34a534b90b536f256c7e695f29b",
+  "bytes": 25354,
+  "refresh": "The export is a server rendering of a query with no ETag; the url's order_by=mun_code makes its row order repeatable. A later fetch that differs from the pin means NGI's data or the rendering changed: re-pin tools/build_be_geography.py's SOURCES, this file and test_be_geography.py together, which re-draws every household."
+}

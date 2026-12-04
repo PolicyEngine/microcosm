@@ -383,7 +383,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # target construction and compile registers) move it again.
             # microcosm#1720's staged inputs move it again through the seed
             # protocol (weeks_unemployed and retirement_contributions).
-            "spec_sha256": "b42dfd98a93c0e7fe90b9930082e607ee63a294caeb5eaa4a36f194f0d4bc42e",
+            "spec_sha256": "baab8750650d89b4a4095a4108d3a5c03a489144490a3bc6cb67fd6feb39bc11",
         },
     }
 
