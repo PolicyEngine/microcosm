@@ -952,3 +952,57 @@ def test_primary_qrf_resume_rejects_a_gap(
 
     with pytest.raises(ValueError, match="non-contiguous prefix"):
         run_primary_puf_qrf_chain(checkpoint_dir)
+
+
+def test_the_target_order_is_read_from_the_chain_s_manifest(tmp_path: Path) -> None:
+    checkpoint_dir = tmp_path / "primary_qrf"
+    initialize_primary_puf_qrf_chain(
+        _expanded_frame(),
+        _donor(),
+        checkpoint_dir,
+        predictors=_PREDICTORS,
+        person_outputs=_PERSON_OUTPUTS,
+        tax_unit_outputs=_TAX_UNIT_OUTPUTS,
+        n_estimators=2,
+        seed=3,
+    )
+
+    assert puf_qrf_chain_module.primary_qrf_target_order(checkpoint_dir) == (
+        *_PERSON_OUTPUTS,
+        *_TAX_UNIT_OUTPUTS,
+    )
+
+
+def test_a_chain_without_a_manifest_has_no_target_order(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        puf_qrf_chain_module.primary_qrf_target_order(tmp_path / "primary_qrf")
+
+
+def test_each_target_s_profile_record_has_the_name_the_helper_gives(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    checkpoint_dir = tmp_path / "primary_qrf"
+    initialize_primary_puf_qrf_chain(
+        _expanded_frame(),
+        _donor(),
+        checkpoint_dir,
+        predictors=_PREDICTORS,
+        person_outputs=_PERSON_OUTPUTS,
+        tax_unit_outputs=_TAX_UNIT_OUTPUTS,
+        n_estimators=2,
+        seed=3,
+    )
+
+    run_primary_puf_qrf_target(checkpoint_dir, 0)
+
+    # The record goes to the stage_profile.json beside the chain's directory,
+    # the base build's checkpoint directory.
+    profile = json.loads((tmp_path / "stage_profile.json").read_text())
+    record_name = puf_qrf_chain_module.primary_qrf_target_profile_stage(
+        0, _PERSON_OUTPUTS[0]
+    )
+    assert record_name == "primary_qrf_000_taxable_interest_income"
+    assert list(profile["stages"]) == [record_name]

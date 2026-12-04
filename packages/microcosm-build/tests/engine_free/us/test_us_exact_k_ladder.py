@@ -121,7 +121,8 @@ def test_each_ladder_point_selects_refits_and_emits_round_trip_receipt(
             "diagnostics_sha256": "b" * 64,
         },
         frozen_target_register={
-            "target_surface_sha256": "c" * 64,
+            "target_names_sha256": "c" * 64,
+            "target_values_sha256": "e" * 64,
             "incumbent_diagnostics_sha256": "d" * 64,
         },
     )
@@ -131,7 +132,8 @@ def test_each_ladder_point_selects_refits_and_emits_round_trip_receipt(
     assert round_trip["seed"] == 17
     assert round_trip["pool"]["manifest_sha256"] == "a" * 64
     assert round_trip["agreement_gate_reference"]["passed"] is True
-    assert round_trip["frozen_target_register"]["target_surface_sha256"] == "c" * 64
+    assert round_trip["frozen_target_register"]["target_names_sha256"] == "c" * 64
+    assert round_trip["frozen_target_register"]["target_values_sha256"] == "e" * 64
 
 
 def test_full_pool_support_is_identity_but_weights_are_refit() -> None:

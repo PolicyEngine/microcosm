@@ -702,6 +702,7 @@ class LocalTelemetryEmitter:
         startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
         spool_path: Path | str | None = None,
         close_service_on_finish: bool = True,
+        resource_plan: Mapping[str, Any] | None = None,
         record_stage_resources: bool = False,
     ) -> LocalTelemetryEmitter:
         """Start the installed emitter; a failure leaves an unavailable adapter.
@@ -719,6 +720,9 @@ class LocalTelemetryEmitter:
         collector is not visible here: the interface has no call that reports
         it. Any value other than ``1``, ``0`` or unset raises ``ValueError``.
 
+        ``resource_plan`` is the run's resource plan, which the run's first
+        event carries in its identity (tracker task 1.8 · 4).
+
         With ``record_stage_resources`` the adapter records each stage's
         memory footprint and CPU time, and its recorder's thread starts, also
         when the emitter could not be used.
@@ -735,7 +739,7 @@ class LocalTelemetryEmitter:
         setup_error: str | None = None
         try:
             path = Path(spool_path) if spool_path else default_spool_path()
-            identity = runtime_identity()
+            identity = runtime_identity(resource_plan=resource_plan)
         except Exception as error:
             # Only the type: the message can name private paths.
             setup_error = type(error).__name__
