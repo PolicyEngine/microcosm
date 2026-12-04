@@ -404,6 +404,14 @@ from microcosm.build.us_runtime.immigration import (
     us_immigration_stage_spec,
     with_us_immigration_inputs,
 )
+from microcosm.build.us_runtime.infant_support import (
+    US_AGE_0_POPULATION_TARGET_NAME_PATTERN,
+    US_INFANT_SUPPORT_GATE_NAME,
+    us_age_0_population_target,
+    us_infant_support_measurement,
+    us_infant_support_signal_gate,
+    us_infant_support_summary,
+)
 from microcosm.build.us_runtime.input_mass import (
     us_input_mass_totals,
 )
@@ -1894,6 +1902,12 @@ __all__ = [
     "us_immigration_composition_summary",
     "us_immigration_stage_spec",
     "with_us_immigration_inputs",
+    "US_AGE_0_POPULATION_TARGET_NAME_PATTERN",
+    "US_INFANT_SUPPORT_GATE_NAME",
+    "us_age_0_population_target",
+    "us_infant_support_measurement",
+    "us_infant_support_signal_gate",
+    "us_infant_support_summary",
     "US_TAKE_UP_SHARE_BAND",
     "SeededTakeUpResult",
     "US_MEDICAID_ENROLLMENT_SUBSTITUTIONS",
