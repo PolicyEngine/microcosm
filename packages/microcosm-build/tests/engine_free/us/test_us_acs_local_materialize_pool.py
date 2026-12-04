@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -434,8 +435,11 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
         assert record["pool"]["units_completed"] == len(_CHUNK_SIZES)
         assert list(record["pool"]["failed_attempts"]) == []
         assert 1 <= record["pool"]["max_live_workers"] <= workers
-        # A worker is replaced after two chunks.
-        assert record["pool"]["worker_starts"] >= len(_CHUNK_SIZES) // 2
+        # A worker is replaced after two chunks: no process runs more, and one
+        # worker runs the four chunks in two processes.
+        assert max(Counter(stat["worker_pid"] for stat in stats).values()) <= 2
+        if workers == 1:
+            assert record["pool"]["worker_starts"] == 2
 
 
 def test_each_worker_runs_the_engine_on_its_own_chunks_households_only(
@@ -494,6 +498,57 @@ def test_a_pooled_run_needs_a_directory_for_its_chunk_files(
             summary_path=tmp_path / "summary.json",
             workers=_pooled_plan(2),
         )
+
+
+def test_no_chunk_file_is_written_before_the_chunks_are_entered(
+    monkeypatch, tmp_path
+) -> None:
+    """The chunk files are written when the stage enters the prepared chunks,
+    so the exit that removes them covers every moment a file exists."""
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    chunk_directory = tmp_path / "chunks"
+    chunks = runs.module.prepare_materialize_chunks(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=_HH_CHUNK,
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=_pooled_plan(2),
+        chunk_directory=chunk_directory,
+        worker_setup=install_fake_engine,
+    )
+    assert not chunk_directory.exists()
+    with chunks:
+        assert sorted(path.name for path in chunk_directory.iterdir()) == [
+            f"chunk-{number:05d}.pickle" for number in range(len(_CHUNK_SIZES))
+        ]
+    assert not chunk_directory.exists()
+
+
+def test_a_serial_run_removes_chunk_files_an_earlier_run_left(
+    monkeypatch, tmp_path
+) -> None:
+    """A pooled run stopped before its exit can leave chunk files; the next
+    run removes them, serial or pooled."""
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    chunk_directory = tmp_path / "chunks"
+    chunk_directory.mkdir()
+    (chunk_directory / "chunk-00000.pickle").write_bytes(b"left by a stopped run")
+    serial = runs.module.materialize_chunked(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=_HH_CHUNK,
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=plan_local_materialize_workers(
+            {LOCAL_MATERIALIZE_WORKERS_VARIABLE: "serial"}
+        ),
+        chunk_directory=chunk_directory,
+    )
+    assert [stat["households"] for stat in serial.chunk_stats] == list(_CHUNK_SIZES)
+    assert not chunk_directory.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -594,3 +649,44 @@ def test_the_frame_kept_after_the_chunks_gives_the_later_steps_the_same_inputs()
         kept_struct = module.extract_struct_tables(kept, county_run=county_run)
         struct = module.extract_struct_tables(frame, county_run=county_run)
         assert canonical_result_bytes(kept_struct) == canonical_result_bytes(struct)
+
+
+def _memory_owner(array: np.ndarray) -> np.ndarray:
+    """The array whose memory ``array`` views: what keeps that memory alive."""
+
+    while isinstance(array.base, np.ndarray):
+        array = array.base
+    return array
+
+
+def test_the_frame_kept_after_the_chunks_holds_no_array_of_a_dropped_column() -> None:
+    """No array of the kept frame also holds a column it drops, so dropping
+    the full frame frees those columns.
+
+    The fixture's person floats are one block, ``age`` and then the seven
+    kept income columns: selecting a contiguous run of a block's columns
+    gives a view of the whole block, ``age`` included.
+    """
+
+    module = _load_sparse_cd_tests()._load_tool_module()
+    frame = _county_validation_frame()
+
+    kept = module.frame_for_later_steps(frame)
+
+    compared = 0
+    for entity in ("person", *US_SCHEMA.group_entities):
+        table = frame.table(entity)
+        kept_table = kept.table(entity)
+        dropped = [
+            table[column].to_numpy()
+            for column in table.columns
+            if column not in kept_table.columns
+            and isinstance(table[column].dtype, np.dtype)
+            and table[column].dtype != object
+        ]
+        for column in kept_table.columns:
+            owner = _memory_owner(kept_table[column].to_numpy())
+            for dropped_values in dropped:
+                assert not np.shares_memory(owner, dropped_values), (entity, column)
+                compared += 1
+    assert compared > 0

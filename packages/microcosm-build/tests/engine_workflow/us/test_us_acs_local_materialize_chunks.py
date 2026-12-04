@@ -373,4 +373,5 @@ def test_pooled_chunks_give_the_serial_target_matrix_with_the_real_engine(
         }
 
     pooled = assert_identical_across_worker_counts(run, worker_counts=(1, 3))
-    assert pooled["carrier_check"] == serial.carrier_check
+    # Keys in order, as the run records them.
+    assert list(pooled["carrier_check"].items()) == list(serial.carrier_check.items())
