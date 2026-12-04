@@ -18,6 +18,7 @@ from microcosm.build.ledger_cells import (
     ledger_cell,
     ledger_cell_conflicts,
     one_target_per_ledger_cell,
+    restricting,
     restricts_nothing,
 )
 from microcosm.calibrate import TargetSpec
@@ -268,3 +269,11 @@ def test_a_value_of_all_or_nothing_restricts_nothing(value, restricts) -> None:
     nothing; anything else, ``0`` included, restricts."""
 
     assert restricts_nothing(value) is not restricts
+
+
+def test_restricting_keeps_the_filters_that_restrict() -> None:
+    """Of a mapping of filters or dimensions, the entries that restrict
+    something stay; the steps of a compile compare facts by them."""
+
+    filters = {"band": "low", "status": "All", "age": None, "sex": "", "n": 0}
+    assert restricting(filters) == {"band": "low", "n": 0}

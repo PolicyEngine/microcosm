@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.build.ledger_cells import restricts_nothing
+from microcosm.build.ledger_cells import restricting
 from microcosm.calibrate.geography_constants import (
     US_STATE_FIPS_TO_NAME,
     US_STATE_FIPS_TO_POSTAL,
@@ -243,6 +243,12 @@ def translate_congressional_district_facts_to_current_vintage(
     source districts into one current district. Derived pieces are therefore
     aggregated before returning so downstream target compilation sees one fact
     per current geography/measure slice.
+
+    A slice is one quantity, whatever way a source row writes a dimension
+    that restricts nothing: a row that states ``income_range=all`` and a row
+    that leaves the dimension out add into one fact. Two facts of one
+    quantity at one district would reach the target compile as one target
+    shape, and it would keep one of them (review of microcosm#1791).
     """
 
     prepared_crosswalk = _prepare_crosswalk(
@@ -264,7 +270,9 @@ def translate_congressional_district_facts_to_current_vintage(
     }
     passthrough: list[dict[str, Any]] = []
     translated: dict[tuple[str, ...], dict[str, Any]] = {}
-    contribution_order: list[tuple[str, ...]] = []
+    # The keys of each quantity at each current district: one key, or one for
+    # each way that its source rows write a dimension that restricts nothing.
+    spellings: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
     for fact in materialized_facts:
         geography = _mapping_at(fact, "geography")
         geography_id = str(geography.get("id") or "")
@@ -306,7 +314,12 @@ def translate_congressional_district_facts_to_current_vintage(
                     key=key,
                 )
                 translated[key] = target_fact
-                contribution_order.append(key)
+                spellings.setdefault(
+                    _translated_quantity_key(
+                        fact, target_geography_id=target_geography_id
+                    ),
+                    [],
+                ).append(key)
             target_fact["value"] = _numeric_value(target_fact) + source_value * share
             _append_lineage_contribution(
                 target_fact,
@@ -316,7 +329,15 @@ def translate_congressional_district_facts_to_current_vintage(
                 share=share,
                 crosswalk_basis=crosswalk_basis,
             )
-    return tuple([*passthrough, *(translated[key] for key in contribution_order)])
+    return tuple(
+        [
+            *passthrough,
+            *(
+                _one_fact_of_a_quantity([translated[key] for key in sorted(keys)])
+                for keys in spellings.values()
+            ),
+        ]
+    )
 
 
 def prepare_congressional_district_vintage_crosswalk(
@@ -619,18 +640,13 @@ def _proxy_shape_key(fact: Mapping[str, Any]) -> tuple[str, ...]:
     district rows that leave it out (review of microcosm#1791).
     """
 
-    dimensions = {
-        key: value
-        for key, value in _mapping_at(fact, "dimensions").items()
-        if not restricts_nothing(value)
-    }
     return (
         _source_name(fact),
         _measure_id(fact),
         _str_at(fact, "entity", "name"),
         _str_at(fact, "aggregation", "method"),
         _soi_return_universe(fact),
-        json.dumps(dimensions, sort_keys=True),
+        json.dumps(restricting(_mapping_at(fact, "dimensions")), sort_keys=True),
         json.dumps(_mapping_at(fact, "universe_constraints"), sort_keys=True),
     )
 
@@ -884,19 +900,32 @@ def _append_lineage_contribution(
     share: float,
     crosswalk_basis: str,
 ) -> None:
+    _set_lineage_contributions(
+        target_fact,
+        [
+            *_lineage_contributions(target_fact),
+            {
+                "source_record_id": _source_record_id(source_fact),
+                "source_geography_id": source_geography_id,
+                "target_geography_id": target_geography_id,
+                "share": share,
+                "basis": crosswalk_basis,
+            },
+        ],
+    )
+
+
+def _lineage_contributions(fact: Mapping[str, Any]) -> list[Any]:
+    return list(
+        _mapping_at(fact, "lineage").get("congressional_district_vintage_contributions")
+        or []
+    )
+
+
+def _set_lineage_contributions(
+    target_fact: dict[str, Any], contributions: list[Any]
+) -> None:
     lineage = dict(_mapping_at(target_fact, "lineage"))
-    contributions = list(
-        lineage.get("congressional_district_vintage_contributions") or []
-    )
-    contributions.append(
-        {
-            "source_record_id": _source_record_id(source_fact),
-            "source_geography_id": source_geography_id,
-            "target_geography_id": target_geography_id,
-            "share": share,
-            "basis": crosswalk_basis,
-        }
-    )
     lineage["congressional_district_vintage_contributions"] = contributions
     lineage["source_record_ids"] = sorted(
         {
@@ -908,11 +937,37 @@ def _append_lineage_contribution(
     target_fact["lineage"] = lineage
 
 
+def _one_fact_of_a_quantity(pieces: list[dict[str, Any]]) -> dict[str, Any]:
+    """One translated fact from the pieces of one quantity at one district.
+
+    The pieces differ only in how their source rows write a dimension that
+    restricts nothing, and the caller gives them in key order. The first one
+    gives the fact its id and its fields, so feed order does not choose; the
+    values add, and the fact names the source rows of every piece. One piece,
+    the case of a file that writes its rows one way, is returned as it is.
+    """
+
+    fact, *others = pieces
+    for other in others:
+        fact["value"] = _numeric_value(fact) + _numeric_value(other)
+        _set_lineage_contributions(
+            fact, [*_lineage_contributions(fact), *_lineage_contributions(other)]
+        )
+    return fact
+
+
 def _translated_fact_key(
     fact: Mapping[str, Any],
     *,
     target_geography_id: str,
 ) -> tuple[str, ...]:
+    """The id key of a translated fact: its quantity, as its source rows write it.
+
+    The id of a translated fact is a digest of this key, so the key keeps the
+    dimensions as written. :func:`_translated_quantity_key` says which keys
+    are one quantity.
+    """
+
     return (
         _source_name(fact),
         _measure_id(fact),
@@ -924,6 +979,28 @@ def _translated_fact_key(
         _str_at(fact, "layout", "groupby_dimension"),
         json.dumps(_mapping_at(fact, "dimensions"), sort_keys=True),
         json.dumps(_mapping_at(fact, "universe_constraints"), sort_keys=True),
+    )
+
+
+def _translated_quantity_key(
+    fact: Mapping[str, Any],
+    *,
+    target_geography_id: str,
+) -> tuple[str, ...]:
+    """The quantity of a translated fact at a current district.
+
+    :func:`_translated_fact_key` without the dimensions that restrict
+    nothing: source rows that state ``income_range=all`` and source rows that
+    leave it out are one quantity.
+    """
+
+    *head, _dimensions, constraints = _translated_fact_key(
+        fact, target_geography_id=target_geography_id
+    )
+    return (
+        *head,
+        json.dumps(restricting(_mapping_at(fact, "dimensions")), sort_keys=True),
+        constraints,
     )
 
 

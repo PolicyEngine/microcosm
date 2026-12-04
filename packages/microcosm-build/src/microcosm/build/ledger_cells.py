@@ -24,7 +24,10 @@ restricts nothing (``all``, or empty; :func:`restricts_nothing`) is not part
 of a cell, so a fact that states ``income_range=all`` and a fact that leaves
 the dimension out are one cell. A universe of a domain alone is that domain,
 whether or not the fact also carries the publisher's universe key; a
-universe with constraint rows is its key.
+universe with constraint rows is its key. The steps of a compile before the
+rule (a selection, a geography translation, a fill) must compare facts in
+the same way, or one of them drops a fact that the rule would refuse:
+:func:`restricting` gives each of them the dimensions that count.
 
 The rule reads only the metadata that the shared Ledger compile writes on
 each spec (``_ledger_metadata`` in :mod:`microcosm.build.ledger_targets`), so
@@ -36,7 +39,7 @@ rule sees what the calibration reads.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -137,8 +140,7 @@ def ledger_cell_conflicts(
     conflicts = []
     for cell, positions in sorted(_positions_by_cell(specs).items()):
         cell_specs = [specs[index] for index in positions]
-        values = [spec.value for spec in cell_specs]
-        if math.isclose(min(values), max(values), rel_tol=_VALUE_AGREEMENT_RTOL):
+        if values_agree(spec.value for spec in cell_specs):
             continue
         conflicts.append(
             LedgerCellConflict(
@@ -229,6 +231,28 @@ def restricts_nothing(value: object) -> bool:
     if value is None:
         return True
     return str(value).strip().lower().replace("_", " ") in _UNRESTRICTED_VALUES
+
+
+def restricting(values: Mapping[str, object]) -> dict[str, object]:
+    """The filters or dimensions of ``values`` that restrict something.
+
+    A fact that states ``income_range=all`` and a fact that leaves the
+    dimension out count one population. Each step of a compile that compares
+    two facts as one quantity (a selection, a geography translation, a fill)
+    compares what this function returns, so the steps cannot disagree about
+    which facts are one quantity.
+    """
+
+    return {key: value for key, value in values.items() if not restricts_nothing(value)}
+
+
+def values_agree(values: Iterable[float]) -> bool:
+    """Whether values differ by the order of float operations only."""
+
+    values = tuple(values)
+    return not values or math.isclose(
+        min(values), max(values), rel_tol=_VALUE_AGREEMENT_RTOL
+    )
 
 
 def _describe(conflict: LedgerCellConflict) -> str:

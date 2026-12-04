@@ -171,14 +171,28 @@ target:
 Two spellings of one population are one cell. A filter whose value restricts
 nothing (`all`, or empty) is not part of a cell: a fact that states
 `income_range=all` and a fact that leaves the dimension out are one cell, as
-the US compile reads them. The latest-vintage selection and the fill of
-one-seat states compare dimensions in the same way, so a file whose newer
-year leaves the dimension out still replaces its older year. A universe of a
-domain alone is that domain, whether or not the fact also carries the
-publisher's universe key; a universe with constraint rows is its key. The
-rule reads only the metadata that the shared Ledger compile writes. It runs
-on the compiled registry, after every pass, so it sees what the calibration
-reads.
+the US compile reads them. A universe of a domain alone is that domain,
+whether or not the fact also carries the publisher's universe key; a
+universe with constraint rows is its key. The rule reads only the metadata
+that the shared Ledger compile writes. It runs on the compiled registry,
+after every pass, so it sees what the calibration reads.
+
+The steps before the rule compare facts in the same way, through one shared
+function (`restricting` of `microcosm.build.ledger_cells`). If one step
+compared the dimensions as written, it would split a quantity that the next
+step joins, and a part of the quantity would drop:
+
+- **The district crosswalk** adds the rows of a quantity that it sends to
+  one current district, whichever way each source row writes the dimension.
+- **The latest-vintage selection** replaces the older year of a file with
+  its newer year, whichever way each year writes the dimension. The period
+  is the only thing that it chooses by. Facts of one target shape at its
+  latest period that give different values refuse the compile
+  (`ConflictingLatestFactsError`); facts that give one value are one fact,
+  the one of the smallest id. Before, the selection kept the first such fact
+  in feed order. The pinned feed has no such facts.
+- **The fill of one-seat states** matches a state total to the district rows
+  of its quantity.
 
 On the pinned feed the rule finds no cell of two values. Table 1.2 gives the
 TY2023 national return count and adjusted gross income with the values of
