@@ -31,9 +31,87 @@ def test_head_to_head_signature_has_no_target_membership_switches() -> None:
         "maximum_microsim_batch_size",
         "workers",
         "worker_max_slices",
+        "worker_memory_cap_bytes",
         "candidate_manifest_sha256",
         "candidate_worker_identity_attestation",
     }
+
+
+def test_each_slice_worker_runs_under_the_memory_cap_it_is_given(
+    monkeypatch,
+) -> None:
+    """US certification scores on its own pool settings, so the cap it plans
+    for each post-export worker reaches the scoring tool's pool too."""
+
+    from test_support.microcosm_build.us_release_head_to_head_worker_death import (
+        OneHouseholdFrame,
+    )
+
+    module = _load_head_to_head_module()
+    chosen: list[object] = []
+
+    class _PoolStartedError(Exception):
+        pass
+
+    def record_settings(settings, **pool_options):
+        chosen.append(settings)
+        raise _PoolStartedError
+
+    monkeypatch.setattr(module, "WorkerPool", record_settings)
+    with pytest.raises(_PoolStartedError):
+        next(
+            module._score_chunks_parallel(
+                OneHouseholdFrame(),
+                ("first",),
+                loss_weights=(1.0,),
+                artifact_name="fixture",
+                maximum_microsim_batch_size=None,
+                workers=3,
+                worker_max_slices=4,
+                worker_memory_cap_bytes=6 * 2**30,
+            )
+        )
+
+    [settings] = chosen
+    assert (
+        settings.workers,
+        settings.max_units_per_worker,
+        settings.memory_cap_bytes,
+    ) == (3, 4, 6 * 2**30)
+
+
+def test_the_memory_cap_reaches_each_builds_scoring(monkeypatch, tmp_path) -> None:
+    module = _load_head_to_head_module()
+    scored: list[dict] = []
+    monkeypatch.setattr(module, "load_artifact", lambda path, **_: SimpleNamespace())
+    monkeypatch.setattr(
+        module,
+        "compile_yardstick",
+        lambda **_kwargs: SimpleNamespace(identity={}, loss_basis={}),
+    )
+
+    def score(**options):
+        scored.append(options)
+        return {"name": options["artifact_name"]}, (("fixture",),)
+
+    monkeypatch.setattr(module, "score_loaded_artifact", score)
+    monkeypatch.setattr(module, "_assert_identical_scored_contracts", lambda _: None)
+    monkeypatch.setattr(module, "_comparison_payload", lambda *_: {})
+    monkeypatch.setattr(module, "_canonical_battery_contract", lambda: {})
+    monkeypatch.setattr(module, "_assert_rss_below_limit", lambda _: None)
+
+    module.score_head_to_head(
+        incumbent=tmp_path / "incumbent.h5",
+        candidate=tmp_path / "candidate.h5",
+        ledger_facts=tmp_path / "facts.jsonl",
+        workers=2,
+        worker_memory_cap_bytes=8 * 2**30,
+    )
+
+    assert [
+        (options["artifact_name"], options.get("worker_memory_cap_bytes"))
+        for options in scored
+    ] == [("incumbent", 8 * 2**30), ("candidate", 8 * 2**30)]
 
 
 def test_parallel_scoring_runs_on_the_shared_worker_pool() -> None:

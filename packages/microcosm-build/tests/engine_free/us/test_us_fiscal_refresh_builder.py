@@ -7160,6 +7160,36 @@ def _run_dry_run_release(
         assert degenerate.passed is True
 
 
+#: What the harness's certification records as its comparison with a build
+#: of the national release, in place of downloading one and scoring both
+#: (microcosm#1889; tested in test_us_certification_scores_against_national_release).
+STUB_CERTIFICATION_COMPARISON = {
+    "comparison_build": {"build": "stub national build", "selection": "current"},
+    "scorecard": {"path": "us_certification_comparison.json", "sha256": "0" * 64},
+    "summary": {"decision": "owner_decides_flip"},
+}
+
+
+def _stub_certification_comparison(builder, monkeypatch) -> list[str]:
+    """Certify with no Hub and no scoring tool: stand-ins check and score the
+    comparison, and the list they return records the order they ran in."""
+
+    ran: list[str] = []
+
+    def prepare(record, certification):
+        ran.append("prepared")
+        return "prepared comparison"
+
+    def score(record, comparison, *, certification, post_export_pooling, telemetry):
+        assert comparison == "prepared comparison"
+        ran.append("scored")
+        return dict(STUB_CERTIFICATION_COMPARISON)
+
+    monkeypatch.setattr(builder, "_prepare_certification_comparison", prepare)
+    monkeypatch.setattr(builder, "_score_against_comparison_build", score)
+    return ran
+
+
 def _run_green_register_release(
     builder,
     monkeypatch,
@@ -7378,6 +7408,7 @@ def _run_green_register_release(
     from microcosm.data import contract
 
     monkeypatch.setattr(contract, "validate_release_dir", record_certified_contract)
+    compared = _stub_certification_comparison(builder, monkeypatch)
 
     if evidence_failure is not None:
         _certify_a_failed_build_as_evidence(
@@ -7406,6 +7437,7 @@ def _run_green_register_release(
     builder.certify_main([str(out)])
 
     assert validated == []
+    assert compared == ["prepared", "scored"]
     assert captured["terminal_gate_events"] == [
         "input_coverage",
         "input_mass_parity",
@@ -7514,6 +7546,7 @@ def _run_green_register_release(
                 "build": release_id,
                 "sha256": build_record["record_sha256"],
             },
+            "comparison": STUB_CERTIFICATION_COMPARISON,
         }
     assert release_manifest["built_at"] == build_record["built_at"]
     assert build_manifest["created_at"] == build_record["built_at"]
