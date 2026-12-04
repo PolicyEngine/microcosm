@@ -21,7 +21,7 @@ from typing import Any, Literal, assert_never
 
 from microcosm.build.cross_grain import cross_grain_metadata
 from microcosm.build.gates import TargetCoverageRequirement
-from microcosm.build.ledger_cells import require_one_value_per_ledger_cell
+from microcosm.build.ledger_cells import one_target_per_ledger_cell
 from microcosm.build.ledger_targets import (
     LedgerTargetParityReport,
     LedgerTargetReference,
@@ -521,12 +521,14 @@ def compile_us_fiscal_target_registry(
     # are compiled, so a new level in a feed stops a build before the build
     # loads a frame or runs the engine (microcosm#1728).
     require_declared_us_target_levels(registry.specs)
-    # One value for each calibration cell, on the targets that the
+    # One target for each calibration cell, on the targets that the
     # calibration reads: two sources that give one quantity at one geography
-    # two values, at any level and from any pass, refuse the compile (reviews
-    # of microcosm#1791).
-    require_one_value_per_ledger_cell(registry.specs)
-    return registry
+    # two values, at any level and from any pass, refuse the compile, and
+    # targets of one cell with one value are one target (reviews of
+    # microcosm#1791).
+    return TargetRegistry(
+        one_target_per_ledger_cell(registry.specs), country=registry.country
+    )
 
 
 def us_fiscal_target_exclusion_receipt(
@@ -1183,7 +1185,7 @@ def _soi_capital_gains_share_scope(record_set_id: str) -> str | None:
     the file's district rows when the file has no US row. Two district files
     are two scopes, so one file's total is never the denominator of another
     file's rows. Where two files give one district two values, the compile
-    refuses them after the passes, by the shared rule of one value for each
+    refuses them after the passes, by the shared rule of one target for each
     cell (:mod:`microcosm.build.ledger_cells`).
     """
 

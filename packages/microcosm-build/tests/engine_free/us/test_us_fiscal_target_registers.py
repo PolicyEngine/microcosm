@@ -87,26 +87,29 @@ PINNED_REGISTERS = {
 #: at Chronicle 13294b93 (microcosm#1760), and again for decision 2 of that
 #: issue: fifteen national rows stop binding, and the state rows of fourteen
 #: quantities take the level of the newer national control (microcosm#1243).
+#: Measured again for the shared rule of one target for each calibration cell
+#: (review of microcosm#1791): Table 1.2's TY2023 national return count and
+#: adjusted gross income equal Table 1.1's, so each cell keeps one target.
 PINNED_COMPILES = {
     "unaged": (
-        28_100,
-        "e306860fa907",
-        "3b0e579adbe07786924a4a2b9e1e4c323eec3229903070384e31abcc6a655201",
+        28_098,
+        "42651659140f",
+        "a1c496babac72e48e9661f8006b88b3fcd489f171de06568ed158c23cc6a407a",
     ),
     "aged": (
-        28_100,
-        "cfa0733f6200",
-        "28dbdcb6bf7800944e70b739e4dab5f79b275a5bd5881cde8b29f0abec29ee6e",
+        28_098,
+        "fb7867a482c1",
+        "e2b6df67741d9e87e05235b674b9bb223a91c27c0452d519cb895554290de01c",
     ),
     "unaged_student_loans": (
-        28_230,
-        "050bec4d7f1f",
-        "508746432a3b0e48b3d19be6be43f25d2da5fc9ca42c8bd53c076b80af87c3f3",
+        28_228,
+        "262f47360ec2",
+        "18c95a9a741808d0a44e1f9e93fde17f3fda7eb687cfcc2d8f43797a67e90b5e",
     ),
     "aged_student_loans": (
-        28_230,
-        "9cd264f584dd",
-        "10009f2e5153dd0da84e6fd1db76226b126f3f0c4043d9a486365cbad2f5e523",
+        28_228,
+        "c61341d47590",
+        "2deac10fe4afd02b1f345f8b7071535f0d79354eb0368031adb20d72f657a75f",
     ),
 }
 COMPILE_FLAGS = {

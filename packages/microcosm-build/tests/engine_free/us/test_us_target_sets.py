@@ -54,9 +54,13 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: of fourteen quantities, with the district rows under them, take the level of
 #: the newer national control. Measured again for the rows that a known gap
 #: holds out of ``national_state`` (102 rows; it was 6,301 at 66fca9192006).
+#: Measured again for the shared rule of one target for each calibration
+#: cell (review of microcosm#1791): Table 1.2 gives the TY2023 national
+#: return count and adjusted gross income with the values of Table 1.1, so
+#: those two cells keep one target each (28,101 and 6,199 before).
 PINNED_NATIONAL = {
-    "full": (28_101, "47d0fdda6c12"),
-    "national_state": (6_199, "2d99e5fddc8a"),
+    "full": (28_099, "e630858e12b1"),
+    "national_state": (6_197, "0bf9adfacd17"),
 }
 #: The rows that a known gap of us/cross_grain_declarations.json holds out of
 #: the national solve, on the pinned feed: gap id -> rows.
@@ -77,7 +81,9 @@ PINNED_LOCAL = {
 #: rows (50 bound measures x 436 districts).
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
-    ("irs_soi", "country"): 387,
+    # 387 before the rule of one target for each cell (two equal national
+    # rows of Table 1.2 stop binding).
+    ("irs_soi", "country"): 385,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
@@ -107,7 +113,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 387,
+    ("irs_soi", "country"): 385,
     ("irs_soi", "state"): 4_329,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,

@@ -426,14 +426,19 @@ def _with_state_total_proxy_source_districts(
 ) -> tuple[Mapping[str, Any], ...]:
     """Add source-plan district facts for the one-seat states that a source lacks.
 
-    Each source of SOI district rows (a record set) fills the one seat of a
-    state where it gives no district row, from each SOI state total of a
-    shape that its own district rows have, in whichever record set that
-    total sits. The gaps of a source are its own: the district rows of
-    another source in the state neither stop nor make its fill. With one
-    source of district rows, as on the pinned feeds, a seat is filled where
-    no SOI district row sits. Two sources that then give one seat two
-    values are refused after the compile (:mod:`microcosm.build.ledger_cells`).
+    In a state with one seat, the state and its district are one area, so a
+    state total is the seat's value. Each source of SOI district rows (a
+    record set) fills the one seat of a state where it gives no district
+    row, from each SOI state total of a shape that its own district rows
+    have, in whichever record set that total sits. The gaps of a source are
+    its own: the district rows of another source in the state neither stop
+    nor make its fill. A state total never fills a seat in a state where its
+    own record set gives a district row: the seat row would be a second copy
+    of that source's row, which the translation adds into one. The state
+    rows stay, and bind at their own level. With one source of district
+    rows, as on the pinned feeds, a seat is filled where no SOI district row
+    sits. Two sources that then give one seat two values are refused after
+    the compile (:mod:`microcosm.build.ledger_cells`).
     """
 
     source_ids_by_state: dict[str, set[str]] = {}
@@ -474,6 +479,9 @@ def _with_state_total_proxy_source_districts(
     if not gaps:
         return facts
 
+    # A state total fills a seat only where its own record set gives no
+    # district row in that state: there, its seat row would be a second copy
+    # of a row of the same source, which the translation adds into one.
     proxy_facts = [
         _state_total_proxy_source_district_fact(
             fact,
@@ -484,6 +492,10 @@ def _with_state_total_proxy_source_districts(
         if _is_state_proxy_candidate_fact(fact)
         and (state_fips := _state_fips_from_fact(fact) or "") in gaps
         and _proxy_shape_key(fact) in gaps[state_fips]
+        and state_fips
+        not in district_sources.get(
+            _str_at(fact, "layout", "record_set_id"), (set(), set())
+        )[0]
     ]
     if not proxy_facts:
         return facts

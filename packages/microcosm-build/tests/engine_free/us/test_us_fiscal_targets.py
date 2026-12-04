@@ -1185,16 +1185,22 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     A known gap then holds 102 rows out of national_state, 6,199 targets
     (2d99e5fddc8a): the Historic Table 2 state rows of the charitable
     deduction, which cannot be met together with the only national row of
-    that quantity. The compiled registry keeps them."""
+    that quantity. The compiled registry keeps them.
+
+    The shared rule of one target for each calibration cell (review of
+    microcosm#1791) took it to 28,099 (full e630858e12b1) and 6,197
+    (0bf9adfacd17): Table 1.2 gives the TY2023 national return count and
+    adjusted gross income with the values of Table 1.1, so those two cells
+    keep one target each."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 28_101
+    assert len(registry.specs) == 28_099
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "47d0fdda6c12"
-    assert len(surface.specs) == 6_199
-    assert surface.version == "2d99e5fddc8a"
+    assert TargetRegistry(full, country="us").version == "e630858e12b1"
+    assert len(surface.specs) == 6_197
+    assert surface.version == "0bf9adfacd17"
     chip = [
         spec
         for spec in surface.specs
@@ -5650,28 +5656,39 @@ class _ToyRows:
     ``hi[i]`` holds the values of the rows of Hawaii seat ``_TOY_SEATS[i]``:
     none, one, or two (one source row twice, under two fact ids). ``dc`` is
     how the file gives the D.C. seat: ``"district"`` (a row at seat 98),
-    ``"state"`` (the state total only) or ``"none"``. ``us`` is the file's
-    own US row, or ``None``.
+    ``"state"`` (the state total), ``"both"`` or ``"none"``. ``us`` is the
+    file's own US row, or ``None``. ``bare`` leaves ``income_range`` out of
+    the rows' dimensions, which the compile reads as ``all``.
     """
 
     hi: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
     dc: str = "none"
     dc_value: int = 1
     us: int | None = None
+    bare: bool = False
 
 
 def _toy_record_set(file: str, year: int) -> str:
     return f"irs_soi.ty{year}.{file}.all_returns"
 
 
-def _toy_fact(entry, row, value, level, geography_id, *, copy=0):
+def _toy_fact(entry, row, value, level, geography_id, *, copy=0, bare=False):
     """One row of a toy file: ``entry`` is ``(file, year, measure)``.
 
-    ``copy`` 1 gives the same row under a second fact id.
+    ``copy`` 1 gives the same row under a second fact id. ``bare`` leaves
+    ``income_range`` out of the dimensions.
     """
 
     file, year, measure = entry
     record_set = _toy_record_set(file, year)
+    dimensions = (
+        {"filing_status": "all"}
+        if bare
+        else {
+            "income_range": "all",
+            "filing_status": "all",
+        }
+    )
     return _dynamic_ledger_fact(
         source_record_id=f"{record_set}.{row}.{measure}" + ".twin" * copy,
         source_name="irs_soi",
@@ -5680,7 +5697,7 @@ def _toy_fact(entry, row, value, level, geography_id, *, copy=0):
         period_value=year,
         geography_level=level,
         geography_id=geography_id,
-        dimensions={"income_range": "all", "filing_status": "all"},
+        dimensions=dimensions,
         layout_record_set_id=record_set,
         groupby_dimension="irs_soi.congressional_district",
         groupby_value_id=row,
@@ -5709,10 +5726,11 @@ def _toy_district_feed(entries, *, ht2_dc: bool) -> list[dict[str, object]]:
                     "congressional_district",
                     f"5001700US15{seat}",
                     copy=copy,
+                    bare=rows.bare,
                 )
                 for copy, value in enumerate(values)
             ]
-        if rows.dc == "district":
+        if rows.dc in ("district", "both"):
             facts.append(
                 _toy_fact(
                     entry,
@@ -5720,14 +5738,24 @@ def _toy_district_feed(entries, *, ht2_dc: bool) -> list[dict[str, object]]:
                     rows.dc_value,
                     "congressional_district",
                     "5001700US1198",
+                    bare=rows.bare,
                 )
             )
-        elif rows.dc == "state":
+        if rows.dc in ("state", "both"):
             facts.append(
-                _toy_fact(entry, "dc_total", rows.dc_value, "state", "0400000US11")
+                _toy_fact(
+                    entry,
+                    "dc_total",
+                    rows.dc_value,
+                    "state",
+                    "0400000US11",
+                    bare=rows.bare,
+                )
             )
         if rows.us is not None:
-            facts.append(_toy_fact(entry, "us", rows.us, "country", "0100000US"))
+            facts.append(
+                _toy_fact(entry, "us", rows.us, "country", "0100000US", bare=rows.bare)
+            )
     if ht2_dc:
         facts += [
             _soi_capital_gains_fact(
@@ -5747,14 +5775,14 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
     """What the compile makes of a toy feed: an error class, or its targets.
 
     The targets are the capital-gains targets at the district level,
-    ``{(source, measure, district): (value, denominator)}``, where the source
-    is a district file or ``historic_table_2``. The rule, in the compile's
-    order:
+    ``{(measure, district): (value, denominators)}``, with the denominator
+    names that the kept target may carry. The rule, in the compile's order:
 
     1. The crosswalk fills the D.C. seat for each source of district rows (a
        file at one tax year) that gives no row there: from each D.C. state
        total of a measure that the source gives district rows of, whichever
-       file or table holds that total.
+       file or table holds that total, but never from a file at a tax year
+       that gives the D.C. seat row itself.
     2. Each source keeps the latest tax year of its row at each place.
     3. A file's row at a tax year is its share of the file's own total at
        that year, times the Table 1.4 control: the file's US row, or else
@@ -5762,9 +5790,9 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
        and with a crosswalk each source district of the plan
        (``IncompleteSoiDistrictFileError``). A row with no total does not
        bind. A Historic Table 2 row is its share of the HT2 US row.
-    4. The targets of a cell, a measure at a place, give one value
-       (``LedgerCellConflictError``). Two sources that give one value
-       both stay.
+    4. One target for each cell, a measure at a place: targets of two values
+       refuse (``LedgerCellConflictError``), and targets of one value are one
+       target. A file that leaves ``income_range`` out states it as ``all``.
     """
 
     shares = None
@@ -5774,12 +5802,19 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
             shares.setdefault(row["source_geography_id"], []).append(
                 row["target_geography_id"]
             )
+    with_seat = {
+        (file, year)
+        for (file, year, _), rows in entries.items()
+        if rows.dc in ("district", "both")
+    }
     filled: set[str] = set()
     if shares is not None:
-        for source in {(file, year) for file, year, _ in entries}:
-            own = {m: rows for (f, y, m), rows in entries.items() if (f, y) == source}
-            if all(rows.dc != "district" for rows in own.values()):
-                filled |= {m for m, rows in own.items() if any(rows.hi)}
+        for source in {(file, year) for file, year, _ in entries} - with_seat:
+            filled |= {
+                m
+                for (f, y, m), rows in entries.items()
+                if (f, y) == source and any(rows.hi)
+            }
 
     def places(source: str) -> list[str]:
         if shares is not None:
@@ -5795,7 +5830,9 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
             for seat, values in zip(_TOY_SEATS, rows.hi, strict=True)
             for value in values
         ]
-        if rows.dc == "district" or (rows.dc == "state" and measure in filled):
+        if rows.dc in ("district", "both") or (
+            rows.dc == "state" and measure in filled and (file, year) not in with_seat
+        ):
             sources.append((_TOY_DC_SOURCE, rows.dc_value))
         ids = [source for source, _ in sources]
         if rows.us is None and ids:
@@ -5821,69 +5858,73 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
                 f"irs_soi.{file}.all_returns.{measure}",
             )
 
-    targets: dict[tuple[str, str, str], tuple[float, str]] = {}
+    by_source: dict[tuple[str, str, str], tuple[float, str]] = {}
     for (file, year, measure), districts in sorted(rows_of.items()):
         # Sorted by year, so a later year replaces an earlier one at a place.
         for district, value in districts.items():
             total, name = total_of[(file, year, measure)]
-            targets[(file, measure, district)] = (
+            by_source[(file, measure, district)] = (
                 value / total * _CG_CONTROLS[measure],
                 name,
             )
-    values_of_cell: dict[tuple[str, str], list[float]] = {}
-    for (_source, measure, district), (value, _name) in targets.items():
-        values_of_cell.setdefault((measure, district), []).append(value)
-    dc_state = "0400000US11"
+    # The values that the D.C. state cell takes, by measure.
+    state_values: dict[str, list[float]] = {}
     for file in _TOY_FILES:
         for measure in _CG_MEASURES:
             years = [
                 year
                 for (f, year, m), rows in entries.items()
-                if (f, m) == (file, measure) and rows.dc == "state"
+                if (f, m) == (file, measure) and rows.dc in ("state", "both")
             ]
             latest = (file, max(years), measure) if years else None
             if latest in total_of:
                 total, _name = total_of[latest]
-                values_of_cell.setdefault((measure, dc_state), []).append(
+                state_values.setdefault(measure, []).append(
                     entries[latest].dc_value / total * _CG_CONTROLS[measure]
                 )
     if ht2_dc:
         dc_seat = "5001700US1198" if shares is None else "5001900US1100"
         for measure in _CG_MEASURES:
             share = 5.0 / _CG_HT2_US[measure] * _CG_CONTROLS[measure]
-            values_of_cell.setdefault((measure, dc_state), []).append(share)
+            state_values.setdefault(measure, []).append(share)
             if measure in filled:
-                values_of_cell.setdefault((measure, dc_seat), []).append(share)
-                targets[("historic_table_2", measure, dc_seat)] = (
+                by_source[("historic_table_2", measure, dc_seat)] = (
                     share,
                     f"irs_soi.ty2022.historic_table_2.us.all.{measure}",
                 )
-    if any(
-        not math.isclose(min(values), max(values), rel_tol=1e-9)
-        for values in values_of_cell.values()
-    ):
+    cells: dict[tuple[str, str], list[tuple[float, str]]] = {}
+    for (_source, measure, district), target in by_source.items():
+        cells.setdefault((measure, district), []).append(target)
+    values = [[value for value, _ in targets] for targets in cells.values()]
+    values += list(state_values.values())
+    if any(not math.isclose(min(cell), max(cell), rel_tol=1e-9) for cell in values):
         return LedgerCellConflictError
-    return targets
+    return {
+        cell: (targets[0][0], {name for _, name in targets})
+        for cell, targets in cells.items()
+    }
 
 
-def _toy_district_targets(registry) -> dict[tuple[str, str, str], tuple[float, str]]:
-    """The capital-gains targets of a registry at the district level."""
+def _toy_district_targets(registry) -> dict[tuple[str, str], tuple[float, str]]:
+    """The capital-gains targets of a registry at the district level.
 
-    found = {
-        (
-            spec.metadata["ledger_layout_record_set_id"].split(".")[2],
-            spec.metadata["source_measure_id"],
-            spec.metadata["ledger_geography_id"],
-        ): (spec.value, spec.metadata["soi_share_total_source_record_id"])
+    One target for each measure and place, or the test fails.
+    """
+
+    targets = [
+        spec
         for spec in registry.specs
         if spec.metadata.get("source_measure_id") in _CG_MEASURES
         and spec.metadata.get("ledger_geography_level") == "congressional_district"
+    ]
+    found = {
+        (spec.metadata["source_measure_id"], spec.metadata["ledger_geography_id"]): (
+            spec.value,
+            spec.metadata["soi_share_total_source_record_id"],
+        )
+        for spec in targets
     }
-    assert len(found) == sum(
-        spec.metadata.get("source_measure_id") in _CG_MEASURES
-        and spec.metadata.get("ledger_geography_level") == "congressional_district"
-        for spec in registry.specs
-    )
+    assert len(found) == len(targets)
     return found
 
 
@@ -5955,19 +5996,39 @@ _TOY_REVIEW_CASES = {
         "crosswalk": "one_to_one",
         "ht2_dc": True,
     },
+    "one file leaves income_range=all out (round 4, C3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((2,), (3,)), us=20, bare=True),
+        },
+    },
+    "a gap of one file never copies another file's own seat (round 4, C4)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(dc="both", dc_value=5, us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((1,), (3,)), us=4),
+        },
+        "crosswalk": "one_to_one",
+    },
+    "two files of one value are one target (round 4, A3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+        },
+    },
 }
 
 
-def test_district_capital_gains_give_each_cell_one_value() -> None:
+def test_district_capital_gains_give_each_cell_one_target() -> None:
     """Property: one or two district files, at one or two tax years, with
     either measure; each gives Hawaii's two seats none, one or two rows, the
-    D.C. seat as a district row, a state total or nothing, and a US row or
-    none; Historic Table 2 may give a D.C. state total. The compile runs with
-    no crosswalk or with one of two, read from a list or a one-shot iterator.
-    It gives the targets, or the refusal, that ``_toy_district_outcome``
-    states. A seat is drawn twice only for a file with no US row: a
-    published total takes no roster check. The examples are the cases of the
-    reviews of microcosm#1791."""
+    D.C. seat as a district row, a state total, both or nothing, a US row or
+    none, and states ``income_range=all`` or leaves it out; Historic Table 2
+    may give a D.C. state total. The compile runs with no crosswalk or with
+    one of two, read from a list or a one-shot iterator. It gives one target
+    for each measure and place, with the values, or the refusal, that
+    ``_toy_district_outcome`` states. A seat is drawn twice only for a file
+    with no US row: a published total takes no roster check. The examples are
+    the cases of the reviews of microcosm#1791."""
 
     pytest.importorskip("hypothesis")
     from hypothesis import example, given, settings
@@ -5977,9 +6038,10 @@ def test_district_capital_gains_give_each_cell_one_value() -> None:
     rows = st.builds(
         _ToyRows,
         hi=st.tuples(*(st.lists(values, max_size=2).map(tuple) for _ in _TOY_SEATS)),
-        dc=st.sampled_from(("none", "district", "state")),
+        dc=st.sampled_from(("none", "district", "state", "both")),
         dc_value=values,
         us=st.none() | values,
+        bare=st.booleans(),
     ).map(
         lambda drawn: (
             drawn
@@ -6021,9 +6083,9 @@ def test_district_capital_gains_give_each_cell_one_value() -> None:
             return
         found = compiled()
         assert found.keys() == expected.keys()
-        for key, (value, name) in expected.items():
-            assert found[key][0] == pytest.approx(value, rel=1e-9), key
-            assert found[key][1] == name, key
+        for cell, (value, names) in expected.items():
+            assert found[cell][0] == pytest.approx(value, rel=1e-9), cell
+            assert found[cell][1] in names, cell
 
     for case in _TOY_REVIEW_CASES.values():
         check = example(

@@ -142,26 +142,38 @@ These are US rules, with US texts.
 - **County households.** Every county of the ladder must carry an estimate,
   each state needs a Census name and a positive sum.
 
-### One value for each calibration cell
+### One target for each calibration cell
 
 The compile ends with a shared rule, for any country and any level
 (`microcosm.build.ledger_cells`). A cell is one quantity at one geography for
 one target period: the concept, unit, entity, aggregation and period type of
-the fact, each of its filters and its universe, the geography level and id,
-and the target's entity and period. The source is not part of a cell. When
-the targets of one cell give different values, the calibration takes two
-levels for one quantity, so the compile refuses. Two publishers of one
-quantity, one district file read on two plans or at two tax years, and a row
-that the crosswalk makes from a state total beside a row of another source
-all end that way. The rule reads only the metadata that the shared Ledger
+the fact, its universe, each filter that restricts it, the geography level
+and id, and the target's entity and period. The source is not part of a
+cell. Two publishers of one quantity, one district file read on two plans or
+at two tax years, and a row that the crosswalk makes from a state total beside
+a row of another source can all bind one cell. The rule gives each cell one
+target:
+
+- **Two values refuse.** The calibration would take two levels for one
+  quantity and could meet neither.
+- **One value is one target.** The target of the smallest fact id stays, so
+  feed order does not choose, and its metadata `ledger_cell_also_given_by`
+  names the other facts. A pass that divides a parent among its members needs
+  each member one time, and a cell bound twice weighs one quantity twice in
+  the loss.
+
+Two spellings of one population are one cell. A filter whose value restricts
+nothing (`all`, or empty) is not part of a cell: a fact that states
+`income_range=all` and a fact that leaves the dimension out are one cell, as
+the US compile reads them. A fact with no universe key is keyed by its
+universe domain. The rule reads only the metadata that the shared Ledger
 compile writes, so the US declares nothing for it. It runs on the compiled
 registry, after every pass, so it sees what the calibration reads.
 
-Targets of one cell that give one value are not refused. On the pinned feed,
-Table 1.1 and Table 1.2 give the TY2023 national return count and adjusted
-gross income, each with one value, so each of those cells has two targets of
-one value. How many times a cell enters the loss is a rule of the loss
-(microcosm#1729), as statement 9 of the nesting rule says.
+On the pinned feed the rule finds no cell of two values. Table 1.2 gives the
+TY2023 national return count and adjusted gross income with the values of
+Table 1.1, so the Table 1.1 targets stay and the Table 1.2 copies stop
+binding: the compile has 28,099 targets, and `national_state` 6,197.
 
 ## What changed at the feed re-pin
 
@@ -195,10 +207,13 @@ every concept that the district file's bound rows measure.
   total is never the denominator of another file's rows. Where two sources
   give one district two values (two district files of one quantity, or a
   file's row beside a row that the crosswalk made from another source's state
-  total), the shared rule of one value for each calibration cell refuses the
-  compile ([above](#one-value-for-each-calibration-cell)). The crosswalk fills
-  the seat of a one-seat state for each source that gives no district row
-  there, so one source's rows do not hide another source's gap. One file at
+  total), the shared rule of one target for each calibration cell refuses the
+  compile ([above](#one-target-for-each-calibration-cell)). In a one-seat
+  state the state and its district are one area. The crosswalk fills the seat
+  for each source that gives no district row there, so one source's rows do
+  not hide another source's gap. A state total never fills the seat where its
+  own file gives the seat's row: that would be a second copy of the file's
+  row. The state rows stay and bind at their own level. One file at
   two tax years is one source: selection keeps its latest year. A sum must hold
   each district one time, or the compile refuses. When
   the compile translates the district facts onto the current plan, the check

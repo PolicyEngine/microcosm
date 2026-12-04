@@ -120,8 +120,8 @@ content hash. The last column gives the counts on the previous pin,
 
 | Product | Mode | Targets | Registry version | On `41b2fb2` |
 |---|---|---:|---|---:|
-| `national` | `full` | 28,101 | `47d0fdda6c12` | 31,748 |
-| `national` | `national_state` | 6,199 | `2d99e5fddc8a` | 6,102 |
+| `national` | `full` | 28,099 | `e630858e12b1` | 31,748 |
+| `national` | `national_state` | 6,197 | `0bf9adfacd17` | 6,102 |
 | `local` | `state` | 4,584 compiled + 487 population = **5,071** | `87e120627519` (compiled), `8f515ec0b209` (with population) | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 255 compiled | `90e0995f7349` | 255 |
 | `local` | `full` | 25,463 compiled | `f13dbab3dba0` | 29,977 |
@@ -140,7 +140,11 @@ gap then holds 102 rows out of `national_state`, which had 6,301 targets
 with them: the state rows of the charitable deduction. They cannot be met
 together with the only national row of that quantity ([US target
 nesting](us-target-nesting.md), "Known gaps at the national level"). `full`
-keeps them.
+keeps them. Last, the shared rule of one target for each calibration cell
+(review of microcosm#1791) keeps one target for each of two national cells
+that Table 1.1 and Table 1.2 both give with one value: the TY2023 return
+count and adjusted gross income. That takes `full` from 28,101 to 28,099
+and `national_state` from 6,199 to 6,197.
 
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).

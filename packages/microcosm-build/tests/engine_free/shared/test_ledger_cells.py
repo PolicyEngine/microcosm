@@ -1,9 +1,9 @@
-"""One value for each calibration cell, in any country and at any level.
+"""One target for each calibration cell, in any country and at any level.
 
 The rule of :mod:`microcosm.build.ledger_cells` reads only the metadata of
 the shared Ledger compile, so these specs name no country: three levels,
-three places at each, three quantities with a filter, three sources and two
-values.
+three places at each, three quantities, a filter, two universes, three
+sources and two values.
 """
 
 from __future__ import annotations
@@ -13,26 +13,51 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.ledger_cells import (
+    ALSO_GIVEN_BY_KEY,
     LedgerCellConflictError,
     ledger_cell,
     ledger_cell_conflicts,
-    require_one_value_per_ledger_cell,
+    one_target_per_ledger_cell,
 )
 from microcosm.calibrate import TargetSpec
 
-#: A target: level, place, quantity, filter value, period, source, value.
-_Binding = tuple[int, int, int, str, int, int, float]
+#: A target: level, place, quantity, filter value (``None`` leaves the
+#: filter out), universe, period, source and value.
+_Binding = tuple[int, int, int, str | None, int, int, int, float]
 
 
-def _spec(binding: _Binding, *, noise: int = 0) -> TargetSpec:
+def _spec(binding: _Binding, *, universe_by: str, noise: int = 0) -> TargetSpec:
     """A Ledger spec of a binding: its source's fact of the cell.
 
-    ``noise`` changes what a cell must not depend on: the label, the record
-    set and the fact's own period.
+    The universe is a universe key (``universe_by="key"``) or only a
+    universe domain (``"domain"``). ``noise`` changes what a cell must not
+    depend on: the label, the record set and the fact's own period.
     """
 
-    level, place, quantity, band, period, source, value = binding
-    fact = f"source{source}.level{level}.place{place}.q{quantity}.{band}.{period}"
+    level, place, quantity, band, universe, period, source, value = binding
+    fact = (
+        f"source{source}.level{level}.place{place}.q{quantity}.{band}."
+        f"u{universe}.{period}"
+    )
+    metadata = {
+        "ledger_source_record_id": fact,
+        "ledger_layout_record_set_id": f"source{source}.table{noise}",
+        "ledger_fact_label": f"Label {noise}",
+        "ledger_fact_period": str(period - 1 - noise % 2),
+        "ledger_measure_concept": f"quantity{quantity}",
+        "ledger_measure_unit": "count",
+        "ledger_entity_name": "household",
+        "ledger_aggregation_method": "sum",
+        "ledger_period_type": "calendar_year",
+        "ledger_geography_level": f"level{level}",
+        "ledger_geography_id": f"L{level}-P{place}",
+    }
+    if band is not None:
+        metadata["ledger_filter_band"] = band
+    if universe_by == "key":
+        metadata["ledger_universe_constraint_set_key"] = f"universe-key-{universe}"
+    else:
+        metadata["ledger_domain"] = f"universe-domain-{universe}"
     return TargetSpec(
         name=f"{fact}#{value}",
         entity="household",
@@ -41,32 +66,15 @@ def _spec(binding: _Binding, *, noise: int = 0) -> TargetSpec:
         period=period,
         source=f"Publisher {source}",
         family=f"family{source}",
-        metadata={
-            "ledger_source_record_id": fact,
-            "ledger_layout_record_set_id": f"source{source}.table{noise}",
-            "ledger_fact_label": f"Label {noise}",
-            "ledger_fact_period": str(period - 1 - noise % 2),
-            "ledger_measure_concept": f"quantity{quantity}",
-            "ledger_measure_unit": "count",
-            "ledger_entity_name": "household",
-            "ledger_aggregation_method": "sum",
-            "ledger_period_type": "calendar_year",
-            "ledger_geography_level": f"level{level}",
-            "ledger_geography_id": f"L{level}-P{place}",
-            "ledger_filter_band": band,
-        },
+        metadata=metadata,
     )
 
 
-def _place(conflict) -> tuple:
-    cell = dict(conflict.cell)
-    return (
-        int(cell["ledger_geography_level"].removeprefix("level")),
-        int(cell["ledger_geography_id"].split("-P")[1]),
-        int(cell["ledger_measure_concept"].removeprefix("quantity")),
-        cell["ledger_filter_band"],
-        int(cell["period"]),
-    )
+def _cell_of(binding: _Binding) -> tuple:
+    """The cell of a binding: a band of ``all`` and no band are one cell."""
+
+    level, place, quantity, band, universe, period, _source, _value = binding
+    return (level, place, quantity, None if band == "all" else band, universe, period)
 
 
 _bindings = st.lists(
@@ -74,7 +82,8 @@ _bindings = st.lists(
         st.integers(0, 2),
         st.integers(0, 2),
         st.integers(0, 2),
-        st.sampled_from(("low", "high")),
+        st.sampled_from((None, "all", "low", "high")),
+        st.integers(0, 1),
         st.sampled_from((2024, 2025)),
         st.integers(0, 2),
         st.sampled_from((1.0, 2.0)),
@@ -85,51 +94,80 @@ _bindings = st.lists(
 
 
 @settings(max_examples=200, deadline=None)
-@given(bindings=_bindings, noise=st.integers(0, 3), others=st.integers(0, 2))
+@given(
+    bindings=_bindings,
+    universe_by=st.sampled_from(("key", "domain")),
+    noise=st.integers(0, 3),
+    others=st.integers(0, 2),
+)
 # Two sources give one cell two values: one conflict.
 @example(
-    bindings=[(1, 0, 0, "low", 2024, 0, 1.0), (1, 0, 0, "low", 2024, 1, 2.0)],
+    bindings=[
+        (1, 0, 0, "low", 0, 2024, 0, 1.0),
+        (1, 0, 0, "low", 0, 2024, 1, 2.0),
+    ],
+    universe_by="key",
     noise=0,
     others=0,
 )
 # Two sources give one cell one value, as two tables of one national total
-# do: one level, no conflict.
-@example(
-    bindings=[(0, 0, 0, "low", 2024, 0, 1.0), (0, 0, 0, "low", 2024, 1, 1.0)],
-    noise=0,
-    others=0,
-)
-# One fact with two values is a conflict too.
-@example(
-    bindings=[(1, 0, 0, "low", 2024, 0, 1.0), (1, 0, 0, "low", 2024, 0, 2.0)],
-    noise=0,
-    others=0,
-)
-# One quantity at two levels, two places, two filters and two periods, with
-# two values: five cells, no conflict.
+# do: one target stays, the one of the smaller fact id.
 @example(
     bindings=[
-        (0, 0, 0, "low", 2024, 0, 1.0),
-        (1, 0, 0, "low", 2024, 1, 2.0),
-        (1, 1, 0, "low", 2024, 1, 1.0),
-        (1, 1, 0, "high", 2024, 2, 2.0),
-        (1, 1, 0, "high", 2025, 0, 1.0),
+        (0, 0, 0, None, 0, 2024, 1, 1.0),
+        (0, 0, 0, None, 0, 2024, 0, 1.0),
     ],
+    universe_by="key",
+    noise=0,
+    others=0,
+)
+# A filter of "all" and no filter are one cell (review of microcosm#1791).
+@example(
+    bindings=[
+        (1, 0, 0, "all", 0, 2024, 0, 1.0),
+        (1, 0, 0, None, 0, 2024, 1, 2.0),
+    ],
+    universe_by="key",
+    noise=0,
+    others=0,
+)
+# Two universes stated by their domains only are two cells (review of
+# microcosm#1791).
+@example(
+    bindings=[
+        (0, 0, 0, None, 0, 2024, 0, 1.0),
+        (0, 0, 0, None, 1, 2024, 1, 2.0),
+    ],
+    universe_by="domain",
+    noise=0,
+    others=0,
+)
+# One quantity at two levels, places, filters and periods: five cells.
+@example(
+    bindings=[
+        (0, 0, 0, "low", 0, 2024, 0, 1.0),
+        (1, 0, 0, "low", 0, 2024, 1, 2.0),
+        (1, 1, 0, "low", 0, 2024, 1, 1.0),
+        (1, 1, 0, "high", 0, 2024, 2, 2.0),
+        (1, 1, 0, "high", 0, 2025, 0, 1.0),
+    ],
+    universe_by="key",
     noise=1,
     others=2,
 )
-def test_targets_of_one_cell_with_two_values_are_refused(
-    bindings, noise, others
+def test_each_cell_keeps_one_target_of_one_value(
+    bindings, universe_by, noise, others
 ) -> None:
-    """A conflict is a cell, one quantity with one filter at one place, level
-    and period, whose targets give two values, whatever their sources. Targets
-    of one cell with one value, targets of other cells, and specs of no Ledger
-    fact are not conflicts. The label, record set and fact period of a spec
-    do not change its cell."""
+    """A cell is one quantity, restricted by its filters, in one universe, at
+    one place, level and period, whatever its source. Targets of one cell
+    with two values refuse; targets of one cell with one value are one
+    target, the one of the smallest fact id, which names the other facts.
+    The label, record set and fact period of a spec do not change its cell,
+    and specs of no Ledger fact stay as they are."""
 
     specs = [
         *(
-            _spec(binding, noise=noise + index)
+            _spec(binding, universe_by=universe_by, noise=noise + index)
             for index, binding in enumerate(bindings)
         ),
         # Specs of no Ledger fact have no cell.
@@ -144,29 +182,38 @@ def test_targets_of_one_cell_with_two_values_are_refused(
             for index in range(others)
         ),
     ]
-    values: dict[tuple, set[float]] = {}
-    sources: dict[tuple, set[int]] = {}
-    for level, place, quantity, band, period, source, value in bindings:
-        cell = (level, place, quantity, band, period)
-        values.setdefault(cell, set()).add(value)
-        sources.setdefault(cell, set()).add(source)
-    expected = {
-        cell: sorted(sources[cell]) for cell, found in values.items() if len(found) > 1
+    by_cell: dict[tuple, list[TargetSpec]] = {}
+    for binding, spec in zip(bindings, specs, strict=False):
+        by_cell.setdefault(_cell_of(binding), []).append(spec)
+    conflicting = {
+        cell
+        for cell, cell_specs in by_cell.items()
+        if len({s.value for s in cell_specs}) > 1
     }
 
-    conflicts = ledger_cell_conflicts(specs)
-
-    assert {
-        _place(conflict): sorted(
-            int(fact.split(".")[0].removeprefix("source")) for fact in conflict.facts
-        )
-        for conflict in conflicts
-    } == expected
+    assert len(ledger_cell_conflicts(specs)) == len(conflicting)
     assert all(ledger_cell(spec) is None for spec in specs[len(bindings) :])
-    if expected:
+    if conflicting:
         with pytest.raises(
-            LedgerCellConflictError, match=f"^{len(expected)} calibration cell"
+            LedgerCellConflictError, match=f"^{len(conflicting)} calibration cell"
         ):
-            require_one_value_per_ledger_cell(specs)
-    else:
-        require_one_value_per_ledger_cell(specs)
+            one_target_per_ledger_cell(specs)
+        return
+
+    kept = {spec.name: spec for spec in one_target_per_ledger_cell(specs)}
+    expected: dict[str, str | None] = {
+        spec.name: None for spec in specs[len(bindings) :]
+    }
+    for cell_specs in by_cell.values():
+        first, *rest = sorted(
+            cell_specs,
+            key=lambda s: (s.metadata["ledger_source_record_id"], s.name),
+        )
+        facts = sorted(
+            {s.metadata["ledger_source_record_id"] for s in rest}
+            - {first.metadata["ledger_source_record_id"]}
+        )
+        expected[first.name] = ",".join(facts) or None
+    assert set(kept) == set(expected)
+    for name, also in expected.items():
+        assert kept[name].metadata.get(ALSO_GIVEN_BY_KEY) == also, name

@@ -1,38 +1,46 @@
-"""One value for each calibration cell, in any country and at any level.
+"""One target for each calibration cell, in any country and at any level.
 
 A cell is one published quantity at one geography for one period: what the
-quantity counts (its concept, unit, entity, aggregation and period type, and
-each filter and universe constraint of its fact), where (the geography level
-and id) and when (the target period). The source of a fact is not part of
-its cell. When the targets of one cell give different values, the
-calibration takes two levels for one quantity and can meet neither. Two
-publishers of one quantity, one publisher read on two boundary plans or at
-two tax years, and a row that a geography translation makes from a state
-total beside a row of another source all end that way.
+quantity counts (its concept, unit, entity, aggregation and period type, its
+universe, and each filter that restricts it), where (the geography level and
+id) and when (the target period). The source of a fact is not part of its
+cell. Two publishers of one quantity, one publisher read on two boundary
+plans or at two tax years, and a row that a geography translation makes from
+a state total beside a row of another source can all bind one cell.
 
-Targets of one cell that give one value are not refused: they state one
-level. How many times a cell enters the loss is a rule of the loss
-(microcosm#1729), as statement 9 of the US nesting rule says.
+:func:`one_target_per_ledger_cell` gives each cell one target:
+
+- Targets of one cell that give different values refuse the compile: the
+  calibration would take two levels for one quantity and could meet neither.
+- Targets of one cell that give one value are one target. The one of the
+  smallest fact id stays, so feed order does not choose, and it names the
+  facts it stands for. A pass that divides a parent among its members needs
+  each member one time, and a cell bound twice weighs one quantity twice in
+  the loss.
+
+Two spellings of one population are one cell. A filter whose value
+restricts nothing (``all``, or empty) is not part of a cell, so a fact that
+states ``income_range=all`` and a fact that leaves the dimension out are one
+cell. A fact with no universe key is keyed by its universe domain.
 
 The rule reads only the metadata that the shared Ledger compile writes on
 each spec (``_ledger_metadata`` in :mod:`microcosm.build.ledger_targets`), so
-a country declares nothing. A country runs
-:func:`require_one_value_per_ledger_cell` on the registry that its compile
-returns, after each pass that adds, moves or drops targets, so the check sees
-what the calibration reads.
+a country declares nothing. A country runs the rule on the registry that its
+compile returns, after each pass that adds, moves or drops targets, so the
+rule sees what the calibration reads.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from microcosm.calibrate import TargetSpec
 
 #: The Ledger metadata of a spec that says what its cell counts and where.
-#: Each key that starts with :data:`LEDGER_FILTER_PREFIX` (the fact's
-#: dimensions and the numeric edges of its universe constraints) joins them.
+#: The universe (:func:`ledger_cell`) and each filter that restricts the
+#: quantity (a key that starts with :data:`LEDGER_FILTER_PREFIX`) join them.
 LEDGER_CELL_KEYS: tuple[str, ...] = (
     "ledger_measure_concept",
     "ledger_measure_unit",
@@ -40,17 +48,20 @@ LEDGER_CELL_KEYS: tuple[str, ...] = (
     "ledger_entity_role",
     "ledger_aggregation_method",
     "ledger_period_type",
-    "ledger_universe_constraint_set_key",
     "ledger_geography_level",
     "ledger_geography_id",
 )
 LEDGER_FILTER_PREFIX = "ledger_filter_"
+#: The metadata key that a kept target writes: the other facts of its cell.
+ALSO_GIVEN_BY_KEY = "ledger_cell_also_given_by"
 #: A spec without these keys did not come from a Ledger fact, so it has no
 #: cell.
 _REQUIRED_KEYS = ("ledger_measure_concept", "ledger_geography_id")
 #: The metadata key that names the fact of a spec. A fact that a geography
 #: translation derives has a name of its own.
 _FACT_KEY = "ledger_source_record_id"
+#: Filter values that restrict nothing, after case and underscores.
+_UNRESTRICTED_VALUES = frozenset({"", "all"})
 #: Two values agree when they differ by the order of float operations only.
 _VALUE_AGREEMENT_RTOL = 1e-9
 #: How many conflicts a refusal names in full.
@@ -80,22 +91,28 @@ def ledger_cell(spec: TargetSpec) -> LedgerCell | None:
     """The cell that a spec binds, or ``None`` for a spec of no Ledger fact.
 
     The cell is the spec's entity and period, the values of
-    :data:`LEDGER_CELL_KEYS`, and each ``ledger_filter_*`` key, as
-    ``(name, value)`` pairs. A key that the metadata does not carry has the
-    value ``""``.
+    :data:`LEDGER_CELL_KEYS`, the universe, and each filter that restricts
+    the quantity, as ``(name, value)`` pairs. The universe is the fact's
+    universe key, or its universe domain where it has no key. A key that the
+    metadata does not carry has the value ``""``.
     """
 
     metadata = spec.metadata
     if any(not metadata.get(key) for key in _REQUIRED_KEYS):
         return None
+    domain = metadata.get("ledger_domain", "")
+    universe = metadata.get("ledger_universe_constraint_set_key") or (
+        f"domain:{domain}" if domain else ""
+    )
     return (
         ("entity", spec.entity),
         ("period", str(spec.period)),
         *((key, metadata.get(key, "")) for key in LEDGER_CELL_KEYS),
+        ("universe", universe),
         *sorted(
             (key, value)
             for key, value in metadata.items()
-            if key.startswith(LEDGER_FILTER_PREFIX)
+            if key.startswith(LEDGER_FILTER_PREFIX) and not _restricts_nothing(value)
         ),
     )
 
@@ -108,50 +125,84 @@ def ledger_cell_conflicts(
     A spec with no cell is not read.
     """
 
-    by_cell: dict[LedgerCell, list[TargetSpec]] = {}
-    for spec in specs:
-        cell = ledger_cell(spec)
-        if cell is not None:
-            by_cell.setdefault(cell, []).append(spec)
+    specs = tuple(specs)
     conflicts = []
-    for cell, cell_specs in sorted(by_cell.items()):
+    for cell, positions in sorted(_positions_by_cell(specs).items()):
+        cell_specs = [specs[index] for index in positions]
         values = [spec.value for spec in cell_specs]
         if math.isclose(min(values), max(values), rel_tol=_VALUE_AGREEMENT_RTOL):
             continue
         conflicts.append(
             LedgerCellConflict(
                 cell=cell,
-                facts=tuple(
-                    sorted(
-                        {
-                            spec.metadata.get(_FACT_KEY) or spec.name
-                            for spec in cell_specs
-                        }
-                    )
-                ),
+                facts=tuple(sorted({_fact(spec) for spec in cell_specs})),
                 specs=tuple(sorted(spec.name for spec in cell_specs)),
             )
         )
     return tuple(conflicts)
 
 
-def require_one_value_per_ledger_cell(specs: Iterable[TargetSpec]) -> None:
-    """Refuse specs in which the targets of one cell give different values.
+def one_target_per_ledger_cell(specs: Iterable[TargetSpec]) -> tuple[TargetSpec, ...]:
+    """The specs with one target for each cell, in their order.
+
+    Where the targets of one cell give one value, the one of the smallest
+    fact id (then spec name) stays, and :data:`ALSO_GIVEN_BY_KEY` names the
+    other facts of the cell. A spec with no cell stays as it is.
 
     Raises:
-        LedgerCellConflictError: If a cell has targets of different values.
-            The message names the first conflicts and the number of all.
+        LedgerCellConflictError: If the targets of a cell give different
+            values. The message names the first conflicts and the number of
+            all.
     """
 
+    specs = tuple(specs)
     conflicts = ledger_cell_conflicts(specs)
-    if not conflicts:
-        return
-    named = "; ".join(_describe(conflict) for conflict in conflicts[:_CONFLICTS_NAMED])
-    raise LedgerCellConflictError(
-        f"{len(conflicts)} calibration cell(s) have targets with different "
-        f"values, so the calibration would take two levels for one quantity: "
-        f"{named}. Keep one source of each cell in the compile's scope."
+    if conflicts:
+        named = "; ".join(
+            _describe(conflict) for conflict in conflicts[:_CONFLICTS_NAMED]
+        )
+        raise LedgerCellConflictError(
+            f"{len(conflicts)} calibration cell(s) have targets with different "
+            f"values, so the calibration would take two levels for one quantity: "
+            f"{named}. Keep one source of each cell in the compile's scope."
+        )
+    kept: dict[int, TargetSpec] = {}
+    dropped: set[int] = set()
+    for positions in _positions_by_cell(specs).values():
+        if len(positions) < 2:
+            continue
+        first, *others = sorted(
+            positions, key=lambda index: (_fact(specs[index]), specs[index].name, index)
+        )
+        dropped.update(others)
+        also = sorted({_fact(specs[index]) for index in others} - {_fact(specs[first])})
+        if also:
+            kept[first] = replace(
+                specs[first],
+                metadata={**specs[first].metadata, ALSO_GIVEN_BY_KEY: ",".join(also)},
+            )
+    return tuple(
+        kept.get(index, spec)
+        for index, spec in enumerate(specs)
+        if index not in dropped
     )
+
+
+def _positions_by_cell(specs: tuple[TargetSpec, ...]) -> dict[LedgerCell, list[int]]:
+    by_cell: dict[LedgerCell, list[int]] = {}
+    for index, spec in enumerate(specs):
+        cell = ledger_cell(spec)
+        if cell is not None:
+            by_cell.setdefault(cell, []).append(index)
+    return by_cell
+
+
+def _fact(spec: TargetSpec) -> str:
+    return spec.metadata.get(_FACT_KEY) or spec.name
+
+
+def _restricts_nothing(value: str) -> bool:
+    return value.strip().lower().replace("_", " ") in _UNRESTRICTED_VALUES
 
 
 def _describe(conflict: LedgerCellConflict) -> str:
