@@ -41,14 +41,22 @@ from pathlib import Path
 # thread setting of the US build commands, MICROCOSM_THREADS, replaces the
 # default of min(os.cpu_count(), 16), and variables already set keep their
 # values (tools/us_build_thread_environment.py). This also runs on import, as
-# it always has. The helper is loaded from this file's folder, which an import
-# does not always have on its path. E402 is ignored for this file in pyproject
-# for exactly this block.
+# it always has. Run as a command, it first copies --memory-budget and
+# --max-cores into MICROCOSM_MEMORY_BUDGET and MICROCOSM_MAX_CORES, which every
+# count is then held to (tracker task 1.8 · 1). The helper is loaded from this
+# file's folder, which an import does not always have on its path. E402 is
+# ignored for this file in pyproject for exactly this block.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from us_build_thread_environment import set_build_thread_environment
+from us_build_thread_environment import (
+    apply_resource_options,
+    release_default_thread_count,
+    set_build_thread_environment,
+)
 
 del sys.path[0]
-set_build_thread_environment(default_count=min(os.cpu_count() or 1, 16))
+if __name__ == "__main__":
+    apply_resource_options(sys.argv[1:])
+set_build_thread_environment(default_count=release_default_thread_count())
 
 import argparse
 import dataclasses
@@ -82,6 +90,7 @@ import numpy as np
 import pandas as pd
 from microcosm_emitter_interface.telemetry import OuterProgress
 
+from microcosm.build import host_resources
 from microcosm.build.calibration_epoch_telemetry import (
     CALIBRATION_EPOCH_EVERY,
     calibration_epoch_stride,
@@ -109,6 +118,7 @@ from microcosm.build.household_pass_reuse import (
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
+from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.staging_storage import confirm_and_report_final_commit
 from microcosm.build.staging_v2 import (
     EMITTER_MAX_FILE_BYTES,
@@ -498,6 +508,12 @@ from microcosm.build.us_runtime.release_input_coverage import (
     clear_installed_list_parameter_baseline_cache,
     project_ecps_parity_known_gap_names,
     us_release_input_coverage_signal_counts,
+)
+from microcosm.build.us_runtime.scf_auto_loans import (
+    SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
+)
+from microcosm.build.us_runtime.scf_wealth import (
+    require_pinned_scf_2022_summary_extract,
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_2023_REFERENCE_DECEMBER,
@@ -1716,7 +1732,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "(rscfp2022.dta) that feeds the signed household net-worth and SSI "
             "countable-resource asset imputations (scf_wealth stage, "
             "microcosm#49/#356/#368). When omitted the fixed-vintage extract is "
-            "fetched and cached from the Federal Reserve."
+            "fetched and cached from the Federal Reserve. The file must be one "
+            "of the members us_runtime/scf_wealth.py pins; any other is refused."
         ),
     )
     parser.add_argument(
@@ -1725,7 +1742,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional path to the Federal Reserve SCF 2022 full public Stata "
             "extract (p22i6.dta) used for household auto-loan balance and "
-            "interest. When omitted, scf2022s.zip is fetched and cached."
+            "interest. When omitted, scf2022s.zip is downloaded and its member "
+            "p22i6.dta is cached. The file must match the member "
+            "us_runtime/scf_auto_loans.py pins; any other is refused."
         ),
     )
     parser.add_argument(
@@ -2001,6 +2020,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             default=None,
             help=f"Dry run only: {meaning} (default {default}).",
         )
+    host_resources.add_resource_arguments(parser)
     args = parser.parse_args(argv)
     margin_overrides = {
         flag: getattr(args, flag.removeprefix("--").replace("-", "_"))
@@ -13547,6 +13567,7 @@ def _build_manifests(
     built_at: str | None = None,
     runtime_versions: Mapping[str, str] | None = None,
     certification: Mapping[str, object] | None = None,
+    stage_resource_use: Mapping[str, object] | None = None,
 ) -> None:
     dataset_path = artifact_root / dataset_filename
     calibration_path = artifact_root / calibration_filename
@@ -13693,6 +13714,13 @@ def _build_manifests(
         **({"certification": dict(certification)} if certification is not None else {}),
         "runtime": runtime,
         "timing": timing_payload,
+        # Each stage's memory footprint and CPU time: run metadata, like
+        # timing (microcosm.build.stage_resource_use).
+        **(
+            {"stage_resource_use": dict(stage_resource_use)}
+            if stage_resource_use is not None
+            else {}
+        ),
         "ledger_artifact": dict(ledger_artifact) if ledger_artifact else None,
         **(
             {"exact_k_ladder": dict(exact_k_ladder)}
@@ -13954,6 +13982,11 @@ def _build_manifests(
                 "version": runtime["policyengine-us"],
             },
             "timing": timing_payload,
+            **(
+                {"stage_resource_use": dict(stage_resource_use)}
+                if stage_resource_use is not None
+                else {}
+            ),
             "ledger_artifact": dict(ledger_artifact) if ledger_artifact else None,
             **(
                 {"exact_k_ladder": dict(exact_k_ladder)}
@@ -15179,6 +15212,10 @@ class _BuildProgress:
             confirm_and_report_final_commit(self.staging_bundle, self.emitter)
         self.emitter.complete()
 
+    def completed_stage_resource_use(self) -> list[dict[str, object]]:
+        """Each stage this run has ended: its memory footprint and CPU time."""
+        return self.emitter.completed_stage_resource_use()
+
 
 #: The progress coordinator for the build in flight, so the entry point can
 #: report failure without threading another handle back through the call stack.
@@ -16276,6 +16313,7 @@ def _us_build_record(
     timing: Mapping[str, object],
     staging: Mapping[str, object],
     staging_settings: Mapping[str, object],
+    stage_resource_use: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -16409,6 +16447,9 @@ def _us_build_record(
             "snap_state": snap_state_take_up_diagnostics,
         },
         "timing": dict(timing),
+        # Each stage the build run ended: its memory footprint and CPU time
+        # (microcosm.build.stage_resource_use), for the manifests.
+        "stage_resource_use": [dict(entry) for entry in stage_resource_use],
         "staging": dict(staging),
         # Where the build staged, so certification stages there too.
         "staging_settings": dict(staging_settings),
@@ -16483,6 +16524,10 @@ class _USBuildRecord:
         )
         self.n_households = int(payload["n_households"])
         self.timing = dict(payload["timing"])
+        # A record written before stages' resource use was recorded has none.
+        self.stage_resource_use = [
+            dict(entry) for entry in payload.get("stage_resource_use", [])
+        ]
         self.staging = dict(payload["staging"])
         self.staging_settings = dict(payload["staging_settings"])
         self.manifest_inputs = dict(payload["manifest"])
@@ -17184,6 +17229,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         candidate_id=record.build,
         release_id=certification.build,
         run_kind="certification",
+        record_stage_resources=True,
     )
     telemetry: _BuildProgress | None = None
     try:
@@ -17809,6 +17855,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     _ACTIVE_EMITTER = None
     _ACTIVE_PROGRESS = None
     args = _parse_args(argv)
+    host_resources.report_resource_budget(args)
     build_started = time.perf_counter()
     attempt_started_at = datetime.now(UTC)
     run_id = _telemetry_run_id(args, timestamp=attempt_started_at)
@@ -17820,6 +17867,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         candidate_id=args.release_id,
         release_id=args.release_id if not is_dry_run else None,
         run_kind="dry_run" if is_dry_run else "release",
+        record_stage_resources=True,
     )
     _ACTIVE_EMITTER.transition_stage(
         "preflight",
@@ -19342,6 +19390,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         if args.scf_summary_extract is not None
         else fetch_scf_2022_summary_extract()
     )
+    # The wealth and auto-loan stages both read this file. The reader would
+    # take an unpinned file as it stands, so refuse one before either stage
+    # runs, and hand each stage the accepted digest: each loader refuses a
+    # buffer whose digest differs from it, and parses the buffer it checked.
+    # A fetched file must be the current reissue the fetch verified; an
+    # explicit --scf-summary-extract may name any pinned member.
+    scf_summary_extract_sha256 = require_pinned_scf_2022_summary_extract(
+        scf_summary_extract_path,
+        require_current=args.scf_summary_extract is None,
+    )
     # The asset blend, SSI criterion, Head Start, vehicle, and filing families
     # share one immutable full SIPP artifact. Resolve it once and parse it once;
     # each stage builds its donor table from these December rows, which stay in
@@ -19367,7 +19425,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
-        scf_donor=load_scf_2022_financial_asset_donor(scf_summary_extract_path),
+        scf_donor=load_scf_2022_financial_asset_donor(
+            scf_summary_extract_path,
+            expected_member_sha256=scf_summary_extract_sha256,
+        ),
         sipp_donor=build_sipp_2023_financial_asset_donor(sipp_december_person_rows),
     )
     scf_wealth_gate = shadow_gate(
@@ -19576,9 +19637,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
+        # A --scf-full-extract override is held to the same pin as the fetch.
         scf_auto_loan_donor=load_scf_2022_auto_loan_donor(
             scf_summary_extract_path,
             scf_full_extract_path,
+            expected_summary_member_sha256=scf_summary_extract_sha256,
+            expected_full_member_sha256=SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
         ),
     )
     scf_auto_loan_gate = _shadow_frame_gate(
@@ -21704,6 +21768,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "no_staging": bool(args.no_staging),
                 "repo_id": args.staging_repo_id or None,
             },
+            stage_resource_use=_ACTIVE_EMITTER.completed_stage_resource_use(),
         ),
     )
     # The record pins the H5 now, so the build is complete.
@@ -21783,6 +21848,22 @@ def _record_certification_failures(
     )
     staged.replace(path)
     return path
+
+
+def _certified_stage_resource_use(
+    record: _USBuildRecord, telemetry: _BuildProgress | None
+) -> dict[str, object]:
+    """The manifests' ``stage_resource_use``: the build run's stages, then
+    certification's.
+
+    Certification writes the manifests in its ``manifests`` stage, so that
+    stage and any after it are not in them; the telemetry events that end
+    them carry their figures.
+    """
+    certification_stages = (
+        telemetry.completed_stage_resource_use() if telemetry is not None else []
+    )
+    return stage_resource_use_block([*record.stage_resource_use, *certification_stages])
 
 
 def _certify_us_build(
@@ -22308,6 +22389,7 @@ def _certify_us_build(
         built_at=record.built_at,
         runtime_versions=record.runtime,
         certification=certification.manifest_block(record),
+        stage_resource_use=_certified_stage_resource_use(record, telemetry),
     )
     # Both manifests name the release and this build, in the build-folder
     # layout, before telemetry attaches them; the directory must then pass

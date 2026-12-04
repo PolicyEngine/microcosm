@@ -319,6 +319,17 @@ HDF_WRITE_EXCLUSIONS = (
         reason="Adds geography provenance root attributes only.",
     ),
     HdfWriteExclusion(
+        exclusion_id="us_base_sample_root_attrs",
+        writer=HdfWriteSite(
+            "tools/sample_us_base_households.py",
+            "write_root_attributes",
+        ),
+        reason=(
+            "Copies the base H5's root attributes onto its seeded sample only "
+            "(microcosm#1859)."
+        ),
+    ),
+    HdfWriteExclusion(
         exclusion_id="acs_donor_receipt_qualification_raw_append",
         writer=HdfWriteSite(
             "tools/build_us_acs_donor_receipt_qualification.py",
