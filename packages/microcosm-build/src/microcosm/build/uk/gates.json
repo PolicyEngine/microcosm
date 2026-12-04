@@ -1807,6 +1807,20 @@
       "notes": "Every calibration target within twenty-five percent absolute relative error, the certified June acceptance bound."
     },
     {
+      "id": "uk_universal_credit_coverage",
+      "gate": "named_target_fit",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "targets": [
+          "dwp.uc.households",
+          "obr.universal_credit"
+        ],
+        "max_abs_relative_error": 0.1
+      },
+      "notes": "Great Britain benefit units on Universal Credit and Universal Credit spend each within ten percent of the DWP Stat-Xplore and OBR figures the build calibrates to, on every calibration row of the two targets; a target with no row fails, and no reviewed exclusion applies (microcosm#1876)."
+    },
+    {
       "id": "uk_cgt_projection_entrants",
       "gate": "cgt_projection_entrants",
       "phase": "terminal",

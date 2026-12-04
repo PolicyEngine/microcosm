@@ -566,18 +566,16 @@ class PostExportWorkerPlan:
         )
 
     def record(self) -> dict[str, object]:
-        """The plan as run metadata, for the manifests' scoring block."""
+        """The workers' figures, as run metadata: the run's resource plan's
+        ``post_export_workers`` (tracker task 1.8 · 4). The plan records the
+        machine's memory and cores, the memory budget and the core limit
+        once, beside them."""
         return {
             "mode": "serial" if self.serial else "pooled",
             "chosen_by": self.chosen_by,
             "workers": self.workers,
-            "total_memory_bytes": self.total_memory_bytes,
-            "usable_cores": self.usable_cores,
             "maximum_batch_size": self.maximum_batch_size,
             "worker_peak_bytes": self.worker_peak_bytes,
-            "budget_bytes": self.budget_bytes,
-            "memory_budget": self.budget.memory_budget.text,
-            "max_cores": self.budget.max_cores,
             "planned_peak_bytes": self.planned_peak_bytes,
             "memory_cap_bytes": self.memory_cap_bytes,
             "max_units_per_worker": self.max_units_per_worker,

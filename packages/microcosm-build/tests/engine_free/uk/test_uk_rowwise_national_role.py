@@ -393,9 +393,9 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert record["register"] == {
         "country": "uk",
         "version": registry.version,
-        "compiled_count": 1,
+        "compiled_count": 2,
         "excluded_count": 0,
-        "calibrated_count": 1,
+        "calibrated_count": 2,
     }
     assert record["artifacts"]["staging_h5"]["sha256"] == _sha(dataset)
     assert record["artifacts"]["staging_h5"]["path"] == str(dataset)
@@ -418,7 +418,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert provenance["stages"][:2] == ["frs_spine", "was_wealth"]
     assert provenance["artifact_pins"] == {"person": "a" * 64}
     calibration = record["calibration"]
-    assert calibration["solve"]["n_targets"] == 1
+    assert calibration["solve"]["n_targets"] == 2
     assert calibration["solve"]["n_households"] == 4
     assert calibration["weights"]["household_weight_kind"] == "calibrated"
     assert calibration["parameters"]["doctrine"]["epochs"] == 5
@@ -517,7 +517,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     )
     assert manifest["evaluation"]["status"] == "not_requested"
     assert manifest["solve"]["n_targets_by_kind"] == {
-        "national": 1,
+        "national": 2,
         "local": 0,
         "ladder": 0,
     }
@@ -1171,7 +1171,7 @@ def test_uk_national_dry_run_prints_the_plan_and_writes_nothing(
     assert plan["release_role"] == "national"
     assert plan["release_id"] == UK_NATIONAL_RELEASE_ID
     assert plan["dry_run"] is True
-    assert plan["targets"]["active"] == plan["targets"]["compiled"] == 1
+    assert plan["targets"]["active"] == plan["targets"]["compiled"] == 2
     assert plan["targets"]["register_sha256"] == registry.version
     assert plan["doctrine"]["epochs"] == 1500
     assert plan["doctrine"]["target_weight_rule"] == "loss_family_equal"

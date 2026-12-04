@@ -1,4 +1,4 @@
-"""Resident-memory (RSS) and wall-time profiling for build stages.
+"""Resident-memory (RSS), CPU-time and wall-time profiling for build stages.
 
 Each profiled stage gets one record in ``stage_profile.json``.
 
@@ -58,6 +58,34 @@ is the largest of their ``rss_sample_count`` background samples and their
 entry and exit readings. Each of those readings was taken the way
 ``current_rss_bytes`` takes one, which on macOS started a ``ps`` process for
 each.
+
+Each record also holds the CPU seconds the stage used, from two
+``getrusage`` readings: one just after the entry RSS reading and one just
+before the exit RSS reading, so the ``ps`` processes those readings may start
+are not counted.
+
+- ``process_cpu_user_seconds`` and ``process_cpu_system_seconds`` are the
+  process's own user and system CPU time (``RUSAGE_SELF``). They count every
+  thread that ran during the stage, including the background sampler and
+  any thread a library left running from an earlier stage in the process.
+- ``children_cpu_user_seconds`` and ``children_cpu_system_seconds`` are those
+  of the child processes that were waited for during the stage
+  (``RUSAGE_CHILDREN``), with the CPU of the processes those children waited
+  for. These are normally the processes the stage started and waited for. A
+  child still running when the stage ends is not counted, and a child that
+  ended earlier but was only waited for during the stage is: Python's
+  ``subprocess`` waits for a discarded child when it next starts one.
+
+Unlike the peak on macOS, these are the stage's own figures even when
+several stages run in one process. Each is rounded to microseconds, the
+resolution ``getrusage`` reports in; where the kernel counts CPU time in
+ticks and splits it between user and system time afterwards, as Linux can,
+the split of a short stage is an estimate and only the sum is exact. When
+one of these CPU readings fails, as a sandbox that denies ``getrusage`` can
+make it, the stage still runs and the four fields are ``null``. (The entry
+and exit RSS readings are separate: where they fall back to ``getrusage``
+and it fails, the stage fails, as before.) Records written before
+these fields existed lack them.
 """
 
 from __future__ import annotations
@@ -194,6 +222,65 @@ def _procfs_reports_current_rss() -> bool:
     """Return whether current RSS can be read without starting a process."""
 
     return _read_procfs_current_rss_bytes() is not None
+
+
+@dataclass(frozen=True)
+class _CpuTimes:
+    """CPU seconds used so far, as ``getrusage`` reports them.
+
+    ``process_*`` are this process's, every thread included; ``children_*``
+    are those of its child processes that ended and were waited for.
+    """
+
+    process_user_seconds: float
+    process_system_seconds: float
+    children_user_seconds: float
+    children_system_seconds: float
+
+
+def _read_cpu_times_if_possible() -> _CpuTimes | None:
+    """``_read_cpu_times``, or ``None`` when ``getrusage`` fails."""
+
+    try:
+        return _read_cpu_times()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _read_cpu_times() -> _CpuTimes:
+    process = resource.getrusage(resource.RUSAGE_SELF)
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return _CpuTimes(
+        process_user_seconds=process.ru_utime,
+        process_system_seconds=process.ru_stime,
+        children_user_seconds=children.ru_utime,
+        children_system_seconds=children.ru_stime,
+    )
+
+
+#: Decimal places of a recorded CPU time: ``getrusage`` reports microseconds.
+_CPU_SECONDS_DIGITS = 6
+
+
+def _cpu_fields(
+    start: _CpuTimes | None, end: _CpuTimes | None
+) -> dict[str, float | None]:
+    """The record's CPU fields: what ``end`` adds to ``start``.
+
+    Each is ``None`` when either reading failed.
+    """
+
+    def used(field: str) -> float | None:
+        if start is None or end is None:
+            return None
+        return round(getattr(end, field) - getattr(start, field), _CPU_SECONDS_DIGITS)
+
+    return {
+        "children_cpu_system_seconds": used("children_system_seconds"),
+        "children_cpu_user_seconds": used("children_user_seconds"),
+        "process_cpu_system_seconds": used("process_system_seconds"),
+        "process_cpu_user_seconds": used("process_user_seconds"),
+    }
 
 
 @dataclass(frozen=True)
@@ -337,7 +424,8 @@ def profile_stage(
     any sampler thread is stopped and joined, and the original exception is
     re-raised. Separate processes coordinate updates with a file lock so a
     later stage does not discard records written by an earlier invocation.
-    The module docstring describes how the peak is measured.
+    The module docstring describes how the peak and the CPU time are
+    measured.
 
     Args:
         stage_name: Stable stage identifier, such as ``"a"``.
@@ -354,6 +442,7 @@ def profile_stage(
     samples_current_rss = _procfs_reports_current_rss()
     entry_rss_bytes = _current_rss_bytes()
     started_at = time.perf_counter()
+    cpu_at_start = _read_cpu_times_if_possible()
     peak_reader: _RssSampler | _ProcessPeakRssReader
     if samples_current_rss:
         peak_reader = _RssSampler(
@@ -373,10 +462,12 @@ def profile_stage(
     finally:
         peak_reader.stop()
         try:
+            cpu_at_end = _read_cpu_times_if_possible()
             exit_rss_bytes = _current_rss_bytes()
             peak = peak_reader.result(exit_rss_bytes=exit_rss_bytes)
             wall_seconds = time.perf_counter() - started_at
             record = {
+                **_cpu_fields(cpu_at_start, cpu_at_end),
                 "entry_rss_bytes": entry_rss_bytes,
                 "error": (
                     _exception_payload(stage_error) if stage_error is not None else None
@@ -398,6 +489,66 @@ def profile_stage(
                 "Stage profiling also failed: "
                 f"{type(profile_error).__name__}: {profile_error}"
             )
+
+
+def read_stage_profile_records(
+    checkpoint_dir: str | Path,
+) -> dict[str, dict[str, Any]]:
+    """The records in ``checkpoint_dir``'s ``stage_profile.json``, by stage name.
+
+    Empty when there is no such file. An entry that is not a JSON object,
+    which ``profile_stage`` leaves in place when it merges, is left out.
+    Raises ``ValueError`` for a file ``profile_stage`` would refuse to merge a
+    record into. It takes no lock:
+    ``profile_stage`` replaces the file in one rename, so a reader sees the
+    file as it was before or after a record was merged.
+    """
+
+    payload = _load_profile_payload(Path(checkpoint_dir) / STAGE_PROFILE_FILENAME)
+    return {
+        name: dict(record)
+        for name, record in payload["stages"].items()
+        if isinstance(record, dict)
+    }
+
+
+def stage_profile_telemetry_details(record: Mapping[str, Any]) -> dict[str, Any]:
+    """One record's figures, as flat telemetry details.
+
+    - ``process_peak_rss_bytes``: ``peak_rss_bytes``, the peak resident
+      memory of the stage's own process, not of the processes it starts.
+    - ``process_peak_rss_method``: ``peak_rss_source``, how the peak was
+      found (the module docstring).
+    - ``process_cpu_user_seconds``, ``process_cpu_system_seconds``,
+      ``children_cpu_user_seconds`` and ``children_cpu_system_seconds``: the
+      record's CPU fields.
+    - ``wall_seconds``.
+
+    A field the record lacks, as a record written before it existed does, or
+    holds as ``null``, as when a CPU reading failed, is left out.
+
+    When a details object is over its size limit, the emitter keeps only its
+    top-level numbers and text, so every value is one of those.
+    """
+
+    return {
+        detail: record[field]
+        for detail, field in _TELEMETRY_DETAIL_FIELDS.items()
+        if record.get(field) is not None
+    }
+
+
+#: Each telemetry detail ``stage_profile_telemetry_details`` sends, and the
+#: record field it copies.
+_TELEMETRY_DETAIL_FIELDS = {
+    "children_cpu_system_seconds": "children_cpu_system_seconds",
+    "children_cpu_user_seconds": "children_cpu_user_seconds",
+    "process_cpu_system_seconds": "process_cpu_system_seconds",
+    "process_cpu_user_seconds": "process_cpu_user_seconds",
+    "process_peak_rss_bytes": "peak_rss_bytes",
+    "process_peak_rss_method": "peak_rss_source",
+    "wall_seconds": "wall_seconds",
+}
 
 
 def _validate_inputs(stage_name: str, sample_interval_seconds: float) -> None:
@@ -502,4 +653,6 @@ __all__ = [
     "STAGE_PROFILE_SCHEMA_VERSION",
     "current_rss_bytes",
     "profile_stage",
+    "read_stage_profile_records",
+    "stage_profile_telemetry_details",
 ]
