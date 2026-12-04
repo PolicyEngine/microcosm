@@ -546,6 +546,7 @@ from microcosm.build.us_runtime.target_loss_weights import (
 from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     fiscal_target_value_basis as _fiscal_target_value_basis,
 )
+from microcosm.build.us_runtime.target_rows import TargetRowAssembler, TargetRows
 from microcosm.build.us_runtime.warm_start_selection import (
     DEFAULT_SELECTION_JOIN_KEY,
     SELECTION_MODES,
@@ -10446,6 +10447,23 @@ def _materialize_target_frame(
     }
     return (
         target_frame,
+        registry,
+        compilation,
+    )
+
+
+def _materialize_target_frame_and_rows(
+    base_frame: Frame,
+    target_specs: tuple,
+    **options,
+) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+    target_frame, registry, compilation = _materialize_target_frame(
+        base_frame, target_specs, **options
+    )
+    household_ids = base_frame.table("household")["household_id"].to_numpy()
+    return (
+        target_frame,
+        TargetRowAssembler(household_ids).finish(),
         registry,
         compilation,
     )

@@ -746,3 +746,228 @@ def test_refusal_reads_a_value_held_only_on_baseline() -> None:
             work=builder.TARGET_MATERIALIZATION_PASS,
             remedy=builder.TARGET_POPULATION_AGGREGATE_REMEDY,
         )
+
+
+# ---------------------------------------------------------------------------
+# Target values as float64 sparse rows (decision 1.1 · 3)
+# ---------------------------------------------------------------------------
+
+
+def _materialize_with_rows(builder, monkeypatch, frame, batch_size):
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    return builder._materialize_target_frame_and_rows(
+        frame,
+        _TARGETS,
+        maximum_microsim_batch_size=batch_size,
+    )
+
+
+def _float_bits(values) -> np.ndarray:
+    """Float64 values as their bit patterns, so NaN compares equal to NaN."""
+
+    return np.ascontiguousarray(values, dtype=np.float64).view(np.uint64)
+
+
+def _materialized_column_names(target_frame, frame) -> tuple[str, ...]:
+    """The household columns target compilation wrote, in write order."""
+
+    input_columns = set(frame.table("household").columns)
+    return tuple(
+        column
+        for column in target_frame.table("household").columns
+        if column not in input_columns
+    )
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3, 0])
+def test_materializing_with_rows_leaves_the_target_frame_unchanged(
+    monkeypatch, batch_size
+) -> None:
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    expected_frame, expected_registry, expected_compilation, _ = _materialize(
+        builder, monkeypatch, frame, batch_size
+    )
+    target_frame, _, registry, compilation = _materialize_with_rows(
+        builder, monkeypatch, frame, batch_size
+    )
+
+    for entity in frame.entities:
+        pd.testing.assert_frame_equal(
+            target_frame.table(entity),
+            expected_frame.table(entity),
+            check_exact=True,
+        )
+    np.testing.assert_array_equal(
+        target_frame.weights_for("household").values,
+        expected_frame.weights_for("household").values,
+    )
+    assert registry.version == expected_registry.version
+    assert compilation == expected_compilation
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3, 0])
+def test_target_rows_hold_every_materialized_column_without_its_zeros(
+    monkeypatch, batch_size
+) -> None:
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    target_frame, target_rows, _, _ = _materialize_with_rows(
+        builder, monkeypatch, frame, batch_size
+    )
+    household = target_frame.table("household")
+
+    # Every column the materializer wrote, in write order: the helper columns,
+    # each target measure the base simulation computes, then the JCT column.
+    names = _materialized_column_names(target_frame, frame)
+    assert {"income_tax", "state_income_tax", "jct_mock_credit"} <= set(names)
+    assert names[-1] == "jct_mock_credit"
+    assert target_rows.names == names
+    np.testing.assert_array_equal(
+        target_rows.household_ids, household["household_id"].to_numpy()
+    )
+    matrix = target_rows.matrix
+    assert matrix.shape == (len(names), len(household))
+    assert matrix.data.dtype == np.float64
+    assert matrix.indices.dtype == np.int32
+    assert matrix.indptr.dtype == np.int32
+    for position, name in enumerate(names):
+        column = household[name].to_numpy(dtype=np.float64)
+        start, stop = matrix.indptr[position], matrix.indptr[position + 1]
+        nonzero = np.flatnonzero(column)
+        np.testing.assert_array_equal(matrix.indices[start:stop], nonzero, name)
+        np.testing.assert_array_equal(
+            _float_bits(matrix.data[start:stop]), _float_bits(column[nonzero]), name
+        )
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3, 0])
+def test_target_rows_give_the_kernels_constraint_matrix(
+    monkeypatch, batch_size
+) -> None:
+    """The rows of the compiled targets, looked up by measure, are the CSR the
+    calibration kernel compiles from today's columns: the same values, column
+    indices and row offsets, bit for bit."""
+
+    from microcosm.build.us_runtime.target_rows import constraint_matrix_for_targets
+    from microcosm.calibrate.matrix import build_constraint_matrix
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    target_frame, target_rows, registry, _ = _materialize_with_rows(
+        builder, monkeypatch, frame, batch_size
+    )
+    household = target_frame.table("household")
+    kernel = build_constraint_matrix(target_frame, registry.to_target_set())
+    assert kernel.skipped == ()
+    # One target reads an input household column, which no row holds.
+    assert "household_input" in {spec.measure for spec in registry.specs}
+    assert "household_input" not in target_rows
+
+    stored = constraint_matrix_for_targets(
+        target_rows, registry.specs, household=household
+    )
+
+    assert stored.shape == kernel.matrix.shape
+    np.testing.assert_array_equal(stored.indptr, kernel.matrix.indptr)
+    np.testing.assert_array_equal(stored.indices, kernel.matrix.indices)
+    assert stored.data.tobytes() == kernel.matrix.data.tobytes()
+
+
+# Values that policyengine-us could return for one household: (column,
+# household ID, value). Household 4 is in the second batch at batch size 3.
+_NON_FINITE_VALUES = (
+    ("agi_amount", 1, np.nan),
+    ("ny_snap", 2, np.inf),
+    ("ctc_amount", 4, -np.inf),
+    ("tanf", 5, -0.0),
+)
+
+
+def _with_non_finite_values(real):
+    def household_columns(frame, target_specs, **kwargs):
+        columns = real(frame, target_specs, **kwargs)
+        household_ids = frame.table("household")["household_id"].to_numpy()
+        for name, household_id, value in _NON_FINITE_VALUES:
+            columns[name] = np.where(
+                household_ids == household_id, value, columns[name]
+            )
+        return columns
+
+    return household_columns
+
+
+@pytest.mark.parametrize("batch_size", [1, 3, 0])
+def test_target_rows_keep_nan_and_infinite_values_the_kernel_skips(
+    monkeypatch, batch_size
+) -> None:
+    """A NaN or infinite household value is stored in its row as the column
+    holds it, and a -0.0 is left out as a zero is; skipping a target whose row
+    holds a non-finite value stays the calibration kernel's decision."""
+
+    from microcosm.calibrate.matrix import build_constraint_matrix
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    monkeypatch.setattr(
+        builder,
+        "_base_simulation_household_columns",
+        _with_non_finite_values(builder._base_simulation_household_columns),
+    )
+    target_frame, target_rows, registry, _ = builder._materialize_target_frame_and_rows(
+        frame, _TARGETS, maximum_microsim_batch_size=batch_size
+    )
+    household = target_frame.table("household")
+    position_of = {
+        int(household_id): position
+        for position, household_id in enumerate(household["household_id"])
+    }
+
+    for name, household_id, value in _NON_FINITE_VALUES:
+        position = position_of[household_id]
+        # The column holds the value as it holds it today.
+        assert _float_bits(household[name].to_numpy()[position]) == _float_bits(value)
+        indices, values = target_rows.row(name)
+        if value == 0.0:
+            assert position not in indices, name
+        else:
+            assert position in indices, name
+            stored = values[list(indices).index(position)]
+            assert _float_bits(stored) == _float_bits(value), name
+
+    skipped = {
+        skipped_target.target.name
+        for skipped_target in build_constraint_matrix(
+            target_frame, registry.to_target_set()
+        ).skipped
+    }
+    assert skipped == {"agi_amount", "ny_snap", "ctc_amount"}
+
+
+@pytest.mark.parametrize("batch_size", [1, 0])
+def test_rows_from_a_target_frames_columns_equal_the_rows_built_while_materializing(
+    monkeypatch, batch_size
+) -> None:
+    """A cached target frame's columns give the same rows as target
+    compilation built batch by batch."""
+
+    from microcosm.build.us_runtime.target_rows import (
+        target_rows_from_household_columns,
+    )
+
+    builder = _load_builder_module()
+    target_frame, target_rows, _, _ = _materialize_with_rows(
+        builder, monkeypatch, _nested_frame(), batch_size
+    )
+
+    from_columns = target_rows_from_household_columns(
+        target_frame.table("household"), target_rows.names
+    )
+
+    assert "jct_mock_credit" in target_rows.names
+    assert from_columns.names == target_rows.names
+    np.testing.assert_array_equal(from_columns.household_ids, target_rows.household_ids)
+    assert from_columns.matrix.indptr.tobytes() == target_rows.matrix.indptr.tobytes()
+    assert from_columns.matrix.indices.tobytes() == target_rows.matrix.indices.tobytes()
+    assert from_columns.matrix.data.tobytes() == target_rows.matrix.data.tobytes()
