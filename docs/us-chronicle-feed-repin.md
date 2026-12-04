@@ -599,6 +599,30 @@ fixture that copies the feed's 274 Table 2.5 and filing-season EITC rows byte
 for byte. Its last test fails when a re-pin changes any of those rows, and that
 test's docstring says how to refresh the fixture.
 
+Last, compare the compiled registry before and after the re-pin, target by
+target (microcosm#1760). `write` compiles a registry as the pinned target-set
+tests do; it uses only entry points that older checkouts also have, so the
+"before" registry comes from a worktree of the code before the change, on its
+own feed:
+
+```bash
+uv run --project <worktree before> python tools/compare_us_target_registries.py write --feed <feed before> --out before.jsonl.gz
+```
+
+```bash
+uv run python tools/compare_us_target_registries.py write --feed <feed after> --out after.jsonl.gz
+```
+
+```bash
+uv run python tools/compare_us_target_registries.py compare before.jsonl.gz after.jsonl.gz --out experiments/us-feed-<sha>/registry_comparison.json --markdown experiments/us-feed-<sha>/registry_comparison.md
+```
+
+The report (`microcosm.build.registry_comparison`) groups the targets by source
+(the Ledger record-set spec) and level, and classes each one as the same, a
+new value (with the range of the ratios), the same quantity under a new
+period label, new or gone. Commit it with the re-pin, and explain each group
+that moved in the re-pin's section of this page.
+
 ## What moved and what did not
 
 Fact keys were re-derived between Chronicle generations (334 of 37,405
