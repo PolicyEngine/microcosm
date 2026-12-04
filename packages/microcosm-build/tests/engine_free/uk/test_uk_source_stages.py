@@ -932,6 +932,8 @@ class TestE3ManifestLockstep:
             "assign_binary_from_rate",
             "assign_binary_from_rate",
             "assign_binary_from_rate",
+            # The stored Warm Home Discount receipt draw (microcosm#1815).
+            "assign_uniform_draw",
         ]
         assert [op.kind for op in stages["area_brma"].operations] == [
             "materialize_rules_engine_predictors",

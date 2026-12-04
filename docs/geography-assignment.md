@@ -271,6 +271,14 @@ order:
    household's BRMA off its drawn area through the area-to-BRMA layer. Northern
    Ireland has no open BRMA geography, so its households draw a BRMA from census
    counts, as `frs_brma` did.
+   `frs_household_draws` also stores `warm_home_discount_random_draw`, the
+   Warm Home Discount receipt draw that policyengine-uk reads as an input: a
+   uniform keyed on each household's own id. So each clone has its own draw,
+   and clone 0's is the one-clone spine's. Without the column the engine
+   hashes the id it holds, which is a 32-bit id or, where those would repeat,
+   a rank within one engine pass; a pass that ranks each clone on its own
+   then gives a household's clones one draw (microcosm#1815). A copy that a
+   later stage makes keeps its parent's draw.
 7. `spi_support_channel` and `spi_income_band_donors` copy FRS households whose
    incomes the SPI income stage then draws from SPI taxpayers' records.
    `spi_housing_shell` draws each copy's housing, its council-tax band among

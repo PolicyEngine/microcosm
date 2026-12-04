@@ -1703,12 +1703,16 @@ stages:
     draw: property_purchased
     rate_key: property_purchase_rate
     seed: 0
+  - kind: assign_uniform_draw
+    output: warm_home_discount_random_draw
+    seed: 0
   outputs:
   - household_owns_tv
   - would_evade_tv_licence_fee
   - main_residential_property_purchased_is_first_home
   - property_purchased
-  notes: Identity-keyed seed 0 streams replace the incumbent sequential take-up seed 100. TV evasion remains an independent draw, matching the incumbent reference share.
+  - warm_home_discount_random_draw
+  notes: Identity-keyed seed 0 streams replace the incumbent sequential take-up seed 100. TV evasion remains an independent draw, matching the incumbent reference share. warm_home_discount_random_draw is policyengine-uk's Warm Home Discount receipt draw, stored as an input (microcosm#1815), a uniform keyed on each household's own household_id, so each geographic clone has its own draw and no engine call hashes the 32-bit id or the rank it holds in the id's place; a copy a later stage makes keeps its parent's draw.
 - stage: area_brma
   survey: Family Resources Survey 2024-25
   source: 'Great Britain: the committed area-to-BRMA layer (brma_area_layer.json). Northern Ireland: census private-rented households by region, BRMA and bedrooms (ONS and NISRA 2021, NRS 2022) and the policyengine-uk LHA_category predictor.'

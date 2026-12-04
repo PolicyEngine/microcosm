@@ -1216,15 +1216,20 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("person", "tax_free_childcare_spend_routed_share", "float64"),
         _Cell("person", "is_apprentice", "bool"),
     ),
-    "frs_household_draws": _cells(
-        "household",
-        (
-            "household_owns_tv",
-            "would_evade_tv_licence_fee",
-            "main_residential_property_purchased_is_first_home",
-            "property_purchased",
+    "frs_household_draws": (
+        *_cells(
+            "household",
+            (
+                "household_owns_tv",
+                "would_evade_tv_licence_fee",
+                "main_residential_property_purchased_is_first_home",
+                "property_purchased",
+            ),
+            "bool",
         ),
-        "bool",
+        # The Warm Home Discount receipt draw the engine reads as a stored
+        # input (microcosm#1815).
+        _Cell("household", "warm_home_discount_random_draw", "float64"),
     ),
     # The BRMA keeps frs_brma's cell, an object column read as a legacy
     # string (microcosm#931).
