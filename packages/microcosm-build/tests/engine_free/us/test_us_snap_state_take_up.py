@@ -17,6 +17,8 @@ from microcosm.build.us_runtime import (
 )
 from microcosm.build.us_runtime.snap_state_take_up import (
     US_SNAP_ELIGIBILITY_COLUMN,
+    US_SNAP_FILL_DRAW_COLUMN,
+    US_SNAP_FILL_PROPENSITY_COLUMN,
     us_snap_source_spm_unit_table,
     with_us_snap_state_take_up_rate,
 )
@@ -104,6 +106,11 @@ class TestManifestDeclaration:
             US_SNAP_STATE_TAKE_UP_ANCHOR
         )
         assert calibrate.parameters["domain"] == US_SNAP_ELIGIBILITY_COLUMN
+        # Both the rate prior and the count calibration read the fill draw
+        # (microcosm#1712 part 2).
+        assign = stage.operations[1]
+        assert assign.parameters["draw"] == US_SNAP_FILL_DRAW_COLUMN
+        assert calibrate.parameters["draw"] == US_SNAP_FILL_DRAW_COLUMN
 
 
 class TestSourceTable:
@@ -120,6 +127,45 @@ class TestSourceTable:
         assert table[US_SNAP_STATE_TAKE_UP_ANCHOR].tolist() == [True, False, False]
         assert table["state_fips"].tolist() == ["06", "06", "36"]
         assert table["spm_unit_weight"].tolist() == [1.0, 1.0, 1.0]
+        # Without a propensity the fill draw is the stable draw.
+        assert table[US_SNAP_FILL_PROPENSITY_COLUMN].tolist() == [1.0, 1.0, 1.0]
+        assert (
+            table[US_SNAP_FILL_DRAW_COLUMN].tolist()
+            == table["stable_spm_unit_draw"].tolist()
+        )
+
+    def test_fill_draw_is_the_stable_draw_over_the_propensity(self) -> None:
+        frame = _us_frame([{}, {}, {}])
+        table = us_snap_source_spm_unit_table(
+            frame,
+            is_snap_eligible=np.asarray([True, True, True]),
+            state_fips=np.asarray(["06", "06", "06"]),
+            seed=0,
+            fill_propensity=np.asarray([2.0, 1.0, 0.25]),
+        )
+        np.testing.assert_allclose(
+            table[US_SNAP_FILL_DRAW_COLUMN],
+            table["stable_spm_unit_draw"] / np.asarray([2.0, 1.0, 0.25]),
+        )
+
+    @pytest.mark.parametrize(
+        ("propensity", "message"),
+        [
+            ([1.0], "must align with the spm_unit table"),
+            ([1.0, 0.0], "positive and finite"),
+            ([1.0, np.inf], "positive and finite"),
+        ],
+    )
+    def test_bad_fill_propensities_are_refused(self, propensity, message) -> None:
+        frame = _us_frame([{}, {}])
+        with pytest.raises(ValueError, match=message):
+            us_snap_source_spm_unit_table(
+                frame,
+                is_snap_eligible=np.asarray([True, True]),
+                state_fips=np.asarray(["06", "06"]),
+                seed=0,
+                fill_propensity=np.asarray(propensity),
+            )
 
     def test_misaligned_inputs_are_refused(self) -> None:
         frame = _us_frame([{}, {}])
@@ -187,6 +233,38 @@ class TestAssignment:
         assert state_row["caseload_weight"] == pytest.approx(3.0)
         assert state_row["saturated"] is False
         assert us_snap_state_take_up_gate(diagnostics).passed
+
+    def test_fill_reaches_high_propensity_units_first(self) -> None:
+        # Six eligible non-reporters of weight 1 against an FNS count of 2.
+        # Units 1 and 4 carry a propensity so high that their fill draws sit
+        # below every other unit's, so they are the two the fill keeps,
+        # whatever the stable draws.
+        frame = _us_frame([{}] * 6)
+        propensity = np.asarray([1e-6, 1e6, 1e-6, 1e-6, 1e6, 1e-6])
+        result, diagnostics = with_us_snap_state_take_up(
+            frame,
+            is_snap_eligible=np.ones(6, dtype=bool),
+            state_fips=np.asarray(["06"] * 6),
+            state_targets=_state_targets([("06", 2.0)]),
+            seed=0,
+            fill_propensity=propensity,
+            fill_propensity_record={"basis": "test"},
+        )
+        takes_up = result.table("spm_unit")[US_SNAP_TAKE_UP_OUTPUT_COLUMN]
+        assert takes_up.tolist() == [False, True, False, False, True, False]
+        assert diagnostics["fill_propensity"] == {"basis": "test"}
+        assert us_snap_state_take_up_gate(diagnostics).passed
+
+    def test_diagnostics_record_no_propensity_by_default(self) -> None:
+        frame = _us_frame([{}, {}])
+        _, diagnostics = with_us_snap_state_take_up(
+            frame,
+            is_snap_eligible=np.ones(2, dtype=bool),
+            state_fips=np.asarray(["06", "06"]),
+            state_targets=_state_targets([("06", 1.0)]),
+            seed=0,
+        )
+        assert diagnostics["fill_propensity"] is None
 
     def test_saturated_state_enrolls_every_eligible_unit(self) -> None:
         rows = [{}] * 3

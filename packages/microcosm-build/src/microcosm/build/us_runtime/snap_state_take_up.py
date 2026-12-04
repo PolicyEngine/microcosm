@@ -32,6 +32,15 @@ carries no within-year churn. Persons targets are deliberately absent: the
 real SNAP assistance unit is often a subset of the SPM unit, so a person
 count over taker-unit members overcounts FNS participants by roughly half.
 
+**Fill order by liquid assets** (microcosm#1712 part 2). Where the builder
+passes ``fill_propensity``, each unit's stable draw is divided by its
+relative take-up propensity for its household's liquid-asset band
+(:mod:`~microcosm.build.us_runtime.snap_fill_asset_propensity`, measured from
+the build's SIPP rows). The rate prior and the count calibration both read
+the divided draw (``snap_fill_draw``), so a low-asset unit is assigned and
+added before a high-asset one at the same raw draw. Without it every
+propensity is 1 and the fill draw is the stable draw.
+
 Two deliberate carry-overs from the Medicaid stage:
 
 - **Off-domain units keep their draw-based propensity** rather than being
@@ -70,6 +79,8 @@ from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
     "US_SNAP_CASELOAD_TOLERANCE",
+    "US_SNAP_FILL_DRAW_COLUMN",
+    "US_SNAP_FILL_PROPENSITY_COLUMN",
     "US_SNAP_HOUSEHOLDS_TARGET_TABLE",
     "US_SNAP_STATE_TAKE_UP_ANCHOR",
     "US_SNAP_STATE_TAKE_UP_STAGE",
@@ -84,6 +95,8 @@ __all__ = [
 US_SNAP_STATE_TAKE_UP_STAGE = "snap_state_take_up"
 US_SNAP_STATE_TAKE_UP_ANCHOR = "snap_reported_receipt"
 US_SNAP_ELIGIBILITY_COLUMN = "is_snap_eligible"
+US_SNAP_FILL_PROPENSITY_COLUMN = "snap_fill_propensity"
+US_SNAP_FILL_DRAW_COLUMN = "snap_fill_draw"
 US_SNAP_HOUSEHOLDS_TARGET_TABLE = "usda_snap_households_by_state"
 
 #: Relative miss tolerance for an unsaturated state's calibrated caseload
@@ -104,6 +117,7 @@ def us_snap_source_spm_unit_table(
     is_snap_eligible: np.ndarray,
     state_fips: np.ndarray,
     seed: int,
+    fill_propensity: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Assemble the SPM-unit-grain stage table the manifest operations consume.
 
@@ -121,11 +135,14 @@ def us_snap_source_spm_unit_table(
         state_fips: SPM-unit-aligned state FIPS codes (any numeric/str form;
             normalized to zero-padded two-char strings to match target rows).
         seed: Build-wide imputation seed for the stable draws.
+        fill_propensity: SPM-unit-aligned relative take-up propensity
+            (microcosm#1712 part 2); the fill draw is the stable draw divided
+            by it. ``None`` sets every propensity to 1.
 
     Raises:
         ValueError: If the frame is not US-schema, the raw anchor column is
-            missing, or the supplied arrays do not align with the spm_unit
-            table.
+            missing, the supplied arrays do not align with the spm_unit
+            table, or a propensity is not positive and finite.
     """
     if frame.schema != US_SCHEMA:
         raise ValueError("US SNAP state take-up requires the US schema.")
@@ -167,7 +184,28 @@ def us_snap_source_spm_unit_table(
         seed=seed,
         variable=US_SNAP_TAKE_UP_OUTPUT_COLUMN,
     )
+    propensity = _fill_propensity(fill_propensity, count)
+    table[US_SNAP_FILL_PROPENSITY_COLUMN] = propensity
+    table[US_SNAP_FILL_DRAW_COLUMN] = (
+        pd.to_numeric(table[_DRAW_COLUMN], errors="coerce").to_numpy() / propensity
+    )
     return table
+
+
+def _fill_propensity(fill_propensity: np.ndarray | None, count: int) -> np.ndarray:
+    if fill_propensity is None:
+        return np.ones(count, dtype=np.float64)
+    propensity = np.asarray(fill_propensity, dtype=np.float64)
+    if propensity.shape != (count,):
+        raise ValueError(
+            "US SNAP state take-up fill_propensity must align with the spm_unit "
+            f"table: {count} units, {propensity.shape[0]} propensities."
+        )
+    if not np.isfinite(propensity).all() or (propensity <= 0).any():
+        raise ValueError(
+            "US SNAP state take-up fill_propensity must be positive and finite."
+        )
+    return propensity
 
 
 def _normalize_state_fips(values: np.ndarray) -> np.ndarray:
@@ -229,6 +267,8 @@ def with_us_snap_state_take_up(
     state_fips: np.ndarray,
     state_targets: pd.DataFrame,
     seed: int,
+    fill_propensity: np.ndarray | None = None,
+    fill_propensity_record: dict[str, object] | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign ``takes_up_snap_if_eligible`` onto the frame's spm_unit table.
 
@@ -237,6 +277,9 @@ def with_us_snap_state_take_up(
     writes the flag back. The column is always recomputed — this stage owns
     the final surface; the national ``snap_take_up`` fill it replaces is the
     assignment prior, not the answer.
+
+    ``fill_propensity`` is passed to :func:`us_snap_source_spm_unit_table`;
+    ``fill_propensity_record`` (how it was measured) rides the diagnostics.
 
     Returns:
         The new frame and the release diagnostics payload
@@ -263,6 +306,7 @@ def with_us_snap_state_take_up(
         is_snap_eligible=is_snap_eligible,
         state_fips=state_fips,
         seed=seed,
+        fill_propensity=fill_propensity,
     )
     table = with_us_snap_state_take_up_rate(table, state_targets)
 
@@ -302,6 +346,9 @@ def with_us_snap_state_take_up(
         metadata=frame.metadata,
     )
     diagnostics = us_snap_state_take_up_diagnostics(output, state_targets)
+    diagnostics["fill_propensity"] = (
+        None if fill_propensity_record is None else dict(fill_propensity_record)
+    )
     return result, diagnostics
 
 
