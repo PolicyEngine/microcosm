@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from contextlib import nullcontext
@@ -10,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.frame_checkpoint import write_frame_checkpoint
 from microcosm.build.source_manifest import SourceOperationSpec
 from microcosm.build.source_runtime import (
     SourceRuntimeConfig,
@@ -23,7 +25,13 @@ from microcosm.build.us_runtime.capital_gain_distributions import (
     split_us_component_by_share_from_manifest,
 )
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -398,3 +406,110 @@ class TestCapitalGainDistributionsStage:
             handlers["split_component_by_share"]
             is split_us_component_by_share_from_manifest
         )
+
+
+# SHA-256 of the checkpoint `write_frame_checkpoint` writes for the base step's
+# output on `_toy_us_frame_with_receipts()`, recorded on main at 5842909 (merge
+# of #1887), before the step built its result with `Frame.with_columns`.
+_STEP_OUTPUT_CHECKPOINT_SHA256 = (
+    "1ae9c1ef62429834de077ea2b4608ae8bb319293a192e330a63b8bd7c2cb789e"
+)
+
+
+def _toy_us_frame_with_receipts() -> Frame:
+    """The toy frame with a mass-log entry and stage metadata to carry."""
+
+    frame = _toy_us_frame()
+    return Frame(
+        {entity: frame.table(entity) for entity in frame.entities},
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=(
+            MassChangeRecord(
+                entity="household",
+                old_total=400.0,
+                new_total=500.0,
+                declared_factor=1.25,
+                reason="fixture resampling before the capital gain step",
+            ),
+        ),
+        metadata={"fixture_receipt": {"step": "capital_gains_tail_transfer"}},
+    )
+
+
+def _columns_in_other_memory(result: pd.DataFrame, source: pd.DataFrame) -> list[str]:
+    """The NumPy-backed columns of ``source`` that ``result`` holds in other memory."""
+
+    return [
+        column
+        for column in source.columns
+        if isinstance(source[column].dtype, np.dtype)
+        and not np.shares_memory(result[column].to_numpy(), source[column].to_numpy())
+    ]
+
+
+def test_base_step_shares_its_input_columns_and_carries_metadata(
+    tmp_path: Path,
+) -> None:
+    builder = _load_support_builder_module()
+    frame = _toy_us_frame_with_receipts()
+
+    result, _metadata = builder._capital_gain_distributions_stage(
+        _capital_gain_stage_args(builder, tmp_path), frame
+    )
+
+    # The step adds one person column and copies no table: every column the
+    # input carried is the input's own memory.
+    assert {
+        entity: _columns_in_other_memory(result.table(entity), frame.table(entity))
+        for entity in frame.entities
+    } == {entity: [] for entity in frame.entities}
+    assert set(result.person.columns) == {*frame.person.columns, _OUTPUT_COLUMN}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_base_step_hands_the_split_a_shallow_copy_of_the_tax_unit_table(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    builder = _load_support_builder_module()
+    frame = _toy_us_frame_with_receipts()
+    input_tax_unit_columns = list(frame.table("tax_unit").columns)
+    handed_tables: dict[str, pd.DataFrame] = {}
+    split_runner = builder.run_source_stage
+
+    def record_tables(stage, *, tables, **options):
+        handed_tables.update(tables)
+        return split_runner(stage, tables=tables, **options)
+
+    monkeypatch.setattr(builder, "run_source_stage", record_tables)
+
+    builder._capital_gain_distributions_stage(
+        _capital_gain_stage_args(builder, tmp_path), frame
+    )
+
+    handed = handed_tables["tax_unit"]
+    assert np.shares_memory(
+        handed["tax_unit_id"].to_numpy(),
+        frame.table("tax_unit")["tax_unit_id"].to_numpy(),
+    )
+    # The weight column the step adds stays on the copy it hands over.
+    assert len(handed.columns) > len(input_tax_unit_columns)
+    assert list(frame.table("tax_unit").columns) == input_tax_unit_columns
+
+
+def test_base_step_writes_the_checkpoint_bytes_main_wrote(tmp_path: Path) -> None:
+    builder = _load_support_builder_module()
+
+    result, _metadata = builder._capital_gain_distributions_stage(
+        _capital_gain_stage_args(builder, tmp_path), _toy_us_frame_with_receipts()
+    )
+
+    checkpoint = tmp_path / "capital_gain_distributions.frame.h5"
+    write_frame_checkpoint(checkpoint, result)
+    assert (
+        hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+        == _STEP_OUTPUT_CHECKPOINT_SHA256
+    )
