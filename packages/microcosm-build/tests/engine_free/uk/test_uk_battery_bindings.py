@@ -1180,6 +1180,97 @@ class TestBatteryRegressions:
         assert "withheld_targets" not in fit.result.details
 
 
+UC_COVERAGE_ID = "uk_universal_credit_coverage"
+UC_HOUSEHOLDS_ROW = "dwp.uc.households@2025"
+UC_SPEND_ROW = "obr.universal_credit@2025"
+
+
+def _outcomes_with_relative_errors(relative_errors, **extra_artifacts):
+    """The terminal battery's outcomes by entry id, the calibration's relative
+    errors being ``relative_errors`` beside the fixture's population row."""
+
+    battery = _run_battery(
+        _tables(),
+        parity=_parity(
+            target_relative_errors={"ons/population": 0.01, **relative_errors}
+        ),
+        extra_artifacts=extra_artifacts or None,
+    )
+    outcomes = {outcome.entry.id: outcome for outcome in battery.outcomes}
+    assert UC_COVERAGE_ID in outcomes, "the Universal Credit coverage check"
+    return outcomes
+
+
+class TestUniversalCreditCoverage:
+    """The UK release checks hold Universal Credit benefit units and spend to
+    within ten percent of the figures the build calibrates to, reading the
+    calibration's own relative errors, with no reviewed exclusion."""
+
+    def test_the_entry_names_both_targets_at_ten_percent(self, uk_gates) -> None:
+        declared = {entry.id: entry for entry in uk_gates.gates}
+        assert UC_COVERAGE_ID in declared
+        entry = declared[UC_COVERAGE_ID]
+        assert (entry.phase, entry.criticality) == ("terminal", "release_blocking")
+        assert list(entry.parameters["targets"]) == [
+            "dwp.uc.households",
+            "obr.universal_credit",
+        ]
+        assert entry.parameters["max_abs_relative_error"] == 0.1
+        assert set(entry.parameters) == {"targets", "max_abs_relative_error"}
+
+    def test_both_rows_within_ten_percent_pass(self) -> None:
+        outcomes = _outcomes_with_relative_errors(
+            {UC_HOUSEHOLDS_ROW: 0.09, UC_SPEND_ROW: -0.10}
+        )
+        coverage = outcomes[UC_COVERAGE_ID]
+        assert coverage.status is GateStatus.PASSED, coverage.result.failures
+        assert coverage.result.details["relative_errors"] == {
+            UC_HOUSEHOLDS_ROW: 0.09,
+            UC_SPEND_ROW: -0.10,
+        }
+        assert coverage.result.details["failing_targets"] == {}
+        assert coverage.result.details["missing_targets"] == []
+
+    def test_a_row_more_than_ten_percent_out_fails_inside_the_fit_bound(
+        self,
+    ) -> None:
+        outcomes = _outcomes_with_relative_errors(
+            {UC_HOUSEHOLDS_ROW: 0.02, UC_SPEND_ROW: -0.11}
+        )
+        assert outcomes["uk_target_fit"].status is GateStatus.PASSED
+        coverage = outcomes[UC_COVERAGE_ID]
+        assert coverage.status is GateStatus.FAILED
+        assert coverage.result.details["failing_targets"] == {UC_SPEND_ROW: -0.11}
+        assert coverage.result.failures == (
+            f"microcosm_uk_2024_25: {UC_SPEND_ROW} relative error -11.0% exceeds 10%.",
+        )
+
+    def test_a_target_without_a_calibration_row_fails(self) -> None:
+        outcomes = _outcomes_with_relative_errors({UC_HOUSEHOLDS_ROW: 0.0})
+        coverage = outcomes[UC_COVERAGE_ID]
+        assert coverage.status is GateStatus.FAILED
+        assert coverage.result.details["missing_targets"] == ["obr.universal_credit"]
+
+    def test_a_reviewed_target_fit_exclusion_does_not_excuse_a_row(self) -> None:
+        receipt = {
+            "reason": "A synthetic deferral of the spend row.",
+            "approved_by": "test-reviewer",
+            "adjudication": "microcosm#610",
+            "approved_on": "2026-08-10",
+            "expires_on": "2099-12-31",
+        }
+        outcomes = _outcomes_with_relative_errors(
+            {UC_HOUSEHOLDS_ROW: 0.0, UC_SPEND_ROW: -0.30},
+            reviewed_target_fit_exclusions={UC_SPEND_ROW: receipt},
+        )
+        fit = outcomes["uk_target_fit"]
+        assert fit.status is GateStatus.PASSED, fit.result.failures
+        assert set(fit.result.details["reviewed_exclusions"]) == {UC_SPEND_ROW}
+        coverage = outcomes[UC_COVERAGE_ID]
+        assert coverage.status is GateStatus.FAILED
+        assert coverage.result.details["failing_targets"] == {UC_SPEND_ROW: -0.30}
+
+
 class TestUnevidencedArms:
     """Missing evidence is explicit; it blocks release candidates, plus any
     entry whose manifest declares absence non-excusable in every posture
@@ -1200,6 +1291,7 @@ class TestUnevidencedArms:
             "uk_calibration_reference_coverage",
             "uk_target_surface",
             "uk_target_fit",
+            "uk_universal_credit_coverage",
             "uk_cgt_projection_entrants",
             "uk_input_mass_parity",
             "uk_aggregate_admin",
