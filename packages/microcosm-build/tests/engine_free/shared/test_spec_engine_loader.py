@@ -48,8 +48,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
     # Pinning the SCF 2022 reissue and caching SCF members by digest moves it
     # again.
+    # microcosm#1841's helpers for the QRF chain's target order and each
+    # target's profile record name move puf_qrf_chain's attested bytes.
     assert first.spec_sha256 == (
-        'fec2cdf3774d1fe1883696c84bc61dd5ba24f55711063f00943d3f3ffbb7e17b'
+        '24e15ec0ce074fbcf26ca3ab71a9c36c52da7d4f6ec920caceee5a5650066ee4'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
