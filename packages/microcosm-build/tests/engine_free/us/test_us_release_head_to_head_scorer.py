@@ -760,7 +760,10 @@ def test_abrupt_worker_death_is_labelled_and_leaves_no_children(
             list(
                 module._score_chunks_parallel(
                     OneHouseholdFrame(),
-                    ("first", "second"),
+                    (
+                        SimpleNamespace(measure="first"),
+                        SimpleNamespace(measure="second"),
+                    ),
                     loss_weights=(1.0, 1.0),
                     artifact_name="fixture",
                     maximum_microsim_batch_size=None,
