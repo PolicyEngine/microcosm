@@ -421,7 +421,7 @@ def test_target_rows_refuse_another_layout(matrix, error, message) -> None:
 @pytest.mark.parametrize(
     ("indices", "indptr", "message"),
     [
-        ([1, 0, 1], [0, 2, 1, 3], "offsets"),
+        ([1, 0, 1], [0, 2, 1, 3], "never decrease"),
         ([0, 5], [0, 1, 2, 2], "households"),
         ([0, -1], [0, 1, 2, 2], "households"),
     ],

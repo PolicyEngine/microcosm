@@ -3,9 +3,11 @@
 Target compilation (``_materialize_target_frame`` in
 ``tools/build_us_fiscal_refresh_release.py``) runs policyengine-us over
 household batches and writes one full-length household column for each value
-it computes: the helper columns ``income_tax`` and ``state_income_tax``, one
-column per target measure, and one column per JCT tax-expenditure reform. Each
-column holds a value for every household, zeros included.
+it computes: the helper columns ``income_tax`` and ``state_income_tax``, a
+column for each target measure the base simulation computes, and one column per
+JCT tax-expenditure reform. A target measured by an input household column, or
+one the engine cannot compute, gets no new column. Each column holds a value
+for every household, zeros included.
 
 This module stores the same values as compressed sparse rows (CSR): one row per
 column the materializer writes, named by that column, holding the column's
@@ -14,9 +16,10 @@ nonzero values and the household positions they sit at.
 * Each row is its column without its zeros. Values are read as the calibration
   kernel reads a column (``to_numpy(dtype=float64)``), and a position is kept
   exactly when ``np.flatnonzero`` keeps it in the kernel's own matrix: +0.0
-  and -0.0 are left out, NaN and infinite values are kept, so
-  ``build_constraint_matrix`` still skips or refuses a target whose column
-  holds a NaN or infinite value, as it does today.
+  and -0.0 are left out, NaN and infinite values are kept. A reader of the
+  rows therefore sees the same NaN and infinite values that
+  ``build_constraint_matrix`` sees in the target frame's columns, where it
+  skips or refuses the targets that hold them.
 * Values are float64, as the kernel's matrix holds them; the solver converts
   its copy to float32 itself.
 * Column indices and row offsets are int32, cast explicitly (scipy keeps int64
