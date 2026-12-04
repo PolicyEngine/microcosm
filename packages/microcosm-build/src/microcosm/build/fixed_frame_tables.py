@@ -1,4 +1,4 @@
-"""Read one pandas fixed-format frame table without holding it whole.
+"""Read or write one pandas fixed-format frame table without holding it whole.
 
 ``microcosm.frame.materialize.put_frame_table`` stores an entity table with
 ``HDFStore.put(format="fixed")``. pandas lays such a table out as one HDF5
@@ -13,29 +13,45 @@ group holding:
   column is one pickled object array; an object block is one pickled
   (rows, columns) object array.
 
-pandas can only read such a table whole. :class:`FixedFrameTableReader` reads
-selected columns whole, or row ranges or scattered rows of the number and
-Boolean arrays, and decodes them exactly as ``read_frame_table`` does. A
-pickled block can only be read whole.
+pandas can only read or write such a table whole.
+:class:`FixedFrameTableReader` reads selected columns whole, or row ranges or
+scattered rows of the number and Boolean arrays, and decodes them exactly as
+``read_frame_table`` does. A pickled block can only be read whole.
+
+:func:`write_fixed_frame_table` writes the same layout, asking its caller for
+the number and Boolean arrays a row range at a time and for each pickled block
+whole, so a caller never holds more than one row range or one pickled block.
+It writes through pandas' own storer for everything but the number and Boolean
+arrays, so pandas and ``read_frame_table`` read a table it writes exactly as
+the table ``put_frame_table`` writes from the same values: the same arrays,
+attributes and stored values. Only the arrays' numbering can differ. The
+writer numbers them in the order pandas gives a table it has to merge (string
+columns, then one array per dtype in dtype-name order); pandas keeps the
+existing order of a table whose columns already sit one array per dtype.
 
 :func:`with_unloaded_columns` marks a table built from some of a stored
 table's columns, so that asking it for a stored column the read left out
 raises instead of finding the column absent.
 
-The reader came from PolicyEngine/microcosm#1822, which reads the staging
-H5 in parts to write the calibrated one; the ACS local-area release's qa,
-finalize and package stages read the calibrated H5 through it too.
+The reader and the writer came from PolicyEngine/microcosm#1822, which reads
+the staging H5 in parts to write the calibrated one; the ACS local-area
+release's qa, finalize and package stages read the calibrated H5 through the
+reader too.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import warnings
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
 from microcosm.frame.materialize import (
+    frame_table_codec_text,
     frame_table_nullable_boolean_columns,
     restore_nullable_boolean_column,
 )
@@ -46,8 +62,10 @@ __all__ = [
     "TableWithUnloadedColumns",
     "checked_row_positions",
     "with_unloaded_columns",
+    "write_fixed_frame_table",
 ]
 
+_CODEC_ATTRIBUTE = "_microcosm_frame_table_codec"
 _ARRAY = "array"
 _STRINGS = "strings"
 _OBJECTS = "objects"
@@ -538,3 +556,212 @@ def with_unloaded_columns(
     guarded = TableWithUnloadedColumns(table, copy=False)
     guarded._unloaded_columns = frozenset(unloaded)
     return guarded
+
+
+def _stored_kind(column: str, dtype: Any) -> str:
+    if isinstance(dtype, pd.StringDtype):
+        if dtype != CANONICAL_STRING_DTYPE:
+            raise TypeError(
+                f"column {column!r} has string dtype {dtype!r}; convert it to "
+                f"{CANONICAL_STRING_DTYPE!r} before writing."
+            )
+        return _STRINGS
+    if not isinstance(dtype, np.dtype):
+        raise TypeError(
+            f"column {column!r} has dtype {dtype!r}, which this writer does not "
+            "store; materialize nullable Booleans and convert strings first."
+        )
+    if dtype == np.dtype(object):
+        return _OBJECTS
+    if dtype.kind in "biuf":
+        return _ARRAY
+    raise TypeError(
+        f"column {column!r} has dtype {dtype!r}, which this writer does not store."
+    )
+
+
+def _block_layout(
+    columns: Sequence[tuple[str, Any]],
+) -> list[tuple[str, Any, tuple[str, ...]]]:
+    """pandas' block order for a table whose blocks were made column by column.
+
+    ``BlockManager.consolidate`` sorts blocks by (can be merged, dtype name):
+    string columns, which are never merged, first, in column order; then one
+    merged block per NumPy dtype in dtype-name order, its columns in column
+    order.
+    """
+
+    strings = [
+        (_STRINGS, dtype, (column,))
+        for column, dtype in columns
+        if _stored_kind(column, dtype) == _STRINGS
+    ]
+    merged: dict[str, tuple[str, np.dtype, list[str]]] = {}
+    for column, dtype in columns:
+        kind = _stored_kind(column, dtype)
+        if kind == _STRINGS:
+            continue
+        entry = merged.setdefault(dtype.name, (kind, dtype, []))
+        if entry[1] != dtype:
+            raise TypeError(
+                f"column {column!r} dtype {dtype!r} shares the name "
+                f"{dtype.name!r} with another dtype."
+            )
+        entry[2].append(column)
+    return strings + [
+        (kind, dtype, tuple(names))
+        for _, (kind, dtype, names) in sorted(merged.items())
+    ]
+
+
+def write_fixed_frame_table(
+    store: pd.HDFStore,
+    key: str,
+    columns: Sequence[tuple[str, Any]],
+    *,
+    index: pd.Index,
+    row_values: Callable[[Sequence[str], int, int], Mapping[str, Any]],
+    whole_columns: Callable[[Sequence[str]], Mapping[str, Any]],
+    nullable_boolean_columns: Sequence[str] = (),
+    chunk_rows: int,
+    columns_name=None,
+) -> None:
+    """Write one fixed-format frame table without holding it whole.
+
+    Args:
+        store: An ``HDFStore`` open for writing; ``key`` must not exist yet.
+        key: The table's key.
+        columns: The stored columns in order, each with the dtype it is
+            stored as: a NumPy Boolean, integer or float dtype (written in row
+            ranges), NumPy ``object``, or
+            :data:`~microcosm.build.serialization_dtypes.CANONICAL_STRING_DTYPE`
+            (each written whole).
+        index: The row labels; its length is the number of rows.
+        row_values: Called as ``row_values(names, start, stop)`` for the
+            columns of one number or Boolean block; returns each column's
+            values for rows ``start`` to ``stop``, in exactly its declared dtype.
+        whole_columns: Called as ``whole_columns(names)`` for the columns of
+            one string column or object block; returns each column's values
+            for every row.
+        nullable_boolean_columns: Object columns holding Python Booleans and
+            ``pd.NA``; recorded in the table attribute ``read_frame_table``
+            reads, as ``put_frame_table`` records them.
+        chunk_rows: The most rows asked for at once.
+        columns_name: The column labels' name (``DataFrame.columns.name``);
+            pandas stores it with the column labels and each block's labels.
+
+    Raises:
+        TypeError: For a dtype the writer does not store, or values of
+            another dtype than declared.
+        ValueError: For an empty table, repeated column names, values of the
+            wrong length, or a nullable Boolean column that is not an object
+            column of the table.
+    """
+
+    import tables
+    from pandas.io.pytables import FrameFixed
+
+    if type(chunk_rows) is not int or chunk_rows <= 0:
+        raise ValueError("chunk_rows must be a positive integer.")
+    names = [column for column, _ in columns]
+    if len(set(names)) != len(names):
+        raise ValueError(f"{key!r} repeats a column name.")
+    rows = len(index)
+    if rows == 0:
+        raise ValueError(f"{key!r} has no rows; an empty table is not written.")
+    layout = _block_layout(columns)
+    dtypes = dict(columns)
+    for column in nullable_boolean_columns:
+        if column not in dtypes or dtypes[column] != np.dtype(object):
+            raise ValueError(
+                f"{key!r} nullable Boolean column {column!r} is not an object "
+                "column of the table."
+            )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
+        # HDFStore._write_to_group and FrameFixed.write, with the number and
+        # Boolean arrays filled a row range at a time.
+        group = store._identify_group(key, append=False)
+        storer = FrameFixed(store, group, encoding=None, errors="strict")
+        storer.set_object_info()
+        storer.set_attrs()
+        storer.attrs.ndim = 2
+        storer.write_index("axis0", pd.Index(names, name=columns_name))
+        storer.write_index("axis1", index)
+        storer.attrs.nblocks = len(layout)
+        for number, (kind, dtype, block_columns) in enumerate(layout):
+            value_key = f"block{number}_values"
+            items = pd.Index(list(block_columns), name=columns_name)
+            if kind == _ARRAY:
+                node = store._handle.create_array(
+                    group,
+                    value_key,
+                    atom=tables.Atom.from_dtype(dtype),
+                    shape=(rows, len(block_columns)),
+                )
+                for start in range(0, rows, chunk_rows):
+                    stop = min(start + chunk_rows, rows)
+                    supplied = row_values(block_columns, start, stop)
+                    chunk = np.empty((stop - start, len(block_columns)), dtype=dtype)
+                    for position, column in enumerate(block_columns):
+                        values = np.asarray(supplied[column])
+                        if values.dtype != dtype:
+                            raise TypeError(
+                                f"{key!r} column {column!r} rows {start}:{stop} "
+                                f"have dtype {values.dtype}, not {dtype}."
+                            )
+                        if values.shape != (stop - start,):
+                            raise ValueError(
+                                f"{key!r} column {column!r} rows {start}:{stop} "
+                                f"have shape {values.shape}."
+                            )
+                        chunk[:, position] = values
+                    del supplied
+                    node[start:stop] = chunk
+                    del chunk
+                node._v_attrs.transposed = True
+            elif kind == _STRINGS:
+                (column,) = block_columns
+                values = _whole(whole_columns(block_columns), column, key, rows)
+                if not isinstance(values.dtype, pd.StringDtype) or (
+                    values.dtype != CANONICAL_STRING_DTYPE
+                ):
+                    raise TypeError(
+                        f"{key!r} column {column!r} has dtype {values.dtype}, "
+                        f"not {CANONICAL_STRING_DTYPE}."
+                    )
+                storer.write_array(value_key, values, items=items)
+                del values
+            else:
+                supplied = whole_columns(block_columns)
+                block_values = np.empty((len(block_columns), rows), dtype=object)
+                for position, column in enumerate(block_columns):
+                    values = _whole(supplied, column, key, rows)
+                    if not pd.api.types.is_object_dtype(values.dtype):
+                        raise TypeError(
+                            f"{key!r} column {column!r} has dtype {values.dtype}, "
+                            "not object."
+                        )
+                    block_values[position] = np.asarray(values, dtype=object)
+                del supplied
+                storer.write_array(value_key, block_values, items=items)
+                del block_values
+            storer.write_index(f"block{number}_items", items)
+        if nullable_boolean_columns:
+            setattr(
+                group._v_attrs,
+                _CODEC_ATTRIBUTE,
+                frame_table_codec_text(nullable_boolean_columns),
+            )
+
+
+def _whole(supplied: Mapping[str, Any], column: str, key: str, rows: int):
+    values = supplied[column]
+    if isinstance(values, pd.Series):
+        values = values.array
+    if len(values) != rows:
+        raise ValueError(
+            f"{key!r} column {column!r} has {len(values)} values, not {rows}."
+        )
+    return values

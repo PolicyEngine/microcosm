@@ -1,0 +1,1 @@
+The engine-consumer discovery tests in test_us_pool_input_consumers.py use policyengine-us 2.145.3's variables and receipt kinds. Four had failed with the us extra installed since the 2.145.3 pin; CI's engine-free job installs no engine, so it skipped them.

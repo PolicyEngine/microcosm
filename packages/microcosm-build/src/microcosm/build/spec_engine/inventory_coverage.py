@@ -362,12 +362,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "51082a05e7ff8d2c901a9c0de54fdee7378f241cb377a9c0ddeeb12b1fc2db69",
     "early_families": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd",
-    "full_checkpoint": "c2e935308f63779e61a24f45d25b7ce087bea6ba62f36b47912d656bb2ab9d93",
+    "full_checkpoint": 'f87444054d4c19c3854126bd9e442d7f50dacf8bad11779ac4e60e8b3120c963',
     "gap_fill_schedule": "1c31f9868f7884347cc19cf1ff65da43f950b9114941a715bab168246db414a7",
     "graph_nodes": "3c19bfdd4c690aec1e6dd1438c55675bff13f0a099f4db2f89f42d69e51adb87",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": "fcf2af803f1cb82c8a33477445c4e44ff80bfddbdab5a89944e56c8d83658c8d",
+    "late_resource_semantics": 'db2e19c3f55cbc05c9c46209f091d8d6baf6fc70be0891c387ba2e6a3cf031e8',
     "late_schedule": "c9225891a5ce3522460d805ea047b96082f3befb704e4b8e886d27a4b73ea889",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "dbb5314f85727d4734a37b5e2de9d775a3044e362a18d831521460e1d261ac98",
@@ -435,11 +435,14 @@ EXPECTED_HASHES = {
     # move both again; stable_identity_uniforms, the one function the US
     # keyed draws call, is unchanged, so no draw changes.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
-    "seed_map": "616439131998c58fe91adaeeb3dc68f2a8c99b01165f33af17e33f8f1715347f",
-    "seed_protocol": "919031042013299d0258c1aa8a612a33e22bf626651de3340cf494222d2dbcf0",
-    "source_manifest": "e0c5d3651a448bb11dbd8a257c153305b64737605cc661eeb238c4664ddc9a98",
-    "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
-    "tail": "f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936",
+    # Pinning the SCF 2022 reissue and caching SCF members by digest move both
+    # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
+    # does.
+    "seed_map": 'e9cef46d2188452238406aacbbaa9741dae25a2b8f22f3380f88d7626020aab2',
+    "seed_protocol": 'bfc5138da884281ba8873cc183975e0dc1004db0a02092dded6ec2180591ed74',
+    "source_manifest": '396e9ed0b06341de4aac1ce13526d6adad53975753f612d3878ac323a73de1e4',
+    "take_up": 'ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c',
+    "tail": 'f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936',
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
