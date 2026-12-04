@@ -68,9 +68,19 @@ FRAME_TABLE_SERIALIZERS = (
         routes=(
             "stacked terminal pool publication",
             "current legacy two-spine publication facade",
-            "US ACS calibrated release",
             "US L0 refit export",
         ),
+        version_owner="US_MULTISPINE_POOL_H5_MATERIALIZER_VERSION",
+        nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
+    ),
+    FrameSerializerSpec(
+        serializer_id="streamed_nullable_us_h5",
+        writer=HdfWriteSite(
+            "packages/microcosm-build/src/microcosm/build/us_runtime/h5_io.py",
+            "write_streamed_nullable_us_h5",
+        ),
+        backend="pandas.HDFStore fixed, written in row ranges",
+        routes=("US ACS calibrated release",),
         version_owner="US_MULTISPINE_POOL_H5_MATERIALIZER_VERSION",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
     ),
@@ -307,6 +317,17 @@ HDF_WRITE_EXCLUSIONS = (
             "_export_staged_result",
         ),
         reason="Adds geography provenance root attributes only.",
+    ),
+    HdfWriteExclusion(
+        exclusion_id="us_base_sample_root_attrs",
+        writer=HdfWriteSite(
+            "tools/sample_us_base_households.py",
+            "write_root_attributes",
+        ),
+        reason=(
+            "Copies the base H5's root attributes onto its seeded sample only "
+            "(microcosm#1859)."
+        ),
     ),
     HdfWriteExclusion(
         exclusion_id="acs_donor_receipt_qualification_raw_append",

@@ -46,8 +46,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # passing its workers a lock-file check record, move it again.
     # #931's additions to stochastic_assignment move it again.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+    # Pinning the SCF 2022 reissue and caching SCF members by digest moves it
+    # again.
     assert first.spec_sha256 == (
-        "b88a5d8fa65b271f8cfb494f3b23a2facc1b781561bb7a915d3c7202b532566a"
+        '2526c713557b60385a6414dbbdea251d75cbc7cc6b64fcd65817b51a5b95612b'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

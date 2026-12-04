@@ -1515,18 +1515,53 @@ def test_release_names_a_rebuild_only_for_income_counted_twice(
 def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
     module = _load_tool_module()
 
-    for stage in (module.do_materialize, module._write_calibrated_artifact):
+    # Materialize loads the staging H5 only in _staging_rung, whole at full
+    # size or as a column subset for a reduced-size run, and hands each load
+    # straight to _checked_staging_rung, which runs both checks.
+    materialize = ast.unparse(ast.parse(inspect.getsource(module.do_materialize)))
+    assert "_staging_rung(args, staging_summary" in materialize
+    assert "_load_staging" not in materialize
+    (rung,) = ast.parse(textwrap.dedent(inspect.getsource(module._staging_rung))).body
+    calls = [
+        node
+        for node in ast.walk(rung)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    # Every call in _staging_rung that loads is a staging load, and each one
+    # is the frame _checked_staging_rung receives.
+    loads = [node for node in calls if "load" in node.func.id.lower()]
+    checked_frames = [
+        node.args[0] for node in calls if node.func.id == "_checked_staging_rung"
+    ]
+    assert sorted(node.func.id for node in loads) == [
+        "_load_staging_columns",
+        "_load_staging_frame",
+    ]
+    assert all(any(load is frame for frame in checked_frames) for load in loads)
+
+    simple_statements = (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)
+    for stage in (module._checked_staging_rung, module._write_calibrated_artifact):
         # Each check may run inside the lambda its gate battery shadow site
         # evaluates at once (microcosm#1585 item 11), so the statements are
-        # compared, not the lines.
+        # compared, not the lines. The statements may sit in a nested block
+        # (the calibrated write runs them inside the try that closes the
+        # staging H5), so every block of the function is searched.
         (function,) = ast.parse(textwrap.dedent(inspect.getsource(stage))).body
-        statements = [ast.unparse(statement) for statement in function.body]
-        hours = next(
-            index
-            for index, statement in enumerate(statements)
-            if "_require_local_hours(frame" in statement
-        )
-        assert "_require_acs_self_employment_identity(frame)" in statements[hours + 1]
+        checked = 0
+        for node in ast.walk(function):
+            for field in ("body", "orelse", "finalbody"):
+                block = getattr(node, field, None)
+                if not isinstance(block, list):
+                    continue
+                for index, statement in enumerate(block):
+                    if isinstance(statement, simple_statements) and (
+                        "_require_local_hours(frame" in ast.unparse(statement)
+                    ):
+                        assert "_require_acs_self_employment_identity(frame)" in (
+                            ast.unparse(block[index + 1])
+                        )
+                        checked += 1
+        assert checked == 1, stage.__name__
 
 
 def test_local_hours_failure_propagates_to_release_boundary(monkeypatch) -> None:
@@ -1707,8 +1742,6 @@ def test_reviewed_null_fill_allows_the_acs_owned_vehicle_count(
     default fill again. The fill gets past the never-default refusal and on to
     the engine import, which this engine-free test blocks, instead of raising
     DeniedDefaultFillError."""
-
-    import sys
 
     from microcosm.frame import Frame
 
@@ -2390,8 +2423,8 @@ def test_consumer_export_refuses_a_pre_ssi_disability_staging_before_loading_it(
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"SSI disability-criteria stage"):
         module._write_calibrated_artifact(
@@ -2567,8 +2600,8 @@ def test_consumer_export_refuses_a_pre_anchor_staging_before_loading_it(
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"SNAP receipt anchor \(microcosm#1022\)"):
         module._write_calibrated_artifact(
@@ -2784,8 +2817,8 @@ def test_consumer_export_refuses_a_checkpoint_without_the_ssi_medicaid_assignmen
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"SSI/Medicaid take-up assignment"):
         module._write_calibrated_artifact(
@@ -3111,8 +3144,8 @@ def test_consumer_export_refuses_a_pre_1021_staging_before_loading_it(
     )
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda *a, **k: pytest.fail("the export loaded the staging frame"),
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
     )
     with pytest.raises(SystemExit, match=r"microcosm#1021.*Re-run staging"):
         module._write_calibrated_artifact(
@@ -7177,20 +7210,21 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
 def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: list):
     """Drive ``do_calibrate`` through a tiny real solve into the real write.
 
-    The write's heavy collaborators (staging load, take-up, projection,
-    reviewed-null fill, live inputs, the lean checkpoint and the H5 writer)
-    are stubbed. The git reader answers from ``reads`` in order and raises an
-    exception it finds there. Returns the args and the ordered events: each
-    ``git`` read, the ``solve``, ``prepare`` when the last collaborator before
-    the H5 has run, and the ``write`` of the H5.
+    The write's heavy collaborators (the staging read, take-up, the planning
+    of the streamed tables with its projection, reviewed-null fill and live
+    inputs, the lean checkpoint and the H5 writer) are stubbed. The git reader
+    answers from ``reads`` in order and raises an exception it finds there.
+    Returns the args and the ordered events: each ``git`` read, the
+    ``solve``, ``prepare`` when the last collaborator before the H5 has run,
+    and the ``write`` of the H5.
     """
-
-    import types
 
     from scipy import sparse
 
+    import microcosm.build.us_runtime.h5_io as h5_io
     import microcosm.calibrate as calibrate_package
     from microcosm.calibrate import TargetSpec
+    from microcosm.frame import WeightKind, Weights
 
     events: list[str] = []
     answers = iter(reads)
@@ -7261,7 +7295,23 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
 
     monkeypatch.setattr(module, "calibrate_surface", recording_solve)
 
-    monkeypatch.setattr(module, "_load_staging_frame", lambda path: frame)
+    class StagingRead:
+        def require_unchanged(self):
+            pass
+
+        def close(self):
+            pass
+
+    def open_staging(path, **kwargs):
+        # The write compares the staging H5 with the digest the run identity
+        # records, on the solve's path and the completed resume's alike.
+        assert kwargs == {"expected_sha256": identity["staging_sha256"]}
+        return StagingRead()
+
+    monkeypatch.setattr(module, "_open_staging_for_calibrated_write", open_staging)
+    monkeypatch.setattr(
+        module, "_staging_frame_for_calibrated_write", lambda staging: frame
+    )
     monkeypatch.setattr(module, "_require_local_hours", lambda *a: None)
     monkeypatch.setattr(module, "_require_acs_self_employment_identity", lambda f: None)
     monkeypatch.setattr(
@@ -7270,14 +7320,21 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
         lambda f, seed: (f, {"assigned_sha256": _TAKE_UP_RECEIPT["assigned_sha256"]}),
     )
     monkeypatch.setattr(module, "_with_recorded_ssi_medicaid_take_up", lambda f, *a: f)
-    monkeypatch.setattr(module, "project_input_only", lambda f, **k: (f, {}))
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *a, **k: ([], None))
 
-    def live_stored_inputs(f):
+    def streamed_tables(args, staging, staged_frame, *, weights, **kwargs):
+        # The retired-input step is the last collaborator before the H5.
         events.append("prepare")
-        return SimpleNamespace(frame=f, provenance={})
+        return (
+            {},
+            {},
+            [],
+            {},
+            staged_frame,
+            Weights(weights, WeightKind.CALIBRATED),
+            1,
+        )
 
-    monkeypatch.setattr(module, "_with_live_stored_inputs", live_stored_inputs)
+    monkeypatch.setattr(module, "_streamed_calibrated_tables", streamed_tables)
 
     class LeanCheckpoint:
         def __init__(self, path, mode):
@@ -7291,13 +7348,11 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
 
     monkeypatch.setattr(pd, "HDFStore", LeanCheckpoint)
 
-    def write_dataset(calibrated, path, **kwargs):
+    def write_streamed(tables, path, **kwargs):
         events.append("write")
         path.write_bytes(b"calibrated")
 
-    builder = types.ModuleType("build_us_acs_multispine_base")
-    builder._write_dataset = write_dataset
-    monkeypatch.setitem(sys.modules, "build_us_acs_multispine_base", builder)
+    monkeypatch.setattr(h5_io, "write_streamed_nullable_us_h5", write_streamed)
 
     args = module._parse_args(
         _calibrate_stage_argv(tmp_path, "--epochs", "2", "--epoch-batch", "2")
@@ -7984,12 +8039,28 @@ def _write_calibrated(
         path.write_text(json.dumps(summary))
     with pd.HDFStore(args.checkpoint_dir / "target_frame_lean.h5", mode="w") as store:
         store.put("household", frame.table("household")[["household_id"]])
-    monkeypatch.setattr(module, "_load_staging_frame", lambda path: frame)
+    # The calibrated write reads the staging H5 in parts, so the frame is
+    # written as the staging file.
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
+    )
+
+    write_nullable_us_h5(
+        frame,
+        args.staging_h5,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
     monkeypatch.setattr(module, "_require_local_hours", lambda *a, **k: None)
     monkeypatch.setattr(
-        module, "project_input_only", lambda base, period=None: (base, {})
+        module, "_formula_owned_column_names", lambda columns_by_entity: set()
     )
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *a, **k: ([], None))
+    monkeypatch.setattr(
+        module,
+        "_reviewed_null_context",
+        lambda *a, **k: module._ReviewedNullContext({}, frozenset(), set(), None),
+    )
     # The local-input checks, take-up replays and stored-input contract main
     # gained since September pass through: these tests read the root
     # attributes the location rule writes, and the tests above cover those.
@@ -8028,8 +8099,10 @@ def _write_calibrated(
     )
     if code is None:
         code = module._repo_code_identity(allow_dirty=True)
+    # The run identity materialize records for this staging H5.
+    identity = {"staging_sha256": module._sha256(args.staging_h5)}
     module._write_calibrated_artifact(
-        args, frame.weights_for("household").values.copy(), {}, {}, code=code
+        args, frame.weights_for("household").values.copy(), identity, {}, code=code
     )
     export = json.loads((args.checkpoint_dir / "consumer_export.json").read_text())
     assert export["code"] == code
@@ -8637,3 +8710,201 @@ def test_finalize_loads_every_stored_congressional_district_plan(tmp_path) -> No
         path, module._finalize_columns(), module._finalize_column_prefixes()
     )
     assert "congressional_district_geoid__cd118" in loaded.table("household")
+
+
+# ---------------------------------------------------------------------------
+# Each stage's memory footprint and CPU time (microcosm.build.stage_resource_use)
+# ---------------------------------------------------------------------------
+
+#: The checkpoint file each stage's resource use is kept in until ``package``
+#: writes it to the manifests; stages may run in separate invocations.
+_STAGE_RESOURCE_USE_FILE = "stage_resource_use.json"
+_LOCAL_STAGE_FIGURES = (
+    "tree_peak_footprint_bytes",
+    "main_process_peak_footprint_bytes",
+    "largest_child_peak_footprint_bytes",
+    "tree_cpu_user_seconds",
+    "tree_cpu_system_seconds",
+    "footprint_readings",
+    "wall_seconds",
+)
+
+
+def _local_stage_entry(stage_id: str, run_id: str = "earlier-run") -> dict:
+    return {
+        "run_id": run_id,
+        "stage_id": stage_id,
+        "status": "completed",
+        **{name: 1 for name in _LOCAL_STAGE_FIGURES},
+    }
+
+
+def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages):
+    """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
+    import contextlib
+
+    args = SimpleNamespace(stages=list(stages), checkpoint_dir=checkpoint)
+    monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    for name in (
+        "do_materialize",
+        "do_calibrate",
+        "do_qa",
+        "do_finalize",
+        "do_package",
+    ):
+        monkeypatch.setattr(module, name, lambda stage_args: None)
+    monkeypatch.setattr(
+        module,
+        "_local_gate_shadow_stage",
+        lambda stage_args, stage: contextlib.nullcontext(),
+    )
+    return module.main([])
+
+
+def test_each_stage_s_resource_use_reaches_its_end_event_and_the_checkpoint(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize", "calibrate"]
+        )
+        == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    ended = {
+        event["stage_id"]: event["details"]
+        for event in emitter.events
+        if event["event_type"] == "stage" and event["status"] == "completed"
+    }
+    assert set(ended) == {"materialize", "calibrate"}
+    for details in ended.values():
+        assert set(_LOCAL_STAGE_FIGURES) <= set(details)
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [(entry["stage_id"], entry["status"]) for entry in entries] == [
+        ("materialize", "completed"),
+        ("calibrate", "completed"),
+    ]
+    assert {entry["run_id"] for entry in entries} == {emitter.run.run_id}
+
+
+def test_a_stage_run_again_replaces_its_entry_and_those_of_later_stages(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    """The checkpoint describes the stages that made its current files: a stage
+    run again replaces them, and the files of every stage after it."""
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    (checkpoint / _STAGE_RESOURCE_USE_FILE).write_text(
+        json.dumps(
+            [
+                _local_stage_entry("materialize"),
+                _local_stage_entry("calibrate"),
+                _local_stage_entry("qa"),
+            ]
+        )
+    )
+
+    _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, ["calibrate"])
+
+    [emitter] = fake_telemetry_emitters
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [(entry["stage_id"], entry["run_id"]) for entry in entries] == [
+        ("materialize", "earlier-run"),
+        ("calibrate", emitter.run.run_id),
+    ]
+
+
+def test_package_records_each_stage_s_resource_use_in_both_manifests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    entries = [_local_stage_entry(stage) for stage in ("materialize", "calibrate")]
+    (args.checkpoint_dir / _STAGE_RESOURCE_USE_FILE).write_text(json.dumps(entries))
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    expected = {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": entries,
+    }
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("stage_resource_use") == expected
+    # The build-folder layout moves the build object's fields to the release
+    # manifest's top level (microcosm#1570), as it moves the others.
+    assert release_manifest.get("stage_resource_use") == expected
+
+
+def test_package_without_recorded_stages_records_an_empty_list(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest.get("stage_resource_use", {}).get("stages") == []
+
+
+def test_a_malformed_checkpoint_entry_file_stops_no_stage(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters, capsys
+) -> None:
+    """The entries are run metadata: a file that can't be read warns, and the
+    stage runs and records its entry afresh."""
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    (checkpoint / _STAGE_RESOURCE_USE_FILE).write_text("{not json")
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize"]
+        )
+        == 0
+    )
+
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [entry["stage_id"] for entry in entries] == ["materialize"]
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err
+
+
+def test_package_with_a_malformed_entry_file_records_no_stages(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    (args.checkpoint_dir / _STAGE_RESOURCE_USE_FILE).write_text("[1, 2")
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest["stage_resource_use"]["stages"] == []
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err

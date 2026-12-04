@@ -9049,10 +9049,29 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "fetch_scf_2022_summary_extract",
         lambda *args, **kwargs: Path("rscfp2022.dta"),
     )
+
+    scf_summary_checked_sha256 = "5c" * 32
+
+    def fake_require_pinned_scf_2022_summary_extract(path, *, require_current):
+        captured["scf_summary_extract_checked"] = path
+        captured["scf_summary_require_current"] = require_current
+        return scf_summary_checked_sha256
+
+    def fake_load_scf_financial_asset_donor(path, *, expected_member_sha256=None):
+        # The guard has already checked this path, and its digest comes along.
+        assert captured["scf_summary_extract_checked"] == path
+        captured["scf_wealth_expected_sha256"] = expected_member_sha256
+        return pd.DataFrame()
+
+    monkeypatch.setattr(
+        builder,
+        "require_pinned_scf_2022_summary_extract",
+        fake_require_pinned_scf_2022_summary_extract,
+    )
     monkeypatch.setattr(
         builder,
         "load_scf_2022_financial_asset_donor",
-        lambda path: pd.DataFrame(),
+        fake_load_scf_financial_asset_donor,
     )
 
     class FakeSippDecemberPersonRows:
@@ -9145,9 +9164,18 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         lambda *args, **kwargs: Path("p22i6.dta"),
     )
 
-    def fake_load_scf_auto_loan_donor(summary_path, full_path):
+    def fake_load_scf_auto_loan_donor(
+        summary_path,
+        full_path,
+        *,
+        expected_summary_member_sha256=None,
+        expected_full_member_sha256=None,
+    ):
+        assert captured["scf_summary_extract_checked"] == summary_path
         captured["scf_auto_summary_path"] = summary_path
         captured["scf_auto_full_path"] = full_path
+        captured["scf_auto_expected_summary_sha256"] = expected_summary_member_sha256
+        captured["scf_auto_expected_full_sha256"] = expected_full_member_sha256
         return pd.DataFrame()
 
     def fake_with_scf_auto_loan_inputs(
@@ -10721,8 +10749,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     assert captured["org_donor_path"] == Path("census_cps_org_2024_wages.csv.gz")
     assert captured["org_donor_sha256"] == builder.ORG_2024_DONOR_CONTENT_SHA256
     assert captured["org_stage_called"] is True
+    assert captured["scf_summary_extract_checked"] == Path("rscfp2022.dta")
+    # The fetched file must be the reissue the fetch verified.
+    assert captured["scf_summary_require_current"] is True
+    assert captured["scf_wealth_expected_sha256"] == "5c" * 32
     assert captured["scf_auto_summary_path"] == Path("rscfp2022.dta")
     assert captured["scf_auto_full_path"] == Path("p22i6.dta")
+    assert captured["scf_auto_expected_summary_sha256"] == "5c" * 32
+    assert captured["scf_auto_expected_full_sha256"] == (
+        "61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a"
+    )
     assert captured["scf_auto_stage_called"] is True
     assert captured["child_support_gate_called"] is True
     assert captured["disability_benefits_gate_called"] is True
@@ -21027,11 +21063,14 @@ def _build_record_fixture(
     terminal_gate_failures=(),
     staging=None,
     staging_settings=None,
+    stage_resource_use=None,
 ) -> tuple[Path, dict]:
     """A minimal finished build: the files certification reads, and its record.
 
     Its gate evidence is two of the build's files; the build wrote no ESI
     premium evidence, and the smoke's is certification's to write.
+    ``stage_resource_use``, when given, is what the build run recorded of its
+    stages' memory and CPU use.
     """
 
     release_root = tmp_path / "build"
@@ -21133,6 +21172,11 @@ def _build_record_fixture(
             "no_staging": True,
             "repo_id": None,
         },
+        **(
+            {"stage_resource_use": stage_resource_use}
+            if stage_resource_use is not None
+            else {}
+        ),
     )
     path = builder._write_us_build_record(release_root, payload)
     return path, payload
@@ -21155,6 +21199,9 @@ class _CertifyTelemetry:
 
     def fail(self, error) -> None:
         self.events.append(("fail", error))
+
+    def completed_stage_resource_use(self) -> list[dict]:
+        return []
 
 
 def _stub_certify_telemetry(builder, monkeypatch) -> dict[str, object]:
@@ -21397,6 +21444,8 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
         "candidate_id": "populace-us-2024-test-build",
         "release_id": "populace-us-2024-test-build",
         "run_kind": "certification",
+        # Certification records each stage's memory and CPU time.
+        "record_stage_resources": True,
     }
     assert seen_telemetry["progress_run_id"] == "populace-us-2024-test-build-certify"
     assert seen_telemetry["progress_build"] == "populace-us-2024-test-build"
@@ -22604,3 +22653,184 @@ def test_certification_and_the_build_refuse_another_checkouts_packages(
         )
     assert calls == [("stage", "preflight"), ("failed", "SystemExit")]
     assert not out.exists()
+
+
+# ---------------------------------------------------------------------------
+# Each stage's memory footprint and CPU time (microcosm.build.stage_resource_use)
+# ---------------------------------------------------------------------------
+
+_BUILD_STAGE_ENTRY = {
+    "run_id": "us-fiscal-refresh-build-1",
+    "stage_id": "preflight",
+    "status": "completed",
+    "tree_peak_footprint_bytes": 2_000,
+    "main_process_peak_footprint_bytes": 1_500,
+    "largest_child_peak_footprint_bytes": 500,
+    "tree_cpu_user_seconds": 3.0,
+    "tree_cpu_system_seconds": 0.5,
+    "footprint_readings": 4,
+    "wall_seconds": 2.25,
+}
+_CERTIFICATION_STAGE_ENTRY = {
+    **_BUILD_STAGE_ENTRY,
+    "run_id": "us-fiscal-refresh-build-1-certify",
+    "stage_id": "reform_coverage_smoke",
+}
+
+
+def test_both_runs_of_the_release_tool_record_each_stage_s_resource_use() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    calls = [
+        *_calls_named(
+            _builder_function(builder, "_main"), "start_local_telemetry_emitter_service"
+        ),
+        *_calls_named(
+            _builder_function(builder, "_certify_main_with_close_out"),
+            "start_local_telemetry_emitter_service",
+        ),
+    ]
+
+    assert len(calls) == 2
+    for call in calls:
+        keywords = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+        assert keywords.get("record_stage_resources") == "True"
+
+
+def test_the_build_hands_its_completed_stages_to_its_record() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    [call] = _calls_named(_builder_function(builder, "_main"), "_us_build_record")
+    keywords = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+
+    assert (
+        keywords.get("stage_resource_use")
+        == "_ACTIVE_EMITTER.completed_stage_resource_use()"
+    )
+
+
+def test_the_build_record_carries_the_build_run_s_stage_resource_use(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(
+        builder, tmp_path, stage_resource_use=[_BUILD_STAGE_ENTRY]
+    )
+
+    assert payload.get("stage_resource_use") == [_BUILD_STAGE_ENTRY]
+    record = builder._read_us_build_record(path)
+    assert record.stage_resource_use == [_BUILD_STAGE_ENTRY]
+
+
+def test_a_record_written_before_stage_resource_use_was_recorded_has_none(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(builder, tmp_path)
+    payload = json.loads(path.read_text())
+    payload.pop("stage_resource_use", None)
+    builder._write_us_build_record(path.parent, payload)
+
+    record = builder._read_us_build_record(path)
+
+    assert record.stage_resource_use == []
+
+
+def test_certification_lists_the_build_s_stages_then_its_own(tmp_path: Path) -> None:
+    import ast
+
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path, stage_resource_use=[_BUILD_STAGE_ENTRY]
+    )
+    record = builder._read_us_build_record(path)
+    telemetry = SimpleNamespace(
+        completed_stage_resource_use=lambda: [_CERTIFICATION_STAGE_ENTRY]
+    )
+
+    block = builder._certified_stage_resource_use(record, telemetry)
+
+    assert block == {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": [_BUILD_STAGE_ENTRY, _CERTIFICATION_STAGE_ENTRY],
+    }
+    assert builder._certified_stage_resource_use(record, None)["stages"] == [
+        _BUILD_STAGE_ENTRY
+    ]
+    keywords = {
+        kw.arg: ast.unparse(kw.value) for kw in _manifest_call(builder).keywords
+    }
+    assert (
+        keywords.get("stage_resource_use")
+        == "_certified_stage_resource_use(record, telemetry)"
+    )
+
+
+def test_both_manifests_record_each_stage_s_resource_use(monkeypatch, tmp_path) -> None:
+    builder = _load_builder_module()
+    release_id = "populace-us-2024-stage-resource-use"
+    release_dir = tmp_path / "release" / release_id
+    release_dir.mkdir(parents=True)
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    (artifact_root / builder.DATASET_FILENAME).write_bytes(b"h5")
+    (artifact_root / builder.CALIBRATION_FILENAME).write_bytes(b"npz")
+    (release_dir / "us_source_coverage.json").write_text("{}")
+    (release_dir / "us_ssi_take_up.json").write_text("{}")
+    monkeypatch.setattr(
+        builder,
+        "_runtime_versions",
+        lambda: {
+            "python": "3.14.0",
+            "microcosm-data": "0.1.0",
+            "policyengine-core": "3.32.5",
+            "policyengine-us": "2.2.1",
+        },
+    )
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "a" * 40)
+    block = {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": [_BUILD_STAGE_ENTRY, _CERTIFICATION_STAGE_ENTRY],
+    }
+
+    builder._build_manifests(
+        diagnostics_outcome=SimpleNamespace(
+            status="failed",
+            expected_schema_version=8,
+            error_code="validation_error",
+            message="Target hierarchy is incomplete.",
+        ),
+        stage_resource_use=block,
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root),
+    )
+
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("stage_resource_use") == block
+    assert release_manifest["build"].get("stage_resource_use") == block
+
+
+def test_build_progress_hands_over_its_emitter_s_completed_stages() -> None:
+    from microcosm.build.stage_resource_use import StageResourceRecorder
+    from microcosm.build.telemetry_emitter import TelemetryRun
+    from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+
+    builder = _load_builder_module()
+    emitter = FakeTelemetryEmitter(
+        TelemetryRun("rel-1", "US", "us_fiscal_refresh"),
+        stage_resources=StageResourceRecorder(run_id="rel-1"),
+    )
+    progress = builder._BuildProgress(
+        run_id="rel-1", emitter=emitter, staging_bundle=None
+    )
+
+    progress.stage("target_registry")
+    progress.stage("load_base_frame")
+
+    assert [entry["stage_id"] for entry in progress.completed_stage_resource_use()] == [
+        "target_registry"
+    ]

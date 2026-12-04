@@ -943,7 +943,14 @@ def _materialize_county_fixture(
     }
     monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
     monkeypatch.setattr(module, "ladder_population", lambda *_a, **_k: populations)
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a: frame)
+    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a, **_k: frame)
+    # A reduced-size run reads the staging H5 in two parts: the columns the
+    # steps before the draw read, then the drawn households' rows. This
+    # fixture's frame stands for both.
+    monkeypatch.setattr(module, "_load_staging_columns", lambda *_a, **_k: frame)
+    monkeypatch.setattr(
+        module, "_with_drawn_households", lambda _path, drawn, **_k: drawn
+    )
     monkeypatch.setattr(module, "_require_local_hours", lambda *_a: None)
     monkeypatch.setattr(
         module, "_require_acs_self_employment_identity", lambda *_a: None
@@ -1150,13 +1157,29 @@ def test_county_hooks_materialize_a_fixture_and_preserve_configured_geography(
 def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     """Run the consumer export on a materialized fixture, its heavy steps stubbed.
 
-    Staging reloads as the fixture's original frame, so the export sees the
-    counties staging stores, not the ones materialize moved.
+    The fixture's original frame is written as the staging H5 the export
+    reads, so the export sees the counties staging stores, not the ones
+    materialize moved.
     """
-    monkeypatch.setattr(
-        module, "project_input_only", lambda base, period=None: (base, {})
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
     )
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *a, **k: ([], None))
+
+    write_nullable_us_h5(
+        run.frame,
+        run.args.staging_h5,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
+    monkeypatch.setattr(
+        module, "_formula_owned_column_names", lambda columns_by_entity: set()
+    )
+    monkeypatch.setattr(
+        module,
+        "_reviewed_null_context",
+        lambda *a, **k: module._ReviewedNullContext({}, frozenset(), set(), None),
+    )
     # The fixture's take-up stub records the digest "stub" for every seed.
     monkeypatch.setattr(
         module,
@@ -1180,6 +1203,9 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
         lambda frame: SimpleNamespace(frame=frame, provenance={}),
     )
     identity = json.loads((run.args.checkpoint_dir / "run_identity.json").read_text())
+    # Materialize hashed the fixture's placeholder staging bytes; the H5
+    # written above stands for that file, so the run identity names its digest.
+    identity["staging_sha256"] = module._sha256(run.args.staging_h5)
     run.args.out_h5 = out_h5
     module._write_calibrated_artifact(
         run.args,
