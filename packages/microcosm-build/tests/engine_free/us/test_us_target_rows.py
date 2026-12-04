@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
+from microcosm.build.us_runtime import target_rows as target_rows_module
 from microcosm.build.us_runtime.target_rows import (
     TargetRowAssembler,
     TargetRows,
@@ -296,6 +297,68 @@ def test_finished_rows_take_nothing_more() -> None:
         assembler.finish()
 
 
+def test_a_refused_first_batch_adds_no_rows() -> None:
+    """A batch refused for a column of the wrong length leaves no row behind:
+    neither the column it refused nor the columns read before it."""
+
+    assembler = TargetRowAssembler(HOUSEHOLD_IDS)
+    with pytest.raises(ValueError, match="shape"):
+        assembler.add_batch(
+            np.arange(0, 7),
+            {"agi_amount": COLUMNS["agi_amount"], "returns_with_nan": np.ones(6)},
+        )
+
+    rows = assembler.finish()
+
+    assert rows.names == ()
+    assert rows.matrix.shape == (0, len(HOUSEHOLD_IDS))
+
+
+def test_a_batch_after_a_refused_first_batch_may_hold_other_columns() -> None:
+    assembler = TargetRowAssembler(HOUSEHOLD_IDS)
+    with pytest.raises(ValueError, match="shape"):
+        assembler.add_batch(
+            np.arange(0, 7),
+            {"agi_amount": COLUMNS["agi_amount"], "returns_with_nan": np.ones(6)},
+        )
+    refused_columns_recorded = False
+    try:
+        assembler.add_batch(np.arange(0, 7), {"tanf": COLUMNS["agi_amount"]})
+    except ValueError:
+        refused_columns_recorded = True
+
+    assert not refused_columns_recorded
+    assert assembler.finish().names == ("tanf",)
+
+
+def test_more_households_than_int32_indices_hold_are_refused(monkeypatch) -> None:
+    monkeypatch.setattr(target_rows_module, "_ROW_INDEX_LIMIT", 6)
+    with pytest.raises(ValueError, match="int32 column indices"):
+        TargetRowAssembler(HOUSEHOLD_IDS)
+
+
+def test_more_stored_values_than_int32_offsets_hold_are_refused(monkeypatch) -> None:
+    assembler = TargetRowAssembler(HOUSEHOLD_IDS)
+    assembler.add_row("seven_values", np.ones(7))
+    assembler.add_row("one_value", np.eye(7)[0])
+    monkeypatch.setattr(target_rows_module, "_ROW_INDEX_LIMIT", 7)
+    with pytest.raises(ValueError, match="int32 row offsets"):
+        assembler.finish()
+
+
+def test_a_constraint_matrix_beyond_int32_offsets_is_refused(monkeypatch) -> None:
+    assembler = TargetRowAssembler(HOUSEHOLD_IDS)
+    assembler.add_row("seven_values", np.ones(7))
+    rows = assembler.finish()
+    monkeypatch.setattr(target_rows_module, "_ROW_INDEX_LIMIT", 13)
+    targets = (
+        _spec("first", measure="seven_values"),
+        _spec("second", measure="seven_values"),
+    )
+    with pytest.raises(ValueError, match="int32 row offsets"):
+        constraint_matrix_for_targets(rows, targets)
+
+
 def _csr(data, indices, indptr, shape) -> sparse.csr_array:
     return sparse.csr_array(
         (np.asarray(data), np.asarray(indices), np.asarray(indptr)), shape=shape
@@ -353,6 +416,34 @@ def _csr(data, indices, indptr, shape) -> sparse.csr_array:
 def test_target_rows_refuse_another_layout(matrix, error, message) -> None:
     with pytest.raises(error, match=message):
         TargetRows(names=("only_row",), household_ids=np.asarray([1, 2]), matrix=matrix)
+
+
+@pytest.mark.parametrize(
+    ("indices", "indptr", "message"),
+    [
+        ([1, 0, 1], [0, 2, 1, 3], "offsets"),
+        ([0, 5], [0, 1, 2, 2], "households"),
+        ([0, -1], [0, 1, 2, 2], "households"),
+    ],
+    ids=["decreasing offsets", "index beyond the households", "negative index"],
+)
+def test_target_rows_refuse_offsets_and_indices_scipy_accepts(
+    indices, indptr, message
+) -> None:
+    """scipy builds these matrices without an error; the rows refuse them."""
+
+    matrix = _csr(
+        np.ones(len(indices)),
+        np.asarray(indices, dtype=np.int32),
+        np.asarray(indptr, dtype=np.int32),
+        (3, 2),
+    )
+    with pytest.raises(ValueError, match=message):
+        TargetRows(
+            names=("first", "second", "third"),
+            household_ids=np.asarray([1, 2]),
+            matrix=matrix,
+        )
 
 
 def test_target_rows_refuse_a_name_stored_twice() -> None:
