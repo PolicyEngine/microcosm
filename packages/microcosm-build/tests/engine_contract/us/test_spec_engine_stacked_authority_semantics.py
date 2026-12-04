@@ -70,13 +70,13 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "51082a05e7ff8d2c901a9c0de54fdee7378f241cb377a9c0ddeeb12b1fc2db69"
+        "18c85a38248f4047721b780a4194e9ed4a93741ce50454e972804dc66bd76a35"
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()
     } == {
         "declared_surface": (
-            "07bf213fdae39371aae80d63ad4225258fe239a09d10c565d82335d51265ef01"
+            "20fca1050d926a60e279d623b354f9313fd1b81bfcb143f71f247658d2b69627"
         ),
         "gap_fill_plan": (
             "f41319a95750a441676bc6599b1de6bb49a87b45d83b9263d627c402cfe8e750"
@@ -85,13 +85,13 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
             "cacc6c11e114dbae3aaa2761cc6b3fcb1191cd9b689b1c2bd096614c51ebff8b"
         ),
         "late_producer_schedule": (
-            "3d007771feb75de860f5b24ea61d7a67f7defb22cb29b6421a9e336f1465bcf9"
+            "0b89d8a388587d47bf5e50cb8ff18a48ea58262a91f347b57c4960f9d94603e2"
         ),
         "metric_registry": (
-            "cace3012ed3cd94b7cddd35924e9505ee239ee998541be59c7c9b9a04a6aa9a1"
+            "bca76dd7792c9b22d3e699c28354446e77c0098a4ad0289abbc4787405843e98"
         ),
         "post_puf_transfer_surface": (
-            "4d8ddcaf93f297fdb8433cd6a65e5a7793bc5dd14ace00a91b89e933786f36c8"
+            "47872b6c2fbb56e9b8516c9ddeedf8cd59b7eb9c6b46692b99b6b5d453f4d955"
         ),
         "post_transfer_calibration": (
             "141519684c72ab84a077ae0f5716a0416f1e19da57262948e459633cbe560576"
@@ -188,7 +188,7 @@ def test_checkpoint_projection_is_field_and_byte_identical_to_live_oracle(
     ]
     assert (
         projected["pool_code"]["late_producer_schedule"]["schedule_sha256"]
-        == "c9225891a5ce3522460d805ea047b96082f3befb704e4b8e886d27a4b73ea889"
+        == "e71040b6eed8b9d5b49f75bed113dc80480318282064b448aa43ff3d511ebf6e"
     )
 
 

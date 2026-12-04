@@ -106,7 +106,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 71,
+            "target_count": 72,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -381,7 +381,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
-            "spec_sha256": '523f8f95eebbe1fb40c4bd82ebae9ebba14064563ce88c11ef12214ac32b24da',
+            # microcosm#776's entry clock and arrival-year seed site move it
+            # again.
+            "spec_sha256": '5af9632987dd05bfa1ccee44335cd77cc2be628c013c626a70937728b5e3044d',
         },
     }
 

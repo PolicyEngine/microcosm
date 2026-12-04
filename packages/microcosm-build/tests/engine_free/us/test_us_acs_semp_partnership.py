@@ -1298,15 +1298,19 @@ def test_the_contract_is_unchanged_off_the_lane(targets) -> None:
 
 #: Off the lane, anchored to main before microcosm#1387: the declared plan
 #: (also pinned in test_us_acs_transfer.py) and the pass-through targets.
+#: microcosm#776 moves all three pins here, as it does the contract pins in
+#: test_us_acs_transfer.py: the post_transfer_structure gains the
+#: immigration_clock_age_bound entry and the declared plan's discrete
+#: numeric targets gain years_since_us_entry.
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e90a808a1218681a7084d16807f926d5522717556f2b97708e416082a876e0ca"
+    "5473a6b41481607365ceb6a789cebb7bd5ff0cf4889d4d3e6619eed445fef3a8"
 )
 _PASS_THROUGH_CONTRACT_SHA256 = (
-    "5d9c94b6441a510093335ee66ea6006c3105d1c25bde7a55aaf0713852094ecd"
+    "214ce2e0b597c9847d852ec19cf81a59ce6dfcb37ae92272e1ed83dedf44aef5"
 )
 #: On the lane, the declared plan. Moving this is a contract change.
 _DECLARED_PLAN_LANE_CONTRACT_SHA256 = (
-    "77efd0fc5931ab0cdea12bc99c3d4c8627655304ead2fd3f435cbc990039e668"
+    "41fa86facad1b774a3aa7f27990e7a5bad04284c1b5f56ca0305c32c599ca4c8"
 )
 
 

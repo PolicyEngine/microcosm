@@ -1049,7 +1049,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # and agreement stay unchanged. The policyengine-us 2.145.3 lock
         # (microcosm#1676) moves it once more: the pool engine contracts are
         # re-derived and the late schedule drops the retired mortgage leg.
-        "manifest": "4a29fc0f343f6ec3a12066b002f2d46deb3f914c5173cc68fb8652b908349cb8",
+        # microcosm#776 moves it again: the immigration family's entry clock
+        # re-derives the pool engine contracts and late registry identities;
+        # pool_h5 and agreement are still unchanged.
+        "manifest": "bdaacf54b0f8582f301221be9b2833301f75018ca12d40d9af7ad4f5639c1b01",
     }
 
 

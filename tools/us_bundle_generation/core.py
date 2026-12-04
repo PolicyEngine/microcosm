@@ -113,12 +113,16 @@ _CATALOG_UNIT_BY_ENGINE_UNIT = {
 # Numeric pool inputs reviewed one at a time: the engine unit the class
 # declared at review (None for none) and the catalog unit the input takes, here
 # the one its label gives: "First home mortgage origination year", "Second home
-# mortgage origination year" and "Count of one's own children in the
-# household". An entry outranks the map while its class declares that unit.
+# mortgage origination year", "Count of one's own children in the
+# household" and "Years since US entry or qualified immigration status grant"
+# (a duration, although its class declares "year", the unit birth_year
+# declares too; microcosm#776). An entry outranks the map while its class
+# declares that unit.
 _REVIEWED_UNIT_BY_INPUT: dict[str, tuple[str | None, str]] = {
     "first_home_mortgage_origination_year": (None, "calendar_year"),
     "second_home_mortgage_origination_year": (None, "calendar_year"),
     "own_children_in_household": (None, "count"),
+    "years_since_us_entry": ("year", "years"),
 }
 
 
@@ -1132,8 +1136,9 @@ def build_catalogs() -> dict[str, Any]:
     }
     missing_graph_contracts = graph_physical_keys - seen
     # 133 since policyengine-us removed the PUF QRF's two tax-unit
-    # first/second_home_mortgage_interest outputs (policyengine-us#9605).
-    if len(graph_physical_keys) != 133 or len(missing_graph_contracts) != 34:
+    # first/second_home_mortgage_interest outputs (policyengine-us#9605); 134
+    # with microcosm#776's years_since_us_entry.
+    if len(graph_physical_keys) != 134 or len(missing_graph_contracts) != 34:
         raise ValueError(
             "Canonical producer/catalog closure changed; "
             f"physical_outputs={len(graph_physical_keys)}, "
@@ -1211,9 +1216,10 @@ def build_catalogs() -> dict[str, Any]:
     if not deferred <= {key.split(".", 1)[1] for key in seen}:
         raise ValueError("Deferred pool inputs are absent from the generated catalog.")
     # 179 on policyengine-us 2.145.3: four take-up inputs joined and the two
-    # tax-unit mortgage interest legs left (policyengine-us#9605).
-    if len(seen) != 179:
-        raise ValueError(f"Closed US catalog must contain 179 keys, got {len(seen)}.")
+    # tax-unit mortgage interest legs left (policyengine-us#9605); 180 with
+    # microcosm#776's years_since_us_entry.
+    if len(seen) != 180:
+        raise ValueError(f"Closed US catalog must contain 180 keys, got {len(seen)}.")
     # Every numeric column's unit comes from the engine index or the reviewed
     # table above, so the catalog declares no metadata waivers.
     return {"columns": sorted(columns, key=lambda row: str(row["key"]))}
