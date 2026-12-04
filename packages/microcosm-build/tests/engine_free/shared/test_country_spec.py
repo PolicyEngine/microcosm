@@ -1791,6 +1791,7 @@ class TestUKGatesManifest:
             "uk_calibration_reference_coverage",
             "uk_target_surface",
             "uk_target_fit",
+            "uk_universal_credit_coverage",
             "uk_cgt_projection_entrants",
             "uk_input_mass_parity",
             "uk_local_geography_ladder_post_calibration",
