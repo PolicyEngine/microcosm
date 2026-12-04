@@ -126,6 +126,7 @@ Its settings:
 | `SAMPLE_BASE_H5`, `SAMPLE_BASE_SHA` | The base H5 to sample and its sha256, both required. The input check hashes it before any stage. |
 | `SAMPLE_FRACTION`, `SAMPLE_SEED` | The fraction of source households drawn (default `0.05`) and the draw's seed (default `0`). |
 | `SAMPLE_RAM_GIB` | The free memory the sampler, the dry run and the release wait for, in GiB: 8 by default, from 1 to 28. It replaces `RELEASE_RAM_GIB`, which the example sets for full builds. The prefetch waits for the smaller of 12 GiB and this. |
+| `SAMPLE_DRAWN_RECEIPT`, `SAMPLE_DRAWN_SHA` | Together, a sample another run drew: its `sample_receipt.json` and the sha256 of the sampled H5 beside it. The run then draws none and builds on that sample (see "Comparing two commits"). |
 
 The run:
 
@@ -140,6 +141,12 @@ The run:
   `sample_receipt.json`, then the release-gate dry run on the sample (with
   `ROUTE_A_DRY_RUN=1`, the default), then the release with `--base-h5` naming
   the sample and `--sample-receipt` naming its receipt;
+- with `SAMPLE_DRAWN_RECEIPT`, runs no `sample` stage: it reads the receipt,
+  stops unless the receipt is `tools/sample_us_base_households.py`'s, drawn
+  from `SAMPLE_BASE_SHA` with `SAMPLE_FRACTION` and `SAMPLE_SEED`, and naming
+  `SAMPLE_DRAWN_SHA`, hashes the sampled H5 beside the receipt and stops
+  unless it is `SAMPLE_DRAWN_SHA`, then builds on that H5 with that receipt.
+  A run directory that drew a sample of its own stops instead;
 - gives the build an ID of the form
   `populace-us-2024-sample-<7 characters of the sample's sha256>-<12-character commit>-<UTC time>`:
   the release requires `-sample-` in a sample build's ID and refuses it in any
@@ -154,8 +161,10 @@ The run:
   receipt with their sha256, the build directory and record, whether the
   build failed its release gates, the result of the dry run that checked the
   build, as recorded in `<run>/release-dry-run.result` when its release
-  started (or that none did, with `ROUTE_A_DRY_RUN=0`), and the memory
-  settings. It exits 0, or 3 when the build failed its release gates.
+  started (or that none did, with `ROUTE_A_DRY_RUN=0`), the memory
+  settings, and `sample_drawn_by_this_run`, false when the run built on a
+  sample another run drew. It exits 0, or 3 when the build failed its release
+  gates.
 
 The release records the sample in its build record, and certification refuses
 a build whose record names a sample, so a sample build is never published. A
@@ -170,6 +179,102 @@ draw first moves an earlier attempt's sample directory aside.
 # In route_a.env: SAMPLE_BASE_H5=<path to the base H5>, SAMPLE_BASE_SHA=<its sha256>
 bash tools/route_a/route_a.sh --sample
 ```
+
+## Comparing two commits
+
+A change to the US build should leave the 5% national run's outputs
+byte-identical unless it means to change them. `tools/run_us_before_after.py`
+runs the 5% national run at two commits on the same sample and reports every
+difference in the H5 datasets, the calibrated weights, the target values and
+the diagnostic values:
+
+```bash
+.venv/bin/python tools/run_us_before_after.py run \
+  --settings tools/route_a/route_a.env \
+  --before <commit> --after <commit> --out <comparison folder>
+```
+
+Each side is a 5% national run, a data build: it reads the inputs the
+settings name, uses up to 28 GiB of memory, and takes hours. The command:
+
+- runs the before commit in `<out>/before`: the worktree route_a.sh uses for
+  that commit (`$WT_ROOT/microcosm-route-a-<12 digits>`, made if missing),
+  and that commit's own `route_a.sh --sample`, with `RUN_ROOT` set to the side
+  folder. Its settings, `<side>/route_a.env`, read the `--settings` file and
+  then set `COMMIT`, `RUN_ROOT`, an empty `PREFLIGHT_COMMIT` and
+  `STOP_BEFORE_RELEASE=0`. A side whose route_a.sh exits without writing
+  `ROUTE_A_SAMPLED.json` has not finished;
+- then runs the after commit in `<out>/after` on the before side's sample,
+  setting `SAMPLE_DRAWN_RECEIPT`, `SAMPLE_DRAWN_SHA` and the sample's base,
+  fraction and seed from the before side's `ROUTE_A_SAMPLED.json`, so both
+  builds read the same households;
+- sets `MICROCOSM_THREADS` and every variable
+  `tools/us_build_thread_environment.py` fills to one count on both sides
+  (`--threads`, by default the smaller of the CPU count and 16), and records
+  the count, the operating system, CPU architecture and CPU model, and
+  route_a.sh's exit code in `<side>/before_after_side.json`;
+- compares the two builds into `<out>/comparison` with
+  `tools/compare_us_sample_builds.py`, and exits with its code.
+
+A commit whose `route_a.sh` has no `--sample` mode, or, for the after side, no
+`SAMPLE_DRAWN_RECEIPT` setting, is refused before anything runs: run a branch
+of that commit that carries them. A commit that is not on `origin/main` needs
+`REQUIRE_ON_MAIN=0` in the settings, as for any route_a.sh run. A side folder
+is resumed by running the command again, and refused for another commit or
+thread count. A release that was stopped and resumed reads the target frame
+it saved before stopping, and its `calibration_diagnostics.json` records
+under `build.target_compilation.target_materialization_batching` that it
+simulated nothing, where an uninterrupted run records its simulations; the
+comparison reports that field as a difference. `--reuse-before <RUN_ROOT>` compares a
+finished run of the before commit instead of running it again; the after
+side then uses the thread count that run's calibration recorded, and a run
+whose side record names another operating system or CPU architecture is
+refused before the after side starts. `side --commit <commit> --side-root
+<folder> [--sample-from <RUN_ROOT>]` runs one side alone.
+
+Run the same commit on both sides first. Its comparison should be identical;
+if it is not, the build does not give the same bytes run to run on this
+machine, and a difference between two commits cannot be put down to the
+change.
+
+`tools/compare_us_sample_builds.py <before RUN_ROOT> <after RUN_ROOT> --out
+<folder>` compares any two finished sample runs, and the run folders may be
+given relative to the current folder. It needs only numpy and h5py.
+It compares every file in the two build folders: an H5 file by its groups,
+datasets and attributes (a pandas table by column, with the differing rows'
+`<table>_id`; an attribute that cannot be read is a difference), `.npy` and
+`.npz` arrays element by element (the final household weights with
+household IDs, the calibration archive's per-target arrays with its target
+names, other rows by position), JSON files value by value, and other files
+by their bytes or lines. Values are compared bit for bit: `-0.0` differs
+from `0.0`. Each side's sample, build, run and worktree folders and its
+release ID are replaced by placeholders before comparing; for a run with no
+side record, any path to a worktree route_a.sh made becomes `<worktree>`. A
+SHA-256 equal to the digest of a file in the side's build folder becomes
+`<sha256 of PATH>`, naming that file, which is compared itself: the release
+records digests of files that hold its release ID, such as the report of its
+release checks evaluated a second way in `gate_battery_shadow/`. The fields that hold run metadata or fingerprints of how
+the build works (run IDs, times, commits, code digests, the full target-set
+digest, the target caches under `build.target_compilation`, and the
+target-frame code versions in a failed build's `final_household_weights.json`)
+are named in one place, `IGNORED_FIELDS`, `IGNORED_KEY_NAMES` and `IGNORED_KEY_SUFFIXES` in the
+tool, each with a test; they are not differences, and the report lists each
+one that differed.
+
+It refuses two runs on different samples, whose calibrations recorded
+different thread counts or none, or whose side records show different thread
+counts, operating systems or CPU architectures. It warns when the CPU models
+differ, when a side has no side record (a run the tool did not start), and
+when a build failed its release checks. It writes `comparison.json`, with,
+per file and per column or field, the values compared and differing, the
+largest absolute and relative differences, both sides' totals and the IDs of
+up to 10 differing rows, but no household's values, and the ignored fields
+that differed; and `comparison.md`, a summary. It exits 0 when every compared
+value is identical, 1 when any differs, and 2 when it refused or stopped on
+an error it did not expect.
+`--absolute-tolerance` and `--relative-tolerance` are for diagnosis: they split
+each differing count into the values within `|after - before| <= absolute +
+relative * |before|` and those outside, and never change the exit code.
 
 ## ASEC pool
 

@@ -44,6 +44,10 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from test_support.microcosm_build.published_target_surfaces import (
+    published_national_build_ids,
+    published_national_target_surfaces,
+)
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
     published_json_schema_errors,
@@ -2605,8 +2609,10 @@ def _exact_k_builder_argv(k: str, *, seed: int | None = 17) -> list[str]:
         "incumbent.json",
         "--incumbent-diagnostics-sha256",
         "d" * 64,
-        "--frozen-target-surface-sha256",
+        "--frozen-target-names-sha256",
         "e" * 64,
+        "--frozen-target-values-sha256",
+        "f" * 64,
         "--out",
         "out",
         "--release-id",
@@ -2633,6 +2639,52 @@ def test_builder_exact_k_parser_enforces_charter_and_explicit_seed(capsys) -> No
     assert parsed.exact_k == "N"
     assert parsed.seed == 17
     assert parsed.no_staging is True
+
+
+def test_builder_exact_k_parser_takes_the_recorded_target_name_and_value_hashes(
+    capsys,
+) -> None:
+    builder = _load_builder_module()
+
+    try:
+        parsed = builder._parse_args(_exact_k_builder_argv("20000"))
+    except SystemExit:
+        pytest.fail(
+            "the parser refused the recorded target name and value hashes: "
+            f"{capsys.readouterr().err}"
+        )
+
+    assert parsed.frozen_target_names_sha256 == "e" * 64
+    assert parsed.frozen_target_values_sha256 == "f" * 64
+
+
+@pytest.mark.parametrize(
+    ("flag", "replacement"),
+    (
+        ("--frozen-target-names-sha256", None),
+        ("--frozen-target-values-sha256", None),
+        ("--frozen-target-names-sha256", "E" * 64),
+        ("--frozen-target-values-sha256", "f" * 63),
+    ),
+)
+def test_builder_exact_k_parser_refuses_a_missing_or_malformed_target_hash(
+    capsys, flag: str, replacement: str | None
+) -> None:
+    builder = _load_builder_module()
+    argv = _exact_k_builder_argv("20000")
+    flag_position = argv.index(flag)
+    if replacement is None:
+        del argv[flag_position : flag_position + 2]
+    else:
+        argv[flag_position + 1] = replacement
+
+    with pytest.raises(SystemExit):
+        builder._parse_args(argv)
+
+    assert (
+        f"{flag} must be exactly 64 lowercase hexadecimal characters"
+        in capsys.readouterr().err
+    )
 
 
 def test_scf_education_debt_stage_is_opt_in_and_follows_auto_loans() -> None:
@@ -7980,7 +8032,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         incumbent.write_text(
             json.dumps(
                 {
-                    "target_surface": {"sha256": "e" * 64, "n_targets": 0},
+                    # The earlier release's full hash differs from this
+                    # build's: only target names and values are compared.
+                    "target_surface": {
+                        "sha256": "0" * 64,
+                        "names_sha256": "e" * 64,
+                        "values_sha256": "f" * 64,
+                        "n_targets": 0,
+                    },
                     "build": {"target_loss_basis": loss_basis},
                     "targets": [],
                 }
@@ -8014,8 +8073,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             str(incumbent),
             "--incumbent-diagnostics-sha256",
             incumbent_sha256,
-            "--frozen-target-surface-sha256",
+            "--frozen-target-names-sha256",
             "e" * 64,
+            "--frozen-target-values-sha256",
+            "f" * 64,
             "--out",
             str(out),
             "--release-id",
@@ -9855,7 +9916,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "target_surface_payload",
         lambda result: {
-            "sha256": "e" * 64,
+            # A full hash unlike both the incumbent's and the recorded names
+            # and values hashes, so only the names and values can match.
+            "sha256": "d" * 64,
+            "names_sha256": "e" * 64,
+            "values_sha256": "f" * 64,
             "n_targets": 0 if prepared_pool else 1,
         },
     )
@@ -10431,6 +10496,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "failures": ["fixture PUF own-tail donor missing"],
                 "details": {"status": "failed"},
             }
+            # The run accepted the recorded target names and values and
+            # records them as the exact-k fingerprint.
+            frozen_register = captured["diagnostics"]["exact_k_ladder"][
+                "frozen_target_register"
+            ]
+            assert frozen_register["target_names_sha256"] == "e" * 64
+            assert frozen_register["target_values_sha256"] == "f" * 64
             return
     else:
         # Corridor order: SSI delivery + basis note, health-input crash
@@ -10932,24 +11004,168 @@ def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
     )
 
 
-def test_incumbent_diagnostics_must_match_current_target_surface(tmp_path) -> None:
-    builder = _load_builder_module()
-    incumbent_path = tmp_path / "calibration_diagnostics.json"
-    current_surface = {"sha256": "a" * 64, "n_targets": 33_127}
-    incumbent_payload = {
-        "target_surface": {"sha256": "b" * 64, "n_targets": 6_877},
-        "targets": [],
+def _target_set_block(
+    *, full_sha256: str, names_sha256: str, values_sha256: str
+) -> dict[str, object]:
+    """A diagnostics file's ``target_surface`` block with its three hashes."""
+
+    return {
+        "sha256": full_sha256,
+        "names_sha256": names_sha256,
+        "values_sha256": values_sha256,
+        "n_targets": 3,
     }
 
-    with pytest.raises(
-        RuntimeError,
-        match="Score the incumbent on the current target surface",
-    ):
+
+def test_incumbent_comparison_accepts_equal_target_names_and_values_under_a_new_full_hash(
+    tmp_path,
+) -> None:
+    """The full hash may change while target names and values stay equal
+    (decision 1.1 · 1 as amended on 2026-11-17)."""
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    incumbent_surface = _target_set_block(
+        full_sha256="b" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+
+    try:
         builder._assert_incumbent_target_surface_matches(
             current_surface,
+            {"target_surface": incumbent_surface, "targets": []},
+            path=tmp_path / "calibration_diagnostics.json",
+        )
+    except RuntimeError as refusal:
+        pytest.fail(f"refused equal target names and values: {refusal}")
+
+
+@pytest.mark.parametrize("differing_hash", ("names_sha256", "values_sha256"))
+def test_incumbent_comparison_refuses_different_target_names_or_values(
+    tmp_path, differing_hash: str
+) -> None:
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    incumbent_surface = {**current_surface, differing_hash: "e" * 64}
+
+    with pytest.raises(RuntimeError) as refusal:
+        builder._assert_incumbent_target_surface_matches(
+            current_surface,
+            {"target_surface": incumbent_surface, "targets": []},
+            path=tmp_path / "calibration_diagnostics.json",
+        )
+
+    message = str(refusal.value)
+    assert f"{differing_hash} differs" in message
+    assert f"current {current_surface[differing_hash]}" in message
+    assert f"incumbent {'e' * 64}" in message
+    assert "Score the incumbent on the current targets" in message
+
+
+@pytest.mark.parametrize(
+    ("hash_field", "stored_value"),
+    (
+        ("names_sha256", None),
+        ("values_sha256", None),
+        ("values_sha256", "D" * 64),
+    ),
+)
+def test_incumbent_comparison_refuses_diagnostics_without_name_and_value_hashes(
+    tmp_path, hash_field: str, stored_value: str | None
+) -> None:
+    builder = _load_builder_module()
+    incumbent_path = tmp_path / "calibration_diagnostics.json"
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    incumbent_surface = dict(current_surface)
+    if stored_value is None:
+        del incumbent_surface[hash_field]
+    else:
+        incumbent_surface[hash_field] = stored_value
+
+    with pytest.raises(ValueError) as refusal:
+        builder._assert_incumbent_target_surface_matches(
+            current_surface,
+            {"target_surface": incumbent_surface, "targets": []},
+            path=incumbent_path,
+        )
+
+    message = str(refusal.value)
+    assert str(incumbent_path) in message
+    assert f"target_surface.{hash_field}" in message
+
+
+@pytest.mark.parametrize("build", published_national_build_ids())
+def test_published_national_diagnostics_compare_by_target_names_and_values(
+    tmp_path, build: str
+) -> None:
+    """Every published national diagnostics file can still be an earlier
+    release: a build with its target names and values passes whatever its
+    full hash, and a build with other target values is refused."""
+    builder = _load_builder_module()
+    published_surface = published_national_target_surfaces()[build]
+    incumbent_payload = {"target_surface": dict(published_surface), "targets": []}
+    incumbent_path = tmp_path / "calibration_diagnostics.json"
+    current_surface = {**published_surface, "sha256": "0" * 64}
+
+    try:
+        builder._assert_incumbent_target_surface_matches(
+            current_surface, incumbent_payload, path=incumbent_path
+        )
+    except (RuntimeError, ValueError) as refusal:
+        pytest.fail(f"refused published build {build}: {refusal}")
+
+    with pytest.raises(RuntimeError, match="values_sha256 differs"):
+        builder._assert_incumbent_target_surface_matches(
+            {**published_surface, "values_sha256": "0" * 64},
             incumbent_payload,
             path=incumbent_path,
         )
+
+
+def test_exact_k_check_accepts_the_recorded_names_and_values_under_a_new_full_hash() -> (
+    None
+):
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+
+    builder._assert_exact_k_target_names_and_values_match(
+        current_surface,
+        recorded_names_sha256="c" * 64,
+        recorded_values_sha256="d" * 64,
+    )
+
+
+@pytest.mark.parametrize("differing_hash", ("names_sha256", "values_sha256"))
+def test_exact_k_check_refuses_target_names_or_values_other_than_the_recorded(
+    differing_hash: str,
+) -> None:
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    recorded = {"names_sha256": "c" * 64, "values_sha256": "d" * 64}
+    recorded[differing_hash] = "e" * 64
+
+    with pytest.raises(ValueError) as refusal:
+        builder._assert_exact_k_target_names_and_values_match(
+            current_surface,
+            recorded_names_sha256=recorded["names_sha256"],
+            recorded_values_sha256=recorded["values_sha256"],
+        )
+
+    message = str(refusal.value)
+    assert f"{differing_hash} differs" in message
+    assert f"current {current_surface[differing_hash]}" in message
+    assert f"recorded {'e' * 64}" in message
+    # The refusal names the flags that hold the recorded fingerprint.
+    assert "--frozen-target-names-sha256" in message
+    assert "--frozen-target-values-sha256" in message
 
 
 def test_exact_k_gate_requires_strict_weighted_loss_improvement() -> None:
@@ -13765,7 +13981,11 @@ def _gate_failed_exact_k_inputs(builder):
         "pool_manifest": pool_manifest,
         "authenticated_pool_h5": authenticated_pool_h5,
         "ledger_artifact": {"facts_sha256": "3" * 64},
-        "target_surface": {"sha256": "4" * 64},
+        "target_surface": {
+            "sha256": "4" * 64,
+            "names_sha256": "6" * 64,
+            "values_sha256": "7" * 64,
+        },
         "target_loss_basis": {"method": "fixture"},
         "incumbent_diagnostics_sha256": "5" * 64,
         "incumbent_fit_gate": builder.GateResult("incumbent_fit", True),
@@ -13808,6 +14028,28 @@ def test_exact_k_receipt_carries_current_worker_authentication() -> None:
     receipt = builder._exact_k_ladder_manifest_payload(**inputs)
 
     assert receipt["pool"]["worker_execution_authentication"] == (worker_authentication)
+
+
+@pytest.mark.parametrize("missing_hash", ("names_sha256", "values_sha256"))
+def test_exact_k_record_refuses_a_target_set_without_name_and_value_hashes(
+    missing_hash: str,
+) -> None:
+    """The exact-k record never writes a missing fingerprint hash as null."""
+    builder = _load_builder_module()
+    inputs = _gate_failed_exact_k_inputs(builder)
+    inputs["pool_manifest"] = {
+        **inputs["pool_manifest"],
+        "agreement_gate": {"passed": True},
+    }
+    target_surface = dict(inputs["target_surface"])
+    del target_surface[missing_hash]
+    inputs["target_surface"] = target_surface
+
+    with pytest.raises(
+        ValueError,
+        match=rf"target_surface\.{missing_hash} must be 64 lowercase hexadecimal",
+    ):
+        builder._exact_k_ladder_manifest_payload(**inputs)
 
 
 def _gate_failed_base_pool_receipt() -> dict[str, object]:
@@ -13971,7 +14213,8 @@ def test_build_manifests_uses_loadable_paths_and_round_trips_exact_count_receipt
             "diagnostics_sha256": "e" * 64,
         },
         "frozen_target_register": {
-            "target_surface_sha256": "b" * 64,
+            "target_names_sha256": "b" * 64,
+            "target_values_sha256": "a" * 64,
             "incumbent_diagnostics_sha256": "f" * 64,
             "incumbent_fit": {
                 "passed": True,

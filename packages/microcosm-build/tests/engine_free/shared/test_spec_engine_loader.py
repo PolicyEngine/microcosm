@@ -53,8 +53,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Census seat 98 as seat 00.
     # microcosm#1841's helpers for the QRF chain's target order and each
     # target's profile record name move puf_qrf_chain's attested bytes.
+    # microcosm#1883's two exact-k target-set inputs (target names and target
+    # values in place of the full target-set hash) move it again.
     assert first.spec_sha256 == (
-        'f8c562f1867cf3ae12d37c2de17dba15af6a8b22d47e07576626d0e8b62b5533'
+        "f6a10b818007e61d51608c41d939927db633d47f2dbba29ba197b699d91ce79c"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

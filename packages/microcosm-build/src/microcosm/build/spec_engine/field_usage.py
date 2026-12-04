@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 32819
+EXPECTED_AUTHORED_FIELD_COUNT = 32820
 EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18204
-EXPECTED_CONFIGURATION_FIELD_COUNT = 51023
+EXPECTED_CONFIGURATION_FIELD_COUNT = 51024
 
 
 class FieldUsageError(AssertionError):
@@ -360,7 +360,10 @@ _PINS: dict[str, tuple[int, str]] = {
         1,
         "36564747627fb0058bb99e8e8c4397e41d8ecc472a20c49d4b6d7df1003a80ec",
     ),
-    "calibration": (319, '3d8380258467bcfad9e405f8b7eac0b8ea80fbf0c3ace496b1ae65e59b06547c'),
+    "calibration": (
+        319,
+        "3d8380258467bcfad9e405f8b7eac0b8ea80fbf0c3ace496b1ae65e59b06547c",
+    ),
     "catalog_columns": (
         1611,
         "962869de3839c446df5bae610a522460e24586c8f48a4d21d7f416d5a55ce971",
@@ -458,8 +461,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
     ),
     "selection": (
-        87,
-        "a1e8d271197566eb3cf23b309156c2efb563ae10fe21968a3cfe9b9d827da2db",
+        88,
+        "b2d4f50fdcc8bfc38646754114fab2df2f67cb1b6dd902ba707e4785d594b3d7",
     ),
     "source_geography_identity": (
         8,
@@ -525,7 +528,10 @@ _PINS: dict[str, tuple[int, str]] = {
         364,
         "499f61d37fba43fe1dda622ef0206cd10dba2c85975f6a22640509b9e39739b1",
     ),
-    "target_sets": (166, 'fe15455aec185aec2f0d750e280ee36e754e79bf7b26518c85fc9d24d40b7e6e'),
+    "target_sets": (
+        166,
+        "fe15455aec185aec2f0d750e280ee36e754e79bf7b26518c85fc9d24d40b7e6e",
+    ),
     "vintage_records": (
         120,
         "825b4ab09602353fc4d6c24b6f7654f7582502c7acf963b7ff6c117b07208eb4",
