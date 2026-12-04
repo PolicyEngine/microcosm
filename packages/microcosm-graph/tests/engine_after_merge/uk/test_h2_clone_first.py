@@ -38,9 +38,9 @@ engine-uk-after-merge job on pushes to main.
 - **Every node, every column:** after every node from geographic_expand on,
   clone 0's rows, columns and four-times weights are compared with the
   one-clone frame's, bit for bit. The nodes after which something newly
-  differs are listed in graph order (``_CLONE_ZERO_OPEN``, microcosm#1815),
-  and the test holds the list both ways, so it is the worklist of the stages
-  that still rank, pool, fit or count over every clone.
+  differs are the stages that pool the clones by design
+  (``_POOLS_THE_CLONES``, microcosm#1815): each meets a total, a rate or a
+  share with the frame's weights. The test holds the list both ways.
 - **The band donors' weights:** each clone takes the mass scale its own
   regions allow, so clone 0 is funded as one clone is (microcosm#1815): K x
   its weights after spi_income_band_donors are one clone's, bit for bit apart
@@ -431,26 +431,97 @@ def _nonzero(values: pd.Series) -> np.ndarray:
     return values.fillna("").astype(str).ne("").to_numpy()
 
 
-#: The nodes after which clone 0 newly differs from the one-clone frame, in
-#: graph order (microcosm#1815): each ranks, pools, fits or counts over every
-#: clone, or reads what an earlier open node moved. A stage that takes its
-#: statistics within each clone leaves the list, and the list is empty when
-#: clone 0 is the one-clone frame after every node. spi_income_band_donors
-#: left it when each clone took its own mass scale, and ten more nodes when
-#: the six FRS-trained fits trained on clone 0's rows. The fixture is small:
-#: a stage it does not exercise (private_rent re-draws no rent on it) is not
-#: listed, and is held by its own tests.
-_CLONE_ZERO_OPEN = (
-    "lcfs_consumption",
-    "etb_services",
-    "hmrc_cgt_gains_spine",
-    "cgt_residential_split",
-    "hmrc_cgt_asset_type_spine",
-    "salary_sacrifice",
-    "carers_allowance_take_up",
-    "isa_subscriptions",
-    "uc_new_claimant_draw",
-)
+#: The stages that pool the geographic clones by design (María's ruling of
+#: 4 December 2026, microcosm#1815), in graph order, each with what it meets
+#: over every clone. After such a stage clone 0 differs from the one-clone
+#: frame on the stage's columns: the stage rakes, walks, solves, ranks or
+#: scales against a total, a rate or a share that it reads with the frame's
+#: weights, and K clones at 1/K of each weight sum to one clone's weight. So
+#: the whole frame meets each figure at every K, and one clone alone need
+#: not. None of these stages fits a model on cloned rows, and no floor among
+#: them counts rows: each counts distinct source households, or weight. A
+#: stage that takes its statistics within each clone is not listed: the band
+#: donors' mass scale, the gift anchor, the high-value stratum, the benefit
+#: coherence residual, the rental walk, the purchase threshold, and the six
+#: FRS-trained fits, which train on clone 0's rows.
+_POOLS_THE_CLONES: Mapping[str, str] = {
+    "lcfs_consumption": (
+        "rakes household energy to the NEED cell means and the published "
+        "levels, walks gas connections to the published meter shares, levels "
+        "road fuel, the COICOP divisions and the excise quantities to "
+        "published totals, and tops gambling participation up to its shares"
+    ),
+    "etb_services": (
+        "divides each published NHS cell total by the frame's weighted "
+        "people of the cell"
+    ),
+    "hmrc_cgt_gains_spine": (
+        "rakes the gainers' cells to HMRC's Tables 3, 5 and 6 and walks each "
+        "cell's gainers in rank order to the published gain-band masses and "
+        "means"
+    ),
+    "cgt_residential_split": (
+        "solves one logistic over every liable gainer so that the expected "
+        "residential count and gains meet Table 8a, and puts the exact-total "
+        "remainder on one household of the frame"
+    ),
+    "hmrc_cgt_asset_type_spine": (
+        "solves each Table 4.1 band's BADR logistic, rakes the type weights "
+        "to Table 7's shares and walks the gainers in gain order; it also "
+        "reads the residential arms' weights"
+    ),
+    "salary_sacrifice": (
+        "converts adults at one rate that meets the headcount target, cuts "
+        "the bonus pay cells at weighted quantiles of every clone's donors, "
+        "and walks candidates in keyed order to the OBR base"
+    ),
+    "carers_allowance_take_up": (
+        "places each take-up stratum's records in one balanced order, so "
+        "that the contract rate's share of the stratum's weight claims"
+    ),
+    "isa_subscriptions": (
+        "rakes subscriber cells to HMRC's Tables 9.7 to 9.9, walks them in "
+        "keyed order and scales the amounts to Table 9.4's totals"
+    ),
+    "uc_new_claimant_draw": (
+        "stores each unit's weighted rank among every unit of the frame, "
+        "after a draw from the frame's own donors"
+    ),
+}
+#: Seven more stages pool the clones by design, for the same reasons, and the
+#: fixture's households do not show it (private_rent re-draws no rent on it,
+#: for one). On a larger fixture a stage of this list would differ after its
+#: node; it then moves to :data:`_POOLS_THE_CLONES`.
+_POOLS_THE_CLONES_UNSEEN_HERE: Mapping[str, str] = {
+    "private_rent": (
+        "ranks each renter in the weighted distribution of FRS rents of its "
+        "region and bedroom count, and scales each region to its FRS mean"
+    ),
+    "uc_take_up": (
+        "walks each pool's units to DWP's caseload and solves the odds "
+        "ratios so that weighted claims meet DWP's counts"
+    ),
+    "uc_legacy_closure_take_up": (
+        "takes each legacy combination's weighted share that already claims, "
+        "to set the probability that meets DWP's rate"
+    ),
+    "pension_credit_take_up": (
+        "takes each band's residual rate from the entitled and the reporter "
+        "weights, so that the band meets its take-up rate"
+    ),
+    "child_benefit_take_up": (
+        "solves the non-reporters' claim rates so that each age meets HMRC's "
+        "rate, and fills the opt-out pools to the published share"
+    ),
+    "cgt_support_split": (
+        "walks households by wealth to the published support mass of each "
+        "income band, and puts the exact-total remainder on one household"
+    ),
+    "private_school_attendance": (
+        "ranks every person's household net income over the whole frame "
+        "where the engine runs clone by clone (the pooled route)"
+    ),
+}
 #: Beside clone 0's rows, each row's household weight times the clone count:
 #: one clone's weight, bit for bit, where the clones split it at a power of two.
 _SCALED_WEIGHT = "<household weight x K>"
@@ -972,7 +1043,7 @@ def test_clone_zero_through_area_brma_is_the_one_clone_frame(runs) -> None:
     assert _COUNTED_WITHIN_EACH_CLONE | {_BRMA} | areas <= drawn <= compared
 
 
-def test_clone_zero_is_the_one_clone_frame_after_every_node_but_the_open_ones(
+def test_clone_zero_is_the_one_clone_frame_after_every_node_that_does_not_pool(
     runs,
 ) -> None:
     """After every node from geographic_expand on, clone 0 at four clones is
@@ -985,17 +1056,34 @@ def test_clone_zero_is_the_one_clone_frame_after_every_node_but_the_open_ones(
     rounding. test_the_band_donors_fund_clone_zero_as_one_clone holds the
     weights bit for bit where no correction moved them.
 
-    A node is open where something differs after it that did not differ after
-    the node before: its own outputs, on its own pooling or on inputs an
-    earlier open node moved. :data:`_CLONE_ZERO_OPEN` names the open nodes in
-    graph order (microcosm#1815), and the test holds the list both ways: a
-    node that starts to differ fails here, and so does a listed node that no
-    longer does, until its name leaves the list. The failure names nodes and
-    columns, never a value.
+    Something differs after a node that did not differ after the node before
+    only where the node's stage pools the clones by design
+    (:data:`_POOLS_THE_CLONES`, in graph order; María's ruling of 4 December
+    2026, microcosm#1815). The test holds that list both ways: a node that
+    starts to differ fails here until its stage is listed with what it meets
+    over every clone, and so does a listed node that no longer differs. A new
+    fit on cloned rows or a count of rows against a floor is no such reason:
+    it is fixed, not listed. The failure names nodes and columns, never a
+    value.
+
+    :data:`_POOLS_THE_CLONES_UNSEEN_HERE` names the stages that pool the same
+    way where this fixture does not show it; both lists name stages of the
+    spine, each with its reason, and no stage twice.
     """
 
-    report = _clone_zero_report(runs[1], runs[_CLONES])
-    assert tuple(report) == _CLONE_ZERO_OPEN, "\n" + "\n".join(
+    many = runs[_CLONES]
+    listed = (*_POOLS_THE_CLONES, *_POOLS_THE_CLONES_UNSEEN_HERE)
+    assert len(set(listed)) == len(listed)
+    assert set(listed) <= set(many.stage_names)
+    assert all(
+        reason.strip()
+        for reason in (
+            *_POOLS_THE_CLONES.values(),
+            *_POOLS_THE_CLONES_UNSEEN_HERE.values(),
+        )
+    )
+    report = _clone_zero_report(runs[1], many)
+    assert tuple(report) == tuple(_POOLS_THE_CLONES), "\n" + "\n".join(
         f"{node}: {', '.join(new)}" for node, new in report.items()
     )
 

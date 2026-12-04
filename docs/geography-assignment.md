@@ -341,20 +341,63 @@ taken within each clone, give clone 0 what the one-clone spine draws. Through
 a near-tie of those sums can move clone 0 at a K that is not a power of two.
 The tests hold clone 0 to the one-clone spine on their invented frames. Clone
 0's SPI copies take the same keys and areas at every K, for the copies both
-spines make. Later stages that fit, rank, rake or scale over the whole frame
-pool the clones, so their outputs nest only approximately.
+spines make.
 [UK household identity after cloning](uk-atomic-household-lineage.md#ids)
 gives the id fields.
 
+Some later stages take their statistics within each clone, so clone 0 keeps
+the one-clone spine's values there (microcosm#1815): the band donors' mass
+scale, the gift anchor, the high-value stratum, the benefit coherence
+residual, the rental walk and the purchase threshold.
+
+Sixteen later stages pool the clones by design (María's ruling of 4 December
+2026). Each rakes, walks, solves, ranks or scales against a total, a rate or a
+share that it reads with the frame's weights. K clones at 1/K of each weight
+sum to one clone's weight, so the whole frame meets each figure at every K,
+and more clones give the draws less noise. None of these stages fits a model
+on cloned rows, and no floor among them counts rows: each counts distinct
+source households, or weight. What pooling costs:
+
+- After such a stage, clone 0 is not the one-clone spine on the stage's
+  columns, and a household's values there depend on K.
+- One clone alone does not meet the figure exactly. Only the whole frame does.
+- Where a stage puts an exact-total remainder on one household of the frame,
+  clone 0's weights are the one-clone spine's to rounding.
+
+| Stage | What it meets over every clone |
+|---|---|
+| `private_rent` | Each renter's rank in the weighted FRS rents of its region and bedroom count; each region's FRS mean |
+| `lcfs_consumption` | NEED cell means and published energy levels, published gas meter shares, road fuel, COICOP division and excise totals, gambling participation shares |
+| `etb_services` | Each published NHS cell total, divided by the frame's weighted people of the cell |
+| `uc_take_up` | DWP's caseload by family type and award band, and DWP's counts behind the odds ratios |
+| `uc_legacy_closure_take_up` | DWP's rate for each legacy combination, given the weighted share that already claims |
+| `pension_credit_take_up` | Each band's take-up rate, given the entitled and the reporter weights |
+| `child_benefit_take_up` | HMRC's claim rate at each age, and the published opt-out share |
+| `cgt_support_split` | The published support mass of each income band, walked by wealth |
+| `hmrc_cgt_gains_spine` | HMRC's Tables 3, 5 and 6, and the published gain-band masses and means |
+| `cgt_residential_split` | Table 8a's residential count and gains |
+| `hmrc_cgt_asset_type_spine` | Table 4.1's BADR counts and gains, and Table 7's type shares |
+| `salary_sacrifice` | The headcount target, the weighted pay quantiles of every clone's donors, and the OBR base |
+| `carers_allowance_take_up` | The contract rate's share of each take-up stratum's weight |
+| `private_school_attendance` | Each person's household net income rank over the whole frame |
+| `isa_subscriptions` | HMRC's Tables 9.7 to 9.9 and Table 9.4's totals |
+| `uc_new_claimant_draw` | Each unit's weighted rank among every unit of the frame |
+
+The after-merge test `test_h2_clone_first.py` holds this list on its fixture.
+A stage that starts to differ fails it until the stage is listed with what it
+meets. A new fit on cloned rows, or a count of rows against a floor, is fixed
+and not listed.
+
 FRS-trained fits see each survey record once (María's ruling of 6 November
-2026). A fit folds a record's geographic clones into one training row, at their
-summed weight, where the clones agree on what the fit reads. Clones that differ,
-through an area or a draw of their own, stay rows of their own, each variant at
-the summed weight of the clones that share it. Other copies are not folded.
-Receipt counts and their floors count a household's clones and copies once, as
-one source household.
+2026). A fit trains on geographic clone 0's rows alone, each at K times its
+weight (microcosm#1815). Those are the rows and weights a one-clone spine
+trains on, so the fit does not change with K. A record whose clones differ on
+what the fit reads, through an area or a draw of their own, trains at clone
+0's value, and the fit's evidence counts those records. Other copies are not
+folded. Receipt counts and their floors count a household's clones and copies
+once, as one source household.
 [UK household identity after cloning](uk-atomic-household-lineage.md#shared-lineage-readers)
-lists the readers and the fits that fold.
+lists the readers and the fits.
 
 The spine checks its areas at its gate boundaries. At the assembled boundary,
 `uk_atomic_area_mapping_integrity` checks the base draw's derived mappings. At
