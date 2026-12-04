@@ -935,6 +935,7 @@
             "SSUID",
             "PNUM",
             "MONTHCODE",
+            "ERESIDENCEID",
             "WPFINWGT",
             "TAGE",
             "ESEX",
@@ -948,6 +949,7 @@
             "TINC_STMF",
             "TINC_BOND",
             "TINC_RENT",
+            "RSNAP_YRYN",
             "TJB1_MSUM",
             "TJB2_MSUM",
             "TJB3_MSUM",
@@ -1116,7 +1118,8 @@
             "is_married",
             "count_under_18",
             "count_under_6",
-            "household_size"
+            "household_size",
+            "snap_reported"
           ],
           "predictor_mapping": {
             "employment_income": "12 * sum(TJB1_MSUM..TJB7_MSUM)",
@@ -1131,7 +1134,8 @@
             "is_married": "EMS == 1",
             "count_under_18": "household count(TAGE < 18)",
             "count_under_6": "household count(TAGE < 6)",
-            "household_size": "household count(PNUM)"
+            "household_size": "household count(PNUM)",
+            "snap_reported": "December household (SSUID, ERESIDENCEID) any(RSNAP_YRYN == 1)"
           },
           "targets": {
             "bank_account_assets": "TVAL_BANK",
