@@ -10101,6 +10101,7 @@ def _materialize_base_simulation_columns(
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None = None,
+    target_rows: TargetRowAssembler | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, object]]:
     """Run the target materializer's base simulation over household batches.
 
@@ -10116,7 +10117,8 @@ def _materialize_base_simulation_columns(
     batches must return the same columns.
 
     Returns the columns in write order, plus a receipt for the compilation
-    record.
+    record. With ``target_rows``, each batch's columns are also added to it as
+    sparse rows, in the same order, before the batch is released.
     """
 
     n_households = base_frame.n("household")
@@ -10231,6 +10233,8 @@ def _materialize_base_simulation_columns(
                     )
                 pool_values[household_positions] = values
                 columns[column] = pool_values
+            if target_rows is not None:
+                target_rows.add_batch(household_positions, batch_columns)
             del batch_columns, batch_frame
         collect_batch_garbage()
         _advance_work(pass_name="base", batch=batch, batches=len(batches))
@@ -10266,7 +10270,15 @@ def _materialize_target_frame(
     target_materialization_cache_context: Mapping[str, object] | None = None,
     gate_congressional_district_targets: bool = False,
     refuse_population_aggregates: bool | None = None,
+    target_rows: TargetRowAssembler | None = None,
 ) -> tuple[Frame, TargetRegistry, dict[str, object]]:
+    """Compute the household target columns and compile the target registry.
+
+    With ``target_rows``, every household column written here is also added
+    to it as a sparse row, in write order: the base simulation's columns batch
+    by batch, then one row per JCT reform after the reform loop computes it.
+    """
+
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
     if (
@@ -10303,6 +10315,7 @@ def _materialize_target_frame(
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
+        target_rows=target_rows,
     )
 
     materialized = {
@@ -10413,8 +10426,11 @@ def _materialize_target_frame(
             entries = cache_stats["entries"]
             assert isinstance(entries, list)
             entries.append(cache_entry)
-        hh[reform_spec.measure] = reform_income_tax - base_income_tax_household
-        del reform_income_tax
+        jct_values = reform_income_tax - base_income_tax_household
+        hh[reform_spec.measure] = jct_values
+        if target_rows is not None:
+            target_rows.add_row(reform_spec.measure, jct_values)
+        del reform_income_tax, jct_values
         collect_batch_garbage()
 
     target_frame = Frame(
@@ -10455,18 +10471,35 @@ def _materialize_target_frame(
 def _materialize_target_frame_and_rows(
     base_frame: Frame,
     target_specs: tuple,
-    **options,
+    *,
+    maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    target_materialization_cache_dir: Path | None = None,
+    target_materialization_cache_context: Mapping[str, object] | None = None,
+    gate_congressional_district_targets: bool = False,
+    refuse_population_aggregates: bool | None = None,
 ) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+    """:func:`_materialize_target_frame`, plus its columns as sparse rows.
+
+    The target frame, registry and compilation record are the ones
+    :func:`_materialize_target_frame` returns. The rows hold every household
+    column it writes, in write order, each without its zeros, as float64
+    values with int32 indices (decision 1.1 · 3).
+    """
+
+    assembler = TargetRowAssembler(
+        base_frame.table("household")["household_id"].to_numpy()
+    )
     target_frame, registry, compilation = _materialize_target_frame(
-        base_frame, target_specs, **options
+        base_frame,
+        target_specs,
+        maximum_microsim_batch_size=maximum_microsim_batch_size,
+        target_materialization_cache_dir=target_materialization_cache_dir,
+        target_materialization_cache_context=target_materialization_cache_context,
+        gate_congressional_district_targets=gate_congressional_district_targets,
+        refuse_population_aggregates=refuse_population_aggregates,
+        target_rows=assembler,
     )
-    household_ids = base_frame.table("household")["household_id"].to_numpy()
-    return (
-        target_frame,
-        TargetRowAssembler(household_ids).finish(),
-        registry,
-        compilation,
-    )
+    return target_frame, assembler.finish(), registry, compilation
 
 
 def _target_spec_is_materialized(spec, household_table: pd.DataFrame) -> bool:
