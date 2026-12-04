@@ -2021,16 +2021,12 @@ def with_us_scf_education_debt_inputs(
         n_estimators=int(n_estimators),
         definition=definition,
     )
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS:
-        tables["person"][column] = imputed[column].to_numpy()
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            column: imputed[column].to_numpy()
+            for column in US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS
+        },
     )
 
 

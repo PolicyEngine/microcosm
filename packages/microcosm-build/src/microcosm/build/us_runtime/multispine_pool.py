@@ -127,7 +127,12 @@ from microcosm.build.us_runtime.wic_claim import with_us_wic_claim_input
 from microcosm.build.us_runtime.workers_compensation import (
     with_us_workers_compensation,
 )
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSVariableMetadataIndex,
     VariableDependencyClosure,
@@ -1706,6 +1711,7 @@ def pool_remaining_stage_input_manifest_receipt(
     return receipt
 
 
+@fragmentation_warnings_silenced()
 def materialize_pool_deferred_transfer_inputs(frame: Frame) -> PoolStageOutput:
     """Represent pool-local source deferrals as typed, all-null input columns.
 
@@ -1718,7 +1724,9 @@ def materialize_pool_deferred_transfer_inputs(frame: Frame) -> PoolStageOutput:
             "Pool deferred-input materialization requires a Frame, got "
             f"{type(frame).__name__}."
         )
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     receipts: dict[str, dict[str, object]] = {}
     for column, declaration in POOL_DEFERRED_TRANSFER_INPUTS.items():
         entity = declaration["entity"]
@@ -1742,14 +1750,7 @@ def materialize_pool_deferred_transfer_inputs(frame: Frame) -> PoolStageOutput:
             "rows": int(len(tables[entity])),
             "null_rows": int(len(tables[entity])),
         }
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.replace_tables(**tables)
     return PoolStageOutput(result, {"inputs": receipts})
 
 
@@ -2258,19 +2259,8 @@ def _run_source_operator_chain(
                 operator_name=operator_name,
             )
             if overlap_ownership is not None:
-                tables = {entity: outcome.table(entity) for entity in outcome.entities}
-                tables.update({link: outcome.link(link) for link in outcome.links})
-                tables[outcome.schema.person_entity] = finalized_person
-                outcome = Frame(
-                    tables,
-                    outcome.schema,
-                    {
-                        entity: outcome.weights_for(entity)
-                        for entity in outcome.weighted_entities
-                    },
-                    outcome.strata,
-                    mass_log=outcome.mass_log,
-                    metadata=outcome.metadata,
+                outcome = outcome.replace_tables(
+                    **{outcome.schema.person_entity: finalized_person}
                 )
         _assert_source_operator_structure(
             available,
@@ -2467,11 +2457,14 @@ def _source_available_projection(
         entity: (
             without_support_role_metadata(selected.table(entity), entity=entity)
             if phase == _PRE_CLONE_PHASE
-            else selected.table(entity).copy()
+            else selected.table(entity)
         )
         for entity in selected.entities
     }
-    return Frame(
+    # ``selected`` is this function's own frame and is discarded here, so the
+    # projection stores its tables without copying them. Like ``Frame(...)``
+    # before, it carries no mass log or metadata.
+    return Frame.adopt(
         tables,
         selected.schema,
         {entity: selected.weights_for(entity) for entity in selected.weighted_entities},
@@ -2485,28 +2478,19 @@ def _drop_source_output_columns(
 ) -> tuple[Frame, dict[str, list[str]]]:
     """Drop transient source outputs from the whole pool after their consumer."""
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    remaining: dict[str, pd.DataFrame] = {}
     removed: dict[str, list[str]] = {}
     for entity, columns in outputs.items():
-        if entity not in tables:
+        if entity not in frame.entities:
             continue
-        present = sorted(set(columns) & set(tables[entity].columns))
+        table = frame.table(entity)
+        present = sorted(set(columns) & set(table.columns))
         if present:
-            tables[entity] = tables[entity].drop(columns=present)
+            remaining[entity] = table.drop(columns=present)
             removed[entity] = present
     if not removed:
         return frame, removed
-    return (
-        Frame(
-            tables,
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
-        ),
-        removed,
-    )
+    return frame.replace_tables(**remaining), removed
 
 
 def _transient_source_outputs(
@@ -2740,31 +2724,24 @@ def _without_unavailable_output_columns(
 ) -> Frame:
     """Remove union-created all-null outputs before an available-source run."""
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    dropped = False
+    remaining: dict[str, pd.DataFrame] = {}
     for entity, columns in outputs.items():
-        if entity not in tables:
+        if entity not in frame.entities:
             continue
+        table = frame.table(entity)
         unavailable = [
             column
             for column in columns
-            if column in tables[entity] and tables[entity][column].isna().all()
+            if column in table and table[column].isna().all()
         ]
         if unavailable:
-            tables[entity] = tables[entity].drop(columns=unavailable)
-            dropped = True
-    if not dropped:
+            remaining[entity] = table.drop(columns=unavailable)
+    if not remaining:
         return frame
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(**remaining)
 
 
+@fragmentation_warnings_silenced()
 def _merge_source_operator_outputs(
     pool: Frame,
     operated: Frame,
@@ -2774,7 +2751,9 @@ def _merge_source_operator_outputs(
 ) -> tuple[Frame, dict[str, int]]:
     """Merge only one operator's explicit family by entity ID."""
 
-    tables = {entity: pool.table(entity).copy() for entity in pool.entities}
+    tables = {
+        entity: copy_for_pandas_writes(pool.table(entity)) for entity in pool.entities
+    }
     merged_rows: dict[str, int] = {}
     for entity, columns in outputs.items():
         if not columns:
@@ -2865,14 +2844,7 @@ def _merge_source_operator_outputs(
                 ].to_numpy()
         merged_rows[entity] = int(eligible.sum())
 
-    merged = Frame(
-        tables,
-        pool.schema,
-        {entity: pool.weights_for(entity) for entity in pool.weighted_entities},
-        pool.strata,
-        mass_log=pool.mass_log,
-        metadata=pool.metadata,
-    )
+    merged = pool.replace_tables(**tables)
     return merged, merged_rows
 
 
@@ -3027,17 +2999,13 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
             partially_observed_units += 1
         filled_rows += len(missing)
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][output_column] = pd.to_numeric(output, errors="raise").to_numpy(
-        dtype=np.float64
-    )
-    completed = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    completed = frame.with_columns(
+        "person",
+        **{
+            output_column: pd.to_numeric(output, errors="raise").to_numpy(
+                dtype=np.float64
+            )
+        },
     )
     return PoolStageOutput(
         completed,
@@ -3054,6 +3022,7 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
     )
 
 
+@fragmentation_warnings_silenced()
 def seed_multispine_pool_inputs(
     frame: Frame,
     *,
@@ -3091,7 +3060,10 @@ def seed_multispine_pool_inputs(
         for column in columns
     }
 
-    tables = {entity: seeded.table(entity).copy() for entity in seeded.entities}
+    tables = {
+        entity: copy_for_pandas_writes(seeded.table(entity))
+        for entity in seeded.entities
+    }
     programs: dict[str, dict[str, object]] = {}
     for program in contract.programs:
         table = tables[program.entity]
@@ -3164,14 +3136,7 @@ def seed_multispine_pool_inputs(
             "followup": program.raw.get("followup"),
         }
 
-    result = Frame(
-        tables,
-        seeded.schema,
-        {entity: seeded.weights_for(entity) for entity in seeded.weighted_entities},
-        seeded.strata,
-        mass_log=seeded.mass_log,
-        metadata=seeded.metadata,
-    )
+    result = seeded.replace_tables(**tables)
     _assert_take_up_values_preserved(before, result)
     return PoolStageOutput(
         result,
@@ -3252,15 +3217,8 @@ def materialize_multispine_agreement_outputs(
         raise ValueError(
             "Batched SSI materialization did not cover every person exactly once."
         )
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"]["ssi"] = values_by_person_id.reindex(person_ids).to_numpy()
-    evaluation = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    evaluation = frame.with_columns(
+        "person", ssi=values_by_person_id.reindex(person_ids).to_numpy()
     )
     return PoolStageOutput(
         evaluation,
@@ -3294,7 +3252,9 @@ def _simulation_projection(
 
     input_names = list(variables_method())
     defaults = dict(engine.default_values(input_names))
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     fills: dict[str, dict[str, object]] = {}
     for name in input_names:
         metadata = metadata_method(name)
@@ -3319,17 +3279,7 @@ def _simulation_projection(
         }
     if not fills:
         return frame, {}
-    return (
-        Frame(
-            tables,
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
-        ),
-        fills,
-    )
+    return frame.replace_tables(**tables), fills
 
 
 def _take_up_snapshots(

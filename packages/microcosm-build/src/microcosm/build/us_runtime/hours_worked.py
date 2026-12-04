@@ -59,7 +59,11 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -187,7 +191,7 @@ def derive_us_hours_worked_from_manifest(
         values = pd.to_numeric(frame[column], errors="coerce").fillna(0.0)
         return np.maximum(values.to_numpy(dtype=np.float64), 0.0)
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result["weekly_hours_worked_before_lsr"] = _nonnegative("HRSWK")
     result["hours_worked_last_week"] = _nonnegative("A_HRS1")
     result["weeks_worked"] = np.minimum(_nonnegative("WKSWORK"), _WEEKS_PER_YEAR)
@@ -207,6 +211,7 @@ def _weekly_hours_carry_signal(person: pd.DataFrame) -> bool:
     return values.nunique() > 1
 
 
+@fragmentation_warnings_silenced()
 def with_us_hours_worked_inputs(frame: Frame, *, seed: int, time_period: int) -> Frame:
     """Run the ``hours_worked`` manifest stage over a US frame.
 
@@ -242,7 +247,7 @@ def with_us_hours_worked_inputs(frame: Frame, *, seed: int, time_period: int) ->
     if have_all and _weekly_hours_carry_signal(person):
         return frame
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_hours_worked_stage_spec(),
@@ -260,16 +265,12 @@ def with_us_hours_worked_inputs(frame: Frame, *, seed: int, time_period: int) ->
                 f"{column!r}."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in US_HOURS_WORKED_OUTPUT_COLUMNS:
-        tables["person"][column] = aligned[column].to_numpy(dtype=np.float64)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            column: aligned[column].to_numpy(dtype=np.float64)
+            for column in US_HOURS_WORKED_OUTPUT_COLUMNS
+        },
     )
 
 

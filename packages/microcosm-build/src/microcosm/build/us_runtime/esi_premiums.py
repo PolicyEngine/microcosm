@@ -110,7 +110,11 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -760,7 +764,7 @@ def derive_us_employer_esi_premiums_from_manifest(
             "scale: no employed policyholder with an employer share."
         )
     scale = _anchor(context.config.target_year) / float(weights @ raw)
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[US_ESI_EMPLOYER_PREMIUM_COLUMN] = np.where(universe, raw * scale, 0.0)
     return result
 
@@ -777,10 +781,11 @@ def _stable_person_keys(frame: pd.DataFrame) -> pd.Series:
     return frame["person_id"].astype(str)
 
 
+@fragmentation_warnings_silenced()
 def _person_with_state(frame: Frame) -> pd.DataFrame:
     """The person table with the household ``state_fips`` joined on."""
 
-    person = frame.table("person").copy(deep=True)
+    person = copy_for_pandas_writes(frame.table("person"))
     if "state_fips" in person.columns:
         return person
     household = frame.table("household")
@@ -840,20 +845,13 @@ def with_us_esi_premium_inputs(frame: Frame, *, seed: int, time_period: int) -> 
         config=SourceRuntimeConfig(seed=int(seed), target_year=int(time_period)),
     )
     aligned = output.set_index("person_id").reindex(person["person_id"])
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    output_columns: dict[str, np.ndarray] = {}
     for column in US_ESI_PREMIUMS_OUTPUT_COLUMNS:
         values = aligned[column].to_numpy(dtype=np.float64)
         if not np.isfinite(values).all():
             raise ValueError(f"US ESI premium stage output does not cover {column!r}.")
-        tables["person"][column] = values
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+        output_columns[column] = values
+    return frame.with_columns("person", **output_columns)
 
 
 def refuse_unassigned_us_esi_premiums(frame: Frame, *, consumer: str) -> None:

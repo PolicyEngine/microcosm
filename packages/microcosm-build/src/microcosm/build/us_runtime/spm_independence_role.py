@@ -64,7 +64,7 @@ from microcosm.build.us_runtime.spm_role_source import (
     AsecSpmRoleSource,
     derive_spm_role_source,
 )
-from microcosm.frame import Frame, put_frame_table
+from microcosm.frame import Frame, copy_for_pandas_writes, put_frame_table
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -358,7 +358,7 @@ def derive_us_spm_independence_role_from_manifest(
         raise SourceRuntimeError(
             "US SPM independence role derivation did not cover every person."
         )
-    output = frame.copy(deep=True)
+    output = copy_for_pandas_writes(frame)
     output[NATIVE_SPM_ROLE] = role
     output.attrs[_PROVENANCE_ATTR] = {
         **result.provenance,
@@ -436,8 +436,8 @@ def with_us_spm_independence_role(
     output = run_source_stage(
         us_spm_independence_role_stage_spec(),
         tables={
-            "person": person.copy(deep=True),
-            _SPM_UNIT_TABLE: frame.table(_SPM_UNIT_TABLE).copy(deep=True),
+            "person": person,
+            _SPM_UNIT_TABLE: frame.table(_SPM_UNIT_TABLE),
         },
         operation_handlers={
             US_SPM_INDEPENDENCE_ROLE_OPERATION_KIND: (
@@ -473,18 +473,13 @@ def with_us_spm_independence_role(
             "US SPM independence role stage returned no derivation provenance."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][NATIVE_SPM_ROLE] = aligned[NATIVE_SPM_ROLE].to_numpy(dtype=bool)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    return frame.with_columns(
+        "person",
         metadata={
             **frame.metadata,
             US_SPM_INDEPENDENCE_ROLE_PROVENANCE_KEY: _json_ready(provenance),
         },
+        **{NATIVE_SPM_ROLE: aligned[NATIVE_SPM_ROLE].to_numpy(dtype=bool)},
     )
 
 

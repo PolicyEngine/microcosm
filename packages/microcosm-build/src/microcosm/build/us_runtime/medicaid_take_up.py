@@ -73,7 +73,7 @@ from microcosm.build.us_runtime.take_up import (
     _stable_unit_draws,
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -222,7 +222,7 @@ def with_us_medicaid_take_up_rate(
     in-build so the contract never records it as provenance (the doctrine's
     model-relative-ratio rule).
     """
-    result = table.copy(deep=True)
+    result = copy_for_pandas_writes(table)
     if state_targets.empty:
         result[_RATE_COLUMN] = 0.0
         return result
@@ -310,7 +310,7 @@ def with_us_medicaid_take_up(
         config=SourceRuntimeConfig(seed=seed),
     )
 
-    person = frame.table("person").copy()
+    person = frame.table("person")
     assigned = (
         output.set_index("person_id")[US_MEDICAID_TAKE_UP_VARIABLE]
         .reindex(person["person_id"])
@@ -320,19 +320,8 @@ def with_us_medicaid_take_up(
         raise ValueError(
             "US Medicaid take-up stage output does not cover every person."
         )
-    person[US_MEDICAID_TAKE_UP_VARIABLE] = assigned.astype(bool)
-
-    tables = {
-        entity: person if entity == "person" else frame.table(entity).copy()
-        for entity in frame.entities
-    }
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    result = frame.with_columns(
+        "person", **{US_MEDICAID_TAKE_UP_VARIABLE: assigned.astype(bool)}
     )
     diagnostics = us_medicaid_take_up_diagnostics(
         output, state_targets, substitutions=substitutions

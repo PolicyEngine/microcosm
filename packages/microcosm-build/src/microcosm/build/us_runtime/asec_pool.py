@@ -36,6 +36,8 @@ from microcosm.frame import (
     WeightKind,
     Weights,
     assign_us_unit_structure,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
 )
 
 __all__ = [
@@ -351,14 +353,15 @@ def _remap_source_year(
     return result, next_offset
 
 
+@fragmentation_warnings_silenced()
 def _attach_household_attributes(frame: Frame, columns: tuple[str, ...]) -> Frame:
     person = frame.table("person")
     available = [column for column in columns if column in person]
     if not available:
         return frame
 
-    household = frame.table("household").copy()
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    household = copy_for_pandas_writes(frame.table("household"))
+    output_person = person
     for column in available:
         values = person.groupby("person_household_id", sort=True)[column]
         low = values.min()
@@ -376,16 +379,8 @@ def _attach_household_attributes(frame: Frame, columns: tuple[str, ...]) -> Fram
             .astype(person[column].dtype)
             .to_numpy()
         )
-        tables["person"] = tables["person"].drop(columns=[column])
-    tables["household"] = household
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+        output_person = output_person.drop(columns=[column])
+    return frame.replace_tables(person=output_person, household=household)
 
 
 def _globalize_source_unit_column(person: pd.DataFrame, column: str) -> pd.DataFrame:

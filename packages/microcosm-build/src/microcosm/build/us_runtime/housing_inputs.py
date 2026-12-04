@@ -41,7 +41,7 @@ from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
 )
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import US_SCHEMA, Frame, copy_for_pandas_writes
 
 __all__ = [
     "ACS_2022_RENT_ARTIFACT_SHA256",
@@ -523,22 +523,18 @@ def derive_us_housing_inputs(frame: Frame) -> Frame:
             f"{unknown_spm_codes}."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["household"]["tenure_type"] = np.asarray(
-        [_HOUSEHOLD_TENURE_MAP[code] for code in raw_household_codes], dtype=object
-    )
-    tables["spm_unit"]["receives_housing_assistance"] = subsidy > 0.0
-    tables["spm_unit"]["takes_up_housing_assistance_if_eligible"] = subsidy > 0.0
-    tables["spm_unit"]["spm_unit_tenure_type"] = np.asarray(
-        [_SPM_TENURE_MAP[code] for code in raw_spm_codes], dtype=object
-    )
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "household",
+        tenure_type=np.asarray(
+            [_HOUSEHOLD_TENURE_MAP[code] for code in raw_household_codes], dtype=object
+        ),
+    ).with_columns(
+        "spm_unit",
+        receives_housing_assistance=subsidy > 0.0,
+        takes_up_housing_assistance_if_eligible=subsidy > 0.0,
+        spm_unit_tenure_type=np.asarray(
+            [_SPM_TENURE_MAP[code] for code in raw_spm_codes], dtype=object
+        ),
     )
 
 
@@ -1147,21 +1143,14 @@ def impute_us_housing_assistance_to_puf_support(
     puf_units = support_role_series(spm_unit, entity="spm_unit").eq(
         PUF_TAX_DETAIL_SUPPORT_CHANNEL
     )
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["spm_unit"].loc[puf_units, "receives_housing_assistance"] = aligned.to_numpy(
+    output_spm_unit = copy_for_pandas_writes(spm_unit)
+    output_spm_unit.loc[puf_units, "receives_housing_assistance"] = aligned.to_numpy(
         dtype=bool
     )[puf_units.to_numpy()]
-    tables["spm_unit"].loc[puf_units, "takes_up_housing_assistance_if_eligible"] = (
+    output_spm_unit.loc[puf_units, "takes_up_housing_assistance_if_eligible"] = (
         aligned.to_numpy(dtype=bool)[puf_units.to_numpy()]
     )
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(spm_unit=output_spm_unit)
 
 
 def with_us_housing_inputs(
@@ -1193,16 +1182,7 @@ def with_us_housing_inputs(
         seed=int(seed),
         n_estimators=int(n_estimators),
     )
-    tables = {entity: carried.table(entity).copy() for entity in carried.entities}
-    tables["person"]["pre_subsidy_rent"] = rent
-    return Frame(
-        tables,
-        carried.schema,
-        {entity: carried.weights_for(entity) for entity in carried.weighted_entities},
-        carried.strata,
-        mass_log=carried.mass_log,
-        metadata=carried.metadata,
-    )
+    return carried.with_columns("person", pre_subsidy_rent=rent)
 
 
 def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:

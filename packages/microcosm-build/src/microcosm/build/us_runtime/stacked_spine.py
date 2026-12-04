@@ -7560,14 +7560,7 @@ def _bind_late_producer_transition_authority(
             "to overwrite the immutable generation anchor."
         )
     authority = _late_producer_transition_authority_receipt(receipt)
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables.update({link: frame.link(link).copy() for link in frame.links})
-    bound = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    bound = frame.replace_tables(
         metadata={
             **frame.metadata,
             US_LATE_PRODUCER_TRANSITION_AUTHORITY_KEY: authority,
@@ -11135,19 +11128,8 @@ def _materialize_stacked_acs_earnings_universe(
             "Late ACS PUMS earnings-universe producer found a pre-existing "
             "application receipt."
         )
-    bound = Frame(
-        {
-            entity: application.frame.table(entity)
-            for entity in application.frame.entities
-        },
-        application.frame.schema,
-        {
-            entity: application.frame.weights_for(entity)
-            for entity in application.frame.weighted_entities
-        },
-        application.frame.strata,
-        mass_log=application.frame.mass_log,
-        metadata={**application.frame.metadata, metadata_key: receipt},
+    bound = application.frame.replace_tables(
+        metadata={**application.frame.metadata, metadata_key: receipt}
     )
     return AcsPumsEarningsUniverseApplication(bound, receipt)
 

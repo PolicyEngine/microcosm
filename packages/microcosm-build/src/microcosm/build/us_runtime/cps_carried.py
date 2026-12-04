@@ -21,7 +21,12 @@ from microcosm.build.us_runtime.public_assistance_type_source import (
     PAW_TYPE_TANF_CODES,
     fill_asec_public_assistance_type_source,
 )
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "CPS_CARRIED_FORMULA_OWNED_COLUMNS",
@@ -133,6 +138,7 @@ CPS_CARRIED_SPM_UNIT_INPUTS = frozenset(
 )
 
 
+@fragmentation_warnings_silenced()
 def derive_us_cps_carried_inputs(
     frame: Frame,
     *,
@@ -163,8 +169,8 @@ def derive_us_cps_carried_inputs(
 
     if frame.schema != US_SCHEMA:
         raise ValueError("CPS-carried derivations require the US schema.")
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    person = tables["person"]
+    person = copy_for_pandas_writes(frame.table("person"))
+    spm_unit = copy_for_pandas_writes(frame.table("spm_unit"))
 
     _fill_missing(person, "age", _source(person, "A_AGE"))
     _fill_bool_missing(person, "is_female", _integer_source(person, "A_SEX") == 2)
@@ -222,7 +228,6 @@ def derive_us_cps_carried_inputs(
     _fill_missing(person, "taxable_ira_distributions", _ira_distributions(person))
 
     person = derive_us_alimony_from_asec(person)
-    tables["person"] = person
 
     direct_sources: Mapping[str, str] = {
         "rental_income": "RNT_VAL",
@@ -241,10 +246,10 @@ def derive_us_cps_carried_inputs(
     _fill_health_coverage_inputs(person)
     _fill_spm_unit_reported_enrollment_inputs(
         person,
-        tables["spm_unit"],
+        spm_unit,
         public_assistance_type_source=public_assistance_type_source,
     )
-    _fill_spm_unit_childcare_inputs(person, tables["spm_unit"])
+    _fill_spm_unit_childcare_inputs(person, spm_unit)
 
     formula_owned = sorted(CPS_CARRIED_FORMULA_OWNED_COLUMNS.intersection(person))
     if formula_owned:
@@ -253,14 +258,7 @@ def derive_us_cps_carried_inputs(
             f"columns: {formula_owned}."
         )
 
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(person=person, spm_unit=spm_unit)
 
 
 def reported_tanf_enrollment_by_spm_unit(

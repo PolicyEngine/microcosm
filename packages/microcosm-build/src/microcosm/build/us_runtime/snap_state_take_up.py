@@ -65,7 +65,7 @@ from microcosm.build.us_runtime.take_up import (
     _stable_unit_draws,
     _units_with_source_identity,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -194,7 +194,7 @@ def with_us_snap_state_take_up_rate(
     transparently in-build so the contract never records it as provenance
     (the doctrine's model-relative-ratio rule).
     """
-    result = table.copy(deep=True)
+    result = copy_for_pandas_writes(table)
     if state_targets.empty:
         result[_RATE_COLUMN] = 0.0
         return result
@@ -277,7 +277,7 @@ def with_us_snap_state_take_up(
         config=SourceRuntimeConfig(seed=seed),
     )
 
-    spm_unit = frame.table("spm_unit").copy()
+    spm_unit = frame.table("spm_unit")
     assigned = (
         output.set_index("spm_unit_id")[US_SNAP_TAKE_UP_OUTPUT_COLUMN]
         .reindex(spm_unit["spm_unit_id"])
@@ -287,19 +287,8 @@ def with_us_snap_state_take_up(
         raise ValueError(
             "US SNAP state take-up stage output does not cover every SPM unit."
         )
-    spm_unit[US_SNAP_TAKE_UP_OUTPUT_COLUMN] = assigned.astype(bool)
-
-    tables = {
-        entity: spm_unit if entity == "spm_unit" else frame.table(entity).copy()
-        for entity in frame.entities
-    }
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    result = frame.with_columns(
+        "spm_unit", **{US_SNAP_TAKE_UP_OUTPUT_COLUMN: assigned.astype(bool)}
     )
     diagnostics = us_snap_state_take_up_diagnostics(output, state_targets)
     return result, diagnostics
