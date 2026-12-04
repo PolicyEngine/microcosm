@@ -133,6 +133,7 @@ from microcosm.build.uk_runtime.area_home_values import (
     FRS_REGION_TO_KNOTS_REGION,
     load_committed_area_home_values_resources,
     localise_area_home_values,
+    quotients_the_uprating_returns,
 )
 from microcosm.build.uk_runtime.council_tax_band_d import uk_statutory_council_tax
 from microcosm.build.uk_runtime.council_tax_constants import UK_NATION_BY_REGION
@@ -176,6 +177,7 @@ from microcosm.build.uk_runtime.private_school_attendance import (
 )
 from microcosm.build.uk_runtime.property_localisation import (
     RANK_BASIS_COLUMN,
+    SLICE_POINT_COLUMN,
     localise_main_residence_values,
     owner_mask,
     owner_slice_uniforms,
@@ -185,6 +187,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     rounded_count,
     source_household_ids,
 )
+from microcosm.build.uk_runtime.regional_uprating import regional_reference_factors
 from microcosm.build.uk_runtime.spi_band_donors import (
     HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR,
     PERSON_IS_SPI_INCOME_BAND_CARRIER,
@@ -1779,9 +1782,12 @@ def test_on_h2_the_wealth_chain_localises_every_england_and_wales_owner(
         FRS_REGION_TO_KNOTS_REGION[name] for name in set(region[localised])
     }
     final = run.frames[_FINAL]
-    assert RANK_BASIS_COLUMN in final.table("household").columns
     released = uk_release_export_frame(final).table("household")
-    assert RANK_BASIS_COLUMN not in released.columns
+    # The draw and the point kept beside it (microcosm#1815) reach the
+    # spine's last population, and the release boundary drops both.
+    for column in (RANK_BASIS_COLUMN, SLICE_POINT_COLUMN):
+        assert column in final.table("household").columns, column
+        assert column not in released.columns, column
 
 
 def _same_column(left: pd.Series, right: pd.Series) -> bool:
@@ -1814,9 +1820,13 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
     owner's rank reads, within one rounding, and a home at the knots' cap to
     the cap or a few roundings below, never above; and every high-value
     support copy equals the row the copy-id table names its parent on every
-    column but its ids, the stage's own three and the place and council tax
-    the stage draws again for it (María's ruling of 2026-11-25), its value
-    and kept draw among them (C-19), while its geography key is its own. H2
+    column but its ids, the stage's own three and the place, council tax and
+    home the stage draws or reads again for it (María's rulings of
+    2026-11-25 and 2026-11-30), its kept draw and kept point among them
+    (C-19), while its geography key is its own. A copy placed in another
+    England and Wales constituency holds that constituency's knots at its
+    parent's kept point, under the uprating's factor, and every other copy
+    its parent's home and property total bit for bit (microcosm#1815). H2
     parity cannot see these laws: its oracle and the graph run the same
     code."""
 
@@ -1896,8 +1906,52 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
     assert not off, (
         f"High-value support copies at K={clones} differ from their parents on {off}."
     )
-    for column in ("main_residence_value", RANK_BASIS_COLUMN):
+    for column in (RANK_BASIS_COLUMN, SLICE_POINT_COLUMN):
         assert _same_column(copies[column], split.loc[parents, column]), column
+    seat = np.asarray(copies["constituency_code"].astype(str).to_numpy(), dtype=str)
+    former = np.asarray(
+        split.loc[parents, "constituency_code"].astype(str).to_numpy(), dtype=str
+    )
+    moved = (np.char.startswith(seat, "E") | np.char.startswith(seat, "W")) & (
+        seat != former
+    )
+    for column in ("main_residence_value", "property_wealth"):
+        held = copies[column].to_numpy(dtype=np.float64)
+        parents_held = split.loc[parents, column].to_numpy(dtype=np.float64)
+        assert np.array_equal(
+            held[~moved].view(np.int64), parents_held[~moved].view(np.int64)
+        ), f"A copy at K={clones} that kept its constituency moved its {column}."
+    if moved.any():
+        factors = regional_reference_factors(
+            run.frames[_UPRATING].table("household"),
+            resources.regional_reference,
+            denominator_column=RANK_BASIS_COLUMN,
+        )
+        parent_value = split.loc[parents, "main_residence_value"].to_numpy(
+            dtype=np.float64
+        )
+        knots_read, _ = localise_main_residence_values(
+            u=copies[SLICE_POINT_COLUMN].to_numpy(dtype=np.float64)[moved],
+            constituency_code=seat[moved],
+            tenure_type=copies["tenure_type"].to_numpy()[moved],
+            value=parent_value[moved],
+            knots=resources.knots,
+        )
+        moved_region = copies["region"].astype(str).to_numpy()[moved]
+        expected = quotients_the_uprating_returns(
+            knots_read,
+            np.ones(len(knots_read), dtype=bool),
+            moved_region,
+            factors,
+            cap=resources.knots.cap,
+        )
+        for name, factor in factors.items():
+            expected[moved_region == name] = expected[moved_region == name] * factor
+        read_again = copies["main_residence_value"].to_numpy(dtype=np.float64)[moved]
+        assert np.array_equal(read_again.view(np.int64), expected.view(np.int64)), (
+            f"A copy at K={clones} placed in another constituency does not hold "
+            "the home its kept point reads there."
+        )
     assert (
         copies["geography_household_key"].to_numpy(dtype=object)
         != split.loc[parents, "geography_household_key"].to_numpy(dtype=object)

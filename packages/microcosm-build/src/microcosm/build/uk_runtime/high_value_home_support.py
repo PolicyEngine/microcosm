@@ -13,17 +13,22 @@ household would (María's ruling of 2026-11-25): its own geography key, an
 area drawn from its parent's draw inputs, so at its parent's level, its local
 authority, BRMA and fuel-relief flag
 (:func:`~microcosm.build.uk_runtime.spine_geography.assign_uk_high_value_copy_areas`),
-and, in Great Britain, its council tax rescaled to its new authority's Band D
-(:func:`~microcosm.build.uk_runtime.spine_council_tax.relocalise_uk_council_tax`).
-Its value and every other column stay its parent's
+in Great Britain its council tax rescaled to its new authority's Band D
+(:func:`~microcosm.build.uk_runtime.spine_council_tax.relocalise_uk_council_tax`),
+and, in England and Wales, where its constituency changed, its home read
+again off its new constituency's knots at the point its parent read its own
+(:func:`~microcosm.build.uk_runtime.area_home_values.reread_area_home_values`,
+María's ruling of 2026-11-30, microcosm#1815): a copy placed again reads
+every area-read column again. Every other column stays its parent's
 (``uk_copy_area_agreement`` checks its region and clone index).
 
 Deterministic and mass-conserving: every household's mass and the total
 household mass are conserved exactly. The split's one draw is the stratum's
 tie-break, a uniform keyed on each household's own id that orders
 households tied on value (microcosm#931); the copies' areas are drawn on
-their own keys, and Northern Ireland's BRMAs on their own ids. No value is
-assigned here.
+their own keys, and Northern Ireland's BRMAs on their own ids. The home a
+moved copy reads again draws nothing: its point is the one ``was_wealth``
+kept.
 """
 
 from __future__ import annotations
@@ -40,6 +45,17 @@ from microcosm.build.atomic_geography import AtomicSupport
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import keyed_tie_order
 from microcosm.build.uk_runtime import copy_id_table
+from microcosm.build.uk_runtime.area_home_values import (
+    AREA_HOME_VALUES_REREAD_REWRITES,
+    KNOTS_ARTIFACT_ROLE,
+    KNOTS_LEVEL,
+    KNOTS_RESOURCE,
+    REGIONAL_REFERENCE_ARTIFACT_ROLE,
+    UKAreaHomeValuesReread,
+    UKAreaHomeValuesResources,
+    load_committed_area_home_values_resources,
+    reread_area_home_values,
+)
 from microcosm.build.uk_runtime.atomic_area_conditioning import (
     UK_SPINE_ATOMIC_AREA_SEED,
     uk_conditioned_assignment_definition,
@@ -75,6 +91,8 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
 )
 from microcosm.build.uk_runtime.property_localisation import (
+    RANK_BASIS_COLUMN,
+    SLICE_POINT_COLUMN,
     SUPPORT_STRATUM_LOWER,
     owner_mask,
 )
@@ -83,7 +101,14 @@ from microcosm.build.uk_runtime.receipt_counts import (
     record_source_households,
     rounded_count,
 )
+from microcosm.build.uk_runtime.regional_uprating import (
+    UK_REGIONAL_LAND_VALUES_RESOURCE,
+    regional_reference_factors,
+)
 from microcosm.build.uk_runtime.rfdr_area_layer import RFDRAreaLayer
+from microcosm.build.uk_runtime.rowwise_geography import (
+    AREA_TYPE_TO_CROSSWALK_COLUMN,
+)
 from microcosm.build.uk_runtime.spine_council_tax import (
     UK_COUNCIL_TAX_LOCALISE_EXCLUDED_REGIONS,
     UK_COUNCIL_TAX_LOCALISE_HOUSEHOLD_REWRITES,
@@ -153,23 +178,29 @@ _PERSON_ID_COLUMNS = ("person_id", "person_household_id", "person_benunit_id")
 _VALUE_COLUMN = "main_residence_value"
 _TENURE_COLUMN = "tenure_type"
 _REGION_COLUMN = "region"
+_CONSTITUENCY_COLUMN = AREA_TYPE_TO_CROSSWALK_COLUMN["constituency"]
 #: The columns the stage rewrites on its copies once they are made: their
 #: place (the geography key, the area and ladder, the local authority, the
 #: BRMA and the fuel-relief flag), then the household bill and rebate and the
 #: person council tax reduction G6 wrote at the parent's authority
-#: (microcosm#931).
+#: (microcosm#931), then the home G8 read at the parent's constituency and
+#: the property total that holds it (microcosm#1815).
 UK_HIGH_VALUE_SUPPORT_REWRITES = (
     *UK_HIGH_VALUE_COPY_AREAS_REWRITE_COLUMNS,
     *UK_COUNCIL_TAX_LOCALISE_HOUSEHOLD_REWRITES,
     *UK_COUNCIL_TAX_LOCALISE_PERSON_REWRITES,
+    *AREA_HOME_VALUES_REREAD_REWRITES,
 )
-#: Every artifact the copies' placement and council tax read, by (role,
+#: Every artifact the copies' placement, council tax and homes read, by (role,
 #: resource): the FRS release, the names roster, the BRMA layer and counts and
-#: the RFDR layer, then the two Band D resources G6 prices at.
+#: the RFDR layer, then the two Band D resources G6 prices at, then the
+#: constituency knots and the regional reference G8 reads homes at.
 _ARTIFACTS = (
     *uk_copy_area_artifacts(),
     (UK_BAND_D_ARTIFACT_ROLE, UK_BAND_D_ENGLAND_WALES_RESOURCE),
     (SCOTLAND_BAND_D_ARTIFACT_ROLE, SCOTLAND_BAND_D_RESOURCE),
+    (KNOTS_ARTIFACT_ROLE, KNOTS_RESOURCE),
+    (REGIONAL_REFERENCE_ARTIFACT_ROLE, UK_REGIONAL_LAND_VALUES_RESOURCE),
 )
 _VERIFY_KIND, _VERIFY_PARAMETERS = uk_scotland_band_d_verification()
 
@@ -179,10 +210,12 @@ class UKHighValueHomeSupportResult:
     """Split frame and the executed-effect receipt of the support stage.
 
     The split alone (:func:`split_high_value_support_households`) leaves
-    ``copy_areas``, ``band_d`` and ``moved_sources`` unset; the stage
-    (:func:`support_uk_high_value_homes`) sets them once its copies are
-    placed and their council tax rescaled. ``moved_sources`` is exact, prints
-    only rounded and is never in the repr.
+    ``copy_areas``, ``band_d``, ``moved_sources``, ``home_values`` and
+    ``reread_sources`` unset; the stage (:func:`support_uk_high_value_homes`)
+    sets them once its copies are placed, their council tax rescaled and
+    their homes read again. ``home_values`` stays unset on a frame whose WAS
+    stage localised no home. ``moved_sources`` and ``reread_sources`` are
+    exact, print only rounded and are never in the repr.
     """
 
     frame: Frame
@@ -200,6 +233,8 @@ class UKHighValueHomeSupportResult:
     copy_areas: UKHighValueCopyAreasResult | None = field(default=None, repr=False)
     band_d: UKCouncilTaxBandD | None = field(default=None, repr=False)
     moved_sources: int | None = field(default=None, repr=False)
+    home_values: UKAreaHomeValuesReread | None = field(default=None, repr=False)
+    reread_sources: int | None = field(default=None, repr=False)
 
     def evidence(self) -> dict[str, object]:
         evidence: dict[str, object] = {
@@ -241,6 +276,20 @@ class UKHighValueHomeSupportResult:
                 "moved_copy_source_households": rounded_count(self.moved_sources),
                 "excluded_regions": list(UK_COUNCIL_TAX_LOCALISE_EXCLUDED_REGIONS),
             }
+        if self.home_values is not None and self.reread_sources is not None:
+            evidence["home_value"] = {
+                "knots": {
+                    "resource": KNOTS_RESOURCE,
+                    "sha256": self.home_values.knots_sha256,
+                },
+                "regional_reference": {
+                    "resource": UK_REGIONAL_LAND_VALUES_RESOURCE,
+                    "sha256": self.home_values.regional_reference_sha256,
+                },
+                "slice_point_column": SLICE_POINT_COLUMN,
+                "counted_among": "clone_0",
+                "reread_copy_source_households": rounded_count(self.reread_sources),
+            }
         if self.copy_areas is not None or self.band_d is not None:
             evidence["rewrites"] = list(UK_HIGH_VALUE_SUPPORT_REWRITES)
         return evidence
@@ -253,8 +302,9 @@ def high_value_support_operation_parameters() -> tuple[
 
     The split; the Scottish Band D resource's feed check, as G6 declares it;
     the engine predictor Northern Ireland's copies consume for their BRMA;
-    then the copies' placement (:func:`high_value_copy_area_parameters`) and
-    their council tax rescaled to their new authority (microcosm#931).
+    then the copies' placement (:func:`high_value_copy_area_parameters`),
+    their council tax rescaled to their new authority (microcosm#931) and
+    their homes read again at their new constituency (microcosm#1815).
     """
 
     return (
@@ -288,9 +338,10 @@ def high_value_support_operation_parameters() -> tuple[
                 "copies_column": HIGH_VALUE_SUPPORT_COPIES_COLUMN,
                 "copy_index_column": HIGH_VALUE_SUPPORT_INDEX_COLUMN,
                 "values": (
-                    "every column copied unchanged, then each copy placed and its "
-                    "council tax rescaled by assign_high_value_copy_areas; its "
-                    "value and every other column stay its parent's"
+                    "every column copied unchanged, then each copy placed, its "
+                    "council tax rescaled and its home read again at its new "
+                    "constituency by assign_high_value_copy_areas; every other "
+                    "column stays its parent's"
                 ),
                 "weight_kind_out": "importance",
                 "conservation": "exact_total",
@@ -323,6 +374,34 @@ def high_value_support_operation_parameters() -> tuple[
                         "authority, since the copy keeps its parent's draw cell"
                     ),
                     "excluded_regions": list(UK_COUNCIL_TAX_LOCALISE_EXCLUDED_REGIONS),
+                },
+                "home_value": {
+                    "constituency_column": _CONSTITUENCY_COLUMN,
+                    "knots": KNOTS_RESOURCE,
+                    "knots_level": KNOTS_LEVEL,
+                    "regional_reference": UK_REGIONAL_LAND_VALUES_RESOURCE,
+                    "slice_point_column": SLICE_POINT_COLUMN,
+                    "factor_denominator": RANK_BASIS_COLUMN,
+                    "rewritten_columns": list(AREA_HOME_VALUES_REREAD_REWRITES),
+                    "rule": (
+                        "on each England and Wales copy whose constituency_code "
+                        "changed, main_residence_value is np.interp(the slice "
+                        "point was_wealth kept, grid, the new constituency's "
+                        "knots) divided by its FRS region's factor and multiplied "
+                        "back by it, a home at the knots' cap taking the largest "
+                        "quotient the factor multiplies back to the cap or below: "
+                        "the value was_wealth's area home values and "
+                        "regional_property_uprating leave a home of that point "
+                        "there; the factor is regional_property_uprating's, taken "
+                        "on the households before the split; property_wealth "
+                        "moves by the same amount"
+                    ),
+                    "kept": (
+                        "a copy in Scotland or Northern Ireland, a copy whose "
+                        "constituency did not change and every root keep their "
+                        "value; a frame whose WAS stage localised no home reads "
+                        "none again"
+                    ),
                 },
                 "rewrites": list(UK_HIGH_VALUE_SUPPORT_REWRITES),
             },
@@ -621,10 +700,11 @@ def support_uk_high_value_homes(
     rfdr_layer: RFDRAreaLayer,
     rfdr_layer_sha256: str,
     band_d: UKCouncilTaxBandD,
+    home_values: UKAreaHomeValuesResources,
     stratum_lower: float = HIGH_VALUE_SUPPORT_STRATUM_LOWER,
     copies: int = HIGH_VALUE_SUPPORT_COPIES,
 ) -> UKHighValueHomeSupportResult:
-    """The whole stage: the split, each copy's place, and its council tax.
+    """The whole stage: the split, each copy's place, council tax and home.
 
     :func:`split_high_value_support_households` first, at ``stratum_lower``
     and ``copies`` (the ruled ones unless a test passes others). Then every
@@ -636,16 +716,50 @@ def support_uk_high_value_homes(
     the person reduction G6 wrote at its parent's authority are rescaled to
     its new authority's Band D
     (:func:`~microcosm.build.uk_runtime.spine_council_tax.relocalise_uk_council_tax`).
-    Every root and every other column keeps its values. The evidence adds the
-    placement's and, among clone-0 rows, the distinct source households
-    whose copies changed authority, rounded.
+    Then each England and Wales copy whose constituency changed reads its
+    home again off its new constituency's knots, at the point ``was_wealth``
+    kept and under the regional uprating's factor, taken on ``frame``'s
+    households before the split
+    (:func:`~microcosm.build.uk_runtime.area_home_values.reread_area_home_values`,
+    microcosm#1815). Every root and every other column keeps its values. The
+    evidence adds the placement's and, among clone-0 rows, the distinct
+    source households whose copies changed authority and those whose copies
+    read their home again, each rounded.
+
+    A frame that carries neither the kept draw nor the kept point holds no
+    localised home (its WAS stage did not declare the area home values), so
+    no home is read again. One that carries the draw without the point was
+    built before the point was kept and is refused, by name.
     """
 
+    incoming = frame.table("household")
+    localised = RANK_BASIS_COLUMN in incoming.columns
+    if localised != (SLICE_POINT_COLUMN in incoming.columns):
+        raise ValueError(
+            f"The high-value home support stage reads {RANK_BASIS_COLUMN!r} and "
+            f"{SLICE_POINT_COLUMN!r} together: the WAS stage's area home values "
+            "write both, and a moved copy reads its home again at the second "
+            "under the factor on the first (microcosm#1815)."
+        )
+    factors = (
+        regional_reference_factors(
+            incoming,
+            home_values.regional_reference,
+            denominator_column=RANK_BASIS_COLUMN,
+        )
+        if localised
+        else {}
+    )
     split = split_high_value_support_households(
         frame, stratum_lower=stratum_lower, copies=copies
     )
     before = split.frame.table("household")[UK_LOCAL_AUTHORITY_CODE_COLUMN].to_numpy(
         dtype=object
+    )
+    constituencies_before = (
+        split.frame.table("household")[_CONSTITUENCY_COLUMN].to_numpy(dtype=object)
+        if localised
+        else None
     )
     placed = assign_uk_high_value_copy_areas(
         split.frame,
@@ -682,6 +796,24 @@ def support_uk_high_value_homes(
             )
         }
     )
+    reread: UKAreaHomeValuesReread | None = None
+    if constituencies_before is not None:
+        reread = reread_area_home_values(
+            household,
+            rows=placed.copies,
+            constituencies_before=constituencies_before,
+            factors=factors,
+            resources=home_values,
+        )
+        household = household.assign(
+            **dict(
+                zip(
+                    AREA_HOME_VALUES_REREAD_REWRITES,
+                    (reread.value, reread.property_wealth),
+                    strict=True,
+                )
+            )
+        )
     result = _with_tables(placed.frame, household, person)
     sources = record_source_households(
         result, "household", stage=HIGH_VALUE_SUPPORT_STAGE_NAME
@@ -693,6 +825,12 @@ def support_uk_high_value_homes(
         copy_areas=placed,
         band_d=band_d,
         moved_sources=distinct_count(sources, rescaled.moved & clone_zero),
+        home_values=reread,
+        reread_sources=(
+            None
+            if reread is None
+            else distinct_count(sources, reread.reread & clone_zero)
+        ),
     )
 
 
@@ -723,8 +861,8 @@ def _assert_high_value_support_stage_parameters(stage: SourceStageSpec) -> None:
     ):
         raise ValueError(
             "The high-value home support stage writes exactly its flag, copy-count "
-            "and copy-index columns, and rewrites its copies' place and council "
-            f"tax; the manifest must declare outputs {expected_outputs} and "
+            "and copy-index columns, and rewrites its copies' place, council tax "
+            f"and home; the manifest must declare outputs {expected_outputs} and "
             f"rewrites {UK_HIGH_VALUE_SUPPORT_REWRITES}, got "
             f"{tuple(stage.outputs)} / {tuple(stage.rewrites)}."
         )
@@ -755,7 +893,11 @@ class UKHighValueHomeSupportStageTransform:
     supports' bytes, keyed by system, each held to canonical bytes, as the
     SPI-copy area stage's transform takes them. ``band_d`` is the Band D the
     copies' council tax is rescaled at: the committed resources
-    (``load_uk_council_tax_band_d``) unless a test supplies one. Constructing
+    (``load_uk_council_tax_band_d``) unless a test supplies one.
+    ``home_values`` holds the knots and the regional reference the moved
+    copies' homes are read at again: the committed ones
+    (``load_committed_area_home_values_resources``) unless a test supplies
+    them. Constructing
     the transform checks the stage it runs as, builds G2's definition with
     G2's seed, decodes the supports and loads the committed BRMA layer and
     counts and the RFDR layer; running it runs the Scottish resource's
@@ -767,6 +909,9 @@ class UKHighValueHomeSupportStageTransform:
     engine: object = field(repr=False)
     supports: Mapping[str, bytes] = field(repr=False)
     band_d: UKCouncilTaxBandD | None = field(default=None, repr=False, compare=False)
+    home_values: UKAreaHomeValuesResources | None = field(
+        default=None, repr=False, compare=False
+    )
     definition: Mapping[str, object] = field(init=False, repr=False, compare=False)
     decoded_supports: Mapping[str, AtomicSupport] = field(
         init=False, repr=False, compare=False
@@ -799,6 +944,18 @@ class UKHighValueHomeSupportStageTransform:
         band_d = (
             self.band_d if self.band_d is not None else load_uk_council_tax_band_d()
         )
+        if self.home_values is not None and not isinstance(
+            self.home_values, UKAreaHomeValuesResources
+        ):
+            raise TypeError(
+                "The high-value home support stage reads its copies' homes again "
+                "at a UKAreaHomeValuesResources."
+            )
+        home_values = (
+            self.home_values
+            if self.home_values is not None
+            else load_committed_area_home_values_resources()
+        )
         for name, value in (
             ("definition", definition),
             ("decoded_supports", MappingProxyType(decoded)),
@@ -809,6 +966,7 @@ class UKHighValueHomeSupportStageTransform:
             ("rfdr_layer", rfdr_layer),
             ("rfdr_layer_sha256", rfdr_layer_sha256),
             ("band_d", band_d),
+            ("home_values", home_values),
         ):
             object.__setattr__(self, name, value)
 
@@ -837,6 +995,7 @@ class UKHighValueHomeSupportStageTransform:
             rfdr_layer=self.rfdr_layer,
             rfdr_layer_sha256=self.rfdr_layer_sha256,
             band_d=self.band_d,
+            home_values=self.home_values,
         )
         object.__setattr__(self, "last_result", result)
         return result.frame

@@ -674,11 +674,12 @@ class TestDeclaredOutputsAreWrittenColumns:
         # microcosm#931: area_brma writes frs_brma's one column.
         assert stages["area_brma"].outputs == FRS_BRMA_OUTPUT_COLUMNS
         # microcosm#931: the chain's outputs and the draw its area home
-        # values keep, after the main residence it is the draw of.
+        # values keep, after the main residence it is the draw of, then the
+        # point each owner read its knots at (microcosm#1815).
         assert stages["was_wealth"].outputs == UK_WAS_WEALTH_LOCALISED_OUTPUT_COLUMNS
         assert set(stages["was_wealth"].outputs) - set(
             UK_WAS_WEALTH_STAGE_OUTPUT_COLUMNS
-        ) == {"main_residence_value_rank_basis"}
+        ) == {"main_residence_value_rank_basis", "main_residence_value_slice_point"}
         assert (
             stages["was_wealth"].nonnegative_outputs
             == UK_WAS_WEALTH_LOCALISED_NONNEGATIVE_OUTPUT_COLUMNS

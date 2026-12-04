@@ -48,6 +48,10 @@ from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_lineage import copy_paths
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime import high_value_home_support as hv
+from microcosm.build.uk_runtime.area_home_values import (
+    KNOTS_RESOURCE,
+    localise_area_home_values,
+)
 from microcosm.build.uk_runtime.atomic_area_support import IDENTITY_COLUMN
 from microcosm.build.uk_runtime.atomic_household_identity import household_draw_key
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
@@ -65,7 +69,16 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_national_frame,
     uk_time_period,
 )
-from microcosm.build.uk_runtime.receipt_counts import UK_WITHHELD
+from microcosm.build.uk_runtime.property_localisation import (
+    RANK_BASIS_COLUMN,
+    SLICE_POINT_COLUMN,
+)
+from microcosm.build.uk_runtime.receipt_counts import UK_WITHHELD, rounded_count
+from microcosm.build.uk_runtime.regional_uprating import (
+    UK_REGIONAL_LAND_VALUES_RESOURCE,
+    regional_reference_factors,
+    uprate_household_property_by_region,
+)
 from microcosm.build.uk_runtime.spine_council_tax import (
     relocalise_uk_council_tax,
     uk_council_tax_references,
@@ -85,6 +98,9 @@ from microcosm.build.uk_runtime.spine_geography import (
     uk_rfdr_flags,
 )
 from microcosm.frame import Frame
+from test_support.microcosm_build.uk_area_home_values import (
+    toy_area_home_values_resources,
+)
 from test_support.microcosm_build.uk_conditioned_support_fixtures import (
     NI,
     TOY_HOUSEHOLDS,
@@ -194,6 +210,53 @@ def _spine(clones: int) -> Frame:
     return _owners(frame)
 
 
+#: The grid and the cap of the invented knots.
+_GRID = (0.0, 0.5, 1.0)
+_CAP = 2_000_000.0
+#: An invented regional reference: one mean price for every region the toy
+#: households live in.
+_REGIONAL = {
+    "values": [
+        {"region": region, "avg_house_price": 240_000.0 + 15_000.0 * index}
+        for index, region in enumerate(
+            sorted({str(household.region) for household in TOY_HOUSEHOLDS})
+        )
+    ]
+}
+
+
+def _seats(codes) -> dict[str, list[float]]:
+    """Invented knots for ``codes``: each constituency's own three, rising
+    with its place in the sorted codes, so no two constituencies hold the
+    same value at one point."""
+
+    return {
+        code: [
+            90_000.0 + 7_000.0 * index,
+            210_000.0 + 11_000.0 * index,
+            640_000.0 + 23_000.0 * index,
+        ]
+        for index, code in enumerate(sorted(codes))
+    }
+
+
+def _toy_constituencies() -> list[str]:
+    """Every England and Wales constituency a toy household or one of its
+    copies can be placed in: those of the toy conditioned supports."""
+
+    codes: set[str] = set()
+    for support in toy_conditioned_supports().values():
+        codes |= {str(code) for code in support.arrays["constituency_code"].tolist()}
+    return sorted(code for code in codes if code[:1] in ("E", "W"))
+
+
+@functools.cache
+def _home_values():
+    return toy_area_home_values_resources(
+        _seats(_toy_constituencies()), _REGIONAL, grid=_GRID, cap=_CAP
+    )
+
+
 def _support(frame: Frame, engine: object | None = None):
     brma_layer, brma_sha = load_committed_brma_layer()
     counts, counts_sha = load_committed_brma_counts()
@@ -210,6 +273,7 @@ def _support(frame: Frame, engine: object | None = None):
         rfdr_layer=rfdr_layer,
         rfdr_layer_sha256=rfdr_sha,
         band_d=invented_band_d(),
+        home_values=_home_values(),
         stratum_lower=_STRATUM,
         copies=_COPIES,
     )
@@ -219,6 +283,36 @@ def _support(frame: Frame, engine: object | None = None):
 def _run(clones: int):
     engine = _Engine()
     return _support(_spine(clones), engine), engine
+
+
+@functools.cache
+def _localised_spine(clones: int) -> Frame:
+    """The toy owners as the WAS stage and the regional uprating leave them:
+    each England and Wales owner's home read off its constituency's invented
+    knots, the draw and the point kept beside it, and a property total that
+    holds the home and an invented part by its source."""
+
+    frame = _spine(clones)
+    household = frame.table("household").copy()
+    weights = np.asarray(frame.weights_for("household").values, dtype=np.float64)
+    drawn = household["main_residence_value"].to_numpy(dtype=np.float64)
+    result = localise_area_home_values(
+        household, weights, drawn, resources=_home_values()
+    )
+    sources = household["source_household_id"].to_numpy(dtype=np.int64)
+    household["main_residence_value"] = result.value
+    household[RANK_BASIS_COLUMN] = result.rank_basis
+    household[SLICE_POINT_COLUMN] = result.slice_point
+    household["property_wealth"] = result.value + 20_000.0 + 1_250.0 * sources
+    household = uprate_household_property_by_region(
+        household, _REGIONAL, denominator_column=RANK_BASIS_COLUMN
+    )
+    return _rebuilt(frame, household, frame.table("person"))
+
+
+@functools.cache
+def _localised_run(clones: int):
+    return _support(_localised_spine(clones))
 
 
 @functools.cache
@@ -569,3 +663,167 @@ def test_the_packaged_mapping_gate_reads_the_stages_own_record_on_its_frame(
         "high_value_home_support: atomic_mapping_integrity: the validation's outcome "
         "is not_run, but the phase's frame holds copies the stage places."
     ) in failed.failures
+
+
+# --- the home a moved copy reads again (microcosm#1815) --------------------------------
+
+
+def _codes(values) -> np.ndarray:
+    return np.asarray(pd.Series(values).astype(str).to_numpy(), dtype=str)
+
+
+def _moved_in_england_and_wales(household: pd.DataFrame) -> np.ndarray:
+    """Among the copies, in their order: whether each is in England and
+    Wales in a constituency other than its parent's."""
+
+    copies = _copies(household)
+    seat = _codes(household.loc[copies, "constituency_code"])
+    was = _codes(_parents(household, copies)["constituency_code"])
+    in_england_wales = np.char.startswith(seat, "E") | np.char.startswith(seat, "W")
+    return in_england_wales & (seat != was)
+
+
+@pytest.mark.parametrize("clones", [1, 3])
+def test_a_moved_england_and_wales_copy_reads_its_home_at_its_new_constituency(
+    clones,
+) -> None:
+    """A copy placed in another England and Wales constituency holds that
+    constituency's knots at its parent's kept point, divided by the regional
+    uprating's factor and multiplied back, as a household of that point holds
+    there; its property total keeps its parent's other property. Every other
+    copy keeps its parent's home and total bit for bit, and every copy its
+    parent's kept draw and point."""
+
+    spine = _localised_spine(clones)
+    household = _localised_run(clones).frame.table("household")
+    copies = _copies(household)
+    parents = _parents(household, copies)
+    moved = _moved_in_england_and_wales(household)
+    seat = _codes(household.loc[copies, "constituency_code"])
+    assert moved.any() and (~moved).any()
+    assert (
+        np.char.startswith(seat[~moved], "S") | np.char.startswith(seat[~moved], "N")
+    ).any()
+
+    value = household.loc[copies, "main_residence_value"].to_numpy(dtype=np.float64)
+    total = household.loc[copies, "property_wealth"].to_numpy(dtype=np.float64)
+    parent_value = parents["main_residence_value"].to_numpy(dtype=np.float64)
+    parent_total = parents["property_wealth"].to_numpy(dtype=np.float64)
+    assert (_bits(value[~moved]) == _bits(parent_value[~moved])).all()
+    assert (_bits(total[~moved]) == _bits(parent_total[~moved])).all()
+    for column in (RANK_BASIS_COLUMN, SLICE_POINT_COLUMN):
+        assert (_bits(household.loc[copies, column]) == _bits(parents[column])).all(), (
+            column
+        )
+
+    factors = regional_reference_factors(
+        spine.table("household"), _REGIONAL, denominator_column=RANK_BASIS_COLUMN
+    )
+    knots = _seats(_toy_constituencies())
+    point = parents[SLICE_POINT_COLUMN].to_numpy(dtype=np.float64)
+    region = household.loc[copies, "region"].astype(str).to_numpy()
+    for row in np.flatnonzero(moved):
+        knot = float(np.interp(point[row], _GRID, knots[str(seat[row])]))
+        factor = factors.get(str(region[row]))
+        expected = knot if factor is None else knot / factor * factor
+        assert _bits([value[row]]) == _bits([expected])
+        assert abs(value[row] - knot) <= np.spacing(knot)
+        assert value[row] != parent_value[row]
+        assert np.isclose(
+            total[row] - value[row],
+            parent_total[row] - parent_value[row],
+            rtol=1e-9,
+            atol=1e-6,
+        )
+
+
+@pytest.mark.parametrize("clones", [1, 3])
+def test_every_root_keeps_its_home_when_its_copies_read_theirs_again(clones) -> None:
+    household = _localised_run(clones).frame.table("household")
+    split = hv.split_high_value_support_households(
+        _localised_spine(clones), stratum_lower=_STRATUM, copies=_COPIES
+    ).frame.table("household")
+    roots = ~_copies(household)
+    pd.testing.assert_frame_equal(
+        household.loc[roots].reset_index(drop=True),
+        split.loc[roots].reset_index(drop=True),
+    )
+
+
+def test_clone_zero_copies_read_the_same_home_again_as_k_grows() -> None:
+    """A clone-0 copy that both clone counts make reads the same home again,
+    to the rounding of its clone's weights (microcosm#931)."""
+
+    columns = ["household_id", "constituency_code", "main_residence_value"]
+
+    def clone_zero(clones: int) -> pd.DataFrame:
+        household = _localised_run(clones).frame.table("household")
+        rows = _copies(household) & (household[_CLONE] == 0).to_numpy()
+        return household.loc[rows, columns].set_index("household_id")
+
+    one, three = clone_zero(1), clone_zero(3)
+    shared = one.index.intersection(three.index)
+    assert len(shared) >= len(one) // 2 > 0
+    assert (
+        one.loc[shared, "constituency_code"].astype(str)
+        == three.loc[shared, "constituency_code"].astype(str)
+    ).all()
+    np.testing.assert_allclose(
+        one.loc[shared, "main_residence_value"].to_numpy(dtype=np.float64),
+        three.loc[shared, "main_residence_value"].to_numpy(dtype=np.float64),
+        rtol=1e-12,
+        atol=0.0,
+    )
+
+
+def test_the_evidence_counts_the_sources_whose_copies_read_their_home_again() -> None:
+    result = _localised_run(3)
+    evidence = result.evidence()
+    resources = _home_values()
+    household = result.frame.table("household")
+    copies = _copies(household)
+    moved = np.zeros(len(household), dtype=bool)
+    moved[np.flatnonzero(copies)] = _moved_in_england_and_wales(household)
+    clone_zero = (household[_CLONE] == 0).to_numpy()
+    sources = household.loc[moved & clone_zero, "source_household_id"].nunique()
+    assert evidence["home_value"] == {
+        "knots": {"resource": KNOTS_RESOURCE, "sha256": resources.knots_sha256},
+        "regional_reference": {
+            "resource": UK_REGIONAL_LAND_VALUES_RESOURCE,
+            "sha256": resources.regional_reference_sha256,
+        },
+        "slice_point_column": SLICE_POINT_COLUMN,
+        "counted_among": "clone_0",
+        "reread_copy_source_households": rounded_count(int(sources)),
+    }
+    assert evidence["rewrites"] == list(hv.UK_HIGH_VALUE_SUPPORT_REWRITES)
+    assert {"main_residence_value", "property_wealth"} <= set(evidence["rewrites"])
+    # A frame whose WAS stage localised no home reads none again.
+    assert "home_value" not in _run(3)[0].evidence()
+    assert "array" not in repr(result)
+
+
+def test_the_kept_draw_without_the_kept_point_is_refused_by_name() -> None:
+    frame = _localised_spine(1)
+    household = frame.table("household").drop(columns=[SLICE_POINT_COLUMN])
+    with pytest.raises(ValueError, match=SLICE_POINT_COLUMN) as caught:
+        _support(_rebuilt(frame, household, frame.table("person")))
+    assert RANK_BASIS_COLUMN in str(caught.value)
+
+
+def test_the_transform_reads_homes_again_at_the_resources_it_is_given() -> None:
+    stage = _stages()[hv.HIGH_VALUE_SUPPORT_STAGE_NAME]
+    arguments = dict(
+        stage=stage,
+        engine=_Engine(),
+        supports=toy_conditioned_support_payloads(),
+        band_d=invented_band_d(),
+    )
+    with pytest.raises(TypeError, match="UKAreaHomeValuesResources"):
+        hv.UKHighValueHomeSupportStageTransform(**arguments, home_values=object())
+    transform = hv.UKHighValueHomeSupportStageTransform(
+        **arguments, home_values=_home_values()
+    )
+    transform(_localised_spine(1))
+    evidence = transform.checkpoint_metadata()["evidence"]
+    assert evidence["home_value"]["knots"]["sha256"] == _home_values().knots_sha256

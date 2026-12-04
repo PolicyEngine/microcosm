@@ -3117,14 +3117,17 @@ class TestHighValueCopiesAndAreaHomeValues:
         assert receipt["identical_under_permutation"] is True
         assert receipt["matches_stored_columns"] is True
         assert receipt["rewritten_later"] == {}
-        # The copies stay red when they stay in scope: FRS-base owners that
-        # enter the region's rank and the uprating's mean.
+        # A frame that keeps the copies is refused by name: they are FRS-base
+        # owners that enter the region's rank and the uprating's mean, and
+        # the rows whose home high_value_home_support reads again
+        # (microcosm#1815), so E5 compares both columns only without them.
         copies_kept = tool._drop_stacked_layers(final, _cgt_layers(final))
-        red = _e5(copies_kept)
-        assert red["matches_stored_columns"] is False
-        assert red["stored_column_mismatches"] == {
-            "household": ["main_residence_value"]
-        }
+        with pytest.raises(ValueError, match="E5 compares the main residence"):
+            _e5(copies_kept)
+        # Without that reversal the stage's rewrite stands, so the frame
+        # leaves E5 nothing to compare, which it refuses too.
+        with pytest.raises(ValueError, match="no recomputed column"):
+            _e5(copies_kept, reversed_stages=tool._SCOPE_REVERSALS)
 
     @pytest.mark.parametrize("cgt", [False, True])
     def test_e5_reports_a_main_residence_off_the_two_steps(self, cgt: bool) -> None:
@@ -3169,12 +3172,20 @@ class TestHighValueCopiesAndAreaHomeValues:
 
     def test_the_scope_takes_nothing_back_for_the_area_home_values(self) -> None:
         # The area home values keep their draw beside the value they write,
-        # and no later stage writes either property column, so no reversal
-        # applies to them: the salary-sacrifice conversion's is the scope's
-        # only one (microcosm#931).
+        # so the scope reverses nothing for them: the salary-sacrifice
+        # conversion's is its only reversal (microcosm#931). The one later
+        # stage that writes either property column is
+        # high_value_home_support, on its own copies alone
+        # (microcosm#1815); the scope drops them, so E5 takes that rewrite
+        # back and compares both columns.
         tool = _load_tool()
         final = _home_values_chain(cgt=False).final
         assert tool._SCOPE_REVERSALS == ("salary_sacrifice",)
+        assert tool._E5_COPY_ONLY_STAGES == ("high_value_home_support",)
+        assert tool._E5_SCOPE_REVERSALS == (
+            "salary_sacrifice",
+            "high_value_home_support",
+        )
         assert tool._reversals_applied(final, "was_wealth") == ()
         scoped = tool._frame_as_stage_saw(final, "was_wealth")
         stored = final.table("household").set_index("household_id")
@@ -3183,10 +3194,18 @@ class TestHighValueCopiesAndAreaHomeValues:
                 scoped.table("household")[column].to_numpy(),
                 stored.loc[[1, 2, 3, 4, 5, 6], column].to_numpy(),
             )
+        assert tool._later_writers(
+            ["main_residence_value", "property_wealth"],
+            checked_stages=tool._E5_STAGES,
+        ) == {
+            "main_residence_value": ("high_value_home_support",),
+            "property_wealth": ("high_value_home_support",),
+        }
         assert (
             tool._later_writers(
                 ["main_residence_value", "property_wealth"],
                 checked_stages=tool._E5_STAGES,
+                reversed_stages=tool._E5_SCOPE_REVERSALS,
             )
             == {}
         )

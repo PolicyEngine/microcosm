@@ -5070,8 +5070,10 @@ def _high_value_home_support_gate(
 
     microcosm#1240 fix 1: every region's owner households at or above the
     declared rank are copied the declared number of times at equal weight;
-    the total household mass is conserved to the declared deviation and no
-    value moves, so nothing distributional is held.
+    the total household mass is conserved to the declared deviation. The
+    split moves no value, so nothing distributional is held here; a copy
+    placed in another constituency reads its home there
+    (microcosm#1815), which the copies' area gate holds.
     """
 
     check = "high_value_home_support"

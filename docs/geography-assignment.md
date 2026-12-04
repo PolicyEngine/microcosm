@@ -302,8 +302,15 @@ order:
    its own draw inputs, which are its parent's, so it is drawn at its parent's
    level. Then it gets its local authority, BRMA and rural fuel duty relief
    flag. In Great Britain, its council tax, rebate and reduction are scaled by
-   its new authority's Band D over its parent's. Its home value and every
-   other column stay its parent's.
+   its new authority's Band D over its parent's. In England and Wales, a copy
+   whose constituency changed reads its home value again (María's ruling of
+   30 November 2026, microcosm#1815): `was_wealth` keeps the point at which
+   each owner read its constituency's knots
+   (`main_residence_value_slice_point`), and the copy reads its new
+   constituency's knots at its parent's point, under the regional uprating's
+   factor. Its property total moves by the same amount. A copy in Scotland or
+   Northern Ireland, and a copy whose constituency did not change, keeps its
+   parent's home value. Every other column stays its parent's.
 10. Copies made after that, by `cgt_support_split`, `cgt_incidence_clone` and
     `cgt_residential_split`, keep their parent's key, area, ladder, local
     authority, BRMA, rural fuel duty relief flag, council tax and rebate.

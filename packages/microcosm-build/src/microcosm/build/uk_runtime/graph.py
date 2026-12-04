@@ -1244,6 +1244,10 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
                 # values keep and the regional uprating divides by
                 # (microcosm#931).
                 "main_residence_value_rank_basis",
+                # The point each owner read its knots at, which a moved
+                # high-value support copy reads its home at again
+                # (microcosm#1815).
+                "main_residence_value_slice_point",
                 "other_residential_property_value",
                 "non_residential_property_value",
                 "savings",
@@ -1589,9 +1593,11 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("benunit", "uc_deduction_combination", "string"),
     ),
     # The support split writes its lineage cells, then rewrites its copies'
-    # keys and areas, the cells the identity and area stages own, and their
-    # council tax, the cells G6 owns; every other column of a copy is its
-    # source household's (microcosm#1045, microcosm#931).
+    # keys and areas, the cells the identity and area stages own, their
+    # council tax, the cells G6 owns, and the home and property total of a
+    # copy whose constituency changed, cells the WAS stage owns
+    # (microcosm#1815); every other column of a copy is its source
+    # household's (microcosm#1045, microcosm#931).
     "high_value_home_support": (
         _Cell("household", "household_is_high_value_support_copy", "bool"),
         _Cell("household", "high_value_support_copies", "int64"),
@@ -1603,6 +1609,7 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("household", "in_rural_fuel_duty_relief_area", "bool"),
         *_cells("household", ("council_tax", "council_tax_rebate")),
         _Cell("person", "council_tax_benefit_reported", "float64"),
+        *_cells("household", ("main_residence_value", "property_wealth")),
     ),
     "cgt_support_split": (
         _Cell("household", "household_is_cgt_support_copy", "bool"),

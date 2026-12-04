@@ -627,8 +627,11 @@ _STAGE_HELPER_MODULES = {
     # the fuel-relief flag re-run; and it rescales their council tax through
     # spine_council_tax at council_tax_band_d's Band D, Scotland's a vendored
     # fact checked against the pinned feed (María's ruling of 2026-11-25).
+    # A copy whose constituency changed reads its home again through
+    # area_home_values, under regional_uprating's factor (microcosm#1815).
     "high_value_home_support": (
         *_ENGINE_STAGE_MODULES,
+        area_home_values,
         atomic_geography,
         atomic_support_conditioning,
         atomic_area_conditioning,
@@ -646,6 +649,7 @@ _STAGE_HELPER_MODULES = {
         geography_constants,
         local_authority_input,
         property_localisation,
+        regional_uprating,
         rfdr_area_layer,
         rowwise_geography,
         spi_support,

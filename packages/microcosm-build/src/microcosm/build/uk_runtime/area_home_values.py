@@ -40,6 +40,7 @@ from microcosm.build.uk_runtime.geographic_clones import (
 )
 from microcosm.build.uk_runtime.property_localisation import (
     RANK_BASIS_COLUMN,
+    SLICE_POINT_COLUMN,
     ValueKnots,
     _england_wales,
     load_value_knots,
@@ -68,6 +69,8 @@ __all__ = [
     "AREA_HOME_VALUES_EXEMPT_COLUMNS",
     "AREA_HOME_VALUES_INPUTS",
     "AREA_HOME_VALUES_OPERATION_KIND",
+    "AREA_HOME_VALUES_REREAD_INPUTS",
+    "AREA_HOME_VALUES_REREAD_REWRITES",
     "AREA_HOME_VALUES_STREAM",
     "FRS_REGION_TO_KNOTS_REGION",
     "KNOTS_ARTIFACT_ROLE",
@@ -77,6 +80,7 @@ __all__ = [
     "REGIONAL_REFERENCE_ARTIFACT_ROLE",
     "UKAreaHomeValues",
     "UKAreaHomeValuesLocaliser",
+    "UKAreaHomeValuesReread",
     "UKAreaHomeValuesResources",
     "area_home_values_declared",
     "area_home_values_operation_parameters",
@@ -84,6 +88,8 @@ __all__ = [
     "load_area_home_values_resources",
     "load_committed_area_home_values_resources",
     "localise_area_home_values",
+    "quotients_the_uprating_returns",
+    "reread_area_home_values",
     "support_clip_exemptions",
 ]
 
@@ -187,6 +193,7 @@ def area_home_values_operation_parameters() -> dict[str, object]:
         ),
         "region_map": dict(sorted(FRS_REGION_TO_KNOTS_REGION.items())),
         "rank_basis_column": RANK_BASIS_COLUMN,
+        "slice_point_column": SLICE_POINT_COLUMN,
         "kept": (
             "Scotland, Northern Ireland, renters and owners without a positive "
             "draw keep the draw"
@@ -218,12 +225,13 @@ def area_home_values_declared(stage: SourceStageSpec) -> bool:
     Declared, the stage carries :data:`AREA_HOME_VALUES_OPERATION_KIND` once,
     with :func:`area_home_values_operation_parameters` verbatim; the knots and
     the regional reference as artifacts, each with
-    ``runtime_sha256_required``; ``main_residence_value_rank_basis`` among its
-    outputs; and its support clip exempting exactly
-    :data:`AREA_HOME_VALUES_EXEMPT_COLUMNS`. Undeclared, it carries neither
-    the output nor a support clip exemption. Anything between is refused,
-    since a half declaration would clip a localised home back to the donor's
-    range or drop the rank basis the regional uprating divides by.
+    ``runtime_sha256_required``; ``main_residence_value_rank_basis`` and
+    ``main_residence_value_slice_point`` among its outputs; and its support
+    clip exempting exactly :data:`AREA_HOME_VALUES_EXEMPT_COLUMNS`. Undeclared,
+    it carries neither output nor a support clip exemption. Anything between
+    is refused, since a half declaration would clip a localised home back to
+    the donor's range, drop the rank basis the regional uprating divides by,
+    or drop the point a moved high-value support copy reads its home at.
     """
 
     operations = [
@@ -232,11 +240,12 @@ def area_home_values_declared(stage: SourceStageSpec) -> bool:
         if operation.kind == AREA_HOME_VALUES_OPERATION_KIND
     ]
     exempt = support_clip_exemptions(stage)
+    kept = (RANK_BASIS_COLUMN, SLICE_POINT_COLUMN)
     if not operations:
-        if RANK_BASIS_COLUMN in stage.outputs or exempt:
+        if any(column in stage.outputs for column in kept) or exempt:
             raise ValueError(
-                f"The WAS stage declares {RANK_BASIS_COLUMN!r} or a support clip "
-                f"exemption without {AREA_HOME_VALUES_OPERATION_KIND!r}; both "
+                f"The WAS stage declares one of {list(kept)} or a support clip "
+                f"exemption without {AREA_HOME_VALUES_OPERATION_KIND!r}; they "
                 "belong to the area home values (microcosm#931)."
             )
         return False
@@ -265,6 +274,12 @@ def area_home_values_declared(stage: SourceStageSpec) -> bool:
         raise ValueError(
             f"The area home values keep the draw as {RANK_BASIS_COLUMN!r}, which "
             "the WAS stage must declare among its outputs."
+        )
+    if SLICE_POINT_COLUMN not in stage.outputs:
+        raise ValueError(
+            f"The area home values keep each owner's point as "
+            f"{SLICE_POINT_COLUMN!r}, which the WAS stage must declare among its "
+            "outputs (microcosm#1815)."
         )
     if exempt != set(AREA_HOME_VALUES_EXEMPT_COLUMNS):
         raise ValueError(
@@ -314,14 +329,18 @@ def load_committed_area_home_values_resources() -> UKAreaHomeValuesResources:
 
 @dataclass(frozen=True)
 class UKAreaHomeValues:
-    """The step on one household table: every row's value and rank basis, the
-    rows rewritten, and what the evidence counts among clone-0 rows. The
+    """The step on one household table: every row's value, rank basis and
+    slice point, the rows rewritten, and what the evidence counts among
+    clone-0 rows. The slice point is the uniform a rewritten row read its
+    constituency's knots at; on every other row it is a keyed uniform that
+    nothing reads. The
     source counts are exact and print only rounded or banded; nothing here
     prints in the repr but the clone count, the knots' basis year and the
     digests."""
 
     value: np.ndarray = field(repr=False)
     rank_basis: np.ndarray = field(repr=False)
+    slice_point: np.ndarray = field(repr=False)
     rewritten: np.ndarray = field(repr=False)
     clone_count: int
     sources_rewritten_by_region: Mapping[str, int] = field(repr=False)
@@ -350,6 +369,7 @@ class UKAreaHomeValues:
             "regional_reference_sha256": self.regional_reference_sha256,
             "ranking": {"rank_basis": self.ranking},
             "rank_basis_column": RANK_BASIS_COLUMN,
+            "slice_point_column": SLICE_POINT_COLUMN,
             "stream": list(AREA_HOME_VALUES_STREAM),
             "method": METHOD_VERSION,
         }
@@ -377,6 +397,39 @@ def clone_zero_rows(household: pd.DataFrame) -> np.ndarray:
     if _CLONE_INDEX_COLUMN not in household.columns:
         return np.ones(len(household), dtype=bool)
     return household[_CLONE_INDEX_COLUMN].to_numpy(dtype=np.int64) == 0
+
+
+def quotients_the_uprating_returns(
+    knot_value: np.ndarray,
+    rows: np.ndarray,
+    region: np.ndarray,
+    factors: Mapping[str, float],
+    *,
+    cap: float,
+) -> np.ndarray:
+    """``knot_value`` with each of ``rows`` divided by its region's factor.
+
+    The regional uprating multiplies the quotient back by the same factor,
+    which returns it to the knot value to one rounding. A home read at the
+    knots' ``cap`` takes the largest quotient whose product does not pass the
+    cap, so the uprating never returns it one rounding above ``uk_support``'s
+    price-paid bound (microcosm#931). A row whose region has no factor, and
+    every row outside ``rows``, keeps its knot value bit for bit.
+    """
+
+    knot_value = np.asarray(knot_value, dtype=float)
+    quotients = knot_value.copy()
+    at_knots_cap = knot_value >= cap
+    for name, factor in factors.items():
+        members = rows & (region == name)
+        quotient = knot_value[members] / factor
+        capped = at_knots_cap[members]
+        over = capped & (quotient * factor > knot_value[members])
+        while over.any():
+            quotient[over] = np.nextafter(quotient[over], 0.0)
+            over = capped & (quotient * factor > knot_value[members])
+        quotients[members] = quotient
+    return quotients
 
 
 def localise_area_home_values(
@@ -475,21 +528,9 @@ def localise_area_home_values(
     ].copy()
     factor_table["main_residence_value"] = drawn
     factors = regional_reference_factors(factor_table, resources.regional_reference)
-    localised = knot_value.copy()
-    at_knots_cap = knot_value >= resources.knots.cap
-    for name, factor in factors.items():
-        rows = rewritten & (region == name)
-        quotient = knot_value[rows] / factor
-        # The regional uprating multiplies the quotient back by this factor.
-        # A home read at the knots' cap takes the largest quotient whose
-        # product does not pass the cap, so the uprating never returns it one
-        # rounding above uk_support's price-paid bound (microcosm#931).
-        capped = at_knots_cap[rows]
-        over = capped & (quotient * factor > knot_value[rows])
-        while over.any():
-            quotient[over] = np.nextafter(quotient[over], 0.0)
-            over = capped & (quotient * factor > knot_value[rows])
-        localised[rows] = quotient
+    localised = quotients_the_uprating_returns(
+        knot_value, rewritten, region, factors, cap=resources.knots.cap
+    )
     if not np.isfinite(localised).all() or np.any(localised[rewritten] <= 0):
         raise ValueError(f"{_WHAT} must be finite and positive where they localise.")
     counted = clone_zero_rows(household)
@@ -508,12 +549,159 @@ def localise_area_home_values(
     return UKAreaHomeValues(
         value=localised,
         rank_basis=drawn.copy(),
+        slice_point=np.asarray(rank, dtype=float),
         rewritten=rewritten,
         clone_count=geographic_clone_count(household, stage=_WHAT),
         sources_rewritten_by_region=MappingProxyType(rewritten_by_region),
         sources_at_cap=int(at_cap),
         ranking=str(receipt["rank_basis"]),
         knots_basis_year=int(resources.knots.basis_year),
+        knots_sha256=resources.knots_sha256,
+        regional_reference_sha256=resources.regional_reference_sha256,
+    )
+
+
+#: The household columns the re-read reads, besides the copies' constituencies
+#: before they were placed: the place, the tenure, the home and its total, and
+#: the point the WAS chain's area home values kept.
+AREA_HOME_VALUES_REREAD_INPUTS = (
+    "region",
+    "tenure_type",
+    _CONSTITUENCY_COLUMN,
+    "main_residence_value",
+    "property_wealth",
+    SLICE_POINT_COLUMN,
+)
+#: The columns the re-read rewrites on a moved copy: its home and the property
+#: total that holds it.
+AREA_HOME_VALUES_REREAD_REWRITES = ("main_residence_value", "property_wealth")
+
+
+@dataclass(frozen=True)
+class UKAreaHomeValuesReread:
+    """Homes read again at the constituencies copies were placed in: every
+    row's main residence and property total, the rows read again, and the
+    digests of the two resources read. Nothing here prints in the repr but the
+    digests."""
+
+    value: np.ndarray = field(repr=False)
+    property_wealth: np.ndarray = field(repr=False)
+    reread: np.ndarray = field(repr=False)
+    knots_sha256: str
+    regional_reference_sha256: str
+
+
+def reread_area_home_values(
+    household: pd.DataFrame,
+    *,
+    rows: np.ndarray,
+    constituencies_before: np.ndarray,
+    factors: Mapping[str, float],
+    resources: UKAreaHomeValuesResources,
+) -> UKAreaHomeValuesReread:
+    """Read again the homes of the ``rows`` whose constituency changed.
+
+    ``rows`` are households a stage placed again after the regional property
+    uprating (the high-value support copies), ``constituencies_before`` every
+    household's constituency before that placement, and ``factors`` the
+    uprating's factors (:func:`~microcosm.build.uk_runtime.regional_uprating.regional_reference_factors`
+    on the kept draw, taken on the frame before the stage added rows). Each of
+    ``rows`` that is an England and Wales owner with a positive home and a
+    constituency other than its former one reads its new constituency's knots
+    at the point it kept (:data:`SLICE_POINT_COLUMN`), divided by its
+    region's factor as the area home values divide and multiplied back as the
+    regional uprating multiplies: the value a household of that slice point
+    holds there after both stages (microcosm#1815). Its property total moves
+    by the same amount, so it stays the sum of its parts. Every other row
+    keeps both columns bit for bit.
+
+    Refused, by name: a missing input column; inputs that do not align; a
+    placed row whose constituency is in England and Wales and whose FRS
+    region is not, or the reverse; a row read again whose point is not in the
+    unit interval, below one; a constituency without knots; and a value read
+    again that is not positive and finite.
+    """
+
+    missing = [
+        column
+        for column in AREA_HOME_VALUES_REREAD_INPUTS
+        if column not in household.columns
+    ]
+    if missing:
+        raise ValueError(
+            f"{_WHAT} read again need household {missing}, which the WAS stage "
+            "and the area stages write; the frame lacks them (microcosm#1815)."
+        )
+    rows = np.asarray(rows, dtype=bool)
+    before = np.asarray(constituencies_before, dtype=object).astype(str)
+    if rows.shape != (len(household),) or before.shape != (len(household),):
+        raise ValueError(
+            f"{_WHAT} read again take one flag and one former constituency per "
+            "household row."
+        )
+    region = household["region"].astype(str).to_numpy()
+    codes = np.asarray(household[_CONSTITUENCY_COLUMN].to_numpy(dtype=object)).astype(
+        str
+    )
+    value = household["main_residence_value"].to_numpy(dtype=float)
+    total = household["property_wealth"].to_numpy(dtype=float)
+    point = household[SLICE_POINT_COLUMN].to_numpy(dtype=float)
+    in_england_wales = np.isin(region, list(FRS_REGION_TO_KNOTS_REGION))
+    if not np.array_equal(rows & in_england_wales, rows & _england_wales(codes)):
+        raise ValueError(
+            f"{_WHAT} read again need each placed household's "
+            f"{_CONSTITUENCY_COLUMN!r} in its FRS region's nation: a copy is "
+            "placed in its parent's region (microcosm#931)."
+        )
+    reread = (
+        rows
+        & in_england_wales
+        & (codes != before)
+        & owner_mask(household["tenure_type"].to_numpy())
+        & (value > 0)
+    )
+    new_value = value.copy()
+    new_total = total.copy()
+    if reread.any():
+        moved_point = point[reread]
+        if (
+            not np.isfinite(moved_point).all()
+            or np.any(moved_point < 0)
+            or np.any(moved_point >= 1)
+        ):
+            raise ValueError(
+                f"{_WHAT} read again at {SLICE_POINT_COLUMN!r}, a point of the "
+                "unit interval, below one, on every row the WAS stage localised "
+                "(microcosm#1815)."
+            )
+        knot_value, _ = localise_main_residence_values(
+            u=moved_point,
+            constituency_code=codes[reread],
+            tenure_type=household["tenure_type"].to_numpy()[reread],
+            value=value[reread],
+            knots=resources.knots,
+        )
+        moved_region = region[reread]
+        every = np.ones(len(knot_value), dtype=bool)
+        uprated = quotients_the_uprating_returns(
+            knot_value, every, moved_region, factors, cap=resources.knots.cap
+        )
+        for name, factor in factors.items():
+            members = moved_region == name
+            # The product the regional uprating takes on a localised home.
+            uprated[members] = uprated[members] * factor
+        if not np.isfinite(uprated).all() or np.any(uprated <= 0):
+            raise ValueError(
+                f"{_WHAT} read again must be finite and positive (microcosm#1815)."
+            )
+        new_value[reread] = uprated
+        # The total keeps its other parts: what it held beside the former
+        # home, never below zero by a rounding, and the home read again.
+        new_total[reread] = np.maximum(total[reread] - value[reread], 0.0) + uprated
+    return UKAreaHomeValuesReread(
+        value=new_value,
+        property_wealth=new_total,
+        reread=reread,
         knots_sha256=resources.knots_sha256,
         regional_reference_sha256=resources.regional_reference_sha256,
     )
