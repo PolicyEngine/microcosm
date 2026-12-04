@@ -461,10 +461,10 @@ def test_each_slice_worker_reads_only_its_own_households_from_a_checked_file(
     monkeypatch,
 ) -> None:
     """A worker holds one household slice at a time, never the whole build, so
-    it fits the per-worker memory cap US certification plans for its
-    post-export workers (microcosm#1889). Each slice is read from a file the
-    parent wrote and recorded the SHA-256 of, and the files are removed once
-    the build is scored."""
+    what it holds does not grow with the build under the per-worker memory
+    cap US certification plans for its post-export workers (microcosm#1889).
+    Each slice is read from a file the parent wrote and recorded the SHA-256
+    of, and the files are removed once the build is scored."""
 
     module = _load_head_to_head_module()
     _patch_release_seams(module, monkeypatch)

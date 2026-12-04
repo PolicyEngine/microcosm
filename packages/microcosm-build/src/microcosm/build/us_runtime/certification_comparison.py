@@ -35,7 +35,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from microcosm.data.contract import US_NATIONAL_RELEASE_ID
 
@@ -69,7 +69,8 @@ US_CERTIFICATION_COMPARISON_DIRECTORY = "certification_comparison"
 _REGISTRY_YEAR = 2024
 #: How certification chose the comparison build: the release's current
 #: build, or a listed build named with ``--reference-build``.
-_SELECTIONS = frozenset({"current", "pinned"})
+ComparisonSelection = Literal["current", "pinned"]
+_SELECTIONS = frozenset(get_args(ComparisonSelection))
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ class USComparisonBuild:
     built_with_model_package: Mapping[str, str]
     built_with_core_package: Mapping[str, str]
     resolved_at: str
-    selection: Literal["current", "pinned"] = "current"
+    selection: ComparisonSelection = "current"
 
     def __post_init__(self) -> None:
         if self.selection not in _SELECTIONS:

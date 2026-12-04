@@ -89,13 +89,18 @@ A US national build and its certification are two steps (microcosm#1585 item
   adds or removes targets. It reports each build's weighted loss and how many
   targets each fits more closely.
   - **Where it runs.** On the shared worker pool with the post-export checks'
-    worker count, per-worker memory cap and replacement interval. Each worker
-    reads one household slice at a time from a file in the post-export batch
-    directory, never the whole build, so it fits that cap. With
+    worker count, per-worker memory cap and replacement interval. A worker
+    holds one household slice at a time, read from a file in the post-export
+    batch directory, never the whole build, and scores the targets of at most
+    one JCT tax-expenditure reform at a time, so it builds at most one
+    reformed tax-benefit system, as a post-export reform unit does. Workers
+    are handed certification's policyengine-us lock check, and certification
+    releases each build's frame once its slice files are written. No run has
+    measured a comparison worker's peak against the cap; a unit over it runs
+    once more in a new worker, then stops certification. With
     `MICROCOSM_POST_EXPORT_WORKERS=serial` the scoring tool's own command
-    scores it in a process of its own: every post-export pass ran in the
-    certifying process, and the tool's 20 GiB check reads its process's
-    lifetime peak.
+    scores it in a separate process, under the tool's 20 GiB check of that
+    process's own peak.
   - **The build it compares with** is the national release's current build
     when certification starts, or any listed build that is not withdrawn,
     named with `--reference-build <build>`, at either tier; never the build
@@ -532,10 +537,11 @@ one Microsimulation over the whole file.
   stops certification in every stage, the held-out reports included.
 - Certification's scorer keeps the files in a directory of its own inside
   `post_export_batches/` in the build's `--out`: about as much disk as the
-  export H5 itself, until the scorer closes. Placing a build for
-  certification removes the scorer directories a killed attempt left there
-  and keeps anything else, so two certifications of one `--out` must not run
-  at once.
+  export H5 itself, until the scorer closes. The comparison later keeps each
+  build's household slice files in a directory of its own there, while that
+  build is scored. Placing a build for certification removes the directories
+  a killed attempt left there and keeps anything else, so two certifications
+  of one `--out` must not run at once.
 - It refuses a file whose group units do not each nest in one household, or
   whose batches do not partition every entity, before any engine exists.
 - Batches hold at most `--maximum-microsim-batch-size` households (default

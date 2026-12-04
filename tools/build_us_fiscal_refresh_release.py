@@ -6250,9 +6250,11 @@ def _post_export_consumers(
 
 #: The directory in a build's ``--out`` in which certification's post-export
 #: scorer makes its own directory for its household batch files while it
-#: scores. The scorer removes its directory, and this one once empty if it
-#: made it, when it closes or is freed; placing a build for certification
-#: removes the scorer directories an attempt that was killed left there
+#: scores, and the comparison's scoring one for each build's household slice
+#: files while that build is scored. Each removes its directory, and this one
+#: once empty if it made it, when it finishes or stops (the post-export scorer
+#: also when it is freed); placing a build for certification removes the
+#: directories an attempt that was killed left there
 #: (``_place_build_for_certification``).
 US_POST_EXPORT_BATCH_DIRECTORY = "post_export_batches"
 
@@ -6321,9 +6323,14 @@ class _PostExportBatchFiles(Sequence):
     index, values, weights and strata, so every batch scores the values the
     in-memory batch did. The head-to-head scoring tool
     (``tools/score_us_release_head_to_head.py``) writes its workers'
-    household slices the same way. (A plain class, for the reason
+    household slices the same way, with a subclass whose refusals name a
+    household slice file. (A plain class, for the reason
     :class:`_PostExportScoringPlan` gives.)
     """
+
+    #: What a refusal calls a file, and what the file holds.
+    file_description = "Post-export batch file"
+    unit_description = "batch"
 
     def __init__(self, directory: Path, batch_frames: Iterable[Frame]) -> None:
         self.directory = Path(directory)
@@ -6371,14 +6378,15 @@ class _PostExportBatchFiles(Sequence):
             payload = path.read_bytes()
         except OSError as error:
             raise PostExportBatchFileError(
-                f"Post-export batch file {path} cannot be read ({error}); the "
-                "batch is refused."
+                f"{self.file_description} {path} cannot be read ({error}); the "
+                f"{self.unit_description} is refused."
             ) from error
         observed = hashlib.sha256(payload).hexdigest()
         if observed != sha256:
             raise PostExportBatchFileError(
-                f"Post-export batch file {path} has SHA-256 {observed}, not the "
-                f"{sha256} the scorer wrote; the batch is refused."
+                f"{self.file_description} {path} has SHA-256 {observed}, not the "
+                f"{sha256} the scorer wrote; the {self.unit_description} is "
+                "refused."
             )
         return pickle.loads(payload)
 
@@ -17066,8 +17074,9 @@ def _place_build_for_certification(record: _USBuildRecord, release_dir: Path) ->
     #568 weight evidence is never copied: the H5 carries the weights. A
     rerun after a failed certification first removes every file this
     certification would copy or write, so none of an earlier attempt's
-    survives, and the post-export batch files of an attempt that was killed
-    before its scorer could remove them. (Two certifications of one ``--out``
+    survives, and the post-export batch files and comparison slice files of
+    an attempt that was killed before it could remove them. (Two
+    certifications of one ``--out``
     at once are not supported: each removes the other's files.)
     """
 
@@ -22067,10 +22076,12 @@ def _score_against_comparison_build(
     (:data:`US_CERTIFICATION_COMPARISON_DIRECTORY`). With
     ``post_export_pooling`` it scores here, on the shared worker pool with
     the post-export checks' settings: each worker reads one household slice
-    at a time from a file in the post-export batch directory, so it fits
-    their per-worker memory cap. Without it, the post-export passes all ran
-    in this process, whose lifetime peak the scoring tool's 20 GiB check
-    reads, so the tool's own command scores in a process of its own. A
+    at a time from a file in the post-export batch directory and scores the
+    targets of at most one JCT tax-expenditure reform at a time, as a
+    post-export reform unit does, though no run has measured a comparison
+    worker's peak against their per-worker memory cap. Without it, the tool's
+    own command scores in a separate process, under the tool's 20 GiB check
+    of that process's own peak. A
     rerun reuses a kept scorecard that scored the same two H5s, feed,
     crosswalk and target options at this commit. The scorecard is copied
     into the release directory, which the release manifest declares, and
