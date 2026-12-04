@@ -1361,10 +1361,19 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--frozen-target-surface-sha256",
+        "--frozen-target-names-sha256",
         help=(
-            "Expected target-surface SHA-256 embedded in the pinned "
-            "incumbent diagnostics. Required for an exact-k ladder release."
+            "Expected target_surface.names_sha256 (the target names, in "
+            "order) of the pinned incumbent diagnostics and of this build. "
+            "Required for an exact-k ladder release."
+        ),
+    )
+    parser.add_argument(
+        "--frozen-target-values-sha256",
+        help=(
+            "Expected target_surface.values_sha256 (each target name with its "
+            "value) of the pinned incumbent diagnostics and of this build. "
+            "Required for an exact-k ladder release."
         ),
     )
     parser.add_argument(
@@ -2185,15 +2194,15 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 args.incumbent_diagnostics_sha256,
             ),
             (
-                "--frozen-target-surface-sha256",
-                args.frozen_target_surface_sha256,
+                "--frozen-target-names-sha256",
+                args.frozen_target_names_sha256,
+            ),
+            (
+                "--frozen-target-values-sha256",
+                args.frozen_target_values_sha256,
             ),
         ):
-            if (
-                value is None
-                or len(value) != 64
-                or any(character not in "0123456789abcdef" for character in value)
-            ):
+            if value is None or _LOWERCASE_SHA256.fullmatch(value) is None:
                 parser.error(
                     f"{flag} must be exactly 64 lowercase hexadecimal characters."
                 )
@@ -4861,34 +4870,112 @@ def _load_incumbent_diagnostics(
     )
 
 
+#: The ``target_surface`` hashes that checks comparing two builds compare: the
+#: target names in order, and each name with its target value. The full
+#: ``sha256`` also covers each target's period, entity, selectors, source,
+#: metadata and compiled value, which may change while names and values stay
+#: equal (decision 1.1 · 1, as amended on 2026-11-17), so no check compares it.
+_COMPARED_TARGET_SET_HASHES = ("names_sha256", "values_sha256")
+_LOWERCASE_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _compared_target_set_hashes(
+    target_surface: Mapping[str, object], *, owner: str
+) -> dict[str, str]:
+    """A ``target_surface`` block's name and value hashes, refused if absent."""
+    hashes: dict[str, str] = {}
+    for field in _COMPARED_TARGET_SET_HASHES:
+        value = target_surface.get(field)
+        if not isinstance(value, str) or _LOWERCASE_SHA256.fullmatch(value) is None:
+            raise ValueError(
+                f"{owner}: target_surface.{field} must be 64 lowercase "
+                f"hexadecimal characters, got {value!r}."
+            )
+        hashes[field] = value
+    return hashes
+
+
+def _target_set_hash_differences(
+    first: Mapping[str, str],
+    second: Mapping[str, str],
+    *,
+    first_label: str,
+    second_label: str,
+) -> list[str]:
+    """One ``"<hash> differs: <first_label> <value>, <second_label> <value>"``
+    entry for each compared hash whose two values differ."""
+    return [
+        f"{field} differs: {first_label} {first[field]}, {second_label} {second[field]}"
+        for field in _COMPARED_TARGET_SET_HASHES
+        if first[field] != second[field]
+    ]
+
+
 def _assert_incumbent_target_surface_matches(
     current_target_surface: Mapping[str, object],
     incumbent_payload: Mapping[str, object],
     *,
     path: Path,
 ) -> None:
+    """Refuse incumbent diagnostics whose target names or values differ."""
     incumbent_surface = incumbent_payload.get("target_surface")
     if not isinstance(incumbent_surface, Mapping):
         raise ValueError(
             f"{path} cannot be used as incumbent diagnostics because it has no "
-            "target_surface fingerprint."
+            "target_surface block."
         )
-    current_sha = current_target_surface.get("sha256")
-    incumbent_sha = incumbent_surface.get("sha256")
-    if not isinstance(current_sha, str) or not isinstance(incumbent_sha, str):
-        raise ValueError(
-            f"{path} cannot be used as incumbent diagnostics because its "
-            "target_surface SHA is missing or invalid."
-        )
-    if current_sha != incumbent_sha:
+    incumbent_hashes = _compared_target_set_hashes(
+        incumbent_surface,
+        owner=f"{path} cannot be used as incumbent diagnostics",
+    )
+    current_hashes = _compared_target_set_hashes(
+        current_target_surface, owner="The current build's target set"
+    )
+    differences = _target_set_hash_differences(
+        current_hashes,
+        incumbent_hashes,
+        first_label="current",
+        second_label="incumbent",
+    )
+    if differences:
         raise RuntimeError(
-            "Incumbent diagnostics target surface mismatch: "
-            f"current sha256={current_sha} "
-            f"n_targets={current_target_surface.get('n_targets')}; "
-            f"incumbent sha256={incumbent_sha} "
-            f"n_targets={incumbent_surface.get('n_targets')} "
-            f"path={path}. Score the incumbent on the current target surface "
-            "before using it for release gates."
+            "Incumbent diagnostics target names or values differ from the "
+            f"current build's: {'; '.join(differences)}; "
+            f"n_targets current {current_target_surface.get('n_targets')}, "
+            f"incumbent {incumbent_surface.get('n_targets')}; path={path}. "
+            "Score the incumbent on the current targets before using it for "
+            "release gates."
+        )
+
+
+def _assert_exact_k_target_names_and_values_match(
+    current_target_surface: Mapping[str, object],
+    *,
+    recorded_names_sha256: str,
+    recorded_values_sha256: str,
+) -> None:
+    """Refuse an exact-k build whose target names or values differ from the
+    fingerprint its run recorded (--frozen-target-names-sha256 and
+    --frozen-target-values-sha256)."""
+    current_hashes = _compared_target_set_hashes(
+        current_target_surface, owner="The exact-k build's target set"
+    )
+    differences = _target_set_hash_differences(
+        current_hashes,
+        {
+            "names_sha256": recorded_names_sha256,
+            "values_sha256": recorded_values_sha256,
+        },
+        first_label="current",
+        second_label="recorded",
+    )
+    if differences:
+        raise ValueError(
+            "Exact-k target names or values do not match the recorded "
+            "fingerprint (--frozen-target-names-sha256, "
+            f"--frozen-target-values-sha256): {'; '.join(differences)}. Build "
+            "from the target ledger the fingerprint was recorded from, or record "
+            "it again from incumbent diagnostics scored on the current targets."
         )
 
 
@@ -13240,7 +13327,8 @@ def _exact_k_frozen_register_fit_gate(
 
     The comparison re-scores both artifacts from their per-target rows with
     the same capped, concept-budget-weighted loss used by the release solve.
-    Target-surface fingerprint equality is checked before this gate is called;
+    The target names and values hashes are compared with the recorded
+    fingerprint and the incumbent's before this gate is called;
     exact row-set, value, and loss-vector checks here make that binding
     executable rather than trusting summary scalars from the incumbent file.
     """
@@ -15568,6 +15656,12 @@ def _exact_k_ladder_manifest_payload(
         pool_receipt["worker_execution_authentication"] = dict(
             worker_execution_authentication
         )
+    # The exact-k fingerprint: the target names and values, which stay equal
+    # while the full target-set hash may change. A target set without them is
+    # refused rather than recorded as null.
+    target_set_fingerprint = _compared_target_set_hashes(
+        target_surface, owner="The exact-k build's target set"
+    )
     payload = exact_k_ladder_manifest_payload(
         outcome,
         k=int(args.exact_k),
@@ -15581,7 +15675,8 @@ def _exact_k_ladder_manifest_payload(
         },
         frozen_target_register={
             "ledger_artifact": dict(ledger_artifact),
-            "target_surface_sha256": target_surface.get("sha256"),
+            "target_names_sha256": target_set_fingerprint["names_sha256"],
+            "target_values_sha256": target_set_fingerprint["values_sha256"],
             "target_loss_basis": dict(target_loss_basis),
             "incumbent_diagnostics_sha256": incumbent_diagnostics_sha256,
             "incumbent_fit": {
@@ -22029,15 +22124,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
         if args.incumbent_diagnostics is not None:
             current_target_surface = target_surface_payload(result)
-            if (
-                args.exact_k is not None
-                and current_target_surface.get("sha256")
-                != args.frozen_target_surface_sha256
-            ):
-                raise ValueError(
-                    "Exact-k target surface does not match the frozen register: "
-                    f"got {current_target_surface.get('sha256')}, expected "
-                    f"{args.frozen_target_surface_sha256}."
+            if args.exact_k is not None:
+                _assert_exact_k_target_names_and_values_match(
+                    current_target_surface,
+                    recorded_names_sha256=args.frozen_target_names_sha256,
+                    recorded_values_sha256=args.frozen_target_values_sha256,
                 )
             _assert_incumbent_target_surface_matches(
                 current_target_surface,

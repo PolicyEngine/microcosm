@@ -381,7 +381,8 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
-            "spec_sha256": '322b5c6511b9d977becfcfbd33c37a17d6b04a246baeaafd00daa6742647483d',
+            # microcosm#1883's two exact-k target-set inputs move it again.
+            "spec_sha256": "dd37c1d14e008a52405b8b051005ff47fbc4d143b5ac0d9df8769760a1862b2e",
         },
     }
 
