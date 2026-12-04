@@ -1456,13 +1456,17 @@ def _finish_reviewed_null_fills(
 class MaterializedSurface:
     """The sparse admin surface one engine pass produced."""
 
-    def __init__(self, matrix, compiled_specs, chunk_stats, carrier_check) -> None:
+    def __init__(
+        self, matrix, compiled_specs, chunk_stats, carrier_check, workers=None
+    ) -> None:
         #: (compiled specs x households) CSR, float32 data, declared order.
         self.matrix = matrix
         self.compiled_specs = compiled_specs
         self.chunk_stats = chunk_stats
         #: Direct-vs-carrier evidence from the first chunk (district rows).
         self.carrier_check = carrier_check
+        #: Placeholder: how the chunks ran.
+        self.workers = workers
 
     @property
     def names(self) -> list[str]:
@@ -1563,6 +1567,9 @@ def materialize_chunked(
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
+    workers=None,
+    chunk_directory: Path | None = None,
+    worker_setup=None,
 ) -> MaterializedSurface:
     """Household-chunked production materialization into a sparse matrix.
 
@@ -1787,6 +1794,26 @@ def materialize_chunked(
     if len(keep) != plan.n_rows:
         matrix = sparse_rows(matrix, keep)
     return MaterializedSurface(matrix, compiled_specs, chunk_stats, carrier_check)
+
+
+def frame_for_later_steps(frame):
+    """Placeholder: the frame unchanged."""
+
+    return frame
+
+
+@contextmanager
+def prepare_materialize_chunks(base_frame, specs, **options):
+    """Placeholder: ``materialize_chunked`` run serially."""
+
+    from types import SimpleNamespace
+
+    for name in ("workers", "chunk_directory", "worker_setup"):
+        options.pop(name, None)
+    yield SimpleNamespace(
+        frame_after_chunks=frame_for_later_steps,
+        materialize=lambda: materialize_chunked(base_frame, specs, **options),
+    )
 
 
 def sparse_rows(matrix, rows):
@@ -2955,6 +2982,16 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
         )
 
 
+def _local_materialize_workers(args):
+    """Placeholder: a serial plan."""
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        plan_local_materialize_workers,
+    )
+
+    return plan_local_materialize_workers(batch_size=args.batch)
+
+
 def do_materialize(args) -> None:
     from scipy import sparse
 
@@ -3049,7 +3086,7 @@ def do_materialize(args) -> None:
     # fixed number of same-PUMA households before any measure is built; the
     # frame returned carries their rewritten county columns.
     frame = county_surface.check_support(frame, populations, args)
-    materialized = materialize_chunked(
+    with prepare_materialize_chunks(
         frame,
         registry.specs,
         hh_chunk=args.hh_chunk,
@@ -3058,7 +3095,12 @@ def do_materialize(args) -> None:
         dropped_manifest_path=args.checkpoint_dir / "held_back_columns.json",
         summary_path=summary_path,
         fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
-    )
+        workers=_local_materialize_workers(args),
+        chunk_directory=args.checkpoint_dir / "materialize_chunks",
+    ) as chunks:
+        frame = chunks.frame_after_chunks(frame)
+        gc.collect()
+        materialized = chunks.materialize()
     admin_matrix = materialized.matrix
     compiled_specs = materialized.compiled_specs
     chunk_stats = materialized.chunk_stats
