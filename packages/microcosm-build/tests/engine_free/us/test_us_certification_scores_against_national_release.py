@@ -238,6 +238,14 @@ def test_preparing_checks_the_feed_and_crosswalk_and_downloads_the_build(
         )
 
     monkeypatch.setattr(builder, "resolve_us_comparison_build", resolve)
+    # The downloaded H5 predates the crosswalk provenance attributes.
+    read_provenance: list[Path] = []
+
+    def provenance(h5_path):
+        read_provenance.append(Path(h5_path))
+        return {}
+
+    monkeypatch.setattr(builder, "_read_cd_vintage_support_provenance", provenance)
     certification = _certification(builder, tmp_path, reference_build=EARLIER_BUILD)
 
     prepared = builder._prepare_certification_comparison(record, certification)
@@ -249,16 +257,17 @@ def test_preparing_checks_the_feed_and_crosswalk_and_downloads_the_build(
             "build": EARLIER_BUILD,
         }
     ]
+    assert read_provenance == [downloaded]
     assert prepared.dataset == downloaded
     assert prepared.ledger_facts == Path(record.ledger_facts_path)
     assert prepared.crosswalk == tmp_path / "crosswalk.csv"
     # The build's target-period options; the scoring tool takes no option
     # that adds or removes targets, so --scf-education-debt has none here.
-    assert prepared.settings == {
-        "age_targets": True,
-        "allow_unaged_dollar_targets": False,
-        "maximum_microsim_batch_size": 2000,
-    }
+    assert (
+        prepared.age_targets,
+        prepared.allow_unaged_dollar_targets,
+        prepared.maximum_microsim_batch_size,
+    ) == (True, False, 2000)
 
     # --ledger-facts replaces the recorded path, held to the same digest.
     moved = tmp_path / "moved.jsonl"
@@ -278,8 +287,55 @@ def test_preparing_checks_the_feed_and_crosswalk_and_downloads_the_build(
         builder._prepare_certification_comparison(record, certification)
 
 
+def _crosswalk_provenance(builder, crosswalk_sha256: str) -> dict:
+    """What a national build's H5 says of the crosswalk it was built with."""
+
+    return {
+        builder.CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR: crosswalk_sha256,
+        builder.CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR: (
+            builder.CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE
+        ),
+        "household_congressional_district_geoid": {
+            "exists": True,
+            "positive_unique_count": 3,
+        },
+    }
+
+
+def test_a_comparison_build_with_another_crosswalk_is_refused_before_scoring(
+    builder, tmp_path: Path, monkeypatch
+) -> None:
+    """The scoring tool refuses an H5 whose crosswalk provenance differs from
+    the registry's crosswalk; preparation reads the same attributes, so the
+    refusal comes before the post-export checks rather than after them."""
+
+    record = _record(tmp_path, facts=b"facts", crosswalk=b"crosswalk")
+    downloaded = tmp_path / "downloaded.h5"
+    monkeypatch.setattr(
+        builder,
+        "resolve_us_comparison_build",
+        lambda **_options: (downloaded, _comparison_build(builder)),
+    )
+    certification = _certification(builder, tmp_path)
+    monkeypatch.setattr(
+        builder,
+        "_read_cd_vintage_support_provenance",
+        lambda h5_path: _crosswalk_provenance(builder, sha256_of(b"crosswalk")),
+    )
+    assert builder._prepare_certification_comparison(record, certification).dataset == (
+        downloaded
+    )
+
+    monkeypatch.setattr(
+        builder,
+        "_read_cd_vintage_support_provenance",
+        lambda h5_path: _crosswalk_provenance(builder, sha256_of(b"another crosswalk")),
+    )
+    with pytest.raises(ValueError, match="crosswalk provenance mismatch"):
+        builder._prepare_certification_comparison(record, certification)
+
+
 def test_the_comparison_runs_on_certifications_pool_settings(builder) -> None:
-    assert builder._comparison_worker_options(None) == {"workers": 1}
     pooling = SimpleNamespace(
         settings=WorkerPoolSettings(
             workers=5, memory_cap_bytes=8 * 2**30, max_units_per_worker=40
@@ -318,12 +374,17 @@ def _prepared(builder, tmp_path: Path, record):
         dataset=tmp_path / "downloaded.h5",
         ledger_facts=Path(record.ledger_facts_path),
         crosswalk=tmp_path / "crosswalk.csv",
-        settings={
-            "age_targets": True,
-            "allow_unaged_dollar_targets": False,
-            "maximum_microsim_batch_size": 2000,
-        },
+        age_targets=True,
+        allow_unaged_dollar_targets=False,
+        maximum_microsim_batch_size=2000,
     )
+
+
+_POOLING = SimpleNamespace(
+    settings=WorkerPoolSettings(
+        workers=3, memory_cap_bytes=6 * 2**30, max_units_per_worker=10
+    )
+)
 
 
 def _matching_scorecard(**changes) -> dict:
@@ -346,11 +407,7 @@ def test_the_scorecard_is_kept_reused_and_recorded_in_both_manifests(
     comparison = _prepared(builder, tmp_path, record)
     scorer = _FakeScorer(_matching_scorecard())
     monkeypatch.setattr(builder, "_head_to_head_scorer", lambda: scorer)
-    pooling = SimpleNamespace(
-        settings=WorkerPoolSettings(
-            workers=3, memory_cap_bytes=6 * 2**30, max_units_per_worker=10
-        )
-    )
+    pooling = _POOLING
     stages: list[str] = []
     telemetry = SimpleNamespace(stage=lambda name, **details: stages.append(name))
 
@@ -378,6 +435,9 @@ def test_the_scorecard_is_kept_reused_and_recorded_in_both_manifests(
             "workers": 3,
             "worker_max_slices": 10,
             "worker_memory_cap_bytes": 6 * 2**30,
+            # The post-export batch directory, which certification clears of
+            # a killed attempt's files before it places the build.
+            "slice_batch_parent": record.release_root / "post_export_batches",
         }
     ]
     kept = (
@@ -428,13 +488,101 @@ def test_a_scorecard_of_other_inputs_stops_certification(
             record,
             _prepared(builder, tmp_path, record),
             certification=certification,
-            post_export_pooling=None,
+            post_export_pooling=_POOLING,
             telemetry=None,
         )
-    assert scorer.calls[0]["workers"] == 1
+    assert len(scorer.calls) == 1
     assert not (certification.release_dir / "us_certification_comparison.json").exists()
 
 
-def test_both_manifests_declare_the_scorecard(builder) -> None:
+def test_serial_certification_scores_in_a_child_process_of_its_own(
+    builder, tmp_path: Path, monkeypatch
+) -> None:
+    """With MICROCOSM_POST_EXPORT_WORKERS=serial every post-export pass ran in
+    the certifying process, whose lifetime peak the scoring tool's 20 GiB
+    check reads; the scoring tool's own command, in a new process, reads
+    only its own."""
+
+    record = _record(tmp_path, facts=b"facts", crosswalk=b"crosswalk")
+    certification = _certification(builder, tmp_path)
+    comparison = _prepared(builder, tmp_path, record)
+
+    class InProcessScoringRefused:
+        def score_head_to_head(self, **options):
+            raise AssertionError("serial certification scored in its own process")
+
+    monkeypatch.setattr(builder, "_head_to_head_scorer", InProcessScoringRefused)
+    commands: list[list[str]] = []
+    child_payload = {"scorecard": _matching_scorecard(), "returncode": 0}
+
+    def run(command, **options):
+        commands.append(list(command))
+        out_prefix = Path(command[command.index("--out-prefix") + 1])
+        out_prefix.parent.mkdir(parents=True, exist_ok=True)
+        out_prefix.with_suffix(".json").write_text(
+            json.dumps(child_payload["scorecard"])
+        )
+        out_prefix.with_suffix(".md").write_text("# scorecard\n")
+        return SimpleNamespace(returncode=child_payload["returncode"])
+
+    monkeypatch.setattr(builder.subprocess, "run", run)
+
+    def score():
+        return builder._score_against_comparison_build(
+            record,
+            comparison,
+            certification=certification,
+            post_export_pooling=None,
+            telemetry=None,
+        )
+
+    block = score()
+
+    kept = record.release_root / "certification_comparison"
+    assert commands == [
+        [
+            builder.sys.executable,
+            str(
+                Path(builder.__file__).resolve().parent
+                / "score_us_release_head_to_head.py"
+            ),
+            "--incumbent",
+            str(tmp_path / "downloaded.h5"),
+            "--candidate",
+            str(record.artifact_root / DATASET_FILENAME),
+            "--ledger-facts",
+            record.ledger_facts_path,
+            "--congressional-district-vintage-crosswalk",
+            str(tmp_path / "crosswalk.csv"),
+            "--age-targets",
+            "--no-allow-unaged-dollar-targets",
+            "--maximum-microsim-batch-size",
+            "2000",
+            "--out-prefix",
+            str(kept / "us_certification_comparison"),
+        ]
+    ]
+    copied = certification.release_dir / "us_certification_comparison.json"
+    assert (
+        copied.read_bytes() == (kept / "us_certification_comparison.json").read_bytes()
+    )
+    assert block["summary"] == SCORECARD_SUMMARY
+
+    # A child that scored other inputs, or failed, stops certification.
+    copied.unlink()
+    (kept / "us_certification_comparison.json").unlink()
+    child_payload["scorecard"] = scorecard()
+    with pytest.raises(RuntimeError, match="scored other inputs than certification"):
+        score()
+    child_payload.update(scorecard=_matching_scorecard(), returncode=1)
+    with pytest.raises(RuntimeError, match="exited with code 1"):
+        score()
+    assert not copied.exists()
+
+
+def test_the_release_manifest_declares_the_scorecard(builder) -> None:
+    """The release manifest lists it among its artifacts; the build manifest,
+    which has no artifact list, names it in its certification block."""
+
     source = inspect.getsource(builder._build_manifests)
     assert '"us_certification_comparison": _artifact_entry(' in source

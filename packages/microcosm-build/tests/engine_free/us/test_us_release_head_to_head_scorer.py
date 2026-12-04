@@ -32,6 +32,7 @@ def test_head_to_head_signature_has_no_target_membership_switches() -> None:
         "workers",
         "worker_max_slices",
         "worker_memory_cap_bytes",
+        "slice_batch_parent",
         "candidate_manifest_sha256",
         "candidate_worker_identity_attestation",
     }
@@ -80,7 +81,9 @@ def test_each_slice_worker_runs_under_the_memory_cap_it_is_given(
     ) == (3, 4, 6 * 2**30)
 
 
-def test_the_memory_cap_reaches_each_builds_scoring(monkeypatch, tmp_path) -> None:
+def test_the_memory_cap_and_slice_directory_reach_each_builds_scoring(
+    monkeypatch, tmp_path
+) -> None:
     module = _load_head_to_head_module()
     scored: list[dict] = []
     monkeypatch.setattr(module, "load_artifact", lambda path, **_: SimpleNamespace())
@@ -106,12 +109,114 @@ def test_the_memory_cap_reaches_each_builds_scoring(monkeypatch, tmp_path) -> No
         ledger_facts=tmp_path / "facts.jsonl",
         workers=2,
         worker_memory_cap_bytes=8 * 2**30,
+        slice_batch_parent=tmp_path / "batches",
     )
 
     assert [
-        (options["artifact_name"], options.get("worker_memory_cap_bytes"))
+        (
+            options["artifact_name"],
+            options.get("worker_memory_cap_bytes"),
+            options.get("slice_batch_parent"),
+        )
         for options in scored
-    ] == [("incumbent", 8 * 2**30), ("candidate", 8 * 2**30)]
+    ] == [
+        ("incumbent", 8 * 2**30, tmp_path / "batches"),
+        ("candidate", 8 * 2**30, tmp_path / "batches"),
+    ]
+
+
+def test_each_slice_worker_reads_only_its_own_households_from_a_checked_file(
+    monkeypatch,
+) -> None:
+    """A worker holds one household slice at a time, never the whole build, so
+    it fits the per-worker memory cap US certification plans for its
+    post-export workers (microcosm#1889). Each slice is read from a file the
+    parent wrote and recorded the SHA-256 of, and the files are removed once
+    the build is scored."""
+
+    module = _load_head_to_head_module()
+    _patch_release_seams(module, monkeypatch)
+    monkeypatch.setattr(module, "MATERIALIZE_SCORE_CHUNK_SPECS", 1)
+    frame = _three_household_fixture_artifact(
+        module, sha256="a" * 64, measure_values=(100.0, 300.0)
+    ).frame
+    yardstick = _fixture_yardstick(module)
+    specs = yardstick.registry.specs
+    start_up_arguments: list[tuple] = []
+    scored_households: list[list[int]] = []
+    score_slice = module._score_household_slice
+
+    def record_slice(slice_frame, chunk_specs, positions, **options):
+        scored_households.append(
+            slice_frame.table("household")["household_id"].tolist()
+        )
+        return score_slice(slice_frame, chunk_specs, positions, **options)
+
+    class InProcessPool:
+        """The shared worker pool's interface, running each unit here, so the
+        test sees what a worker is given when it starts and for each unit."""
+
+        def __init__(
+            self, settings, *, initializer, initargs, unit_function, describe_unit
+        ) -> None:
+            start_up_arguments.append(initargs)
+            self.state = initializer(*initargs)
+            self.unit_function = unit_function
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exception) -> bool:
+            return False
+
+        def map(self, units):
+            return (self.unit_function(self.state, unit) for unit in list(units))
+
+        def report(self):
+            return SimpleNamespace(failed_attempts=())
+
+    monkeypatch.setattr(module, "WorkerPool", InProcessPool)
+    monkeypatch.setattr(module, "_score_household_slice", record_slice)
+
+    parallel = list(
+        module._score_chunks_parallel(
+            frame,
+            specs,
+            loss_weights=yardstick.loss_weights,
+            artifact_name="fixture",
+            maximum_microsim_batch_size=2,
+            workers=2,
+            worker_max_slices=2,
+            worker_memory_cap_bytes=6 * 2**30,
+        )
+    )
+
+    [arguments] = start_up_arguments
+    assert not any(isinstance(argument, Frame) for argument in arguments)
+    # Two chunks of one spec, each over the slices [1, 2] and [3].
+    assert scored_households == [[1, 2], [3], [1, 2], [3]]
+    slice_files = arguments[0]
+    assert [Path(path).name for path, _ in slice_files] == [
+        "batch-00000.pickle",
+        "batch-00001.pickle",
+    ]
+    assert not any(Path(path).exists() for path, _ in slice_files)
+    for chunk_index, chunk in enumerate(parallel):
+        sequential = module._score_chunk_household_sliced(
+            frame,
+            specs[chunk_index : chunk_index + 1],
+            chunk_loss_weights=yardstick.loss_weights[chunk_index : chunk_index + 1],
+            artifact_name="fixture",
+            chunk_label=f"chunk {chunk_index + 1}/2",
+            maximum_microsim_batch_size=2,
+        )
+        for field in ("estimates", "targets", "scales"):
+            assert np.array_equal(
+                getattr(chunk, field).view(np.uint64),
+                getattr(sequential, field).view(np.uint64),
+            )
+        for field in ("diagnostic_names", "scored_contract", "compilation"):
+            assert getattr(chunk, field) == getattr(sequential, field)
 
 
 def test_parallel_scoring_runs_on_the_shared_worker_pool() -> None:
@@ -426,7 +531,7 @@ def test_worker_max_slices_must_be_positive(worker_max_slices) -> None:
         )
 
 
-def test_worker_full_household_slice_matches_sequential(monkeypatch) -> None:
+def test_worker_full_household_slice_matches_sequential(monkeypatch, tmp_path) -> None:
     module = _load_head_to_head_module()
     _patch_release_seams(module, monkeypatch)
     frame = _tiny_frame(measure_values=(100.0, 300.0))
@@ -442,8 +547,15 @@ def test_worker_full_household_slice_matches_sequential(monkeypatch) -> None:
     monkeypatch.setattr(
         module.release, "_materialize_target_frame", assert_full_slice_guard
     )
+    # A worker reads its slice from the file the parent wrote for it.
+    slice_files = module.release._PostExportBatchFiles(tmp_path, [frame]).files
     state = module._initialize_slice_worker(
-        frame, yardstick.registry.specs, yardstick.loss_weights, "fixture", 2, None
+        slice_files,
+        yardstick.registry.specs,
+        yardstick.loss_weights,
+        "fixture",
+        2,
+        None,
     )
     worker_result = module._score_slice_worker(state, (0, 0))
     parallel = module._reduce_scored_slices(

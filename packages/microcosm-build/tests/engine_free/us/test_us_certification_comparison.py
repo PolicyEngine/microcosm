@@ -46,6 +46,8 @@ def national(tmp_path: Path, monkeypatch) -> NationalRelease:
 
     release = NationalRelease(tmp_path)
     monkeypatch.setattr(loader, "download_certified", release.download_certified)
+    for variable in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
+        monkeypatch.delenv(variable, raising=False)
     return release
 
 
@@ -124,6 +126,28 @@ def test_a_release_with_no_current_build_says_how_to_name_one(national) -> None:
     assert message.endswith("Name a listed build to compare with by --reference-build.")
     # A named build still compares.
     assert _resolve(national, build=EARLIER_BUILD)[1].selection == "pinned"
+
+
+@pytest.mark.parametrize("build", [None, EARLIER_BUILD], ids=["current", "pinned"])
+def test_offline_mode_is_refused_before_anything_is_read(
+    national, monkeypatch, build
+) -> None:
+    """A cached releases.json can name a build that is no longer current, or
+    miss a withdrawal, so certification compares only with what the Hub says
+    now, as the UK reference resolver does."""
+
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+
+    with pytest.raises(RuntimeError) as refused:
+        _resolve(national, build=build)
+
+    assert str(refused.value) == (
+        "Certification compares the build with a build of "
+        f"{US_COMPARISON_RELEASE_ID}, which only the Hub's releases.json can "
+        "name, and HF_HUB_OFFLINE is set; unset it to certify."
+    )
+    assert national.downloads == []
+    assert national.hub_reads == []
 
 
 @pytest.mark.parametrize(
