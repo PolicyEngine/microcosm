@@ -14,8 +14,9 @@ nonzero values and the household positions they sit at.
 * Each row is its column without its zeros. Values are read as the calibration
   kernel reads a column (``to_numpy(dtype=float64)``), and a position is kept
   exactly when ``np.flatnonzero`` keeps it in the kernel's own matrix: +0.0
-  and -0.0 are left out, NaN and infinite values are kept. Which targets a
-  non-finite value excludes from a solve stays the kernel's decision.
+  and -0.0 are left out, NaN and infinite values are kept, so
+  ``build_constraint_matrix`` still skips or refuses a target whose column
+  holds a NaN or infinite value, as it does today.
 * Values are float64, as the kernel's matrix holds them; the solver converts
   its copy to float32 itself.
 * Column indices and row offsets are int32, cast explicitly (scipy keeps int64
@@ -24,8 +25,8 @@ nonzero values and the household positions they sit at.
   column, which :attr:`TargetRows.household_ids` holds.
 
 :class:`TargetRowAssembler` collects the rows while target compilation runs,
-one household batch at a time and then one whole row per JCT reform, so no
-full-length column needs to exist. :func:`target_rows_from_household_columns`
+one household batch at a time and then one whole row per JCT reform.
+:func:`target_rows_from_household_columns`
 builds the same rows from columns that already exist, such as a cached target
 frame's. :func:`constraint_matrix_for_targets` returns the rows of a list of
 targets in that list's order, each looked up by its measure, as the kernel
@@ -87,7 +88,8 @@ class TargetRows:
     Raises:
         TypeError: If the matrix is not a CSR array of those types.
         ValueError: If names repeat, the shape disagrees with the names or the
-            household IDs, or a row's indices do not ascend.
+            household IDs, the row offsets decrease, an index lies outside the
+            households, or a row's indices do not ascend.
     """
 
     names: tuple[str, ...]
@@ -123,6 +125,21 @@ class TargetRows:
             if name in positions:
                 raise ValueError(f"Target row {name!r} is stored twice.")
             positions[name] = position
+        offsets = matrix.indptr
+        if offsets[0] != 0 or offsets[-1] != len(matrix.indices):
+            raise ValueError(
+                "Target row offsets must start at 0 and end at the number of "
+                "stored values."
+            )
+        if (np.diff(offsets) < 0).any():
+            raise ValueError("Target row offsets must never decrease.")
+        if len(matrix.indices) and (
+            matrix.indices.min() < 0 or matrix.indices.max() >= len(household_ids)
+        ):
+            raise ValueError(
+                f"Target row indices must lie within the {len(household_ids):,} "
+                "households."
+            )
         if not _indices_ascend_within_rows(matrix.indptr, matrix.indices):
             raise ValueError("Target row indices must ascend within each row.")
         object.__setattr__(self, "_positions", positions)
@@ -231,9 +248,7 @@ class TargetRowAssembler:
                 f"{self.n_households:,} the rows were made for."
             )
         names = tuple(columns)
-        if self._batch_names is None:
-            self._batch_names = names
-        elif names != self._batch_names:
+        if self._batch_names is not None and names != self._batch_names:
             raise ValueError(
                 "Target row batches must hold the same columns in the same order."
             )
@@ -247,6 +262,8 @@ class TargetRowAssembler:
             row_lengths[row] = len(nonzero)
             index_parts.append((nonzero + start).astype(ROW_INDEX_DTYPE))
             value_parts.append(values)
+        # Nothing is recorded until every column was read, so a refused
+        # batch leaves the assembler as it was.
         self._blocks.append(
             _BatchBlock(
                 row_lengths=row_lengths,
@@ -254,6 +271,7 @@ class TargetRowAssembler:
                 values=_concatenate(value_parts, ROW_VALUE_DTYPE),
             )
         )
+        self._batch_names = names
         self._covered_households = start + len(positions)
 
     def add_row(self, name: str, values: object) -> None:
@@ -377,9 +395,10 @@ def constraint_matrix_for_targets(
     Rows holding NaN or infinite values are returned as stored.
 
     The result has float64 values and int32 indices and offsets. For targets
-    measured on households without a filter, it is the kernel's
-    ``build_constraint_matrix`` matrix plus the rows the kernel skips because
-    they hold a NaN or infinite value.
+    measured on households without a filter, it has one row per target: where
+    ``build_constraint_matrix`` skips no target, the two matrices are equal;
+    a target it skips for a NaN or infinite value keeps its row here, at its
+    position in ``targets``.
 
     Raises:
         ValueError: If a target is not measured on households, has a filter or

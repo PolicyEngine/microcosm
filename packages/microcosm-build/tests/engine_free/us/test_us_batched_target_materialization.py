@@ -902,8 +902,8 @@ def test_target_rows_keep_nan_and_infinite_values_the_kernel_skips(
     monkeypatch, batch_size
 ) -> None:
     """A NaN or infinite household value is stored in its row as the column
-    holds it, and a -0.0 is left out as a zero is; skipping a target whose row
-    holds a non-finite value stays the calibration kernel's decision."""
+    holds it, and a -0.0 is left out as a zero is; ``build_constraint_matrix``
+    still skips the targets whose columns hold a NaN or infinite value."""
 
     from microcosm.calibrate.matrix import build_constraint_matrix
 

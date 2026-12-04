@@ -10118,7 +10118,7 @@ def _materialize_base_simulation_columns(
 
     Returns the columns in write order, plus a receipt for the compilation
     record. With ``target_rows``, each batch's columns are also added to it as
-    sparse rows, in the same order, before the batch is released.
+    sparse rows, in the same order, before the batch's columns are deleted.
     """
 
     n_households = base_frame.n("household")
