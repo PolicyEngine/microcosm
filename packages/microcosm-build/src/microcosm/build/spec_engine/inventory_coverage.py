@@ -438,6 +438,9 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
+    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
+    # the sign classifier's inputs at new edges, so some imputed values change.
     "seed_map": "93eec435406aa4c3a86cd8ed61299b3a6f8a356d48cded9bfb9de09773ea8155",
     "seed_protocol": "a3011402e9c5158b2e96996fce1dcf50b006101a88375f3cb91336bda894d0af",
     "source_manifest": "43e50ea47dcd50e37474d2c162d7cbd19830e0d9bd4476f58cdd22d6bb6f172e",
