@@ -97,7 +97,12 @@ def _compile(
         if cache_dir is None
         else {
             "target_materialization_cache_dir": cache_dir,
-            "target_materialization_cache_context": {"fixture": "pooled"},
+            "target_materialization_cache_context": {
+                "fixture": "pooled",
+                # A producer that is not a release build declares no
+                # materializer identity, explicitly.
+                "target_frame_materializer_identity_sha256": None,
+            },
         }
     )
     return builder._materialize_target_frame(
@@ -480,3 +485,30 @@ def test_the_plan_reaches_the_build_s_telemetry_stage(
         builder._target_compilation_pooling(tmp_path, telemetry=None, stage="x").report
         is None
     )
+
+
+def test_a_value_that_is_not_a_setting_stops_the_build_at_its_request(
+    builder, tmp_path
+) -> None:
+    """The build makes its requests before its first stage, so a value that
+    is not a setting stops it there rather than at compilation."""
+
+    with pytest.raises(SystemExit, match=VARIABLE):
+        builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "two"})
+
+
+def test_targets_with_no_jct_reform_run_only_base_units(
+    builder, monkeypatch, tmp_path
+) -> None:
+    targets = tuple(spec for spec in POOLED_TARGETS if spec.family != "jct")
+    serial = _outputs(_compile(builder, monkeypatch, targets=targets))
+    compiled = _compile(
+        builder,
+        monkeypatch,
+        targets=targets,
+        pooling=_pooling(builder, tmp_path, "1"),
+    )
+    assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
+    record = compiled[2]["target_compilation_workers"]
+    assert record["units"] == {"base": 5, "reform": 0, "reform_unit_batches": 2}
+    assert record["pool"]["units_completed"] == 5

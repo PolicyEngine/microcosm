@@ -238,6 +238,13 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
         "a digest of the code that computes target values",
     ),
     IgnoredField(
+        "calibration_diagnostics.json",
+        "build.target_compilation.target_compilation_workers",
+        "how many pool workers compiled the targets, their memory limits and "
+        "what the pool did, which depend on the machine and the settings; the "
+        "compiled target values are compared",
+    ),
+    IgnoredField(
         "final_household_weights.json",
         "identity.schema_version",
         "the version of the saved target frame's format; the inputs the "

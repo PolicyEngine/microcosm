@@ -471,7 +471,11 @@ with `tools/compare_us_sample_builds.py`. Running it starts two data builds,
 so it needs the operator's go-ahead; see the runbook's "Comparing two
 commits".
 
-The US fiscal-refresh builder scores its written H5 in household batches,
+The US fiscal-refresh builder compiles its targets, and its export audit
+the export's, in the shared worker pool when the machine has room, unless
+`MICROCOSM_TARGET_COMPILATION_WORKERS=serial` (see [the release build
+rule](us-release-build-rule.md#target-compilation-in-the-worker-pool)).
+It scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless
 `MICROCOSM_POST_EXPORT_WORKERS=serial`
 (see [the release build rule](us-release-build-rule.md#post-export-scoring)).
