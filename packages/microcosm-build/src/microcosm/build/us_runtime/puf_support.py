@@ -55,6 +55,7 @@ from microcosm.build.us_runtime.support_provenance import (
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     has_assembled_support_metadata,
     has_support_role_metadata,
+    location_clone_index_column,
     puf_tax_detail_clone_mask,
     spine_source_id_column,
     support_channel_column,
@@ -764,6 +765,7 @@ def clone_us_frame_for_puf_support(
     if frame.schema != US_SCHEMA:
         raise ValueError("PUF support expansion currently requires the US schema.")
     support_channels = _validate_channels(channels)
+    _refuse_location_clones(frame)
     has_assembly_provenance = _has_native_assembly_provenance(frame)
     if (clone_attachment_fraction is None) != (clone_attachment_seed is None):
         raise ValueError(
@@ -2801,6 +2803,24 @@ def _has_native_assembly_provenance(frame: Frame) -> bool:
                 label=f"Preassembled source IDs in {source_id_column!r}",
             )
     return True
+
+
+def _refuse_location_clones(frame: Frame) -> None:
+    existing = {
+        column for entity in frame.entities for column in frame.table(entity).columns
+    }
+    located = sorted(
+        column
+        for column in map(location_clone_index_column, frame.entities)
+        if column in existing
+    )
+    if located:
+        raise ValueError(
+            "PUF support expansion must run before location cloning. It adds a "
+            "PUF-detail copy of every row, so each location copy would get its "
+            "own, and a later stage could impute different values for the copies "
+            f"of one source unit. Found {located}."
+        )
 
 
 def _reject_metadata_collisions(

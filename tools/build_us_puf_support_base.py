@@ -712,17 +712,18 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return _validate_common_args(parser, args)
 
 
-# Why --location-clones > 1 is refused on this line (read this session): the
-# release that consumes this base refuses duplicate copies of one source unit.
+# Why this line refuses --location-clones > 1. docs/us-location-v1.md has the
+# full list.
 _LOCATION_CLONES_BLOCKERS = (
-    "support_provenance.py:support_copy_rank_series admits only support clone "
-    "indices 0, 1 and 2 on a historical frame",
-    "sipp_head_start.py:_recipient_predictors (via with_us_sipp_head_start_input) "
-    "refuses repeated (person_source_id, copy rank) pairs",
-    "voluntary_filing.py:_source_receiver_rows refuses repeated "
-    "(tax_unit_source_id, copy rank) pairs",
-    "puf_capital_gains_tail.py:assert_puf_capital_gains_tail_survives_selection "
-    "requires each capital-gains tail donor once among applied tax units",
+    "build_us_puf_support_base.py requires the household_location_assignment "
+    "stage to return its input rows and IDs",
+    "build_us_fiscal_refresh_release.py:_qrf_tail_concentration_gate counts "
+    "records, so each location copy of a record ranks for the top 100 on its own "
+    "and counts as its own carrier",
+    "source_runtime.py:_stable_draws keys ACA take-up on tax_unit_id, which "
+    "differs on every location copy",
+    "the QRF stages for SCF wealth, SIPP vehicle values, auto loans and, with "
+    "--scf-education-debt, education debt draw once per row when they impute",
 )
 
 
@@ -731,10 +732,11 @@ def _validate_block_v1_args(
 ) -> None:
     if args.location_clones != 1:
         parser.error(
-            "--location-clones must be 1 on the base-h5 line for now: the "
-            "Route A release (tools/build_us_fiscal_refresh_release.py "
-            "--base-h5) cannot yet admit location clones of one source "
-            "household: " + "; ".join(_LOCATION_CLONES_BLOCKERS)
+            "--location-clones must be 1 on the base-h5 line: this build or the "
+            "Route A release that reads its base "
+            "(tools/build_us_fiscal_refresh_release.py --base-h5) still treats "
+            "each row or remapped ID as one unit: "
+            + "; ".join(_LOCATION_CLONES_BLOCKERS)
         )
     if args.location_seed < 0:
         parser.error("--location-seed must be non-negative")

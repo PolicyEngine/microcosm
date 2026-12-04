@@ -101,21 +101,15 @@ ACS_POOL_DONOR_LOCATION_REFUSAL = (
     "household within its CPS source geography. Build the base with "
     "tools/build_us_puf_support_base.py --location-rule block_v1."
 )
-#: Why this line refuses ``location_clones > 1`` today; admitting K > 1 end
-#: to end is the follow-up to microcosm#696.
+#: The ACS local-release line keeps K = 1 because pooling preserves donor blocks.
 ACS_POOL_LOCATION_CLONES_REFUSAL = (
-    "location_clones > 1 is not yet admitted on the ACS local-release line. "
-    "(1) block_location.clone_frame_for_location adds an "
-    "'{entity}_location_clone_index' column to every entity table; those "
-    "names are model-named, are not policyengine-us variables and are not in "
-    "microcosm.data.stored_inputs.US_STORED_NON_VARIABLE_COLUMNS, so the "
-    "package stage's stored-inputs gate "
-    "(tools/build_us_acs_local_release.py:_require_stored_inputs -> "
-    "stored_inputs.require_h5_stored_inputs) refuses the release. "
-    "(2) base_pool._assign_pooled_block_location preserves each ASEC-by-PUF "
+    "location_clones > 1 is not admitted on the ACS local-release line. "
+    "base_pool._assign_pooled_block_location preserves each ASEC-by-PUF "
     "donor's already-assigned block rather than redrawing it, so K copies of "
     "a preserved donor would be K identical locations, not K draws; no rule "
-    "for redrawing preserved donor blocks per clone exists yet. "
+    "for redrawing preserved donor blocks per clone exists. "
+    "docs/us-support-mix-bakeoff.md recommends no CPS location clones for the "
+    "congressional-district and county file, so this line stays at K = 1. "
     "Use location_clones=1."
 )
 

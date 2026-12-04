@@ -8440,6 +8440,22 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         return FakeFrame()
 
     monkeypatch.setattr(builder, "_load_frame", fake_load_frame)
+
+    def fake_require_declared_location_clones(
+        frame, path, *, consumer, expected_sha256
+    ):
+        # ``FakeFrame`` has no ``entities``, and giving it one would change what
+        # the degraded gates under test report. The check's own tests are in
+        # ``test_us_declared_location_clones.py``.
+        assert isinstance(frame, FakeFrame)
+        assert path.resolve() == base_h5.resolve()
+        assert expected_sha256 == fake_sha256(base_h5)
+
+    monkeypatch.setattr(
+        builder,
+        "require_declared_location_clones",
+        fake_require_declared_location_clones,
+    )
     if prepared_pool:
 
         def fake_load_pool(path, *, expected_manifest_sha256):

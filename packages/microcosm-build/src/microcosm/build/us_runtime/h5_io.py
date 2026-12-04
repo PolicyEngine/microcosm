@@ -54,6 +54,8 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
 )
 from microcosm.build.us_runtime.county_vintage import COUNTY_FIPS_2023_COLUMN
 from microcosm.build.us_runtime.support_provenance import (
+    location_clone_index_column,
+    location_clone_index_series,
     support_clone_index_column,
     support_source_id_column,
 )
@@ -83,6 +85,7 @@ __all__ = [
     "refuse_denied_content_identity",
     "refuse_denied_frame",
     "assert_h5_unchanged",
+    "require_declared_location_clones",
     "pool_h5_content_identity",
     "refuse_denied_pool_h5",
     "refuse_denied_pool_h5_digest",
@@ -696,6 +699,70 @@ def assert_h5_unchanged(path: str | Path, sha256: str, *, consumer: str) -> None
         raise ValueError(
             f"{consumer}: {path} changed while being read (SHA-256 {sha256} before, "
             f"{observed} after); the read is refused."
+        )
+
+
+def require_declared_location_clones(
+    frame: Frame,
+    path: str | Path,
+    *,
+    consumer: str,
+    expected_sha256: str | None = None,
+) -> None:
+    """Refuse a location-cloned base whose largest index differs from its H5's K - 1.
+
+    ``block_location.clone_frame_for_location`` numbers the location copies
+    ``0..K-1`` on every entity table, and ``build_us_puf_support_base.py``
+    writes ``K`` to the H5 root attribute ``populace_location_clones``. The
+    warm-start and capital-gains-tail checks take ``K`` from the largest index,
+    so they read a base in which no unit has its highest copy as ``K - 1``
+    copies of every unit. Call this on a base before those checks. It compares
+    the largest index on each non-empty entity table with ``K - 1`` and does not
+    count a unit's copies. A file that a selection wrote can lack copies, so the
+    generic loaders do not call it.
+
+    A frame with no location column returns before the file is opened.
+    ``expected_sha256`` is the digest of the bytes the caller read the tables
+    from. The file must still have it after the attribute is read.
+    """
+
+    columns = {entity: location_clone_index_column(entity) for entity in frame.entities}
+    located = sorted(
+        column for entity, column in columns.items() if column in frame.table(entity)
+    )
+    if not located:
+        return
+    missing = sorted(set(columns.values()) - set(located))
+    if missing:
+        raise ValueError(
+            f"{consumer}: {path} has location clone columns {located} and lacks "
+            f"{missing}."
+        )
+
+    import h5py
+
+    with h5py.File(path, mode="r") as h5:
+        value = h5.attrs.get(POPULACE_LOCATION_CLONES_ATTR)
+    if expected_sha256 is not None:
+        assert_h5_unchanged(path, expected_sha256, consumer=consumer)
+    declared = None if value is None else _h5_root_attribute_text(value)
+    if declared is None or re.fullmatch("[1-9][0-9]*", declared) is None:
+        raise ValueError(
+            f"{consumer}: {path} has location clone columns, and its root "
+            f"attribute {POPULACE_LOCATION_CLONES_ATTR!r} is {declared!r} instead "
+            "of a copy count."
+        )
+    clones = int(declared)
+    largest = {}
+    for entity, column in columns.items():
+        indices = location_clone_index_series(frame.table(entity), entity=entity)
+        if len(indices) and int(indices.max()) != clones - 1:
+            largest[column] = int(indices.max())
+    if largest:
+        raise ValueError(
+            f"{consumer}: {path} declares {clones} location copies, so the largest "
+            f"location clone index must be {clones - 1} on every entity table. "
+            f"Found {largest}."
         )
 
 

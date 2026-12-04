@@ -73,7 +73,22 @@ It does not depend on row order, on which other households are present, or on ho
 
 With `clones = K`, each household is drawn K times. Clone k of household h becomes household h·K + k with weight w/K. `clone_frame_for_location` repeats every entity, remaps ids and membership, and remaps person-reference columns while keeping the 0 sentinel. Weighted mass is unchanged.
 
-Every line currently refuses K > 1, because Route A's and the stacked pool's duplicate-copy checks do not yet recognize a location clone. That follow-up is tracked separately.
+Every line refuses K > 1. In Route A, Head Start, voluntary-filing and SSI take-up imputation, warm-start selection and the capital-gains-tail check include each copy's location clone index in its key, so they can tell the copies of one source unit apart. These parts still block K > 1:
+
+- **Base-h5 line.**
+  - `build_us_puf_support_base.py` requires the `household_location_assignment` stage to return its input rows and IDs, and cloning changes both.
+  - `_qrf_tail_concentration_gate` and the gate it calls, `gates.tail_concentration_gate`, count records. Each location copy of a record, at weight w/K, ranks on its own and counts as its own carrier, and the top-100 cutoff can keep some copies of a record and leave out the rest. A column's top-100 share can fall to as little as 1/K of its value.
+  - The stages that draw once per row, or per an ID that cloning remaps, give each copy its own draw. ACA take-up keys on `tax_unit_id` (`source_runtime._stable_draws`). In `build_us_fiscal_refresh_release.py`, which reads the located base, the QRF stages for SCF wealth, SIPP vehicle values, auto loans, education debt, retirement contributions, other health insurance, SIPP tips, ORG wages, SSI disability criteria and weeks unemployed draw per row when they impute. Several of them keep values the base already carries, and the education-debt stage runs only with `--scf-education-debt`. The childcare and energy-subsidy stages draw per row when the base carries their ASEC source columns.
+- **Draws that tie.** `source_runtime.py` sorts by draw and stops when a running total reaches its target. Medicaid and SNAP-state draws key on the source unit, so copies of one unit tie, and the cut can keep some copies of a unit and not others. `org_wages._assign_union` selects a set number of rows in each state by a key it hashes from each row's predictors, so copies tie there too.
+- **Row counts.** `release_gate_preflight.py` counts selected rows against its floors, and `l0_refit_export.py` sums the location clone index into its input totals.
+- **ID range.** `eligibility_inputs.py` requires linked person IDs to fit in int32. Cloning maps an ID to ID·K + k and can exceed it, and the build then stops.
+- **Tail weights.** `clone_frame_for_location` copies `puf_capital_gains_tail_transfer_weight` to every location copy undivided, so the column sums to K times the donor weight.
+- **Declared K.** `build_us_fiscal_refresh_release.py` and its preflight refuse a located `--base-h5`, other than a stacked pool, when the largest location clone index on any non-empty entity table differs from K − 1, reading K from the H5 attribute `populace_location_clones`. Warm start then requires every copy of each identity, and the capital-gains-tail check every copy of each donor. A run without a selection source makes only the tail check, so outside the tail a unit can lack some of its copies.
+- **Warm-start manifest.** A manifest written with a custom join key on a located base also names the location clone index; `build_us_fiscal_refresh_release.py` refuses that manifest when you pass the same key without the index, and its help text doesn't mention this.
+- **Take-up diagnostics.** Location copies count as one clone group in the Head Start summary, the Head Start gate accepts a malformed location clone index, and a voluntary-filing frame stripped of its location column, source IDs and support columns draws per row.
+- **SSI take-up.** `ssi_take_up._band_prior` compares capacity with target as floats, so splitting a weight by K can move capacity past a target it equals.
+- **Stacked pool.** It refuses K > 1 for the checks `_STACKED_LOCATION_CLONE_BLOCKERS` names.
+- **ACS local release.** It refuses K > 1 because pooling keeps each donor's block, and [the support-mix bake-off](us-support-mix-bakeoff.md) recommends no CPS location clones for this file.
 
 ## On each line
 

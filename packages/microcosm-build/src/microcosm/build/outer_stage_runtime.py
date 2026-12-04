@@ -900,11 +900,15 @@ def _identity_tables_and_columns(
                 frame.schema.membership_column(group)
                 for group in frame.schema.group_entities
             )
+        # Location copies of one unit carry the same support columns, so only
+        # their location clone index tells them apart. Without that column (K = 1)
+        # the digest is unchanged.
         candidates.extend(
             (
                 f"{entity}_source_id",
                 f"{entity}_support_channel",
                 f"{entity}_support_clone_index",
+                f"{entity}_location_clone_index",
             )
         )
         candidates.extend(_POOLED_SOURCE_PROVENANCE_COLUMNS)
