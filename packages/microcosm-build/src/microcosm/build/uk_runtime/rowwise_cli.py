@@ -1073,7 +1073,7 @@ def refuse_dense_role_arguments(
     """The national role's refusal table: nothing of the clone surface may be given.
 
     ``--release-candidate`` is refused outright with the seam's own reason: the
-    calibration-seam battery covers six of the declared entries and must never
+    calibration-seam battery covers eight of the declared entries and must never
     make a shippability claim; a national cut's verdict comes only from the
     release-cut certification producer (``tools/certify_uk_release_cut.py``).
     """

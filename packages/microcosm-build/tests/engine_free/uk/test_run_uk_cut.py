@@ -11,13 +11,12 @@ import zipfile
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from microcosm.build import release_publication, telemetry_emitter
+from microcosm.build import host_resources, release_publication, telemetry_emitter
 from tools import run_uk_cut as cut
 
 REPO = Path(cut.__file__).resolve().parents[1]
@@ -1913,51 +1912,20 @@ def test_a_memory_that_cannot_be_read_blocks_unless_there_is_no_floor(monkeypatc
     assert cut.memory_check(0).ok
 
 
-@pytest.mark.parametrize(
-    "values, expected",
-    [
-        ({"SC_PAGE_SIZE": 16384, "SC_PHYS_PAGES": 96 * 2**16}, 96.0),
-        ({"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": -1}, None),
-        ({"SC_PAGE_SIZE": 4096}, None),
-        (None, None),
-    ],
-)
-def test_the_host_memory_is_read_from_sysconf_or_not_at_all(
-    monkeypatch, values, expected
-):
-    """Linux and macOS give both values. A system without sysconf, or without
-    the name, reads as None, and so does sysconf's indeterminate -1."""
+def test_the_host_memory_is_the_builds_total_memory_in_gib(monkeypatch):
+    """The memory check reads the machine the one way the build does
+    (``microcosm.build.host_resources``, tracker task 1.8 · 1), whose tests
+    hold the sysconf and cgroup cases; a machine whose memory cannot be read
+    reads as None."""
 
-    def sysconf(name):
-        if name not in values:
-            raise ValueError(f"unrecognized configuration name {name!r}")
-        return values[name]
+    monkeypatch.setattr(host_resources, "total_memory_bytes", lambda: 96 * 2**30)
+    assert cut.physical_memory_gib() == 96.0
 
-    host = SimpleNamespace() if values is None else SimpleNamespace(sysconf=sysconf)
-    monkeypatch.setattr(cut, "os", host)
-    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: None)
-    assert cut.physical_memory_gib() == expected
+    def unreadable():
+        raise host_resources.HostResourcesError("no physical memory")
 
-
-@pytest.mark.parametrize(
-    "files, expected",
-    [
-        ({"memory.max": "8589934592\n"}, 8.0),
-        ({"memory.max": "max\n"}, None),
-        ({"memory.limit_in_bytes": "4294967296"}, 4.0),
-        ({"memory.limit_in_bytes": "9223372036854771712"}, None),
-        ({"memory.max": "not a number", "memory.limit_in_bytes": "2147483648"}, 2.0),
-        ({}, None),
-    ],
-)
-def test_a_containers_memory_limit_is_read_from_its_cgroup(tmp_path, files, expected):
-    """cgroup v2's memory.max, else cgroup v1's limit: a number of bytes, or
-    "max" and v1's near-2**63 value for no limit (microcosm#931)."""
-
-    for name, text in files.items():
-        (tmp_path / name).write_text(text, encoding="ascii")
-    paths = (tmp_path / "memory.max", tmp_path / "memory.limit_in_bytes")
-    assert cut.container_memory_limit_gib(paths) == expected
+    monkeypatch.setattr(host_resources, "total_memory_bytes", unreadable)
+    assert cut.physical_memory_gib() is None
 
 
 def test_a_container_limit_below_the_host_is_the_memory_the_floor_reads(monkeypatch):
@@ -1965,12 +1933,20 @@ def test_a_container_limit_below_the_host_is_the_memory_the_floor_reads(monkeypa
     floor reads the limit, so a build there stops before it starts and not
     in the SPI income stage (microcosm#931)."""
 
-    sizes = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 96 * 2**30 // 4096}
-    monkeypatch.setattr(cut, "os", SimpleNamespace(sysconf=sizes.__getitem__))
-    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: 32.0)
+    monkeypatch.delenv("MICROCOSM_MODAL_RESOURCES", raising=False)
+    monkeypatch.setattr(host_resources, "machine_memory_bytes", lambda: 96 * 2**30)
+    monkeypatch.setattr(
+        host_resources,
+        "cgroup_memory_limit_bytes",
+        lambda cgroup_root=None: 32 * 2**30,
+    )
     assert cut.physical_memory_gib() == 32.0
     assert not cut.memory_check(cut.DENSE_SPINE_MIN_MEMORY_GIB).ok
-    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: 128.0)
+    monkeypatch.setattr(
+        host_resources,
+        "cgroup_memory_limit_bytes",
+        lambda cgroup_root=None: 128 * 2**30,
+    )
     assert cut.physical_memory_gib() == 96.0
 
 

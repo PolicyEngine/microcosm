@@ -170,13 +170,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "31eeba9ac55c55f1da0d44a7434a2ab8488d8deb9963ccaad5cd3f891aea1981"
+    "428d83b4e0c6c67b23efeb7b26c5df974d1dfae49742d51f192c2dcccba5e090"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "26cb5b862fa88d18b724dda1ed323ef79e5896e01e12383393ada7ee041887c5"
+    "ae360b0faaa5d79298286dfee6942791d596c716fff9208a5c3653183859165b"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "44c6f5cb87e2244d968c09e737c52e1ece7e2b4398a33d43210ca3156346209d"
+    "53132051d2c2a2c407790567c35bf214200f6c7bc10dfe566e90febe74750cc0"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "4a4f220300577477ea67ac07d5e7dfa8d857ea880281bdd5e21dc95c143d6b29"
@@ -451,6 +451,7 @@ UK_GATE_BATTERY_ENTRIES = {
     ),
     "uk_target_surface": ("target_surface", "terminal", "target_surface"),
     "uk_target_fit": ("target_fit", "terminal", "target_fit"),
+    "uk_universal_credit_coverage": ("named_target_fit", "terminal", None),
     "uk_cgt_projection_entrants": ("cgt_projection_entrants", "terminal", None),
     "uk_input_mass_parity": ("input_mass_parity", "terminal", "input_mass_parity"),
     "uk_local_geography_ladder_post_calibration": (
@@ -1402,6 +1403,18 @@ def _gate_battery_payload(
             }
         elif entry_id == "uk_calibration_reference_coverage":
             details = {"activated": 388, "resolved": 388, "matrix": 388}
+        elif entry_id == "uk_universal_credit_coverage":
+            details = {
+                "targets": ["dwp.uc.households", "obr.universal_credit"],
+                "max_abs_relative_error": 0.1,
+                "targets_checked": 2,
+                "relative_errors": {
+                    "dwp.uc.households@2025": 0.02,
+                    "obr.universal_credit@2025": -0.03,
+                },
+                "failing_targets": {},
+                "missing_targets": [],
+            }
         elif entry_id == "uk_cgt_projection_entrants":
             details = {
                 "max_entrants": 41_000.0,

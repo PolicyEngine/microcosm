@@ -696,13 +696,13 @@ _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "31eeba9ac55c55f1da0d44a7434a2ab8488d8deb9963ccaad5cd3f891aea1981"
+    "428d83b4e0c6c67b23efeb7b26c5df974d1dfae49742d51f192c2dcccba5e090"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "26cb5b862fa88d18b724dda1ed323ef79e5896e01e12383393ada7ee041887c5"
+    "ae360b0faaa5d79298286dfee6942791d596c716fff9208a5c3653183859165b"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "44c6f5cb87e2244d968c09e737c52e1ece7e2b4398a33d43210ca3156346209d"
+    "53132051d2c2a2c407790567c35bf214200f6c7bc10dfe566e90febe74750cc0"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -859,6 +859,7 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     ),
     "uk_target_surface": ("target_surface", "terminal"),
     "uk_target_fit": ("target_fit", "terminal"),
+    "uk_universal_credit_coverage": ("named_target_fit", "terminal"),
     "uk_cgt_projection_entrants": (
         "cgt_projection_entrants",
         "terminal",
@@ -1293,6 +1294,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_calibration_reference_coverage",
             "uk_cgt_projection_entrants",
             "uk_target_fit",
+            "uk_universal_credit_coverage",
             "uk_weight_ess",
             "uk_weight_ratio",
             "uk_zero_weight_strata",
@@ -1335,10 +1337,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "calibration_seam": {
         "gates_manifest_sha256": (
-            "49549ca969fda237e1782cec7882913a183529725008c37b54ba18a3d49fb4fe"
+            "46c15762ad4df32c843382fb10c5936bc765f9afc006c26cdf308354ba193d53"
         ),
         "policy_sha256": (
-            "e420d4b55a803255886a32e8397a8e7f2671c68ac7e085d281b6cbf8f14008b6"
+            "275812d2a6af018e28989de403bb0239e9e90717723a9bde9a13bb7643725c5c"
         ),
     },
     "release_cut": {

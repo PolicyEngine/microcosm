@@ -516,7 +516,10 @@ subsample it and probe it as
 [the release build rule](us-release-build-rule.md#probing-an-export-on-a-household-subsample)
 describes (`tools/sample_us_export_households.py`,
 `tools/probe_us_post_export.py`). The probe's verdicts are diagnostics, not
-certification. Its sampler tests must stay off `microcosm.build.us_runtime`:
+certification. To run the release on a 5% sample of a base H5 instead, sample
+the base with `tools/sample_us_base_households.py`
+([Sampling a base H5](us-release-build-rule.md#sampling-a-base-h5-for-the-5-national-run)).
+Both samplers' tests must stay off `microcosm.build.us_runtime`:
 importing that package builds the policyengine-us tax-benefit system wherever
 the engine is installed.
 

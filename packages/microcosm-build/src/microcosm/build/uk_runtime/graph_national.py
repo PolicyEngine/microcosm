@@ -1586,7 +1586,7 @@ def replay_uk_national_gate_battery(
         release_id=release_id,
         report_path=report_path,
         # The seam never runs release-candidate posture: its scoped battery
-        # covers the seven entries and must never make a shippability claim;
+        # covers the eight entries and must never make a shippability claim;
         # shippability comes only from the release-cut certification.
         release_candidate=False,
         registry=UK_GATE_REGISTRY,
@@ -1763,7 +1763,7 @@ def national_build_record(
         "calibration": dict(calibration),
         "gate_summary": calibration_run._gate_summary(gate_report),
         # No shippability claim lives here: the calibration-scoped battery
-        # covers seven of the declared gate entries. The release verdict is
+        # covers eight of the declared gate entries. The release verdict is
         # the release-cut certification's, produced over this record.
         "certification": {
             "expected_artifact": str(
