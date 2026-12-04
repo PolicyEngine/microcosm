@@ -589,9 +589,13 @@ one Microsimulation over the whole file.
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
   - Certification prints the plan: the workers, the batch size and W, the
-    planned peak beside the budget, and each worker's cap; the manifests'
-    `execution` record holds the same. `tools/probe_us_post_export.py` reads
-    the same setting the same way, with W for its `--batch-size`.
+    planned peak beside the budget, and each worker's cap. Both manifests
+    hold the same in certification's resource plan
+    (`resource_plan.certification.post_export_workers`, with the machine,
+    the budget and the core limit beside it, tracker task 1.8 · 4), and the
+    `execution` record holds what the pool did. `tools/probe_us_post_export.py`
+    reads the same setting the same way, with W for its `--batch-size`, and
+    its report holds its resource plan.
   - Every baseline pass runs in the certifying process, with the serial
     scorer's own code, when the first stage opens and before any worker
     starts (Anthony's decision of 27 November). First the shared baseline

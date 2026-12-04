@@ -254,6 +254,7 @@ def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
             staging_run_id="observed-run",
             release_id="release-id",
             dry_run_gates_report=None,
+            maximum_microsim_batch_size=None,
         ),
     )
     monkeypatch.setattr(builder._ReleaseDryRun, "start", lambda args, argv: None)
@@ -13342,6 +13343,25 @@ def _finish_with_recorded_contract(
     return commands, validated
 
 
+#: A build run's resource plan as its record carries it (tracker task 1.8 · 4).
+BUILD_RESOURCE_PLAN = {
+    "schema_version": 1,
+    "cores": 6,
+    "batch_size": {"option": "--maximum-microsim-batch-size", "value": 2},
+}
+
+
+#: The two runs' resource plans certification hands the manifests.
+RELEASE_RESOURCE_PLANS = {
+    "build": BUILD_RESOURCE_PLAN,
+    "certification": {
+        "schema_version": 1,
+        "cores": 4,
+        "post_export_workers": {"mode": "serial"},
+    },
+}
+
+
 def test_build_manifests_emits_policyengine_certifiable_release_manifest(
     monkeypatch, tmp_path
 ) -> None:
@@ -13471,6 +13491,7 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
             "crosswalk": {"sha256": "c" * 64},
             "join": {"acs_source_people": 856_626},
         },
+        resource_plan=RELEASE_RESOURCE_PLANS,
     )
     commands, validated = _finish_with_recorded_contract(
         builder,
@@ -13560,6 +13581,11 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
         "total_build_seconds": 7.0,
     }
     assert manifest["default_dataset"] == build_manifest["dataset"]["default"]
+    # Both runs' resource plans are run metadata beside the timing (tracker
+    # task 1.8 · 4); the release manifest's build details, the plan among
+    # them, move to its top level in the build-folder layout.
+    assert build_manifest.get("resource_plan") == RELEASE_RESOURCE_PLANS
+    assert manifest.get("resource_plan") == RELEASE_RESOURCE_PLANS
     assert manifest["base_population_scale"]["details"]["mass_repair"]["factor"] == 5.87
     assert manifest["compatible_core_packages"] == [
         {"name": "policyengine-core", "specifier": "==3.26.11"}
@@ -21011,6 +21037,7 @@ def test_a_build_that_must_send_telemetry_stops_before_any_input_without_an_emit
             release_id="release-id",
             dry_run_gates_report=None,
             out=output,
+            maximum_microsim_batch_size=None,
         ),
     )
 
@@ -21167,6 +21194,7 @@ def _build_record_fixture(
         medicaid_take_up_diagnostics={"states": []},
         snap_state_take_up_diagnostics={"states": []},
         timing={"calibration_seconds": 1.0, "build_seconds": 3.0},
+        resource_plan=BUILD_RESOURCE_PLAN,
         staging=staging or disabled_staging_delivery("--no-staging"),
         staging_settings=staging_settings
         or {
@@ -21262,7 +21290,11 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
+    # Schema 4 carries the build run's resource plan (tracker task 1.8 · 4),
+    # which certification puts in the manifests beside its own.
+    assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
+    assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert "release" not in payload
     assert "evidence_failure_owner_patterns" not in payload
     assert "evidence_release" not in payload["settings"]
@@ -21350,6 +21382,25 @@ def test_certification_refuses_a_record_it_cannot_read(tmp_path: Path) -> None:
         builder._read_us_build_record(path)
 
 
+def test_certification_refuses_a_record_without_a_resource_plan(
+    tmp_path: Path,
+) -> None:
+    """Schema 3 records carry no resource plan: certification refuses them
+    and names the code that built them (tracker task 1.8 · 4)."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    older = {
+        key: value
+        for key, value in payload.items()
+        if key not in ("resource_plan", "record_sha256")
+    }
+    older["schema_version"] = 3
+    older["record_sha256"] = builder._us_build_record_digest(older)
+    path.write_text(json.dumps(older))
+    with pytest.raises(RuntimeError, match=r"schema 3.*built with \(c{40}\)"):
+        builder._read_us_build_record(path)
+
+
 def test_certification_refuses_a_changed_scoring_plan(tmp_path: Path) -> None:
     builder = _load_builder_module()
     path, payload = _build_record_fixture(builder, tmp_path)
@@ -21359,6 +21410,62 @@ def test_certification_refuses_a_changed_scoring_plan(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="differs from the one the build recorded"):
         record.post_export_scoring_plan(args, result=record.calibration_result())
+
+
+def test_the_build_run_sends_and_records_its_resource_plan() -> None:
+    """Tracker task 1.8 · 4: the build run makes one plan from the budget it
+    reports, sends it in its telemetry run's first event and records it for
+    certification."""
+    import ast
+    import inspect
+    import textwrap
+
+    builder = _load_builder_module()
+    tree = ast.parse(textwrap.dedent(inspect.getsource(builder._main)))
+
+    def keyword(function_name: str, name: str) -> list[str]:
+        return [
+            ast.unparse(item.value)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and getattr(node.func, "id", None) == function_name
+            for item in node.keywords
+            if item.arg == name
+        ]
+
+    assert keyword("start_local_telemetry_emitter_service", "resource_plan") == [
+        "build_resource_plan"
+    ]
+    assert keyword("_us_build_record", "resource_plan") == ["build_resource_plan"]
+    (assignment,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["build_resource_plan"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "_release_resource_plan(host_resources.report_resource_budget(args), "
+        "options=args, "
+        "maximum_microsim_batch_size=args.maximum_microsim_batch_size)"
+    )
+
+
+def test_a_release_resource_plan_names_the_microsimulation_batch_size(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    budget = builder.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    plan = builder._release_resource_plan(
+        budget, options=None, maximum_microsim_batch_size=2_000
+    )
+    assert plan.get("batch_size") == {
+        "option": "--maximum-microsim-batch-size",
+        "value": 2_000,
+    }
+    assert plan["cores"] == 6
+    assert "post_export_workers" not in plan
 
 
 def test_certify_main_refuses_another_commit_and_a_certified_build(
@@ -21439,7 +21546,11 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
     assert certification.changed_since_build == ()
     # Certification runs in a telemetry run of its own, named after the
     # build's, and hands its progress handle to the post-export stages.
-    assert seen_telemetry["emitter_run"] == {
+    assert {
+        name: value
+        for name, value in seen_telemetry["emitter_run"].items()
+        if name != "resource_plan"
+    } == {
         "run_id": "populace-us-2024-test-build-certify",
         "country_code": "US",
         "pipeline": "us_fiscal_refresh",
@@ -21452,6 +21563,50 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
     assert seen_telemetry["progress_run_id"] == "populace-us-2024-test-build-certify"
     assert seen_telemetry["progress_build"] == "populace-us-2024-test-build"
     assert telemetry is seen_telemetry["telemetry"]
+
+
+def test_certification_records_its_resource_plan_beside_the_build_s(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Tracker task 1.8 · 4: certification sends its own resource plan in its
+    telemetry run's first event, and hands the manifests both runs' plans:
+    the build's, from its record, and its own, with the post-export workers
+    it chose."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(builder, tmp_path)
+    monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
+    monkeypatch.setenv("MICROCOSM_POST_EXPORT_WORKERS", "serial")
+    seen_telemetry = _stub_certify_telemetry(builder, monkeypatch)
+    handed: list[dict] = []
+    monkeypatch.setattr(
+        builder,
+        "_certify_us_build",
+        lambda record, **options: handed.append(options),
+    )
+    builder.certify_main([str(path.parent)])
+    (options,) = handed
+    plans = options.get("resource_plan")
+    assert isinstance(plans, dict)
+    assert set(plans) == {"build", "certification"}
+    assert plans["build"] == BUILD_RESOURCE_PLAN
+    certification_plan = plans["certification"]
+    assert seen_telemetry["emitter_run"].get("resource_plan") == certification_plan
+    # The batch size the build recorded, which certification scores with.
+    assert certification_plan["batch_size"] == {
+        "option": "--maximum-microsim-batch-size",
+        "value": 2,
+    }
+    assert certification_plan["machine"]["total_memory_bytes"] > 0
+    assert certification_plan["memory_budget"]["source"] == "default"
+    # The workers' figures alone; the machine and budget are recorded once.
+    workers = certification_plan["post_export_workers"]
+    assert (workers["mode"], workers["chosen_by"]) == (
+        "serial",
+        "MICROCOSM_POST_EXPORT_WORKERS=serial",
+    )
+    assert "total_memory_bytes" not in workers
+    assert "budget_bytes" not in workers
 
 
 def test_certification_chooses_the_tier_of_a_failed_build(

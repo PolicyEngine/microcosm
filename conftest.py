@@ -135,6 +135,9 @@ def fake_telemetry_emitters(monkeypatch, tmp_path):
             close_service_on_finish=kwargs.get("close_service_on_finish", True),
             stage_resources=stage_resources,
         )
+        # What the build started its emitter with, such as the resource plan
+        # its first event carries.
+        emitter.start_options = dict(kwargs)
         emitters.append(emitter)
         return emitter
 
