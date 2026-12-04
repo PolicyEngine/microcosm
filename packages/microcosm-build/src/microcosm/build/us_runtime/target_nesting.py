@@ -63,6 +63,8 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
 
 #: The file a materialize stage writes the operator's receipts to.
 NESTING_RECEIPTS_FILENAME = "target_nesting.json"
+#: The record-set spec prefix of the IRS SOI congressional-district file.
+CD_FILE_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_"
 
 # ---------------------------------------------------------------------------
 # One pass on the operator
@@ -482,6 +484,22 @@ def _identity_attributes(identity: tuple[str, ...]) -> dict[str, str]:
     return dict(zip(IDENTITY_FIELDS, identity, strict=True))
 
 
+def is_cd_file_spec(spec) -> bool:
+    """Whether a spec comes from the IRS SOI congressional-district file."""
+
+    spec_id = spec.metadata.get("ledger_layout_record_set_spec_id") or ""
+    return str(spec_id).startswith(CD_FILE_RECORD_SET_SPEC_PREFIX)
+
+
+def _ledger_filter_rules():
+    """The rules the ``irs_soi`` slice reads; imported here, not at the top,
+    because that module imports the compile that imports this one."""
+
+    from microcosm.build.us_runtime import ledger_filter_rules
+
+    return ledger_filter_rules
+
+
 def district_soi_surface(
     soi_specs: Sequence,
     *,
@@ -489,9 +507,6 @@ def district_soi_surface(
     crosswalk: pd.DataFrame,
     crosswalk_sha256: str | None,
     factor_band: float,
-    concept_identity: Callable[[object], tuple[str, ...]],
-    materializer_semantics: Callable[[object], tuple],
-    is_lower_file_spec: Callable[[object], bool],
     closure_report: Callable[[Sequence], list[dict]],
 ) -> NestedSurface:
     """Select and reconcile the SOI surface of state and district rows.
@@ -516,11 +531,6 @@ def district_soi_surface(
         factor_band: The bound as a ratio to the median factor: a state may
             sit between ``1 / factor_band`` and ``factor_band`` of it.
             Infinity turns the bound off.
-        concept_identity: The published concept a spec measures, independent
-            of vintage, as the fields of :data:`IDENTITY_FIELDS`.
-        materializer_semantics: Everything the SOI slice reads from a spec
-            except its geography.
-        is_lower_file_spec: Whether a spec comes from the district file.
         closure_report: Every (state parent, district rows) block of the
             finished surface and whether it adds up; a block that does not is
             refused.
@@ -538,6 +548,10 @@ def district_soi_surface(
             sign conflict).
     """
 
+    rules = _ledger_filter_rules()
+    concept_identity = rules.soi_concept_identity
+    materializer_semantics = rules.soi_materializer_semantics
+    is_lower_file_spec = is_cd_file_spec
     nesting = us_district_soi_nesting()
     state_level, district_level = us_pass_grains(DISTRICT_SOI)
     unparented = nesting.unparented_lower_measures

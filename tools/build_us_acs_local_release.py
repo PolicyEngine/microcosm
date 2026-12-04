@@ -781,7 +781,9 @@ class AdminSurface:
 
     ``levels_left_out`` lists the compiled targets of the selected families
     that the mode does not keep because of their level: one record for each
-    family and level, with the number of targets.
+    family and level, with the number of targets. ``compiled_registry`` is the
+    whole compiled registry the surface was selected from, so that a later
+    step reads it rather than compiling the feed again (microcosm#1760).
     """
 
     def __init__(
@@ -790,11 +792,13 @@ class AdminSurface:
         ri_substitutions,
         soi_receipt: dict,
         levels_left_out: list[dict] | None = None,
+        compiled_registry=None,
     ) -> None:
         self.registry = registry
         self.ri_substitutions = ri_substitutions
         self.soi_receipt = soi_receipt
         self.levels_left_out = list(levels_left_out or [])
+        self.compiled_registry = compiled_registry
 
 
 def state_admin_surface(
@@ -866,22 +870,26 @@ def state_admin_surface(
             {"family": family, "geography_level": level, "targets": count}
             for (family, level), count in selection.left_out_by_level.items()
         ],
+        compiled_registry=registry,
     )
 
 
-def acs_local_ssi_medicaid_take_up_targets(feed: str | Path) -> dict[str, object]:
+def acs_local_ssi_medicaid_take_up_targets(
+    registry, substitutions
+) -> dict[str, object]:
     """The counts the ACS SSI/Medicaid take-up stage scales (microcosm#1022).
 
-    Compiled from the same feed and path as :func:`state_admin_specs` (a
-    second compile, run before the staging frame is loaded) and read exactly
-    as the fiscal lane's take-up stages read them: the SSA age-band SSI
-    recipient counts, and the post-substitution CMS state Medicaid enrollment
-    table with its reviewed substitution records.
+    Read from the registry that the stage compiled for its admin surface
+    (:attr:`AdminSurface.compiled_registry`), before the staging frame is
+    loaded, exactly as the fiscal lane's take-up stages read them: the SSA
+    age-band SSI recipient counts, and the post-substitution CMS state
+    Medicaid enrollment table with its reviewed substitution records. The
+    stage compiles the feed once, so the nesting receipts record each pass
+    once (microcosm#1760).
     """
 
     import build_us_fiscal_refresh_release as release_tool
 
-    registry, substitutions = _compiled_fiscal_registry(feed)
     try:
         ssi = release_tool._ssi_take_up_band_targets_from_registry(registry.specs)
         medicaid = release_tool._medicaid_source_target_table(registry.specs)
@@ -2997,9 +3005,11 @@ def do_materialize(args) -> None:
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
-    # microcosm#1022: the SSI and Medicaid take-up counts, from the same feed
-    # and compile path, before the staging frame is loaded.
-    ssi_medicaid_targets = acs_local_ssi_medicaid_take_up_targets(args.feed)
+    # microcosm#1022: the SSI and Medicaid take-up counts, from the registry
+    # compiled for the admin surface, before the staging frame is loaded.
+    ssi_medicaid_targets = acs_local_ssi_medicaid_take_up_targets(
+        surface.compiled_registry, surface.ri_substitutions
+    )
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
     ladder_sha = _sha256(args.ladder)

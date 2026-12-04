@@ -52,12 +52,18 @@ from microcosm.build.us_runtime.local_target_construction import (
     us_target_holdouts,
 )
 
+# The district file's prefix and the test of it are the adapter's
+# (microcosm#1760); this module names them for its readers.
+from microcosm.build.us_runtime.target_nesting import (  # noqa: F401
+    CD_FILE_RECORD_SET_SPEC_PREFIX,
+    is_cd_file_spec,
+)
+
 # ---------------------------------------------------------------------------
 # Surface constants
 # ---------------------------------------------------------------------------
 
 #: Ledger record-set specs from the congressional-district SOI file.
-CD_FILE_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_"
 
 
 def _district_soi_nesting():
@@ -189,56 +195,24 @@ def record_set_spec_id(spec) -> str:
     return str(_metadata(spec).get("ledger_layout_record_set_spec_id") or "")
 
 
-def is_cd_file_spec(spec) -> bool:
-    return record_set_spec_id(spec).startswith(CD_FILE_RECORD_SET_SPEC_PREFIX)
-
-
 def soi_materializer_semantics(spec) -> tuple:
     """Everything the SOI slice reads from a spec, except its geography.
 
-    ``_base_simulation_household_columns`` builds an ``irs_soi`` column from
-    exactly these fields plus ``state_fips`` and
-    ``congressional_district_geoid``. Two specs with equal semantics
-    therefore materialize the same household column up to their geography
-    masks.
+    :func:`microcosm.build.us_runtime.ledger_filter_rules.soi_materializer_semantics`
+    (moved there by microcosm#1760).
     """
 
-    rules = _filter_rules()
-    metadata = _metadata(spec)
-    return (
-        spec.family,
-        spec.entity,
-        spec.filter,
-        metadata.get("source_variable", metadata.get("variable")),
-        repr(rules._as_bound(metadata["agi_lower_bound"])),
-        repr(rules._as_bound(metadata["agi_upper_bound"])),
-        metadata.get("taxable_only") == "true",
-        metadata.get("filing_status"),
-        rules._soi_eitc_child_count_filter(metadata),
-        rules._soi_requires_positive_eitc_filter(metadata),
-        metadata.get("itemized_only") == "true",
-        metadata.get("measure_mode") == "indicator_sum",
-        rules._unsupported_soi_ledger_filters(metadata),
-    )
+    return _filter_rules().soi_materializer_semantics(spec)
 
 
 def soi_concept_identity(spec) -> tuple[str, ...]:
     """The published concept a spec measures, independent of vintage.
 
-    Historic Table 2 and the district file name the same concept with the
-    same ``source_measure_id``; the AGI band, filing status and EITC child
-    count separate the Historic Table 2 band rows from the all-income rows.
+    :func:`microcosm.build.us_runtime.ledger_filter_rules.soi_concept_identity`
+    (moved there by microcosm#1760).
     """
 
-    rules = _filter_rules()
-    metadata = _metadata(spec)
-    return (
-        str(metadata.get("source_measure_id")),
-        repr(rules._as_bound(metadata["agi_lower_bound"])),
-        repr(rules._as_bound(metadata["agi_upper_bound"])),
-        str(metadata.get("filing_status", "")).lower(),
-        str(rules._soi_eitc_child_count_filter(metadata)),
-    )
+    return _filter_rules().soi_concept_identity(spec)
 
 
 def soi_concept_family(source_measure_id: str) -> str:
@@ -319,9 +293,6 @@ def state_cd_soi_surface(
         crosswalk=crosswalk,
         crosswalk_sha256=crosswalk_sha256,
         factor_band=factor_band,
-        concept_identity=soi_concept_identity,
-        materializer_semantics=soi_materializer_semantics,
-        is_lower_file_spec=is_cd_file_spec,
         # Read at call time: the builder re-checks its own output with the
         # report this module holds.
         closure_report=lambda specs: state_parent_reconciliation(specs),
@@ -782,9 +753,7 @@ def refuse_targets_of_older_code(targets, *, where: str) -> None:
     for target in targets:
         metadata = target if isinstance(target, Mapping) else target.metadata
         retired = sorted(
-            key
-            for key in metadata
-            if str(key).startswith(RETIRED_NESTING_KEY_PREFIXES)
+            key for key in metadata if str(key).startswith(RETIRED_NESTING_KEY_PREFIXES)
         )
         if retired:
             raise SystemExit(

@@ -217,6 +217,11 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # Review of microcosm#1791: us_runtime.fiscal_targets ends its compile
         # with the shared rule of one value for each calibration cell.
         "microcosm.build.ledger_cells",
+        # microcosm#1760, the follow-up of microcosm#1791: us_runtime.target_nesting
+        # reads what the SOI slice materializes (soi_materializer_semantics)
+        # and the concept a row measures from us_runtime.ledger_filter_rules,
+        # where they moved from tools/us_acs_local_cd_surface.py.
+        "microcosm.build.us_runtime.ledger_filter_rules",
     ]
 )
 BATTERY = "toy.gates.terminal"

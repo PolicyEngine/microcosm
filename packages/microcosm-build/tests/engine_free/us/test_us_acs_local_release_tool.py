@@ -1987,7 +1987,9 @@ def test_materialize_refuses_a_pre_1020_staging_before_hashing_it(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: SimpleNamespace(
+            registry=[], ri_substitutions=[], compiled_registry=[]
+        ),
     )
     # microcosm#1335: the stage reads the ladder and checks geography labels
     # before the staging summary.
@@ -2361,7 +2363,9 @@ def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: SimpleNamespace(
+            registry=[], ri_substitutions=[], compiled_registry=[]
+        ),
     )
     # microcosm#1335: the stage reads the ladder and checks geography labels
     # before the staging summary.
@@ -2551,7 +2555,9 @@ def test_materialize_refuses_a_pre_anchor_staging_before_hashing_it(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: SimpleNamespace(
+            registry=[], ri_substitutions=[], compiled_registry=[]
+        ),
     )
     # microcosm#1335: the stage reads the ladder and checks geography labels
     # before the staging summary.
@@ -2764,7 +2770,9 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: SimpleNamespace(
+            registry=[], ri_substitutions=[], compiled_registry=[]
+        ),
     )
     # microcosm#1335: the stage reads the ladder and checks geography labels
     # before the staging summary.
@@ -2776,11 +2784,11 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
         module, "_load_staging_frame", lambda path: touched.append(path)
     )
 
-    def unavailable(feed):
-        raise SystemExit(f"no SSA band counts in {Path(feed).name}")
+    def unavailable(registry, substitutions):
+        raise SystemExit("no SSA band counts in the compiled registry")
 
     monkeypatch.setattr(module, "acs_local_ssi_medicaid_take_up_targets", unavailable)
-    with pytest.raises(SystemExit, match="no SSA band counts in facts.jsonl"):
+    with pytest.raises(SystemExit, match="no SSA band counts in the compiled"):
         module.do_materialize(args)
     assert touched == []
 
@@ -3073,7 +3081,9 @@ def test_materialize_refuses_a_pre_1021_staging_before_hashing_it(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: SimpleNamespace(
+            registry=[], ri_substitutions=[], compiled_registry=[]
+        ),
     )
     # microcosm#1335: the stage reads the ladder and checks geography labels
     # before the staging summary.

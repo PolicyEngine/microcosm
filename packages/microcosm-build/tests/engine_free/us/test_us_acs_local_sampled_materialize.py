@@ -393,6 +393,7 @@ def _run_materialize(
         ri_substitutions=[],
         soi_receipt={},
         levels_left_out=[],
+        compiled_registry=TargetRegistry(list(_SPECS), country="us"),
     )
     populations = {
         "state": {6: 3_000.0, 36: 3_000.0},

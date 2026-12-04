@@ -937,6 +937,7 @@ def _materialize_county_fixture(
         ri_substitutions=[],
         soi_receipt={},
         levels_left_out=[],
+        compiled_registry=TargetRegistry(parents, country="us"),
     )
     populations = {
         "state": {1: 200.0},

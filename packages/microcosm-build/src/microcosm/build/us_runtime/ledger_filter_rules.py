@@ -271,6 +271,53 @@ def _as_bound(value: str) -> float:
     return float(value)
 
 
+def soi_materializer_semantics(spec) -> tuple:
+    """Everything the ``irs_soi`` slice reads from a spec, except its geography.
+
+    The national tool's ``_base_simulation_household_columns`` builds an
+    ``irs_soi`` column from exactly these fields plus ``state_fips`` and
+    ``congressional_district_geoid``. Two specs with equal semantics therefore
+    materialize the same household column up to their geography masks.
+    (microcosm#1760 moved it here from ``tools/us_acs_local_cd_surface.py``.)
+    """
+
+    metadata = spec.metadata
+    return (
+        spec.family,
+        spec.entity,
+        spec.filter,
+        metadata.get("source_variable", metadata.get("variable")),
+        repr(_as_bound(metadata["agi_lower_bound"])),
+        repr(_as_bound(metadata["agi_upper_bound"])),
+        metadata.get("taxable_only") == "true",
+        metadata.get("filing_status"),
+        _soi_eitc_child_count_filter(metadata),
+        _soi_requires_positive_eitc_filter(metadata),
+        metadata.get("itemized_only") == "true",
+        metadata.get("measure_mode") == "indicator_sum",
+        _unsupported_soi_ledger_filters(metadata),
+    )
+
+
+def soi_concept_identity(spec) -> tuple[str, ...]:
+    """The published concept an ``irs_soi`` spec measures, whatever its vintage.
+
+    Historic Table 2 and the district file name one concept with one
+    ``source_measure_id``; the AGI band, filing status and EITC child count
+    separate the band rows from the all-income rows. (microcosm#1760 moved it
+    here from ``tools/us_acs_local_cd_surface.py``.)
+    """
+
+    metadata = spec.metadata
+    return (
+        str(metadata.get("source_measure_id")),
+        repr(_as_bound(metadata["agi_lower_bound"])),
+        repr(_as_bound(metadata["agi_upper_bound"])),
+        str(metadata.get("filing_status", "")).lower(),
+        str(_soi_eitc_child_count_filter(metadata)),
+    )
+
+
 def _restated_ledger_filter_concept(key: str) -> tuple[str, str | None]:
     """Split a ``ledger_filter_*`` key into its concept and bound side.
 
