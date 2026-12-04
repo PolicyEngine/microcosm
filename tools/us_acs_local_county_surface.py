@@ -27,6 +27,7 @@ import us_acs_local_cd_surface as cd_surface
 from scipy import sparse
 
 from microcosm.build import target_holdouts
+from microcosm.build.target_matrix import split_parent_rows
 from microcosm.build.us_runtime.local_target_construction import (
     COUNTY_HOLDOUT,
     us_holdout_pass,
@@ -364,7 +365,10 @@ def split_state_rows(
     A child row covers its member set (``cell_members``): one county, or a
     declared combined SOI cell. Member sets of one parent never overlap and
     cover every household of the parent's state, so each household falls in
-    exactly one child row of each parent.
+    exactly one child row of each parent. The split itself is the shared
+    ``target_matrix.split_parent_rows`` (microcosm#1760); the county rules
+    (a cell stays in its state, every household of the state is in a cell)
+    are checked here first.
     """
     codes = county_codes(households, county_column=county_column)
     matrix = sparse.csr_array(state_matrix)
@@ -373,42 +377,33 @@ def split_state_rows(
             "State target matrix is not aligned with specs and households."
         )
     by_name = {spec.name: index for index, spec in enumerate(state_specs)}
+    parents = [by_name[spec.metadata[PARENT_KEY]] for spec in county_specs]
+    members = [cell_members(spec.metadata) for spec in county_specs]
     blocks = defaultdict(list)
-    for index, spec in enumerate(county_specs):
-        blocks[spec.metadata[PARENT_KEY]].append(index)
-    rows, cols, data = [], [], []
-    for parent_name, indices in blocks.items():
-        parent_index = by_name[parent_name]
+    for index, parent_index in enumerate(parents):
+        blocks[parent_index].append(index)
+    for parent_index, indices in blocks.items():
         parent = state_specs[parent_index]
-        child_members = [
-            cell_members(county_specs[index].metadata) for index in indices
-        ]
-        flat = [code for members in child_members for code in members]
+        flat = [code for index in indices for code in members[index]]
         if len(set(flat)) != len(flat):
-            raise ValueError(f"County rows of {parent_name} overlap.")
+            raise ValueError(f"County rows of {parent.name} overlap.")
         state = int(parent.metadata["state_fips"])
         if any(code // 1000 != state for code in flat):
-            raise ValueError(f"County rows of {parent_name} leave its state.")
+            raise ValueError(f"County rows of {parent.name} leave its state.")
         present = codes // 1000 == state
         if not np.isin(codes[present], flat).all():
-            raise ValueError(f"Households of {parent_name} fall in no county row.")
+            raise ValueError(f"Households of {parent.name} fall in no county row.")
         start, end = matrix.indptr[parent_index : parent_index + 2]
-        positions, values = matrix.indices[start:end], matrix.data[start:end]
-        if np.any(codes[positions] // 1000 != state):
+        if np.any(codes[matrix.indices[start:end]] // 1000 != state):
             raise ValueError(
-                f"State row {parent_name} contains households outside its state."
+                f"State row {parent.name} contains households outside its state."
             )
-        for index, members in zip(indices, child_members, strict=True):
-            selected = np.isin(codes[positions], members)
-            rows.append(np.full(int(selected.sum()), index, np.int32))
-            cols.append(positions[selected].astype(np.int32))
-            data.append(values[selected])
-    return sparse.csr_array(
-        (
-            _concatenate(data, matrix.dtype),
-            (_concatenate(rows, np.int32), _concatenate(cols, np.int32)),
-        ),
-        shape=(len(county_specs), len(households)),
+    return split_parent_rows(
+        matrix,
+        parents,
+        members,
+        codes,
+        parent_names=[spec.name for spec in state_specs],
     )
 
 
