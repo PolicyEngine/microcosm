@@ -36,7 +36,7 @@ import zlib
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from microcosm.build import host_resources
 from microcosm.build.us_runtime.post_export_pool import (
@@ -45,6 +45,11 @@ from microcosm.build.us_runtime.post_export_pool import (
     worker_peak_bytes,
 )
 from microcosm.build.worker_pool import WorkerPoolSettings
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from microcosm.frame import Frame
 
 __all__ = [
     "CHUNK_FILE_PREFIX",
@@ -325,8 +330,8 @@ class LocalMaterializeChunk:
 
     chunk_index: int
     low: int
-    household_ids: Any
-    frame: Any
+    household_ids: np.ndarray
+    frame: Frame
 
 
 @dataclass(frozen=True)
@@ -387,7 +392,7 @@ class _HashingWriter:
         return self._handle.write(data)
 
 
-class MaterializeChunkFiles(Sequence):
+class MaterializeChunkFiles:
     """Prepared household chunks, each pickled to its own file.
 
     The SHA-256 of each file's bytes is recorded as it is written. Indexing
@@ -441,8 +446,7 @@ class MaterializeChunkFiles(Sequence):
             yield self[position]
 
     def __getitem__(self, position: int) -> LocalMaterializeChunk:
-        if isinstance(position, slice):
-            raise TypeError("Materialize chunks are read one at a time.")
+        """Read chunk ``position`` back from its file."""
         path, sha256 = self._files[position]
         try:
             payload = path.read_bytes()
@@ -534,8 +538,10 @@ def local_release_tool(module_name: str, path: str | Path, *, sha256: str | None
     ``__mp_main__``, so the tool is usually loaded already; it is loaded from
     ``path`` only when it is not (the parent loaded it by path, as the tests
     do). With ``sha256``, the parent's digest of the tool's bytes, a tool
-    whose bytes differ is refused. (The packages the tool imports, and the
-    national release tool it calls, are not checked.)
+    whose bytes differ is refused. (The packages and the other tools it
+    imports by name are not checked: the national release tool and the two
+    surface tools, ``us_acs_local_cd_surface`` and
+    ``us_acs_local_county_surface``, among them.)
     """
     path = Path(path).resolve()
     for candidate in (

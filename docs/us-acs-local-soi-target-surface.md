@@ -547,8 +547,12 @@ is `serial` (tracker task 2.5 · 1):
   file's SHA-256. It then keeps only what the steps after the engine pass read
   (`frame_for_later_steps`): the household table, each person's id and
   memberships, the county validation's person earnings and income inputs
-  (`county_surface.VALIDATION_PERSON_COLUMNS`) and each group's id. The chunk
-  files are removed when the stage ends, also when it fails.
+  (`county_surface.VALIDATION_PERSON_COLUMNS`) and each group's id, the
+  person and group columns copied into new arrays so that no array of a
+  dropped column stays in memory. The chunk files are written when the stage
+  enters the prepared chunks and removed when it leaves them, also when it
+  fails; a run, serial or pooled, first removes chunk files an earlier run
+  left.
 - **Workers.** Each worker loads policyengine-us and the release tools itself
   (refusing a local-area release tool whose bytes differ from the materialize
   process's), reads only its chunk's file (refusing one whose bytes do not
@@ -560,7 +564,10 @@ is `serial` (tracker task 2.5 · 1):
   serial run does, so `target_matrix.npz`, the lean checkpoint, the roles,
   the registry and `run_identity.json` are the serial run's, byte for byte.
   A chunk that compiled a different target set is refused when its result
-  comes back.
+  comes back. The first error to reach the materialize process from any
+  running chunk stops the run, so where a serial run reports an earlier
+  chunk's error, a pooled run can report a later chunk's; neither writes
+  outputs.
 - **How many workers** (`plan_local_materialize_workers` in
   `microcosm.build.us_runtime.local_materialize_pool`), with the figures of
   pooled post-export scoring: unset, blank or `auto` gives
@@ -571,7 +578,8 @@ is `serial` (tracker task 2.5 · 1):
   the Modal stage (4 CPUs, 128 GiB) gives 3. A machine without room for one
   worker is refused before the staging inputs are hashed, unless the variable
   names a number of workers or `serial`. Each worker is capped at
-  max(W, (budget − 6 GiB) ÷ workers) of memory footprint and replaced after 2
+  max(W, (budget − 6 GiB) ÷ planned workers) of memory footprint (the planned
+  count, before it is lowered to the number of chunks) and replaced after 2
   chunks, and inherits the materialize process's thread variables. The 6 GiB
   for the materialize process while the workers run and the per-worker W are
   plan figures from post-export scoring, not measurements of this stage.
@@ -644,9 +652,13 @@ record one of the four modes, before any release directory exists.
 
 ## Operating notes
 
-- The default command calibrates to `state`. The dense admin matrix is gone,
-  so the materialize peak is the staging frame plus one engine chunk; the
-  calibrate stage's peak is the artifact write.
+- The default command calibrates to `state`. The dense admin matrix is gone.
+  Run serially, the materialize peak is the staging frame plus one engine
+  chunk. With pooled chunks (the default) it is the larger of the preparation
+  step (the staging frame and its prepared copy, while the chunk files are
+  written) and, while the chunks run, the kept frame beside one engine chunk
+  in each worker ("Chunks in the worker pool"). The calibrate stage's peak is
+  the artifact write.
 - A checkpoint written before the sparse matrix (measures as dense H5
   columns) is refused by `--stage calibrate`; re-run `--stage materialize`.
 - To reproduce the 2026-09-22 hours rebuild (#974), pass `--soi-mode totals`

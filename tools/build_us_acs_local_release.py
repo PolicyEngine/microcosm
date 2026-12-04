@@ -159,9 +159,10 @@ import subprocess
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -312,6 +313,17 @@ from microcosm.data.contract import (
     US_STORED_INPUTS_EVIDENCE_KEY,
     us_engine_scopes_spm_universe,
 )
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        LocalMaterializeChunkResult,
+        LocalMaterializeWorkerPlan,
+        MaterializeChunkFiles,
+    )
+    from microcosm.calibrate.registry import TargetSpec
+    from microcosm.frame import Frame
 
 _TOOLS_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _TOOLS_DIR.parent
@@ -1459,7 +1471,12 @@ class MaterializedSurface:
     """The sparse admin surface one engine pass produced."""
 
     def __init__(
-        self, matrix, compiled_specs, chunk_stats, carrier_check, workers=None
+        self,
+        matrix,
+        compiled_specs,
+        chunk_stats,
+        carrier_check,
+        workers: dict[str, object] | None = None,
     ) -> None:
         #: (compiled specs x households) CSR, float32 data, declared order.
         self.matrix = matrix
@@ -1817,26 +1834,32 @@ def _household_chunk(
 class _MaterializeChunks:
     """Prepared household chunks of one materialize run.
 
-    Made by :func:`prepare_materialize_chunks`; a context manager whose exit
-    removes the chunk files of a pooled run.
+    Made by :func:`prepare_materialize_chunks`. A context manager: entering it
+    removes chunk files an earlier run left in the chunk directory and, in a
+    pooled run, writes this run's chunk files and drops the prepared frame;
+    leaving it removes the chunk files, also when the run fails. So a chunk
+    file exists only inside the context.
     """
 
     def __init__(
         self,
         *,
-        projected,
-        files,
-        household_ids,
-        person_position,
-        plan,
-        specs,
+        projected: Frame,
+        pooled: bool,
+        chunk_directory: Path | None,
+        household_ids: np.ndarray,
+        person_position: np.ndarray,
+        plan: cd_surface.CarrierPlan,
+        specs: Sequence[TargetSpec],
         hh_chunk: int,
         batch: int,
-        workers,
-        worker_setup,
+        workers: LocalMaterializeWorkerPlan | None,
+        worker_setup: Callable[[ModuleType], None] | None,
     ) -> None:
-        self._projected = projected
-        self._files = files
+        self._projected: Frame | None = projected
+        self._pooled = pooled
+        self._chunk_directory = chunk_directory
+        self._files: MaterializeChunkFiles | None = None
         self._household_ids = household_ids
         self._person_position = person_position
         self._plan = plan
@@ -1850,9 +1873,46 @@ class _MaterializeChunks:
         self._refuse = True if self._n_chunks > 1 else None
 
     def __enter__(self) -> _MaterializeChunks:
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            MaterializeChunkFiles,
+            remove_chunk_files,
+        )
+
+        if self._chunk_directory is None:
+            return self
+        if not self._pooled:
+            remove_chunk_files(self._chunk_directory)
+            return self
+        # ``write`` removes earlier chunk files first, and its own if it fails.
+        self._files = MaterializeChunkFiles.write(
+            self._chunk_directory,
+            (
+                _household_chunk(
+                    self._projected,
+                    self._household_ids,
+                    self._person_position,
+                    chunk_index,
+                    low,
+                    self._hh_chunk,
+                )
+                for chunk_index, low in enumerate(
+                    range(0, len(self._household_ids), self._hh_chunk)
+                )
+            ),
+        )
+        try:
+            log(
+                f"materialize: wrote {len(self._files)} chunk file(s) of up to "
+                f"{self._hh_chunk:,} households to {self._chunk_directory}"
+            )
+            self._projected = None
+            gc.collect()
+        except BaseException:
+            self.close()
+            raise
         return self
 
-    def __exit__(self, *exc_info) -> None:
+    def __exit__(self, *exc_info: object) -> None:
         self.close()
 
     def close(self) -> None:
@@ -1868,8 +1928,13 @@ class _MaterializeChunks:
 
     def materialize(self) -> MaterializedSurface:
         """Run every chunk and assemble the target matrix, in chunk order."""
-        if self._files is None:
+        if not self._pooled:
             return self._materialize_here()
+        if self._files is None:
+            raise RuntimeError(
+                "A pooled run's chunks run inside their context: "
+                "`with prepare_materialize_chunks(...) as chunks:`."
+            )
         return self._materialize_in_pool()
 
     def _materialize_here(self) -> MaterializedSurface:
@@ -1979,7 +2044,12 @@ class _LocalMaterializeWorker:
     the engine settings (``start_local_materialize_worker`` makes it)."""
 
     def __init__(
-        self, files, specs, batch: int, refuse_population_aggregates, worker_setup
+        self,
+        files: Sequence[tuple[str, str]],
+        specs: Sequence[TargetSpec],
+        batch: int,
+        refuse_population_aggregates: bool | None,
+        worker_setup: Callable[[ModuleType], None] | None,
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
 
@@ -1995,7 +2065,7 @@ class _LocalMaterializeWorker:
         self._batch = batch
         self._refuse = refuse_population_aggregates
 
-    def materialize(self, chunk_index: int):
+    def materialize(self, chunk_index: int) -> LocalMaterializeChunkResult:
         """Read chunk ``chunk_index``'s file, and only it, and materialize it."""
         from microcosm.build.worker_pool import process_memory_bytes
 
@@ -2027,9 +2097,9 @@ def prepare_materialize_chunks(
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
-    workers=None,
+    workers: LocalMaterializeWorkerPlan | None = None,
     chunk_directory: Path | None = None,
-    worker_setup=None,
+    worker_setup: Callable[[ModuleType], None] | None = None,
 ) -> _MaterializeChunks:
     """Prepare the frame for the engine pass and divide it into household chunks.
 
@@ -2038,17 +2108,19 @@ def prepare_materialize_chunks(
 
     - with ``workers`` a pooled plan
       (:func:`microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
-      each chunk's households, persons and groups are written to a file of its
-      own in ``chunk_directory`` (``MaterializeChunkFiles``), and the prepared
-      frame is dropped; ``materialize()`` runs the chunks in the shared worker
-      pool, each worker reading only its chunks' files;
+      entering the returned context writes each chunk's households, persons
+      and groups to a file of its own in ``chunk_directory``
+      (``MaterializeChunkFiles``) and drops the prepared frame;
+      ``materialize()`` runs the chunks in the shared worker pool, each worker
+      reading only its chunks' files;
     - otherwise (``None``, or a serial plan) the prepared frame is kept and
       ``materialize()`` runs the chunks in this process, as before.
 
-    Returns a context manager: its exit removes the chunk files. Between the
-    two steps the caller replaces its own frame with
-    ``frame_after_chunks(frame)``, so only the columns the steps after the
-    engine pass read stay in memory while the chunks run::
+    Returns a context manager. Entering it first removes chunk files an
+    earlier run left in ``chunk_directory``; leaving it removes this run's,
+    also when the run fails. Inside it, the caller replaces its own frame
+    with ``frame_after_chunks(frame)``, so only the columns the steps after
+    the engine pass read stay in memory while the chunks run::
 
         with prepare_materialize_chunks(frame, specs, ...) as chunks:
             frame = chunks.frame_after_chunks(frame)
@@ -2060,10 +2132,6 @@ def prepare_materialize_chunks(
     """
 
     import build_us_fiscal_refresh_release as release_tool
-
-    from microcosm.build.us_runtime.local_materialize_pool import (
-        MaterializeChunkFiles,
-    )
 
     pooled = workers is not None and not workers.serial
     if pooled and chunk_directory is None:
@@ -2119,31 +2187,10 @@ def prepare_materialize_chunks(
         assert_medicaid_claiming_tax_units_local(
             projected, work=release_tool.TARGET_MATERIALIZATION_PASS
         )
-    files = None
-    if pooled:
-        files = MaterializeChunkFiles.write(
-            Path(chunk_directory),
-            (
-                _household_chunk(
-                    projected,
-                    household_ids,
-                    person_position,
-                    chunk_index,
-                    low,
-                    hh_chunk,
-                )
-                for chunk_index, low in enumerate(range(0, n_households, hh_chunk))
-            ),
-        )
-        log(
-            f"materialize: wrote {len(files)} chunk file(s) of up to "
-            f"{hh_chunk:,} households to {chunk_directory}"
-        )
-        projected = None
-        gc.collect()
     return _MaterializeChunks(
         projected=projected,
-        files=files,
+        pooled=pooled,
+        chunk_directory=None if chunk_directory is None else Path(chunk_directory),
         household_ids=household_ids,
         person_position=person_position,
         plan=plan,
@@ -2165,9 +2212,9 @@ def materialize_chunked(
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
-    workers=None,
+    workers: LocalMaterializeWorkerPlan | None = None,
     chunk_directory: Path | None = None,
-    worker_setup=None,
+    worker_setup: Callable[[ModuleType], None] | None = None,
 ) -> MaterializedSurface:
     """Household-chunked production materialization into a sparse matrix.
 
@@ -2219,11 +2266,13 @@ def frame_for_later_steps(frame):
     and ``extract_struct_tables`` (household columns, each person's
     memberships, each group's id and the household weights).
 
-    The household table is kept whole; the person table keeps its id, its
-    memberships (``PERSON_STRUCT``) and the county validation's columns; each
-    other group table keeps its id. The new frame shares those columns with
-    ``frame`` rather than copying them, so once the caller drops ``frame``
-    the rest of its columns are freed.
+    The household table is kept whole, and shared with ``frame``; the person
+    table keeps its id, its memberships (``PERSON_STRUCT``) and the county
+    validation's columns; each other group table keeps its id. The kept
+    person and group columns are copied into new arrays: a column selection
+    can return a view of a whole block of ``frame``'s columns, which would
+    keep the dropped columns of that block in memory. So once the caller
+    drops ``frame``, no array of a dropped column stays in memory.
     """
 
     schema = frame.schema
@@ -2237,11 +2286,13 @@ def frame_for_later_steps(frame):
     replacements = {
         "person": person[
             [column for column in person.columns if column in kept_person_columns]
-        ]
+        ].copy(deep=True)
     }
     for group in schema.group_entities:
         if group != "household":
-            replacements[group] = frame.table(group)[[schema.id_column(group)]]
+            replacements[group] = frame.table(group)[[schema.id_column(group)]].copy(
+                deep=True
+            )
     return frame.replace_tables(**replacements)
 
 
