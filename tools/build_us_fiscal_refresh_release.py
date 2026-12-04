@@ -8390,6 +8390,7 @@ def _release_resource_plan(
     options: object | None,
     maximum_microsim_batch_size: int | None,
     post_export_workers: PostExportWorkerPlan | None = None,
+    sample: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """One run's resource plan (tracker task 1.8 · 4): the build run's, which
     its telemetry and its record carry, or certification's, with the

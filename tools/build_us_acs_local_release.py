@@ -9410,6 +9410,13 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
     return LegacyVerdict.from_failures(district_ess_collapse_failures(entry))
 
 
+def _local_resource_plan(args, budget) -> dict[str, object]:
+    """Interface only."""
+    return resource_plan(
+        budget, options=args, batch_size=BatchSize("--hh-chunk", args.hh_chunk)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry

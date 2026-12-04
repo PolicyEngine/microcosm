@@ -21689,8 +21689,36 @@ def test_the_build_run_sends_and_records_its_resource_plan() -> None:
     assert ast.unparse(assignment.value) == (
         "_release_resource_plan(host_resources.report_resource_budget(args), "
         "options=args, "
-        "maximum_microsim_batch_size=args.maximum_microsim_batch_size)"
+        "maximum_microsim_batch_size=args.maximum_microsim_batch_size, "
+        "sample=args.sample)"
     )
+
+
+def test_a_sample_builds_resource_plan_records_its_sample() -> None:
+    """Tracker task 2.6 · 1: a sample build (--sample-receipt) records the
+    fraction and the households of its sample in its resource plan, so its
+    telemetry's stage costs are kept apart from full builds'."""
+    builder = _load_builder_module()
+    budget = builder.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    receipt = {
+        "receipt": {"path": "/sample/sample_receipt.json", "sha256": "a" * 64},
+        "sampled_h5_sha256": "b" * 64,
+        "full_base_sha256": "c" * 64,
+        "fraction": 0.05,
+        "seed": 0,
+        "households": 17_646,
+        "source_households": 8_268,
+    }
+    plan = builder._release_resource_plan(
+        budget, options=None, maximum_microsim_batch_size=500, sample=receipt
+    )
+    assert plan.get("sample") == {"fraction": 0.05, "households": 17_646}
+    full = builder._release_resource_plan(
+        budget, options=None, maximum_microsim_batch_size=2_000, sample=None
+    )
+    assert "sample" not in full
 
 
 def test_a_release_resource_plan_names_the_microsimulation_batch_size(

@@ -3461,6 +3461,41 @@ def test_package_binds_the_hours_gate_to_the_packaged_bytes(
     assert build_manifest["staging_orchestration"]["max_households"] is None
 
 
+def test_a_reduced_size_runs_resource_plan_records_its_sample_fraction() -> None:
+    """Tracker task 2.6 · 1: a run at a reduced size (--sample-fraction below
+    1) says so in its resource plan, which its telemetry's first event
+    carries, so the per-stage cost model keeps its figures apart from
+    full-size runs'."""
+    module = _load_tool_module()
+    budget = module.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+
+    def options(fraction: float) -> SimpleNamespace:
+        return SimpleNamespace(
+            memory_budget=None,
+            max_cores=None,
+            hh_chunk=20_000,
+            sample_fraction=fraction,
+        )
+
+    reduced = module._local_resource_plan(options(0.04), budget)
+    assert reduced.get("sample") == {"fraction": 0.04, "households": None}
+    assert reduced["batch_size"] == {"option": "--hh-chunk", "value": 20_000}
+    assert "sample" not in module._local_resource_plan(options(1.0), budget)
+    # main() sends this plan.
+    tree = ast.parse(textwrap.dedent(inspect.getsource(module.main)))
+    (assignment,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["plan"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "_local_resource_plan(args, host_resources.report_resource_budget(args))"
+    )
+
+
 def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
     tmp_path: Path, monkeypatch
 ) -> None:

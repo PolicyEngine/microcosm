@@ -52,6 +52,7 @@ __all__ = [
     "THREAD_VARIABLES",
     "BatchSize",
     "InvocationPlans",
+    "SampleSize",
     "invocation_plans",
     "merged_invocations",
     "read_invocation_plans",
@@ -98,6 +99,14 @@ class BatchSize:
         return {"option": self.option, "value": self.value}
 
 
+@dataclass(frozen=True)
+class SampleSize:
+    """Interface only."""
+
+    fraction: float
+    households: int | None = None
+
+
 def _setting_source(
     options: object | None,
     attribute: str,
@@ -134,6 +143,7 @@ def resource_plan(
     environment: Mapping[str, str] | None = None,
     batch_size: BatchSize | None = None,
     post_export_workers: Mapping[str, object] | None = None,
+    sample: SampleSize | None = None,
 ) -> dict[str, object]:
     """The plan of one run, as JSON-ready run metadata.
 

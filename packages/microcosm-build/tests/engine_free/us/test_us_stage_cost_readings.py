@@ -1,0 +1,580 @@
+"""Readings of each stage's costs from a run the collector holds (tracker task
+2.6 · 1).
+
+A run document is what the collector's ``GET /v2/runs/{run_id}`` returns:
+``{"run": ..., "events": [...]}``. These documents are written here, in the
+shapes the emitter sends: stage events, the build's stage-end figures
+(:mod:`microcosm.build.stage_resource_use`), the base's step figures
+(:mod:`microcosm.build.stage_profile`) and the emitter's heartbeat readings.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from microcosm.build.stage_cost_model import LARGE_BATCHES, SMALL_BATCHES, StageKey
+from microcosm.build.stage_cost_readings import readings_from_run
+
+GIB = 2**30
+START = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
+COMMIT = "c" * 40
+DARWIN = {
+    "kind": "local",
+    "os": "Darwin",
+    "os_version": "27.2.1",
+    "architecture": "arm64",
+    "cpu_model": "Apple M5 Max",
+    "logical_cpus": 18,
+    "memory_total_bytes": 128 * GIB,
+    "cgroup_cpu_limit_cores": None,
+    "cgroup_memory_limit_bytes": None,
+    "modal": None,
+    "emitter_version": "0.18.0",
+    "python_version": "3.13.3",
+}
+LINUX = {
+    **DARWIN,
+    "kind": "modal_container",
+    "os": "Linux",
+    "architecture": "x86_64",
+    "cpu_model": None,
+    "logical_cpus": 4,
+    "memory_total_bytes": 112 * GIB,
+}
+FULL_RELEASE_PLAN = {
+    "schema_version": 1,
+    "threads": {"MICROCOSM_THREADS": "16"},
+    "batch_size": {"option": "--maximum-microsim-batch-size", "value": 2_000},
+}
+
+
+def _at(seconds: float) -> str:
+    return (START + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+
+class _Events:
+    """A run's events in order, each with the tree's resources at that time."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, object]] = []
+
+    def add(
+        self,
+        event_type: str,
+        stage: str,
+        status: str,
+        seconds: float,
+        *,
+        cpu: float = 0.0,
+        rss: int = GIB,
+        **details: object,
+    ) -> _Events:
+        self.events.append(
+            {
+                "schema_version": 1,
+                "event_id": f"event-{len(self.events)}",
+                "run_id": "set by _run",
+                "producer_id": "producer",
+                "sequence": len(self.events) + 1,
+                "timestamp": _at(seconds),
+                "event_type": event_type,
+                "stage_id": stage,
+                "status": status,
+                "message": None,
+                "details": details,
+                "resources": {
+                    "cpu_user_seconds": cpu,
+                    "cpu_system_seconds": 0.0,
+                    "rss_bytes": rss,
+                    "peak_rss_bytes": rss,
+                },
+            }
+        )
+        return self
+
+    def stage(self, stage: str, status: str, seconds: float, **options) -> _Events:
+        return self.add("stage", stage, status, seconds, **options)
+
+    def heartbeat(
+        self,
+        seconds: float,
+        stages: list[str],
+        interval_peak: int,
+        *,
+        cores: float = 1.0,
+        interval: float = 30.0,
+    ) -> _Events:
+        """A heartbeat at ``seconds``: the stage open then, and the tree's
+        peak and the cores it used over the ``interval`` seconds before."""
+        reading = {
+            "interval_seconds": interval,
+            "late_seconds": 0.0,
+            "stages": stages,
+            "progress": None,
+            "process_tree": {
+                "processes": 3,
+                "memory_bytes": interval_peak,
+                "memory_peak_bytes": interval_peak,
+                "interval_memory_peak_bytes": interval_peak,
+                "cpu_user_cores": cores,
+                "cpu_system_cores": 0.0,
+                "disk_read_bytes": 0,
+                "disk_written_bytes": 0,
+            },
+            "machine": {},
+        }
+        return self.add("heartbeat", stages[0], "progress", seconds, reading=reading)
+
+
+def _run(
+    events: _Events,
+    *,
+    pipeline: str = "us_fiscal_refresh",
+    run_kind: str = "release",
+    run_id: str = "populace-us-build-20261206T090000Z-0a1b2c3d",
+    environment: dict[str, object] | None = None,
+    resource_plan: dict[str, object] | None = None,
+) -> dict[str, object]:
+    environment = DARWIN if environment is None else environment
+    identity: dict[str, object] = {"git_commit": COMMIT, "modal_resources": None}
+    if resource_plan is not None:
+        identity["resource_plan"] = resource_plan
+    created = {
+        "schema_version": 1,
+        "event_id": "created",
+        "run_id": run_id,
+        "producer_id": "producer",
+        "sequence": 0,
+        "timestamp": _at(0),
+        "event_type": "run",
+        "stage_id": "created",
+        "status": "started",
+        "message": None,
+        "details": {"identity": identity, "environment": environment},
+        "resources": None,
+    }
+    for event in events.events:
+        event["run_id"] = run_id
+    return {
+        "run": {
+            "run_id": run_id,
+            "country_code": "US",
+            "pipeline": pipeline,
+            "run_kind": run_kind,
+            "status": "completed",
+            "started_at": _at(0),
+            "registered_at": _at(0),
+            "environment": environment,
+        },
+        "events": [created, *events.events],
+    }
+
+
+def _figures(
+    *,
+    tree: int,
+    main: int,
+    child: int | None,
+    cpu_user: float,
+    cpu_system: float,
+    wall: float,
+) -> dict[str, object]:
+    return {
+        "tree_peak_footprint_bytes": tree,
+        "main_process_peak_footprint_bytes": main,
+        "largest_child_peak_footprint_bytes": child,
+        "tree_cpu_user_seconds": cpu_user,
+        "tree_cpu_system_seconds": cpu_system,
+        "footprint_readings": 200,
+        "wall_seconds": wall,
+    }
+
+
+def _only(readings, stage: str):
+    matches = [keyed for keyed in readings if keyed.key.stage == stage]
+    assert len(matches) == 1, f"{len(matches)} reading(s) of {stage!r}"
+    return matches[0]
+
+
+def test_a_stage_end_with_the_builds_figures_is_read_from_them() -> None:
+    events = (
+        _Events()
+        .stage("target_compilation", "started", 10, cpu=100.0)
+        .heartbeat(40, ["target_compilation"], 99 * GIB)
+        .stage(
+            "target_compilation",
+            "completed",
+            110,
+            cpu=900.0,
+            **_figures(
+                tree=80 * GIB,
+                main=60 * GIB,
+                child=GIB // 4,
+                cpu_user=700.0,
+                cpu_system=50.0,
+                wall=100.5,
+            ),
+        )
+    )
+    result = readings_from_run(_run(events, resource_plan=FULL_RELEASE_PLAN))
+    assert result.skipped is None
+    keyed = _only(result.readings, "target_compilation")
+    assert keyed.key == StageKey(
+        pipeline="us_fiscal_refresh",
+        run_kind="release",
+        stage="target_compilation",
+        sample_fraction=1.0,
+        batch_band=None,
+    )
+    assert not keyed.pooled
+    reading = keyed.reading
+    assert reading.run_id == "populace-us-build-20261206T090000Z-0a1b2c3d"
+    assert reading.run_started_at == _at(0)
+    assert reading.stage_ended_at == _at(110)
+    assert reading.commit == COMMIT
+    # The build's own figures win over the emitter's coarser heartbeat.
+    assert (reading.tree_peak.bytes, reading.tree_peak.measure) == (
+        80 * GIB,
+        "footprint",
+    )
+    assert reading.tree_peak.source == "stage_end_figures"
+    assert reading.main_process_peak.bytes == 60 * GIB
+    assert reading.worker_peak is None
+    assert (reading.cpu_seconds.seconds, reading.cpu_seconds.source) == (
+        750.0,
+        "stage_end_figures",
+    )
+    assert reading.wall_seconds == 100.5
+    assert reading.threads == "16"
+    assert reading.batch_size is None
+    assert reading.machine == {
+        "kind": "local",
+        "os": "Darwin",
+        "architecture": "arm64",
+        "cpu_model": "Apple M5 Max",
+        "logical_cpus": 18,
+        "memory_total_bytes": 128 * GIB,
+    }
+
+
+def test_without_the_builds_figures_the_heartbeats_give_the_trees_peak() -> None:
+    """Runs from before tracker task 1.8 · 2 send no stage figures: each
+    heartbeat names the stage open when it was taken, the tree's peak
+    footprint over its interval and the cores the tree used over it."""
+    events = (
+        _Events()
+        .stage("org_wages_inputs", "started", 0, cpu=10.0)
+        .heartbeat(30, ["org_wages_inputs"], 40 * GIB, cores=8.0)
+        .heartbeat(60, ["org_wages_inputs"], 48 * GIB, cores=8.0)
+        # A worker exited: on macOS its CPU time leaves the events' total.
+        .stage("org_wages_inputs", "completed", 70, cpu=5.0)
+        .stage("source_inputs", "started", 70, cpu=5.0)
+        .heartbeat(90, ["source_inputs"], 20 * GIB, cores=2.0)
+        .heartbeat(100, ["source_inputs"], 19 * GIB, cores=3.0, interval=10.0)
+        .stage("source_inputs", "completed", 100, cpu=65.0)
+    )
+    result = readings_from_run(_run(events))
+    reading = _only(result.readings, "org_wages_inputs").reading
+    assert (
+        reading.tree_peak.bytes,
+        reading.tree_peak.measure,
+        reading.tree_peak.source,
+    ) == (48 * GIB, "footprint", "heartbeat_readings")
+    assert reading.main_process_peak is None
+    # The cores of each heartbeat over the part of its interval in the stage:
+    # 8 cores for 60 seconds, then 2 cores for the 10 seconds of the third
+    # heartbeat's interval before the stage ended.
+    assert (reading.cpu_seconds.seconds, reading.cpu_seconds.source) == (
+        500.0,
+        "heartbeat_readings",
+    )
+    assert reading.wall_seconds == 70.0
+    assert reading.threads is None
+    source = _only(result.readings, "source_inputs").reading
+    assert source.tree_peak.bytes == 20 * GIB
+    assert source.cpu_seconds.seconds == 2.0 * 20 + 3.0 * 10
+
+
+def test_heartbeats_on_linux_measure_resident_memory() -> None:
+    """The emitter's tree reading is the footprint on macOS and the resident
+    memory elsewhere."""
+    events = (
+        _Events()
+        .stage("build_multispine", "started", 0)
+        .heartbeat(30, ["build_multispine"], 50 * GIB)
+        .stage("build_multispine", "completed", 40)
+    )
+    result = readings_from_run(
+        _run(
+            events,
+            pipeline="us_acs_multispine_staging",
+            run_kind="build",
+            environment=LINUX,
+        )
+    )
+    reading = _only(result.readings, "build_multispine").reading
+    assert (reading.tree_peak.bytes, reading.tree_peak.measure) == (50 * GIB, "rss")
+    assert reading.machine["os"] == "Linux"
+    assert reading.machine["logical_cpus"] == 4
+
+
+def test_a_stage_too_short_for_a_heartbeat_takes_its_events_resident_memory() -> None:
+    events = (
+        _Events()
+        .stage("release_gates", "started", 0, rss=14 * GIB, cpu=5.0)
+        .stage("release_gates", "completed", 2, rss=16 * GIB, cpu=9.0)
+    )
+    reading = _only(readings_from_run(_run(events)).readings, "release_gates").reading
+    assert (
+        reading.tree_peak.bytes,
+        reading.tree_peak.measure,
+        reading.tree_peak.source,
+    ) == (16 * GIB, "rss", "stage_events")
+    # And its CPU seconds from the same events.
+    assert (reading.cpu_seconds.seconds, reading.cpu_seconds.source) == (
+        4.0,
+        "stage_events",
+    )
+
+
+def test_only_stages_that_completed_are_read() -> None:
+    events = (
+        _Events()
+        .stage("source_inputs", "started", 0)
+        .stage("source_inputs", "completed", 0)
+        .stage("calibrating", "started", 0)
+        .heartbeat(30, ["calibrating"], 30 * GIB)
+        .stage("calibrating", "failed", 40)
+        .stage("export_dataset", "started", 40)
+        .heartbeat(60, ["export_dataset"], 20 * GIB)
+    )
+    readings = readings_from_run(_run(events)).readings
+    assert [keyed.key.stage for keyed in readings] == ["source_inputs"]
+
+
+def test_a_stage_entered_twice_has_its_largest_peak_and_its_total_time() -> None:
+    events = (
+        _Events()
+        .stage("voluntary_filing_input", "started", 0)
+        .heartbeat(20, ["voluntary_filing_input"], 9 * GIB, interval=20.0)
+        .stage("voluntary_filing_input", "completed", 30)
+        .stage("ssi_take_up", "started", 30)
+        .heartbeat(50, ["ssi_take_up"], 15 * GIB)
+        .stage("ssi_take_up", "completed", 60)
+        .stage("voluntary_filing_input", "started", 60)
+        .heartbeat(80, ["voluntary_filing_input"], 12 * GIB)
+        .heartbeat(100, ["voluntary_filing_input"], 11 * GIB, interval=20.0)
+        .stage("voluntary_filing_input", "completed", 100)
+    )
+    reading = _only(
+        readings_from_run(_run(events)).readings, "voluntary_filing_input"
+    ).reading
+    # The heartbeat taken while the other stage was open is that stage's.
+    assert reading.tree_peak.bytes == 12 * GIB
+    assert reading.wall_seconds == 70.0
+    # One core over the 30 seconds and the 40 seconds the stage was open.
+    assert (reading.cpu_seconds.seconds, reading.cpu_seconds.source) == (
+        70.0,
+        "heartbeat_readings",
+    )
+    assert reading.stage_ended_at == _at(100)
+
+
+def test_a_base_step_reads_its_own_process_from_the_step_figures() -> None:
+    """The base runs each step in a process of its own and sends that
+    process's figures when the step ends (tracker task 1.8 · 3)."""
+    events = (
+        _Events()
+        .stage("primary_qrf_chain", "started", 0)
+        .heartbeat(30, ["primary_qrf_chain"], 23 * GIB)
+        .stage(
+            "primary_qrf_chain",
+            "completed",
+            50,
+            process_peak_rss_bytes=21 * GIB,
+            process_peak_rss_method="ru_maxrss",
+            process_cpu_user_seconds=30.0,
+            process_cpu_system_seconds=2.0,
+            children_cpu_user_seconds=5.0,
+            children_cpu_system_seconds=1.0,
+            wall_seconds=49.5,
+        )
+    )
+    reading = _only(
+        readings_from_run(
+            _run(events, pipeline="us_puf_support_base", run_kind="build")
+        ).readings,
+        "primary_qrf_chain",
+    ).reading
+    assert (
+        reading.main_process_peak.bytes,
+        reading.main_process_peak.measure,
+        reading.main_process_peak.source,
+    ) == (21 * GIB, "rss", "base_step_figures")
+    assert reading.tree_peak.bytes == 23 * GIB
+    assert (reading.cpu_seconds.seconds, reading.cpu_seconds.source) == (
+        38.0,
+        "base_step_figures",
+    )
+    assert reading.wall_seconds == 49.5
+
+
+def test_a_sample_run_is_read_under_its_sample_fraction() -> None:
+    events = (
+        _Events()
+        .stage("calibrating", "started", 0)
+        .heartbeat(30, ["calibrating"], 3 * GIB)
+        .stage("calibrating", "completed", 40)
+    )
+    plan = {**FULL_RELEASE_PLAN, "sample": {"fraction": 0.05, "households": 17_646}}
+    result = readings_from_run(
+        _run(
+            events,
+            run_id="populace-us-sample-build-20261206T090000Z-0a1b2c3d",
+            resource_plan=plan,
+        )
+    )
+    assert result.skipped is None
+    assert _only(result.readings, "calibrating").key.sample_fraction == 0.05
+
+
+@pytest.mark.parametrize(
+    "run_id",
+    [
+        "populace-us-sample-build-20261206T090000Z-0a1b2c3d",
+        "populace-us-2024-sample-3b3de63-12693b9db03d-20261206T090000Z",
+    ],
+)
+def test_a_sample_build_that_does_not_record_its_fraction_is_skipped(run_id) -> None:
+    """Its figures are not a full build's, and its size is not known."""
+    events = (
+        _Events()
+        .stage("calibrating", "started", 0)
+        .heartbeat(30, ["calibrating"], 3 * GIB)
+        .stage("calibrating", "completed", 40)
+    )
+    result = readings_from_run(
+        _run(events, run_id=run_id, resource_plan=FULL_RELEASE_PLAN)
+    )
+    assert result.readings == ()
+    assert result.skipped is not None and "sample" in result.skipped
+
+
+def _scoring_events() -> _Events:
+    return (
+        _Events()
+        .stage("reform_coverage_smoke", "started", 0)
+        .stage(
+            "reform_coverage_smoke",
+            "completed",
+            100,
+            **_figures(
+                tree=20 * GIB,
+                main=4 * GIB,
+                child=3 * GIB,
+                cpu_user=900.0,
+                cpu_system=10.0,
+                wall=100.0,
+            ),
+        )
+        .stage("reform_validation", "started", 100)
+        .stage(
+            "reform_validation",
+            "completed",
+            300,
+            **_figures(
+                tree=30 * GIB,
+                main=5 * GIB,
+                child=6 * GIB,
+                cpu_user=1_900.0,
+                cpu_system=20.0,
+                wall=200.0,
+            ),
+        )
+    )
+
+
+def _certification_plan(mode: str, batch_size: int | None) -> dict[str, object]:
+    return {
+        **FULL_RELEASE_PLAN,
+        "post_export_workers": {
+            "mode": mode,
+            "chosen_by": "formula",
+            "workers": None if mode == "serial" else 6,
+            "maximum_batch_size": batch_size,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("batch_size", "band"), [(2_000, SMALL_BATCHES), (5_000, LARGE_BATCHES)]
+)
+def test_pooled_scoring_gives_the_pools_parent_and_worker_peaks(
+    batch_size, band
+) -> None:
+    result = readings_from_run(
+        _run(
+            _scoring_events(),
+            run_id="populace-us-2024-3b3de63-c-20261206T090000Z-certify",
+            run_kind="certification",
+            resource_plan=_certification_plan("pooled", batch_size),
+        )
+    )
+    pool = _only(result.readings, "post_export_scoring")
+    assert pool.pooled
+    assert pool.key == StageKey(
+        pipeline="us_fiscal_refresh",
+        run_kind="certification",
+        stage="post_export_scoring",
+        sample_fraction=1.0,
+        batch_band=band,
+    )
+    reading = pool.reading
+    # The certifying process's largest peak, and the largest one worker held.
+    assert reading.main_process_peak.bytes == 5 * GIB
+    assert (reading.worker_peak.bytes, reading.worker_peak.source) == (
+        6 * GIB,
+        "stage_end_figures",
+    )
+    assert reading.tree_peak.bytes == 30 * GIB
+    assert reading.cpu_seconds.seconds == 2_830.0
+    assert reading.wall_seconds == 300.0
+    assert reading.batch_size == batch_size
+    assert reading.stage_ended_at == _at(300)
+    # Each scoring stage is read on its own too.
+    assert not _only(result.readings, "reform_validation").pooled
+
+
+def test_serial_scoring_and_scoring_without_stage_figures_give_no_pool_reading() -> (
+    None
+):
+    serial = readings_from_run(
+        _run(
+            _scoring_events(),
+            run_kind="certification",
+            resource_plan=_certification_plan("serial", 2_000),
+        )
+    )
+    # Each scoring stage is read; the pool is not, as no pool ran.
+    assert {keyed.key.stage for keyed in serial.readings} == {
+        "reform_coverage_smoke",
+        "reform_validation",
+    }
+    # A pooled run from before the build sent its figures: the heartbeats
+    # cannot tell the certifying process from its workers.
+    heartbeat_only = (
+        _Events()
+        .stage("reform_coverage_smoke", "started", 0)
+        .heartbeat(30, ["reform_coverage_smoke"], 20 * GIB)
+        .stage("reform_coverage_smoke", "completed", 40)
+    )
+    pooled = readings_from_run(
+        _run(
+            heartbeat_only,
+            run_kind="certification",
+            resource_plan=_certification_plan("pooled", 2_000),
+        )
+    )
+    assert {keyed.key.stage for keyed in pooled.readings} == {"reform_coverage_smoke"}
