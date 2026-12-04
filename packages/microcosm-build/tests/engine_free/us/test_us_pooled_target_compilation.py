@@ -26,12 +26,15 @@ engine, which each worker installs on the tool it loads
 
 from __future__ import annotations
 
+import gc
 import json
+import weakref
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from microcosm.build.worker_pool import WorkerPoolSettings
+from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
 from test_support.microcosm_build.us_batched_target_materialization import (
     _AGGREGATE_PROBE_TARGETS,
     _install_fake_engine,
@@ -512,3 +515,64 @@ def test_targets_with_no_jct_reform_run_only_base_units(
     record = compiled[2]["target_compilation_workers"]
     assert record["units"] == {"base": 5, "reform": 0, "reform_unit_batches": 2}
     assert record["pool"]["units_completed"] == 5
+
+
+def test_the_build_process_frees_each_result_before_it_takes_the_next(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The pool takes in finished results while the build process asks it for
+    the next one, so the build process frees each unit's result, and every
+    array in it, before it asks: the results it holds are then only those the
+    pool's window lets wait. A pool that runs the units in this process
+    records which earlier results are still alive each time it is asked."""
+
+    alive_when_asked: list[int] = []
+    handed_out: list[weakref.ref] = []
+
+    class InProcessPool:
+        def __init__(self, settings, *, unit_function, initializer, initargs, **kwargs):
+            self.unit_function = unit_function
+            self.initargs = initargs
+            self.units_completed = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exception):
+            return False
+
+        def map(self, units):
+            worker_class, *worker_arguments = self.initargs[4:]
+            worker = getattr(builder, worker_class)(*worker_arguments)
+            for unit in units:
+                gc.collect()
+                alive_when_asked.append(sum(ref() is not None for ref in handed_out))
+                result = self.unit_function(worker, unit)
+                handed_out.append(weakref.ref(result))
+                for value in result.values:
+                    arrays = value.values() if isinstance(value, dict) else (value,)
+                    handed_out.extend(
+                        weakref.ref(array)
+                        for array in arrays
+                        if isinstance(array, np.ndarray)
+                    )
+                self.units_completed += 1
+                yield result
+                del result
+
+        def report(self):
+            return WorkerPoolReport(
+                worker_starts=1,
+                units_completed=self.units_completed,
+                failed_attempts=(),
+                max_live_workers=1,
+                peak_worker_memory_bytes=None,
+                workers_stopped_over_cap=0,
+            )
+
+    serial = _outputs(_compile(builder, monkeypatch))
+    monkeypatch.setattr(builder, "WorkerPool", InProcessPool)
+    compiled = _compile(builder, monkeypatch, pooling=_pooling(builder, tmp_path, "1"))
+    assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
+    # Five base units, then three units of each of two reforms.
+    assert alive_when_asked == [0] * 11
