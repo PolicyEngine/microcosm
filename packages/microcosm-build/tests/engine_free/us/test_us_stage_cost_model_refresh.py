@@ -187,6 +187,10 @@ class _Collector:
         )
         self.requests: list[str] = []
         self.tokens: list[str | None] = []
+        #: Paths answered with a redirect to ``/elsewhere``, or by closing
+        #: the connection with no answer.
+        self.redirected: set[str] = set()
+        self.dropped: set[str] = set()
         collector = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -200,6 +204,15 @@ class _Collector:
                     self._answer(401, {"detail": "read token required"})
                     return
                 parts = urlsplit(self.path)
+                if parts.path in collector.redirected:
+                    self.send_response(302)
+                    self.send_header("Location", f"{collector.url}/elsewhere")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if parts.path in collector.dropped:
+                    self.close_connection = True
+                    return
                 if parts.path == "/v2/runs":
                     query = parse_qs(parts.query)
                     assert query.get("country") == ["US"]
@@ -358,6 +371,75 @@ def test_a_collector_that_refuses_the_token_stops_the_refresh(
     assert "401" in captured.err
     assert "a-wrong-token" not in captured.out + captured.err
     assert model.read_bytes() == before
+
+
+def test_a_redirect_is_not_followed_with_the_token(
+    tmp_path, monkeypatch, capsys, collector_with
+) -> None:
+    """The read token goes to the collector's address alone: a redirect
+    stops the refresh, and the address it names gets no request."""
+    tool = _load_tool()
+    model = _model_file(tmp_path, newest_run_started_at="2026-12-01T00:00:00Z")
+    before = model.read_bytes()
+    collector = collector_with(
+        [_run_document("new-run", "2026-12-06T09:00:00Z", peak=34 * GIB)]
+    )
+    collector.redirected.add("/v2/runs/new-run")
+    monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+    code = tool.main(
+        ["--model", str(model), "--collector-url", collector.url, "--run-id", "new-run"]
+    )
+    assert "/elsewhere" not in collector.requests
+    assert code == 1
+    assert "302" in capsys.readouterr().err
+    assert model.read_bytes() == before
+
+
+def test_a_connection_closed_without_an_answer_stops_the_refresh(
+    tmp_path, monkeypatch, capsys, collector_with
+) -> None:
+    tool = _load_tool()
+    model = _model_file(tmp_path, newest_run_started_at="2026-12-01T00:00:00Z")
+    before = model.read_bytes()
+    collector = collector_with(
+        [_run_document("new-run", "2026-12-06T09:00:00Z", peak=34 * GIB)]
+    )
+    collector.dropped.add("/v2/runs/new-run")
+    monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+    try:
+        code = tool.main(
+            [
+                "--model",
+                str(model),
+                "--collector-url",
+                collector.url,
+                "--run-id",
+                "new-run",
+            ]
+        )
+    except Exception as error:  # the tool's error message, not a traceback
+        pytest.fail(f"the refresh ended in {type(error).__name__}: {error}")
+    assert code == 1
+    assert "/v2/runs/new-run" in capsys.readouterr().err
+    assert model.read_bytes() == before
+
+
+def test_a_run_the_collector_lists_as_running_is_named(tmp_path, capsys) -> None:
+    """Its stages that end after this refresh are read at a later refresh
+    only when it is the newest run or is named, so the tool names it."""
+    tool = _load_tool()
+    model = _model_file(tmp_path, newest_run_started_at="2026-12-01T00:00:00Z")
+    document = _run_document("running-run", "2026-12-06T09:00:00Z", peak=36 * GIB)
+    document["run"]["status"] = "running"
+    run_file = tmp_path / "running.json"
+    run_file.write_text(json.dumps(document))
+    assert tool.main(["--model", str(model), "--run-file", str(run_file)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any(
+        line.startswith("running-run:")
+        and "running" in line.removeprefix("running-run")
+        for line in lines
+    ), lines
 
 
 def test_a_skipped_run_is_named(tmp_path, capsys) -> None:

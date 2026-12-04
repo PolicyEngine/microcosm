@@ -371,8 +371,9 @@ def test_a_stage_entered_twice_has_its_largest_peak_and_its_total_time() -> None
     reading = _only(
         readings_from_run(_run(events)).readings, "voluntary_filing_input"
     ).reading
-    # The heartbeat taken while the other stage was open is that stage's.
-    assert reading.tree_peak.bytes == 12 * GIB
+    # The heartbeat taken at 50 seconds, while the other stage was open,
+    # covers the 30 seconds before it: the first entry's last 10 among them.
+    assert reading.tree_peak.bytes == 15 * GIB
     assert reading.wall_seconds == 70.0
     # One core over the 30 seconds and the 40 seconds the stage was open.
     assert (reading.cpu_seconds.seconds, reading.cpu_seconds.source) == (
@@ -380,6 +381,77 @@ def test_a_stage_entered_twice_has_its_largest_peak_and_its_total_time() -> None
         "heartbeat_readings",
     )
     assert reading.stage_ended_at == _at(100)
+
+
+def test_a_stage_keeps_the_peak_its_last_seconds_reached() -> None:
+    """A heartbeat's peak covers the seconds before it was taken, so the
+    heartbeat taken after a stage ended holds the stage's last seconds. The
+    base's post-clone steps each peaked just before they ended (review round
+    1 of tracker task 2.6 · 1)."""
+    events = (
+        _Events()
+        .stage("adult_care_post_clone", "started", 0)
+        .heartbeat(30, ["adult_care_post_clone"], 4 * GIB)
+        .stage("adult_care_post_clone", "completed", 45)
+        .stage("disability_benefits_post_clone", "started", 45)
+        # Half of this interval, 30 to 60 seconds, is the step before.
+        .heartbeat(60, ["disability_benefits_post_clone"], 15 * GIB)
+        # This interval, 60 to 90 seconds, lies after the step before ended.
+        .heartbeat(90, ["disability_benefits_post_clone"], 20 * GIB)
+        .stage("disability_benefits_post_clone", "completed", 100)
+    )
+    readings = readings_from_run(
+        _run(events, pipeline="us_puf_support_base", run_kind="build")
+    ).readings
+    earlier = _only(readings, "adult_care_post_clone").reading
+    assert (earlier.tree_peak.bytes, earlier.tree_peak.source) == (
+        15 * GIB,
+        "heartbeat_readings",
+    )
+    later = _only(readings, "disability_benefits_post_clone").reading
+    assert later.tree_peak.bytes == 20 * GIB
+
+
+def test_a_short_step_s_tree_peak_is_at_least_its_own_process_peak() -> None:
+    """A base step shorter than a heartbeat interval takes the tree's
+    resident memory from its events (Anthony's decision of 5 December 2026),
+    which the base sends before and after the step's own process runs. That
+    process is part of the tree, so the tree's peak is at least its peak."""
+    events = (
+        _Events()
+        .stage("source_construction", "started", 0)
+        .heartbeat(30, ["source_construction"], 6 * GIB)
+        .stage("source_construction", "completed", 40, rss=2 * GIB)
+        .stage("capital_gains_tail_transfer", "started", 40, rss=2 * GIB)
+        .stage(
+            "capital_gains_tail_transfer",
+            "completed",
+            50,
+            rss=2 * GIB,
+            process_peak_rss_bytes=9 * GIB,
+            process_peak_rss_method="ru_maxrss",
+            process_cpu_user_seconds=8.0,
+            process_cpu_system_seconds=1.0,
+            children_cpu_user_seconds=0.0,
+            children_cpu_system_seconds=0.0,
+            wall_seconds=9.8,
+        )
+        .stage("capital_gain_distributions", "started", 50, rss=2 * GIB)
+        .heartbeat(60, ["capital_gain_distributions"], 12 * GIB)
+        .stage("capital_gain_distributions", "completed", 70, rss=2 * GIB)
+    )
+    reading = _only(
+        readings_from_run(
+            _run(events, pipeline="us_puf_support_base", run_kind="build")
+        ).readings,
+        "capital_gains_tail_transfer",
+    ).reading
+    assert (
+        reading.tree_peak.bytes,
+        reading.tree_peak.measure,
+        reading.tree_peak.source,
+    ) == (9 * GIB, "rss", "base_step_figures")
+    assert reading.main_process_peak.bytes == 9 * GIB
 
 
 def test_a_base_step_reads_its_own_process_from_the_step_figures() -> None:
@@ -462,7 +534,13 @@ def test_a_sample_build_that_does_not_record_its_fraction_is_skipped(run_id) -> 
     assert result.skipped is not None and "sample" in result.skipped
 
 
-def _scoring_events() -> _Events:
+def _scoring_events(*, workers: int | None = 6) -> _Events:
+    """Two scoring stages with the build's figures. Pooled scoring reports
+    each reform unit with the pool's workers; serial scoring reports its
+    batches with no workers."""
+    progress = {"done": 1, "total": 1, "unit": "scoring_batch"}
+    if workers is not None:
+        progress["workers"] = workers
     return (
         _Events()
         .stage("reform_coverage_smoke", "started", 0)
@@ -480,6 +558,7 @@ def _scoring_events() -> _Events:
             ),
         )
         .stage("reform_validation", "started", 100)
+        .add("progress", "post_export_scoring", "progress", 150, **progress)
         .stage(
             "reform_validation",
             "completed",
@@ -552,7 +631,7 @@ def test_serial_scoring_and_scoring_without_stage_figures_give_no_pool_reading()
 ):
     serial = readings_from_run(
         _run(
-            _scoring_events(),
+            _scoring_events(workers=None),
             run_kind="certification",
             resource_plan=_certification_plan("serial", 2_000),
         )
@@ -578,3 +657,48 @@ def test_serial_scoring_and_scoring_without_stage_figures_give_no_pool_reading()
         )
     )
     assert {keyed.key.stage for keyed in pooled.readings} == {"reform_coverage_smoke"}
+
+
+def test_a_pooled_plan_whose_pool_never_started_gives_no_pool_reading() -> None:
+    """A pooled certification whose consumers opened no reform starts no
+    pool, and its largest child is then the telemetry emitter, not a worker:
+    the pool's entry is read only from a run whose scoring reported the
+    pool's workers."""
+    result = readings_from_run(
+        _run(
+            _scoring_events(workers=None),
+            run_kind="certification",
+            resource_plan=_certification_plan("pooled", 2_000),
+        )
+    )
+    assert {keyed.key.stage for keyed in result.readings} == {
+        "reform_coverage_smoke",
+        "reform_validation",
+    }
+
+
+def test_a_run_with_a_household_limit_is_skipped() -> None:
+    """A smoke run capped at a number of households (the base's
+    --asec-max-households, the ACS staging's --max-households) is not a
+    full build, and no fraction says how much smaller it is."""
+    events = (
+        _Events()
+        .stage("pre_clone_enrichment", "started", 0)
+        .heartbeat(30, ["pre_clone_enrichment"], GIB)
+        .stage("pre_clone_enrichment", "completed", 40)
+    )
+    plan = {
+        **FULL_RELEASE_PLAN,
+        "household_limit": {"option": "--asec-max-households", "households": 1_000},
+    }
+    result = readings_from_run(
+        _run(
+            events,
+            pipeline="us_puf_support_base",
+            run_kind="build",
+            resource_plan=plan,
+        )
+    )
+    assert result.readings == ()
+    assert result.skipped is not None
+    assert "--asec-max-households" in result.skipped

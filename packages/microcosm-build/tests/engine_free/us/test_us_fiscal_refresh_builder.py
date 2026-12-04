@@ -259,6 +259,8 @@ def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
             release_id="release-id",
             dry_run_gates_report=None,
             maximum_microsim_batch_size=None,
+            # The parser's default: not a sample build.
+            sample=None,
         ),
     )
     monkeypatch.setattr(builder._ReleaseDryRun, "start", lambda args, argv: None)
@@ -21281,6 +21283,8 @@ def test_a_build_that_must_send_telemetry_stops_before_any_input_without_an_emit
             dry_run_gates_report=None,
             out=output,
             maximum_microsim_batch_size=None,
+            # The parser's default: not a sample build.
+            sample=None,
         ),
     )
 
@@ -21719,6 +21723,33 @@ def test_a_sample_builds_resource_plan_records_its_sample() -> None:
         budget, options=None, maximum_microsim_batch_size=2_000, sample=None
     )
     assert "sample" not in full
+
+
+def test_a_sample_receipt_of_the_whole_base_records_no_sample() -> None:
+    """The sampler accepts a fraction of 1 (review round 1 of tracker task
+    2.6 · 1). Its receipt is the whole base, recorded as no sample, as the
+    local-area release records a full-size --sample-fraction; the build
+    goes on as it did before plans recorded samples."""
+    builder = _load_builder_module()
+    budget = builder.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    receipt = {
+        "receipt": {"path": "/sample/sample_receipt.json", "sha256": "a" * 64},
+        "sampled_h5_sha256": "b" * 64,
+        "full_base_sha256": "c" * 64,
+        "fraction": 1.0,
+        "seed": 0,
+        "households": 352_918,
+        "source_households": 165_360,
+    }
+    try:
+        plan = builder._release_resource_plan(
+            budget, options=None, maximum_microsim_batch_size=2_000, sample=receipt
+        )
+    except ValueError as error:
+        pytest.fail(f"a receipt at fraction 1 stopped the build's plan: {error}")
+    assert "sample" not in plan
 
 
 def test_a_release_resource_plan_names_the_microsimulation_batch_size(

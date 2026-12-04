@@ -54,6 +54,7 @@ __all__ = [
     "THREAD_SETTING",
     "THREAD_VARIABLES",
     "BatchSize",
+    "HouseholdLimit",
     "InvocationPlans",
     "SampleSize",
     "invocation_plans",
@@ -144,6 +145,17 @@ class SampleSize:
         return {"fraction": float(self.fraction), "households": self.households}
 
 
+@dataclass(frozen=True)
+class HouseholdLimit:
+    """A stub: the tests that fail before review round 1's fixes call it."""
+
+    option: str
+    households: int
+
+    def record(self) -> dict[str, object]:
+        return {"option": self.option, "households": self.households}
+
+
 def _setting_source(
     options: object | None,
     attribute: str,
@@ -181,6 +193,7 @@ def resource_plan(
     batch_size: BatchSize | None = None,
     post_export_workers: Mapping[str, object] | None = None,
     sample: SampleSize | None = None,
+    household_limit: HouseholdLimit | None = None,
 ) -> dict[str, object]:
     """The plan of one run, as JSON-ready run metadata.
 

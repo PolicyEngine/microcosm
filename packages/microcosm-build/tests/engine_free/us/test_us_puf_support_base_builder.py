@@ -1664,7 +1664,13 @@ def test_main_legacy_all_has_no_checkpoint_side_effects(
     tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
-    args = SimpleNamespace(stage="all", checkpoint_dir=None, out=tmp_path / "out")
+    # asec_max_households: the parser's default, no household limit.
+    args = SimpleNamespace(
+        stage="all",
+        checkpoint_dir=None,
+        out=tmp_path / "out",
+        asec_max_households=None,
+    )
     calls: list[object] = []
     sentinel_frame = object()
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)

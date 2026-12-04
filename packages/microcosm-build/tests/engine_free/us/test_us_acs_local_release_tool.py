@@ -3496,6 +3496,69 @@ def test_a_reduced_size_runs_resource_plan_records_its_sample_fraction() -> None
     )
 
 
+@pytest.mark.parametrize(
+    ("stages", "option_fraction", "checkpoint_sampling", "recorded"),
+    [
+        # A later stage works on the households materialize drew, whatever
+        # its own --sample-fraction says.
+        (
+            ["calibrate"],
+            1.0,
+            {"sampled": True, "sample_fraction": 0.05, "households": 7_000},
+            {"fraction": 0.05, "households": 7_000},
+        ),
+        (
+            ["qa", "finalize"],
+            0.05,
+            {"sampled": False, "sample_fraction": 1.0, "households": 140_000},
+            None,
+        ),
+        # A checkpoint from before development rungs is full-size.
+        (["package"], 0.05, "no sampling block", None),
+        # A run that materializes draws at its own fraction.
+        (
+            ["materialize", "calibrate"],
+            0.05,
+            {"sampled": False, "sample_fraction": 1.0, "households": 140_000},
+            {"fraction": 0.05, "households": None},
+        ),
+        # No checkpoint yet: the stage refuses later; the plan reads the option.
+        (["calibrate"], 0.05, None, {"fraction": 0.05, "households": None}),
+    ],
+)
+def test_a_later_stage_records_the_sample_its_checkpoint_was_drawn_at(
+    tmp_path: Path, stages, option_fraction, checkpoint_sampling, recorded
+) -> None:
+    """Tracker task 2.6 · 1 (review round 1): calibrate, qa, finalize and
+    package work on the frame an earlier materialize drew, so their plan
+    records the fraction in the checkpoint's run identity."""
+    module = _load_tool_module()
+    budget = module.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    checkpoint = tmp_path / "checkpoints"
+    checkpoint.mkdir()
+    if checkpoint_sampling is not None:
+        identity = {"staging_sha256": "a" * 64, "households": 140_000}
+        if isinstance(checkpoint_sampling, dict):
+            identity["sampling"] = {
+                "rung": "f005",
+                "sample_seed": 0,
+                **checkpoint_sampling,
+            }
+        (checkpoint / "run_identity.json").write_text(json.dumps(identity))
+    args = SimpleNamespace(
+        memory_budget=None,
+        max_cores=None,
+        hh_chunk=20_000,
+        sample_fraction=option_fraction,
+        stages=stages,
+        checkpoint_dir=checkpoint,
+    )
+    plan = module._local_resource_plan(args, budget)
+    assert plan.get("sample") == recorded
+
+
 def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -8818,10 +8881,13 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
     """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
     import contextlib
 
-    # hh_chunk, which the parser always gives, sizes the run's resource plan
-    # (tracker task 1.8 · 4).
+    # hh_chunk and sample_fraction, which the parser always gives, size the
+    # run's resource plan (tracker tasks 1.8 · 4 and 2.6 · 1).
     args = SimpleNamespace(
-        stages=list(stages), checkpoint_dir=checkpoint, hh_chunk=40_000
+        stages=list(stages),
+        checkpoint_dir=checkpoint,
+        hh_chunk=40_000,
+        sample_fraction=1.0,
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for name in (
