@@ -583,6 +583,34 @@ def test_the_draw_does_not_depend_on_row_order(runs, definition, supports) -> No
     )
 
 
+@pytest.mark.parametrize("clones", [1, 3])
+def test_the_array_draw_gives_the_uk_spine_the_row_by_row_draws_areas(
+    runs, payloads, monkeypatch, clones
+) -> None:
+    """The UK declaration (four levels, a weight chosen by each household's
+    council tax band, three systems) on the toy households: the area stage
+    writes the same frame and the same evidence with the shared array draw
+    as with the row-by-row loop it replaced (microcosm#1815)."""
+
+    from microcosm.build.uk_runtime import spine_geography
+    from test_support.microcosm_build.atomic_geography_reference import (
+        reference_assign_atomic,
+        reference_validate_geography,
+    )
+
+    monkeypatch.setattr(spine_geography, "assign_atomic", reference_assign_atomic)
+    monkeypatch.setattr(
+        spine_geography, "validate_geography", reference_validate_geography
+    )
+    stage = _g2(payloads)
+    by_rows = stage(runs[clones]["frames"]["keyed"])
+    for entity in ("person", "benunit", "household"):
+        pd.testing.assert_frame_equal(
+            by_rows.table(entity), runs[clones]["frames"]["g2"].table(entity)
+        )
+    assert stage.checkpoint_metadata()["evidence"] == runs[clones]["evidence"]["g2"]
+
+
 def test_validation_passes_on_the_prepared_frame_and_fails_on_a_raw_decile(
     runs, definition, supports
 ) -> None:
