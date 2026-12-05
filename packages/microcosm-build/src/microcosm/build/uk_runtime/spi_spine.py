@@ -12,6 +12,7 @@ import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.annuity_trust_column import (
     ANNUITY_AND_TRUST_INCOME_COLUMN,
 )
@@ -32,6 +33,7 @@ from microcosm.build.uk_runtime.frs_hmrc_source import (
     _raw_source_person_ids,
     _read_raw_frs_table,
 )
+from microcosm.build.uk_runtime.frs_spine import frs_tab_artifacts
 from microcosm.build.uk_runtime.frs_take_up import uk_take_up_population_policy
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.hmrc_income import (
@@ -532,6 +534,11 @@ class UKFRSHMRCSpineLeavesStageTransform:
     # A #627 scale-ladder receipt build: the spine was subsampled after
     # frs_spine, so raw-tab person coverage legitimately exceeds the frame.
     sampled_rung: bool = False
+    # The FRS vintage whose tabs frs_raw_dir holds (microcosm#1765); none when
+    # the stage declares a single vintage. A pooled older year's person ids
+    # carry its ordinal in the copy-id table's vintage field.
+    vintage: str | None = None
+    vintage_ordinal: int = 0
     # Populated only by a live run; resume paths must re-run or skip evidence.
     last_result: UKFRSHMRCSpineLeavesResult | None = field(default=None, init=False)
 
@@ -541,20 +548,36 @@ class UKFRSHMRCSpineLeavesStageTransform:
         *,
         stage: SourceStageSpec,
         sampled_rung: bool = False,
+        vintage: str | None = None,
+        vintage_ordinal: int = 0,
     ) -> None:
         object.__setattr__(self, "frs_raw_dir", Path(frs_raw_dir))
         object.__setattr__(self, "stage", stage)
         object.__setattr__(self, "sampled_rung", bool(sampled_rung))
+        object.__setattr__(self, "vintage", vintage)
+        object.__setattr__(self, "vintage_ordinal", int(vintage_ordinal))
         object.__setattr__(self, "last_result", None)
+
+    def _pooled_person_ids(self, ids: np.ndarray) -> np.ndarray:
+        """Raw person ids with this year's vintage ordinal (microcosm#1765);
+        unchanged for the anchor year."""
+
+        if self.vintage_ordinal == 0:
+            return ids
+        return copy_id_table.mint(
+            np.asarray(ids, dtype=np.int64), "vintage", self.vintage_ordinal
+        )
 
     def __call__(self, frame: Frame) -> Frame:
         validate_uk_national_frame(frame)
-        artifacts = _artifact_by_table(
-            self.stage, expected=("adult", "benefits", "child", "job", "penprov")
+        artifacts = frs_tab_artifacts(
+            self.stage,
+            tables=("adult", "benefits", "child", "job", "penprov"),
+            vintage=self.vintage,
         )
         adult, adult_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["adult"]["locator"]),
-            expected_filename="adult.tab",
+            expected_filename=str(artifacts["adult"]["locator"]).lower(),
             source_vintage=str(artifacts["adult"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "inearns"),
         )
@@ -562,25 +585,25 @@ class UKFRSHMRCSpineLeavesStageTransform:
         # (PolicyEngine/microcosm#1663).
         child, child_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["child"]["locator"]),
-            expected_filename="child.tab",
+            expected_filename=str(artifacts["child"]["locator"]).lower(),
             source_vintage=str(artifacts["child"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "chearns"),
         )
         benefits, benefits_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["benefits"]["locator"]),
-            expected_filename="benefits.tab",
+            expected_filename=str(artifacts["benefits"]["locator"]).lower(),
             source_vintage=str(artifacts["benefits"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "benefit", "benamt", "var2"),
         )
         penprov, penprov_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["penprov"]["locator"]),
-            expected_filename="penprov.tab",
+            expected_filename=str(artifacts["penprov"]["locator"]).lower(),
             source_vintage=str(artifacts["penprov"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "stemppen"),
         )
         job, job_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["job"]["locator"]),
-            expected_filename="job.tab",
+            expected_filename=str(artifacts["job"]["locator"]).lower(),
             source_vintage=str(artifacts["job"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "jobsect"),
         )
@@ -594,6 +617,10 @@ class UKFRSHMRCSpineLeavesStageTransform:
         )
         _assert_identity_matches_artifact(job_identity.evidence(), artifacts["job"])
         source_leaves = _materialize_source_leaves(adult, benefits, child)
+        source_leaves.index = pd.Index(
+            self._pooled_person_ids(source_leaves.index.to_numpy()),
+            name=source_leaves.index.name,
+        )
         person = frame.table("person").copy()
         missing_ids = sorted(set(source_leaves.index) - set(person["person_id"]))
         if missing_ids and not self.sampled_rung:
@@ -626,9 +653,15 @@ class UKFRSHMRCSpineLeavesStageTransform:
         scheme, sector = employer_scheme_and_sector(
             person["person_id"].to_numpy(),
             penprov.assign(
-                source_person_id=_raw_source_person_ids(penprov, label="PENPROV")
+                source_person_id=self._pooled_person_ids(
+                    _raw_source_person_ids(penprov, label="PENPROV")
+                )
             ),
-            job.assign(source_person_id=_raw_source_person_ids(job, label="JOB")),
+            job.assign(
+                source_person_id=self._pooled_person_ids(
+                    _raw_source_person_ids(job, label="JOB")
+                )
+            ),
         )
         employer_amounts, employer_receipt = draw_employer_pension_contributions(
             person["person_id"].to_numpy(),
@@ -1628,24 +1661,6 @@ def _optional_operation(stage: SourceStageSpec, kind: str):
             f"Stage {stage.stage!r} must declare at most one {kind!r} operation."
         )
     return matches[0] if matches else None
-
-
-def _artifact_by_table(
-    stage: SourceStageSpec,
-    *,
-    expected: Sequence[str],
-) -> dict[str, Mapping[str, Any]]:
-    artifacts = {
-        str(artifact["table"]): artifact
-        for artifact in stage.artifacts
-        if "table" in artifact
-    }
-    missing = sorted(set(expected) - set(artifacts))
-    if missing:
-        raise ValueError(
-            f"Stage {stage.stage!r} is missing tab artifact(s): {missing}."
-        )
-    return artifacts
 
 
 def _assert_identity_matches_artifact(

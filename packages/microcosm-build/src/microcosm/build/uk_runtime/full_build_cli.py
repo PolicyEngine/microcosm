@@ -60,7 +60,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -135,7 +135,8 @@ from .dataset_size import (
     UK_SIZE_L2_BASES,
     uk_size_search_bracket,
 )
-from .frs_release import load_uk_frs_release
+from .frs_pool import parse_frs_years, uk_frs_pool
+from .frs_release import load_uk_frs_release, uk_frs_anchor_vintage
 from .full_certification import (
     append_uk_full_certification_node,
     register_uk_full_certification_kernel,
@@ -188,7 +189,10 @@ from .inspection_export import (
     register_uk_inspection_export_kernel,
     use_inspection_export,
 )
-from .local_doctrine import UK_LOCAL_L0_SEARCH_FLOOR, UK_LOCAL_ROW_METADATA_RULES
+from .local_doctrine import (
+    UK_LOCAL_L0_SEARCH_FLOOR,
+    UK_LOCAL_ROW_METADATA_RULES,
+)
 from .national_doctrine import uk_doctrine_with_overrides
 from .national_frame import (
     load_uk_national_frame,
@@ -1063,8 +1067,17 @@ def _bound_spine_binding(sidecar: Mapping[str, object]) -> dict[str, object]:
     """
     clones = int(sidecar.get("geographic_clone_count", 1))
     sampling = sidecar.get("sampling") or {}
+    # A pooled spine records its FRS years; one without the record pooled the
+    # anchor alone (microcosm#1765).
+    recorded_years = sidecar.get("frs_vintages")
+    frs_vintages = (
+        [str(vintage) for vintage in recorded_years]
+        if isinstance(recorded_years, list)
+        else [uk_frs_anchor_vintage()]
+    )
     return {
         "geographic_clone_count": clones,
+        "frs_vintages": frs_vintages,
         "sampling": _spine_sampling(
             sampling.get("fraction", 1.0), sampling.get("seed")
         ),
@@ -1088,8 +1101,12 @@ def _requested_spine_binding(
     so its preparation's block stands in for one: a spine whose roster runs
     no area draw composes none, and its binding carries K alone."""
     clones = int(raw.n_clones)
+    years = getattr(raw, "frs_years", None)
     return {
         "geographic_clone_count": clones,
+        "frs_vintages": list(
+            uk_frs_pool(parse_frs_years(years) if years else None).vintages
+        ),
         "sampling": _spine_sampling(raw.sample_fraction, raw.sample_seed),
         "release_posture": (
             "non_release_smoke"
@@ -1217,6 +1234,7 @@ def _require_release_candidate_spine(
     binding: Mapping[str, object],
     *,
     clone_count: int,
+    frs_vintages: Sequence[str] | None = None,
     sidecar: Mapping[str, object] | None = None,
     supports: Mapping[str, bytes] | None = None,
 ) -> None:
@@ -1252,6 +1270,12 @@ def _require_release_candidate_spine(
         failures.append(
             f"its geographic clone count is K = {clones}, not the doctrine's "
             f"K = {clone_count}"
+        )
+    # A dense release pools the doctrine's FRS years (microcosm#1765).
+    bound_years = list(binding.get("frs_vintages") or [uk_frs_anchor_vintage()])
+    if frs_vintages is not None and bound_years != list(frs_vintages):
+        failures.append(
+            f"its FRS years are {bound_years}, not the doctrine's {list(frs_vintages)}"
         )
     if binding.get("release_posture") != "release_candidate":
         failures.append("it was not built as a release candidate")
@@ -1467,13 +1491,15 @@ def prepare_full_build(
             "Sampled builds cannot request release-candidate certification."
         )
     # The release candidate's K pin, posture and geography binding: the
-    # doctrine's K, a release-candidate spine and the release line's areas;
-    # on a bound spine, also its recorded package pins and its area
-    # definition, recomputed from the conditioned supports (microcosm#931).
+    # doctrine's K and FRS years (microcosm#1765), a release-candidate spine
+    # and the release line's areas; on a bound spine, also its recorded
+    # package pins and its area definition, recomputed from the conditioned
+    # supports (microcosm#931).
     if args.release_candidate:
         _require_release_candidate_spine(
             spine_binding,
             clone_count=int(posture.clone_count),
+            frs_vintages=posture.frs_vintages,
             sidecar=bound_sidecar,
             supports=release_supports,
         )
@@ -1577,8 +1603,17 @@ def prepare_full_build(
         # The spine the build binds and its geography binding (microcosm#931):
         # the rowwise manifest reads its sampling and areas from here.
         "spine": {
-            key: spine_binding[key]
-            for key in ("geographic_clone_count", "sampling", "release_posture")
+            **{
+                key: spine_binding[key]
+                for key in ("geographic_clone_count", "sampling", "release_posture")
+            },
+            # A pooled spine's FRS years (microcosm#1765); a one-year
+            # binding is as before.
+            **(
+                {"frs_vintages": list(spine_binding["frs_vintages"])}
+                if len(spine_binding["frs_vintages"]) > 1
+                else {}
+            ),
         },
         "geography": dict(spine_binding["geography"]),
     }

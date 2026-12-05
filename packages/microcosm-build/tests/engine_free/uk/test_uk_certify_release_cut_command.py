@@ -531,6 +531,19 @@ def _unpinned_knots(sidecar: dict) -> None:
     del sidecar["resource_pins"]["high_value_home_value_knots.json"]
 
 
+def _pooled_years(sidecar: dict) -> None:
+    """A spine that pooled the three FRS years, with the package's pins for
+    them: the local recipe's, not the national line's (microcosm#1765)."""
+    from microcosm.build.uk_runtime import spine_build
+
+    sidecar["frs_vintages"] = ["2022_23", "2023_24", "2024_25"]
+    sidecar.update(
+        spine_build.uk_spine_package_pins(
+            sidecar["stages"], frs_vintages=sidecar["frs_vintages"]
+        )
+    )
+
+
 @pytest.mark.parametrize(
     ("edit", "failures"),
     [
@@ -563,6 +576,14 @@ def _unpinned_knots(sidecar: dict) -> None:
             _old_adult_table,
             ["its stage_artifact_pins.frs_spine.adult is not the package's pin"],
             id="artifact",
+        ),
+        pytest.param(
+            _pooled_years,
+            [
+                "its FRS years ['2022_23', '2023_24', '2024_25'] are not the "
+                "national recipe's ['2024_25']"
+            ],
+            id="pooled-years",
         ),
     ],
 )

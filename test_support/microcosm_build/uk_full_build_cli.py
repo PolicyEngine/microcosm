@@ -62,6 +62,7 @@ from microcosm.build.uk_runtime.graph_terminal import (
     add_uk_export_preparation,
     register_uk_terminal_kernels,
 )
+from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
 from microcosm.build.uk_runtime.release_identity import UK_DENSE_RELEASE_ID
 from microcosm.calibrate import (
     Target,
@@ -100,8 +101,8 @@ PIN = "0" * 64
 #: check the way a real one passes on ``sources.yaml``.
 SYNTHETIC_SUPPORT_PINS = toy_geography_binding()["support_pins"]
 #: The synthetic spine's geographic clone count: the local doctrine's, at which
-#: a dense release builds (microcosm#931).
-SYNTHETIC_SPINE_CLONES = 15
+#: a dense release builds (microcosm#931; 4 since microcosm#1765).
+SYNTHETIC_SPINE_CLONES = UK_LOCAL_CLONE_COUNT
 
 
 def synthetic_geography_binding(clones: int = SYNTHETIC_SPINE_CLONES) -> dict:

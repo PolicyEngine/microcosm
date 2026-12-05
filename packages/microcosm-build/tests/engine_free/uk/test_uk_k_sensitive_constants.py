@@ -748,8 +748,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         reason=(
             "the rows each area must hold on the dense pool, which is the "
             "bound spine with its K clones (#931), so an area holds K times "
-            "its rows at one clone; releases run at the doctrine's K = 15 "
-            "only, the count the floor was set at"
+            "its rows at one clone; "
+            "releases run at the doctrine's K only, and the floor was set "
+            "at K = 15 on one FRS year, whose candidate rows K = 4 on three "
+            "pooled years nearly matches (microcosm#1765)"
         ),
         gate_parameters=frozenset({("uk_local_area_support", "minimum_rows")}),
     ),
@@ -767,8 +769,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         reason=(
             "each area's effective sample size over its household rows on the "
             "dense pool, where a source's K clones are K rows at 1 / K of its "
-            "weight, so it grows with K as the row floor does; releases run "
-            "at the doctrine's K = 15 only, the count the floor was set at"
+            "weight, so it grows with K as the row floor does; "
+            "releases run at the doctrine's K only, and the floor was set "
+            "at K = 15 on one FRS year, whose candidate rows K = 4 on three "
+            "pooled years nearly matches (microcosm#1765)"
         ),
     ),
     KSensitiveConstant(
@@ -786,8 +790,10 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "the distinct true sources each area must hold: a source counts "
             "once in an area however many of its clones land there, but its "
             "K clones are placed apart, so an area meets more sources as K "
-            "grows; releases run at the doctrine's K = 15 only, the count the "
-            "floor was set at"
+            "grows; "
+            "releases run at the doctrine's K only, and the floor was set "
+            "at K = 15 on one FRS year, whose candidate rows K = 4 on three "
+            "pooled years nearly matches (microcosm#1765)"
         ),
         gate_parameters=frozenset(
             {("uk_local_area_support", "minimum_distinct_sources")}

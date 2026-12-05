@@ -14,6 +14,10 @@ import pytest
 from microcosm.build.uk_runtime import full_build_cli as cli
 from microcosm.build.uk_runtime import hmrc_uprating, spine_build
 from microcosm.build.uk_runtime.atomic_area_support import SYSTEMS
+from microcosm.build.uk_runtime.local_doctrine import (
+    UK_LOCAL_CLONE_COUNT,
+    UK_LOCAL_FRS_YEARS,
+)
 from microcosm.build.uk_runtime.national_frame import (
     load_uk_national_frame,
     write_uk_national_frame,
@@ -31,10 +35,13 @@ from test_support.microcosm_build.uk_ladder_rowwise_clone import (
 )
 
 
-def _write_checkpoint(tmp_path, *, clones=1, sampling=None, posture="development"):
+def _write_checkpoint(
+    tmp_path, *, clones=1, sampling=None, posture="development", frs_vintages=None
+):
     """A bound checkpoint of the stand-in spine at ``clones`` geographic
     clones, with a geography-first sidecar recording its clone count, its
-    root's ``sampling`` receipt (none at f100) and its release posture."""
+    root's ``sampling`` receipt (none at f100), its release posture and, for
+    a pooled spine, its ``frs_vintages`` (microcosm#1765)."""
     path = write_uk_national_frame(spine_frame(clones), tmp_path / "spine.h5")
     frame, _ = load_uk_national_frame(path)
     sidecar_path, gates_path, sidecar = _bound_checkpoint(tmp_path, frame)
@@ -44,6 +51,8 @@ def _write_checkpoint(tmp_path, *, clones=1, sampling=None, posture="development
     sidecar["geographic_clone_count"] = clones
     sidecar["sampling"] = sampling
     sidecar["release_posture"] = posture
+    if frs_vintages is not None:
+        sidecar["frs_vintages"] = list(frs_vintages)
     sidecar_path.write_text(json.dumps(sidecar))
     return path, sidecar_path, gates_path, sidecar
 
@@ -175,14 +184,25 @@ def test_prepare_refuses_checkpoint_drift_before_registering_a_full_build(
 
 
 def _checkpoint_request(
-    tmp_path, ladder_path, *extra, clones=1, sampling=None, posture="development"
+    tmp_path,
+    ladder_path,
+    *extra,
+    clones=1,
+    sampling=None,
+    posture="development",
+    frs_vintages=None,
 ):
     """A dense request over a fresh stand-in checkpoint at ``clones``, built
-    in the release ``posture`` its sidecar records."""
+    in the release ``posture`` its sidecar records, over ``frs_vintages``
+    where it records pooled years (microcosm#1765)."""
     spine = tmp_path / "spine"
     spine.mkdir(parents=True)
     path, sidecar_path, gates_path, _ = _write_checkpoint(
-        spine, clones=clones, sampling=sampling, posture=posture
+        spine,
+        clones=clones,
+        sampling=sampling,
+        posture=posture,
+        frs_vintages=frs_vintages,
     )
     ledger = tmp_path / "ledger"
     ledger.mkdir(exist_ok=True)
@@ -568,22 +588,28 @@ def signing_key(monkeypatch):
 def _as_release_spine(sidecar_path, block) -> None:
     """Make a stand-in checkpoint's sidecar a release spine of this package:
     its geography block the one the release supports compose, and its
-    resource and stage artifact pins the package's for its stages, as the
-    sidecar writer records them (microcosm#931)."""
+    resource and stage artifact pins the package's for its stages and FRS
+    years, as the sidecar writer records them (microcosm#931,
+    microcosm#1765)."""
     sidecar = json.loads(sidecar_path.read_text())
     sidecar["geography"] = dict(block)
-    sidecar.update(spine_build.uk_spine_package_pins(sidecar["stages"]))
+    sidecar.update(
+        spine_build.uk_spine_package_pins(
+            sidecar["stages"], frs_vintages=sidecar.get("frs_vintages")
+        )
+    )
     sidecar_path.write_text(json.dumps(sidecar))
 
 
 def test_a_release_candidate_prepares_on_a_release_spine_at_the_doctrines_k(
     tmp_path, toy_ladder, stand_in_engine, signing_key, monkeypatch
 ):
-    """A release candidate builds on a bound spine of the doctrine's 15
-    geographic clones that the spine build made as a release candidate, whose
-    geography binding is a release's, on the supports the register lists,
-    under the definition they compose, and whose recorded pins are the
-    package's (microcosm#931)."""
+    """A release candidate builds on a bound spine of the doctrine's 4
+    geographic clones over its three FRS years (microcosm#1765) that the
+    spine build made as a release candidate, whose geography binding is a
+    release's, on the supports the register lists, under the definition they
+    compose, and whose recorded pins are the package's for those years
+    (microcosm#931)."""
     pytest.importorskip("tables")
     supports, block = release_spine_supports(monkeypatch, tmp_path / "supports")
     args = _checkpoint_request(
@@ -591,16 +617,22 @@ def test_a_release_candidate_prepares_on_a_release_spine_at_the_doctrines_k(
         toy_ladder[1],
         "--release-candidate",
         *supports,
-        clones=15,
+        clones=UK_LOCAL_CLONE_COUNT,
         posture="release_candidate",
+        frs_vintages=UK_LOCAL_FRS_YEARS,
     )
     _as_release_spine(args.input_sidecar, block)
     prepared = cli.prepare_full_build(args)
     assert prepared.bindings["release_candidate"] is True
-    assert prepared.bindings["spine"]["geographic_clone_count"] == 15
+    assert prepared.bindings["spine"]["geographic_clone_count"] == 4
+    assert prepared.bindings["spine"]["frs_vintages"] == [
+        "2022_23",
+        "2023_24",
+        "2024_25",
+    ]
     assert prepared.bindings["spine"]["release_posture"] == "release_candidate"
-    assert prepared.bindings["geography"] == {**block, "geographic_clone_count": 15}
-    assert args.n_clones == 15
+    assert prepared.bindings["geography"] == {**block, "geographic_clone_count": 4}
+    assert args.n_clones == 4
 
 
 def _edit_sidecar(sidecar_path, change) -> None:
@@ -633,12 +665,25 @@ def _old_knots(sidecar_path) -> None:
 
 
 def _old_adult_table(sidecar_path) -> None:
+    """The anchor year's adult tab at other bytes. A pooled spine names each
+    year's tabs under its vintage (microcosm#1765)."""
     _edit_sidecar(
         sidecar_path,
-        lambda s: s["stage_artifact_pins"]["frs_spine"]["adult"].__setitem__(
+        lambda s: s["stage_artifact_pins"]["frs_spine"]["2024_25/adult"].__setitem__(
             "sha256", "0" * 64
         ),
     )
+
+
+def _anchor_year_alone(sidecar_path) -> None:
+    """A spine of the anchor FRS year alone, with the package's pins for it:
+    a one-year spine at the dense K (microcosm#1765)."""
+
+    def one_year(sidecar):
+        del sidecar["frs_vintages"]
+        sidecar.update(spine_build.uk_spine_package_pins(sidecar["stages"]))
+
+    _edit_sidecar(sidecar_path, one_year)
 
 
 def _all_edits(sidecar_path) -> None:
@@ -665,19 +710,28 @@ _OLD_KNOTS = (
             7,
             "release_candidate",
             None,
-            ["its geographic clone count is K = 7, not the doctrine's K = 15"],
+            ["its geographic clone count is K = 7, not the doctrine's K = 4"],
         ),
-        (15, "development", None, ["it was not built as a release candidate"]),
-        (15, "release_candidate", _legacy_assignment, _BINDING_FAILURES[:1]),
-        (15, "release_candidate", _zero_digest, [_ZERO_DIGEST]),
-        (15, "release_candidate", _old_knots, [_OLD_KNOTS]),
+        (4, "development", None, ["it was not built as a release candidate"]),
+        (4, "release_candidate", _legacy_assignment, _BINDING_FAILURES[:1]),
+        (4, "release_candidate", _zero_digest, [_ZERO_DIGEST]),
+        (4, "release_candidate", _old_knots, [_OLD_KNOTS]),
         (
-            15,
+            4,
             "release_candidate",
             _old_adult_table,
             [
-                "its sidecar's stage_artifact_pins.frs_spine.adult is not the "
-                "package's pin"
+                "its sidecar's stage_artifact_pins.frs_spine.2024_25/adult is "
+                "not the package's pin"
+            ],
+        ),
+        (
+            4,
+            "release_candidate",
+            _anchor_year_alone,
+            [
+                "its FRS years are ['2024_25'], not the doctrine's "
+                "['2022_23', '2023_24', '2024_25']"
             ],
         ),
         (
@@ -685,14 +739,23 @@ _OLD_KNOTS = (
             "development",
             _all_edits,
             [
-                "its geographic clone count is K = 1, not the doctrine's K = 15",
+                "its geographic clone count is K = 1, not the doctrine's K = 4",
                 "it was not built as a release candidate",
                 _ZERO_DIGEST,
                 _OLD_KNOTS,
             ],
         ),
     ],
-    ids=["K", "posture", "assignment", "zero-digest", "resource", "artifact", "all"],
+    ids=[
+        "K",
+        "posture",
+        "assignment",
+        "zero-digest",
+        "resource",
+        "artifact",
+        "years",
+        "all",
+    ],
 )
 def test_a_release_candidate_on_a_spine_a_release_cannot_build_on_is_refused(
     tmp_path,
@@ -707,10 +770,11 @@ def test_a_release_candidate_on_a_spine_a_release_cannot_build_on_is_refused(
 ):
     """A bound spine at another K, in another posture, whose geography
     binding is not a release's (another law), whose definition digest is not
-    the one the conditioned supports compose (a zero digest), or whose
-    recorded resource or stage artifact pin is not the package's (a spine
-    built at another commit) is refused as a release candidate's, naming
-    every failure, the resource or artifact among them, and K, never a value
+    the one the conditioned supports compose (a zero digest), whose recorded
+    resource or stage artifact pin is not the package's (a spine built at
+    another commit), or that pooled other FRS years than the doctrine's
+    (microcosm#1765) is refused as a release candidate's, naming every
+    failure, the resource or artifact among them, and K, never a value
     (microcosm#931); the same spine builds a candidate."""
     pytest.importorskip("tables")
     supports, block = release_spine_supports(monkeypatch, tmp_path / "supports")
@@ -721,6 +785,7 @@ def test_a_release_candidate_on_a_spine_a_release_cannot_build_on_is_refused(
         *supports,
         clones=clones,
         posture=posture,
+        frs_vintages=UK_LOCAL_FRS_YEARS,
     )
     _as_release_spine(args.input_sidecar, block)
     if edit is not None:
@@ -730,7 +795,11 @@ def test_a_release_candidate_on_a_spine_a_release_cannot_build_on_is_refused(
     assert str(refused.value) == _RELEASE_CANDIDATE_SPINE + "; ".join(failures) + "."
     assert "0" * 16 not in str(refused.value)
     candidate = _checkpoint_request(
-        tmp_path / "candidate", toy_ladder[1], clones=clones, posture=posture
+        tmp_path / "candidate",
+        toy_ladder[1],
+        clones=clones,
+        posture=posture,
+        frs_vintages=UK_LOCAL_FRS_YEARS,
     )
     _as_release_spine(candidate.input_sidecar, block)
     if edit is not None:
@@ -759,8 +828,9 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
         toy_ladder[1],
         "--release-candidate",
         *supports[:2],
-        clones=15,
+        clones=4,
         posture="release_candidate",
+        frs_vintages=UK_LOCAL_FRS_YEARS,
     )
     with pytest.raises(ValueError) as refused:
         cli.prepare_full_build(missing)
@@ -779,8 +849,9 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
         "--spine-support-ew",
         str(other),
         *supports[2:],
-        clones=15,
+        clones=4,
         posture="release_candidate",
+        frs_vintages=UK_LOCAL_FRS_YEARS,
     )
     with pytest.raises(ValueError) as refused:
         cli.prepare_full_build(off_register)
@@ -790,7 +861,7 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
         "register's (microcosm#931)."
     )
     unread = _checkpoint_request(
-        tmp_path / "unread", toy_ladder[1], *supports, clones=15
+        tmp_path / "unread", toy_ladder[1], *supports, clones=4
     )
     with pytest.raises(ValueError) as refused:
         cli.prepare_full_build(unread)
@@ -802,7 +873,7 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
     )
 
 
-@pytest.mark.parametrize("clones", [15, 7])
+@pytest.mark.parametrize("clones", [4, 7])
 def test_a_release_candidate_on_a_spine_request_is_refused(
     spine_request, signing_key, monkeypatch, clones
 ):
@@ -824,11 +895,14 @@ def test_a_release_candidate_on_a_spine_request_is_refused(
     failures = [
         *(
             []
-            if clones == 15
+            if clones == 4
             else [
-                f"its geographic clone count is K = {clones}, not the doctrine's K = 15"
+                f"its geographic clone count is K = {clones}, not the doctrine's K = 4"
             ]
         ),
+        # The synthetic fixture holds one FRS year (microcosm#1765).
+        "its FRS years are ['2024_25'], not the doctrine's "
+        "['2022_23', '2023_24', '2024_25']",
         "it was not built as a release candidate",
         *_BINDING_FAILURES[3:],
         "its geography binding's register is not 'sources.yaml'",
@@ -1072,3 +1146,28 @@ def test_a_spine_requests_binding_carries_the_block_its_preparation_composes(
     assert bare["geography"] == {"geographic_clone_count": 15}
     with pytest.raises(ValueError, match="it records no geography binding"):
         cli._require_release_candidate_spine(bare, clone_count=15)
+    # The binding carries the spine's FRS years, the anchor alone unless the
+    # request pools more; a release holds them to the doctrine's
+    # (microcosm#1765).
+    assert binding["frs_vintages"] == ["2024_25"]
+    assert (
+        cli._require_release_candidate_spine(
+            binding, clone_count=15, frs_vintages=("2024_25",)
+        )
+        is None
+    )
+    pooled = cli._requested_spine_binding(
+        SimpleNamespace(**vars(raw), frs_years=["2022", "2023", "2024"]), block
+    )
+    assert pooled["frs_vintages"] == ["2022_23", "2023_24", "2024_25"]
+    with pytest.raises(ValueError, match=r"its FRS years are \['2022_23'"):
+        cli._require_release_candidate_spine(
+            pooled, clone_count=15, frs_vintages=("2024_25",)
+        )
+    # A bound spine's sidecar without the record pooled the anchor alone.
+    assert cli._bound_spine_binding({"geographic_clone_count": 15})["frs_vintages"] == [
+        "2024_25"
+    ]
+    assert cli._bound_spine_binding(
+        {"geographic_clone_count": 4, "frs_vintages": ["2023_24", "2024_25"]}
+    )["frs_vintages"] == ["2023_24", "2024_25"]
