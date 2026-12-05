@@ -11,20 +11,26 @@ from reaching the other.
 
 The tests check, on each stage's own test fixture:
 
-- the source holds no comprehension that copies every table of a frame;
+- the source holds no comprehension that copies every table of a frame, and
+  no function passes every table of a frame to the ``Frame`` constructor,
+  which copies them;
 - each unchanged column of the result is the input's memory, the mass log
   and metadata are carried, and the input frame is unchanged;
 - a table a stage hands to ``run_source_stage`` is a shallow copy of the
   frame's table, not a deep copy;
-- the ASEC handlers that add a column to their input table copy no data.
+- the ASEC handlers that add a column to their input table copy no data;
+- the H5 export adds the household weight to a table split into many blocks
+  without pandas' "highly fragmented" warning.
 """
 
 from __future__ import annotations
 
 import ast
+import warnings
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from types import ModuleType
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -37,16 +43,20 @@ from microcosm.build.us_runtime import (
     disability_benefits,
     education_assistance_source,
     energy_subsidy,
+    h5_io,
     housing_inputs,
     medicare_take_up,
     other_health_insurance,
     prior_year_income,
     public_assistance_type_source,
     qbi_inputs,
+    retired_stored_inputs,
     retirement_distributions,
+    stacked_spine,
     weeks_unemployed,
     workers_compensation,
 )
+from microcosm.build.us_runtime.support_provenance import support_clone_index_column
 from microcosm.frame import Frame, MassChangeRecord
 from test_support.microcosm_build import us_adult_care as adult_care_fixtures
 from test_support.microcosm_build import us_child_support as child_support_fixtures
@@ -75,6 +85,11 @@ from test_support.microcosm_build import (
 from test_support.microcosm_build import (
     us_workers_compensation as workers_compensation_fixtures,
 )
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.us_acs_spm_role import acs_frame
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -86,6 +101,20 @@ _US_RUNTIME = _TEST_PATHS.package / "src" / "microcosm" / "build" / "us_runtime"
 #: kernel rather than a stage function and outside this change.
 _ALLOWED_TABLE_COPIES = {
     "graph_kernels.USPostTransferCreateKernel.run",
+}
+#: Functions that may still pass every table of a frame to the ``Frame``
+#: constructor: the ``acs_local_*`` steps of the local-area release tool and
+#: of the ACS staging builder whose H5 it reads, which tracker task 2.2 · 5
+#: moves to ``Frame.replace_tables``.
+_ALLOWED_TABLE_REBUILDS = {
+    "acs_local_hours._with_person",
+    "acs_local_immigration.with_acs_local_immigration_inputs",
+    "acs_local_income._with_person_table",
+    "acs_local_receipt_anchors.with_acs_local_snap_receipt_anchor",
+    "acs_local_ssi_disability.with_acs_local_ssi_disability_criteria",
+    "acs_local_ssi_medicaid_take_up._with_person",
+    "acs_local_take_up.with_acs_local_take_up_inputs",
+    "acs_local_work_disability.map_acs_local_work_disability_inputs",
 }
 
 
@@ -133,6 +162,75 @@ def _functions_copying_every_table() -> set[str]:
     return found
 
 
+def _is_every_table_comprehension(node: ast.AST) -> bool:
+    """Whether ``node`` is ``{name: <frame>.table(name) ... for name in
+    <frame>.entities}``, with or without a copy."""
+
+    if not isinstance(node, ast.DictComp) or len(node.generators) != 1:
+        return False
+    iterated = node.generators[0].iter
+    if not (isinstance(iterated, ast.Attribute) and iterated.attr == "entities"):
+        return False
+    return any(
+        isinstance(child, ast.Call)
+        and isinstance(child.func, ast.Attribute)
+        and child.func.attr == "table"
+        for child in ast.walk(node.value)
+    )
+
+
+def _holds_every_table(argument: ast.AST, every_table_names: set[str]) -> bool:
+    """Whether a constructor argument is every table of a frame: the
+    comprehension itself, a name bound to one in the same function, or a
+    dict display that unpacks either."""
+
+    if _is_every_table_comprehension(argument):
+        return True
+    if isinstance(argument, ast.Name):
+        return argument.id in every_table_names
+    if isinstance(argument, ast.Dict):
+        return any(
+            key is None and _holds_every_table(value, every_table_names)
+            for key, value in zip(argument.keys, argument.values, strict=True)
+        )
+    return False
+
+
+def _frame_rebuilds(tree: ast.Module, module_name: str) -> set[str]:
+    """Functions in ``tree`` that pass every table of a frame to ``Frame(...)``."""
+
+    names_by_function: dict[str, set[str]] = {}
+    constructor_calls: list[tuple[str, ast.Call]] = []
+    for node, function_name in _enclosing_names(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and _is_every_table_comprehension(node.value)
+        ):
+            names_by_function.setdefault(function_name, set()).add(node.targets[0].id)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Frame"
+            and node.args
+        ):
+            constructor_calls.append((function_name, node))
+    return {
+        f"{module_name}.{function_name}"
+        for function_name, call in constructor_calls
+        if _holds_every_table(call.args[0], names_by_function.get(function_name, set()))
+    }
+
+
+def _functions_rebuilding_every_table() -> set[str]:
+    found = set()
+    for module_file in sorted(_US_RUNTIME.glob("*.py")):
+        tree = ast.parse(module_file.read_text(encoding="utf-8"))
+        found |= _frame_rebuilds(tree, module_file.stem)
+    return found
+
+
 def test_us_runtime_holds_no_comprehension_copying_every_table() -> None:
     assert _US_RUNTIME.is_dir(), _US_RUNTIME
 
@@ -156,6 +254,36 @@ def test_the_scan_finds_each_form_of_table_copy() -> None:
         "{entity: frame.table(entity) for entity in frame.entities}", mode="eval"
     ).body
     assert not _copies_every_table(shallow)
+
+
+def test_us_runtime_rebuilds_no_frame_from_every_table() -> None:
+    assert _functions_rebuilding_every_table() <= _ALLOWED_TABLE_REBUILDS
+
+
+def test_the_scan_finds_each_form_of_frame_rebuild() -> None:
+    every_table = "{entity: frame.table(entity) for entity in frame.entities}"
+    sources = {
+        "inline": f"def step(frame):\n    return Frame({every_table}, frame.schema)\n",
+        "bound": (
+            f"def step(frame, person):\n    tables = {every_table}\n"
+            "    tables['person'] = person\n    return Frame(tables, frame.schema)\n"
+        ),
+        "unpacked": (
+            f"def step(frame, person):\n"
+            f"    return Frame({{**{every_table}, 'person': person}}, frame.schema)\n"
+        ),
+    }
+    for label, source in sources.items():
+        assert _frame_rebuilds(ast.parse(source), "module") == {"module.step"}, label
+    new_tables = (
+        "def step(frame, person):\n    return Frame({'person': person}, frame.schema)\n"
+    )
+    assert _frame_rebuilds(ast.parse(new_tables), "module") == set()
+    replaced = (
+        f"def step(frame, person):\n    tables = {every_table}\n"
+        "    return frame.replace_tables(**tables)\n"
+    )
+    assert _frame_rebuilds(ast.parse(replaced), "module") == set()
 
 
 # ---------------------------------------------------------------------------
@@ -226,6 +354,46 @@ class _StageCase:
     written_person_columns: tuple[str, ...] = ()
 
 
+def _frame_with_retired_inputs() -> Frame:
+    """Two ACS-shaped people storing both retired inputs."""
+
+    frame = acs_frame([[(20, 40.0)], [(20, 35.0)]])
+    person = frame.table("person").copy()
+    person[retired_stored_inputs.RETIRED_WIC_INPUT] = [True, False]
+    person[retired_stored_inputs.RETIRED_PART_B_INPUT] = [12.0, 0.0]
+    return frame.replace_tables(person=person)
+
+
+def _with_live_stored_inputs(frame: Frame) -> Frame:
+    return retired_stored_inputs.with_live_stored_inputs(
+        frame,
+        engine_variables={retired_stored_inputs.LIVE_WIC_INPUT, "age", "person_id"},
+        may_lack_decision=np.zeros(len(frame.table("person")), dtype=bool),
+    ).frame
+
+
+def _frame_with_clone_two_rows() -> Frame:
+    """Three ACS-shaped people, the third a clone-2 row of the capital-gains
+    tail pass, each with a Schedule D capital-gain distribution."""
+
+    frame = acs_frame([[(20, 40.0)], [(20, 35.0)], [(20, 50.0)]])
+    person = frame.table("person").copy()
+    person[support_clone_index_column("person")] = [0, 1, 2]
+    person["schedule_d_capital_gain_distributions"] = [100.0, 200.0, 300.0]
+    return frame.replace_tables(person=person)
+
+
+def _prepare_stacked_tail_derivation(frame: Frame) -> Frame:
+    """The stage with its stacked-spine manifest check replaced by a stub: the
+    fixture frame carries no stacked-spine manifest."""
+
+    with mock.patch.object(
+        stacked_spine, "validate_stacked_spine_frame", return_value={}
+    ):
+        prepared, _receipt = stacked_spine.prepare_stacked_tail_derivation(frame)
+    return prepared
+
+
 _STAGE_CASES = {
     "adult_care": _StageCase(
         adult_care_fixtures._frame,
@@ -261,6 +429,9 @@ _STAGE_CASES = {
         housing_inputs_fixtures._frame,
         housing_inputs.derive_us_housing_inputs,
     ),
+    "live_stored_inputs": _StageCase(
+        _frame_with_retired_inputs, _with_live_stored_inputs
+    ),
     "medicare_take_up": _StageCase(
         medicare_take_up_fixtures._frame,
         lambda frame: medicare_take_up.with_us_medicare_take_up_input(
@@ -293,6 +464,9 @@ _STAGE_CASES = {
         lambda frame: retirement_distributions.with_us_retirement_distribution_inputs(
             frame, seed=0, time_period=2024
         ),
+    ),
+    "stacked_tail_derivation": _StageCase(
+        _frame_with_clone_two_rows, _prepare_stacked_tail_derivation
     ),
     "weeks_unemployed": _StageCase(
         lambda: weeks_unemployed_fixtures._frame(channels=False),
@@ -510,3 +684,27 @@ def test_asec_fill_shares_the_persons_unchanged_columns(fill: str) -> None:
     assert _unchanged_columns_in_other_memory(result, person) == []
     pd.testing.assert_frame_equal(person, input_person)
     assert person.attrs == {}
+
+
+# ---------------------------------------------------------------------------
+# Column inserts into tables split into many blocks.
+
+
+def test_h5_export_adds_the_household_weight_without_a_fragmentation_warning():
+    """A household table that reaches the H5 export keeps the blocks of every
+    stage's added columns; adding the household weight must not print
+    pandas' "highly fragmented" warning."""
+
+    fragmented = with_fragmented_table(
+        acs_frame([[(20, 40.0)], [(20, 35.0)]]), "household"
+    )
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        exported = h5_io._export_table(fragmented, "household")
+
+    assert fragmentation_warning_messages(recorded) == []
+    np.testing.assert_array_equal(
+        exported["household_weight"].to_numpy(),
+        fragmented.weights_for("household").values,
+    )
