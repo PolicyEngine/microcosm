@@ -215,6 +215,7 @@ from microcosm.build.us_runtime import (
     us_hours_worked_signal_gate,
     us_housing_inputs_signal_gate,
     us_immigration_composition_gate,
+    us_infant_support_signal_gate,
     us_medicaid_source_person_table,
     us_medicaid_take_up_diagnostics,
     us_medicaid_take_up_gate,
@@ -3243,6 +3244,12 @@ US_SAMPLE_INFORMATIONAL_CHECKS: Mapping[str, _SampleInformationalCheck] = {
         "us_national_qrf_tail_concentration",
         "The reviewed register is written for full builds and names columns "
         "a sample leaves unchecked.",
+    ),
+    "us_national_infant_support": _size_dependent(
+        "us_national_infant_support",
+        "The age-0 effective sample size counts records: a sample of a "
+        "twentieth of the households holds about a twentieth of the full "
+        "file's, far below the 1,000 floor.",
     ),
 }
 
@@ -14566,6 +14573,7 @@ def _build_manifests(
     pregnancy_gate: GateResult | None = None,
     reported_coverage_vintage_gate: GateResult | None = None,
     snap_discretionary_exemption_gate: GateResult | None = None,
+    infant_support_gate: GateResult | None = None,
     timing: Mapping[str, object] | None = None,
     warm_start_calibration: Mapping[str, object] | None = None,
     selection_source: Mapping[str, object] | None = None,
@@ -14971,6 +14979,17 @@ def _build_manifests(
                 if snap_discretionary_exemption_gate is not None
                 else {}
             ),
+            **(
+                {
+                    "infant_support_signal": {
+                        "passed": infant_support_gate.passed,
+                        "failures": list(infant_support_gate.failures),
+                        "details": dict(infant_support_gate.details),
+                    }
+                }
+                if infant_support_gate is not None
+                else {}
+            ),
             "documented_absent_inputs": dict(US_DOCUMENTED_ABSENT_INPUTS),
         },
     }
@@ -15150,6 +15169,16 @@ def _build_manifests(
                     }
                 }
                 if snap_discretionary_exemption_gate is not None
+                else {}
+            ),
+            **(
+                {
+                    "infant_support_signal": {
+                        "passed": infant_support_gate.passed,
+                        "details": dict(infant_support_gate.details),
+                    }
+                }
+                if infant_support_gate is not None
                 else {}
             ),
             "documented_absent_inputs": dict(US_DOCUMENTED_ABSENT_INPUTS),
@@ -17356,8 +17385,10 @@ US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: lists the failures of the written H5's own checks apart, as
 #: ``artifact_integrity_failures`` (microcosm#1585 item 11). Schema 4 added
 #: the build run's resource plan (``resource_plan``, tracker task 1.8 · 4).
-#: A record of another schema is certified with the code that built it.
-US_BUILD_RECORD_SCHEMA_VERSION = 4
+#: Schema 5 added the infant-support gate's verdict (``infant_support_gate``,
+#: microcosm#1888). A record of another schema is certified with the code
+#: that built it.
+US_BUILD_RECORD_SCHEMA_VERSION = 5
 #: The options of the build that its post-export checks read. Certification
 #: takes them from the record, never from its own command line, so a build is
 #: certified exactly as it was configured. The tier is certification's own
@@ -17387,6 +17418,7 @@ US_BUILD_RECORD_GATES = (
     "pregnancy_gate",
     "reported_coverage_vintage_gate",
     "snap_discretionary_exemption_gate",
+    "infant_support_gate",
 )
 
 
@@ -22268,6 +22300,36 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"ESI premium signal failed on the export frame: {failure}"
             for failure in esi_premiums_export_gate.failures
         )
+    # microcosm#1888: the age-0 persons at the release weights. Their Kish ESS
+    # against the floor and, when the calibrated surface carries the national
+    # PEP age-0 target, their count against it; the base frame's weights are
+    # the starting ESS the details record.
+    try:
+        infant_support_gate = shadow_gate(
+            "us_national_infant_support",
+            lambda: us_infant_support_signal_gate(
+                export_frame, target_registry=registry, starting_frame=base_frame
+            ),
+            lambda: EvidenceContext(
+                frame=export_frame,
+                artifacts={"target_registry": registry, "base_frame": base_frame},
+            ),
+        )
+    except Exception as error:
+        if not early_terminal_gate_failures:
+            raise
+        infant_support_gate = None
+        early_terminal_gate_failures.append(
+            "Infant-support signal evaluation crashed in degraded mode; recorded "
+            f"instead of masking earlier failures: {error}"
+        )
+    if infant_support_gate is not None and sample_checks.fails(
+        "us_national_infant_support", infant_support_gate
+    ):
+        early_terminal_gate_failures.extend(
+            f"Infant support signal failed on the export frame: {failure}"
+            for failure in infant_support_gate.failures
+        )
     if congressional_district_vintage_crosswalk_metadata is not None:
         compilation = {
             **compilation,
@@ -23163,6 +23225,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "snap_discretionary_exemption_gate": (
                     snap_discretionary_exemption_gate
                 ),
+                "infant_support_gate": infant_support_gate,
             },
             warm_start_calibration=warm_start_calibration,
             selection_source=selection_source_payload,
@@ -23372,6 +23435,7 @@ def _certify_us_build(
     pregnancy_gate = gates["pregnancy_gate"]
     reported_coverage_vintage_gate = gates["reported_coverage_vintage_gate"]
     snap_discretionary_exemption_gate = gates["snap_discretionary_exemption_gate"]
+    infant_support_gate = gates["infant_support_gate"]
     # Read only by the gate summary, which the build recorded.
     incumbent_diagnostics = None
     enforced_input_mass_reference_gate = None
@@ -23808,6 +23872,7 @@ def _certify_us_build(
         pregnancy_gate=pregnancy_gate,
         reported_coverage_vintage_gate=reported_coverage_vintage_gate,
         snap_discretionary_exemption_gate=snap_discretionary_exemption_gate,
+        infant_support_gate=infant_support_gate,
         release_gate_failures=inputs["release_gate_failures"],
         timing=timing,
         warm_start_calibration=warm_start_calibration,

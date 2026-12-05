@@ -207,6 +207,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#1888: the us_runtime package imports the infant-support
+        # release signal.
+        "microcosm.build.us_runtime.infant_support",
     ]
 )
 BATTERY = "toy.gates.terminal"
