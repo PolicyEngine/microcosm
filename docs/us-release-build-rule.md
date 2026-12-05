@@ -506,7 +506,11 @@ process, as before.
 - The build process places each unit's values at its households' positions,
   in unit order, as the serial loop does, and writes a reform's values to
   the reform cache when the reform's last unit is placed. Reform values the
-  cache holds run no unit. The target frame, the registry and the
+  cache holds run no unit. A unit that fails on every attempt stops the pool
+  at once, so a reform whose last units finished but were not yet placed is
+  not written to the cache, where the serial loop would have written every
+  reform before the failing one; the next attempt compiles it again. The
+  target frame, the registry and the
   compilation record are byte-identical to the serial loop's, apart from the
   record's `target_compilation_workers` block.
 - An exception in a unit is returned to the build process with the unit's
@@ -543,7 +547,8 @@ process, as before.
     gives. The limit on units at once above still holds, so no more workers
     start than it allows: a count of 12 runs at most 10 workers at
     2,000-household batches. `serial`: every pass in the build process, as
-    before. Anything else stops the build before its first stage.
+    before. Anything else stops the build as it starts, before it loads
+    the base population or compiles any target.
   - Each worker is capped at max(W, room ÷ workers) of memory footprint.
     Cores and the budget are post-export scoring's: the usable cores, at
     most `--max-cores` (`MICROCOSM_MAX_CORES`), and `--memory-budget`

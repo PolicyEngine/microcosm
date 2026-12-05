@@ -10392,7 +10392,7 @@ def _target_compilation_pooling(
 def _plan_target_compilation(
     pooling: _TargetCompilationPooling,
     *,
-    target_specs: tuple,
+    target_specs: tuple[TargetSpec, ...],
     n_households: int,
     maximum_microsim_batch_size: int | None,
 ) -> TargetCompilationWorkerPlan:
@@ -10964,8 +10964,14 @@ def _materialize_target_frame(
             reform_values[reform_spec.measure] = cached
             _advance_work(batch_count, pass_name=reform_spec.measure, cached=True)
 
-        def reform_compiled(reform_spec, values: np.ndarray) -> None:
-            # Kept as each reform completes, so a later failure loses none.
+        def reform_compiled(
+            reform_spec: SimpleTaxExpenditureReform, values: np.ndarray
+        ) -> None:
+            # Kept as each reform's last unit is placed, so a failure that a
+            # later unit returns loses none. A unit that fails on every
+            # attempt stops the pool at once (WorkerPoolUnitError), so a
+            # reform whose last units finished but were not yet placed is
+            # not kept, where the serial loop would have kept it.
             cache.write(reform_spec, values)
             reform_values[reform_spec.measure] = values
 

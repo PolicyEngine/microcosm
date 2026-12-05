@@ -172,8 +172,8 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         )
         monkeypatch.delenv(ENGINE_LOG)
         records[workers] = compiled[2]["target_compilation_workers"]
-        # The batch files, the leftover's too, are gone, and the parent
-        # directory the compilation made with them.
+        # The batch files, the leftover's too, are gone. (The test made the
+        # parent directory for the leftover, so it stays.)
         assert not leftover.exists()
         assert _batch_directories(out, builder) == []
         if workers == 1:
@@ -496,8 +496,9 @@ def test_the_plan_reaches_the_build_s_telemetry_stage(
 def test_a_value_that_is_not_a_setting_stops_the_build_at_its_request(
     builder, tmp_path
 ) -> None:
-    """The build makes its requests before its first stage, so a value that
-    is not a setting stops it there rather than at compilation."""
+    """The build makes its requests as it starts, before it loads the base
+    population, so a value that is not a setting stops it there rather than
+    at compilation."""
 
     with pytest.raises(SystemExit, match=VARIABLE):
         builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "two"})
@@ -605,7 +606,9 @@ def test_one_batch_of_every_household_matches_the_serial_loop(
     record = compiled[2]["target_compilation_workers"]
     assert record["units"] == {"base": 1, "reform": 2, "reform_unit_batches": 2}
     assert record["pool"]["units_completed"] == 3
-    assert _batch_directories(tmp_path, builder) == []
+    # The compilation made the parent directory for its batch files, and
+    # removed it with them.
+    assert not (tmp_path / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY).exists()
 
 
 def test_the_cache_record_is_the_serial_loop_s_entry_by_entry(
