@@ -5640,6 +5640,97 @@ def _ssi_person_uncapped_amount(
     return uncapped
 
 
+def _state_population_target_table(target_specs: tuple) -> pd.DataFrame:
+    """State Census PEP resident populations summed over disjoint age bands.
+
+    Each compiled state ``population_age`` family partitions ``[0, inf)`` into
+    half-open age bands (for example, 18 five-year bands ``[0, 5)`` through
+    ``[85, inf)``). This verifies that every state's bands form an exact
+    non-overlapping partition of ``[0, inf)`` before summing so an overlapping
+    or incomplete age feed fails loudly instead of mis-scaling Medicaid take-up
+    weights (microcosm#1656). Returns an empty DataFrame when ``target_specs``
+    carries no state ``population_age`` targets.
+    """
+    bands_by_state: dict[str, list[tuple[float, float, float, str]]] = {}
+    for spec in target_specs:
+        metadata = getattr(spec, "metadata", None)
+        if not isinstance(metadata, Mapping):
+            continue
+        if metadata.get("target_role") != "population_age":
+            continue
+        if metadata.get("geography_scope") != "state":
+            continue
+        if metadata.get("congressional_district_geoid"):
+            continue
+        groupby_dimension = metadata.get("ledger_layout_groupby_dimension")
+        if (
+            isinstance(groupby_dimension, str)
+            and "congressional_district" in groupby_dimension
+        ):
+            continue
+        state_fips = metadata.get("state_fips")
+        if not state_fips:
+            continue
+        lower = _as_bound(metadata.get("age_lower_bound", "-inf"))
+        upper = _as_bound(metadata.get("age_upper_bound", "inf"))
+        value = float(spec.value)
+        bands_by_state.setdefault(str(state_fips).zfill(2), []).append(
+            (lower, upper, value, str(getattr(spec, "name", "")))
+        )
+
+    if not bands_by_state:
+        return pd.DataFrame(columns=["state_fips", "population"])
+
+    rows: list[dict[str, object]] = []
+    for state_fips, bands in sorted(bands_by_state.items()):
+        ordered = sorted(bands, key=lambda item: (item[0], item[1]))
+        first_lower = ordered[0][0]
+        if math.isnan(first_lower) or first_lower > 0.0:
+            raise RuntimeError(
+                f"State population_age targets for state_fips {state_fips!r} "
+                f"do not cover age 0 (lowest lower bound: {first_lower!r})."
+            )
+        prev_upper: float | None = None
+        total = 0.0
+        for lower, upper, value, name in ordered:
+            if (
+                math.isnan(lower)
+                or math.isnan(upper)
+                or not math.isfinite(value)
+                or value < 0.0
+                or upper <= lower
+            ):
+                raise RuntimeError(
+                    f"State population_age target {name!r} for state_fips "
+                    f"{state_fips!r} has invalid bounds/value "
+                    f"([{lower!r}, {upper!r}), value={value!r})."
+                )
+            if prev_upper is not None:
+                if not math.isclose(lower, prev_upper, rel_tol=0.0, abs_tol=1e-9):
+                    kind = "overlap" if lower < prev_upper else "gap"
+                    raise RuntimeError(
+                        f"State population_age targets for state_fips "
+                        f"{state_fips!r} have an age-band {kind} between "
+                        f"{prev_upper!r} and {lower!r} (target {name!r}); "
+                        "cannot derive a total state population without a "
+                        "disjoint exhaustive partition of [0, inf)."
+                    )
+            prev_upper = upper
+            total += value
+        if prev_upper is None or not (math.isinf(prev_upper) and prev_upper > 0):
+            raise RuntimeError(
+                f"State population_age targets for state_fips {state_fips!r} "
+                f"do not extend to +inf (highest upper bound: {prev_upper!r})."
+            )
+        if total <= 0.0:
+            raise RuntimeError(
+                f"State population_age targets for state_fips {state_fips!r} "
+                f"sum to non-positive population {total!r}."
+            )
+        rows.append({"state_fips": state_fips, "population": total})
+    return pd.DataFrame(rows, columns=["state_fips", "population"])
+
+
 def _with_medicaid_take_up_outputs(
     frame: Frame,
     target_specs: tuple,
@@ -5667,6 +5758,7 @@ def _with_medicaid_take_up_outputs(
             f"({US_MEDICAID_ENROLLMENT_TARGET_TABLE}); none were compiled from "
             "the ledger facts."
         )
+    state_population_targets = _state_population_target_table(target_specs)
     eligibility = _medicaid_person_eligibility(
         frame,
         simulation=simulation,
@@ -5681,6 +5773,9 @@ def _with_medicaid_take_up_outputs(
         state_targets=target_table,
         seed=seed,
         substitutions=substitutions,
+        state_population_targets=(
+            None if state_population_targets.empty else state_population_targets
+        ),
     )
 
 
@@ -21061,6 +21156,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         ),
     )
+    medicaid_stage_take_up_diagnostics = medicaid_take_up_diagnostics
     medicaid_pass_record = medicaid_pass_records[0] if medicaid_pass_records else None
     del medicaid_pass_records
     medicaid_take_up_gate = shadow_gate(
@@ -21971,6 +22067,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
     )
     del medicaid_pass_record
+    if medicaid_take_up_diagnostics:
+        medicaid_take_up_diagnostics = {
+            **medicaid_take_up_diagnostics,
+            "stage_time": medicaid_stage_take_up_diagnostics,
+        }
     # The quarantine line follows the SSI law check, which a sample build
     # records as information; a crashed evaluation still fails it.
     early_terminal_gate_failures.extend(

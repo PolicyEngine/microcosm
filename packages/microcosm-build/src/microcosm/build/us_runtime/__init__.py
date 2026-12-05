@@ -420,6 +420,7 @@ from microcosm.build.us_runtime.medicaid_take_up import (
     us_medicaid_source_person_table,
     us_medicaid_take_up_diagnostics,
     us_medicaid_take_up_gate,
+    with_us_medicaid_state_population_weights,
     with_us_medicaid_take_up,
     write_us_medicaid_take_up_diagnostics,
 )
@@ -1912,6 +1913,7 @@ __all__ = [
     "us_take_up_participation_diagnostics",
     "us_take_up_signal_gate",
     "us_take_up_summary",
+    "with_us_medicaid_state_population_weights",
     "with_us_medicaid_take_up",
     "with_us_take_up_inputs",
     "write_us_medicaid_take_up_diagnostics",
