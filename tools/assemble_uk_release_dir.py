@@ -70,6 +70,9 @@ _EVIDENCE = (
     ("spine_gates", "spine_gates.json", "spine report"),
     # The head-to-head with the reference (microcosm#1095).
     ("score_vs_reference", "score_vs_reference.json", "score receipt"),
+    # HMRC's ready-reckoner changes scored on the candidate, which the
+    # certification checked; the emitter hands it to the collector by role.
+    ("reform_validation", "reform_validation.json", "reform validation"),
 )
 
 
@@ -155,6 +158,7 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         "release-cut report": args.release_cut_gate_json,
         "spine report": spine_report_path,
         "score receipt": args.score_receipt,
+        "reform validation": args.reform_validation_json,
         "spine H5": args.spine_h5,
     }
     measured = {name: _sha256(path) for name, path in inputs.items()}
@@ -182,6 +186,9 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
     )
     score_binding = _mapping(
         certification.get("score_receipt"), "certification.score_receipt"
+    )
+    reform_validation_binding = _mapping(
+        certification.get("reform_validation"), "certification.reform_validation"
     )
     input_posture = _mapping(
         build_record.get("input_posture"), "build_record.input_posture"
@@ -236,6 +243,11 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         "score receipt vs certification.score_receipt.sha256",
         measured["score receipt"],
         score_binding.get("sha256"),
+    )
+    _require_equal(
+        "reform validation vs certification.reform_validation.sha256",
+        measured["reform validation"],
+        reform_validation_binding.get("sha256"),
     )
     _require_equal(
         "spine H5 vs build_record.input_posture.sha256",
@@ -586,6 +598,7 @@ def _stage_and_finalize(
         "release_cut_gates": args.release_cut_gate_json,
         "spine_gates": spine_report_path,
         "score_vs_reference": args.score_receipt,
+        "reform_validation": args.reform_validation_json,
     }
     evidence_summary: dict[str, dict[str, str]] = {}
     for key, filename, _measured_as in _EVIDENCE:
@@ -674,6 +687,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--seam-gate-report", required=True, type=Path)
     parser.add_argument("--release-cut-gate-json", type=Path)
     parser.add_argument("--score-receipt", required=True, type=Path)
+    parser.add_argument("--reform-validation-json", required=True, type=Path)
     parser.add_argument("--out-dir", type=Path, default=Path("releases"))
     parser.add_argument(
         "--runtime-version",
@@ -699,6 +713,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--seam-gate-report": args.seam_gate_report,
         "--release-cut-gate-json": args.release_cut_gate_json,
         "--score-receipt": args.score_receipt,
+        "--reform-validation-json": args.reform_validation_json,
     }
     resolved: dict[Path, str] = {}
     for flag, path in distinct.items():
