@@ -650,38 +650,63 @@ def test_a_hub_that_could_not_be_asked_is_not_read_as_an_unpublished_base(
         )
 
 
-@pytest.mark.parametrize("allow", [False, True])
-def test_the_command_takes_the_incomplete_reform_validation_override(
-    tmp_path, monkeypatch, capsys, allow
+@pytest.mark.parametrize(
+    "override", ["--allow-incomplete-reform-validation", "--allow-missing-staging"]
+)
+def test_the_command_takes_no_override_of_the_build_s_own_checks(
+    tmp_path, override
 ) -> None:
-    """The shared refusal of a build made with --skip-out-of-sample-reforms
-    names --allow-incomplete-reform-validation, as the tagged command did, so
-    the emitter command takes it too (review of #1571)."""
+    """A build's last step refuses an incomplete reform validation and progress
+    uploads that never arrived, and takes the overrides; upload takes neither."""
+    release_dir = tmp_path / "microcosm-us-2024-national"
+    release_dir.mkdir()
+
+    with pytest.raises(SystemExit) as rejected:
+        release_publication.main([str(release_dir), "--preflight-only", override])
+
+    assert rejected.value.code == 2
+
+
+@pytest.mark.parametrize("checked", [False, True])
+def test_the_command_repeats_the_reform_validation_check_only_for_an_older_build(
+    tmp_path, monkeypatch, capsys, checked
+) -> None:
+    """A build made before its own checks ran is still refused for a reform
+    validation that skipped its out-of-sample reforms; a build whose manifest
+    records its own checks was judged when it finished."""
     release_dir = tmp_path / "microcosm-us-2024-national"
     release_dir.mkdir()
     (release_dir / "reform_validation.json").write_text(
         json.dumps({"out_of_sample_simulated": False})
     )
+    if checked:
+        (release_dir / "build_manifest.json").write_text(
+            json.dumps(
+                {
+                    "build": "populace-us-2024-x",
+                    "build_checks": {
+                        "schema_version": 1,
+                        "build": "populace-us-2024-x",
+                        "command": "tools/certify_us_national_build.py",
+                        "overrides": ["--allow-incomplete-reform-validation"],
+                    },
+                }
+            )
+        )
     monkeypatch.setattr(
         release_publication,
         "prepare_build_folder_release",
         lambda path, **_kwargs: _prepared(path),
     )
 
-    exit_code = release_publication.main(
-        [
-            str(release_dir),
-            "--preflight-only",
-            *(["--allow-incomplete-reform-validation"] if allow else []),
-        ]
-    )
+    exit_code = release_publication.main([str(release_dir), "--preflight-only"])
 
     error_output = capsys.readouterr().err
-    if allow:
+    if checked:
         assert exit_code == 0
     else:
         assert exit_code == 1
-        assert "--allow-incomplete-reform-validation" in error_output
+        assert "out_of_sample_simulated=false" in error_output
 
 
 class _LocalBaseOnTheHub:

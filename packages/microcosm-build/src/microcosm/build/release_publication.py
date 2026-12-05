@@ -903,22 +903,6 @@ def _parser() -> argparse.ArgumentParser:
             "contract replays its loader under; repeat for each package."
         ),
     )
-    parser.add_argument(
-        "--allow-incomplete-reform-validation",
-        action="store_true",
-        help=(
-            "Publish even if reform_validation.json records that out-of-sample "
-            "reforms were skipped (--skip-out-of-sample-reforms)."
-        ),
-    )
-    parser.add_argument(
-        "--allow-missing-staging",
-        action="store_true",
-        help=(
-            "Publish even if the build recorded staging that never arrived. A "
-            "build that declared --no-staging publishes without the flag."
-        ),
-    )
     return parser
 
 
@@ -927,9 +911,13 @@ def main(argv: list[str] | None = None) -> int:
 
     A build that fails its checks (the release contract, a file whose bytes
     differ, another repository) is refused with the reason and status 1,
-    before any emitter starts, and so is any change while ``HF_HUB_OFFLINE``
-    or ``TRANSFORMERS_OFFLINE`` is set or while the repository still has
-    ``latest*.json`` pointer files. A change the emitter's write-access check
+    before any emitter starts. A build whose manifest records its own checks
+    (``microcosm.data.build_checks``) refused an incomplete reform
+    validation and progress uploads that never arrived, and ran the
+    contract's data checks, when it finished, so only the contract's upload
+    checks run here; the command takes no override of those checks. A change
+    is refused, too, while ``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE`` is
+    set or while the repository still has ``latest*.json`` pointer files. A change the emitter's write-access check
     refuses is handed nothing and exits 1 with the reason.
     """
     parser = _parser()
@@ -1000,11 +988,7 @@ def _run(args: argparse.Namespace) -> int:
             ),
         )
     else:
-        refusal = publication_refusal(
-            release_dir,
-            allow_incomplete_reform_validation=args.allow_incomplete_reform_validation,
-            allow_missing_staging=args.allow_missing_staging,
-        )
+        refusal = publication_refusal(release_dir)
         if refusal is not None:
             print(refusal, file=sys.stderr)
             return 1

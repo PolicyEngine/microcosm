@@ -577,6 +577,12 @@ from microcosm.calibrate.diagnostics import (
     write_calibration_diagnostics,
 )
 from microcosm.data import compatibility_recertification as recert
+from microcosm.data.build_checks import (
+    ALLOW_INCOMPLETE_REFORM_VALIDATION,
+    ALLOW_MISSING_STAGING,
+    complete_build_checks,
+    staging_block_undelivered,
+)
 from microcosm.data.build_folder_manifests import (
     publication_commands,
     rewrite_release_dir,
@@ -15548,10 +15554,11 @@ def _finish_build_folder_release(
     names the release (the directory's name) and the build (``build``, the
     build ID) in both, moves the build's details to the release manifest's
     top level and drops each artifact's ``revision`` (microcosm#1570). The
-    release contract is left to ``microcosm-publish-release-build``, whose
-    preflight runs it (the evidence contract for an evidence-tier build), as
-    the tagged path left it to its publisher: a diagnostic run's output is
-    written, not refused at its end.
+    release contract runs next, in the build checks certification runs
+    (:func:`~microcosm.data.build_checks.complete_build_checks`, the
+    evidence contract for an evidence-tier build); the release-contract
+    golden fixtures freeze this function's output, before those checks add
+    their record.
 
     Returns:
         The commands that publish the build into its own folder of the
@@ -17812,6 +17819,28 @@ def _certify_parser() -> argparse.ArgumentParser:
             "which go to <dir>/runs/<run id>/. Defaults to <build_dir>/staging."
         ),
     )
+    parser.add_argument(
+        ALLOW_INCOMPLETE_REFORM_VALIDATION,
+        action="store_true",
+        help=(
+            "Certify a build made with --skip-reform-validation or "
+            "--skip-out-of-sample-reforms, which certification otherwise "
+            "refuses before it scores anything: the dashboard would show no "
+            "reform rows, or blank out-of-sample ones, for it. The build "
+            "manifest records the override."
+        ),
+    )
+    parser.add_argument(
+        ALLOW_MISSING_STAGING,
+        action="store_true",
+        help=(
+            "Certify a build whose progress uploads, or whose certification's, "
+            "never reached the staging repository, which certification "
+            "otherwise refuses: the build was never on the staging dashboard. "
+            "The build manifest records the override. A build or a "
+            "certification that declared --no-staging needs no override."
+        ),
+    )
     return parser
 
 
@@ -18034,9 +18063,10 @@ class _Certification:
     """What certification chose and where it runs (microcosm#1585 item 11).
 
     The tier and its owner patterns; the release directory it places the
-    build in and the ID it publishes the build under; and the commit it
-    certifies at, with the paths changed since the build's. (A plain class,
-    for the reason :class:`_RecordedCalibrationResult` gives.)
+    build in and the ID it publishes the build under; the commit it
+    certifies at, with the paths changed since the build's; and the
+    overrides of the build checks it was given. (A plain class, for the
+    reason :class:`_RecordedCalibrationResult` gives.)
     """
 
     def __init__(
@@ -18050,6 +18080,8 @@ class _Certification:
         build: str,
         commit: str,
         changed_since_build: Sequence[str],
+        allow_incomplete_reform_validation: bool = False,
+        allow_missing_staging: bool = False,
     ) -> None:
         self.evidence_release = bool(evidence_release)
         self.owner_patterns = tuple(owner_patterns)
@@ -18059,6 +18091,10 @@ class _Certification:
         self.build = build
         self.commit = commit
         self.changed_since_build = tuple(changed_since_build)
+        self.allow_incomplete_reform_validation = bool(
+            allow_incomplete_reform_validation
+        )
+        self.allow_missing_staging = bool(allow_missing_staging)
 
     def manifest_block(self, record: _USBuildRecord) -> dict[str, object]:
         """Both manifests' ``certification`` block, beside the build's ``code``.
@@ -18164,6 +18200,13 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
     built with, so the checks and the manifests are the build's own code and
     score the H5 on the versions its manifests name. A build certified at
     either tier is refused: a certified build is never changed.
+    A build whose progress uploads never reached the staging repository is
+    refused before it is placed, and one made with ``--skip-reform-validation``
+    or ``--skip-out-of-sample-reforms`` before it is scored, unless
+    ``--allow-missing-staging`` or ``--allow-incomplete-reform-validation``
+    says to go on; once the manifests are written the build checks run
+    (:func:`~microcosm.data.build_checks.complete_build_checks`) and the
+    build manifest records them, with the overrides given.
     Certification opens its own staging run where the build staged
     (:func:`_certify_progress`) and marks it failed if it does not finish.
     A SIGTERM is recorded as a termination, as in :func:`main`, and the
@@ -18195,6 +18238,14 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
             "Build on the full base to certify a release."
         )
     _refuse_reopening_the_builds_staging_run(args, record)
+    if not args.allow_missing_staging and staging_block_undelivered(record.staging):
+        raise SystemExit(
+            f"Build {record.build}: its record's staging block shows its "
+            "progress uploads never reached the staging repository, so the "
+            "build never appeared on the staging dashboard. Build it again "
+            f"with staging reaching its repository, or certify it with "
+            f"{ALLOW_MISSING_STAGING}, which the build manifest records."
+        )
     failures = _recorded_release_gate_failures(record.payload)
     owner_patterns: tuple[tuple[str, str], ...] = ()
     owners_file_sha256: str | None = None
@@ -18299,6 +18350,8 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         ),
         commit=head,
         changed_since_build=changed_since_build,
+        allow_incomplete_reform_validation=args.allow_incomplete_reform_validation,
+        allow_missing_staging=args.allow_missing_staging,
     )
     _place_build_for_certification(record, certification.release_dir)
     run_id = args.staging_run_id or (
@@ -18346,6 +18399,11 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         raise
 
 
+#: The certification command, as the build manifest's record of the build
+#: checks names it.
+US_CERTIFY_COMMAND = "tools/certify_us_national_build.py"
+
+
 def _certify_command(release_root: Path, *, evidence_release: bool = False) -> str:
     """The command that certifies the build in ``release_root``.
 
@@ -18359,7 +18417,7 @@ def _certify_command(release_root: Path, *, evidence_release: bool = False) -> s
             "run",
             "--no-sync",
             "python",
-            "tools/certify_us_national_build.py",
+            US_CERTIFY_COMMAND,
             str(release_root),
             *(["--evidence-release"] if evidence_release else []),
         ]
@@ -23143,10 +23201,25 @@ def _certify_us_build(
     process. ``resource_plan`` holds the build run's and certification's
     resource plans, which both manifests record as run metadata (tracker
     task 1.8 · 4).
+
+    A build made with ``--skip-reform-validation`` or
+    ``--skip-out-of-sample-reforms`` is refused before anything is scored,
+    unless ``certification`` was told to go on. Once both manifests are
+    written, the build checks run on the release directory
+    (:func:`~microcosm.data.build_checks.complete_build_checks`): the
+    reform-validation and staging refusals, the release contract of the
+    tier, data checks included, and the record in the build manifest that
+    they ran, with the overrides given. If they refuse the build, both
+    manifests are removed, so the build can be certified again.
     """
 
     certify_started = time.perf_counter()
     args = record.certify_args(evidence_release=certification.evidence_release)
+    _refuse_an_incomplete_reform_validation(
+        record.build,
+        args,
+        allowed=certification.allow_incomplete_reform_validation,
+    )
     release_id = certification.build
     release_dir = certification.release_dir
     artifact_root = record.artifact_root
@@ -23652,6 +23725,27 @@ def _certify_us_build(
         artifact_root=artifact_root,
         evidence_release=args.evidence_release,
     )
+    try:
+        contract_warnings = complete_build_checks(
+            release_dir,
+            command=US_CERTIFY_COMMAND,
+            artifact_root=artifact_root,
+            evidence_release=args.evidence_release,
+            require_reform_validation=True,
+            allow_incomplete_reform_validation=(
+                certification.allow_incomplete_reform_validation
+            ),
+            allow_missing_staging=certification.allow_missing_staging,
+        )
+    except BaseException:
+        # A certification its checks refused certified nothing; without its
+        # manifests the build may be certified again
+        # (_refuse_reusing_a_certified_build).
+        for name in ("release_manifest.json", "build_manifest.json"):
+            (release_dir / name).unlink(missing_ok=True)
+        raise
+    for contract_warning in contract_warnings:
+        print(f"warning: release contract: {contract_warning}", file=sys.stderr)
     if telemetry is not None:
         telemetry.attach_artifact("build_manifest", release_dir / "build_manifest.json")
         telemetry.attach_artifact(
@@ -23666,6 +23760,34 @@ def _certify_us_build(
         artifact_root=artifact_root,
         publication=publication,
     )
+
+
+def _refuse_an_incomplete_reform_validation(
+    build: str, args: argparse.Namespace, *, allowed: bool
+) -> None:
+    """Refuse, before scoring, a build whose reform validation would be
+    missing (``--skip-reform-validation``) or would skip its out-of-sample
+    reforms (``--skip-out-of-sample-reforms``), unless ``allowed``."""
+
+    if allowed:
+        return
+    if args.skip_reform_validation:
+        raise SystemExit(
+            f"Build {build} was built with --skip-reform-validation, so its "
+            "release would carry no reform_validation.json and the dashboard "
+            "no reform rows. Build it again without the skip, or certify it "
+            f"with {ALLOW_INCOMPLETE_REFORM_VALIDATION}, which the build "
+            "manifest records."
+        )
+    if args.skip_out_of_sample_reforms:
+        raise SystemExit(
+            f"Build {build} was built with --skip-out-of-sample-reforms, so its "
+            "reform_validation.json would record out_of_sample_simulated=false "
+            "and the dashboard would show blank out-of-sample reforms. Build it "
+            "again without the skip, or certify it with "
+            f"{ALLOW_INCOMPLETE_REFORM_VALIDATION}, which the build manifest "
+            "records."
+        )
 
 
 def _run_as_script() -> None:
