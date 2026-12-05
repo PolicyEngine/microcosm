@@ -388,16 +388,36 @@ def reported_subsidized_marketplace_coverage_at_interview(
     if CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN not in person.columns:
         return np.zeros(len(person), dtype=bool)
     raw = person[CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN]
-    if pd.api.types.is_bool_dtype(raw):
+    if (
+        pd.api.types.is_bool_dtype(raw)
+        or pd.api.types.is_datetime64_any_dtype(raw)
+        or pd.api.types.is_timedelta64_dtype(raw)
+    ):
         raise ValueError(
             f"{CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN} must carry "
-            "Census ASEC yes/no codes (1=yes, 2=no), not boolean values."
+            "Census ASEC yes/no codes (1=yes, 2=no), not boolean or "
+            "datetime/timedelta values."
         )
-    if raw.dtype == object and any(isinstance(value, bool) for value in raw):
-        raise ValueError(
-            f"{CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN} must carry "
-            "Census ASEC yes/no codes (1=yes, 2=no), not boolean values."
-        )
+    if raw.dtype == object or isinstance(raw.dtype, pd.CategoricalDtype):
+        if any(
+            isinstance(
+                value,
+                (
+                    bool,
+                    np.bool_,
+                    pd.Timestamp,
+                    pd.Timedelta,
+                    np.datetime64,
+                    np.timedelta64,
+                ),
+            )
+            for value in raw
+        ):
+            raise ValueError(
+                f"{CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN} must carry "
+                "Census ASEC yes/no codes (1=yes, 2=no), not boolean or "
+                "datetime/timedelta values."
+            )
     numeric = pd.to_numeric(raw, errors="coerce")
     return numeric.eq(1).fillna(False).to_numpy(dtype=bool)
 

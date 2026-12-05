@@ -746,3 +746,15 @@ def test_reported_subsidized_marketplace_coverage_at_interview_reads_now_mrks():
         reported_subsidized_marketplace_coverage_at_interview(
             pd.DataFrame({"NOW_MRKS": pd.Series([True, 2], dtype=object)})
         )
+    with pytest.raises(ValueError, match="NOW_MRKS must carry Census ASEC"):
+        reported_subsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKS": pd.Series([np.bool_(True), 2], dtype=object)})
+        )
+    with pytest.raises(ValueError, match="NOW_MRKS must carry Census ASEC"):
+        reported_subsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKS": pd.to_datetime([1, 2])})
+        )
+    with pytest.raises(ValueError, match="NOW_MRKS must carry Census ASEC"):
+        reported_subsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKS": pd.to_timedelta([1, 2])})
+        )

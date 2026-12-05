@@ -12025,6 +12025,68 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
     assert bool(assigned.loc[30]) is True
     assert bool(assigned.loc[40]) is False
 
+    # Also verify IRS SOI joint calibration (returns + amount targets)
+    # preserves the eligible high-draw NOW_MRKS == 1 anchor (unit 30) while
+    # leaving the ineligible NOW_MRKS == 1 reporter (unit 40) unassigned, even
+    # when unit 30's credit sits furthest from the target average.
+    joint_specs = (
+        *specs,
+        TargetSpec(
+            name="irs_soi.ty2022.historic_table_2.al.all.premium_tax_credit_returns",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=2.0,
+            source="IRS SOI",
+            family="irs_soi",
+            metadata={
+                "target_role": "aca_ptc_returns",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="irs_soi.ty2022.historic_table_2.al.all.premium_tax_credit_amount",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=300.0,
+            source="IRS SOI",
+            family="irs_soi",
+            metadata={
+                "target_role": "aca_spending",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+    joint_values = {
+        **values,
+        # Target average for the 1 remaining return after anchor unit 30 (200)
+        # is 100.0 -> unit 10 (100.0) is closest, while unit 30 stays anchored
+        # despite high draw (0.95) and unit 40 stays ineligible.
+        "aca_ptc": np.asarray([100.0, 500.0, 200.0, 0.0]),
+    }
+
+    def fake_joint_calculate_array(simulation, variable, *, map_to=None):
+        assert map_to in {"tax_unit", "person"}
+        if map_to == "person":
+            return joint_values[f"{variable}:person"]
+        return joint_values[variable]
+
+    monkeypatch.setattr(builder, "_calculate_array", fake_joint_calculate_array)
+    joint_refreshed = builder._with_aca_marketplace_source_outputs(
+        frame,
+        joint_specs,
+        seed=42,
+        simulation=object(),
+    )
+    joint_assigned = joint_refreshed.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    assert bool(joint_assigned.loc[10]) is True
+    assert bool(joint_assigned.loc[20]) is False
+    assert bool(joint_assigned.loc[30]) is True
+    assert bool(joint_assigned.loc[40]) is False
+
 
 def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> None:
     builder = _load_builder_module()
