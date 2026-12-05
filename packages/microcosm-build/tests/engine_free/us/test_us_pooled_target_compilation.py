@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import gc
 import json
+import pickle
+import shutil
 import weakref
 from pathlib import Path
 
@@ -89,6 +91,7 @@ def _compile(
     targets=POOLED_TARGETS,
     cache_dir=None,
     reform_unit_batches=2,
+    batch_size=BATCH_SIZE,
 ):
     monkeypatch.setenv(FAKE_OPTIONS, json.dumps(options or {}))
     _install_fake_engine(
@@ -111,7 +114,7 @@ def _compile(
     return builder._materialize_target_frame(
         _nested_frame(),
         targets,
-        maximum_microsim_batch_size=BATCH_SIZE,
+        maximum_microsim_batch_size=batch_size,
         target_compilation_workers=pooling,
         **cache,
     )
@@ -523,11 +526,22 @@ def test_the_build_process_frees_each_result_before_it_takes_the_next(
     """The pool takes in finished results while the build process asks it for
     the next one, so the build process frees each unit's result, and every
     array in it, before it asks: the results it holds are then only those the
-    pool's window lets wait. A pool that runs the units in this process
-    records which earlier results are still alive each time it is asked."""
+    pool's window lets wait. A pool that runs the units in this process, and
+    hands back a pickled copy of each result as a worker would, records
+    which earlier results are still alive each time it is asked."""
 
     alive_when_asked: list[int] = []
     handed_out: list[weakref.ref] = []
+
+    def watch(result) -> None:
+        # A function of its own, so that no name in the pool's loop keeps a
+        # part of the result.
+        handed_out.append(weakref.ref(result))
+        for value in result.values:
+            arrays = value.values() if isinstance(value, dict) else (value,)
+            handed_out.extend(
+                weakref.ref(array) for array in arrays if isinstance(array, np.ndarray)
+            )
 
     class InProcessPool:
         def __init__(self, settings, *, unit_function, initializer, initargs, **kwargs):
@@ -547,15 +561,10 @@ def test_the_build_process_frees_each_result_before_it_takes_the_next(
             for unit in units:
                 gc.collect()
                 alive_when_asked.append(sum(ref() is not None for ref in handed_out))
-                result = self.unit_function(worker, unit)
-                handed_out.append(weakref.ref(result))
-                for value in result.values:
-                    arrays = value.values() if isinstance(value, dict) else (value,)
-                    handed_out.extend(
-                        weakref.ref(array)
-                        for array in arrays
-                        if isinstance(array, np.ndarray)
-                    )
+                # Pickled and read back, as a worker's result reaches the
+                # build process, so the worker keeps no part of it.
+                result = pickle.loads(pickle.dumps(self.unit_function(worker, unit)))
+                watch(result)
                 self.units_completed += 1
                 yield result
                 del result
@@ -576,3 +585,69 @@ def test_the_build_process_frees_each_result_before_it_takes_the_next(
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
     # Five base units, then three units of each of two reforms.
     assert alive_when_asked == [0] * 11
+
+
+def test_one_batch_of_every_household_matches_the_serial_loop(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """With no batch size, one base unit compiles every household (from the
+    base frame itself, as the serial loop does) and one unit compiles each
+    reform."""
+
+    serial = _outputs(_compile(builder, monkeypatch, batch_size=None))
+    compiled = _compile(
+        builder,
+        monkeypatch,
+        batch_size=None,
+        pooling=_pooling(builder, tmp_path, "2"),
+    )
+    assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
+    record = compiled[2]["target_compilation_workers"]
+    assert record["units"] == {"base": 1, "reform": 2, "reform_unit_batches": 2}
+    assert record["pool"]["units_completed"] == 3
+    assert _batch_directories(tmp_path, builder) == []
+
+
+def test_the_cache_record_is_the_serial_loop_s_entry_by_entry(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """With the cache on, the compilation record, the cache's counts and
+    entries included, is the serial loop's when every reform is written, when
+    every reform is read, and when one is read and the other written."""
+
+    cache = tmp_path / "cache"
+
+    def three_runs(pooling) -> list[dict[str, object]]:
+        runs = [
+            _outputs(_compile(builder, monkeypatch, cache_dir=cache, pooling=pooling))
+        ]
+        runs.append(
+            _outputs(_compile(builder, monkeypatch, cache_dir=cache, pooling=pooling))
+        )
+        first_entry = runs[-1]["compilation"]["target_materialization_cache"][
+            "entries"
+        ][0]
+        assert first_entry["status"] == "hit"
+        Path(first_entry["path"]).unlink()
+        runs.append(
+            _outputs(_compile(builder, monkeypatch, cache_dir=cache, pooling=pooling))
+        )
+        return runs
+
+    serial_runs = three_runs(None)
+    shutil.rmtree(cache)
+    pooled_runs = three_runs(_pooling(builder, tmp_path, "2"))
+    statuses = [
+        [
+            entry["status"]
+            for entry in run["compilation"]["target_materialization_cache"]["entries"]
+        ]
+        for run in serial_runs
+    ]
+    assert statuses == [
+        ["miss_written", "miss_written"],
+        ["hit", "hit"],
+        ["miss_written", "hit"],
+    ]
+    for serial, pooled in zip(serial_runs, pooled_runs, strict=True):
+        assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)

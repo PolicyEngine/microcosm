@@ -571,7 +571,9 @@ def plan_target_compilation_workers(
       are the usable cores, at most ``--max-cores`` (``MICROCOSM_MAX_CORES``).
     - No room for one worker, or a footprint that cannot be read, compiles in
       the build process, as before, and :attr:`TargetCompilationWorkerPlan.reason`
-      says why; a count is used as given.
+      says why. A count sets :attr:`TargetCompilationWorkerPlan.workers` as
+      given; the limit on units at once still holds, and the pool starts no
+      more workers than it allows.
     - Each worker is capped at ``max(W, room / workers)`` of memory
       footprint and replaced only when over it; it inherits the build
       process's thread variables.

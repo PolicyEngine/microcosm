@@ -158,6 +158,7 @@ from microcosm.build.us_runtime import (
     US_MEDICAID_ENROLLMENT_TARGET_TABLE,
     US_MEDICAID_TAKE_UP_VARIABLE,
     US_SOURCE_MANIFEST,
+    SimpleTaxExpenditureReform,
     apply_us_medicaid_enrollment_substitutions,
     assert_release_input_coverage_manifest_current,
     assert_take_up_contract_current,
@@ -10203,7 +10204,7 @@ def _refuse_batch_out_of_pool_order(
 
 def _base_batch_household_columns(
     batch_frame: Frame,
-    target_specs: tuple,
+    target_specs: tuple[TargetSpec, ...],
     *,
     system,
     microsimulation_cls,
@@ -10430,7 +10431,9 @@ class _TargetCompilationWorker:
     """
 
     def __init__(
-        self, batch_files: Sequence[tuple[str, str]], target_specs: tuple
+        self,
+        batch_files: Sequence[tuple[str, str]],
+        target_specs: tuple[TargetSpec, ...],
     ) -> None:
         from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
@@ -10479,7 +10482,9 @@ class _TargetCompilationWorker:
             values=values, failure=None, worker_pid=os.getpid()
         )
 
-    def _run_batch(self, unit: TargetCompilationUnit, batch: int, reform_system):
+    def _run_batch(
+        self, unit: TargetCompilationUnit, batch: int, reform_system
+    ) -> dict[str, np.ndarray] | np.ndarray:
         with automatic_gc_suspended():
             batch_frame = self._batches[batch]
             if unit.measure is None:
@@ -10597,14 +10602,14 @@ def _target_compilation_batch_frames(
 
 def _compile_targets_in_pool(
     base_frame: Frame,
-    target_specs: tuple,
+    target_specs: tuple[TargetSpec, ...],
     *,
     pooling: _TargetCompilationPooling,
     plan: TargetCompilationWorkerPlan,
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None,
-    reforms: Sequence,
-    reform_compiled: Callable[[Any, np.ndarray], None],
+    reforms: Sequence[SimpleTaxExpenditureReform],
+    reform_compiled: Callable[[SimpleTaxExpenditureReform, np.ndarray], None],
 ) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, object]]:
     """Run the base pass and the passes of ``reforms`` in the shared pool.
 
@@ -10688,7 +10693,14 @@ def _compile_targets_in_pool(
             ),
             describe_unit=_describe_target_compilation_unit,
         ) as pool:
-            for unit, result in zip(units, pool.map(units), strict=True):
+            # Each result is taken with next(), not zip: zip keeps the tuple
+            # it last returned, and so the previous result, until the next
+            # one arrives, and the pool takes in finished results while it is
+            # asked for the next. Every reference to a result is dropped
+            # before the pool is asked again.
+            results = pool.map(units)
+            for unit in units:
+                result = next(results)
                 if result.failure is not None:
                     _raise_target_compilation_failure(result.failure)
                 if unit.measure is None:
@@ -10714,7 +10726,7 @@ def _compile_targets_in_pool(
                         unit.batches, result.values, strict=True
                     ):
                         values[batches[batch]] = batch_income_tax
-                    del result, values
+                    del result, values, batch_income_tax
                     _advance_work(
                         len(unit.batches),
                         pass_name=unit.measure,
@@ -10727,6 +10739,7 @@ def _compile_targets_in_pool(
                             reform_values.pop(unit.measure),
                         )
                 collect_batch_garbage()
+            del results
         report = pool.report()
     finally:
         remove_batch_files()
@@ -10778,14 +10791,14 @@ class _ReformIncomeTaxCache:
         }
         self._entries: dict[str, dict[str, object]] = {}
 
-    def _identity(self, reform_spec) -> dict[str, object]:
+    def _identity(self, reform_spec: SimpleTaxExpenditureReform) -> dict[str, object]:
         return _target_materialization_cache_identity(
             context=self.context,
             reform_spec=reform_spec,
             n_households=self.n_households,
         )
 
-    def read(self, reform_spec) -> np.ndarray | None:
+    def read(self, reform_spec: SimpleTaxExpenditureReform) -> np.ndarray | None:
         """The reform's cached household ``income_tax``, or ``None``."""
         if self.cache_dir is None or self.context is None:
             return None
@@ -10820,7 +10833,9 @@ class _ReformIncomeTaxCache:
         entries.append(entry)
         return values
 
-    def write(self, reform_spec, values: np.ndarray) -> None:
+    def write(
+        self, reform_spec: SimpleTaxExpenditureReform, values: np.ndarray
+    ) -> None:
         """Keep the reform's compiled ``income_tax`` for later builds."""
         if self.cache_dir is None or self.context is None:
             return
@@ -11023,9 +11038,9 @@ def _materialize_target_frame(
 
 def _compile_targets_here(
     base_frame: Frame,
-    target_specs: tuple,
+    target_specs: tuple[TargetSpec, ...],
     *,
-    requested_reforms: tuple,
+    requested_reforms: tuple[SimpleTaxExpenditureReform, ...],
     cache: _ReformIncomeTaxCache,
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None,

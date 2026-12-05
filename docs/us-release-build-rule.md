@@ -532,12 +532,18 @@ process, as before.
     A base unit's result is targets × the batch's households × 8 bytes,
     about 98 MB for 6,102 targets at 2,000 households, so at most 10 units
     run or wait with a result at once at that batch size (4 at 5,000), and
-    no more workers start than that. With no room for one worker, or a
-    footprint that cannot be read, compilation runs in the build process, as
-    before, and the build prints why.
-  - A positive whole number: that many workers, whatever the formula gives;
-    `serial`: every pass in the build process, as before. Anything else
-    stops the build before its first stage.
+    no more workers start than that. The build process frees each unit's
+    result before it asks the pool for the next, so the results it holds
+    are only those waiting. A batch whose one result is over 1 GiB (above
+    about 22,000 households at 6,102 targets) still runs one unit at a time,
+    and that result is held beyond the 1 GiB. With no room for one worker,
+    or a footprint that cannot be read, compilation runs in the build
+    process, as before, and the build prints why.
+  - A positive whole number: up to that many workers, whatever the formula
+    gives. The limit on units at once above still holds, so no more workers
+    start than it allows: a count of 12 runs at most 10 workers at
+    2,000-household batches. `serial`: every pass in the build process, as
+    before. Anything else stops the build before its first stage.
   - Each worker is capped at max(W, room ÷ workers) of memory footprint.
     Cores and the budget are post-export scoring's: the usable cores, at
     most `--max-cores` (`MICROCOSM_MAX_CORES`), and `--memory-budget`

@@ -475,8 +475,9 @@ fills, 1 GiB for results waiting and the workers' caps within the memory
 budget, 75% of the machine's memory by default (96 GiB on the 128 GiB build
 Mac); on a machine over about 147 GiB, `MICROCOSM_MEMORY_BUDGET=100GiB`
 keeps that within the limit, as for certification below. A count set in the
-variable is used as given, with each worker capped at 6 GiB or more, so it
-can plan past the budget.
+variable is not held to the budget, with each worker capped at 6 GiB or
+more, so it can plan past it; no more workers start than units may run at
+once (10 at 2,000-household batches), whatever the count.
 
 Every stage runs through the supervisor's admission check and limits:
 
