@@ -1,0 +1,534 @@
+"""ACA Marketplace FPL-band take-up propensity and subsidy-depth diagnostics.
+
+Microcosm #168 and #232.
+
+The US ACA Marketplace stage (``aca_marketplace_inputs``) currently ships
+without an income/FPL-band diagnostic or propensity table. On published 2024
+releases, uniform take-up combined with IRS SOI TY2022 average-credit joint
+calibration placed ~36% of APTC takers above 400% FPL and only ~4% at
+100--150% FPL, whereas CMS's 2024 Marketplace Open Enrollment Period (OEP)
+State-Level Public Use File reports 45.7% of known-FPL plan selections at
+100--150% FPL and 7.3% above 400% FPL. When enhanced credits expire in 2026,
+that flat income mix drops modeled PTC from $134B (CY2025 CMS run-rate) to
+$46.4B.
+
+This module provides three provenance-bound building blocks from CMS's pinned
+2024 OEP State-Level Public Use File (``cms_aca_oep_2024_fpl_bands.json``,
+SHA-256 verified on load, generated verbatim by
+``tools/build_us_cms_aca_oep_fpl_bands.py`` from
+``2024-oep-state-level-public-use-file.zip``):
+
+1. :func:`classify_aca_fpl_band`: maps statutory ``aca_magi_fraction`` onto
+   CMS's exact 8 known-FPL bands (``<100%``, ``100--150%``, ``150--200%``,
+   ``200--250%``, ``250--300%``, ``300--400%``, ``400--500%``, ``>500%``).
+2. :func:`us_aca_fpl_fill_propensity`: computes per-``(state_fips, fpl_band)``
+   relative take-up propensities ``cms_known_fpl_share / eligible_share`` so
+   a propensity-divided draw (``stable_tax_unit_draw / propensity``) targets
+   each band's CMS share while keeping state totals anchored to CMS APTC
+   recipient counts (never cited as an external take-up rate; strictly an
+   in-build assignment order following the #1712 SNAP asset-propensity
+   pattern).
+3. :func:`us_aca_take_up_diagnostics`: reports national and per-state APTC
+   people, positive-PTC tax units, APTC people per positive-PTC tax unit
+   (#168), assigned vs. potential PTC dollars against CMS annualized OEP APTC,
+   reported subsidized Marketplace anchor mass (#74), and the full 8-band +
+   ``above_400_fpl`` subsidy-depth breakdown against CMS 2024 OEP shares
+   (#232).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping
+from functools import lru_cache
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+__all__ = [
+    "CMS_ACA_OEP_2024_FPL_BANDS_FILENAME",
+    "CMS_ACA_OEP_2024_FPL_BANDS_SHA256",
+    "US_ACA_ABOVE_400_FPL_BANDS",
+    "US_ACA_FPL_BANDS",
+    "US_ACA_FPL_UNKNOWN_BAND",
+    "classify_aca_fpl_band",
+    "load_cms_aca_oep_2024_fpl_bands",
+    "us_aca_fpl_fill_propensity",
+    "us_aca_take_up_diagnostics",
+    "write_us_aca_take_up_diagnostics",
+]
+
+CMS_ACA_OEP_2024_FPL_BANDS_FILENAME = "cms_aca_oep_2024_fpl_bands.json"
+CMS_ACA_OEP_2024_FPL_BANDS_SHA256 = (
+    "e77ebc89d955b2e6e96b74c713ac445ca89a2a5f368c7de9edc0d94c6dc7c28f"
+)
+
+#: CMS 2024 OEP known-FPL bands in ascending order of ``aca_magi_fraction``.
+US_ACA_FPL_BANDS: tuple[str, ...] = (
+    "lt_100",
+    "100_150",
+    "150_200",
+    "200_250",
+    "250_300",
+    "300_400",
+    "400_500",
+    "gt_500",
+)
+US_ACA_ABOVE_400_FPL_BANDS: tuple[str, ...] = ("400_500", "gt_500")
+US_ACA_FPL_UNKNOWN_BAND = "unknown"
+
+_MIN_POSITIVE_PROPENSITY = 1e-6
+
+
+@lru_cache(maxsize=1)
+def load_cms_aca_oep_2024_fpl_bands() -> Mapping[str, Any]:
+    """Load the packaged CMS 2024 OEP state-level FPL-band table and check its SHA-256."""
+    resource = files("microcosm.build.us_runtime.data").joinpath(
+        CMS_ACA_OEP_2024_FPL_BANDS_FILENAME
+    )
+    raw_bytes = resource.read_bytes()
+    actual = hashlib.sha256(raw_bytes).hexdigest()
+    if actual != CMS_ACA_OEP_2024_FPL_BANDS_SHA256:
+        raise RuntimeError(
+            f"{CMS_ACA_OEP_2024_FPL_BANDS_FILENAME} digest mismatch: expected "
+            f"{CMS_ACA_OEP_2024_FPL_BANDS_SHA256}, got {actual}. Regenerate "
+            "with tools/build_us_cms_aca_oep_fpl_bands.py and re-pin."
+        )
+    return json.loads(raw_bytes.decode("utf-8"))
+
+
+def classify_aca_fpl_band(aca_magi_fraction: np.ndarray | pd.Series) -> np.ndarray:
+    """Classify tax-unit ``aca_magi_fraction`` into CMS 2024 OEP FPL bands.
+
+    Exact CMS boundaries (sheet ``(8) by FPL`` of the 2024 OEP State-Level PUF):
+    ``<1.00`` -> ``lt_100``, ``[1.00, 1.50]`` -> ``100_150``,
+    ``(1.50, 2.00]`` -> ``150_200``, ``(2.00, 2.50]`` -> ``200_250``,
+    ``(2.50, 3.00]`` -> ``250_300``, ``(3.00, 4.00]`` -> ``300_400``,
+    ``(4.00, 5.00]`` -> ``400_500``, ``>5.00`` -> ``gt_500``.
+    Missing, non-finite, or negative values map to ``unknown``.
+    """
+    values = pd.to_numeric(pd.Series(aca_magi_fraction), errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    out = np.full(len(values), US_ACA_FPL_UNKNOWN_BAND, dtype=object)
+    valid = np.isfinite(values) & (values >= 0.0)
+    out[valid & (values < 1.00)] = "lt_100"
+    out[valid & (values >= 1.00) & (values <= 1.50)] = "100_150"
+    out[valid & (values > 1.50) & (values <= 2.00)] = "150_200"
+    out[valid & (values > 2.00) & (values <= 2.50)] = "200_250"
+    out[valid & (values > 2.50) & (values <= 3.00)] = "250_300"
+    out[valid & (values > 3.00) & (values <= 4.00)] = "300_400"
+    out[valid & (values > 4.00) & (values <= 5.00)] = "400_500"
+    out[valid & (values > 5.00)] = "gt_500"
+    return out
+
+
+def _normalize_state_fips(values: pd.Series | np.ndarray) -> np.ndarray:
+    series = pd.Series(values)
+    if series.isna().any():
+        raise ValueError("ACA take-up state_fips contains missing values.")
+    text = series.astype(str).str.replace(r"\.0$", "", regex=True)
+    return text.str.zfill(2).to_numpy()
+
+
+def us_aca_fpl_fill_propensity(
+    tax_unit: pd.DataFrame,
+    *,
+    fpl_bands_table: Mapping[str, Any] | None = None,
+    state_column: str = "state_fips",
+    fpl_band_column: str = "aca_fpl_band",
+    eligibility_column: str = "is_aca_ptc_eligible",
+    weight_column: str = "tax_unit_weight",
+) -> tuple[np.ndarray, dict[str, object]]:
+    """Compute per-``(state_fips, aca_fpl_band)`` relative take-up propensities.
+
+    Within each state ``s`` and known FPL band ``b``, the relative propensity
+    is the ratio of CMS 2024 OEP's known-FPL enrollment share ``pi_{s,b}`` to
+    the state's modeled eligible-person share ``E_{s,b} / E_s``:
+
+        propensity_{s,b} = pi_{s,b} / (E_{s,b} / E_s)
+
+    When ``assign_binary_from_rate`` draws ``u / propensity < r_s`` with state
+    fill rate ``r_s = T_s / E_s``, every unsaturated band hits its CMS-implied
+    count ``T_s * pi_{s,b}`` in expectation, saturated bands (such as
+    ``100_150``) enroll first, and greedy state calibration on
+    ``u / propensity`` fills remaining count in propensity-adjusted rank order.
+
+    Units with unknown FPL band, outside eligibility, or in empty eligible
+    bands receive neutral propensity ``1.0``; bands with positive eligibles
+    and zero CMS share receive ``_MIN_POSITIVE_PROPENSITY`` so draws stay
+    finite and sort strictly last.
+    """
+    required = [state_column, fpl_band_column, eligibility_column, weight_column]
+    missing = [column for column in required if column not in tax_unit.columns]
+    if missing:
+        raise ValueError(
+            f"ACA FPL fill propensity requires tax_unit column(s): {missing}."
+        )
+    table = (
+        load_cms_aca_oep_2024_fpl_bands()
+        if fpl_bands_table is None
+        else fpl_bands_table
+    )
+    states_data: Mapping[str, Mapping[str, Any]] = table["states"]
+    national_shares: Mapping[str, float] = table["national"][
+        "fpl_band_shares_of_known_fpl"
+    ]
+
+    states = _normalize_state_fips(tax_unit[state_column])
+    bands = tax_unit[fpl_band_column].astype(str).to_numpy()
+    eligible = tax_unit[eligibility_column].fillna(False).to_numpy(dtype=bool)
+    weights = pd.to_numeric(tax_unit[weight_column], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    if not np.isfinite(weights).all() or (weights < 0.0).any():
+        raise ValueError(
+            f"ACA FPL fill propensity requires finite non-negative {weight_column!r}."
+        )
+
+    known_set = frozenset(US_ACA_FPL_BANDS)
+    propensity = np.ones(len(tax_unit), dtype=np.float64)
+    state_records: dict[str, dict[str, object]] = {}
+
+    for state in sorted(set(states.tolist())):
+        in_state = states == state
+        in_known = np.isin(bands, US_ACA_FPL_BANDS)
+        state_elig_known = in_state & eligible & in_known
+        total_eligible = float(weights[state_elig_known].sum())
+        if state in states_data:
+            cms_shares = states_data[state]["fpl_band_shares_of_known_fpl"]
+            share_source = "state_cms_oep_2024"
+        else:
+            cms_shares = national_shares
+            share_source = "national_cms_oep_2024_fallback"
+
+        band_propensities: dict[str, float | None] = {}
+        if total_eligible > 0.0:
+            for band in US_ACA_FPL_BANDS:
+                mask = in_state & (bands == band)
+                elig_band = float(weights[mask & eligible].sum())
+                if elig_band <= 0.0:
+                    band_propensities[band] = None
+                    continue
+                eligible_share = elig_band / total_eligible
+                cms_share = float(cms_shares.get(band, 0.0))
+                raw_prop = cms_share / eligible_share
+                value = max(raw_prop, _MIN_POSITIVE_PROPENSITY)
+                propensity[mask & eligible] = value
+                band_propensities[band] = value
+        else:
+            for band in US_ACA_FPL_BANDS:
+                band_propensities[band] = None
+
+        unknown_eligible = float(weights[in_state & eligible & ~in_known].sum())
+        state_records[state] = {
+            "share_source": share_source,
+            "known_fpl_eligible_weight": total_eligible,
+            "unknown_fpl_eligible_weight": unknown_eligible,
+            "band_propensities": band_propensities,
+        }
+
+    # Ensure every unit with an unrecognized band stays neutral 1.0.
+    unrecognized = ~np.isin(bands, list(known_set))
+    propensity[unrecognized] = 1.0
+
+    record: dict[str, object] = {
+        "source_table": table.get("source", {}).get("table"),
+        "source_archive_sha256": table.get("source", {}).get("archive_sha256"),
+        "states": state_records,
+    }
+    return propensity, record
+
+
+def _fpl_band_summary(
+    *,
+    bands: np.ndarray,
+    eligible: np.ndarray,
+    takers: np.ndarray,
+    person_weights: np.ndarray,
+    assigned_ptc: np.ndarray,
+    cms_band_counts: Mapping[str, int] | None,
+    cms_band_shares: Mapping[str, float] | None,
+) -> dict[str, dict[str, object]]:
+    known_mask = np.isin(bands, US_ACA_FPL_BANDS)
+    known_takers_total = float(person_weights[takers & known_mask].sum())
+
+    out: dict[str, dict[str, object]] = {}
+    for band in (*US_ACA_FPL_BANDS, US_ACA_FPL_UNKNOWN_BAND):
+        in_band = bands == band
+        elig_people = float(person_weights[in_band & eligible].sum())
+        taker_people = float(person_weights[in_band & takers].sum())
+        ptc_dollars = float(assigned_ptc[in_band & takers].sum())
+        take_up_rate = taker_people / elig_people if elig_people > 0.0 else None
+        taker_share = (
+            taker_people / known_takers_total
+            if band != US_ACA_FPL_UNKNOWN_BAND and known_takers_total > 0.0
+            else None
+        )
+        cms_count = (
+            int(cms_band_counts[band])
+            if cms_band_counts is not None and band in cms_band_counts
+            else None
+        )
+        cms_share = (
+            float(cms_band_shares[band])
+            if cms_band_shares is not None and band in cms_band_shares
+            else None
+        )
+        share_gap_pp = (
+            round(100.0 * (taker_share - cms_share), 4)
+            if taker_share is not None and cms_share is not None
+            else None
+        )
+        out[band] = {
+            "eligible_people": elig_people,
+            "taker_people": taker_people,
+            "take_up_rate": take_up_rate,
+            "taker_share_of_known_fpl": taker_share,
+            "assigned_aca_ptc": ptc_dollars,
+            "cms_oep_consumers": cms_count,
+            "cms_oep_share_of_known_fpl": cms_share,
+            "share_gap_pp": share_gap_pp,
+        }
+
+    # Explicit >400% FPL rollup to surface post-ARPA/IRA expiry exposure (#168/#232).
+    above_400 = np.isin(bands, US_ACA_ABOVE_400_FPL_BANDS)
+    above_400_elig = float(person_weights[above_400 & eligible].sum())
+    above_400_takers = float(person_weights[above_400 & takers].sum())
+    above_400_ptc = float(assigned_ptc[above_400 & takers].sum())
+    above_400_share = (
+        above_400_takers / known_takers_total if known_takers_total > 0.0 else None
+    )
+    cms_above_400_count = (
+        int(sum(cms_band_counts[b] for b in US_ACA_ABOVE_400_FPL_BANDS))
+        if cms_band_counts is not None
+        and all(b in cms_band_counts for b in US_ACA_ABOVE_400_FPL_BANDS)
+        else None
+    )
+    cms_above_400_share = (
+        float(sum(cms_band_shares[b] for b in US_ACA_ABOVE_400_FPL_BANDS))
+        if cms_band_shares is not None
+        and all(b in cms_band_shares for b in US_ACA_ABOVE_400_FPL_BANDS)
+        else None
+    )
+    out["above_400_fpl"] = {
+        "eligible_people": above_400_elig,
+        "taker_people": above_400_takers,
+        "take_up_rate": (
+            above_400_takers / above_400_elig if above_400_elig > 0.0 else None
+        ),
+        "taker_share_of_known_fpl": above_400_share,
+        "assigned_aca_ptc": above_400_ptc,
+        "cms_oep_consumers": cms_above_400_count,
+        "cms_oep_share_of_known_fpl": cms_above_400_share,
+        "share_gap_pp": (
+            round(100.0 * (above_400_share - cms_above_400_share), 4)
+            if above_400_share is not None and cms_above_400_share is not None
+            else None
+        ),
+    }
+    return out
+
+
+def us_aca_take_up_diagnostics(
+    assigned: pd.DataFrame,
+    *,
+    fpl_bands_table: Mapping[str, Any] | None = None,
+    state_targets: pd.DataFrame | None = None,
+    weights_basis: str = "pre_calibration_design_weights",
+) -> dict[str, object]:
+    """Summarize ACA Marketplace take-up composition and FPL-band subsidy depth.
+
+    Consumes a tax-unit-grain table carrying ``state_fips``,
+    ``is_aca_ptc_eligible``, ``takes_up_aca_if_eligible``, ``tax_unit_weight``
+    (eligible-person weight), ``household_weight`` (tax-unit weight),
+    ``assigned_aca_ptc`` (potential PTC per tax unit), and either
+    ``aca_fpl_band`` or ``aca_magi_fraction``. Optionally reads
+    ``reported_has_subsidized_marketplace_health_coverage_at_interview`` to
+    record anchored subsidized Marketplace mass (#74).
+    """
+    required = [
+        "state_fips",
+        "is_aca_ptc_eligible",
+        "takes_up_aca_if_eligible",
+        "tax_unit_weight",
+        "household_weight",
+        "assigned_aca_ptc",
+    ]
+    missing = [column for column in required if column not in assigned.columns]
+    if missing:
+        raise ValueError(
+            f"ACA take-up diagnostics require tax_unit column(s): {missing}."
+        )
+
+    table = (
+        load_cms_aca_oep_2024_fpl_bands()
+        if fpl_bands_table is None
+        else fpl_bands_table
+    )
+    states = _normalize_state_fips(assigned["state_fips"])
+    eligible = assigned["is_aca_ptc_eligible"].fillna(False).to_numpy(dtype=bool)
+    takes_up = assigned["takes_up_aca_if_eligible"].fillna(False).to_numpy(dtype=bool)
+    takers = eligible & takes_up
+    person_weights = (
+        pd.to_numeric(assigned["tax_unit_weight"], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    unit_weights = (
+        pd.to_numeric(assigned["household_weight"], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    potential_ptc_per_unit = (
+        pd.to_numeric(assigned["assigned_aca_ptc"], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    weighted_ptc = potential_ptc_per_unit * unit_weights
+    if "aca_fpl_band" in assigned.columns:
+        bands = assigned["aca_fpl_band"].astype(str).to_numpy()
+    elif "aca_magi_fraction" in assigned.columns:
+        bands = classify_aca_fpl_band(assigned["aca_magi_fraction"])
+    else:
+        bands = np.full(len(assigned), US_ACA_FPL_UNKNOWN_BAND, dtype=object)
+
+    anchor_col = "reported_has_subsidized_marketplace_health_coverage_at_interview"
+    if anchor_col in assigned.columns:
+        anchored = assigned[anchor_col].fillna(False).to_numpy(dtype=bool)
+    else:
+        anchored = np.zeros(len(assigned), dtype=bool)
+    anchored_eligible = anchored & eligible
+
+    targets_by_state: dict[str, float] = {}
+    if state_targets is not None and not state_targets.empty:
+        norm_targets = state_targets.copy()
+        norm_targets["state_fips"] = _normalize_state_fips(norm_targets["state_fips"])
+        targets_by_state = (
+            norm_targets.groupby("state_fips")["target"].sum().astype(float).to_dict()
+        )
+
+    cms_states = table.get("states", {})
+    cms_national = table.get("national", {})
+
+    state_rows: list[dict[str, object]] = []
+    for state in sorted(set(states.tolist())):
+        mask = states == state
+        s_elig = eligible[mask]
+        s_takers = takers[mask]
+        s_pwt = person_weights[mask]
+        s_uwt = unit_weights[mask]
+        s_ptc = weighted_ptc[mask]
+        s_anc = anchored_eligible[mask]
+        s_bands = bands[mask]
+
+        elig_people = float(s_pwt[s_elig].sum())
+        taker_people = float(s_pwt[s_takers].sum())
+        elig_units = float(s_uwt[s_elig].sum())
+        taker_units = float(s_uwt[s_takers].sum())
+        cms_state = cms_states.get(state)
+        state_rows.append(
+            {
+                "state_fips": state,
+                "target_aptc_people": targets_by_state.get(state),
+                "eligible_people": elig_people,
+                "taker_people": taker_people,
+                "eligible_tax_units": elig_units,
+                "taker_tax_units": taker_units,
+                "aptc_people_per_taker_tax_unit": (
+                    taker_people / taker_units if taker_units > 0.0 else None
+                ),
+                "anchored_eligible_people": float(s_pwt[s_anc].sum()),
+                "anchored_eligible_tax_units": float(s_uwt[s_anc].sum()),
+                "potential_aca_ptc_total": float(s_ptc[s_elig].sum()),
+                "assigned_aca_ptc_total": float(s_ptc[s_takers].sum()),
+                "cms_oep_2024": (
+                    {
+                        "qhp_consumers": int(cms_state["qhp_consumers"]),
+                        "aptc_consumers": int(cms_state["aptc_consumers"]),
+                        "csr_consumers": int(cms_state["csr_consumers"]),
+                        "annualized_aptc": float(cms_state["annualized_aptc"]),
+                    }
+                    if cms_state is not None
+                    else None
+                ),
+                "fpl_bands": _fpl_band_summary(
+                    bands=s_bands,
+                    eligible=s_elig,
+                    takers=s_takers,
+                    person_weights=s_pwt,
+                    assigned_ptc=s_ptc,
+                    cms_band_counts=(
+                        cms_state["fpl_band_consumers"]
+                        if cms_state is not None
+                        else None
+                    ),
+                    cms_band_shares=(
+                        cms_state["fpl_band_shares_of_known_fpl"]
+                        if cms_state is not None
+                        else None
+                    ),
+                ),
+            }
+        )
+
+    nat_elig_people = float(person_weights[eligible].sum())
+    nat_taker_people = float(person_weights[takers].sum())
+    nat_elig_units = float(unit_weights[eligible].sum())
+    nat_taker_units = float(unit_weights[takers].sum())
+    return {
+        "schema_version": 1,
+        "classification": "release_diagnostics",
+        "issues": ["microcosm#74", "microcosm#168", "microcosm#232"],
+        "weights_basis": str(weights_basis),
+        "cms_oep_2024_source": table.get("source"),
+        "national": {
+            "target_aptc_people": (
+                float(sum(targets_by_state.values())) if targets_by_state else None
+            ),
+            "eligible_people": nat_elig_people,
+            "taker_people": nat_taker_people,
+            "eligible_tax_units": nat_elig_units,
+            "taker_tax_units": nat_taker_units,
+            "aptc_people_per_taker_tax_unit": (
+                nat_taker_people / nat_taker_units if nat_taker_units > 0.0 else None
+            ),
+            "anchored_eligible_people": float(person_weights[anchored_eligible].sum()),
+            "anchored_eligible_tax_units": float(unit_weights[anchored_eligible].sum()),
+            "potential_aca_ptc_total": float(weighted_ptc[eligible].sum()),
+            "assigned_aca_ptc_total": float(weighted_ptc[takers].sum()),
+            "cms_oep_2024": (
+                {
+                    "qhp_consumers": int(cms_national["qhp_consumers"]),
+                    "aptc_consumers": int(cms_national["aptc_consumers"]),
+                    "csr_consumers": int(cms_national["csr_consumers"]),
+                    "annualized_aptc": float(cms_national["annualized_aptc"]),
+                }
+                if cms_national
+                else None
+            ),
+            "fpl_bands": _fpl_band_summary(
+                bands=bands,
+                eligible=eligible,
+                takers=takers,
+                person_weights=person_weights,
+                assigned_ptc=weighted_ptc,
+                cms_band_counts=cms_national.get("fpl_band_consumers"),
+                cms_band_shares=cms_national.get("fpl_band_shares_of_known_fpl"),
+            ),
+        },
+        "states": state_rows,
+    }
+
+
+def write_us_aca_take_up_diagnostics(
+    payload: Mapping[str, object], path: Path | str
+) -> Path:
+    """Write ACA take-up diagnostics as strict JSON."""
+    target = Path(path)
+    target.write_text(json.dumps(payload, indent=1, allow_nan=False), encoding="utf-8")
+    return target
