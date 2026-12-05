@@ -618,8 +618,8 @@ that scores the written H5, the post-export workers it chose. The run's first
 telemetry event carries it (`details.identity.resource_plan`), and:
 
 - the national release's build run records its plan in `build_record.json`
-  (schema 4; certification refuses a schema 3 record and names the code that
-  built it), and certification writes it, with its own plan, into both
+  (schema 4 added it; certification refuses a record of another schema and
+  names the code that built it), and certification writes it, with its own plan, into both
   manifests as `resource_plan` (`build` and `certification`);
 - the local-area release keeps each invocation's plan, with the stages it
   finished, in `resource_plans.json` in its checkpoint directory, so stages
