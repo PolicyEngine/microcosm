@@ -193,6 +193,7 @@ from microcosm.build.us_runtime import (
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
     us_aca_fpl_fill_propensity,
+    us_aca_source_operation_handlers,
     us_aca_take_up_diagnostics,
     us_alimony_signal_gate,
     us_capital_gain_details_signal_gate,
@@ -244,7 +245,6 @@ from microcosm.build.us_runtime import (
     us_snap_state_take_up_gate,
     us_snap_take_up_signal_gate,
     us_source_coverage_diagnostics,
-    us_source_operation_handlers,
     us_spm_independence_role_signal_gate,
     us_ssi_disability_criteria_signal_gate,
     us_ssi_take_up_delivery_gate,
@@ -5409,7 +5409,7 @@ def _with_aca_marketplace_source_outputs(
     source_output = run_source_stage(
         stage,
         tables=tables,
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=seed, target_year=PERIOD),
         stop_after=stop_after,
     )

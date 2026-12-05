@@ -881,21 +881,21 @@ def _cms_aca_average_monthly_aptc_by_key(
         assertion = _str_at(fact, "assertion").strip().lower()
         if assertion and assertion != "observation":
             continue
+        raw_value = _at(fact, "value")
+        if raw_value is None:
+            continue
         unit = _str_at(fact, "observed_measure", "unit").strip().lower()
-        if unit and unit != "usd":
+        if unit != "usd":
             raise ValueError(
                 f"CMS ACA average_monthly_aptc fact {source_record_id!r} must have "
                 f"USD unit, got {unit!r}."
             )
         aggregation_method = _str_at(fact, "aggregation", "method").strip().lower()
-        if aggregation_method and aggregation_method not in {"mean", "average"}:
+        if aggregation_method not in {"mean", "average"}:
             raise ValueError(
                 f"CMS ACA average_monthly_aptc fact {source_record_id!r} must have "
                 f"mean/average aggregation method, got {aggregation_method!r}."
             )
-        raw_value = _at(fact, "value")
-        if raw_value is None:
-            continue
         if isinstance(raw_value, bool):
             raise ValueError(
                 f"CMS ACA average_monthly_aptc fact {source_record_id!r} must be "
@@ -978,12 +978,14 @@ def _with_one_cms_aca_aptc_cohort(
             for fips in state_set
             if (record_set_id, source_period, fips) in avg_monthly_by_key
         }
+        period_key = _period_key_from_value(source_period)
         return (
+            paired_states == _US_51_STATE_FIPS and period_key == target_period_key,
             paired_states == _US_51_STATE_FIPS,
-            state_set == _US_51_STATE_FIPS,
             len(paired_states),
+            state_set == _US_51_STATE_FIPS,
             len(state_set),
-            _period_key_from_value(source_period),
+            period_key,
             record_set_id,
         )
 
@@ -1137,10 +1139,16 @@ def _with_derived_cms_aca_aptc_targets(
                 )
             )
 
+        # Only emit national rollups (which supersede national TY2022 SOI PTC
+        # critical targets) when the complete 51-state paired cohort matches
+        # ``target_period``; older fallback cohorts keep state controls coherent
+        # without dropping the national SOI critical targets required by
+        # ``us_critical_targets.py``.
         if (
             template_spec is not None
             and set(state_outlays) == _US_51_STATE_FIPS
             and set(state_recipients) == _US_51_STATE_FIPS
+            and _period_key_from_value(source_period) == target_period_key
         ):
             nat_outlays_name = f"{record_set_id}.us.annualized_aptc_outlays"
             if nat_outlays_name not in existing_names:

@@ -3027,7 +3027,7 @@
           "targets": [
             "cms_aca_aptc_recipients_by_state"
           ],
-          "fpl_bands_asset": "microcosm.build.us/cms_aca_oep_2024_fpl_bands.json"
+          "fpl_bands_asset": "microcosm.build.us_runtime.data/cms_aca_oep_2024_fpl_bands.json"
         },
         {
           "kind": "assign_binary_from_rate",
@@ -3078,7 +3078,8 @@
           ],
           "domain": "takes_up_aca_if_eligible and assigned_aca_ptc > 0",
           "weight": "tax_unit_weight",
-          "draw": "stable_tax_unit_draw"
+          "draw": "stable_tax_unit_draw",
+          "require_draw": true
         }
       ],
       "outputs": [

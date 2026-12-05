@@ -314,6 +314,59 @@ class TestAcaFplFillPropensity:
         assert propensity[2] == pytest.approx(1.0)
         assert propensity[3] == pytest.approx(1.0)
 
+    def test_anchor_adjustment_supports_count_and_n_target_headers_and_subnormals(
+        self,
+    ) -> None:
+        custom_table = {
+            "source": {"table": "fixture", "archive_sha256": "abc"},
+            "national": {
+                "fpl_band_shares_of_known_fpl": {
+                    **{b: 0.0 for b in US_ACA_FPL_BANDS},
+                    "100_150": 0.5,
+                    "150_200": 0.5,
+                }
+            },
+            "states": {},
+        }
+        tax_unit = pd.DataFrame(
+            {
+                "state_fips": ["06", "06", "06"],
+                "aca_fpl_band": ["100_150", "100_150", "150_200"],
+                "is_aca_ptc_eligible": [True, True, True],
+                "tax_unit_weight": [60.0, 20.0, 20.0],
+                "anchor": [True, False, False],
+            }
+        )
+        ref_prop, ref_rec = us_aca_fpl_fill_propensity(
+            tax_unit,
+            anchor_column="anchor",
+            state_targets=pd.DataFrame({"state_fips": ["06"], "target": [100.0]}),
+            fpl_bands_table=custom_table,
+        )
+        assert ref_rec["states"]["06"]["anchor_adjusted"] is True
+        for header in ("count", "n"):
+            prop, rec = us_aca_fpl_fill_propensity(
+                tax_unit,
+                anchor_column="anchor",
+                state_targets=pd.DataFrame({"state_fips": ["06"], header: [100.0]}),
+                fpl_bands_table=custom_table,
+            )
+            assert rec["states"]["06"]["anchor_adjusted"] is True
+            np.testing.assert_allclose(prop, ref_prop)
+
+        # Subnormal positive weights must never overflow to inf/NaN propensities.
+        subnormal = tax_unit.assign(tax_unit_weight=[1e-320, 1e-320, 1e-320])
+        sub_prop, sub_rec = us_aca_fpl_fill_propensity(
+            subnormal,
+            anchor_column="anchor",
+            state_targets=pd.DataFrame({"state_fips": ["06"], "target": [100.0]}),
+            fpl_bands_table=custom_table,
+        )
+        assert np.isfinite(sub_prop).all()
+        assert (sub_prop > 0.0).all()
+        assert np.isfinite(0.5 / sub_prop).all()
+        json.dumps(sub_rec, allow_nan=False)
+
     def test_validation_refusals(self) -> None:
         with pytest.raises(ValueError, match="requires tax_unit column"):
             us_aca_fpl_fill_propensity(pd.DataFrame({"state_fips": ["06"]}))

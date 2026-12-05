@@ -94,6 +94,53 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
             outputs_by_batch_size[None],
             label="aca_source_inputs full table (incl. aca_magi_fraction), batch 2 vs 1",
         )
+        # Independently verify live ACA helper outputs directly against
+        # PolicyEngine-US without relying solely on the frozen loop baseline
+        # (which calls the live helper in-process).
+        from policyengine_us import Microsimulation
+
+        direct_sim = Microsimulation(
+            dataset=builder._dataset_from_frame(
+                frame, assert_no_formula_owned_columns=False, period_only=True
+            )
+        )
+        direct_ptc = np.asarray(
+            direct_sim.calculate(
+                "aca_ptc_before_filing_gate", builder.PERIOD, map_to="tax_unit"
+            ),
+            dtype=np.float64,
+        )
+        direct_magi = np.asarray(
+            direct_sim.calculate(
+                "aca_magi_fraction", builder.PERIOD, map_to="tax_unit"
+            ),
+            dtype=np.float64,
+        )
+        direct_slcsp = np.asarray(
+            direct_sim.calculate("slcsp", builder.PERIOD, map_to="tax_unit"),
+            dtype=np.float64,
+        )
+        direct_elig = np.asarray(
+            direct_sim.calculate(
+                "is_aca_ptc_eligible", builder.PERIOD, map_to="tax_unit"
+            ),
+            dtype=bool,
+        )
+        full_actual = outputs_by_batch_size[None]
+        np.testing.assert_allclose(
+            full_actual["assigned_aca_ptc"].to_numpy(dtype=np.float64),
+            np.where(np.isfinite(direct_ptc) & (direct_ptc > 0), direct_ptc, 0.0),
+        )
+        np.testing.assert_allclose(
+            full_actual["aca_magi_fraction"].to_numpy(dtype=np.float64), direct_magi
+        )
+        np.testing.assert_allclose(
+            full_actual["slcsp"].to_numpy(dtype=np.float64), direct_slcsp
+        )
+        np.testing.assert_array_equal(
+            full_actual["is_aca_ptc_eligible"].to_numpy(dtype=bool),
+            direct_elig & (np.isfinite(direct_ptc) & (direct_ptc > 0)),
+        )
 
 
 def test_aca_source_candidate_support_is_invariant_to_prior_take_up_for_nonfilers(

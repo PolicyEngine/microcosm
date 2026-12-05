@@ -130,8 +130,8 @@ def test_generated_take_up_has_closed_coherent_semantics() -> None:
     assert len(take_up["programs"]) == 21
 
     steps = list(_steps(take_up))
-    assert len(steps) == 31
-    assert sum("source_operation_ref" in step for _, step in steps) == 17
+    assert len(steps) == 32
+    assert sum("source_operation_ref" in step for _, step in steps) == 18
 
 
 def test_source_backed_steps_are_thin_resolved_references() -> None:
@@ -336,7 +336,7 @@ def test_normative_owner_mutations_name_the_legacy_fields_they_change() -> None:
     )
 
     aca = copy.deepcopy(take_up)
-    _program(aca, "aca")["pipeline"][1]["rate_review"]["value"] = 0.673
+    _program(aca, "aca")["pipeline"][2]["rate_review"]["value"] = 0.673
     assert (
         _legacy_program(
             _project(aca, sources),

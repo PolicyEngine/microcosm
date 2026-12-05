@@ -12,6 +12,11 @@ from microcosm.build.source_runtime import (
     run_source_stage,
 )
 from microcosm.build.us_runtime import US_SOURCE_MANIFEST
+from microcosm.build.us_runtime.aca_take_up import (
+    CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE,
+    prepare_us_aca_fpl_fill_draws_from_manifest,
+    us_aca_source_operation_handlers,
+)
 from microcosm.build.us_runtime.puf_aggregate_records import (
     AGGREGATE_RECIDS,
     SYNTHETIC_RECID_START,
@@ -20,7 +25,6 @@ from microcosm.build.us_runtime.puf_aggregate_records import (
 )
 from microcosm.build.us_runtime.source_runtime import (
     aggregate_us_person_to_tax_unit_from_manifest,
-    assign_us_binary_from_rate_from_manifest,
     calibrate_us_binary_assignment_from_manifest,
     calibrate_us_binary_assignment_joint_targets_from_manifest,
     derive_us_child_support_from_manifest,
@@ -37,7 +41,6 @@ from microcosm.build.us_runtime.source_runtime import (
     impute_us_other_health_insurance_to_puf_support_from_manifest,
     impute_us_prior_year_income_to_puf_support_from_manifest,
     impute_us_weeks_unemployed_to_puf_support_from_manifest,
-    prepare_us_aca_fpl_fill_draws_from_manifest,
     us_source_operation_handlers,
 )
 
@@ -490,7 +493,7 @@ def test_us_aca_take_up_manifest_prefix_aggregates_assigns_and_calibrates() -> N
             "tax_unit": _make_aca_tax_units(),
             "cms_aca_aptc_recipients_by_state": _make_aca_state_targets(),
         },
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
         stop_after="calibrate_binary_assignment",
     )
@@ -515,21 +518,21 @@ def test_us_aca_take_up_assignment_is_seed_stable_without_draw_column() -> None:
     first = run_source_stage(
         stage,
         tables={"cps_person": _make_aca_people(), "tax_unit": tax_units},
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=1, target_year=2024),
         stop_after="assign_binary_from_rate",
     )
     second = run_source_stage(
         stage,
         tables={"cps_person": _make_aca_people(), "tax_unit": tax_units},
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=1, target_year=2024),
         stop_after="assign_binary_from_rate",
     )
     different_seed = run_source_stage(
         stage,
         tables={"cps_person": _make_aca_people(), "tax_unit": tax_units},
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=2, target_year=2024),
         stop_after="assign_binary_from_rate",
     )
@@ -551,7 +554,7 @@ def test_us_aca_selected_plan_ratio_uses_neutral_defaults_and_clips() -> None:
             "tax_unit": _make_aca_tax_units(),
             "cms_aca_aptc_recipients_by_state": _make_aca_state_targets(),
         },
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
         stop_after="support_clip",
     )
@@ -578,7 +581,7 @@ def test_us_aca_marketplace_stage_runs_through_expression_calibration() -> None:
             "cms_aca_aptc_recipients_by_state": _make_aca_state_targets(),
             "cms_aca_bronze_aptc_consumers_by_state": _make_aca_bronze_targets(),
         },
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
     )
 
@@ -604,7 +607,7 @@ def test_us_aca_take_up_calibration_can_remove_non_anchor_assignments() -> None:
             "tax_unit": tax_units,
             "cms_aca_aptc_recipients_by_state": targets,
         },
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
         stop_after="calibrate_binary_assignment",
     )
@@ -631,7 +634,7 @@ def test_us_aca_take_up_calibration_respects_eligibility_domain() -> None:
             "tax_unit": tax_units,
             "cms_aca_aptc_recipients_by_state": targets,
         },
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
         stop_after="calibrate_binary_assignment",
     )
@@ -658,7 +661,7 @@ def test_us_aca_take_up_calibration_uses_declared_weights() -> None:
             "tax_unit": tax_units,
             "cms_aca_aptc_recipients_by_state": targets,
         },
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
         stop_after="calibrate_binary_assignment",
     )
@@ -706,7 +709,7 @@ def test_us_aca_take_up_calibration_uses_aca_fill_draw_and_ignores_soi_ptc_table
             "irs_soi_premium_tax_credit_returns_by_state": soi_return_targets,
             "irs_soi_premium_tax_credit_amount_by_state": soi_amount_targets,
         },
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
         stop_after="support_clip",
     )
@@ -769,7 +772,7 @@ def test_us_aca_bronze_calibration_restricts_domain_to_selected_takers() -> None
                 {"state_fips": ["01"], "target": [1.0]}
             ),
         },
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
     ).set_index("tax_unit_id")
 
@@ -780,9 +783,16 @@ def test_us_aca_bronze_calibration_restricts_domain_to_selected_takers() -> None
 
 
 def test_us_aca_require_draw_refuses_unprepared_bare_operations() -> None:
-    """P2-4 regression: assign_binary_from_rate and calibrate_binary_assignment
-    with require_draw=true must refuse missing aca_fill_draw instead of silently
-    synthesizing an unadjusted uniform draw."""
+    """P2-4 / R2 P2-3 / R2 P3-1 regression: ACA binary assignment & calibration
+    ops (including Bronze) with require_draw=true refuse missing precomputed
+    draws, the declared fpl_bands_asset resolves as an actual package resource,
+    and legacy-v1 us_source_operation_handlers fails closed on the v1.1 stage."""
+    from importlib.resources import files
+
+    pkg, filename = CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE.split("/", 1)
+    assert files(pkg).joinpath(filename).is_file()
+
+    aca_handlers = us_aca_source_operation_handlers()
     tax_units = _make_aca_tax_units()
     assign_op = SourceOperationSpec.from_mapping(
         {
@@ -796,7 +806,7 @@ def test_us_aca_require_draw_refuses_unprepared_bare_operations() -> None:
         }
     )
     with pytest.raises(SourceRuntimeError, match="require_draw=true"):
-        assign_us_binary_from_rate_from_manifest(
+        aca_handlers["assign_binary_from_rate"](
             tax_units,
             assign_op,
             context=SourceRuntimeContext(
@@ -817,12 +827,28 @@ def test_us_aca_require_draw_refuses_unprepared_bare_operations() -> None:
     )
     tax_units_with_flag = tax_units.assign(takes_up_aca_if_eligible=False)
     with pytest.raises(SourceRuntimeError, match="require_draw=true"):
-        calibrate_us_binary_assignment_from_manifest(
+        aca_handlers["calibrate_binary_assignment"](
             tax_units_with_flag,
             cal_op,
             context=SourceRuntimeContext(
                 config=SourceRuntimeConfig(seed=42),
                 tables={"cms_aca_aptc_recipients_by_state": _make_aca_state_targets()},
+            ),
+        )
+
+    bronze_op = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"].operations[-1]
+    assert bronze_op.parameters.get("require_draw") is True
+    with pytest.raises(SourceRuntimeError, match="require_draw=true"):
+        aca_handlers["calibrate_binary_assignment"](
+            tax_units_with_flag.drop(columns=["stable_tax_unit_draw"]).assign(
+                selected_marketplace_plan_benchmark_ratio=1.0
+            ),
+            bronze_op,
+            context=SourceRuntimeContext(
+                config=SourceRuntimeConfig(seed=42),
+                tables={
+                    "cms_aca_bronze_aptc_consumers_by_state": _make_aca_bronze_targets()
+                },
             ),
         )
 
@@ -837,7 +863,7 @@ def test_us_aca_require_draw_refuses_unprepared_bare_operations() -> None:
             "eligibility": "is_aca_ptc_eligible",
             "weight": "tax_unit_weight",
             "state_column": "state_fips",
-            "fpl_bands_asset": "microcosm.build.us/cms_aca_oep_2024_fpl_bands.json",
+            "fpl_bands_asset": CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE,
         }
     )
     with pytest.raises(SourceRuntimeError, match="aca_magi_fraction"):
@@ -847,6 +873,17 @@ def test_us_aca_require_draw_refuses_unprepared_bare_operations() -> None:
             context=SourceRuntimeContext(
                 config=SourceRuntimeConfig(seed=42), tables={}
             ),
+        )
+
+    # Legacy-v1 handler map fails closed instead of running ACA stage without
+    # propensity preparation.
+    with pytest.raises(SourceRuntimeError, match="prepare_aca_fpl_fill_draws"):
+        run_source_stage(
+            US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"],
+            tables={"cps_person": _make_aca_people(), "tax_unit": tax_units},
+            operation_handlers=us_source_operation_handlers(),
+            config=SourceRuntimeConfig(seed=42, target_year=2024),
+            stop_after="assign_binary_from_rate",
         )
 
 
@@ -915,7 +952,7 @@ def test_us_aca_take_up_calibration_requires_declared_weight_column() -> None:
                 "tax_unit": tax_units,
                 "cms_aca_aptc_recipients_by_state": _make_aca_state_targets(),
             },
-            operation_handlers=us_source_operation_handlers(),
+            operation_handlers=us_aca_source_operation_handlers(),
             config=SourceRuntimeConfig(seed=42, target_year=2024),
             stop_after="calibrate_binary_assignment",
         )
@@ -930,7 +967,7 @@ def test_us_aca_reported_anchor_does_not_override_ineligibility() -> None:
     result = run_source_stage(
         stage,
         tables={"cps_person": people, "tax_unit": tax_units},
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
         stop_after="assign_binary_from_rate",
     )
@@ -947,7 +984,7 @@ def test_us_aca_take_up_assignment_requires_declared_eligibility_column() -> Non
         run_source_stage(
             stage,
             tables={"cps_person": _make_aca_people(), "tax_unit": tax_units},
-            operation_handlers=us_source_operation_handlers(),
+            operation_handlers=us_aca_source_operation_handlers(),
             config=SourceRuntimeConfig(seed=42, target_year=2024),
             stop_after="assign_binary_from_rate",
         )
