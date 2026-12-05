@@ -42,6 +42,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
@@ -50,20 +51,35 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.source_manifest import SourceOperationSpec
+from microcosm.build.source_runtime import (
+    SourceOperationHandler,
+    SourceRuntimeContext,
+    SourceRuntimeError,
+)
+
 __all__ = [
     "CMS_ACA_OEP_2024_FPL_BANDS_FILENAME",
+    "CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE",
+    "CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE",
     "CMS_ACA_OEP_2024_FPL_BANDS_SHA256",
     "US_ACA_ABOVE_400_FPL_BANDS",
     "US_ACA_FPL_BANDS",
     "US_ACA_FPL_UNKNOWN_BAND",
     "classify_aca_fpl_band",
     "load_cms_aca_oep_2024_fpl_bands",
+    "prepare_us_aca_fpl_fill_draws_from_manifest",
     "us_aca_fpl_fill_propensity",
+    "us_aca_source_operation_handlers",
     "us_aca_take_up_diagnostics",
     "write_us_aca_take_up_diagnostics",
 ]
 
+CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE = "microcosm.build.us_runtime.data"
 CMS_ACA_OEP_2024_FPL_BANDS_FILENAME = "cms_aca_oep_2024_fpl_bands.json"
+CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE = (
+    f"{CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE}/{CMS_ACA_OEP_2024_FPL_BANDS_FILENAME}"
+)
 CMS_ACA_OEP_2024_FPL_BANDS_SHA256 = (
     "e77ebc89d955b2e6e96b74c713ac445ca89a2a5f368c7de9edc0d94c6dc7c28f"
 )
@@ -83,11 +99,12 @@ US_ACA_ABOVE_400_FPL_BANDS: tuple[str, ...] = ("400_500", "gt_500")
 US_ACA_FPL_UNKNOWN_BAND = "unknown"
 
 _MIN_POSITIVE_PROPENSITY = 1e-6
+_MAX_POSITIVE_PROPENSITY = 1e12
 
 
 @lru_cache(maxsize=1)
 def _load_cms_aca_oep_2024_fpl_bands_cached() -> dict[str, Any]:
-    resource = files("microcosm.build.us_runtime.data").joinpath(
+    resource = files(CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE).joinpath(
         CMS_ACA_OEP_2024_FPL_BANDS_FILENAME
     )
     raw_bytes = resource.read_bytes()
@@ -161,6 +178,8 @@ def us_aca_fpl_fill_propensity(
     fpl_band_column: str = "aca_fpl_band",
     eligibility_column: str = "is_aca_ptc_eligible",
     weight_column: str = "tax_unit_weight",
+    anchor_column: str | None = None,
+    state_targets: pd.DataFrame | Mapping[str, float] | None = None,
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Compute per-``(state_fips, aca_fpl_band)`` relative take-up propensities.
 
@@ -171,21 +190,32 @@ def us_aca_fpl_fill_propensity(
     rather than dragging down the state's unsaturated fill rate:
 
         pi^*_{s,b} = pi_{s,b} / sum_{k in supported(s)} pi_{s,k}
+
+    Without preserved anchors / state targets, relative propensity is:
+
         propensity_{s,b} = pi^*_{s,b} / (E_{s,b} / E_s)
 
-    When ``assign_binary_from_rate`` draws ``u / propensity < r_s`` with state
-    fill rate ``r_s = T_s / E_s``, the eligible-weighted mean propensity over
-    known-FPL eligibles is ``1.0`` (modulo ``_MIN_POSITIVE_PROPENSITY`` on
-    supported bands with zero CMS share), every unsaturated band hits its
-    renormalized CMS share in expectation, saturated bands (such as
-    ``100_150``) enroll first, and greedy state calibration on
-    ``u / propensity`` fills remaining count in propensity-adjusted rank order.
+    When ``state_targets`` (target ``T_s > 0``) and ``anchor_column`` are
+    provided and state ``s`` has positive eligible anchored weight ``A_{s,b}``
+    alongside unanchored eligible weight ``U_{s,b}``, the anchored mass is
+    subtracted from each band's desired target ``D_{s,b} = T_s * pi^*_{s,b}``
+    first, yielding residual band needs ``r_{s,b} = max(0, D_{s,b} - A_{s,b})``.
+    Over bands with positive unanchored support ``U_{s,b} > 0`` and positive
+    total residual ``R_s = sum_k r_{s,k} > 0``:
+
+        rho_{s,b} = r_{s,b} / R_s
+        propensity_{s,b} = max(rho_{s,b} / (U_{s,b} / U_s), _MIN_POSITIVE_PROPENSITY)
+
+    so greedy calibration over unanchored units in ascending ``u / propensity``
+    order hits the CMS 2024 OEP target FPL mix *after* accounting for the FPL
+    distribution of preserved ``NOW_MRKS == 1`` anchors (saturating bands
+    already at or above target sort strictly last).
 
     Units with unknown FPL band, outside eligibility, or in states where all
     supported known-FPL bands have zero CMS share receive neutral propensity
-    ``1.0``; bands with positive eligibles and zero CMS share alongside other
-    positive-CMS supported bands receive ``_MIN_POSITIVE_PROPENSITY`` so draws
-    stay finite and sort strictly last.
+    ``1.0``; bands with positive eligibles and zero CMS share (or zero residual
+    need alongside positive-need bands) receive ``_MIN_POSITIVE_PROPENSITY`` so
+    draws stay finite and sort strictly last.
     """
     required = [state_column, fpl_band_column, eligibility_column, weight_column]
     missing = [column for column in required if column not in tax_unit.columns]
@@ -214,6 +244,38 @@ def us_aca_fpl_fill_propensity(
             f"ACA FPL fill propensity requires finite non-negative {weight_column!r}."
         )
 
+    has_anchors = anchor_column is not None and anchor_column in tax_unit.columns
+    if has_anchors:
+        anchored = tax_unit[anchor_column].fillna(False).to_numpy(dtype=bool) & eligible
+    else:
+        anchored = np.zeros(len(tax_unit), dtype=bool)
+
+    targets_by_state: dict[str, float] = {}
+    if isinstance(state_targets, pd.DataFrame) and not state_targets.empty:
+        if "state_fips" in state_targets.columns:
+            value_col = next(
+                (
+                    c
+                    for c in ("target", "value", "count", "n")
+                    if c in state_targets.columns
+                ),
+                None,
+            )
+            if value_col is not None:
+                norm_targets = state_targets.copy()
+                norm_targets["state_fips"] = _normalize_state_fips(
+                    norm_targets["state_fips"]
+                )
+                targets_by_state = (
+                    norm_targets.groupby("state_fips")[value_col]
+                    .sum()
+                    .astype(float)
+                    .to_dict()
+                )
+    elif isinstance(state_targets, Mapping):
+        for raw_state, raw_target in state_targets.items():
+            targets_by_state[str(raw_state).strip().zfill(2)] = float(raw_target)
+
     propensity = np.ones(len(tax_unit), dtype=np.float64)
     state_records: dict[str, dict[str, object]] = {}
 
@@ -227,6 +289,8 @@ def us_aca_fpl_fill_propensity(
             total_eligible_raw = (
                 float(known_weights.sum()) if known_weights.size > 0 else 0.0
             )
+            anchored_eligible_raw = float(weights[state_elig_known & anchored].sum())
+            unanchored_eligible_raw = float(weights[state_elig_known & ~anchored].sum())
         if state in states_data:
             cms_shares = states_data[state]["fpl_band_shares_of_known_fpl"]
             share_source = "state_cms_oep_2024"
@@ -236,13 +300,17 @@ def us_aca_fpl_fill_propensity(
 
         band_propensities: dict[str, float | None] = {}
         supported_cms_share = 0.0
+        anchor_adjusted = False
         if max_known_weight > 0.0:
             # Rescale by the state's maximum known-FPL eligible weight so
             # share ratios remain finite and scale-invariant even for extreme
             # float64 weights (e.g. 1e308 or subnormals).
             total_scaled = float((known_weights / max_known_weight).sum())
             band_masks: dict[str, np.ndarray] = {}
+            band_unanchored_masks: dict[str, np.ndarray] = {}
             band_scaled: dict[str, float] = {}
+            band_anchored_scaled: dict[str, float] = {}
+            band_unanchored_scaled: dict[str, float] = {}
             for band in US_ACA_FPL_BANDS:
                 mask = in_state & eligible & (bands == band)
                 elig_scaled = (
@@ -253,6 +321,19 @@ def us_aca_fpl_fill_propensity(
                 if elig_scaled > 0.0:
                     band_masks[band] = mask
                     band_scaled[band] = elig_scaled
+                    anc_mask = mask & anchored
+                    unanc_mask = mask & ~anchored
+                    band_unanchored_masks[band] = unanc_mask
+                    band_anchored_scaled[band] = (
+                        float((weights[anc_mask] / max_known_weight).sum())
+                        if anc_mask.any()
+                        else 0.0
+                    )
+                    band_unanchored_scaled[band] = (
+                        float((weights[unanc_mask] / max_known_weight).sum())
+                        if unanc_mask.any()
+                        else 0.0
+                    )
 
             raw_cms_by_band: dict[str, float] = {}
             for band in band_scaled:
@@ -265,18 +346,98 @@ def us_aca_fpl_fill_propensity(
                 raw_cms_by_band[band] = cms_share
             supported_cms_share = float(sum(raw_cms_by_band.values()))
 
+            state_target_raw = targets_by_state.get(state)
+            total_anchored_scaled = sum(band_anchored_scaled.values())
+            total_unanchored_scaled = sum(band_unanchored_scaled.values())
+            use_residual = (
+                supported_cms_share > 0.0
+                and state_target_raw is not None
+                and np.isfinite(state_target_raw)
+                and state_target_raw > 0.0
+                and total_anchored_scaled > 0.0
+                and total_unanchored_scaled > 0.0
+            )
+            residual_by_band: dict[str, float] = {}
+            total_residual_scaled = 0.0
+            if use_residual:
+                with np.errstate(over="ignore", invalid="ignore"):
+                    target_scaled = float(state_target_raw) / max_known_weight
+                if np.isfinite(target_scaled):
+                    for band in band_scaled:
+                        if band_unanchored_scaled[band] <= 0.0:
+                            continue
+                        effective_cms_share = (
+                            raw_cms_by_band[band] / supported_cms_share
+                        )
+                        desired_scaled = target_scaled * effective_cms_share
+                        residual_by_band[band] = max(
+                            0.0, desired_scaled - band_anchored_scaled[band]
+                        )
+                    with np.errstate(over="ignore", invalid="ignore"):
+                        total_residual_scaled = float(sum(residual_by_band.values()))
+                    if (
+                        np.isfinite(total_residual_scaled)
+                        and total_residual_scaled > 0.0
+                    ):
+                        anchor_adjusted = True
+
             for band in US_ACA_FPL_BANDS:
                 if band not in band_scaled:
                     band_propensities[band] = None
                     continue
                 if supported_cms_share <= 0.0:
                     value = 1.0
+                elif anchor_adjusted:
+                    if band_unanchored_scaled[band] <= 0.0:
+                        value = 1.0
+                    else:
+                        unanchored_share = (
+                            band_unanchored_scaled[band] / total_unanchored_scaled
+                        )
+                        residual_share = (
+                            residual_by_band.get(band, 0.0) / total_residual_scaled
+                        )
+                        if unanchored_share <= 0.0:
+                            raw_prop = (
+                                _MAX_POSITIVE_PROPENSITY
+                                if residual_share > 0.0
+                                else _MIN_POSITIVE_PROPENSITY
+                            )
+                        else:
+                            with np.errstate(
+                                over="ignore", divide="ignore", invalid="ignore"
+                            ):
+                                raw_prop = residual_share / unanchored_share
+                        if not np.isfinite(raw_prop):
+                            raw_prop = _MAX_POSITIVE_PROPENSITY
+                        value = min(
+                            max(raw_prop, _MIN_POSITIVE_PROPENSITY),
+                            _MAX_POSITIVE_PROPENSITY,
+                        )
                 else:
                     eligible_share = band_scaled[band] / total_scaled
                     effective_cms_share = raw_cms_by_band[band] / supported_cms_share
-                    raw_prop = effective_cms_share / eligible_share
-                    value = max(raw_prop, _MIN_POSITIVE_PROPENSITY)
-                propensity[band_masks[band]] = value
+                    if eligible_share <= 0.0:
+                        raw_prop = (
+                            _MAX_POSITIVE_PROPENSITY
+                            if effective_cms_share > 0.0
+                            else _MIN_POSITIVE_PROPENSITY
+                        )
+                    else:
+                        with np.errstate(
+                            over="ignore", divide="ignore", invalid="ignore"
+                        ):
+                            raw_prop = effective_cms_share / eligible_share
+                    if not np.isfinite(raw_prop):
+                        raw_prop = _MAX_POSITIVE_PROPENSITY
+                    value = min(
+                        max(raw_prop, _MIN_POSITIVE_PROPENSITY),
+                        _MAX_POSITIVE_PROPENSITY,
+                    )
+                if anchor_adjusted:
+                    propensity[band_unanchored_masks[band]] = value
+                else:
+                    propensity[band_masks[band]] = value
                 band_propensities[band] = value
         else:
             for band in US_ACA_FPL_BANDS:
@@ -287,8 +448,17 @@ def us_aca_fpl_fill_propensity(
         state_records[state] = {
             "share_source": share_source,
             "supported_cms_share": supported_cms_share,
+            "anchor_adjusted": anchor_adjusted,
             "known_fpl_eligible_weight": (
                 total_eligible_raw if np.isfinite(total_eligible_raw) else None
+            ),
+            "anchored_known_fpl_eligible_weight": (
+                anchored_eligible_raw if np.isfinite(anchored_eligible_raw) else None
+            ),
+            "unanchored_known_fpl_eligible_weight": (
+                unanchored_eligible_raw
+                if np.isfinite(unanchored_eligible_raw)
+                else None
             ),
             "unknown_fpl_eligible_weight": (
                 unknown_eligible_raw if np.isfinite(unknown_eligible_raw) else None
@@ -606,3 +776,248 @@ def write_us_aca_take_up_diagnostics(
     target = Path(path)
     target.write_text(json.dumps(payload, indent=1, allow_nan=False), encoding="utf-8")
     return target
+
+
+_PREPARE_ACA_FPL_FILL_DRAWS_PARAMETER_KEYS = frozenset(
+    {
+        "output",
+        "propensity_output",
+        "base_draw",
+        "fpl_column",
+        "fpl_band_output",
+        "eligibility",
+        "weight",
+        "state_column",
+        "anchor_column",
+        "targets",
+        "fpl_bands_asset",
+    }
+)
+
+
+def _aca_domain_clause_mask(
+    frame: pd.DataFrame, clause: str, *, label: str
+) -> pd.Series:
+    clause = clause.strip()
+    if clause in frame.columns:
+        return frame[clause].fillna(False).astype(bool)
+    if ">" in clause:
+        column, raw_threshold = [piece.strip() for piece in clause.split(">", 1)]
+        if column in frame.columns:
+            threshold = float(raw_threshold)
+            return pd.to_numeric(frame[column], errors="coerce").fillna(0.0) > threshold
+    raise SourceRuntimeError(
+        f"{label} domain must be a boolean column, a simple 'column > number' "
+        f"expression, or an 'and'-conjunction thereof, got {clause!r}."
+    )
+
+
+def prepare_us_aca_fpl_fill_draws_from_manifest(
+    frame: pd.DataFrame | None,
+    operation: SourceOperationSpec,
+    context: SourceRuntimeContext,
+) -> pd.DataFrame:
+    """Attach CMS 2024 OEP FPL-band propensity-adjusted fill draws (#168/#232).
+
+    Runs inside ``aca_marketplace_inputs`` after person-to-tax-unit anchor
+    aggregation so preserved ``NOW_MRKS == 1`` anchors are subtracted from each
+    state's CMS 2024 OEP FPL-band targets before computing unanchored fill
+    propensities and ``aca_fill_draw = stable_tax_unit_draw / aca_fpl_propensity``.
+    """
+
+    from microcosm.build.us_runtime import source_runtime as us_source_runtime
+
+    label = "US ACA FPL fill-draw preparation"
+    if operation.kind != "prepare_aca_fpl_fill_draws":
+        raise SourceRuntimeError(
+            f"{label} received unexpected operation {operation.kind!r}."
+        )
+    if frame is None:
+        raise SourceRuntimeError(f"{label} requires a current frame.")
+    params = operation.parameters
+    us_source_runtime._reject_unexpected_parameters(
+        params,
+        allowed=_PREPARE_ACA_FPL_FILL_DRAWS_PARAMETER_KEYS,
+        label=label,
+    )
+    output = us_source_runtime._required_string_param(params, "output", label=label)
+    propensity_output = us_source_runtime._string_param_with_default(
+        params, "propensity_output", default="aca_fpl_propensity", label=label
+    )
+    base_draw = us_source_runtime._string_param_with_default(
+        params, "base_draw", default="stable_tax_unit_draw", label=label
+    )
+    fpl_column = us_source_runtime._string_param_with_default(
+        params, "fpl_column", default="aca_magi_fraction", label=label
+    )
+    fpl_band_output = us_source_runtime._string_param_with_default(
+        params, "fpl_band_output", default="aca_fpl_band", label=label
+    )
+    eligibility = us_source_runtime._string_param_with_default(
+        params, "eligibility", default="is_aca_ptc_eligible", label=label
+    )
+    weight = us_source_runtime._string_param_with_default(
+        params, "weight", default="tax_unit_weight", label=label
+    )
+    state_column = us_source_runtime._string_param_with_default(
+        params, "state_column", default="state_fips", label=label
+    )
+    anchor_column = params.get("anchor_column")
+    if anchor_column is not None and (
+        not isinstance(anchor_column, str) or not anchor_column
+    ):
+        raise SourceRuntimeError(f"{label} anchor_column must be a non-empty string.")
+    declared_asset = params.get("fpl_bands_asset")
+    if (
+        declared_asset is not None
+        and declared_asset != CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE
+    ):
+        raise SourceRuntimeError(
+            f"{label} requires fpl_bands_asset={CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE!r}, "
+            f"got {declared_asset!r}."
+        )
+
+    result = frame.copy(deep=True)
+    us_source_runtime._require_columns(
+        result, [state_column, eligibility, weight], label=f"{label} frame"
+    )
+    if fpl_band_output not in result.columns:
+        us_source_runtime._require_columns(result, [fpl_column], label=f"{label} frame")
+        result[fpl_band_output] = classify_aca_fpl_band(result[fpl_column])
+
+    state_targets: pd.DataFrame | None = None
+    raw_targets = params.get("targets")
+    if raw_targets is not None:
+        target_names = us_source_runtime._required_string_sequence_param(
+            params, "targets", label=label
+        )
+        try:
+            _, state_targets = us_source_runtime._first_available_target_table(
+                target_names, context, label=label
+            )
+        except SourceRuntimeError:
+            state_targets = None
+
+    try:
+        propensity, _ = us_aca_fpl_fill_propensity(
+            result,
+            state_column=state_column,
+            fpl_band_column=fpl_band_output,
+            eligibility_column=eligibility,
+            weight_column=weight,
+            anchor_column=anchor_column if isinstance(anchor_column, str) else None,
+            state_targets=state_targets,
+        )
+    except ValueError as error:
+        raise SourceRuntimeError(str(error)) from error
+
+    if base_draw in result.columns:
+        base_draws = pd.to_numeric(result[base_draw], errors="coerce")
+        if base_draws.isna().any() or not np.isfinite(base_draws.to_numpy()).all():
+            raise SourceRuntimeError(
+                f"{label} base draw column {base_draw!r} contains null or non-finite values."
+            )
+        base_draws = base_draws.clip(lower=0.0, upper=1.0)
+    else:
+        base_draws = us_source_runtime._stable_draws(
+            result,
+            seed=int(context.config.seed),
+            salt="aca:takes_up_aca_if_eligible",
+        )
+        result[base_draw] = base_draws
+
+    result[propensity_output] = propensity
+    result[output] = base_draws.to_numpy(dtype=np.float64) / propensity
+    return result
+
+
+def _assign_us_aca_binary_from_rate_from_manifest(
+    frame: pd.DataFrame | None,
+    operation: SourceOperationSpec,
+    context: SourceRuntimeContext,
+) -> pd.DataFrame:
+    from microcosm.build.us_runtime import source_runtime as us_source_runtime
+
+    params = dict(operation.parameters)
+    require_draw = bool(params.pop("require_draw", False))
+    draw_column = params.get("draw", "stable_tax_unit_draw")
+    if require_draw and (
+        frame is None
+        or not isinstance(draw_column, str)
+        or draw_column not in frame.columns
+    ):
+        raise SourceRuntimeError(
+            "US binary rate assignment requires precomputed draw column "
+            f"{draw_column!r} (require_draw=true)."
+        )
+    delegated = replace(operation, parameters=params)
+    return us_source_runtime.assign_us_binary_from_rate_from_manifest(
+        frame, delegated, context
+    )
+
+
+def _calibrate_us_aca_binary_assignment_from_manifest(
+    frame: pd.DataFrame | None,
+    operation: SourceOperationSpec,
+    context: SourceRuntimeContext,
+) -> pd.DataFrame:
+    from microcosm.build.us_runtime import source_runtime as us_source_runtime
+
+    params = dict(operation.parameters)
+    require_draw = bool(params.pop("require_draw", False))
+    draw_column = params.get("draw", "stable_tax_unit_draw")
+    if require_draw and (
+        frame is None
+        or not isinstance(draw_column, str)
+        or draw_column not in frame.columns
+    ):
+        raise SourceRuntimeError(
+            "US binary assignment calibration requires precomputed draw column "
+            f"{draw_column!r} (require_draw=true)."
+        )
+    working = frame
+    temp_domain_col: str | None = None
+    domain = params.get("domain")
+    if isinstance(domain, str) and " and " in domain:
+        if working is None:
+            raise SourceRuntimeError(
+                "US binary assignment calibration requires a current frame."
+            )
+        mask = pd.Series(True, index=working.index)
+        for clause in domain.split(" and "):
+            mask &= _aca_domain_clause_mask(
+                working, clause, label="US binary assignment calibration"
+            )
+        temp_domain_col = "__aca_domain_mask__"
+        while temp_domain_col in working.columns:
+            temp_domain_col += "_"
+        working = working.copy(deep=False)
+        working[temp_domain_col] = mask.to_numpy(dtype=bool)
+        params["domain"] = temp_domain_col
+
+    delegated = replace(operation, parameters=params)
+    result = us_source_runtime.calibrate_us_binary_assignment_from_manifest(
+        working, delegated, context
+    )
+    if temp_domain_col is not None and temp_domain_col in result.columns:
+        result = result.drop(columns=[temp_domain_col])
+    return result
+
+
+def us_aca_source_operation_handlers() -> Mapping[str, SourceOperationHandler]:
+    """Return ``legacy-v1.1`` operation handlers for ``aca_marketplace_inputs``.
+
+    Extends the frozen ``legacy-v1`` :func:`us_source_operation_handlers` with
+    ``prepare_aca_fpl_fill_draws``, strict ``require_draw`` enforcement, and
+    conjunction-domain Bronze calibration without mutating the ``legacy-v1``
+    kernel module bytes.
+    """
+
+    from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
+
+    return {
+        **us_source_operation_handlers(),
+        "prepare_aca_fpl_fill_draws": prepare_us_aca_fpl_fill_draws_from_manifest,
+        "assign_binary_from_rate": _assign_us_aca_binary_from_rate_from_manifest,
+        "calibrate_binary_assignment": _calibrate_us_aca_binary_assignment_from_manifest,
+    }

@@ -9623,6 +9623,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         *,
         seed,
         maximum_microsim_batch_size=None,
+        diagnostics_out=None,
     ):
         captured["health_stage_events"].append("aca")
         return frame
@@ -11804,7 +11805,8 @@ def test_aca_source_runtime_refreshes_degenerate_release_inputs(monkeypatch) -> 
             [400.0, 1200.0]
         ),
         "assigned_aca_ptc": np.asarray([0.0, 0.0]),
-        "aca_ptc": np.asarray([100.0, 0.0]),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 0.0]),
+        "aca_magi_fraction": np.asarray([1.25, 2.0]),
         "slcsp": np.asarray([1000.0, 1000.0]),
     }
 
@@ -11927,7 +11929,7 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
     # - unit 10: unsubsidized Marketplace (NOW_MRK=1, NOW_MRKS=2), high draw 0.90 -> NOT anchored, False
     # - unit 20: no Marketplace (NOW_MRK=2, NOW_MRKS=2), low draw 0.05 -> filled by draw, True
     # - unit 30: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), high draw 0.95 -> anchored, True!
-    # - unit 40: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), ineligible (aca_ptc=0) -> stays False!
+    # - unit 40: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), ineligible (aca_ptc_before_filing_gate=0) -> stays False!
     person = pd.DataFrame(
         {
             "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
@@ -11999,7 +12001,8 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
         "health_insurance_premiums_without_medicare_part_b": np.asarray(
             [400.0, 500.0, 600.0, 700.0]
         ),
-        "aca_ptc": np.asarray([100.0, 150.0, 200.0, 0.0]),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 150.0, 200.0, 0.0]),
+        "aca_magi_fraction": np.asarray([1.5, 1.5, 1.5, 1.5]),
         "slcsp": np.asarray([1000.0, 1000.0, 1000.0, 1000.0]),
     }
 
@@ -12025,17 +12028,16 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
     assert bool(assigned.loc[30]) is True
     assert bool(assigned.loc[40]) is False
 
-    # Also verify IRS SOI joint calibration (returns + amount targets)
-    # preserves the eligible high-draw NOW_MRKS == 1 anchor (unit 30) while
-    # leaving the ineligible NOW_MRKS == 1 reporter (unit 40) unassigned, even
-    # when unit 30's credit sits furthest from the target average.
+    # Also verify stale IRS SOI PTC specs (returns + amount targets) do NOT
+    # override CMS 2024 OEP APTC recipient calibration or alter the NOW_MRKS
+    # anchor / propensity-adjusted fill order (decision d3800, #168/#232).
     joint_specs = (
         *specs,
         TargetSpec(
             name="irs_soi.ty2022.historic_table_2.al.all.premium_tax_credit_returns",
             entity="household",
             measure="assigned_aca_ptc",
-            value=2.0,
+            value=1.0,
             source="IRS SOI",
             family="irs_soi",
             metadata={
@@ -12048,7 +12050,7 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
             name="irs_soi.ty2022.historic_table_2.al.all.premium_tax_credit_amount",
             entity="household",
             measure="assigned_aca_ptc",
-            value=300.0,
+            value=100.0,
             source="IRS SOI",
             family="irs_soi",
             metadata={
@@ -12060,10 +12062,7 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
     )
     joint_values = {
         **values,
-        # Target average for the 1 remaining return after anchor unit 30 (200)
-        # is 100.0 -> unit 10 (100.0) is closest, while unit 30 stays anchored
-        # despite high draw (0.95) and unit 40 stays ineligible.
-        "aca_ptc": np.asarray([100.0, 500.0, 200.0, 0.0]),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 500.0, 200.0, 0.0]),
     }
 
     def fake_joint_calculate_array(simulation, variable, *, map_to=None):
@@ -12082,10 +12081,161 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
     joint_assigned = joint_refreshed.table("tax_unit").set_index("tax_unit_id")[
         "takes_up_aca_if_eligible"
     ]
-    assert bool(joint_assigned.loc[10]) is True
-    assert bool(joint_assigned.loc[20]) is False
+    assert bool(joint_assigned.loc[10]) is False
+    assert bool(joint_assigned.loc[20]) is True
     assert bool(joint_assigned.loc[30]) is True
     assert bool(joint_assigned.loc[40]) is False
+
+
+def test_aca_source_runtime_applies_cms_fpl_propensity_and_diagnostics(
+    monkeypatch,
+) -> None:
+    """CMS 2024 OEP FPL-band propensity concentrates fill in 100-150% FPL over
+    >400% FPL, stays identical across microsim batch sizes, and populates
+    us_aca_take_up diagnostics (microcosm#168/#232, decision d3800)."""
+    builder = _load_builder_module()
+    # Two eligible unanchored single-person units in AL (FIPS 01):
+    # - unit 10: 125% FPL (100_150 band; AL CMS OEP share ~61%), draw = 0.50
+    # - unit 20: 450% FPL (400_plus band; AL CMS OEP share ~1.5%), draw = 0.15
+    # With equal eligible mass (0.5 each), propensities are ~1.22 vs ~0.03,
+    # so aca_fill_draw = u / propensity is ~0.41 for unit 10 vs ~5.0 for unit 20:
+    # unit 10 wins the single CMS APTC recipient slot despite higher raw draw.
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2], dtype="int64"),
+            "person_household_id": np.asarray([1, 2], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000], dtype="int64"),
+            "person_marital_unit_id": np.asarray([10000, 20000], dtype="int64"),
+            "has_marketplace_health_coverage_at_interview": [False, False],
+            "NOW_MRKS": np.asarray([2, 2], dtype="int64"),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2], dtype="int64"),
+                    "state_fips": np.asarray([1, 1]),
+                }
+            ),
+            "tax_unit": pd.DataFrame(
+                {
+                    "tax_unit_id": np.asarray([10, 20], dtype="int64"),
+                    "stable_tax_unit_draw": [0.50, 0.15],
+                    "takes_up_aca_if_eligible": [False, False],
+                    "selected_marketplace_plan_benchmark_ratio": [1.0, 1.0],
+                }
+            ),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200]}),
+            "family": pd.DataFrame({"family_id": [1000, 2000]}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": [10000, 20000]}),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([1.0, 1.0]),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.al.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=1.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+    tax_values = {
+        10: {
+            "is_aca_ptc_eligible": 1.0,
+            "aca_ptc_before_filing_gate": 6000.0,
+            "aca_magi_fraction": 1.25,
+            "health_insurance_premiums_without_medicare_part_b": 100.0,
+            "slcsp": 6000.0,
+        },
+        20: {
+            "is_aca_ptc_eligible": 1.0,
+            "aca_ptc_before_filing_gate": 1500.0,
+            "aca_magi_fraction": 4.50,
+            "health_insurance_premiums_without_medicare_part_b": 4000.0,
+            "slcsp": 6000.0,
+        },
+    }
+
+    class FakeMicrosimulation:
+        def __init__(self, *, dataset):
+            self.dataset = dataset
+
+        def _invalidate_all_caches(self):
+            pass
+
+        def get_holder(self, variable):
+            return SimpleNamespace(get_known_periods=lambda: [])
+
+    def fake_calculate_array(simulation, variable, *, map_to=None):
+        if map_to == "person":
+            n = len(simulation.dataset.table("person"))
+            return np.ones(n, dtype=np.float64)
+        return np.asarray(
+            [
+                tax_values[int(tax_unit_id)][variable]
+                for tax_unit_id in simulation.dataset.table("tax_unit")["tax_unit_id"]
+            ],
+            dtype=np.float64,
+        )
+
+    monkeypatch.setattr(builder, "_assert_no_formula_owned_columns", lambda _f: None)
+    monkeypatch.setattr(builder, "_dataset_from_frame", lambda f, **kw: f)
+    monkeypatch.setattr(builder, "_calculate_array", fake_calculate_array)
+
+    diagnostics: dict[str, object] = {}
+    single_pass = builder._with_aca_marketplace_source_outputs(
+        frame,
+        specs,
+        seed=42,
+        simulation=FakeMicrosimulation(dataset=frame),
+        diagnostics_out=diagnostics,
+    )
+    batched_diagnostics: dict[str, object] = {}
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_us",
+        SimpleNamespace(Microsimulation=FakeMicrosimulation),
+    )
+    batched = builder._with_aca_marketplace_source_outputs(
+        frame,
+        specs,
+        seed=42,
+        simulation=None,
+        maximum_microsim_batch_size=1,
+        diagnostics_out=batched_diagnostics,
+    )
+
+    single_assigned = single_pass.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    batched_assigned = batched.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    assert single_assigned.to_dict() == {10: True, 20: False}
+    assert batched_assigned.to_dict() == single_assigned.to_dict()
+    assert diagnostics == batched_diagnostics
+    assert "fpl_propensity" in diagnostics
+    assert diagnostics["national"]["taker_people"] == 1.0
+    assert diagnostics["national"]["assigned_aca_ptc_total"] == 6000.0
+    assert diagnostics["national"]["fpl_bands"]["100_150"]["taker_people"] == 1.0
+    assert diagnostics["national"]["fpl_bands"]["400_500"]["taker_people"] == 0.0
 
 
 def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> None:
@@ -12140,19 +12290,22 @@ def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> N
     tax_values = {
         10: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 100.0,
+            "aca_ptc_before_filing_gate": 100.0,
+            "aca_magi_fraction": 1.25,
             "health_insurance_premiums_without_medicare_part_b": 400.0,
             "slcsp": 1000.0,
         },
         20: {
             "is_aca_ptc_eligible": 0.0,
-            "aca_ptc": 200.0,
+            "aca_ptc_before_filing_gate": 200.0,
+            "aca_magi_fraction": 2.25,
             "health_insurance_premiums_without_medicare_part_b": 500.0,
             "slcsp": 1100.0,
         },
         30: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 300.0,
+            "aca_ptc_before_filing_gate": 300.0,
+            "aca_magi_fraction": 3.25,
             "health_insurance_premiums_without_medicare_part_b": 600.0,
             "slcsp": 1200.0,
         },
@@ -12379,13 +12532,37 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
 
     specs = (
         TargetSpec(
-            name="irs_soi.ty2022.historic_table_2.state_broad.ca.all."
-            "premium_tax_credit_amount",
+            name="cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
             entity="household",
             measure="assigned_aca_ptc",
             value=100.0,
-            source="SOI",
-            family="irs_soi",
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.us.aptc_recipients",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=19_743_689.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "ledger_geography_level": "country",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=9_000_000_000.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
             metadata={
                 "target_role": "aca_spending",
                 "state_fips": "06",
@@ -12393,15 +12570,14 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
             },
         ),
         TargetSpec(
-            name="irs_soi.ty2023.congressional_district_2022.all_returns."
-            "ca_01.premium_tax_credit_amount",
+            name="cms_aca.oep2024.congressional_district.ca_01.aptc_recipients",
             entity="household",
             measure="assigned_aca_ptc",
             value=75.0,
-            source="SOI",
-            family="irs_soi",
+            source="CMS Marketplace OEP",
+            family="cms_aca",
             metadata={
-                "target_role": "aca_spending",
+                "target_role": "aca_ptc_recipients",
                 "state_fips": "06",
                 "ledger_geography_level": "congressional_district",
                 "congressional_district_geoid": "0601",
@@ -12409,14 +12585,14 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
         ),
         TargetSpec(
             name="irs_soi.ty2023.congressional_district_2022.all_returns."
-            "ca_total.premium_tax_credit_amount",
+            "ca_total.aptc_recipients",
             entity="household",
             measure="assigned_aca_ptc",
             value=125.0,
             source="SOI",
             family="irs_soi",
             metadata={
-                "target_role": "aca_spending",
+                "target_role": "aca_ptc_recipients",
                 "state_fips": "06",
                 "ledger_geography_level": "state",
                 "ledger_layout_groupby_dimension": ("irs_soi.congressional_district"),
@@ -12427,17 +12603,51 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
 
     tables = builder._aca_source_target_tables(specs)
 
-    amount_table = tables["irs_soi_premium_tax_credit_amount_by_state"]
-    assert amount_table.to_dict("records") == [
+    assert set(tables) == {builder.US_ACA_APTC_TARGET_TABLE}
+    aptc_table = tables[builder.US_ACA_APTC_TARGET_TABLE]
+    assert aptc_table.to_dict("records") == [
         {
             "state_fips": "06",
             "target": 100.0,
-            "source_record_id": (
-                "irs_soi.ty2022.historic_table_2.state_broad.ca.all."
-                "premium_tax_credit_amount"
-            ),
+            "source_record_id": "cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
         }
     ]
+
+
+def test_aca_source_target_tables_refuse_duplicate_state_targets() -> None:
+    builder = _load_builder_module()
+
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2023.state_marketplace.ca.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=90.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=100.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="received duplicate state target"):
+        builder._aca_source_target_tables(specs)
 
 
 def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
@@ -14693,6 +14903,56 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
+    assert failures == []
+
+
+def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
+    monkeypatch, tmp_path
+) -> None:
+    from microcosm.data.contract import (
+        _check_local_artifact_hashes,
+        _check_release_manifest,
+    )
+
+    builder = _load_builder_module()
+    assert "us_aca_take_up" in builder.US_STAGING_RESULT_FILES
+    assert "us_aca_take_up.json" in builder.US_CERTIFICATION_OUTPUT_FILES
+
+    # When us_aca_take_up.json is absent (e.g. legacy build record without
+    # take_up.aca), _build_manifests succeeds and omits the artifact cleanly.
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path / "without_aca", coverage={}
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
+    )
+    manifest_without = json.loads((release_dir / "release_manifest.json").read_text())
+    assert "us_aca_take_up" not in manifest_without["artifacts"]
+
+    # When us_aca_take_up.json is written during certification, _build_manifests
+    # pins its SHA-256 and contract/publication helpers recognize it.
+    release_id2, release_dir2, artifact_root2 = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path / "with_aca", coverage={}
+    )
+    aca_path = release_dir2 / "us_aca_take_up.json"
+    aca_path.write_text(
+        '{"schema_version": 1, "variable": "takes_up_aca_if_eligible"}\n'
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id2, release_dir2, artifact_root2)
+    )
+    manifest_with = json.loads((release_dir2 / "release_manifest.json").read_text())
+    assert manifest_with["artifacts"]["us_aca_take_up"] == {
+        "kind": "diagnostics",
+        "path": "us_aca_take_up.json",
+        "repo_id": builder.REPO_ID,
+        "revision": release_id2,
+        "sha256": hashlib.sha256(aca_path.read_bytes()).hexdigest(),
+    }
+    assert "us_aca_take_up.json" in _declared_artifacts_in_build_directory(release_dir2)
+    failures: list[str] = []
+    _check_release_manifest(manifest_with, release_id2, failures)
+    _check_local_artifact_hashes(release_dir2, manifest_with, failures)
     assert failures == []
 
 

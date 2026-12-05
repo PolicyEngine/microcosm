@@ -771,6 +771,10 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
+        # ACS local's declared family allowlist ({snap, medicaid, soi}) omits
+        # cms_aca, so dropping SOI PTC rows here would leave ACS local with no
+        # state ACA fiscal controls (d3800 applies to the national build).
+        supersede_stale_soi_ptc_with_cms_aca=False,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
 
