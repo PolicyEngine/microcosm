@@ -256,7 +256,7 @@ def us_aca_fpl_fill_propensity(
             value_col = next(
                 (
                     c
-                    for c in ("target", "value", "count", "n", "target_value")
+                    for c in ("target", "value", "count", "n")
                     if c in state_targets.columns
                 ),
                 None,

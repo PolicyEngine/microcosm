@@ -3207,14 +3207,11 @@ def test_cms_aca_references_use_current_annual_aca_variables() -> None:
                 geography_id="0400000US06",
                 groupby_value_id="ca",
             ),
-            _dynamic_ledger_fact(
-                source_record_id=aptc_source_record_id,
-                source_name="cms_aca",
-                measure_id="aptc_recipients",
+            _cms_aptc_recipients_fact(
+                st="ca",
+                fips="06",
                 value=1_568_732,
-                geography_level="state",
-                geography_id="0400000US06",
-                groupby_value_id="ca",
+                period_value=2024,
             ),
             _dynamic_ledger_fact(
                 source_record_id=bronze_source_record_id,
@@ -3519,8 +3516,9 @@ def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc(
     assert us_recips.hierarchy.geography.level == "country"
     assert ca_recips.hierarchy.geography.level == "state"
 
-    # R3 P3-3: calendar_year_2024 period spelling emits identical national CMS
-    # rollups and supersedes national TY2022 SOI PTC identically to integer 2024.
+    # R3 P3-3 & R4 P3-1: calendar_year_2024 period spelling on target_period OR
+    # on CMS source facts emits identical national CMS rollups and supersedes
+    # stale TY2022 SOI PTC identically to integer 2024.
     spelled_registry = compile_us_fiscal_target_registry(
         facts,
         target_period="calendar_year_2024",
@@ -3533,6 +3531,33 @@ def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc(
     assert "cms_aca.oep2024.state_marketplace.us.aptc_recipients" in spelled_specs
     for stale_id in stale_ids:
         assert stale_id not in spelled_specs
+
+    import copy
+
+    spelled_source_facts = []
+    for fact in facts:
+        copied = copy.deepcopy(fact)
+        if (
+            copied.get("source", {}).get("source_name") == "cms_aca"
+            or copied.get("observed_measure", {}).get("source_name") == "cms_aca"
+        ):
+            copied["period"] = {"type": "calendar_year", "value": "calendar_year_2024"}
+        spelled_source_facts.append(copied)
+    spelled_source_reg = compile_us_fiscal_target_registry(
+        spelled_source_facts,
+        target_period=2024,
+        age_targets=True,
+    )
+    spelled_source_specs = {spec.name: spec for spec in spelled_source_reg.specs}
+    assert (
+        "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays"
+        in spelled_source_specs
+    )
+    assert (
+        "cms_aca.oep2024.state_marketplace.us.aptc_recipients" in spelled_source_specs
+    )
+    for stale_id in stale_ids:
+        assert stale_id not in spelled_source_specs
 
     # P1-3: ACS local disables supersession so its 102 SOI PTC controls stay intact.
     local_registry = compile_us_fiscal_target_registry(
@@ -3677,6 +3702,23 @@ def test_cms_aca_mixed_vintage_and_duplicate_record_set_selects_complete_cohort(
                 record_set_id="cms_aca.oep2023.state_marketplace",
             )
         )
+    # Include a 2023 Bronze row for an uncovered state (NY) to verify R4 P1:
+    # mixed-vintage filtering applies across ALL cms_aca rows (not only APTC
+    # recipients), so undeclared cms_aca.oep2023 Bronze rows never leak into
+    # release target parity.
+    mixed_facts.append(
+        _dynamic_ledger_fact(
+            source_record_id="cms_aca.oep2023.state_metal.ny.bronze_aptc_consumers",
+            source_name="cms_aca",
+            measure_id="bronze_aptc_consumers",
+            value=100_000.0,
+            period_value=2023,
+            geography_level="state",
+            geography_id="0400000US36",
+            groupby_value_id="ny",
+            layout_record_set_id="cms_aca.oep2023.state_metal",
+        )
+    )
     mixed_facts.extend(
         [
             _cms_aptc_recipients_fact(
@@ -3783,6 +3825,10 @@ def test_cms_aca_mixed_vintage_and_duplicate_record_set_selects_complete_cohort(
         alt_only_facts, target_period=2024, allow_unaged_dollar_targets=True
     )
     alt_only_specs = {spec.name: spec for spec in alt_only_reg.specs}
+    # R4 P2-1: standalone non-canonical cohort keeps national SOI critical
+    # targets AND does NOT emit a conflicting non-canonical national CMS rollup.
+    assert "cms_aca.oep2024.zz_alt.us.annualized_aptc_outlays" not in alt_only_specs
+    assert "cms_aca.oep2024.zz_alt.us.aptc_recipients" not in alt_only_specs
     assert (
         "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount"
         in alt_only_specs
@@ -3910,19 +3956,25 @@ def test_cms_aca_strict_average_monthly_aptc_validation() -> None:
                 age_targets=True,
             )
 
-    # R3 P2-2: aptc_recipients tagged with non-count unit (e.g. usd) must raise.
-    with pytest.raises(ValueError, match="aptc_recipients.*'count' unit"):
-        compile_us_fiscal_target_registry(
-            [
-                *packaged_reference_facts(),
-                _cms_aptc_recipients_fact(
-                    st="ca", fips="06", value=1_500_000, period_value=2024, unit="usd"
-                ),
-                _cms_avg_monthly_fact(st="ca", fips="06", value=500.0),
-            ],
-            target_period=2024,
-            age_targets=True,
-        )
+    # R3 P2-2 & R4 P2-2: aptc_recipients tagged with non-count unit (e.g. usd)
+    # must raise whether paired with average_monthly_aptc OR unpaired.
+    for extra in ([_cms_avg_monthly_fact(st="ca", fips="06", value=500.0)], []):
+        with pytest.raises(ValueError, match="aptc_recipients.*'count' unit"):
+            compile_us_fiscal_target_registry(
+                [
+                    *packaged_reference_facts(),
+                    _cms_aptc_recipients_fact(
+                        st="ca",
+                        fips="06",
+                        value=1_500_000,
+                        period_value=2024,
+                        unit="usd",
+                    ),
+                    *extra,
+                ],
+                target_period=2024,
+                age_targets=True,
+            )
 
 
 def test_soi_ctc_targets_expose_allowed_nonrefundable_basis() -> None:

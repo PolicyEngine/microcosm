@@ -809,10 +809,8 @@ def _cms_aca_record_set_id(source_record_id: str, layout_record_set_id: str) -> 
 
 
 def _parse_source_period_year(value: object) -> int | None:
-    text = str(value or "").strip()
-    if len(text) >= 4 and text[:4].isdigit():
-        return int(text[:4])
-    return None
+    is_parsed, encoded, _ = _period_key_from_value(value)
+    return encoded // 100 if is_parsed and encoded >= 100 else None
 
 
 def _derived_cms_aca_hierarchy(
@@ -936,20 +934,40 @@ def _with_one_cms_aca_aptc_cohort(
     *,
     target_period: int | str,
 ) -> tuple[tuple[str, LedgerTargetReference], ...]:
-    """Select one coherent ``(record_set_id, source_period)`` cohort for state
-    CMS ACA ``aptc_recipients`` targets.
+    """Keep one coherent CMS ACA vintage across all ``cms_aca`` rows and one
+    ``(record_set_id, source_period)`` cohort for state ``aptc_recipients``.
 
-    Per-state latest-vintage selection can split a complete prior-year 51-state
-    CMS cohort when a newer period arrives for only a subset of states, or emit
-    duplicate state targets across competing record sets. Prefer a complete
-    51-state cohort with paired ``average_monthly_aptc`` observations (latest
-    eligible period first), then the largest paired cohort.
+    Filtering all ``cms_aca`` rows (APTC recipients, Bronze, marketplace
+    enrollment) to the latest eligible CMS ACA period prevents an older
+    vintage (e.g. ``cms_aca.oep2023`` Bronze rows) from surviving beside a
+    partial newer vintage and tripping release target parity. Within that
+    vintage, state ``aptc_recipients`` select one cohort preferring complete
+    51-state paired cohorts, most paired states, and the canonical
+    ``cms_aca.oep{year}.state_marketplace`` record set.
     """
+    cms_period_keys = [
+        _period_key_from_value(reference.metadata.get("source_period"))[:2]
+        for _, reference in selected
+        if reference.family == "cms_aca" and reference.metadata.get("source_period")
+    ]
+    if not cms_period_keys:
+        return selected
+
+    winning_cms_period = max(cms_period_keys)
+    vintage_filtered = tuple(
+        (source_record_id, reference)
+        for source_record_id, reference in selected
+        if reference.family != "cms_aca"
+        or not reference.metadata.get("source_period")
+        or _period_key_from_value(reference.metadata.get("source_period"))[:2]
+        == winning_cms_period
+    )
+
     fact_by_srid = {srid: fact for fact in facts if (srid := _source_record_id(fact))}
     cohorts: dict[
         tuple[str, str], dict[str, list[tuple[str, LedgerTargetReference]]]
     ] = {}
-    for source_record_id, reference in selected:
+    for source_record_id, reference in vintage_filtered:
         if (
             reference.family != "cms_aca"
             or reference.metadata.get("target_role") != "aca_ptc_recipients"
@@ -969,7 +987,7 @@ def _with_one_cms_aca_aptc_cohort(
         ).append((source_record_id, reference))
 
     if len(cohorts) <= 1:
-        return selected
+        return vintage_filtered
 
     target_period_key = _period_key_from_value(target_period)
     avg_monthly_by_key = _cms_aca_average_monthly_aptc_by_key(
@@ -1000,7 +1018,7 @@ def _with_one_cms_aca_aptc_cohort(
 
     winning_cohort = max(cohorts.items(), key=_cohort_rank)[0]
     kept: list[tuple[str, LedgerTargetReference]] = []
-    for source_record_id, reference in selected:
+    for source_record_id, reference in vintage_filtered:
         if (
             reference.family == "cms_aca"
             and reference.metadata.get("target_role") == "aca_ptc_recipients"
@@ -1034,6 +1052,24 @@ def _with_derived_cms_aca_aptc_targets(
     the state APTC recipient targets, replacing stale TY2022 IRS SOI PTC levels
     (which predate the 2023-2024 +62.5% enrollment expansion; microcosm#168/#232).
     """
+    specs = list(registry.specs)
+    # Validate count unit on EVERY compiled CMS ACA aptc_recipients target
+    # before derivation (including unpaired rows without average_monthly_aptc)
+    # so a mislabeled USD fact can never compile into a people-count target.
+    for spec in specs:
+        if (
+            spec.family == "cms_aca"
+            and spec.metadata.get("target_role") == "aca_ptc_recipients"
+        ):
+            aptc_unit = (
+                str(spec.metadata.get("ledger_measure_unit", "")).strip().lower()
+            )
+            if aptc_unit != "count":
+                raise ValueError(
+                    f"CMS ACA aptc_recipients target {spec.name!r} must have "
+                    f"'count' unit, got {aptc_unit!r}."
+                )
+
     target_period_key = _period_key_from_value(target_period)
     avg_monthly_by_key = _cms_aca_average_monthly_aptc_by_key(
         facts,
@@ -1043,7 +1079,6 @@ def _with_derived_cms_aca_aptc_targets(
     if not avg_monthly_by_key:
         return registry
 
-    specs = list(registry.specs)
     existing_names = {spec.name for spec in specs}
     aptc_specs_by_group: dict[tuple[str, str], dict[str, TargetSpec]] = {}
     for spec in specs:
@@ -1081,14 +1116,6 @@ def _with_derived_cms_aca_aptc_targets(
             if avg_entry is None:
                 continue
             avg_monthly_value, avg_srid = avg_entry
-            aptc_unit = (
-                str(aptc_spec.metadata.get("ledger_measure_unit", "")).strip().lower()
-            )
-            if aptc_unit != "count":
-                raise ValueError(
-                    f"CMS ACA aptc_recipients target {aptc_spec.name!r} must have "
-                    f"'count' unit, got {aptc_unit!r}."
-                )
             recipients_value = float(aptc_spec.value)
             if not math.isfinite(recipients_value) or recipients_value < 0.0:
                 raise ValueError(
@@ -1157,15 +1184,20 @@ def _with_derived_cms_aca_aptc_targets(
             )
 
         # Only emit national rollups (which supersede national TY2022 SOI PTC
-        # critical targets) when the complete 51-state paired cohort matches
-        # ``target_period``; older fallback cohorts keep state controls coherent
-        # without dropping the national SOI critical targets required by
+        # critical targets) when the complete 51-state paired cohort is the
+        # canonical ``cms_aca.oep{year}.state_marketplace`` record set matching
+        # ``target_period``; non-canonical or prior-year cohorts keep state
+        # controls coherent without creating conflicting national spending
+        # targets or dropping the TY2022 SOI critical targets required by
         # ``us_critical_targets.py``.
         if (
             template_spec is not None
             and set(state_outlays) == _US_51_STATE_FIPS
             and set(state_recipients) == _US_51_STATE_FIPS
             and _period_key_from_value(source_period)[:2] == target_period_key[:2]
+            and _is_canonical_cms_state_marketplace_record_set(
+                record_set_id, source_period
+            )
         ):
             nat_outlays_name = f"{record_set_id}.us.annualized_aptc_outlays"
             if nat_outlays_name not in existing_names:
