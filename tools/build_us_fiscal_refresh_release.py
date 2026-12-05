@@ -131,7 +131,6 @@ from microcosm.build.staging_v2 import (
     StagingRunBundleWriterV2,
     disabled_staging_delivery,
 )
-from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.telemetry_emitter import (
     LocalTelemetryEmitter,
     start_local_telemetry_emitter_service,
@@ -172,7 +171,6 @@ from microcosm.build.us_runtime import (
     build_sipp_2023_ssi_disability_donor,
     build_sipp_2023_vehicle_donor,
     build_sipp_2023_voluntary_filing_donor,
-    classify_aca_fpl_band,
     compile_us_fiscal_target_registry,
     default_congressional_district_vintage_crosswalk_path,
     fetch_asec_2023_weeks_unemployed_source,
@@ -5023,6 +5021,7 @@ def _integer_geography_codes(values: Iterable[object], *, column: str) -> np.nda
 
 def _aca_source_target_tables(target_specs: tuple) -> dict[str, pd.DataFrame]:
     rows_by_table: dict[str, list[dict[str, object]]] = {}
+    seen_state_keys: dict[tuple[str, str], str] = {}
     for spec in target_specs:
         if spec.metadata.get("ledger_geography_level") != "state":
             continue
@@ -5038,9 +5037,18 @@ def _aca_source_target_tables(target_specs: tuple) -> dict[str, pd.DataFrame]:
         table_name = US_ACA_TARGET_ROLE_TABLES.get(spec.metadata.get("target_role"))
         if table_name is None:
             continue
+        norm_state = str(state_fips).zfill(2)
+        state_key = (table_name, norm_state)
+        if state_key in seen_state_keys:
+            raise RuntimeError(
+                f"ACA source target table {table_name!r} received duplicate state "
+                f"target for state_fips={norm_state!r}: "
+                f"{seen_state_keys[state_key]!r} vs {spec.name!r}."
+            )
+        seen_state_keys[state_key] = spec.name
         rows_by_table.setdefault(table_name, []).append(
             {
-                "state_fips": str(state_fips).zfill(2),
+                "state_fips": norm_state,
                 "target": float(spec.value),
                 "source_record_id": spec.name,
             }
@@ -5178,13 +5186,18 @@ def _aca_source_tax_unit_table_from_simulation(
         > 0
     )
     # Source-runtime support must ignore pre-refresh take-up flags:
-    # assigned_aca_ptc is aca_ptc multiplied by takes_up_aca_if_eligible.
-    potential_aca_ptc = _calculate_array(
+    # assigned_aca_ptc multiplies by takes_up_aca_if_eligible, and aca_ptc's
+    # filing gate (files_return_for_aca_ptc) also depends on takes_up_aca_if_eligible
+    # for nonfilers. Use aca_ptc_before_filing_gate for candidate support and
+    # potential PTC dollars so eligible NOW_MRKS == 1 anchors and the FPL
+    # propensity denominator stay invariant to prior take-up values.
+    raw_potential_aca_ptc = _calculate_array(
         simulation,
-        "aca_ptc",
+        "aca_ptc_before_filing_gate",
         map_to="tax_unit",
     )
-    has_potential_ptc = potential_aca_ptc > 0
+    has_potential_ptc = np.isfinite(raw_potential_aca_ptc) & (raw_potential_aca_ptc > 0)
+    potential_aca_ptc = np.where(has_potential_ptc, raw_potential_aca_ptc, 0.0)
     if has_person_count_targets:
         eligible_people = (
             _calculate_array(
@@ -5360,56 +5373,6 @@ def _aca_source_tax_unit_table(
     )
 
 
-def _with_aca_fpl_fill_draws(
-    tax_unit: pd.DataFrame,
-    *,
-    seed: int,
-) -> tuple[pd.DataFrame, dict[str, object]]:
-    """Attach CMS 2024 OEP FPL-band propensity-adjusted fill draws (#168/#232).
-
-    Computes ``aca_fill_draw = stable_tax_unit_draw / aca_fpl_propensity`` so
-    ``assign_binary_from_rate`` and ``calibrate_binary_assignment`` prioritize
-    low-FPL subsidy bands according to each state's CMS 2024 OEP known-FPL
-    enrollment shares while keeping ``stable_tax_unit_draw`` intact for Bronze
-    plan calibration.
-    """
-    result = tax_unit.copy(deep=True)
-    if "aca_fpl_band" not in result.columns:
-        if "aca_magi_fraction" in result.columns:
-            result["aca_fpl_band"] = classify_aca_fpl_band(result["aca_magi_fraction"])
-        else:
-            result["aca_fpl_band"] = "unknown"
-
-    propensity, propensity_record = us_aca_fpl_fill_propensity(result)
-    if "stable_tax_unit_draw" in result.columns:
-        base_draws = pd.to_numeric(result["stable_tax_unit_draw"], errors="coerce")
-        if base_draws.isna().any() or not np.isfinite(base_draws.to_numpy()).all():
-            raise RuntimeError(
-                "ACA source tax_unit stable_tax_unit_draw contains null or non-finite values."
-            )
-        base_draws = base_draws.clip(lower=0.0, upper=1.0)
-    else:
-        keys = (
-            result["tax_unit_id"]
-            if "tax_unit_id" in result.columns
-            else pd.Series(result.index, index=result.index)
-        )
-        base_draws = pd.Series(
-            stable_identity_uniforms(
-                keys,
-                seed=int(seed),
-                salt="aca:takes_up_aca_if_eligible",
-            ),
-            index=result.index,
-            dtype=float,
-        )
-        result["stable_tax_unit_draw"] = base_draws
-
-    result["aca_fpl_propensity"] = propensity
-    result["aca_fill_draw"] = base_draws.to_numpy(dtype=np.float64) / propensity
-    return result, propensity_record
-
-
 def _with_aca_marketplace_source_outputs(
     frame: Frame,
     target_specs: tuple,
@@ -5438,12 +5401,6 @@ def _with_aca_marketplace_source_outputs(
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
     )
-    propensity_record: dict[str, object] | None = None
-    if {"is_aca_ptc_eligible", "tax_unit_weight"}.issubset(aca_tax_unit.columns):
-        aca_tax_unit, propensity_record = _with_aca_fpl_fill_draws(
-            aca_tax_unit,
-            seed=seed,
-        )
     tables = {
         "cps_person": _aca_source_person_table(frame),
         "tax_unit": aca_tax_unit,
@@ -5480,11 +5437,21 @@ def _with_aca_marketplace_source_outputs(
             "assigned_aca_ptc",
         }
         if required_diag_cols.issubset(source_output.columns):
+            state_aptc_targets = target_tables.get(US_ACA_APTC_TARGET_TABLE)
             diagnostics = us_aca_take_up_diagnostics(
                 source_output,
-                state_targets=target_tables.get(US_ACA_APTC_TARGET_TABLE),
+                state_targets=state_aptc_targets,
             )
-            if propensity_record is not None:
+            if "aca_fpl_band" in source_output.columns:
+                _, propensity_record = us_aca_fpl_fill_propensity(
+                    source_output,
+                    anchor_column=(
+                        US_ACA_REPORTED_SUBSIDIZED_ANCHOR
+                        if US_ACA_REPORTED_SUBSIDIZED_ANCHOR in source_output.columns
+                        else None
+                    ),
+                    state_targets=state_aptc_targets,
+                )
                 diagnostics["fpl_propensity"] = propensity_record
             diagnostics_out.clear()
             diagnostics_out.update(diagnostics)
@@ -15228,6 +15195,18 @@ def _build_manifests(
             ),
             **(
                 {
+                    "us_aca_take_up": _artifact_entry(
+                        "us_aca_take_up.json",
+                        _sha256(release_dir / "us_aca_take_up.json"),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / "us_aca_take_up.json").exists()
+                else {}
+            ),
+            **(
+                {
                     "us_ssi_social_security_holdout": _artifact_entry(
                         "us_ssi_social_security_holdout.json",
                         _sha256(release_dir / "us_ssi_social_security_holdout.json"),
@@ -16061,6 +16040,9 @@ US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
         "build_metadata", "non_row_level", _AGGREGATE_ROWS
     ),
     US_STORED_INPUTS_EVIDENCE_KEY: _StagedResultFile("validation_summary"),
+    "us_aca_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
     "us_medicaid_take_up": _StagedResultFile(
         "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
     ),
@@ -17928,6 +17910,7 @@ US_CERTIFICATION_OUTPUT_FILES = (
     "us_population_structure_holdout.json",
     "us_source_coverage.json",
     "us_take_up_participation.json",
+    "us_aca_take_up.json",
     "us_medicaid_take_up.json",
     "us_snap_state_take_up.json",
     "build_manifest.json",

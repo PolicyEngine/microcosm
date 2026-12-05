@@ -3948,27 +3948,38 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4125}
+    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4227}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     record_sets = {}
     for spec in soi:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2295,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2397,
         "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1320,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
     assert {spec.metadata["ledger_geography_level"] for spec in soi} == {"state"}
     assert {spec.name for spec in state_specs} <= set(full_by_name)
     # The compiler drops the district file's SALT and premium-tax-credit facts
-    # read from the wrong IRS column (microcosm#1038) and drops stale TY2022
-    # Historic Table 2 SOI PTC rows superseded by CMS 2024 OEP annualized APTC
-    # outlays (decision d3800, microcosm#168/#232), so `totals` keeps zero
-    # stale SOI PTC rows and `full` keeps 29,722 SOI specs.
+    # read from the wrong IRS column (microcosm#1038), so `totals` keeps only
+    # the 51 states' Historic Table 2 premium-tax-credit rows, returns and
+    # amounts, and `full` 29,824 SOI specs. With no such district rows left,
+    # the crosswalk no longer copies those Historic Table 2 rows to the nine
+    # at-large districts (each copy repeated its state row).
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
-    assert len(totals_soi) == 0
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 29_722
+    assert len(totals_soi) == 102
+    assert {spec.metadata["ledger_geography_level"] for spec in totals_soi} == {"state"}
+    assert {spec.metadata["source_measure_id"] for spec in totals_soi} == {
+        "premium_tax_credit_returns",
+        "premium_tax_credit_amount",
+    }
+    assert not [
+        spec.name
+        for spec in totals_soi
+        if ".congressional_district_" in spec.metadata["ledger_layout_record_set_id"]
+    ]
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 29_824
 
     assert not [
         spec

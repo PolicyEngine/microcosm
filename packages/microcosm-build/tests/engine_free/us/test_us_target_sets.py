@@ -44,15 +44,15 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 
 #: Each surface on the pinned 41b2fb2 feed: (count, TargetRegistry.version).
 PINNED_NATIONAL = {
-    "full": (31_697, "e9bc344515bd"),
-    "national_state": (6_051, "911482732506"),
+    "full": (31_697, "4df6b4c2b982"),
+    "national_state": (6_051, "3158ca832ba8"),
 }
 PINNED_LOCAL = {
-    "state": (4_278, "fc976e6d309e"),
-    "totals": (153, "e42ef75cf17f"),
-    "full": (29_875, "b1b4919caec4"),
-    "state_cd": (26_323, "72f87b05bd89"),
-    "state_county": (4_278, "fc976e6d309e"),
+    "state": (4_380, "0ee16ca42be5"),
+    "totals": (255, "c6a0f757c0bc"),
+    "full": (29_977, "b6c71f2e8505"),
+    "state_cd": (26_425, "e0bb302e3add"),
+    "state_county": (4_380, "0ee16ca42be5"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -61,7 +61,7 @@ PINNED_LOCAL = {
 #: rows, and the 324 district rows of the Historic Table 2 record set.
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
-    ("irs_soi", "country"): 439,
+    ("irs_soi", "country"): 441,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
@@ -106,7 +106,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (4_765, "ed3ab0473151")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (4_867, "69b952ef181f")
 
 
 def _load_tool(name: str):
@@ -473,6 +473,35 @@ def pinned_compile(local_tool):
     return feed, registry
 
 
+@pytest.fixture(scope="module")
+def pinned_national_compile():
+    from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+    from microcosm.build.us_runtime import (
+        default_congressional_district_vintage_crosswalk_path,
+        load_congressional_district_vintage_crosswalk,
+    )
+    from microcosm.build.us_runtime.fiscal_targets import (
+        compile_us_fiscal_target_registry,
+    )
+    from microcosm.build.us_runtime.medicaid_take_up import (
+        apply_us_medicaid_enrollment_substitutions,
+    )
+
+    feed = _pinned_feed()
+    facts = load_ledger_consumer_artifact(feed).facts
+    crosswalk = load_congressional_district_vintage_crosswalk(
+        default_congressional_district_vintage_crosswalk_path()
+    )
+    registry = compile_us_fiscal_target_registry(
+        facts,
+        target_period=2024,
+        age_targets=True,
+        congressional_district_vintage_crosswalk=crosswalk,
+    )
+    registry, _substitutions = apply_us_medicaid_enrollment_substitutions(registry)
+    return feed, registry
+
+
 def test_pinned_feed_levels_are_the_target_loss_levels(pinned_compile) -> None:
     """Every compiled target has the level the target-loss rows read
     (``target_loss_weights.target_geography_level``, microcosm#1729), and it
@@ -505,9 +534,9 @@ def test_pinned_feed_levels_are_the_target_loss_levels(pinned_compile) -> None:
 
 
 def test_pinned_feed_national_surfaces_are_unchanged(
-    pinned_compile, national_tool
+    pinned_national_compile, national_tool
 ) -> None:
-    _feed, registry = pinned_compile
+    _feed, registry = pinned_national_compile
     assert len(registry.specs) == PINNED_NATIONAL["full"][0]
 
     for mode, (count, version) in PINNED_NATIONAL.items():

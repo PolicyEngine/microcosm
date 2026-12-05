@@ -11,7 +11,10 @@ from microcosm.build.spec_engine.identity_contracts import (
     resolve_seed_site_bindings,
 )
 from microcosm.build.spec_engine.model import SeedSiteOwnerKind
-from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+from microcosm.build.spec_engine.seeds import (
+    LEGACY_V1_1_PROTOCOL,
+    LEGACY_V1_PROTOCOL,
+)
 from microcosm.build.us_runtime.h5_io import US_STACKED_POOL_OPERATOR_ORDER
 from microcosm.build.us_runtime.multispine_pool import (
     POOL_DERIVE_OPERATOR_ORDER,
@@ -41,10 +44,15 @@ def identity_documents() -> tuple[dict[str, object], list[dict[str, object]]]:
     return build_spine(), sources["stages"]
 
 
-def _resolve(spine: Mapping[str, object], source_stages: list[dict[str, object]]):
+def _resolve(
+    spine: Mapping[str, object],
+    source_stages: list[dict[str, object]],
+    *,
+    protocol=LEGACY_V1_1_PROTOCOL,
+):
     return resolve_seed_site_bindings(
         spine,
-        protocol=LEGACY_V1_PROTOCOL,
+        protocol=protocol,
         source_stage_ids=frozenset(str(row["stage"]) for row in source_stages),
         producer_node_ids=frozenset(
             {
@@ -118,15 +126,15 @@ def test_identity_contract_objects_are_closed_world(
         load_schema_registry().validate(mutated, "spine.schema.json")
 
 
-def test_all_53_seed_sites_resolve_to_typed_real_owners(
+def test_all_52_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
     identity_documents: tuple[dict[str, object], list[dict[str, object]]],
 ) -> None:
     spine, source_stages = identity_documents
     bindings = _resolve(spine, source_stages)
 
-    assert len(bindings) == len(LEGACY_V1_PROTOCOL.sites) == 52
+    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 52
     assert [binding.site for binding in bindings] == [
-        site.id for site in LEGACY_V1_PROTOCOL.sites
+        site.id for site in LEGACY_V1_1_PROTOCOL.sites
     ]
     by_site = {binding.site: binding for binding in bindings}
     assert len(by_site["acs_qrf_fit_draw"].owners) == 20
@@ -163,7 +171,7 @@ def test_missing_duplicate_unknown_site_or_dangling_owner_is_refused(
 
     unknown = copy.deepcopy(spine)
     unknown["seed_site_bindings"][0]["site"] = "unknown_site"
-    with pytest.raises(IdentityContractError, match="unknown legacy-v1 seed site"):
+    with pytest.raises(IdentityContractError, match="unknown legacy-v1.1 seed site"):
         _resolve(unknown, source_stages)
 
     dangling = copy.deepcopy(spine)
@@ -181,3 +189,21 @@ def test_pipeline_contract_and_seed_bindings_are_all_or_nothing(
         del mutated[field]
         with pytest.raises(IdentityContractError, match="declared together"):
             _resolve(mutated, source_stages)
+
+
+def test_historical_legacy_v1_spine_with_joint_calibration_site_still_resolves(
+    identity_documents: tuple[dict[str, object], list[dict[str, object]]],
+) -> None:
+    spine, source_stages = identity_documents
+    historical = copy.deepcopy(spine)
+    historical["seed_site_bindings"].append(
+        {
+            "site": "source_joint_count_calibration",
+            "owners": [{"kind": "source_stage", "id": "aca_marketplace_inputs"}],
+        }
+    )
+    bindings = _resolve(historical, source_stages, protocol=LEGACY_V1_PROTOCOL)
+    assert len(bindings) == len(LEGACY_V1_PROTOCOL.sites) == 53
+    assert {binding.site for binding in bindings} == {
+        site.id for site in LEGACY_V1_PROTOCOL.sites
+    }

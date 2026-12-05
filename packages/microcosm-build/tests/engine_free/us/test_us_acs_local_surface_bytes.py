@@ -62,60 +62,60 @@ GEOGRAPHIES = ("state", "cd")
 #: population rows' matrix on the supporting household table.
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
-        "targets": 30_362,
+        "targets": 30_464,
         "target_registry_sha256": (
-            "00f58935dc843eefe623de007e5fafe70383f6bd23d6f30e47cc18a4c375a654"
+            "d568f29827f8c24a07021628c747c4437b212984be9e82ff93cbebc1ec4ecb69"
         ),
         "target_roles_sha256": (
-            "8c87d05ff3feee23972882a631fcba84d2e4bd93b643387b688829c93f4c5d66"
+            "a55d88c7c2b747e7321de6cdae4671dfcb29b3ee5c97587d7983ac888652743a"
         ),
         "receipts_sha256": (
-            "282de4df35791ce268fc8c725952c35cd8a5d3a335b5572e8f5902c361d7bc52"
+            "f102782cd2fcfdd896a91bbb163ab1a5120cf06e008aade657cb2b54b4b1eddb"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state": {
-        "targets": 4_765,
+        "targets": 4_867,
         "target_registry_sha256": (
-            "1b81219269eff8694758d1fc5977ed9b51bd68bc547459821a95f404e2dabc2d"
+            "0157f2b653e51147b8e1b1fc364b0616d1198665718426384349c37cea8a0e4c"
         ),
         "target_roles_sha256": (
-            "e3b9981737e18e8dd7986604adad97303e8db0f1ffda67cb4d81ec968d3902b5"
+            "929b1b27b62f57c492829b51dd9c0e72a21b470b32345f0475a545f7d76de28d"
         ),
         "receipts_sha256": (
-            "b1d6f133912086f3b83446e71edf6df83839fd057b1fdbe1c65ccd298c54aac3"
+            "c5f148b6b2f72745dd1c3d470b88743f5acf9c5cc07c10fedeef6c6831f31afc"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state_cd": {
-        "targets": 26_810,
+        "targets": 26_912,
         "target_registry_sha256": (
-            "70e216b7a4216df4f6bcc1ce1221ea723d0cd4b15da408756b1cc9be688b4803"
+            "fad3ddf61915407fe187d9c739bd379d17c804347dc446e85f3e0303e8518bf3"
         ),
         "target_roles_sha256": (
-            "688a1ce0e1023c9ff35d4a1b2c4623abbdfe282e94b3e45b05b90b04bfb6f62a"
+            "ffa9c4c964ea84385f0bfe5ef3c1053937897bfcecff941315d0a61f0ab0cca4"
         ),
         "receipts_sha256": (
-            "57f03f456a163ae31d08f285d21c58e8cd256a33e0f01634f54bf07c48d985d3"
+            "9c67654cd7c8ab53b68969bf7ea30134871a1407af37d87ae3b2067294efed7f"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "totals": {
-        "targets": 640,
+        "targets": 742,
         "target_registry_sha256": (
-            "ba80e641b615c18b3872d4bff4e19a36f0267292cdd94a4556456aa5677572f5"
+            "07a69bf412892b2e5e73868a6d49886c0077c875b07cce293bc742745d858d16"
         ),
         "target_roles_sha256": (
-            "7e7f7e8a6d96608bf97ff37d6c4c200d3ff86009e4d4812d1e7300442c0fddda"
+            "c1d5eca2710f97a073c111273b78d2d9e0f58777314b1bd74eb8dd95410a686e"
         ),
         "receipts_sha256": (
-            "339c45b756289195a49b80c81d8202189cb003616fd7d6fed560a3a37c82cea8"
+            "7195a0a24ce81a4f63d680781d9fbdc2b3f4a50c9d2b3fe1e16e9f4eff66e3e9"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"

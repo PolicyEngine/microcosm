@@ -20,6 +20,7 @@ from microcosm.build.us_runtime.puf_aggregate_records import (
 )
 from microcosm.build.us_runtime.source_runtime import (
     aggregate_us_person_to_tax_unit_from_manifest,
+    assign_us_binary_from_rate_from_manifest,
     calibrate_us_binary_assignment_from_manifest,
     calibrate_us_binary_assignment_joint_targets_from_manifest,
     derive_us_child_support_from_manifest,
@@ -36,6 +37,7 @@ from microcosm.build.us_runtime.source_runtime import (
     impute_us_other_health_insurance_to_puf_support_from_manifest,
     impute_us_prior_year_income_to_puf_support_from_manifest,
     impute_us_weeks_unemployed_to_puf_support_from_manifest,
+    prepare_us_aca_fpl_fill_draws_from_manifest,
     us_source_operation_handlers,
 )
 
@@ -234,7 +236,7 @@ def _make_aca_tax_units() -> pd.DataFrame:
             "tax_unit_weight": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
             "household_weight": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
             "stable_tax_unit_draw": [0.90, 0.95, 0.10, 0.20, 0.80, 0.30],
-            "aca_fill_draw": [0.90, 0.95, 0.10, 0.20, 0.80, 0.30],
+            "aca_magi_fraction": [1.25, 1.25, 1.25, 1.25, 1.25, 1.25],
             "aca_take_up_rate": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             "is_aca_ptc_eligible": [True, True, True, True, True, True],
             "health_insurance_premiums_without_medicare_part_b": [
@@ -507,7 +509,7 @@ def test_us_aca_take_up_manifest_prefix_aggregates_assigns_and_calibrates() -> N
 
 def test_us_aca_take_up_assignment_is_seed_stable_without_draw_column() -> None:
     stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
-    tax_units = _make_aca_tax_units().drop(columns=["aca_fill_draw"])
+    tax_units = _make_aca_tax_units().drop(columns=["stable_tax_unit_draw"])
     tax_units["aca_take_up_rate"] = 0.5
 
     first = run_source_stage(
@@ -618,7 +620,7 @@ def test_us_aca_take_up_calibration_can_remove_non_anchor_assignments() -> None:
 def test_us_aca_take_up_calibration_respects_eligibility_domain() -> None:
     stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
     tax_units = _make_aca_tax_units()
-    tax_units["aca_fill_draw"] = [0.01, 0.95, 0.10, 0.20, 0.80, 0.30]
+    tax_units["stable_tax_unit_draw"] = [0.01, 0.95, 0.10, 0.20, 0.80, 0.30]
     tax_units["is_aca_ptc_eligible"] = [False, True, True, True, True, True]
     targets = pd.DataFrame({"state_fips": ["01", "02"], "target": [2.0, 1.0]})
 
@@ -646,7 +648,7 @@ def test_us_aca_take_up_calibration_uses_declared_weights() -> None:
     stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
     tax_units = _make_aca_tax_units()
     tax_units["tax_unit_weight"] = [3.0, 1.0, 2.0, 1.0, 5.0, 2.0]
-    tax_units["aca_fill_draw"] = [0.99, 0.95, 0.10, 0.20, 0.80, 0.30]
+    tax_units["stable_tax_unit_draw"] = [0.99, 0.95, 0.10, 0.20, 0.80, 0.30]
     targets = pd.DataFrame({"state_fips": ["01", "02"], "target": [3.0, 2.0]})
 
     result = run_source_stage(
@@ -673,17 +675,20 @@ def test_us_aca_take_up_calibration_uses_declared_weights() -> None:
 def test_us_aca_take_up_calibration_uses_aca_fill_draw_and_ignores_soi_ptc_tables() -> (
     None
 ):
-    """Decision d3800: aca_marketplace_inputs calibrates strictly to CMS OEP
-    APTC recipient counts in propensity-adjusted ``aca_fill_draw`` order
-    (unclipped ``u / propensity``) without overriding CMS calibration with
-    stale IRS SOI PTC return/amount tables."""
+    """Decision d3800: aca_marketplace_inputs prepares propensity-adjusted
+    ``aca_fill_draw`` from CMS 2024 OEP FPL bands inside the stage and
+    calibrates strictly to CMS OEP APTC recipient counts without overriding CMS
+    calibration with stale IRS SOI PTC return/amount tables."""
     stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
     people = _make_aca_people()
     people["reported_has_subsidized_marketplace_health_coverage_at_interview"] = False
     tax_units = _make_aca_tax_units()
-    # Unclipped aca_fill_draw > 1.0 (e.g. u=0.5 / propensity=0.2 = 2.5) must
-    # preserve strict ordering during state count calibration.
-    tax_units["aca_fill_draw"] = [3.0, 1.2, 2.5, 0.4, 2.0, 1.5]
+    # State 01 (AL, non-expansion): units 10 & 40 (125% FPL, ~60% share) beat
+    # units 20 & 30 (450% FPL, ~1.7% share) despite higher raw draws.
+    # State 02 (AK, expansion): unit 60 (350% FPL, ~19.3% share, draw=0.20)
+    # beats unit 50 (450% FPL, ~7.8% share, draw=0.10) because 0.20/0.193 < 0.10/0.078.
+    tax_units["aca_magi_fraction"] = [1.25, 4.50, 4.50, 1.25, 4.50, 3.50]
+    tax_units["stable_tax_unit_draw"] = [0.60, 0.15, 0.10, 0.50, 0.10, 0.20]
     cms_targets = pd.DataFrame({"state_fips": ["01", "02"], "target": [2.0, 1.0]})
     soi_return_targets = pd.DataFrame(
         {"state_fips": ["01", "02"], "target": [1.0, 1.0]}
@@ -707,16 +712,142 @@ def test_us_aca_take_up_calibration_uses_aca_fill_draw_and_ignores_soi_ptc_table
     )
 
     assigned = result.set_index("tax_unit_id")["takes_up_aca_if_eligible"]
-    # State 01 picks lowest aca_fill_draw units (40: 0.4, 20: 1.2);
-    # State 02 picks lowest aca_fill_draw unit (60: 1.5); SOI tables ignored.
     assert assigned.to_dict() == {
-        10: False,
-        20: True,
+        10: True,
+        20: False,
         30: False,
         40: True,
         50: False,
         60: True,
     }
+
+
+def test_us_aca_bronze_calibration_restricts_domain_to_selected_takers() -> None:
+    """P2-1 regression: when propensity-adjusted ACA selection picks unit 10
+    while raw stable_tax_unit_draw ranks non-taker unit 20 lower, Bronze
+    calibration must spend its target slot on taker unit 10, not non-taker 20."""
+    stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
+    people = pd.DataFrame(
+        {
+            "person_id": [1, 2],
+            "tax_unit_id": [10, 20],
+            "has_marketplace_health_coverage_at_interview": [False, False],
+            "reported_has_subsidized_marketplace_health_coverage_at_interview": [
+                False,
+                False,
+            ],
+        }
+    )
+    tax_units = pd.DataFrame(
+        {
+            "tax_unit_id": [10, 20],
+            "state_fips": ["01", "01"],
+            "tax_unit_weight": [1.0, 1.0],
+            "household_weight": [1.0, 1.0],
+            # Unit 10 (125% FPL, raw draw 0.60) wins ACA take-up;
+            # Unit 20 (450% FPL, raw draw 0.10) has lower raw draw AND positive
+            # potential PTC, so an unrestricted domain would misassign Bronze to 20.
+            "stable_tax_unit_draw": [0.60, 0.10],
+            "aca_magi_fraction": [1.25, 4.50],
+            "aca_take_up_rate": [0.0, 0.0],
+            "is_aca_ptc_eligible": [True, True],
+            "health_insurance_premiums_without_medicare_part_b": [500.0, 500.0],
+            "assigned_aca_ptc": [500.0, 500.0],
+            "weighted_assigned_aca_ptc": [500.0, 500.0],
+            "slcsp": [1000.0, 1000.0],
+        }
+    )
+    result = run_source_stage(
+        stage,
+        tables={
+            "cps_person": people,
+            "tax_unit": tax_units,
+            "cms_aca_aptc_recipients_by_state": pd.DataFrame(
+                {"state_fips": ["01"], "target": [1.0]}
+            ),
+            "cms_aca_bronze_aptc_consumers_by_state": pd.DataFrame(
+                {"state_fips": ["01"], "target": [1.0]}
+            ),
+        },
+        operation_handlers=us_source_operation_handlers(),
+        config=SourceRuntimeConfig(seed=42, target_year=2024),
+    ).set_index("tax_unit_id")
+
+    assert bool(result.loc[10, "takes_up_aca_if_eligible"]) is True
+    assert bool(result.loc[20, "takes_up_aca_if_eligible"]) is False
+    assert float(result.loc[10, "selected_marketplace_plan_benchmark_ratio"]) < 1.0
+    assert float(result.loc[20, "selected_marketplace_plan_benchmark_ratio"]) == 1.0
+
+
+def test_us_aca_require_draw_refuses_unprepared_bare_operations() -> None:
+    """P2-4 regression: assign_binary_from_rate and calibrate_binary_assignment
+    with require_draw=true must refuse missing aca_fill_draw instead of silently
+    synthesizing an unadjusted uniform draw."""
+    tax_units = _make_aca_tax_units()
+    assign_op = SourceOperationSpec.from_mapping(
+        {
+            "kind": "assign_binary_from_rate",
+            "output": "takes_up_aca_if_eligible",
+            "draw": "aca_fill_draw",
+            "require_draw": True,
+            "rate_key": "aca",
+            "rate_column": "aca_take_up_rate",
+            "eligibility": "is_aca_ptc_eligible",
+        }
+    )
+    with pytest.raises(SourceRuntimeError, match="require_draw=true"):
+        assign_us_binary_from_rate_from_manifest(
+            tax_units,
+            assign_op,
+            context=SourceRuntimeContext(
+                config=SourceRuntimeConfig(seed=42), tables={}
+            ),
+        )
+
+    cal_op = SourceOperationSpec.from_mapping(
+        {
+            "kind": "calibrate_binary_assignment",
+            "variable": "takes_up_aca_if_eligible",
+            "targets": ["cms_aca_aptc_recipients_by_state"],
+            "domain": "is_aca_ptc_eligible",
+            "weight": "tax_unit_weight",
+            "draw": "aca_fill_draw",
+            "require_draw": True,
+        }
+    )
+    tax_units_with_flag = tax_units.assign(takes_up_aca_if_eligible=False)
+    with pytest.raises(SourceRuntimeError, match="require_draw=true"):
+        calibrate_us_binary_assignment_from_manifest(
+            tax_units_with_flag,
+            cal_op,
+            context=SourceRuntimeContext(
+                config=SourceRuntimeConfig(seed=42),
+                tables={"cms_aca_aptc_recipients_by_state": _make_aca_state_targets()},
+            ),
+        )
+
+    prep_op = SourceOperationSpec.from_mapping(
+        {
+            "kind": "prepare_aca_fpl_fill_draws",
+            "output": "aca_fill_draw",
+            "propensity_output": "aca_fpl_propensity",
+            "base_draw": "stable_tax_unit_draw",
+            "fpl_column": "aca_magi_fraction",
+            "fpl_band_output": "aca_fpl_band",
+            "eligibility": "is_aca_ptc_eligible",
+            "weight": "tax_unit_weight",
+            "state_column": "state_fips",
+            "fpl_bands_asset": "microcosm.build.us/cms_aca_oep_2024_fpl_bands.json",
+        }
+    )
+    with pytest.raises(SourceRuntimeError, match="aca_magi_fraction"):
+        prepare_us_aca_fpl_fill_draws_from_manifest(
+            tax_units.drop(columns=["aca_magi_fraction"]),
+            prep_op,
+            context=SourceRuntimeContext(
+                config=SourceRuntimeConfig(seed=42), tables={}
+            ),
+        )
 
 
 def test_us_joint_binary_calibration_matches_count_and_amount_targets() -> None:

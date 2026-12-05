@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: c36f24446ee1e6f0bea321a48c152f5f2297e2234cf58a3261720143acf10f1d
+  sha256: 857845e9dbbfc701f17c6f28ba2ad1356cb69b99bb8fdcc0605c1d77f1d480c0
 stage_manifest:
   version: 1
   country: us
@@ -3093,9 +3093,23 @@ stages:
     - has_marketplace_health_coverage_at_interview
     - reported_has_subsidized_marketplace_health_coverage_at_interview
     operation: any
+  - kind: prepare_aca_fpl_fill_draws
+    output: aca_fill_draw
+    propensity_output: aca_fpl_propensity
+    base_draw: stable_tax_unit_draw
+    fpl_column: aca_magi_fraction
+    fpl_band_output: aca_fpl_band
+    eligibility: is_aca_ptc_eligible
+    weight: tax_unit_weight
+    state_column: state_fips
+    anchor_column: reported_has_subsidized_marketplace_health_coverage_at_interview
+    targets:
+    - cms_aca_aptc_recipients_by_state
+    fpl_bands_asset: microcosm.build.us/cms_aca_oep_2024_fpl_bands.json
   - kind: assign_binary_from_rate
     output: takes_up_aca_if_eligible
     draw: aca_fill_draw
+    require_draw: true
     rate_key: aca
     rate_column: aca_take_up_rate
     eligibility: is_aca_ptc_eligible
@@ -3110,6 +3124,7 @@ stages:
     domain: is_aca_ptc_eligible
     weight: tax_unit_weight
     draw: aca_fill_draw
+    require_draw: true
   - kind: compute_ratio
     output: selected_marketplace_plan_benchmark_ratio
     numerator:
@@ -3126,7 +3141,7 @@ stages:
     variable: selected_marketplace_plan_benchmark_ratio < 1.0
     targets:
     - cms_aca_bronze_aptc_consumers_by_state
-    domain: assigned_aca_ptc > 0
+    domain: takes_up_aca_if_eligible and assigned_aca_ptc > 0
     weight: tax_unit_weight
     draw: stable_tax_unit_draw
   outputs:

@@ -11805,7 +11805,7 @@ def test_aca_source_runtime_refreshes_degenerate_release_inputs(monkeypatch) -> 
             [400.0, 1200.0]
         ),
         "assigned_aca_ptc": np.asarray([0.0, 0.0]),
-        "aca_ptc": np.asarray([100.0, 0.0]),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 0.0]),
         "aca_magi_fraction": np.asarray([1.25, 2.0]),
         "slcsp": np.asarray([1000.0, 1000.0]),
     }
@@ -11929,7 +11929,7 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
     # - unit 10: unsubsidized Marketplace (NOW_MRK=1, NOW_MRKS=2), high draw 0.90 -> NOT anchored, False
     # - unit 20: no Marketplace (NOW_MRK=2, NOW_MRKS=2), low draw 0.05 -> filled by draw, True
     # - unit 30: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), high draw 0.95 -> anchored, True!
-    # - unit 40: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), ineligible (aca_ptc=0) -> stays False!
+    # - unit 40: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), ineligible (aca_ptc_before_filing_gate=0) -> stays False!
     person = pd.DataFrame(
         {
             "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
@@ -12001,7 +12001,7 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
         "health_insurance_premiums_without_medicare_part_b": np.asarray(
             [400.0, 500.0, 600.0, 700.0]
         ),
-        "aca_ptc": np.asarray([100.0, 150.0, 200.0, 0.0]),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 150.0, 200.0, 0.0]),
         "aca_magi_fraction": np.asarray([1.5, 1.5, 1.5, 1.5]),
         "slcsp": np.asarray([1000.0, 1000.0, 1000.0, 1000.0]),
     }
@@ -12062,7 +12062,7 @@ def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
     )
     joint_values = {
         **values,
-        "aca_ptc": np.asarray([100.0, 500.0, 200.0, 0.0]),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 500.0, 200.0, 0.0]),
     }
 
     def fake_joint_calculate_array(simulation, variable, *, map_to=None):
@@ -12159,14 +12159,14 @@ def test_aca_source_runtime_applies_cms_fpl_propensity_and_diagnostics(
     tax_values = {
         10: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 6000.0,
+            "aca_ptc_before_filing_gate": 6000.0,
             "aca_magi_fraction": 1.25,
             "health_insurance_premiums_without_medicare_part_b": 100.0,
             "slcsp": 6000.0,
         },
         20: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 1500.0,
+            "aca_ptc_before_filing_gate": 1500.0,
             "aca_magi_fraction": 4.50,
             "health_insurance_premiums_without_medicare_part_b": 4000.0,
             "slcsp": 6000.0,
@@ -12290,21 +12290,21 @@ def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> N
     tax_values = {
         10: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 100.0,
+            "aca_ptc_before_filing_gate": 100.0,
             "aca_magi_fraction": 1.25,
             "health_insurance_premiums_without_medicare_part_b": 400.0,
             "slcsp": 1000.0,
         },
         20: {
             "is_aca_ptc_eligible": 0.0,
-            "aca_ptc": 200.0,
+            "aca_ptc_before_filing_gate": 200.0,
             "aca_magi_fraction": 2.25,
             "health_insurance_premiums_without_medicare_part_b": 500.0,
             "slcsp": 1100.0,
         },
         30: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 300.0,
+            "aca_ptc_before_filing_gate": 300.0,
             "aca_magi_fraction": 3.25,
             "health_insurance_premiums_without_medicare_part_b": 600.0,
             "slcsp": 1200.0,
@@ -12612,6 +12612,42 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
             "source_record_id": "cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
         }
     ]
+
+
+def test_aca_source_target_tables_refuse_duplicate_state_targets() -> None:
+    builder = _load_builder_module()
+
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2023.state_marketplace.ca.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=90.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=100.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="received duplicate state target"):
+        builder._aca_source_target_tables(specs)
 
 
 def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
@@ -14867,6 +14903,56 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
+    assert failures == []
+
+
+def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
+    monkeypatch, tmp_path
+) -> None:
+    from microcosm.data.contract import (
+        _check_local_artifact_hashes,
+        _check_release_manifest,
+    )
+
+    builder = _load_builder_module()
+    assert "us_aca_take_up" in builder.US_STAGING_RESULT_FILES
+    assert "us_aca_take_up.json" in builder.US_CERTIFICATION_OUTPUT_FILES
+
+    # When us_aca_take_up.json is absent (e.g. legacy build record without
+    # take_up.aca), _build_manifests succeeds and omits the artifact cleanly.
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path / "without_aca", coverage={}
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
+    )
+    manifest_without = json.loads((release_dir / "release_manifest.json").read_text())
+    assert "us_aca_take_up" not in manifest_without["artifacts"]
+
+    # When us_aca_take_up.json is written during certification, _build_manifests
+    # pins its SHA-256 and contract/publication helpers recognize it.
+    release_id2, release_dir2, artifact_root2 = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path / "with_aca", coverage={}
+    )
+    aca_path = release_dir2 / "us_aca_take_up.json"
+    aca_path.write_text(
+        '{"schema_version": 1, "variable": "takes_up_aca_if_eligible"}\n'
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id2, release_dir2, artifact_root2)
+    )
+    manifest_with = json.loads((release_dir2 / "release_manifest.json").read_text())
+    assert manifest_with["artifacts"]["us_aca_take_up"] == {
+        "kind": "diagnostics",
+        "path": "us_aca_take_up.json",
+        "repo_id": builder.REPO_ID,
+        "revision": release_id2,
+        "sha256": hashlib.sha256(aca_path.read_bytes()).hexdigest(),
+    }
+    assert "us_aca_take_up.json" in _declared_artifacts_in_build_directory(release_dir2)
+    failures: list[str] = []
+    _check_release_manifest(manifest_with, release_id2, failures)
+    _check_local_artifact_hashes(release_dir2, manifest_with, failures)
     assert failures == []
 
 

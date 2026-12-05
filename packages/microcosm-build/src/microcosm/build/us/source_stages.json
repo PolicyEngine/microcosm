@@ -3014,9 +3014,26 @@
           "operation": "any"
         },
         {
+          "kind": "prepare_aca_fpl_fill_draws",
+          "output": "aca_fill_draw",
+          "propensity_output": "aca_fpl_propensity",
+          "base_draw": "stable_tax_unit_draw",
+          "fpl_column": "aca_magi_fraction",
+          "fpl_band_output": "aca_fpl_band",
+          "eligibility": "is_aca_ptc_eligible",
+          "weight": "tax_unit_weight",
+          "state_column": "state_fips",
+          "anchor_column": "reported_has_subsidized_marketplace_health_coverage_at_interview",
+          "targets": [
+            "cms_aca_aptc_recipients_by_state"
+          ],
+          "fpl_bands_asset": "microcosm.build.us/cms_aca_oep_2024_fpl_bands.json"
+        },
+        {
           "kind": "assign_binary_from_rate",
           "output": "takes_up_aca_if_eligible",
           "draw": "aca_fill_draw",
+          "require_draw": true,
           "rate_key": "aca",
           "rate_column": "aca_take_up_rate",
           "eligibility": "is_aca_ptc_eligible",
@@ -3033,7 +3050,8 @@
           "preserve_true_anchor": "reported_has_subsidized_marketplace_health_coverage_at_interview",
           "domain": "is_aca_ptc_eligible",
           "weight": "tax_unit_weight",
-          "draw": "aca_fill_draw"
+          "draw": "aca_fill_draw",
+          "require_draw": true
         },
         {
           "kind": "compute_ratio",
@@ -3058,7 +3076,7 @@
           "targets": [
             "cms_aca_bronze_aptc_consumers_by_state"
           ],
-          "domain": "assigned_aca_ptc > 0",
+          "domain": "takes_up_aca_if_eligible and assigned_aca_ptc > 0",
           "weight": "tax_unit_weight",
           "draw": "stable_tax_unit_draw"
         }

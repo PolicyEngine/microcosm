@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from microcosm.build.source_manifest import SourceOperationSpec
@@ -14,6 +15,11 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
 )
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.us_runtime.aca_take_up import (
+    CMS_ACA_OEP_2024_FPL_BANDS_FILENAME,
+    classify_aca_fpl_band,
+    us_aca_fpl_fill_propensity,
+)
 from microcosm.build.us_runtime.adult_care import (
     derive_us_adult_care_from_manifest,
 )
@@ -196,10 +202,27 @@ _ACA_AGGREGATE_PERSON_TO_TAX_UNIT_PARAMETER_KEYS = frozenset(
     }
 )
 
+_PREPARE_ACA_FPL_FILL_DRAWS_PARAMETER_KEYS = frozenset(
+    {
+        "output",
+        "propensity_output",
+        "base_draw",
+        "fpl_column",
+        "fpl_band_output",
+        "eligibility",
+        "weight",
+        "state_column",
+        "anchor_column",
+        "targets",
+        "fpl_bands_asset",
+    }
+)
+
 _ASSIGN_BINARY_FROM_RATE_PARAMETER_KEYS = frozenset(
     {
         "output",
         "draw",
+        "require_draw",
         "rate_key",
         "rate_column",
         "eligibility",
@@ -218,6 +241,7 @@ _CALIBRATE_BINARY_ASSIGNMENT_PARAMETER_KEYS = frozenset(
         "group_by",
         "weight",
         "draw",
+        "require_draw",
     }
 )
 
@@ -300,6 +324,7 @@ def us_source_operation_handlers() -> Mapping[str, SourceOperationHandler]:
 
     return {
         "aggregate_person_to_tax_unit": aggregate_us_person_to_tax_unit_from_manifest,
+        "prepare_aca_fpl_fill_draws": prepare_us_aca_fpl_fill_draws_from_manifest,
         "assign_binary_from_rate": assign_us_binary_from_rate_from_manifest,
         "attribute_self_employed_health_premiums": (
             attribute_us_se_health_premiums_from_manifest
@@ -458,6 +483,118 @@ def aggregate_us_person_to_tax_unit_from_manifest(
     return result
 
 
+def prepare_us_aca_fpl_fill_draws_from_manifest(
+    frame: pd.DataFrame | None,
+    operation: SourceOperationSpec,
+    context: SourceRuntimeContext,
+) -> pd.DataFrame:
+    """Attach CMS 2024 OEP FPL-band propensity-adjusted fill draws (#168/#232).
+
+    Runs inside ``aca_marketplace_inputs`` after person-to-tax-unit anchor
+    aggregation so preserved ``NOW_MRKS == 1`` anchors are subtracted from each
+    state's CMS 2024 OEP FPL-band targets before computing unanchored fill
+    propensities and ``aca_fill_draw = stable_tax_unit_draw / aca_fpl_propensity``.
+    """
+
+    label = "US ACA FPL fill-draw preparation"
+    if operation.kind != "prepare_aca_fpl_fill_draws":
+        raise SourceRuntimeError(
+            f"{label} received unexpected operation {operation.kind!r}."
+        )
+    if frame is None:
+        raise SourceRuntimeError(f"{label} requires a current frame.")
+    params = operation.parameters
+    _reject_unexpected_parameters(
+        params,
+        allowed=_PREPARE_ACA_FPL_FILL_DRAWS_PARAMETER_KEYS,
+        label=label,
+    )
+    output = _required_string_param(params, "output", label=label)
+    propensity_output = _string_param_with_default(
+        params, "propensity_output", default="aca_fpl_propensity", label=label
+    )
+    base_draw = _string_param_with_default(
+        params, "base_draw", default="stable_tax_unit_draw", label=label
+    )
+    fpl_column = _string_param_with_default(
+        params, "fpl_column", default="aca_magi_fraction", label=label
+    )
+    fpl_band_output = _string_param_with_default(
+        params, "fpl_band_output", default="aca_fpl_band", label=label
+    )
+    eligibility = _string_param_with_default(
+        params, "eligibility", default="is_aca_ptc_eligible", label=label
+    )
+    weight = _string_param_with_default(
+        params, "weight", default="tax_unit_weight", label=label
+    )
+    state_column = _string_param_with_default(
+        params, "state_column", default="state_fips", label=label
+    )
+    anchor_column = params.get("anchor_column")
+    if anchor_column is not None and (
+        not isinstance(anchor_column, str) or not anchor_column
+    ):
+        raise SourceRuntimeError(f"{label} anchor_column must be a non-empty string.")
+    expected_asset = f"microcosm.build.us/{CMS_ACA_OEP_2024_FPL_BANDS_FILENAME}"
+    declared_asset = params.get("fpl_bands_asset")
+    if declared_asset is not None and declared_asset != expected_asset:
+        raise SourceRuntimeError(
+            f"{label} requires fpl_bands_asset={expected_asset!r}, got {declared_asset!r}."
+        )
+
+    result = frame.copy(deep=True)
+    _require_columns(
+        result, [state_column, eligibility, weight], label=f"{label} frame"
+    )
+    if fpl_band_output not in result.columns:
+        _require_columns(result, [fpl_column], label=f"{label} frame")
+        result[fpl_band_output] = classify_aca_fpl_band(result[fpl_column])
+
+    state_targets: pd.DataFrame | None = None
+    raw_targets = params.get("targets")
+    if raw_targets is not None:
+        target_names = _required_string_sequence_param(params, "targets", label=label)
+        try:
+            _, state_targets = _first_available_target_table(
+                target_names, context, label=label
+            )
+        except SourceRuntimeError:
+            state_targets = None
+
+    try:
+        propensity, _ = us_aca_fpl_fill_propensity(
+            result,
+            state_column=state_column,
+            fpl_band_column=fpl_band_output,
+            eligibility_column=eligibility,
+            weight_column=weight,
+            anchor_column=anchor_column if isinstance(anchor_column, str) else None,
+            state_targets=state_targets,
+        )
+    except ValueError as error:
+        raise SourceRuntimeError(str(error)) from error
+
+    if base_draw in result.columns:
+        base_draws = pd.to_numeric(result[base_draw], errors="coerce")
+        if base_draws.isna().any() or not np.isfinite(base_draws.to_numpy()).all():
+            raise SourceRuntimeError(
+                f"{label} base draw column {base_draw!r} contains null or non-finite values."
+            )
+        base_draws = base_draws.clip(lower=0.0, upper=1.0)
+    else:
+        base_draws = _stable_draws(
+            result,
+            seed=int(context.config.seed),
+            salt="aca:takes_up_aca_if_eligible",
+        )
+        result[base_draw] = base_draws
+
+    result[propensity_output] = propensity
+    result[output] = base_draws.to_numpy(dtype=np.float64) / propensity
+    return result
+
+
 def assign_us_binary_from_rate_from_manifest(
     frame: pd.DataFrame | None,
     operation: SourceOperationSpec,
@@ -494,6 +631,11 @@ def assign_us_binary_from_rate_from_manifest(
                 f"{label} draw column {draw_column!r} contains nulls."
             )
         draws = draws.clip(lower=0.0, upper=1.0)
+    elif bool(params.get("require_draw", False)):
+        raise SourceRuntimeError(
+            f"{label} requires precomputed draw column {draw_column!r} "
+            "(require_draw=true)."
+        )
     else:
         # The "aca:" salt prefix predates generic reuse of this handler and is
         # frozen: existing ACA releases are bit-reproducible against it.
@@ -578,6 +720,11 @@ def calibrate_us_binary_assignment_from_manifest(
     _require_columns(result, [weight_column], label=f"{label} frame")
     weights = pd.to_numeric(result[weight_column], errors="coerce").fillna(0.0)
     if draw_column not in result:
+        if bool(params.get("require_draw", False)):
+            raise SourceRuntimeError(
+                f"{label} requires precomputed draw column {draw_column!r} "
+                "(require_draw=true)."
+            )
         result[draw_column] = _stable_draws(
             result,
             seed=int(context.config.seed),
@@ -1375,17 +1522,31 @@ def _group_columns(
     )
 
 
-def _domain_mask(frame: pd.DataFrame, domain: object, *, label: str) -> pd.Series:
-    if domain is None:
-        return pd.Series(True, index=frame.index)
-    if isinstance(domain, str) and domain in frame.columns:
-        return frame[domain].fillna(False).astype(bool)
-    if isinstance(domain, str) and ">" in domain:
-        column, raw_threshold = [piece.strip() for piece in domain.split(">", 1)]
+def _domain_clause_mask(frame: pd.DataFrame, clause: str, *, label: str) -> pd.Series:
+    clause = clause.strip()
+    if clause in frame.columns:
+        return frame[clause].fillna(False).astype(bool)
+    if ">" in clause:
+        column, raw_threshold = [piece.strip() for piece in clause.split(">", 1)]
         if column in frame.columns:
             threshold = float(raw_threshold)
             return pd.to_numeric(frame[column], errors="coerce").fillna(0.0) > threshold
     raise SourceRuntimeError(
-        f"{label} domain must be a boolean column or a simple "
-        f"'column > number' expression, got {domain!r}."
+        f"{label} domain must be a boolean column, a simple 'column > number' "
+        f"expression, or an 'and'-conjunction thereof, got {clause!r}."
+    )
+
+
+def _domain_mask(frame: pd.DataFrame, domain: object, *, label: str) -> pd.Series:
+    if domain is None:
+        return pd.Series(True, index=frame.index)
+    if isinstance(domain, str):
+        clauses = domain.split(" and ")
+        mask = pd.Series(True, index=frame.index)
+        for clause in clauses:
+            mask &= _domain_clause_mask(frame, clause, label=label)
+        return mask
+    raise SourceRuntimeError(
+        f"{label} domain must be a boolean column, a simple 'column > number' "
+        f"expression, or an 'and'-conjunction thereof, got {domain!r}."
     )

@@ -372,6 +372,7 @@ def compile_us_fiscal_target_registry(
     age_targets: bool = False,
     allow_unaged_dollar_targets: bool = False,
     student_loan_targets: bool = False,
+    supersede_stale_soi_ptc_with_cms_aca: bool = True,
 ) -> TargetRegistry:
     """Resolve US fiscal targets from an external Ledger fact feed.
 
@@ -450,7 +451,8 @@ def compile_us_fiscal_target_registry(
         materialized_facts,
         target_period=target_period,
     )
-    registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
+    if supersede_stale_soi_ptc_with_cms_aca:
+        registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
     registry = _rebase_stale_soi_taxable_interest_distributions(
         registry,
         materialized_facts,
@@ -816,8 +818,8 @@ def _parse_source_period_year(value: object) -> int | None:
 def _derived_cms_aca_hierarchy(
     template_spec: TargetSpec,
     *,
-    category_suffix: str,
-    category_label: str,
+    category_suffix: str | None,
+    category_label: str | None,
     target_name: str,
     target_label: str,
     national: bool,
@@ -833,17 +835,176 @@ def _derived_cms_aca_hierarchy(
         if national
         else hierarchy.geography
     )
+    category = (
+        hierarchy.category
+        if category_suffix is None
+        else HierarchyCategory(
+            f"{hierarchy.provider.id}.{category_suffix}",
+            category_label or category_suffix,
+            hierarchy.provider.id,
+        )
+    )
     return CalibrationHierarchy(
         provider=hierarchy.provider,
-        category=HierarchyCategory(
-            f"{hierarchy.provider.id}.{category_suffix}",
-            category_label,
-            hierarchy.provider.id,
-        ),
+        category=category,
         geography=geography,
         dimensions=() if national else hierarchy.dimensions,
         target=HierarchyNode(target_name, target_label),
     )
+
+
+def _cms_aca_average_monthly_aptc_by_key(
+    facts: Iterable[object],
+    *,
+    target_period_key: tuple[int, int, str],
+) -> dict[tuple[str, str, str], tuple[float, str]]:
+    """Parse observed monthly USD ``average_monthly_aptc`` state facts strictly.
+
+    Missing (``None``) observations are skipped as incomplete pairs rather than
+    coerced to zero; non-null malformed, boolean, non-finite, negative,
+    non-USD, or non-mean operands fail loudly. Genuine ``0.0`` values remain
+    valid.
+    """
+    avg_monthly_by_key: dict[tuple[str, str, str], tuple[float, str]] = {}
+    for fact in facts:
+        if (
+            _source_name(fact) != "cms_aca"
+            or _measure_id(fact) != _CMS_ACA_AVERAGE_MONTHLY_APTC_MEASURE
+            or _geography_level(fact) != "state"
+            or not _not_after_target_period(_period_key(fact), target_period_key)
+        ):
+            continue
+        state_fips = _state_fips(fact)
+        source_record_id = _source_record_id(fact)
+        if not state_fips or not source_record_id:
+            continue
+        assertion = _str_at(fact, "assertion").strip().lower()
+        if assertion and assertion != "observation":
+            continue
+        unit = _str_at(fact, "observed_measure", "unit").strip().lower()
+        if unit and unit != "usd":
+            raise ValueError(
+                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must have "
+                f"USD unit, got {unit!r}."
+            )
+        aggregation_method = _str_at(fact, "aggregation", "method").strip().lower()
+        if aggregation_method and aggregation_method not in {"mean", "average"}:
+            raise ValueError(
+                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must have "
+                f"mean/average aggregation method, got {aggregation_method!r}."
+            )
+        raw_value = _at(fact, "value")
+        if raw_value is None:
+            continue
+        if isinstance(raw_value, bool):
+            raise ValueError(
+                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must be "
+                f"a numeric USD amount, got boolean {raw_value!r}."
+            )
+        avg_value = _parsed_value_or_none(fact)
+        if avg_value is None or not math.isfinite(avg_value) or avg_value < 0.0:
+            raise ValueError(
+                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must be "
+                f"finite and non-negative, got {raw_value!r}."
+            )
+        record_set_id = _cms_aca_record_set_id(
+            source_record_id,
+            _str_at(fact, "layout", "record_set_id"),
+        )
+        key = (record_set_id, str(_period_value(fact)), state_fips)
+        if key in avg_monthly_by_key and not math.isclose(
+            avg_monthly_by_key[key][0], avg_value, rel_tol=1e-12, abs_tol=1e-12
+        ):
+            raise ValueError(
+                f"Conflicting CMS ACA average_monthly_aptc facts for {key!r}: "
+                f"{avg_monthly_by_key[key][1]!r} vs {source_record_id!r}."
+            )
+        avg_monthly_by_key[key] = (float(avg_value), source_record_id)
+    return avg_monthly_by_key
+
+
+def _with_one_cms_aca_aptc_cohort(
+    selected: tuple[tuple[str, LedgerTargetReference], ...],
+    facts: tuple[object, ...],
+    *,
+    target_period: int | str,
+) -> tuple[tuple[str, LedgerTargetReference], ...]:
+    """Select one coherent ``(record_set_id, source_period)`` cohort for state
+    CMS ACA ``aptc_recipients`` targets.
+
+    Per-state latest-vintage selection can split a complete prior-year 51-state
+    CMS cohort when a newer period arrives for only a subset of states, or emit
+    duplicate state targets across competing record sets. Prefer a complete
+    51-state cohort with paired ``average_monthly_aptc`` observations (latest
+    eligible period first), then the largest paired cohort.
+    """
+    fact_by_srid = {srid: fact for fact in facts if (srid := _source_record_id(fact))}
+    cohorts: dict[
+        tuple[str, str], dict[str, list[tuple[str, LedgerTargetReference]]]
+    ] = {}
+    for source_record_id, reference in selected:
+        if (
+            reference.family != "cms_aca"
+            or reference.metadata.get("target_role") != "aca_ptc_recipients"
+        ):
+            continue
+        state_fips = reference.metadata.get("state_fips", "")
+        source_period = reference.metadata.get("source_period", "")
+        if not state_fips or not source_period:
+            continue
+        fact = fact_by_srid.get(source_record_id)
+        record_set_id = _cms_aca_record_set_id(
+            source_record_id,
+            _str_at(fact, "layout", "record_set_id") if fact is not None else "",
+        )
+        cohorts.setdefault((record_set_id, source_period), {}).setdefault(
+            state_fips, []
+        ).append((source_record_id, reference))
+
+    if len(cohorts) <= 1:
+        return selected
+
+    target_period_key = _period_key_from_value(target_period)
+    avg_monthly_by_key = _cms_aca_average_monthly_aptc_by_key(
+        facts,
+        target_period_key=target_period_key,
+    )
+
+    def _cohort_rank(item: tuple[tuple[str, str], dict[str, list]]) -> tuple:
+        (record_set_id, source_period), states = item
+        state_set = set(states)
+        paired_states = {
+            fips
+            for fips in state_set
+            if (record_set_id, source_period, fips) in avg_monthly_by_key
+        }
+        return (
+            paired_states == _US_51_STATE_FIPS,
+            state_set == _US_51_STATE_FIPS,
+            len(paired_states),
+            len(state_set),
+            _period_key_from_value(source_period),
+            record_set_id,
+        )
+
+    winning_cohort = max(cohorts.items(), key=_cohort_rank)[0]
+    kept: list[tuple[str, LedgerTargetReference]] = []
+    for source_record_id, reference in selected:
+        if (
+            reference.family == "cms_aca"
+            and reference.metadata.get("target_role") == "aca_ptc_recipients"
+            and reference.metadata.get("state_fips")
+            and reference.metadata.get("source_period")
+        ):
+            fact = fact_by_srid.get(source_record_id)
+            record_set_id = _cms_aca_record_set_id(
+                source_record_id,
+                _str_at(fact, "layout", "record_set_id") if fact is not None else "",
+            )
+            if (record_set_id, reference.metadata["source_period"]) != winning_cohort:
+                continue
+        kept.append((source_record_id, reference))
+    return tuple(kept)
 
 
 def _with_derived_cms_aca_aptc_targets(
@@ -863,38 +1024,10 @@ def _with_derived_cms_aca_aptc_targets(
     (which predate the 2023-2024 +62.5% enrollment expansion; microcosm#168/#232).
     """
     target_period_key = _period_key_from_value(target_period)
-    avg_monthly_by_key: dict[tuple[str, str, str], tuple[float, str]] = {}
-    for fact in facts:
-        if (
-            _source_name(fact) != "cms_aca"
-            or _measure_id(fact) != _CMS_ACA_AVERAGE_MONTHLY_APTC_MEASURE
-            or _geography_level(fact) != "state"
-            or not _not_after_target_period(_period_key(fact), target_period_key)
-        ):
-            continue
-        state_fips = _state_fips(fact)
-        source_record_id = _source_record_id(fact)
-        if not state_fips or not source_record_id:
-            continue
-        avg_value = _numeric_value(fact)
-        if not math.isfinite(avg_value) or avg_value < 0.0:
-            raise ValueError(
-                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must be "
-                f"finite and non-negative, got {avg_value!r}."
-            )
-        record_set_id = _cms_aca_record_set_id(
-            source_record_id,
-            _str_at(fact, "layout", "record_set_id"),
-        )
-        key = (record_set_id, str(_period_value(fact)), state_fips)
-        if key in avg_monthly_by_key and not math.isclose(
-            avg_monthly_by_key[key][0], avg_value, rel_tol=1e-12, abs_tol=1e-12
-        ):
-            raise ValueError(
-                f"Conflicting CMS ACA average_monthly_aptc facts for {key!r}: "
-                f"{avg_monthly_by_key[key][1]!r} vs {source_record_id!r}."
-            )
-        avg_monthly_by_key[key] = (float(avg_value), source_record_id)
+    avg_monthly_by_key = _cms_aca_average_monthly_aptc_by_key(
+        facts,
+        target_period_key=target_period_key,
+    )
 
     if not avg_monthly_by_key:
         return registry
@@ -1091,8 +1224,8 @@ def _with_derived_cms_aca_aptc_targets(
                         },
                         hierarchy=_derived_cms_aca_hierarchy(
                             template_spec,
-                            category_suffix="aptc_recipients",
-                            category_label="APTC recipients",
+                            category_suffix=None,
+                            category_label=None,
                             target_name=nat_recipients_name,
                             target_label="APTC recipients",
                             national=True,
@@ -1108,35 +1241,87 @@ def _with_derived_cms_aca_aptc_targets(
 def _without_stale_soi_ptc_targets_superseded_by_cms_aca(
     registry: TargetRegistry,
 ) -> TargetRegistry:
-    """Drop stale prior-year IRS SOI PTC targets when newer CMS ACA outlays exist.
+    """Drop stale prior-year IRS SOI PTC targets only where newer CMS ACA
+    targets supply a replacement at the same geography (decision d3800).
 
-    IRS SOI Historic Table 2 TY2022 PTC reflects 12.15M enrollees ($53.9B /
-    7.84M returns), before 2023-2024 Medicaid unwinding expanded CMS Marketplace
-    APTC enrollment to 19.74M ($127.0B OEP annualized). Calibrating both
-    simultaneously forces weight calibration to halve ACA taker weights and
-    distorts the FPL distribution (microcosm#168/#232, decision d3800). When a
-    strictly newer CMS ACA spending target is compiled, drop older IRS SOI
-    ``premium_tax_credit_amount`` and ``premium_tax_credit_returns`` rows.
+    - State SOI ``premium_tax_credit_amount`` is dropped for state ``s`` only
+      when a strictly newer CMS ACA ``aca_spending`` target exists for ``s``.
+    - State SOI ``premium_tax_credit_returns`` is dropped for state ``s`` only
+      when strictly newer CMS ACA ``aca_spending`` and ``aca_ptc_recipients``
+      targets both exist for ``s``.
+    - National SOI PTC amount/returns are dropped only when BOTH national CMS
+      ACA ``aca_spending`` and ``aca_ptc_recipients`` rollups exist at a
+      strictly newer period (i.e. a complete 51-jurisdiction CMS cohort).
     """
-    cms_years = [
-        year
-        for spec in registry.specs
-        if spec.family == "cms_aca"
-        and spec.metadata.get("target_role") == "aca_spending"
-        and (year := _parse_source_period_year(spec.metadata.get("source_period")))
-        is not None
-    ]
-    if not cms_years:
+    cms_state_spending_year: dict[str, int] = {}
+    cms_state_recipients_year: dict[str, int] = {}
+    cms_national_spending_year: int | None = None
+    cms_national_recipients_year: int | None = None
+
+    for spec in registry.specs:
+        if spec.family != "cms_aca":
+            continue
+        year = _parse_source_period_year(spec.metadata.get("source_period"))
+        if year is None:
+            continue
+        role = spec.metadata.get("target_role")
+        level = spec.metadata.get("ledger_geography_level")
+        state_fips = spec.metadata.get("state_fips", "")
+        if role == "aca_spending":
+            if level == "state" and state_fips:
+                prev = cms_state_spending_year.get(state_fips)
+                if prev is None or year > prev:
+                    cms_state_spending_year[state_fips] = year
+            elif level == "country":
+                if (
+                    cms_national_spending_year is None
+                    or year > cms_national_spending_year
+                ):
+                    cms_national_spending_year = year
+        elif role == "aca_ptc_recipients":
+            if level == "state" and state_fips:
+                prev = cms_state_recipients_year.get(state_fips)
+                if prev is None or year > prev:
+                    cms_state_recipients_year[state_fips] = year
+            elif level == "country":
+                if (
+                    cms_national_recipients_year is None
+                    or year > cms_national_recipients_year
+                ):
+                    cms_national_recipients_year = year
+
+    if not cms_state_spending_year and cms_national_spending_year is None:
         return registry
-    latest_cms_year = max(cms_years)
+
+    national_cms_year = (
+        min(cms_national_spending_year, cms_national_recipients_year)
+        if cms_national_spending_year is not None
+        and cms_national_recipients_year is not None
+        else None
+    )
 
     def _is_superseded_soi_ptc(spec: TargetSpec) -> bool:
         if spec.family != "irs_soi":
             return False
-        if spec.metadata.get("source_measure_id") not in _SOI_PTC_MEASURE_IDS:
+        measure_id = spec.metadata.get("source_measure_id")
+        if measure_id not in _SOI_PTC_MEASURE_IDS:
             return False
         soi_year = _parse_source_period_year(spec.metadata.get("source_period"))
-        return soi_year is not None and soi_year < latest_cms_year
+        if soi_year is None:
+            return False
+        level = spec.metadata.get("ledger_geography_level")
+        if level == "country":
+            return national_cms_year is not None and soi_year < national_cms_year
+        if level == "state":
+            state_fips = spec.metadata.get("state_fips", "")
+            spend_year = cms_state_spending_year.get(state_fips)
+            if spend_year is None:
+                return False
+            if measure_id == "premium_tax_credit_amount":
+                return soi_year < spend_year
+            recip_year = cms_state_recipients_year.get(state_fips)
+            return recip_year is not None and soi_year < min(spend_year, recip_year)
+        return False
 
     kept = tuple(spec for spec in registry.specs if not _is_superseded_soi_ptc(spec))
     if len(kept) == len(registry.specs):
@@ -2658,6 +2843,19 @@ def _latest_dynamic_target_references(
                 band_vintages[_source_record_id(fact)] = (
                     _state_agi_band_vintage_from_fact(fact)
                 )
+            elif (
+                reference.family == "cms_aca"
+                and reference.metadata.get("target_role") == "aca_ptc_recipients"
+                and reference.metadata.get("state_fips")
+            ):
+                # Keep every eligible (record_set_id, period) cohort for CMS ACA
+                # state APTC recipients so cohort selection chooses one coherent
+                # vintage across states rather than splitting a complete cohort.
+                record_set_id = _cms_aca_record_set_id(
+                    _source_record_id(fact),
+                    _str_at(fact, "layout", "record_set_id"),
+                )
+                key = (*key, record_set_id, str(_period_value(fact)))
             candidates.append(
                 (
                     key,
@@ -2700,13 +2898,18 @@ def _latest_dynamic_target_references(
             target_period_key=target_period_key,
         ):
             latest[key] = (period_key, source_record_id, reference)
-    return _with_one_state_agi_band_vintage(
+    selected_with_agi_vintage = _with_one_state_agi_band_vintage(
         tuple(
             (source_record_id, reference)
             for _, source_record_id, reference in latest.values()
         ),
         facts,
         band_vintages,
+    )
+    return _with_one_cms_aca_aptc_cohort(
+        selected_with_agi_vintage,
+        facts,
+        target_period=target_period,
     )
 
 

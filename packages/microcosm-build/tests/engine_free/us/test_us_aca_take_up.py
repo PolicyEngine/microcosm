@@ -433,6 +433,72 @@ class TestAcaTakeUpDiagnostics:
         assert by_state["48"]["aptc_people_per_taker_tax_unit"] is None
         assert by_state["48"]["cms_oep_2024"]["aptc_consumers"] > 0
 
+    def test_anchor_adjusted_propensity_hits_target_fpl_mix_and_handles_saturation(
+        self,
+    ) -> None:
+        """P2-2 regression: subtracting preserved NOW_MRKS == 1 anchor mass from
+        per-band CMS targets before computing unanchored fill propensities hits
+        the 50/50 target split in expectation and demotes saturated bands."""
+        synthetic_table = {
+            "source": {"table": "synthetic", "archive_sha256": "0" * 64},
+            "national": {
+                "fpl_band_shares_of_known_fpl": {
+                    b: (0.5 if b in {"100_150", "150_200"} else 0.0)
+                    for b in US_ACA_FPL_BANDS
+                }
+            },
+            "states": {
+                "01": {
+                    "fpl_band_shares_of_known_fpl": {
+                        b: (0.5 if b in {"100_150", "150_200"} else 0.0)
+                        for b in US_ACA_FPL_BANDS
+                    }
+                }
+            },
+        }
+        # Two equally supported bands (100 each), 50/50 CMS mix, target=100,
+        # 40 anchors in 100_150 (60 unanchored) and 0 anchors in 150_200 (100 unanchored):
+        # desired = (50, 50), residual = (10, 50), residual shares = (1/6, 5/6),
+        # unanchored shares = (60/160, 100/160) -> propensities = (4/9, 4/3).
+        df = pd.DataFrame(
+            {
+                "state_fips": ["01", "01", "01"],
+                "aca_fpl_band": ["100_150", "100_150", "150_200"],
+                "is_aca_ptc_eligible": [True, True, True],
+                "tax_unit_weight": [40.0, 60.0, 100.0],
+                "reported_has_subsidized_marketplace_health_coverage_at_interview": [
+                    True,
+                    False,
+                    False,
+                ],
+            }
+        )
+        targets = pd.DataFrame({"state_fips": ["01"], "target": [100.0]})
+        prop, rec = us_aca_fpl_fill_propensity(
+            df,
+            fpl_bands_table=synthetic_table,
+            anchor_column="reported_has_subsidized_marketplace_health_coverage_at_interview",
+            state_targets=targets,
+        )
+        assert rec["states"]["01"]["anchor_adjusted"] is True
+        assert prop[0] == pytest.approx(1.0)
+        assert prop[1] == pytest.approx(4.0 / 9.0)
+        assert prop[2] == pytest.approx(4.0 / 3.0)
+
+        # Saturated band case: 60 anchors in 100_150 already exceed desired 50.
+        # Unanchored 100_150 units must sort strictly last (_MIN_POSITIVE_PROPENSITY).
+        sat_df = df.copy()
+        sat_df["tax_unit_weight"] = [60.0, 40.0, 100.0]
+        sat_prop, sat_rec = us_aca_fpl_fill_propensity(
+            sat_df,
+            fpl_bands_table=synthetic_table,
+            anchor_column="reported_has_subsidized_marketplace_health_coverage_at_interview",
+            state_targets=targets,
+        )
+        assert sat_rec["states"]["01"]["anchor_adjusted"] is True
+        assert sat_prop[1] == pytest.approx(1e-6)
+        assert sat_prop[2] > 1.0
+
 
 class TestBuildCmsAcaOepFplBandsScript:
     def test_generator_parsers_and_sha256_refusal(self, tmp_path: Path) -> None:

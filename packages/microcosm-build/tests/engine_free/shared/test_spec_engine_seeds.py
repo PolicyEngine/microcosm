@@ -76,6 +76,7 @@ EXPECTED_LEGACY_V1_SITES = {
     "snap_take_up_assignment",
     "source_aca_assignment",
     "source_count_calibration",
+    "source_joint_count_calibration",
     "ssi_archived_qrf_model",
     "ssi_take_up_assignment",
     "ssi_weighted_replacement_training",
@@ -133,6 +134,7 @@ AUDITED_SOURCE_BY_SITE = {
         (
             "source_aca_assignment",
             "source_count_calibration",
+            "source_joint_count_calibration",
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/source_runtime.py",
     ),
@@ -296,8 +298,11 @@ def test_exact_blake2b_salts_keys_candidates_and_absence_conditions() -> None:
     assert student.consumption_order[0] == "all_person_rows_then_student_candidate_mask"
 
     count = LEGACY_V1_PROTOCOL.site("source_count_calibration")
+    joint = LEGACY_V1_PROTOCOL.site("source_joint_count_calibration")
     assert "literal_salt=calibrate:{variable}" in count.seed_material
+    assert "literal_salt=joint-calibrate:{variable}" in joint.seed_material
     assert count.draw_condition == "only_when_declared_draw_column_is_absent"
+    assert joint.draw_condition == "only_when_declared_draw_column_is_absent"
 
     wic = LEGACY_V1_PROTOCOL.site("wic_claim_assignment")
     assert wic.seed_material == (
@@ -485,12 +490,35 @@ def test_qrf_multi_regime_chain_has_golden_shared_draw_state() -> None:
     )
 
 
-def test_legacy_v1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
+def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_immutable() -> (
+    None
+):
+    from microcosm.build.spec_engine.seeds import (
+        F0_SEED_PROTOCOLS,
+        LEGACY_V1_1_PROTOCOL,
+        LEGACY_V1_PROTOCOL,
+    )
+
+    assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
+    assert len(LEGACY_V1_PROTOCOL.sites) == 53
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_1_PROTOCOL.sites
+    } == {"source_joint_count_calibration"}
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256
+        != LEGACY_V1_PROTOCOL.implementation_sha256
+    )
+
+
+def test_legacy_v1_1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
     """Engine-free tripwire: a byte edit to any seed-kernel module (even a
     formatter pass) moves this digest; the engine lane's coverage check would
     otherwise be the first to notice."""
 
     from microcosm.build.spec_engine.inventory_coverage import EXPECTED_HASHES
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
 
-    assert LEGACY_V1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    )

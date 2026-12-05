@@ -106,7 +106,7 @@ def test_us_seed_stream_map_is_complete_and_owner_typed(
     resolved_us: ResolvedSpec,
 ) -> None:
     seed_map = compiled_us.seed_stream_map
-    assert seed_map.protocol_id == "legacy-v1"
+    assert seed_map.protocol_id == "legacy-v1.1"
     assert len(seed_map.sites) == 52
     assert len(seed_map.owners) == 54
     assert sum(len(site.owners) for site in seed_map.sites) == 111
@@ -143,7 +143,7 @@ def test_ir_retains_all_typed_resolution_products(compiled_us: CompiledSpecIR) -
     assert len(inventory["columns"]) == 179
     assert len(inventory["artifacts"]) == 84
     assert len(inventory["scopes"]) == 7
-    assert len(inventory["references"]) == 342
+    assert len(inventory["references"]) == 343
     assert "engine_abi_lock" in compiled_us.generated_authorities
     assert "records" in compiled_us.vintage_authorities
     assert set(compiled_us.surfaces) == {

@@ -702,6 +702,13 @@ LEGACY_V1_SITES = (
         draw_condition="only_when_declared_draw_column_is_absent",
     ),
     _stable_site(
+        "source_joint_count_calibration",
+        salt="joint-calibrate:{variable}",
+        key_grammar=("tax_unit_id_else_positional_row_index",),
+        candidate_universe="all_frame_rows_before_domain_and_anchor_masks",
+        draw_condition="only_when_declared_draw_column_is_absent",
+    ),
+    _stable_site(
         "snap_take_up_assignment",
         salt="snap_take_up",
         key_grammar=(
@@ -907,10 +914,37 @@ def _validated_legacy_v1() -> SeedProtocol:
 
 LEGACY_V1_PROTOCOL = _validated_legacy_v1()
 
+# legacy-v1.1 retires the unused ``source_joint_count_calibration`` site after
+# decision d3800 dropped the stale TY2022 IRS SOI PTC joint-calibration override
+# from ``aca_marketplace_inputs`` while keeping ``legacy-v1`` immutable so
+# historical bundles carrying ``seed_protocol: legacy-v1`` still resolve.
+LEGACY_V1_1_SITES: tuple[DrawSiteProtocol, ...] = tuple(
+    site for site in LEGACY_V1_SITES if site.id != "source_joint_count_calibration"
+)
+
+
+def _validated_legacy_v1_1() -> SeedProtocol:
+    return SeedProtocol(
+        id="legacy-v1.1",
+        implementation_id="microcosm.seed-protocol.legacy-v1.1",
+        kernels=LEGACY_V1_KERNELS,
+        sites=LEGACY_V1_1_SITES,
+    )
+
+
+LEGACY_V1_1_PROTOCOL = _validated_legacy_v1_1()
+F0_SEED_PROTOCOLS: Mapping[str, SeedProtocol] = {
+    LEGACY_V1_PROTOCOL.id: LEGACY_V1_PROTOCOL,
+    LEGACY_V1_1_PROTOCOL.id: LEGACY_V1_1_PROTOCOL,
+}
+
 
 __all__ = [
     "DrawSiteProtocol",
+    "F0_SEED_PROTOCOLS",
     "KernelAttestation",
+    "LEGACY_V1_1_PROTOCOL",
+    "LEGACY_V1_1_SITES",
     "LEGACY_V1_KERNELS",
     "LEGACY_V1_PROTOCOL",
     "LEGACY_V1_SITES",

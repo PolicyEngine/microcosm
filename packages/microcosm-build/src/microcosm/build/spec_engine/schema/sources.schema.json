@@ -808,6 +808,9 @@
       "rate_derivation": {
        "type": "string"
       },
+      "require_draw": {
+       "type": "boolean"
+      },
       "rate_key": {
        "type": "string"
       },
@@ -951,6 +954,9 @@
       "preserve_true_anchors": {
        "type": "boolean"
       },
+      "require_draw": {
+       "type": "boolean"
+      },
       "targets": {
        "type": "array",
        "items": {
@@ -970,6 +976,63 @@
       "kind",
       "targets",
       "variable",
+      "weight"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "anchor_column": {
+       "type": "string"
+      },
+      "base_draw": {
+       "type": "string"
+      },
+      "eligibility": {
+       "type": "string"
+      },
+      "fpl_band_output": {
+       "type": "string"
+      },
+      "fpl_bands_asset": {
+       "type": "string"
+      },
+      "fpl_column": {
+       "type": "string"
+      },
+      "kind": {
+       "const": "prepare_aca_fpl_fill_draws"
+      },
+      "output": {
+       "type": "string"
+      },
+      "propensity_output": {
+       "type": "string"
+      },
+      "state_column": {
+       "type": "string"
+      },
+      "targets": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "weight": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "base_draw",
+      "eligibility",
+      "fpl_band_output",
+      "fpl_bands_asset",
+      "fpl_column",
+      "kind",
+      "output",
+      "propensity_output",
+      "state_column",
       "weight"
      ]
     },

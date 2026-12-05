@@ -521,10 +521,16 @@ programs:
       operation_index: 0
       operation_id: aggregate_person_to_tax_unit
   - kind: assignment
-    kernel: kernel:binary_assignment
+    kernel: kernel:marketplace_assignment
     source_operation_ref:
       stage: aca_marketplace_inputs
       operation_index: 1
+      operation_id: prepare_aca_fpl_fill_draws
+  - kind: assignment
+    kernel: kernel:binary_assignment
+    source_operation_ref:
+      stage: aca_marketplace_inputs
+      operation_index: 2
       operation_id: assign_binary_from_rate
     rate_review:
       value: 0.672
@@ -534,25 +540,25 @@ programs:
     kernel: kernel:count_calibration
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 2
+      operation_index: 3
       operation_id: calibrate_binary_assignment
   - kind: assignment
     kernel: kernel:marketplace_assignment
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 3
+      operation_index: 4
       operation_id: compute_ratio
   - kind: assignment
     kernel: kernel:marketplace_assignment
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 4
+      operation_index: 5
       operation_id: support_clip
   - kind: count_calibration
     kernel: kernel:count_calibration
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 5
+      operation_index: 6
       operation_id: calibrate_binary_assignment
   final_owner_stage: aca_marketplace_inputs
 - id: ca_premium_subsidy
