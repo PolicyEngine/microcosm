@@ -38,6 +38,7 @@ SHA-256 verified on load, generated verbatim by
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from collections.abc import Mapping
@@ -85,8 +86,7 @@ _MIN_POSITIVE_PROPENSITY = 1e-6
 
 
 @lru_cache(maxsize=1)
-def load_cms_aca_oep_2024_fpl_bands() -> Mapping[str, Any]:
-    """Load the packaged CMS 2024 OEP state-level FPL-band table and check its SHA-256."""
+def _load_cms_aca_oep_2024_fpl_bands_cached() -> dict[str, Any]:
     resource = files("microcosm.build.us_runtime.data").joinpath(
         CMS_ACA_OEP_2024_FPL_BANDS_FILENAME
     )
@@ -99,6 +99,11 @@ def load_cms_aca_oep_2024_fpl_bands() -> Mapping[str, Any]:
             "with tools/build_us_cms_aca_oep_fpl_bands.py and re-pin."
         )
     return json.loads(raw_bytes.decode("utf-8"))
+
+
+def load_cms_aca_oep_2024_fpl_bands() -> dict[str, Any]:
+    """Load an isolated copy of the verified CMS 2024 OEP FPL-band table."""
+    return copy.deepcopy(_load_cms_aca_oep_2024_fpl_bands_cached())
 
 
 def classify_aca_fpl_band(aca_magi_fraction: np.ndarray | pd.Series) -> np.ndarray:
@@ -135,6 +140,19 @@ def _normalize_state_fips(values: pd.Series | np.ndarray) -> np.ndarray:
     return text.str.zfill(2).to_numpy()
 
 
+def _normalize_fpl_bands(values: pd.Series | np.ndarray) -> np.ndarray:
+    """Normalize preclassified band labels so missing or unknown values map to ``unknown``."""
+    series = pd.Series(values)
+    out = np.full(len(series), US_ACA_FPL_UNKNOWN_BAND, dtype=object)
+    not_na = ~series.isna().to_numpy(dtype=bool)
+    if not_na.any():
+        non_na_idx = np.flatnonzero(not_na)
+        raw = series.iloc[non_na_idx].astype(str).to_numpy()
+        valid = np.isin(raw, US_ACA_FPL_BANDS)
+        out[non_na_idx[valid]] = raw[valid]
+    return out
+
+
 def us_aca_fpl_fill_propensity(
     tax_unit: pd.DataFrame,
     *,
@@ -146,22 +164,28 @@ def us_aca_fpl_fill_propensity(
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Compute per-``(state_fips, aca_fpl_band)`` relative take-up propensities.
 
-    Within each state ``s`` and known FPL band ``b``, the relative propensity
-    is the ratio of CMS 2024 OEP's known-FPL enrollment share ``pi_{s,b}`` to
-    the state's modeled eligible-person share ``E_{s,b} / E_s``:
+    Within each state ``s`` and supported known FPL band ``b`` (a band with
+    positive modeled eligible weight), CMS 2024 OEP's known-FPL enrollment
+    shares ``pi_{s,b}`` are renormalized across the state's supported bands so
+    unavailable CMS mass in unrepresented bands is redistributed proportionally
+    rather than dragging down the state's unsaturated fill rate:
 
-        propensity_{s,b} = pi_{s,b} / (E_{s,b} / E_s)
+        pi^*_{s,b} = pi_{s,b} / sum_{k in supported(s)} pi_{s,k}
+        propensity_{s,b} = pi^*_{s,b} / (E_{s,b} / E_s)
 
     When ``assign_binary_from_rate`` draws ``u / propensity < r_s`` with state
-    fill rate ``r_s = T_s / E_s``, every unsaturated band hits its CMS-implied
-    count ``T_s * pi_{s,b}`` in expectation, saturated bands (such as
+    fill rate ``r_s = T_s / E_s``, the eligible-weighted mean propensity over
+    known-FPL eligibles is ``1.0`` (modulo ``_MIN_POSITIVE_PROPENSITY`` on
+    supported bands with zero CMS share), every unsaturated band hits its
+    renormalized CMS share in expectation, saturated bands (such as
     ``100_150``) enroll first, and greedy state calibration on
     ``u / propensity`` fills remaining count in propensity-adjusted rank order.
 
-    Units with unknown FPL band, outside eligibility, or in empty eligible
-    bands receive neutral propensity ``1.0``; bands with positive eligibles
-    and zero CMS share receive ``_MIN_POSITIVE_PROPENSITY`` so draws stay
-    finite and sort strictly last.
+    Units with unknown FPL band, outside eligibility, or in states where all
+    supported known-FPL bands have zero CMS share receive neutral propensity
+    ``1.0``; bands with positive eligibles and zero CMS share alongside other
+    positive-CMS supported bands receive ``_MIN_POSITIVE_PROPENSITY`` so draws
+    stay finite and sort strictly last.
     """
     required = [state_column, fpl_band_column, eligibility_column, weight_column]
     missing = [column for column in required if column not in tax_unit.columns]
@@ -170,7 +194,7 @@ def us_aca_fpl_fill_propensity(
             f"ACA FPL fill propensity requires tax_unit column(s): {missing}."
         )
     table = (
-        load_cms_aca_oep_2024_fpl_bands()
+        _load_cms_aca_oep_2024_fpl_bands_cached()
         if fpl_bands_table is None
         else fpl_bands_table
     )
@@ -180,7 +204,7 @@ def us_aca_fpl_fill_propensity(
     ]
 
     states = _normalize_state_fips(tax_unit[state_column])
-    bands = tax_unit[fpl_band_column].astype(str).to_numpy()
+    bands = _normalize_fpl_bands(tax_unit[fpl_band_column])
     eligible = tax_unit[eligibility_column].fillna(False).to_numpy(dtype=bool)
     weights = pd.to_numeric(tax_unit[weight_column], errors="coerce").to_numpy(
         dtype=np.float64
@@ -190,7 +214,6 @@ def us_aca_fpl_fill_propensity(
             f"ACA FPL fill propensity requires finite non-negative {weight_column!r}."
         )
 
-    known_set = frozenset(US_ACA_FPL_BANDS)
     propensity = np.ones(len(tax_unit), dtype=np.float64)
     state_records: dict[str, dict[str, object]] = {}
 
@@ -198,7 +221,12 @@ def us_aca_fpl_fill_propensity(
         in_state = states == state
         in_known = np.isin(bands, US_ACA_FPL_BANDS)
         state_elig_known = in_state & eligible & in_known
-        total_eligible = float(weights[state_elig_known].sum())
+        known_weights = weights[state_elig_known]
+        max_known_weight = float(known_weights.max()) if known_weights.size > 0 else 0.0
+        with np.errstate(over="ignore"):
+            total_eligible_raw = (
+                float(known_weights.sum()) if known_weights.size > 0 else 0.0
+            )
         if state in states_data:
             cms_shares = states_data[state]["fpl_band_shares_of_known_fpl"]
             share_source = "state_cms_oep_2024"
@@ -207,34 +235,69 @@ def us_aca_fpl_fill_propensity(
             share_source = "national_cms_oep_2024_fallback"
 
         band_propensities: dict[str, float | None] = {}
-        if total_eligible > 0.0:
+        supported_cms_share = 0.0
+        if max_known_weight > 0.0:
+            # Rescale by the state's maximum known-FPL eligible weight so
+            # share ratios remain finite and scale-invariant even for extreme
+            # float64 weights (e.g. 1e308 or subnormals).
+            total_scaled = float((known_weights / max_known_weight).sum())
+            band_masks: dict[str, np.ndarray] = {}
+            band_scaled: dict[str, float] = {}
             for band in US_ACA_FPL_BANDS:
-                mask = in_state & (bands == band)
-                elig_band = float(weights[mask & eligible].sum())
-                if elig_band <= 0.0:
+                mask = in_state & eligible & (bands == band)
+                elig_scaled = (
+                    float((weights[mask] / max_known_weight).sum())
+                    if mask.any()
+                    else 0.0
+                )
+                if elig_scaled > 0.0:
+                    band_masks[band] = mask
+                    band_scaled[band] = elig_scaled
+
+            raw_cms_by_band: dict[str, float] = {}
+            for band in band_scaled:
+                cms_share = float(cms_shares.get(band, 0.0))
+                if not np.isfinite(cms_share) or cms_share < 0.0:
+                    raise ValueError(
+                        f"CMS share for state {state!r}, band {band!r} must be "
+                        f"finite and non-negative, got {cms_share!r}."
+                    )
+                raw_cms_by_band[band] = cms_share
+            supported_cms_share = float(sum(raw_cms_by_band.values()))
+
+            for band in US_ACA_FPL_BANDS:
+                if band not in band_scaled:
                     band_propensities[band] = None
                     continue
-                eligible_share = elig_band / total_eligible
-                cms_share = float(cms_shares.get(band, 0.0))
-                raw_prop = cms_share / eligible_share
-                value = max(raw_prop, _MIN_POSITIVE_PROPENSITY)
-                propensity[mask & eligible] = value
+                if supported_cms_share <= 0.0:
+                    value = 1.0
+                else:
+                    eligible_share = band_scaled[band] / total_scaled
+                    effective_cms_share = raw_cms_by_band[band] / supported_cms_share
+                    raw_prop = effective_cms_share / eligible_share
+                    value = max(raw_prop, _MIN_POSITIVE_PROPENSITY)
+                propensity[band_masks[band]] = value
                 band_propensities[band] = value
         else:
             for band in US_ACA_FPL_BANDS:
                 band_propensities[band] = None
 
-        unknown_eligible = float(weights[in_state & eligible & ~in_known].sum())
+        with np.errstate(over="ignore"):
+            unknown_eligible_raw = float(weights[in_state & eligible & ~in_known].sum())
         state_records[state] = {
             "share_source": share_source,
-            "known_fpl_eligible_weight": total_eligible,
-            "unknown_fpl_eligible_weight": unknown_eligible,
+            "supported_cms_share": supported_cms_share,
+            "known_fpl_eligible_weight": (
+                total_eligible_raw if np.isfinite(total_eligible_raw) else None
+            ),
+            "unknown_fpl_eligible_weight": (
+                unknown_eligible_raw if np.isfinite(unknown_eligible_raw) else None
+            ),
             "band_propensities": band_propensities,
         }
 
-    # Ensure every unit with an unrecognized band stays neutral 1.0.
-    unrecognized = ~np.isin(bands, list(known_set))
-    propensity[unrecognized] = 1.0
+    # Ensure every unit with an unrecognized/unknown band stays neutral 1.0.
+    propensity[~np.isin(bands, US_ACA_FPL_BANDS)] = 1.0
 
     record: dict[str, object] = {
         "source_table": table.get("source", {}).get("table"),
@@ -350,6 +413,10 @@ def us_aca_take_up_diagnostics(
     ``aca_fpl_band`` or ``aca_magi_fraction``. Optionally reads
     ``reported_has_subsidized_marketplace_health_coverage_at_interview`` to
     record anchored subsidized Marketplace mass (#74).
+
+    Matching ``_aca_source_tax_unit_table_from_simulation``, only rows with
+    ``is_aca_ptc_eligible`` and strictly positive finite ``assigned_aca_ptc``
+    are counted in positive-PTC eligibility, take-up, and composition metrics.
     """
     required = [
         "state_fips",
@@ -366,14 +433,11 @@ def us_aca_take_up_diagnostics(
         )
 
     table = (
-        load_cms_aca_oep_2024_fpl_bands()
+        _load_cms_aca_oep_2024_fpl_bands_cached()
         if fpl_bands_table is None
         else fpl_bands_table
     )
     states = _normalize_state_fips(assigned["state_fips"])
-    eligible = assigned["is_aca_ptc_eligible"].fillna(False).to_numpy(dtype=bool)
-    takes_up = assigned["takes_up_aca_if_eligible"].fillna(False).to_numpy(dtype=bool)
-    takers = eligible & takes_up
     person_weights = (
         pd.to_numeric(assigned["tax_unit_weight"], errors="coerce")
         .fillna(0.0)
@@ -389,9 +453,18 @@ def us_aca_take_up_diagnostics(
         .fillna(0.0)
         .to_numpy(dtype=np.float64)
     )
-    weighted_ptc = potential_ptc_per_unit * unit_weights
+    raw_eligible = assigned["is_aca_ptc_eligible"].fillna(False).to_numpy(dtype=bool)
+    has_positive_ptc = np.isfinite(potential_ptc_per_unit) & (
+        potential_ptc_per_unit > 0.0
+    )
+    eligible = raw_eligible & has_positive_ptc
+    takes_up = assigned["takes_up_aca_if_eligible"].fillna(False).to_numpy(dtype=bool)
+    takers = eligible & takes_up
+    weighted_ptc = np.where(
+        has_positive_ptc, potential_ptc_per_unit * unit_weights, 0.0
+    )
     if "aca_fpl_band" in assigned.columns:
-        bands = assigned["aca_fpl_band"].astype(str).to_numpy()
+        bands = _normalize_fpl_bands(assigned["aca_fpl_band"])
     elif "aca_magi_fraction" in assigned.columns:
         bands = classify_aca_fpl_band(assigned["aca_magi_fraction"])
     else:
@@ -416,7 +489,7 @@ def us_aca_take_up_diagnostics(
     cms_national = table.get("national", {})
 
     state_rows: list[dict[str, object]] = []
-    for state in sorted(set(states.tolist())):
+    for state in sorted(set(states.tolist()) | set(targets_by_state.keys())):
         mask = states == state
         s_elig = eligible[mask]
         s_takers = takers[mask]
@@ -485,7 +558,8 @@ def us_aca_take_up_diagnostics(
         "classification": "release_diagnostics",
         "issues": ["microcosm#74", "microcosm#168", "microcosm#232"],
         "weights_basis": str(weights_basis),
-        "cms_oep_2024_source": table.get("source"),
+        "cms_oep_2024_source": copy.deepcopy(table.get("source")),
+        "cms_oep_2024_caveats": copy.deepcopy(table.get("caveats", [])),
         "national": {
             "target_aptc_people": (
                 float(sum(targets_by_state.values())) if targets_by_state else None
