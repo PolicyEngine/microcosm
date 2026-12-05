@@ -536,29 +536,23 @@ programs:
       stage: aca_marketplace_inputs
       operation_index: 2
       operation_id: calibrate_binary_assignment
-  - kind: count_calibration
-    kernel: kernel:joint_count_calibration
-    source_operation_ref:
-      stage: aca_marketplace_inputs
-      operation_index: 3
-      operation_id: calibrate_binary_assignment_joint_targets
   - kind: assignment
     kernel: kernel:marketplace_assignment
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 4
+      operation_index: 3
       operation_id: compute_ratio
   - kind: assignment
     kernel: kernel:marketplace_assignment
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 5
+      operation_index: 4
       operation_id: support_clip
   - kind: count_calibration
     kernel: kernel:count_calibration
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 6
+      operation_index: 5
       operation_id: calibrate_binary_assignment
   final_owner_stage: aca_marketplace_inputs
 - id: ca_premium_subsidy

@@ -131,6 +131,7 @@ from microcosm.build.staging_v2 import (
     StagingRunBundleWriterV2,
     disabled_staging_delivery,
 )
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.telemetry_emitter import (
     LocalTelemetryEmitter,
     start_local_telemetry_emitter_service,
@@ -171,6 +172,7 @@ from microcosm.build.us_runtime import (
     build_sipp_2023_ssi_disability_donor,
     build_sipp_2023_vehicle_donor,
     build_sipp_2023_voluntary_filing_donor,
+    classify_aca_fpl_band,
     compile_us_fiscal_target_registry,
     default_congressional_district_vintage_crosswalk_path,
     fetch_asec_2023_weeks_unemployed_source,
@@ -192,6 +194,8 @@ from microcosm.build.us_runtime import (
     reported_subsidized_marketplace_coverage_at_interview,
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
+    us_aca_fpl_fill_propensity,
+    us_aca_take_up_diagnostics,
     us_alimony_signal_gate,
     us_capital_gain_details_signal_gate,
     us_casualty_loss_signal_gate,
@@ -287,6 +291,7 @@ from microcosm.build.us_runtime import (
     with_us_voluntary_filing_input,
     with_us_weeks_unemployed,
     with_us_wic_claim_input,
+    write_us_aca_take_up_diagnostics,
     write_us_medicaid_take_up_diagnostics,
     write_us_snap_state_take_up_diagnostics,
     write_us_source_coverage_diagnostics,
@@ -1103,8 +1108,6 @@ US_ACA_TARGET_ROLE_TABLES = {
     "aca_bronze_aptc_consumers": "cms_aca_bronze_aptc_consumers_by_state",
     "aca_bronze_ptc_consumers": "cms_aca_bronze_aptc_consumers_by_state",
     "aca_below_benchmark_ptc_consumers": "cms_aca_bronze_aptc_consumers_by_state",
-    "aca_spending": "irs_soi_premium_tax_credit_amount_by_state",
-    "aca_ptc_returns": "irs_soi_premium_tax_credit_returns_by_state",
 }
 US_ACA_PERSON_COUNT_TARGET_TABLES = frozenset(
     {
@@ -5210,6 +5213,11 @@ def _aca_source_tax_unit_table_from_simulation(
     tax_unit["assigned_aca_ptc"] = potential_aca_ptc
     tax_unit["weighted_assigned_aca_ptc"] = potential_aca_ptc * household_weights
     tax_unit["slcsp"] = _calculate_array(simulation, "slcsp", map_to="tax_unit")
+    tax_unit["aca_magi_fraction"] = _calculate_array(
+        simulation,
+        "aca_magi_fraction",
+        map_to="tax_unit",
+    )
     return _with_state_take_up_rates(tax_unit, target_tables)
 
 
@@ -5250,6 +5258,7 @@ def _aca_source_tax_unit_table_batched(
         "assigned_aca_ptc",
         "weighted_assigned_aca_ptc",
         "slcsp",
+        "aca_magi_fraction",
     )
     tax_unit["tax_unit_weight"] = 0.0
     tax_unit["household_weight"] = frame.weights_for("household").values[positions]
@@ -5258,6 +5267,7 @@ def _aca_source_tax_unit_table_batched(
     tax_unit["assigned_aca_ptc"] = 0.0
     tax_unit["weighted_assigned_aca_ptc"] = 0.0
     tax_unit["slcsp"] = 0.0
+    tax_unit["aca_magi_fraction"] = np.nan
 
     tax_unit_positions = pd.Series(
         np.arange(len(tax_unit), dtype=np.int64),
@@ -5350,6 +5360,56 @@ def _aca_source_tax_unit_table(
     )
 
 
+def _with_aca_fpl_fill_draws(
+    tax_unit: pd.DataFrame,
+    *,
+    seed: int,
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """Attach CMS 2024 OEP FPL-band propensity-adjusted fill draws (#168/#232).
+
+    Computes ``aca_fill_draw = stable_tax_unit_draw / aca_fpl_propensity`` so
+    ``assign_binary_from_rate`` and ``calibrate_binary_assignment`` prioritize
+    low-FPL subsidy bands according to each state's CMS 2024 OEP known-FPL
+    enrollment shares while keeping ``stable_tax_unit_draw`` intact for Bronze
+    plan calibration.
+    """
+    result = tax_unit.copy(deep=True)
+    if "aca_fpl_band" not in result.columns:
+        if "aca_magi_fraction" in result.columns:
+            result["aca_fpl_band"] = classify_aca_fpl_band(result["aca_magi_fraction"])
+        else:
+            result["aca_fpl_band"] = "unknown"
+
+    propensity, propensity_record = us_aca_fpl_fill_propensity(result)
+    if "stable_tax_unit_draw" in result.columns:
+        base_draws = pd.to_numeric(result["stable_tax_unit_draw"], errors="coerce")
+        if base_draws.isna().any() or not np.isfinite(base_draws.to_numpy()).all():
+            raise RuntimeError(
+                "ACA source tax_unit stable_tax_unit_draw contains null or non-finite values."
+            )
+        base_draws = base_draws.clip(lower=0.0, upper=1.0)
+    else:
+        keys = (
+            result["tax_unit_id"]
+            if "tax_unit_id" in result.columns
+            else pd.Series(result.index, index=result.index)
+        )
+        base_draws = pd.Series(
+            stable_identity_uniforms(
+                keys,
+                seed=int(seed),
+                salt="aca:takes_up_aca_if_eligible",
+            ),
+            index=result.index,
+            dtype=float,
+        )
+        result["stable_tax_unit_draw"] = base_draws
+
+    result["aca_fpl_propensity"] = propensity
+    result["aca_fill_draw"] = base_draws.to_numpy(dtype=np.float64) / propensity
+    return result, propensity_record
+
+
 def _with_aca_marketplace_source_outputs(
     frame: Frame,
     target_specs: tuple,
@@ -5357,6 +5417,7 @@ def _with_aca_marketplace_source_outputs(
     seed: int,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    diagnostics_out: dict[str, object] | None = None,
 ) -> Frame:
     target_tables = _aca_source_target_tables(target_specs)
     if US_ACA_APTC_TARGET_TABLE not in target_tables:
@@ -5371,14 +5432,21 @@ def _with_aca_marketplace_source_outputs(
         if "cms_aca_bronze_aptc_consumers_by_state" in target_tables
         else "support_clip"
     )
+    aca_tax_unit = _aca_source_tax_unit_table(
+        frame,
+        target_tables,
+        simulation=simulation,
+        maximum_microsim_batch_size=maximum_microsim_batch_size,
+    )
+    propensity_record: dict[str, object] | None = None
+    if {"is_aca_ptc_eligible", "tax_unit_weight"}.issubset(aca_tax_unit.columns):
+        aca_tax_unit, propensity_record = _with_aca_fpl_fill_draws(
+            aca_tax_unit,
+            seed=seed,
+        )
     tables = {
         "cps_person": _aca_source_person_table(frame),
-        "tax_unit": _aca_source_tax_unit_table(
-            frame,
-            target_tables,
-            simulation=simulation,
-            maximum_microsim_batch_size=maximum_microsim_batch_size,
-        ),
+        "tax_unit": aca_tax_unit,
         **target_tables,
     }
     source_output = run_source_stage(
@@ -5401,6 +5469,25 @@ def _with_aca_marketplace_source_outputs(
             "ACA source runtime output is missing declared column(s): "
             f"{missing_outputs}."
         )
+
+    if diagnostics_out is not None:
+        required_diag_cols = {
+            "state_fips",
+            "is_aca_ptc_eligible",
+            "takes_up_aca_if_eligible",
+            "tax_unit_weight",
+            "household_weight",
+            "assigned_aca_ptc",
+        }
+        if required_diag_cols.issubset(source_output.columns):
+            diagnostics = us_aca_take_up_diagnostics(
+                source_output,
+                state_targets=target_tables.get(US_ACA_APTC_TARGET_TABLE),
+            )
+            if propensity_record is not None:
+                diagnostics["fpl_propensity"] = propensity_record
+            diagnostics_out.clear()
+            diagnostics_out.update(diagnostics)
 
     tax_unit = frame.table("tax_unit").copy()
     output_by_id = source_output.set_index("tax_unit_id")
@@ -17478,6 +17565,7 @@ def _us_build_record(
     staging_settings: Mapping[str, object],
     stage_resource_use: Sequence[Mapping[str, object]] = (),
     sample: Mapping[str, object] | None = None,
+    aca_take_up_diagnostics: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -17609,6 +17697,7 @@ def _us_build_record(
             "participation": take_up_participation,
             "medicaid": medicaid_take_up_diagnostics,
             "snap_state": snap_state_take_up_diagnostics,
+            **({"aca": aca_take_up_diagnostics} if aca_take_up_diagnostics else {}),
         },
         "timing": dict(timing),
         # The build run's resource plan: run metadata, which certification
@@ -21119,11 +21208,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "source_inputs",
             message="Materializing ACA marketplace source outputs.",
         )
+    aca_take_up_diagnostics: dict[str, object] = {}
     base_frame = _with_aca_marketplace_source_outputs(
         base_frame,
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        diagnostics_out=aca_take_up_diagnostics,
     )
     health_input_gate = _shadow_frame_gate(
         "us_national_health_input",
@@ -23112,6 +23203,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             take_up_participation=us_take_up_participation_diagnostics(export_frame),
             medicaid_take_up_diagnostics=medicaid_take_up_diagnostics,
             snap_state_take_up_diagnostics=snap_state_take_up_diagnostics,
+            aca_take_up_diagnostics=aca_take_up_diagnostics or None,
             timing=timing,
             resource_plan=build_resource_plan,
             staging=_staging_manifest_block(telemetry),
@@ -23322,6 +23414,7 @@ def _certify_us_build(
     fsa_target_receipt = source_coverage["fsa_student_loan_target_receipt"]
     medicaid_take_up_diagnostics = record.take_up["medicaid"]
     snap_state_take_up_diagnostics = record.take_up["snap_state"]
+    aca_take_up_diagnostics = record.take_up.get("aca")
     # Route A remediation (microcosm#956): every post-export stage below (the
     # smoke, reform validation, demographics) scores THIS file through one
     # household-batched scorer instead of one whole-pool Microsimulation each.
@@ -23630,6 +23723,11 @@ def _certify_us_build(
         medicaid_take_up_diagnostics,
         release_dir / "us_medicaid_take_up.json",
     )
+    if aca_take_up_diagnostics:
+        write_us_aca_take_up_diagnostics(
+            aca_take_up_diagnostics,
+            release_dir / "us_aca_take_up.json",
+        )
     # us_ssi_take_up.json was already written the moment the final
     # measurement existed, ahead of the integrity and delivery gates
     # (microcosm#507/#508) — nothing mutates the dict in between.
@@ -23675,6 +23773,11 @@ def _certify_us_build(
             "us_medicaid_take_up",
             release_dir / "us_medicaid_take_up.json",
         )
+        if aca_take_up_diagnostics:
+            telemetry.attach_artifact(
+                "us_aca_take_up",
+                release_dir / "us_aca_take_up.json",
+            )
         telemetry.attach_artifact(
             "us_ssi_take_up",
             release_dir / "us_ssi_take_up.json",

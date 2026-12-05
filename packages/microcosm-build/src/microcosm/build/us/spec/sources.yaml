@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: ab7eda8ea9615bb272d5f4f8c8d5594f3ab1a4e2c4c51b8f3a4a24ed6e4b296e
+  sha256: c36f24446ee1e6f0bea321a48c152f5f2297e2234cf58a3261720143acf10f1d
 stage_manifest:
   version: 1
   country: us
@@ -3095,7 +3095,7 @@ stages:
     operation: any
   - kind: assign_binary_from_rate
     output: takes_up_aca_if_eligible
-    draw: stable_tax_unit_draw
+    draw: aca_fill_draw
     rate_key: aca
     rate_column: aca_take_up_rate
     eligibility: is_aca_ptc_eligible
@@ -3109,20 +3109,7 @@ stages:
     preserve_true_anchor: reported_has_subsidized_marketplace_health_coverage_at_interview
     domain: is_aca_ptc_eligible
     weight: tax_unit_weight
-    draw: stable_tax_unit_draw
-  - kind: calibrate_binary_assignment_joint_targets
-    variable: takes_up_aca_if_eligible
-    count_targets:
-    - irs_soi_premium_tax_credit_returns_by_state
-    amount_targets:
-    - irs_soi_premium_tax_credit_amount_by_state
-    optional: true
-    preserve_true_anchors: true
-    preserve_true_anchor: reported_has_subsidized_marketplace_health_coverage_at_interview
-    domain: is_aca_ptc_eligible
-    count_weight: household_weight
-    amount_weight: weighted_assigned_aca_ptc
-    draw: stable_tax_unit_draw
+    draw: aca_fill_draw
   - kind: compute_ratio
     output: selected_marketplace_plan_benchmark_ratio
     numerator:
@@ -3147,9 +3134,13 @@ stages:
   - selected_marketplace_plan_benchmark_ratio
   nonnegative_outputs:
   - selected_marketplace_plan_benchmark_ratio
-  notes: When PolicyEngine-US separates observed Marketplace coverage from simulated take-up, this stage
-    should write the simulated take-up input while reported coverage remains a CPS-carried person-level
-    input.
+  notes: 'Anchored CMS 2024 OEP FPL-band propensity calibration (microcosm#74, #168, #232; decision d3800).
+    Eligible Census ASEC NOW_MRKS == 1 reporters are preserved as subsidized Marketplace anchors; remaining
+    state CMS 2024 OEP APTC recipient counts fill in propensity-adjusted draw order (aca_fill_draw = stable_tax_unit_draw
+    / aca_fpl_propensity) targeting each state''s CMS 2024 OEP FPL-band enrollment mix without overriding
+    CMS calibration with stale TY2022 IRS SOI PTC averages. When PolicyEngine-US separates observed Marketplace
+    coverage from simulated take-up, this stage should write the simulated take-up input while reported
+    coverage remains a CPS-carried person-level input.'
 - stage: medicaid_take_up
   survey: CPS ASEC reported coverage + CMS Medicaid monthly enrollment snapshot
   source: https://data.medicaid.gov/dataset/6165f45b-ca93-5bb5-9d06-db29c692a360

@@ -76,7 +76,6 @@ EXPECTED_LEGACY_V1_SITES = {
     "snap_take_up_assignment",
     "source_aca_assignment",
     "source_count_calibration",
-    "source_joint_count_calibration",
     "ssi_archived_qrf_model",
     "ssi_take_up_assignment",
     "ssi_weighted_replacement_training",
@@ -134,7 +133,6 @@ AUDITED_SOURCE_BY_SITE = {
         (
             "source_aca_assignment",
             "source_count_calibration",
-            "source_joint_count_calibration",
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/source_runtime.py",
     ),
@@ -298,11 +296,8 @@ def test_exact_blake2b_salts_keys_candidates_and_absence_conditions() -> None:
     assert student.consumption_order[0] == "all_person_rows_then_student_candidate_mask"
 
     count = LEGACY_V1_PROTOCOL.site("source_count_calibration")
-    joint = LEGACY_V1_PROTOCOL.site("source_joint_count_calibration")
     assert "literal_salt=calibrate:{variable}" in count.seed_material
-    assert "literal_salt=joint-calibrate:{variable}" in joint.seed_material
     assert count.draw_condition == "only_when_declared_draw_column_is_absent"
-    assert joint.draw_condition == "only_when_declared_draw_column_is_absent"
 
     wic = LEGACY_V1_PROTOCOL.site("wic_claim_assignment")
     assert wic.seed_material == (

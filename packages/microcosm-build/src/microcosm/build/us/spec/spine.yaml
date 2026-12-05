@@ -310,10 +310,6 @@ seed_site_bindings:
     id: medicaid_take_up
   - kind: source_stage
     id: snap_state_take_up
-- site: source_joint_count_calibration
-  owners:
-  - kind: source_stage
-    id: aca_marketplace_inputs
 - site: snap_take_up_assignment
   owners:
   - kind: source_stage

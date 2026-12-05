@@ -234,6 +234,7 @@ def _make_aca_tax_units() -> pd.DataFrame:
             "tax_unit_weight": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
             "household_weight": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
             "stable_tax_unit_draw": [0.90, 0.95, 0.10, 0.20, 0.80, 0.30],
+            "aca_fill_draw": [0.90, 0.95, 0.10, 0.20, 0.80, 0.30],
             "aca_take_up_rate": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             "is_aca_ptc_eligible": [True, True, True, True, True, True],
             "health_insurance_premiums_without_medicare_part_b": [
@@ -506,7 +507,7 @@ def test_us_aca_take_up_manifest_prefix_aggregates_assigns_and_calibrates() -> N
 
 def test_us_aca_take_up_assignment_is_seed_stable_without_draw_column() -> None:
     stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
-    tax_units = _make_aca_tax_units().drop(columns=["stable_tax_unit_draw"])
+    tax_units = _make_aca_tax_units().drop(columns=["aca_fill_draw"])
     tax_units["aca_take_up_rate"] = 0.5
 
     first = run_source_stage(
@@ -532,12 +533,10 @@ def test_us_aca_take_up_assignment_is_seed_stable_without_draw_column() -> None:
     )
 
     pd.testing.assert_series_equal(
-        first["stable_tax_unit_draw"],
-        second["stable_tax_unit_draw"],
+        first["aca_fill_draw"],
+        second["aca_fill_draw"],
     )
-    assert not first["stable_tax_unit_draw"].equals(
-        different_seed["stable_tax_unit_draw"]
-    )
+    assert not first["aca_fill_draw"].equals(different_seed["aca_fill_draw"])
 
 
 def test_us_aca_selected_plan_ratio_uses_neutral_defaults_and_clips() -> None:
@@ -619,7 +618,7 @@ def test_us_aca_take_up_calibration_can_remove_non_anchor_assignments() -> None:
 def test_us_aca_take_up_calibration_respects_eligibility_domain() -> None:
     stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
     tax_units = _make_aca_tax_units()
-    tax_units["stable_tax_unit_draw"] = [0.01, 0.95, 0.10, 0.20, 0.80, 0.30]
+    tax_units["aca_fill_draw"] = [0.01, 0.95, 0.10, 0.20, 0.80, 0.30]
     tax_units["is_aca_ptc_eligible"] = [False, True, True, True, True, True]
     targets = pd.DataFrame({"state_fips": ["01", "02"], "target": [2.0, 1.0]})
 
@@ -647,7 +646,7 @@ def test_us_aca_take_up_calibration_uses_declared_weights() -> None:
     stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
     tax_units = _make_aca_tax_units()
     tax_units["tax_unit_weight"] = [3.0, 1.0, 2.0, 1.0, 5.0, 2.0]
-    tax_units["stable_tax_unit_draw"] = [0.99, 0.95, 0.10, 0.20, 0.80, 0.30]
+    tax_units["aca_fill_draw"] = [0.99, 0.95, 0.10, 0.20, 0.80, 0.30]
     targets = pd.DataFrame({"state_fips": ["01", "02"], "target": [3.0, 2.0]})
 
     result = run_source_stage(
@@ -671,19 +670,26 @@ def test_us_aca_take_up_calibration_uses_declared_weights() -> None:
     }
 
 
-def test_us_aca_take_up_calibration_uses_soi_ptc_targets() -> None:
+def test_us_aca_take_up_calibration_uses_aca_fill_draw_and_ignores_soi_ptc_tables() -> (
+    None
+):
+    """Decision d3800: aca_marketplace_inputs calibrates strictly to CMS OEP
+    APTC recipient counts in propensity-adjusted ``aca_fill_draw`` order
+    (unclipped ``u / propensity``) without overriding CMS calibration with
+    stale IRS SOI PTC return/amount tables."""
     stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
     people = _make_aca_people()
     people["reported_has_subsidized_marketplace_health_coverage_at_interview"] = False
     tax_units = _make_aca_tax_units()
-    tax_units["assigned_aca_ptc"] = [1000.0, 900.0, 100.0, 100.0, 500.0, 100.0]
-    tax_units["weighted_assigned_aca_ptc"] = tax_units["assigned_aca_ptc"]
-    cms_targets = pd.DataFrame({"state_fips": ["01", "02"], "target": [4.0, 2.0]})
+    # Unclipped aca_fill_draw > 1.0 (e.g. u=0.5 / propensity=0.2 = 2.5) must
+    # preserve strict ordering during state count calibration.
+    tax_units["aca_fill_draw"] = [3.0, 1.2, 2.5, 0.4, 2.0, 1.5]
+    cms_targets = pd.DataFrame({"state_fips": ["01", "02"], "target": [2.0, 1.0]})
     soi_return_targets = pd.DataFrame(
-        {"state_fips": ["01", "02"], "target": [2.0, 1.0]}
+        {"state_fips": ["01", "02"], "target": [1.0, 1.0]}
     )
     soi_amount_targets = pd.DataFrame(
-        {"state_fips": ["01", "02"], "target": [200.0, 100.0]}
+        {"state_fips": ["01", "02"], "target": [100.0, 100.0]}
     )
 
     result = run_source_stage(
@@ -701,6 +707,54 @@ def test_us_aca_take_up_calibration_uses_soi_ptc_targets() -> None:
     )
 
     assigned = result.set_index("tax_unit_id")["takes_up_aca_if_eligible"]
+    # State 01 picks lowest aca_fill_draw units (40: 0.4, 20: 1.2);
+    # State 02 picks lowest aca_fill_draw unit (60: 1.5); SOI tables ignored.
+    assert assigned.to_dict() == {
+        10: False,
+        20: True,
+        30: False,
+        40: True,
+        50: False,
+        60: True,
+    }
+
+
+def test_us_joint_binary_calibration_matches_count_and_amount_targets() -> None:
+    """Direct unit test for the generic joint-target binary calibration handler."""
+    operation = SourceOperationSpec.from_mapping(
+        {
+            "kind": "calibrate_binary_assignment_joint_targets",
+            "variable": "takes_up_aca_if_eligible",
+            "count_targets": ["count_targets_by_state"],
+            "amount_targets": ["amount_targets_by_state"],
+            "domain": "is_aca_ptc_eligible",
+            "count_weight": "household_weight",
+            "amount_weight": "weighted_assigned_aca_ptc",
+            "draw": "stable_tax_unit_draw",
+        }
+    )
+    tax_units = _make_aca_tax_units()
+    tax_units["takes_up_aca_if_eligible"] = True
+    tax_units["assigned_aca_ptc"] = [1000.0, 900.0, 100.0, 100.0, 500.0, 100.0]
+    tax_units["weighted_assigned_aca_ptc"] = tax_units["assigned_aca_ptc"]
+    count_targets = pd.DataFrame({"state_fips": ["01", "02"], "target": [2.0, 1.0]})
+    amount_targets = pd.DataFrame(
+        {"state_fips": ["01", "02"], "target": [200.0, 100.0]}
+    )
+
+    result = calibrate_us_binary_assignment_joint_targets_from_manifest(
+        tax_units,
+        operation,
+        context=SourceRuntimeContext(
+            config=SourceRuntimeConfig(seed=42, target_year=2024),
+            tables={
+                "count_targets_by_state": count_targets,
+                "amount_targets_by_state": amount_targets,
+            },
+        ),
+    )
+
+    assigned = result.set_index("tax_unit_id")["takes_up_aca_if_eligible"]
     assert assigned.to_dict() == {
         10: False,
         20: False,
@@ -715,13 +769,6 @@ def test_us_aca_take_up_calibration_uses_soi_ptc_targets() -> None:
     assert assigned_amount.groupby(result["state_fips"]).sum().to_dict() == {
         "01": 200.0,
         "02": 100.0,
-    }
-    assigned_returns = result["household_weight"] * result[
-        "takes_up_aca_if_eligible"
-    ].astype(float)
-    assert assigned_returns.groupby(result["state_fips"]).sum().to_dict() == {
-        "01": 2.0,
-        "02": 1.0,
     }
 
 

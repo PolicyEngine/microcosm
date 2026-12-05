@@ -1177,12 +1177,12 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 31_748
+    assert len(registry.specs) == 31_697
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "4cc4cfb7a147"
-    assert len(surface.specs) == 6_102
-    assert surface.version == "4dfe25b1238a"
+    assert TargetRegistry(full, country="us").version == "e9bc344515bd"
+    assert len(surface.specs) == 6_051
+    assert surface.version == "911482732506"
     chip = [
         spec
         for spec in surface.specs
@@ -1318,13 +1318,15 @@ def test_pinned_feed_no_district_target_reads_an_excluded_column(
         and ".congressional_district_"
         in spec.metadata.get("ledger_layout_record_set_id", "")
     ]
-    # The Historic Table 2 rows of the same measures still compile.
+    # The Historic Table 2 rows of the non-PTC excluded measures still compile
+    # (stale TY2022 SOI PTC rows are superseded by CMS 2024 OEP annualized APTC
+    # outlays under decision d3800 / microcosm#168/#232).
     assert {
         spec.metadata["source_measure_id"]
         for spec in registry.specs
         if spec.metadata.get("source_measure_id") in excluded
         and ".historic_table_2." in spec.metadata.get("ledger_layout_record_set_id", "")
-    } == excluded
+    } == excluded - {"premium_tax_credit_amount", "premium_tax_credit_returns"}
 
 
 def test_pinned_feed_capital_gains_rows_take_the_table_1_4_level(
@@ -1399,7 +1401,7 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
         else:
             national.setdefault(quantity(spec), []).append(spec.value)
     compared = {key: total for key, total in states.items() if key in national}
-    assert len(compared) == 63
+    assert len(compared) == 61
     assert {
         key[:2]: total / max(national[key])
         for key, total in compared.items()
@@ -3337,6 +3339,199 @@ def test_soi_premium_tax_credit_targets_use_annual_assigned_ptc() -> None:
     assert state_returns.metadata["state_fips"] == "06"
     assert returns.metadata["base_variable"] == "assigned_aca_ptc"
     assert "count" not in returns.metadata
+
+
+def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc() -> (
+    None
+):
+    """Decision d3800: CMS OEP 2024 state APTC recipients * average monthly APTC * 12
+    produces 51 state outlays plus national outlays & recipient rollups, and drops
+    older TY2022 IRS SOI PTC rows while keeping same-year TY2024 SOI rows."""
+    from microcosm.build.us_runtime.fiscal_targets import US_STATE_FIPS_TO_POSTAL
+
+    facts = list(packaged_reference_facts())
+    expected_us_recipients = 0.0
+    expected_us_outlays = 0.0
+    for idx, (fips, postal) in enumerate(sorted(US_STATE_FIPS_TO_POSTAL.items()), 1):
+        st = postal.lower()
+        recipients = float(idx * 10_000)
+        avg_monthly = float(400 + idx)
+        expected_us_recipients += recipients
+        expected_us_outlays += recipients * avg_monthly * 12.0
+        facts.append(
+            _dynamic_ledger_fact(
+                source_record_id=f"cms_aca.oep2024.state_marketplace.{st}.aptc_recipients",
+                source_name="cms_aca",
+                measure_id="aptc_recipients",
+                value=recipients,
+                period_value=2024,
+                geography_level="state",
+                geography_id=f"0400000US{fips}",
+                groupby_value_id=st,
+                layout_record_set_id="cms_aca.oep2024.state_marketplace",
+            )
+        )
+        facts.append(
+            _dynamic_ledger_fact(
+                source_record_id=f"cms_aca.oep2024.state_marketplace.{st}.average_monthly_aptc",
+                source_name="cms_aca",
+                measure_id="average_monthly_aptc",
+                value=avg_monthly,
+                period_value=2024,
+                geography_level="state",
+                geography_id=f"0400000US{fips}",
+                groupby_value_id=st,
+                layout_record_set_id="cms_aca.oep2024.state_marketplace",
+            )
+        )
+
+    # Stale TY2022 SOI PTC rows should be dropped once CMS 2024 outlays compile.
+    stale_ids = (
+        "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount",
+        "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns",
+        "irs_soi.ty2022.historic_table_2.state_broad.ca.all.premium_tax_credit_amount",
+        "irs_soi.ty2022.historic_table_2.state_broad.ca.all.premium_tax_credit_returns",
+    )
+    facts.extend(
+        [
+            _dynamic_ledger_fact(
+                source_record_id=stale_ids[0],
+                source_name="irs_soi",
+                measure_id="premium_tax_credit_amount",
+                value=53_910_175_000,
+                period_value=2022,
+                dimensions={"income_range": "all", "filing_status": "all"},
+            ),
+            _dynamic_ledger_fact(
+                source_record_id=stale_ids[1],
+                source_name="irs_soi",
+                measure_id="premium_tax_credit_returns",
+                value=7_841_370,
+                period_value=2022,
+                dimensions={"income_range": "all", "filing_status": "all"},
+            ),
+            _dynamic_ledger_fact(
+                source_record_id=stale_ids[2],
+                source_name="irs_soi",
+                measure_id="premium_tax_credit_amount",
+                value=6_000_000_000,
+                period_value=2022,
+                geography_level="state",
+                geography_id="0400000US06",
+                dimensions={"income_range": "all", "filing_status": "all"},
+            ),
+            _dynamic_ledger_fact(
+                source_record_id=stale_ids[3],
+                source_name="irs_soi",
+                measure_id="premium_tax_credit_returns",
+                value=1_000_000,
+                period_value=2022,
+                geography_level="state",
+                geography_id="0400000US06",
+                dimensions={"income_range": "all", "filing_status": "all"},
+            ),
+        ]
+    )
+
+    registry = compile_us_fiscal_target_registry(
+        facts, target_period=2024, age_targets=True
+    )
+    specs = {spec.name: spec for spec in registry.specs}
+
+    for stale_id in stale_ids:
+        assert stale_id not in specs
+
+    ca_outlays = specs["cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays"]
+    assert ca_outlays.family == "cms_aca"
+    assert ca_outlays.metadata["target_role"] == "aca_spending"
+    assert ca_outlays.metadata["base_variable"] == "assigned_aca_ptc"
+    assert ca_outlays.metadata["measure_mode"] == "sum"
+    assert ca_outlays.metadata["state_fips"] == "06"
+    assert ca_outlays.metadata["ledger_geography_level"] == "state"
+    assert ca_outlays.metadata["ledger_geography_id"] == "0400000US06"
+
+    us_outlays = specs["cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays"]
+    assert us_outlays.value == pytest.approx(expected_us_outlays, rel=1e-12)
+    assert us_outlays.metadata["target_role"] == "aca_spending"
+    assert us_outlays.metadata["ledger_geography_level"] == "country"
+    assert us_outlays.metadata["ledger_geography_id"] == "0100000US"
+    assert us_outlays.metadata["base_variable"] == "assigned_aca_ptc"
+
+    us_recips = specs["cms_aca.oep2024.state_marketplace.us.aptc_recipients"]
+    assert us_recips.value == pytest.approx(expected_us_recipients, rel=1e-12)
+    assert us_recips.metadata["target_role"] == "aca_ptc_recipients"
+    assert us_recips.metadata["measure_mode"] == "indicator_sum"
+    assert us_recips.metadata["indicator_map_to"] == "person"
+    assert us_recips.metadata["indicator_filter_variable"] == "is_aca_ptc_eligible"
+    assert us_recips.metadata["ledger_geography_level"] == "country"
+    assert us_recips.metadata["ledger_geography_id"] == "0100000US"
+
+
+def test_cms_aca_partial_states_derive_state_outlays_without_national_rollup() -> None:
+    facts = [
+        *packaged_reference_facts(),
+        _dynamic_ledger_fact(
+            source_record_id="cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
+            source_name="cms_aca",
+            measure_id="aptc_recipients",
+            value=1_500_000,
+            period_value=2024,
+            geography_level="state",
+            geography_id="0400000US06",
+            groupby_value_id="ca",
+            layout_record_set_id="cms_aca.oep2024.state_marketplace",
+        ),
+        _dynamic_ledger_fact(
+            source_record_id="cms_aca.oep2024.state_marketplace.ca.average_monthly_aptc",
+            source_name="cms_aca",
+            measure_id="average_monthly_aptc",
+            value=500.0,
+            period_value=2024,
+            geography_level="state",
+            geography_id="0400000US06",
+            groupby_value_id="ca",
+            layout_record_set_id="cms_aca.oep2024.state_marketplace",
+        ),
+    ]
+    registry = compile_us_fiscal_target_registry(
+        facts, target_period=2024, age_targets=True
+    )
+    specs = {spec.name: spec for spec in registry.specs}
+    assert "cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays" in specs
+    assert (
+        specs["cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays"].value
+        == 9_000_000_000.0
+    )
+    assert "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays" not in specs
+    assert "cms_aca.oep2024.state_marketplace.us.aptc_recipients" not in specs
+
+
+def test_cms_aca_rejects_negative_average_monthly_aptc() -> None:
+    facts = [
+        *packaged_reference_facts(),
+        _dynamic_ledger_fact(
+            source_record_id="cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
+            source_name="cms_aca",
+            measure_id="aptc_recipients",
+            value=1_500_000,
+            period_value=2024,
+            geography_level="state",
+            geography_id="0400000US06",
+            groupby_value_id="ca",
+        ),
+        _dynamic_ledger_fact(
+            source_record_id="cms_aca.oep2024.state_marketplace.ca.average_monthly_aptc",
+            source_name="cms_aca",
+            measure_id="average_monthly_aptc",
+            value=-10.0,
+            period_value=2024,
+            geography_level="state",
+            geography_id="0400000US06",
+            groupby_value_id="ca",
+        ),
+    ]
+    with pytest.raises(ValueError, match="average_monthly_aptc"):
+        compile_us_fiscal_target_registry(facts, target_period=2024, age_targets=True)
 
 
 def test_soi_ctc_targets_expose_allowed_nonrefundable_basis() -> None:

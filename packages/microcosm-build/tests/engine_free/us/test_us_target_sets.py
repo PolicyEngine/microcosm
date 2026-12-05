@@ -44,15 +44,15 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 
 #: Each surface on the pinned 41b2fb2 feed: (count, TargetRegistry.version).
 PINNED_NATIONAL = {
-    "full": (31_748, "4cc4cfb7a147"),
-    "national_state": (6_102, "4dfe25b1238a"),
+    "full": (31_697, "e9bc344515bd"),
+    "national_state": (6_051, "911482732506"),
 }
 PINNED_LOCAL = {
-    "state": (4_380, "0ee16ca42be5"),
-    "totals": (255, "c6a0f757c0bc"),
-    "full": (29_977, "b6c71f2e8505"),
-    "state_cd": (26_425, "e0bb302e3add"),
-    "state_county": (4_380, "0ee16ca42be5"),
+    "state": (4_278, "fc976e6d309e"),
+    "totals": (153, "e42ef75cf17f"),
+    "full": (29_875, "b1b4919caec4"),
+    "state_cd": (26_323, "72f87b05bd89"),
+    "state_county": (4_278, "fc976e6d309e"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -61,7 +61,7 @@ PINNED_LOCAL = {
 #: rows, and the 324 district rows of the Historic Table 2 record set.
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
-    ("irs_soi", "country"): 441,
+    ("irs_soi", "country"): 439,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
@@ -83,7 +83,8 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("cbo", "country"): 5,
     ("census_population", "country"): 18,
     ("census_population", "state"): 918,
-    ("cms_aca", "state"): 102,
+    ("cms_aca", "country"): 2,
+    ("cms_aca", "state"): 153,
     ("cms_medicaid", "country"): 3,
     ("cms_medicaid", "state"): 132,
     ("cms_medicare", "country"): 1,
@@ -91,8 +92,8 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 392,
-    ("irs_soi", "state"): 4_227,
+    ("irs_soi", "country"): 390,
+    ("irs_soi", "state"): 4_125,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
     ("ssa", "state"): 102,
@@ -105,7 +106,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (4_867, "69b952ef181f")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (4_765, "ed3ab0473151")
 
 
 def _load_tool(name: str):

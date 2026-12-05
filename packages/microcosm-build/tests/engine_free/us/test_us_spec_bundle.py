@@ -190,10 +190,10 @@ def test_constant_derived_domain_counts_are_complete(
             take_up_steps.extend(
                 step for segment in program["segments"] for step in segment["pipeline"]
             )
-    assert len(take_up_steps) == 32
+    assert len(take_up_steps) == 31
     assert Counter(step["kind"] for step in take_up_steps) == {
         "assignment": 5,
-        "count_calibration": 5,
+        "count_calibration": 4,
         "probability_seed": 5,
         "engine_default": 11,
         "measured_map": 3,
@@ -204,7 +204,7 @@ def test_constant_derived_domain_counts_are_complete(
         step for step in take_up_steps if "source_operation_ref" in step
     ]
     local_steps = [step for step in take_up_steps if "source_operation_ref" not in step]
-    assert len(source_backed_steps) == 18
+    assert len(source_backed_steps) == 17
     assert len(local_steps) == 14
     assert (
         len({step["source_operation_ref"]["stage"] for step in source_backed_steps})
@@ -283,7 +283,7 @@ def test_legacy_seed_vintage_and_publication_grammars_are_pinned(
         "identity_generation": 1,
         "seed_protocol": LEGACY_V1_PROTOCOL.id,
     }
-    assert len(LEGACY_V1_PROTOCOL.sites) == 53
+    assert len(LEGACY_V1_PROTOCOL.sites) == 52
     assert len(LEGACY_V1_PROTOCOL.streams) == 14
     assert LEGACY_V1_PROTOCOL.site("survey_sample_asec").default == 578
     assert LEGACY_V1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0

@@ -702,13 +702,6 @@ LEGACY_V1_SITES = (
         draw_condition="only_when_declared_draw_column_is_absent",
     ),
     _stable_site(
-        "source_joint_count_calibration",
-        salt="joint-calibrate:{variable}",
-        key_grammar=("tax_unit_id_else_positional_row_index",),
-        candidate_universe="all_frame_rows_before_domain_and_anchor_masks",
-        draw_condition="only_when_declared_draw_column_is_absent",
-    ),
-    _stable_site(
         "snap_take_up_assignment",
         salt="snap_take_up",
         key_grammar=(

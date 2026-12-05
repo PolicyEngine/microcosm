@@ -7483,3 +7483,61 @@ def test_property_the_manifest_block_is_the_verdict_for_the_pinned_bytes() -> No
         assert block["dataset_sha256"] == dataset_sha256
 
     check()
+
+
+def test_us_critical_target_fit_accepts_and_enforces_cms_2024_aca_targets() -> None:
+    """Decision d3800: US critical target fit accepts CMS 2024 OEP national
+    annualized APTC outlays and APTC recipients as primary targets (while
+    retaining TY2022 SOI fallbacks for historical releases) and rejects
+    out-of-tolerance CMS 2024 ACA errors."""
+    rows = _calibration_diagnostics()["targets"]
+    cms_rows = []
+    for row in rows:
+        if row["name"].endswith("premium_tax_credit_amount@2024"):
+            cms_rows.append(
+                _target_row(
+                    "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024",
+                    target_name="cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays",
+                    target=127_040_686_092.0,
+                    initial_estimate=127_040_686_092.0,
+                    final_estimate=125_000_000_000.0,
+                    relative_error=(125_000_000_000.0 - 127_040_686_092.0)
+                    / 127_040_686_092.0,
+                    family="cms_aca",
+                    target_role="aca_spending",
+                )
+            )
+        elif row["name"].endswith("premium_tax_credit_returns@2024"):
+            cms_rows.append(
+                _target_row(
+                    "cms_aca.oep2024.state_marketplace.us.aptc_recipients@2024",
+                    target_name="cms_aca.oep2024.state_marketplace.us.aptc_recipients",
+                    target=19_743_689.0,
+                    initial_estimate=19_743_689.0,
+                    final_estimate=19_800_000.0,
+                    relative_error=(19_800_000.0 - 19_743_689.0) / 19_743_689.0,
+                    family="cms_aca",
+                    target_role="aca_ptc_recipients",
+                )
+            )
+        else:
+            cms_rows.append(row)
+
+    failures: list[str] = []
+    contract._check_us_critical_target_fit({"targets": cms_rows}, failures)
+    assert failures == []
+
+    # Blowing CMS 2024 outlays beyond the 15% critical threshold must fail.
+    bad_rows = copy.deepcopy(cms_rows)
+    for row in bad_rows:
+        if row["name"] == (
+            "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024"
+        ):
+            row["final_estimate"] = 60_000_000_000.0
+            row["relative_error"] = (60_000_000_000.0 - 127_040_686_092.0) / (
+                127_040_686_092.0
+            )
+    bad_failures: list[str] = []
+    contract._check_us_critical_target_fit({"targets": bad_rows}, bad_failures)
+    assert len(bad_failures) == 1
+    assert "annualized_aptc_outlays@2024" in bad_failures[0]

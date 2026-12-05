@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 32814
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18204
-EXPECTED_CONFIGURATION_FIELD_COUNT = 51018
+EXPECTED_AUTHORED_FIELD_COUNT = 32795
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18186
+EXPECTED_CONFIGURATION_FIELD_COUNT = 50981
 
 
 class FieldUsageError(AssertionError):
@@ -449,12 +449,12 @@ _PINS: dict[str, tuple[int, str]] = {
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
     "resolved_seed_protocol": (
-        828,
-        "c358fa57ee3bf91f3b25df541cd6e4cf833e49f976a3d57b37006b7f5960b2fc",
+        813,
+        "c0665a2fb0fa4144fc9a06ec829bf49f75a7da4876e2617ca55f9755c405fdcf",
     ),
     "resolved_seed_site_bindings": (
-        277,
-        "368fc19a8f07c4abf38ebcf2fbc4414d33c403c0f1f9881c2d2e3f5d6160feb6",
+        274,
+        "e528f7bb3b4f5768e52c990659e6039043c2dd8e916482f52618b2eaafdac422",
     ),
     "resolved_vintage_authorities": (
         67,
@@ -481,8 +481,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
     "source_stages": (
-        1924,
-        "39a5ecb233601c5a75e710b97b549d3b5a06c780c73db70daa27c40f1aa2c4af",
+        1913,
+        "2b8f222c68f4396f8778fbbf447b69d7db5f42da85207c44a199c9b99cfe7d05",
     ),
     "spine_assembly_household_mass_shares": (
         2,
@@ -509,8 +509,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
     ),
     "spine_seed_site_bindings": (
-        277,
-        "dfa7ae701f62f7b1f06954798d29cfba3fc53a0be21e1751646d1f5bafd6071f",
+        274,
+        "c6dd19d9771980689b32fad15b4d71aff7f2cfedac0cad178ede83c9e70b3ef2",
     ),
     "spine_support_roles": (
         29,
@@ -525,8 +525,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "d0de9c71fb388104cbd2fad9889b1eb18dd0b844c7344fd8a75ffda9d3cb9814",
     ),
     "take_up": (
-        364,
-        "499f61d37fba43fe1dda622ef0206cd10dba2c85975f6a22640509b9e39739b1",
+        359,
+        "7c58d14f1e2df3c4954895f68bdc0c4e9b0bf2f6dcb015a3eef0cd463688f4e9",
     ),
     "target_sets": (
         164,

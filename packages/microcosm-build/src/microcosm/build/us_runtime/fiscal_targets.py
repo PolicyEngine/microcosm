@@ -55,6 +55,7 @@ from microcosm.calibrate import (
     CalibrationHierarchy,
     CalibrationHierarchySeed,
     HierarchyCategory,
+    HierarchyGeography,
     HierarchyNode,
     TargetRegistry,
     TargetSpec,
@@ -444,6 +445,12 @@ def compile_us_fiscal_target_registry(
     registry = _uprate_cross_period_eitc_decompositions(registry)
     registry = _with_derived_chip_enrollment_targets(registry)
     registry = _without_m_chip_state_chip_enrollment_targets(registry)
+    registry = _with_derived_cms_aca_aptc_targets(
+        registry,
+        materialized_facts,
+        target_period=target_period,
+    )
+    registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
     registry = _rebase_stale_soi_taxable_interest_distributions(
         registry,
         materialized_facts,
@@ -783,6 +790,358 @@ def _derived_chip_enrollment_metadata(
     if level:
         metadata["ledger_geography_level"] = level
     return metadata
+
+
+_CMS_ACA_AVERAGE_MONTHLY_APTC_MEASURE = "average_monthly_aptc"
+_SOI_PTC_MEASURE_IDS = frozenset(
+    {"premium_tax_credit_amount", "premium_tax_credit_returns"}
+)
+_US_51_STATE_FIPS = frozenset(US_STATE_FIPS_TO_POSTAL)
+
+
+def _cms_aca_record_set_id(source_record_id: str, layout_record_set_id: str) -> str:
+    if layout_record_set_id:
+        return layout_record_set_id
+    parts = source_record_id.rsplit(".", 2)
+    return parts[0] if len(parts) == 3 else source_record_id
+
+
+def _parse_source_period_year(value: object) -> int | None:
+    text = str(value or "").strip()
+    if len(text) >= 4 and text[:4].isdigit():
+        return int(text[:4])
+    return None
+
+
+def _derived_cms_aca_hierarchy(
+    template_spec: TargetSpec,
+    *,
+    category_suffix: str,
+    category_label: str,
+    target_name: str,
+    target_label: str,
+    national: bool,
+) -> CalibrationHierarchy:
+    hierarchy = template_spec.hierarchy
+    if hierarchy is None:
+        raise ValueError(
+            f"CMS ACA source target {template_spec.name!r} has no hierarchy for "
+            f"derived target {target_name!r}."
+        )
+    geography = (
+        HierarchyGeography("0100000US", "United States", "country")
+        if national
+        else hierarchy.geography
+    )
+    return CalibrationHierarchy(
+        provider=hierarchy.provider,
+        category=HierarchyCategory(
+            f"{hierarchy.provider.id}.{category_suffix}",
+            category_label,
+            hierarchy.provider.id,
+        ),
+        geography=geography,
+        dimensions=() if national else hierarchy.dimensions,
+        target=HierarchyNode(target_name, target_label),
+    )
+
+
+def _with_derived_cms_aca_aptc_targets(
+    registry: TargetRegistry,
+    facts: tuple[object, ...],
+    *,
+    target_period: int | str,
+) -> TargetRegistry:
+    """Derive CMS OEP annualized APTC outlays and national rollups (d3800).
+
+    The pinned CMS Marketplace OEP state-level feed carries both
+    ``aptc_recipients`` (``APTC_Cnsmr``) and ``average_monthly_aptc``
+    (``APTC_Cnsmr_Avg_APTC``) for all 50 states plus DC. Multiplying
+    ``aptc_recipients * average_monthly_aptc * 12`` gives state and national
+    annualized APTC outlays on the exact same CMS OEP period and population as
+    the state APTC recipient targets, replacing stale TY2022 IRS SOI PTC levels
+    (which predate the 2023-2024 +62.5% enrollment expansion; microcosm#168/#232).
+    """
+    target_period_key = _period_key_from_value(target_period)
+    avg_monthly_by_key: dict[tuple[str, str, str], tuple[float, str]] = {}
+    for fact in facts:
+        if (
+            _source_name(fact) != "cms_aca"
+            or _measure_id(fact) != _CMS_ACA_AVERAGE_MONTHLY_APTC_MEASURE
+            or _geography_level(fact) != "state"
+            or not _not_after_target_period(_period_key(fact), target_period_key)
+        ):
+            continue
+        state_fips = _state_fips(fact)
+        source_record_id = _source_record_id(fact)
+        if not state_fips or not source_record_id:
+            continue
+        avg_value = _numeric_value(fact)
+        if not math.isfinite(avg_value) or avg_value < 0.0:
+            raise ValueError(
+                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must be "
+                f"finite and non-negative, got {avg_value!r}."
+            )
+        record_set_id = _cms_aca_record_set_id(
+            source_record_id,
+            _str_at(fact, "layout", "record_set_id"),
+        )
+        key = (record_set_id, str(_period_value(fact)), state_fips)
+        if key in avg_monthly_by_key and not math.isclose(
+            avg_monthly_by_key[key][0], avg_value, rel_tol=1e-12, abs_tol=1e-12
+        ):
+            raise ValueError(
+                f"Conflicting CMS ACA average_monthly_aptc facts for {key!r}: "
+                f"{avg_monthly_by_key[key][1]!r} vs {source_record_id!r}."
+            )
+        avg_monthly_by_key[key] = (float(avg_value), source_record_id)
+
+    if not avg_monthly_by_key:
+        return registry
+
+    specs = list(registry.specs)
+    existing_names = {spec.name for spec in specs}
+    aptc_specs_by_group: dict[tuple[str, str], dict[str, TargetSpec]] = {}
+    for spec in specs:
+        if (
+            spec.family != "cms_aca"
+            or spec.metadata.get("target_role") != "aca_ptc_recipients"
+            or spec.metadata.get("ledger_geography_level") != "state"
+        ):
+            continue
+        state_fips = spec.metadata.get("state_fips", "")
+        source_period = spec.metadata.get("source_period", "")
+        if not state_fips or not source_period:
+            continue
+        source_record_id = spec.metadata.get("ledger_source_record_id", spec.name)
+        record_set_id = _cms_aca_record_set_id(
+            source_record_id,
+            spec.metadata.get("ledger_layout_record_set_id", ""),
+        )
+        aptc_specs_by_group.setdefault((record_set_id, source_period), {})[
+            state_fips
+        ] = spec
+
+    added = False
+    for (record_set_id, source_period), state_specs in sorted(
+        aptc_specs_by_group.items()
+    ):
+        state_outlays: dict[str, float] = {}
+        state_recipients: dict[str, float] = {}
+        template_spec: TargetSpec | None = None
+
+        for state_fips, aptc_spec in sorted(state_specs.items()):
+            avg_entry = avg_monthly_by_key.get(
+                (record_set_id, source_period, state_fips)
+            )
+            if avg_entry is None:
+                continue
+            avg_monthly_value, avg_srid = avg_entry
+            recipients_value = float(aptc_spec.value)
+            if not math.isfinite(recipients_value) or recipients_value < 0.0:
+                raise ValueError(
+                    f"CMS ACA aptc_recipients target {aptc_spec.name!r} must be "
+                    f"finite and non-negative, got {recipients_value!r}."
+                )
+            annualized_value = recipients_value * avg_monthly_value * 12.0
+            aptc_srid = aptc_spec.metadata.get(
+                "ledger_source_record_id", aptc_spec.name
+            )
+            state_outlays_name = (
+                aptc_srid[: -len(".aptc_recipients")] + ".annualized_aptc_outlays"
+                if aptc_srid.endswith(".aptc_recipients")
+                else f"{aptc_srid}.annualized_aptc_outlays"
+            )
+            state_outlays[state_fips] = annualized_value
+            state_recipients[state_fips] = recipients_value
+            if template_spec is None:
+                template_spec = aptc_spec
+
+            if state_outlays_name in existing_names:
+                continue
+            existing_names.add(state_outlays_name)
+            added = True
+            specs.append(
+                TargetSpec(
+                    name=state_outlays_name,
+                    entity=aptc_spec.entity,
+                    measure=state_outlays_name,
+                    value=annualized_value,
+                    period=aptc_spec.period,
+                    source=(
+                        "Derived from CMS Marketplace OEP APTC recipients times "
+                        "average monthly APTC times 12"
+                    ),
+                    family="cms_aca",
+                    metadata={
+                        "materializer": "policyengine_variable",
+                        "measure_mode": "sum",
+                        "source_measure_id": "derived_annualized_aptc_outlays",
+                        "source_period": source_period,
+                        "target_period": str(target_period),
+                        "target_role": "aca_spending",
+                        "base_variable": "assigned_aca_ptc",
+                        "state_fips": state_fips,
+                        "ledger_source_record_id": state_outlays_name,
+                        "ledger_geography_level": "state",
+                        "ledger_geography_id": aptc_spec.metadata.get(
+                            "ledger_geography_id", f"0400000US{state_fips}"
+                        ),
+                        "ledger_measure_unit": "usd",
+                        "derived_operation": (
+                            "aptc_recipients_times_average_monthly_aptc_times_12"
+                        ),
+                        "derived_source_record_ids": f"{aptc_srid},{avg_srid}",
+                    },
+                    hierarchy=_derived_cms_aca_hierarchy(
+                        aptc_spec,
+                        category_suffix="annualized_aptc_outlays",
+                        category_label="Annualized APTC outlays",
+                        target_name=state_outlays_name,
+                        target_label="Annualized APTC outlays",
+                        national=False,
+                    ),
+                )
+            )
+
+        if (
+            template_spec is not None
+            and set(state_outlays) == _US_51_STATE_FIPS
+            and set(state_recipients) == _US_51_STATE_FIPS
+        ):
+            nat_outlays_name = f"{record_set_id}.us.annualized_aptc_outlays"
+            if nat_outlays_name not in existing_names:
+                existing_names.add(nat_outlays_name)
+                added = True
+                specs.append(
+                    TargetSpec(
+                        name=nat_outlays_name,
+                        entity=template_spec.entity,
+                        measure=nat_outlays_name,
+                        value=float(sum(state_outlays.values())),
+                        period=template_spec.period,
+                        source=(
+                            "Derived from 51-jurisdiction sum of CMS Marketplace "
+                            "OEP APTC recipients times average monthly APTC times 12"
+                        ),
+                        family="cms_aca",
+                        metadata={
+                            "materializer": "policyengine_variable",
+                            "measure_mode": "sum",
+                            "source_measure_id": "derived_annualized_aptc_outlays",
+                            "source_period": source_period,
+                            "target_period": str(target_period),
+                            "target_role": "aca_spending",
+                            "base_variable": "assigned_aca_ptc",
+                            "geography_scope": "national",
+                            "ledger_source_record_id": nat_outlays_name,
+                            "ledger_geography_level": "country",
+                            "ledger_geography_id": "0100000US",
+                            "ledger_measure_unit": "usd",
+                            "derived_operation": (
+                                "sum_51_states_aptc_recipients_times_"
+                                "average_monthly_aptc_times_12"
+                            ),
+                            "derived_state_count": "51",
+                        },
+                        hierarchy=_derived_cms_aca_hierarchy(
+                            template_spec,
+                            category_suffix="annualized_aptc_outlays",
+                            category_label="Annualized APTC outlays",
+                            target_name=nat_outlays_name,
+                            target_label="Annualized APTC outlays",
+                            national=True,
+                        ),
+                    )
+                )
+
+            nat_recipients_name = f"{record_set_id}.us.aptc_recipients"
+            if nat_recipients_name not in existing_names:
+                existing_names.add(nat_recipients_name)
+                added = True
+                specs.append(
+                    TargetSpec(
+                        name=nat_recipients_name,
+                        entity=template_spec.entity,
+                        measure=nat_recipients_name,
+                        value=float(sum(state_recipients.values())),
+                        period=template_spec.period,
+                        source=(
+                            "Derived from 51-jurisdiction sum of CMS Marketplace "
+                            "OEP APTC recipients"
+                        ),
+                        family="cms_aca",
+                        metadata={
+                            "materializer": "policyengine_variable",
+                            "measure_mode": "indicator_sum",
+                            "indicator_map_to": "person",
+                            "indicator_filter_variable": "is_aca_ptc_eligible",
+                            "source_measure_id": "derived_aptc_recipients",
+                            "source_period": source_period,
+                            "target_period": str(target_period),
+                            "target_role": "aca_ptc_recipients",
+                            "base_variable": "assigned_aca_ptc",
+                            "geography_scope": "national",
+                            "ledger_source_record_id": nat_recipients_name,
+                            "ledger_geography_level": "country",
+                            "ledger_geography_id": "0100000US",
+                            "ledger_measure_unit": "count",
+                            "derived_operation": "sum_51_states_aptc_recipients",
+                            "derived_state_count": "51",
+                        },
+                        hierarchy=_derived_cms_aca_hierarchy(
+                            template_spec,
+                            category_suffix="aptc_recipients",
+                            category_label="APTC recipients",
+                            target_name=nat_recipients_name,
+                            target_label="APTC recipients",
+                            national=True,
+                        ),
+                    )
+                )
+
+    if not added:
+        return registry
+    return TargetRegistry(specs, country=registry.country)
+
+
+def _without_stale_soi_ptc_targets_superseded_by_cms_aca(
+    registry: TargetRegistry,
+) -> TargetRegistry:
+    """Drop stale prior-year IRS SOI PTC targets when newer CMS ACA outlays exist.
+
+    IRS SOI Historic Table 2 TY2022 PTC reflects 12.15M enrollees ($53.9B /
+    7.84M returns), before 2023-2024 Medicaid unwinding expanded CMS Marketplace
+    APTC enrollment to 19.74M ($127.0B OEP annualized). Calibrating both
+    simultaneously forces weight calibration to halve ACA taker weights and
+    distorts the FPL distribution (microcosm#168/#232, decision d3800). When a
+    strictly newer CMS ACA spending target is compiled, drop older IRS SOI
+    ``premium_tax_credit_amount`` and ``premium_tax_credit_returns`` rows.
+    """
+    cms_years = [
+        year
+        for spec in registry.specs
+        if spec.family == "cms_aca"
+        and spec.metadata.get("target_role") == "aca_spending"
+        and (year := _parse_source_period_year(spec.metadata.get("source_period")))
+        is not None
+    ]
+    if not cms_years:
+        return registry
+    latest_cms_year = max(cms_years)
+
+    def _is_superseded_soi_ptc(spec: TargetSpec) -> bool:
+        if spec.family != "irs_soi":
+            return False
+        if spec.metadata.get("source_measure_id") not in _SOI_PTC_MEASURE_IDS:
+            return False
+        soi_year = _parse_source_period_year(spec.metadata.get("source_period"))
+        return soi_year is not None and soi_year < latest_cms_year
+
+    kept = tuple(spec for spec in registry.specs if not _is_superseded_soi_ptc(spec))
+    if len(kept) == len(registry.specs):
+        return registry
+    return TargetRegistry(kept, country=registry.country)
 
 
 def _uprate_cross_period_eitc_decompositions(
