@@ -5685,10 +5685,10 @@ def _state_population_target_table(target_specs: tuple) -> pd.DataFrame:
     for state_fips, bands in sorted(bands_by_state.items()):
         ordered = sorted(bands, key=lambda item: (item[0], item[1]))
         first_lower = ordered[0][0]
-        if math.isnan(first_lower) or first_lower > 0.0:
+        if math.isnan(first_lower) or first_lower != 0.0:
             raise RuntimeError(
                 f"State population_age targets for state_fips {state_fips!r} "
-                f"do not cover age 0 (lowest lower bound: {first_lower!r})."
+                f"must start at age 0 (lowest lower bound: {first_lower!r})."
             )
         prev_upper: float | None = None
         total = 0.0
@@ -5706,7 +5706,7 @@ def _state_population_target_table(target_specs: tuple) -> pd.DataFrame:
                     f"([{lower!r}, {upper!r}), value={value!r})."
                 )
             if prev_upper is not None:
-                if not math.isclose(lower, prev_upper, rel_tol=0.0, abs_tol=1e-9):
+                if lower != prev_upper:
                     kind = "overlap" if lower < prev_upper else "gap"
                     raise RuntimeError(
                         f"State population_age targets for state_fips "
@@ -12671,6 +12671,22 @@ def _load_ssi_take_up_prior_weight_basis(
         raise RuntimeError(
             f"--ssi-take-up-prior-weight-basis {resolved} was rejected: {error}"
         ) from error
+
+
+def _attach_medicaid_stage_time_diagnostics(
+    final_diagnostics: dict[str, object],
+    stage_diagnostics: Mapping[str, object],
+) -> dict[str, object]:
+    """Attach stage-time Medicaid diagnostics onto a non-quarantined final payload.
+
+    Preserves the empty ``{}`` quarantine contract when final evaluation was
+    skipped or quarantined under microcosm#547, while ensuring every normal
+    release persists the stage-time saturation, rate-clipping, and population-
+    scaling surface inside ``us_medicaid_take_up.json`` (microcosm#1656).
+    """
+    if not final_diagnostics:
+        return final_diagnostics
+    return {**final_diagnostics, "stage_time": dict(stage_diagnostics)}
 
 
 def _final_medicaid_diagnostics_or_quarantine(
@@ -22067,11 +22083,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
     )
     del medicaid_pass_record
-    if medicaid_take_up_diagnostics:
-        medicaid_take_up_diagnostics = {
-            **medicaid_take_up_diagnostics,
-            "stage_time": medicaid_stage_take_up_diagnostics,
-        }
+    medicaid_take_up_diagnostics = _attach_medicaid_stage_time_diagnostics(
+        medicaid_take_up_diagnostics,
+        medicaid_stage_take_up_diagnostics,
+    )
     # The quarantine line follows the SSI law check, which a sample build
     # records as information; a crashed evaluation still fails it.
     early_terminal_gate_failures.extend(

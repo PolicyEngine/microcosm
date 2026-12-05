@@ -24,6 +24,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build.us_runtime.medicaid_take_up import (  # noqa: E402
+    US_MEDICAID_ELIGIBILITY_COLUMN,
     US_MEDICAID_ENROLLMENT_SUBSTITUTIONS,
     US_MEDICAID_ENROLLMENT_TARGET_ROLE,
     US_MEDICAID_TAKE_UP_ANCHOR,
@@ -1172,6 +1173,71 @@ class TestStatePopulationScaling:
             with_us_medicaid_state_population_weights(
                 table, pd.DataFrame({"state_fips": ["06"], "population": [1000.0]})
             )
+        # Reject negative individual weights even when state sum stays positive.
+        neg_table = pd.DataFrame(
+            {
+                "person_id": [1, 2],
+                "state_fips": ["06", "06"],
+                "person_weight": [-10.0, 200.0],
+            }
+        )
+        with pytest.raises(ValueError, match="finite non-negative"):
+            with_us_medicaid_state_population_weights(
+                neg_table, pd.DataFrame({"state_fips": ["06"], "population": [1000.0]})
+            )
+        # Reject subnormal weights whose scale factor overflows to infinity.
+        tiny_table = pd.DataFrame(
+            {
+                "person_id": [1, 2],
+                "state_fips": ["06", "06"],
+                "person_weight": [0.0, 1e-320],
+            }
+        )
+        with pytest.raises(ValueError, match="invalid population scale factor"):
+            with_us_medicaid_state_population_weights(
+                tiny_table,
+                pd.DataFrame({"state_fips": ["06"], "population": [1_000.0]}),
+            )
+
+    def test_clipping_diagnostics_agree_with_rate_assignment_edge_cases(
+        self, tmp_path: Path
+    ) -> None:
+        # Three states:
+        # - 01: exact rate == 1.0 (saturated, NOT clipped because clip didn't change it)
+        # - 02: zero eligible weight with positive target (unclipped None, clipped 0.0)
+        # - 03: subnormal eligible weight overflowing target/eligible to inf (strict JSON safe)
+        assigned = pd.DataFrame(
+            {
+                "person_id": [1, 2, 3],
+                "state_fips": ["01", "02", "03"],
+                US_MEDICAID_ELIGIBILITY_COLUMN: [True, False, True],
+                US_MEDICAID_TAKE_UP_ANCHOR: [False, False, False],
+                US_MEDICAID_TAKE_UP_VARIABLE: [True, False, True],
+                "person_weight": [100.0, 100.0, 1e-320],
+            }
+        )
+        targets = pd.DataFrame(
+            {"state_fips": ["01", "02", "03"], "target": [100.0, 50.0, 1_000.0]}
+        )
+        diag = us_medicaid_take_up_diagnostics(assigned, targets)
+        by_state = {row["state_fips"]: row for row in diag["states"]}
+        assert by_state["01"]["saturated"] is True
+        assert by_state["01"]["fill_rate_unclipped"] == pytest.approx(1.0)
+        assert by_state["01"]["fill_rate_clipped"] == pytest.approx(1.0)
+        assert "01" not in diag["clipped_rate_states"]
+
+        assert by_state["02"]["saturated"] is True
+        assert by_state["02"]["fill_rate_unclipped"] is None
+        assert by_state["02"]["fill_rate_clipped"] == pytest.approx(0.0)
+
+        assert by_state["03"]["saturated"] is True
+        assert by_state["03"]["fill_rate_unclipped"] is None
+        assert by_state["03"]["fill_rate_clipped"] == pytest.approx(0.0)
+        # Must serialize cleanly under strict JSON (allow_nan=False).
+        written = write_us_medicaid_take_up_diagnostics(
+            diag, tmp_path / "edge_medicaid.json"
+        )
+        assert json.loads(written.read_text())["clipped_rate_states"] == []
 
     def test_builder_state_population_target_table_sums_disjoint_age_bands(
         self,
@@ -1240,15 +1306,64 @@ class TestStatePopulationScaling:
                 )
             )
 
-        # Missing age 0 or finite upper bound fails loud.
-        with pytest.raises(RuntimeError, match="do not cover age 0"):
+        # Missing age 0, negative start, tiny boundary gap, or finite upper bound fails loud.
+        with pytest.raises(RuntimeError, match="must start at age 0"):
             builder._state_population_target_table(
                 (_pop_spec("48", "5", "inf", 29_000_000.0),)
+            )
+        with pytest.raises(RuntimeError, match="must start at age 0"):
+            builder._state_population_target_table(
+                (
+                    _pop_spec("48", "-5", "0", 1_000_000.0),
+                    _pop_spec("48", "0", "inf", 30_000_000.0),
+                )
+            )
+        with pytest.raises(RuntimeError, match="age-band gap"):
+            builder._state_population_target_table(
+                (
+                    _pop_spec("48", "0", "5", 2_000_000.0),
+                    _pop_spec("48", "5.0000000001", "inf", 29_000_000.0),
+                )
             )
         with pytest.raises(RuntimeError, match="do not extend to \\+inf"):
             builder._state_population_target_table(
                 (_pop_spec("48", "0", "85", 30_000_000.0),)
             )
+
+    def test_stage_time_attachment_helper_preserves_quarantine_contract(self) -> None:
+        builder = _load_builder_module()
+        stage_diag = {
+            "weights_basis": "state_population_scaled_pre_calibration_weights",
+            "saturated_states": [],
+        }
+        final_ok, failures_ok = builder._final_medicaid_diagnostics_or_quarantine(
+            ssi_law_degraded=False,
+            degraded=False,
+            evaluate=lambda: {
+                "weights_basis": "final_release_weights",
+                "saturated_states": ["48"],
+            },
+        )
+        assert failures_ok == []
+        attached = builder._attach_medicaid_stage_time_diagnostics(final_ok, stage_diag)
+        assert attached["weights_basis"] == "final_release_weights"
+        assert attached["saturated_states"] == ["48"]
+        assert attached["stage_time"] == stage_diag
+
+        final_quarantined, failures_q = (
+            builder._final_medicaid_diagnostics_or_quarantine(
+                ssi_law_degraded=True,
+                degraded=True,
+                evaluate=lambda: {"weights_basis": "final_release_weights"},
+            )
+        )
+        assert failures_q
+        assert (
+            builder._attach_medicaid_stage_time_diagnostics(
+                final_quarantined, stage_diag
+            )
+            == {}
+        )
 
     def test_builder_medicaid_stage_uses_state_population_targets(
         self, monkeypatch

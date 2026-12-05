@@ -325,9 +325,9 @@ def with_us_medicaid_state_population_weights(
         )
 
     weights = pd.to_numeric(result["person_weight"], errors="coerce")
-    if weights.isna().any() or not np.isfinite(weights).all():
+    if weights.isna().any() or not np.isfinite(weights).all() or (weights < 0.0).any():
         raise ValueError(
-            "US Medicaid take-up stage table contains missing or non-finite "
+            "US Medicaid take-up stage table requires finite non-negative "
             "person weights."
         )
     pre_cal_by_state = weights.groupby(result["state_fips"]).sum().astype(float)
@@ -342,6 +342,12 @@ def with_us_medicaid_state_population_weights(
             )
         target_pop = float(target_by_state[state])
         factor = target_pop / pre_cal_pop
+        if not math.isfinite(factor) or factor <= 0.0:
+            raise ValueError(
+                f"State {state!r} produced invalid population scale factor "
+                f"{factor!r} from target {target_pop!r} / pre-calibration "
+                f"population {pre_cal_pop!r}."
+            )
         scale_map[state] = factor
         scaling[state] = {
             "pre_calibration_population": pre_cal_pop,
@@ -350,7 +356,13 @@ def with_us_medicaid_state_population_weights(
         }
 
     factors = result["state_fips"].map(scale_map).to_numpy(dtype=np.float64)
-    result["person_weight"] = weights.to_numpy(dtype=np.float64) * factors
+    scaled_weights = weights.to_numpy(dtype=np.float64) * factors
+    if not np.isfinite(scaled_weights).all() or (scaled_weights < 0.0).any():
+        raise ValueError(
+            "US Medicaid state population scaling produced non-finite or "
+            "negative person weights."
+        )
+    result["person_weight"] = scaled_weights
     return result, scaling
 
 
@@ -523,16 +535,22 @@ def us_medicaid_take_up_diagnostics(
         )
         target = targets_by_state.get(state_code)
         saturated = target is not None and target >= eligible_weight
-        fill_rate_unclipped = (
+        raw_rate = (
             float(target / eligible_weight)
             if target is not None and eligible_weight > 0
             else None
         )
-        fill_rate_clipped = (
-            float(min(max(fill_rate_unclipped, 0.0), 1.0))
-            if fill_rate_unclipped is not None
-            else None
-        )
+        if raw_rate is not None and not math.isfinite(raw_rate):
+            raw_rate = None
+        fill_rate_unclipped = raw_rate
+        if raw_rate is not None:
+            fill_rate_clipped: float | None = float(min(max(raw_rate, 0.0), 1.0))
+        elif target is not None:
+            # Matches with_us_medicaid_take_up_rate: non-finite / zero-eligible
+            # ratios fall back to 0.0 rather than clipping to 1.0.
+            fill_rate_clipped = 0.0
+        else:
+            fill_rate_clipped = None
         row: dict[str, object] = {
             "state_fips": state_code,
             "target": target,
@@ -573,7 +591,7 @@ def us_medicaid_take_up_diagnostics(
         row["state_fips"]
         for row in states
         if row["fill_rate_unclipped"] is not None
-        and float(row["fill_rate_unclipped"]) >= 1.0
+        and float(row["fill_rate_unclipped"]) > 1.0
     )
     payload: dict[str, object] = {
         "schema_version": 1,
