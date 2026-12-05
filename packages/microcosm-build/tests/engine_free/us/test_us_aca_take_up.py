@@ -1,0 +1,465 @@
+"""ACA Marketplace FPL-band propensity and subsidy-depth diagnostics tests (#168/#232)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from microcosm.build.us_runtime.aca_take_up import (
+    _MIN_POSITIVE_PROPENSITY,
+    CMS_ACA_OEP_2024_FPL_BANDS_SHA256,
+    US_ACA_ABOVE_400_FPL_BANDS,
+    US_ACA_FPL_BANDS,
+    US_ACA_FPL_UNKNOWN_BAND,
+    _load_cms_aca_oep_2024_fpl_bands_cached,
+    classify_aca_fpl_band,
+    load_cms_aca_oep_2024_fpl_bands,
+    us_aca_fpl_fill_propensity,
+    us_aca_take_up_diagnostics,
+    write_us_aca_take_up_diagnostics,
+)
+
+
+class TestCmsAcaOep2024FplBandsAsset:
+    def test_loads_and_verifies_all_51_jurisdictions(self) -> None:
+        table = load_cms_aca_oep_2024_fpl_bands()
+        assert table["schema_version"] == 1
+        assert table["country"] == "us"
+        assert len(table["states"]) == 51
+        assert table["national"]["qhp_consumers"] == 21_446_150
+        assert table["national"]["aptc_consumers"] == 19_743_689
+
+        nat_shares = table["national"]["fpl_band_shares_of_known_fpl"]
+        assert tuple(nat_shares) == US_ACA_FPL_BANDS
+        assert sum(nat_shares.values()) == pytest.approx(1.0, abs=1e-12)
+        assert nat_shares["100_150"] == pytest.approx(9_407_463 / 20_589_937, rel=1e-12)
+        above_400_share = sum(nat_shares[b] for b in US_ACA_ABOVE_400_FPL_BANDS)
+        assert above_400_share == pytest.approx(1_499_924 / 20_589_937, rel=1e-12)
+
+        for state_fips, state in table["states"].items():
+            assert len(state_fips) == 2 and state_fips.isdigit()
+            band_sum = sum(state["fpl_band_consumers"].values())
+            assert band_sum == state["known_fpl_consumers"]
+            assert (
+                band_sum + state["other_unknown_fpl_consumers"]
+                == state["qhp_consumers"]
+            )
+            assert sum(state["fpl_band_shares_of_known_fpl"].values()) == pytest.approx(
+                1.0, abs=1e-12
+            )
+
+    def test_refuses_tampered_digest(self, monkeypatch) -> None:
+        _load_cms_aca_oep_2024_fpl_bands_cached.cache_clear()
+        monkeypatch.setattr(
+            "microcosm.build.us_runtime.aca_take_up.CMS_ACA_OEP_2024_FPL_BANDS_SHA256",
+            "0" * 64,
+        )
+        try:
+            with pytest.raises(RuntimeError, match="digest mismatch"):
+                load_cms_aca_oep_2024_fpl_bands()
+        finally:
+            _load_cms_aca_oep_2024_fpl_bands_cached.cache_clear()
+        assert len(CMS_ACA_OEP_2024_FPL_BANDS_SHA256) == 64
+
+    def test_loaded_table_and_diagnostic_metadata_are_isolated_from_mutation(
+        self,
+    ) -> None:
+        first = load_cms_aca_oep_2024_fpl_bands()
+        original_table = first["source"]["table"]
+        first["source"]["table"] = "MUTATED"
+        first["states"]["06"]["qhp_consumers"] = -1
+        first["caveats"].append("MUTATED")
+
+        second = load_cms_aca_oep_2024_fpl_bands()
+        assert second["source"]["table"] == original_table
+        assert second["states"]["06"]["qhp_consumers"] > 0
+        assert "MUTATED" not in second["caveats"]
+
+        assigned = pd.DataFrame(
+            {
+                "state_fips": ["06"],
+                "is_aca_ptc_eligible": [True],
+                "takes_up_aca_if_eligible": [True],
+                "tax_unit_weight": [10.0],
+                "household_weight": [10.0],
+                "assigned_aca_ptc": [2_000.0],
+                "aca_fpl_band": ["100_150"],
+            }
+        )
+        diag = us_aca_take_up_diagnostics(assigned)
+        diag["cms_oep_2024_source"]["table"] = "MUTATED_DIAG"
+        diag["cms_oep_2024_caveats"].append("MUTATED_DIAG")
+        third = load_cms_aca_oep_2024_fpl_bands()
+        assert third["source"]["table"] == original_table
+        assert "MUTATED_DIAG" not in third["caveats"]
+
+
+class TestClassifyAcaFplBand:
+    def test_exact_cms_boundaries_and_unknowns(self) -> None:
+        fractions = [
+            0.0,
+            0.99,
+            1.00,
+            1.50,
+            1.51,
+            2.00,
+            2.01,
+            2.50,
+            2.51,
+            3.00,
+            3.01,
+            4.00,
+            4.01,
+            5.00,
+            5.01,
+            -0.1,
+            np.nan,
+            np.inf,
+            -np.inf,
+        ]
+        expected = [
+            "lt_100",
+            "lt_100",
+            "100_150",
+            "100_150",
+            "150_200",
+            "150_200",
+            "200_250",
+            "200_250",
+            "250_300",
+            "250_300",
+            "300_400",
+            "300_400",
+            "400_500",
+            "400_500",
+            "gt_500",
+            US_ACA_FPL_UNKNOWN_BAND,
+            US_ACA_FPL_UNKNOWN_BAND,
+            US_ACA_FPL_UNKNOWN_BAND,
+            US_ACA_FPL_UNKNOWN_BAND,
+        ]
+        assert classify_aca_fpl_band(fractions).tolist() == expected
+
+
+class TestAcaFplFillPropensity:
+    def test_weighted_average_propensity_is_unity_and_matches_cms_ratio(self) -> None:
+        # One state ("06", CA) with positive eligible weight in all 8 bands.
+        table = load_cms_aca_oep_2024_fpl_bands()
+        ca_shares = table["states"]["06"]["fpl_band_shares_of_known_fpl"]
+        weights = np.array([10.0, 20.0, 40.0, 50.0, 60.0, 80.0, 70.0, 70.0])
+        tax_unit = pd.DataFrame(
+            {
+                "state_fips": ["06"] * len(US_ACA_FPL_BANDS),
+                "aca_fpl_band": list(US_ACA_FPL_BANDS),
+                "is_aca_ptc_eligible": [True] * len(US_ACA_FPL_BANDS),
+                "tax_unit_weight": weights,
+            }
+        )
+        propensity, record = us_aca_fpl_fill_propensity(tax_unit)
+        eligible_shares = weights / weights.sum()
+        expected = np.array(
+            [
+                ca_shares[b] / s
+                for b, s in zip(US_ACA_FPL_BANDS, eligible_shares, strict=True)
+            ]
+        )
+        np.testing.assert_allclose(propensity, expected, rtol=1e-12)
+        assert float(np.sum(eligible_shares * propensity)) == pytest.approx(
+            1.0, abs=1e-12
+        )
+        assert record["states"]["06"]["share_source"] == "state_cms_oep_2024"
+        assert record["states"]["06"]["supported_cms_share"] == pytest.approx(
+            1.0, abs=1e-12
+        )
+
+    def test_renormalizes_supported_bands_to_unity_and_handles_extreme_weights(
+        self,
+    ) -> None:
+        # Only a single populated band in CA ("06") must still yield unity
+        # propensity (not CA's raw 0.164322 share) so unsaturated draws do not
+        # systematically undershoot the state fill rate.
+        single_band = pd.DataFrame(
+            {
+                "state_fips": ["06", "06"],
+                "aca_fpl_band": ["100_150", "100_150"],
+                "is_aca_ptc_eligible": [True, True],
+                "tax_unit_weight": [1e308, 1e308],
+            }
+        )
+        propensity, record = us_aca_fpl_fill_propensity(single_band)
+        assert np.isfinite(propensity).all()
+        np.testing.assert_allclose(propensity, [1.0, 1.0], rtol=1e-12)
+        assert record["states"]["06"]["supported_cms_share"] == pytest.approx(
+            load_cms_aca_oep_2024_fpl_bands()["states"]["06"][
+                "fpl_band_shares_of_known_fpl"
+            ]["100_150"],
+            rel=1e-12,
+        )
+        assert record["states"]["06"]["known_fpl_eligible_weight"] is None
+        # Strict JSON serialization remains safe even when raw float64 sum overflows.
+        json.dumps(record, allow_nan=False)
+
+        # Two populated bands in CA ("100_150" and "400_500") renormalize to
+        # weighted mean 1.0 while preserving their exact CMS share ratio.
+        two_bands = pd.DataFrame(
+            {
+                "state_fips": ["06", "06"],
+                "aca_fpl_band": ["100_150", "400_500"],
+                "is_aca_ptc_eligible": [True, True],
+                "tax_unit_weight": [25.0, 75.0],
+            }
+        )
+        two_prop, two_rec = us_aca_fpl_fill_propensity(two_bands)
+        ca_shares = load_cms_aca_oep_2024_fpl_bands()["states"]["06"][
+            "fpl_band_shares_of_known_fpl"
+        ]
+        assert float(np.average(two_prop, weights=[25.0, 75.0])) == pytest.approx(
+            1.0, abs=1e-12
+        )
+        assert (two_prop[0] / two_prop[1]) == pytest.approx(
+            (ca_shares["100_150"] / 0.25) / (ca_shares["400_500"] / 0.75),
+            rel=1e-12,
+        )
+        assert two_rec["states"]["06"]["supported_cms_share"] == pytest.approx(
+            ca_shares["100_150"] + ca_shares["400_500"], rel=1e-12
+        )
+
+    def test_propensity_ordering_concentrates_take_up_below_400_fpl(self) -> None:
+        # Reproduce the #168 eligible mix in FL ("12"): small 100-150% eligible
+        # pool (40 units) vs huge >400% eligible pool (200 units), with total
+        # target = 160 units. Under uniform draw, >400% FPL gets ~42% of takers;
+        # under CMS FPL-band propensity ordering, 100-150% saturates at 100% and
+        # >400% FPL drops sharply.
+        rng = np.random.default_rng(168)
+        band_counts = [
+            ("100_150", 40),
+            ("150_200", 80),
+            ("200_250", 80),
+            ("250_300", 80),
+            ("300_400", 80),
+            ("400_500", 100),
+            ("gt_500", 100),
+        ]
+        bands = [b for b, n in band_counts for _ in range(n)]
+        n_total = len(bands)
+        draws = rng.random(n_total)
+        tax_unit = pd.DataFrame(
+            {
+                "state_fips": ["12"] * n_total,
+                "aca_fpl_band": bands,
+                "is_aca_ptc_eligible": [True] * n_total,
+                "tax_unit_weight": np.ones(n_total),
+                "household_weight": np.ones(n_total),
+                "assigned_aca_ptc": np.full(n_total, 5_000.0),
+            }
+        )
+        propensity, _ = us_aca_fpl_fill_propensity(tax_unit)
+        target_takers = 160
+
+        uniform_idx = np.argsort(draws)[:target_takers]
+        propensity_idx = np.argsort(draws / propensity)[:target_takers]
+
+        uniform_bands = pd.Series([bands[i] for i in uniform_idx])
+        prop_bands = pd.Series([bands[i] for i in propensity_idx])
+
+        # Uniform selection leaves 100-150% below 50% take-up and >400% >30% share.
+        assert (uniform_bands == "100_150").sum() < 25
+        assert uniform_bands.isin(US_ACA_ABOVE_400_FPL_BANDS).mean() > 0.25
+
+        # Propensity selection saturates 100-150% completely and slashes >400% share.
+        assert (prop_bands == "100_150").sum() == 40
+        prop_above_400 = prop_bands.isin(US_ACA_ABOVE_400_FPL_BANDS).mean()
+        uniform_above_400 = uniform_bands.isin(US_ACA_ABOVE_400_FPL_BANDS).mean()
+        assert prop_above_400 < 0.10
+        assert prop_above_400 < 0.35 * uniform_above_400
+
+    def test_handles_unknown_state_unknown_band_ineligible_and_zero_cms_band(
+        self,
+    ) -> None:
+        custom_table = {
+            "source": {"table": "fixture", "archive_sha256": "abc"},
+            "national": {
+                "fpl_band_shares_of_known_fpl": {
+                    **{b: 0.0 for b in US_ACA_FPL_BANDS},
+                    "100_150": 1.0,
+                }
+            },
+            "states": {},
+        }
+        tax_unit = pd.DataFrame(
+            {
+                "state_fips": ["99", "99", "99", "99"],
+                "aca_fpl_band": [
+                    "100_150",
+                    "gt_500",
+                    US_ACA_FPL_UNKNOWN_BAND,
+                    "100_150",
+                ],
+                "is_aca_ptc_eligible": [True, True, True, False],
+                "tax_unit_weight": [10.0, 10.0, 10.0, 10.0],
+            }
+        )
+        propensity, record = us_aca_fpl_fill_propensity(
+            tax_unit, fpl_bands_table=custom_table
+        )
+        assert (
+            record["states"]["99"]["share_source"] == "national_cms_oep_2024_fallback"
+        )
+        assert propensity[0] == pytest.approx(2.0)
+        assert propensity[1] == pytest.approx(_MIN_POSITIVE_PROPENSITY)
+        assert propensity[2] == pytest.approx(1.0)
+        assert propensity[3] == pytest.approx(1.0)
+
+    def test_validation_refusals(self) -> None:
+        with pytest.raises(ValueError, match="requires tax_unit column"):
+            us_aca_fpl_fill_propensity(pd.DataFrame({"state_fips": ["06"]}))
+        with pytest.raises(ValueError, match="finite non-negative"):
+            us_aca_fpl_fill_propensity(
+                pd.DataFrame(
+                    {
+                        "state_fips": ["06"],
+                        "aca_fpl_band": ["100_150"],
+                        "is_aca_ptc_eligible": [True],
+                        "tax_unit_weight": [-1.0],
+                    }
+                )
+            )
+
+
+class TestAcaTakeUpDiagnostics:
+    def test_reports_composition_fpl_bands_anchors_and_strict_json(
+        self, tmp_path: Path
+    ) -> None:
+        assigned = pd.DataFrame(
+            {
+                "state_fips": ["06", "06", "48"],
+                "is_aca_ptc_eligible": [True, True, True],
+                "takes_up_aca_if_eligible": [True, True, False],
+                "tax_unit_weight": [300.0, 200.0, 400.0],
+                "household_weight": [100.0, 100.0, 200.0],
+                "assigned_aca_ptc": [8_000.0, 4_000.0, 6_000.0],
+                "aca_magi_fraction": [1.25, 4.50, 1.40],
+                "reported_has_subsidized_marketplace_health_coverage_at_interview": [
+                    True,
+                    False,
+                    False,
+                ],
+            }
+        )
+        targets = pd.DataFrame({"state_fips": ["06", "48"], "target": [500.0, 300.0]})
+        payload = us_aca_take_up_diagnostics(assigned, state_targets=targets)
+
+        nat = payload["national"]
+        assert nat["eligible_people"] == pytest.approx(900.0)
+        assert nat["taker_people"] == pytest.approx(500.0)
+        assert nat["taker_tax_units"] == pytest.approx(200.0)
+        assert nat["aptc_people_per_taker_tax_unit"] == pytest.approx(2.5)
+        assert nat["anchored_eligible_people"] == pytest.approx(300.0)
+        assert nat["anchored_eligible_tax_units"] == pytest.approx(100.0)
+        assert nat["assigned_aca_ptc_total"] == pytest.approx(1_200_000.0)
+        assert nat["potential_aca_ptc_total"] == pytest.approx(2_400_000.0)
+        assert nat["target_aptc_people"] == pytest.approx(800.0)
+        assert nat["cms_oep_2024"]["aptc_consumers"] == 19_743_689
+
+        bands = nat["fpl_bands"]
+        assert bands["100_150"]["taker_people"] == pytest.approx(300.0)
+        assert bands["100_150"]["taker_share_of_known_fpl"] == pytest.approx(0.6)
+        assert bands["above_400_fpl"]["taker_people"] == pytest.approx(200.0)
+        assert bands["above_400_fpl"]["taker_share_of_known_fpl"] == pytest.approx(0.4)
+        assert bands["above_400_fpl"]["share_gap_pp"] > 30.0
+
+        written = write_us_aca_take_up_diagnostics(
+            payload, tmp_path / "us_aca_take_up.json"
+        )
+        reloaded = json.loads(written.read_text())
+        assert reloaded["national"]["aptc_people_per_taker_tax_unit"] == pytest.approx(
+            2.5
+        )
+        assert len(reloaded["states"]) == 2
+        assert len(reloaded["cms_oep_2024_caveats"]) >= 2
+
+    def test_normalizes_missing_unexpected_bands_filters_zero_ptc_and_keeps_target_only_states(
+        self,
+    ) -> None:
+        assigned = pd.DataFrame(
+            {
+                "state_fips": ["06", "06", "06", "06"],
+                "is_aca_ptc_eligible": [True, True, True, True],
+                "takes_up_aca_if_eligible": [True, True, True, True],
+                "tax_unit_weight": [6.0, 4.0, 5.0, 40.0],
+                "household_weight": [6.0, 4.0, 5.0, 10.0],
+                # Row 3 has zero potential PTC and must be excluded from
+                # positive-PTC eligibility and composition metrics.
+                "assigned_aca_ptc": [5_000.0, 3_000.0, 2_000.0, 0.0],
+                # Preclassified bands include valid, missing (None/NaN), and
+                # unexpected strings; missing/unexpected must map to "unknown".
+                "aca_fpl_band": ["100_150", None, "unexpected_label", "gt_500"],
+            }
+        )
+        targets = pd.DataFrame({"state_fips": ["06", "48"], "target": [500.0, 1_000.0]})
+        payload = us_aca_take_up_diagnostics(assigned, state_targets=targets)
+
+        nat = payload["national"]
+        # Zero-PTC row excluded: 6 + 4 + 5 = 15 people across 15 tax units -> 1.0 ratio.
+        assert nat["eligible_people"] == pytest.approx(15.0)
+        assert nat["taker_people"] == pytest.approx(15.0)
+        assert nat["taker_tax_units"] == pytest.approx(15.0)
+        assert nat["aptc_people_per_taker_tax_unit"] == pytest.approx(1.0)
+        assert nat["target_aptc_people"] == pytest.approx(1_500.0)
+
+        # Band rows partition all 15 positive-PTC taker people with no drops.
+        band_sum = sum(
+            nat["fpl_bands"][b]["taker_people"]
+            for b in (*US_ACA_FPL_BANDS, US_ACA_FPL_UNKNOWN_BAND)
+        )
+        assert band_sum == pytest.approx(15.0)
+        assert nat["fpl_bands"]["100_150"]["taker_people"] == pytest.approx(6.0)
+        assert nat["fpl_bands"][US_ACA_FPL_UNKNOWN_BAND][
+            "taker_people"
+        ] == pytest.approx(9.0)
+        assert nat["fpl_bands"]["gt_500"]["taker_people"] == pytest.approx(0.0)
+
+        # Target-only state ("48") appears with zero modeled support and full target.
+        by_state = {row["state_fips"]: row for row in payload["states"]}
+        assert set(by_state) == {"06", "48"}
+        assert by_state["06"]["target_aptc_people"] == pytest.approx(500.0)
+        assert by_state["48"]["target_aptc_people"] == pytest.approx(1_000.0)
+        assert by_state["48"]["eligible_people"] == pytest.approx(0.0)
+        assert by_state["48"]["taker_people"] == pytest.approx(0.0)
+        assert by_state["48"]["aptc_people_per_taker_tax_unit"] is None
+        assert by_state["48"]["cms_oep_2024"]["aptc_consumers"] > 0
+
+
+class TestBuildCmsAcaOepFplBandsScript:
+    def test_generator_parsers_and_sha256_refusal(self, tmp_path: Path) -> None:
+        import importlib.util
+
+        from test_support.paths import paths_for
+
+        script_path = (
+            paths_for("microcosm-build").repository
+            / "tools"
+            / "build_us_cms_aca_oep_fpl_bands.py"
+        )
+        spec = importlib.util.spec_from_file_location(
+            "build_us_cms_aca_oep_fpl_bands", script_path
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        assert module._parse_int("9,407,463", label="test") == 9_407_463
+        with pytest.raises(ValueError, match="non-negative integer"):
+            module._parse_int("*", label="test")
+        assert module._parse_dollar("$527.64", label="test") == pytest.approx(527.64)
+        with pytest.raises(ValueError, match="non-negative dollar"):
+            module._parse_dollar("-1.0", label="test")
+
+        bad_zip = tmp_path / "bad.zip"
+        bad_zip.write_bytes(b"not the pinned cms archive")
+        with pytest.raises(ValueError, match="SHA-256 mismatch"):
+            module.build_cms_aca_oep_2024_fpl_bands_payload(bad_zip)
