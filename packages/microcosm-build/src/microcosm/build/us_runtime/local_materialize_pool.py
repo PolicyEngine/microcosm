@@ -63,6 +63,7 @@ __all__ = [
     "local_release_tool",
     "materialize_local_chunk",
     "plan_local_materialize_workers",
+    "remove_chunk_files",
     "start_local_materialize_worker",
 ]
 

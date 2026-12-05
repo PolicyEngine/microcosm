@@ -589,6 +589,9 @@ is `serial` (tracker task 2.5 · 1):
   pool started and the pool's report; a pooled run's `chunk_stats` entries
   record each chunk's wall time in its worker, the worker's process id and its
   footprint when the chunk ended. Both are run metadata.
+  `materialize_peak_rss_gb` is the materialize process's own peak; in a
+  pooled run it leaves out the workers, whose footprints are in
+  `chunk_stats` and the pool's report.
 
 ## Where the chosen mode is recorded
 

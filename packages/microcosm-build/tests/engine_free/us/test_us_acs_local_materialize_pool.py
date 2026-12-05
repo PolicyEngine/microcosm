@@ -266,6 +266,21 @@ def test_chunk_files_give_back_each_chunk_and_are_removed(tmp_path) -> None:
     assert not directory.exists()
 
 
+def test_a_failed_chunk_file_write_removes_the_files_written(tmp_path) -> None:
+    """A write that fails part of the way through leaves no chunk file."""
+
+    chunks = _chunks(_load_sparse_cd_tests()._load_fixtures())
+    directory = tmp_path / "chunks"
+
+    def chunks_then_failure():
+        yield from chunks[:2]
+        raise RuntimeError("the preparation failed after two chunks")
+
+    with pytest.raises(RuntimeError, match="after two chunks"):
+        MaterializeChunkFiles.write(directory, chunks_then_failure())
+    assert not directory.exists()
+
+
 def test_a_chunk_file_whose_bytes_changed_is_refused(tmp_path) -> None:
     fixtures = _load_sparse_cd_tests()._load_fixtures()
     files = MaterializeChunkFiles.write(tmp_path / "chunks", _chunks(fixtures))
