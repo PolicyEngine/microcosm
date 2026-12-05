@@ -11843,6 +11843,189 @@ def test_aca_source_runtime_refreshes_degenerate_release_inputs(monkeypatch) -> 
     )
 
 
+def test_aca_source_person_table_derives_subsidized_anchor_from_now_mrks() -> None:
+    builder = _load_builder_module()
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000, 3000, 4000], dtype="int64"),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000], dtype="int64"
+            ),
+            # 1: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1) -> True
+            # 2: unsubsidized Marketplace (NOW_MRK=1, NOW_MRKS=2) -> False
+            # 3: no Marketplace (NOW_MRK=2, NOW_MRKS=2) -> False
+            # 4: missing NOW_MRKS (e.g. non-ASEC arm) -> False
+            "has_marketplace_health_coverage_at_interview": [
+                True,
+                True,
+                False,
+                False,
+            ],
+            "NOW_MRKS": [1.0, 2.0, 2.0, np.nan],
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+                    "state_fips": np.asarray([1, 1, 1, 1]),
+                }
+            ),
+            "tax_unit": pd.DataFrame({"tax_unit_id": [10, 20, 30, 40]}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200, 300, 400]}),
+            "family": pd.DataFrame({"family_id": [1000, 2000, 3000, 4000]}),
+            "marital_unit": pd.DataFrame(
+                {"marital_unit_id": [10000, 20000, 30000, 40000]}
+            ),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([1.0, 1.0, 1.0, 1.0]),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+
+    aca_person = builder._aca_source_person_table(frame)
+    anchor = aca_person[builder.US_ACA_REPORTED_SUBSIDIZED_ANCHOR].tolist()
+    assert anchor == [True, False, False, False]
+
+    # Pre-existing explicit anchor column takes precedence over NOW_MRKS.
+    person_with_explicit = person.assign(
+        **{
+            builder.US_ACA_REPORTED_SUBSIDIZED_ANCHOR: [
+                False,
+                True,
+                False,
+                False,
+            ]
+        }
+    )
+    explicit_frame = Frame(
+        {**{e: frame.table(e) for e in frame.entities}, "person": person_with_explicit},
+        builder.US_SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+    assert builder._aca_source_person_table(explicit_frame)[
+        builder.US_ACA_REPORTED_SUBSIDIZED_ANCHOR
+    ].tolist() == [False, True, False, False]
+
+
+def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    # Four eligible/ineligible single-person tax units in AL (weight 1 each),
+    # target = 2 APTC recipients:
+    # - unit 10: unsubsidized Marketplace (NOW_MRK=1, NOW_MRKS=2), high draw 0.90 -> NOT anchored, False
+    # - unit 20: no Marketplace (NOW_MRK=2, NOW_MRKS=2), low draw 0.05 -> filled by draw, True
+    # - unit 30: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), high draw 0.95 -> anchored, True!
+    # - unit 40: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), ineligible (aca_ptc=0) -> stays False!
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000, 3000, 4000], dtype="int64"),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000], dtype="int64"
+            ),
+            "has_marketplace_health_coverage_at_interview": [
+                True,
+                False,
+                True,
+                True,
+            ],
+            "NOW_MRKS": np.asarray([2, 2, 1, 1], dtype="int64"),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+                    "state_fips": np.asarray([1, 1, 1, 1]),
+                }
+            ),
+            "tax_unit": pd.DataFrame(
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+                    "stable_tax_unit_draw": [0.90, 0.05, 0.95, 0.01],
+                    "takes_up_aca_if_eligible": [False, False, False, False],
+                    "selected_marketplace_plan_benchmark_ratio": [1.0, 1.0, 1.0, 1.0],
+                }
+            ),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200, 300, 400]}),
+            "family": pd.DataFrame({"family_id": [1000, 2000, 3000, 4000]}),
+            "marital_unit": pd.DataFrame(
+                {"marital_unit_id": [10000, 20000, 30000, 40000]}
+            ),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([1.0, 1.0, 1.0, 1.0]),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.al.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=2.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+    values = {
+        "is_aca_ptc_eligible": np.asarray([1.0, 1.0, 1.0, 0.0]),
+        "is_aca_ptc_eligible:person": np.asarray([1.0, 1.0, 1.0, 0.0]),
+        "health_insurance_premiums_without_medicare_part_b": np.asarray(
+            [400.0, 500.0, 600.0, 700.0]
+        ),
+        "aca_ptc": np.asarray([100.0, 150.0, 200.0, 0.0]),
+        "slcsp": np.asarray([1000.0, 1000.0, 1000.0, 1000.0]),
+    }
+
+    def fake_calculate_array(simulation, variable, *, map_to=None):
+        assert map_to in {"tax_unit", "person"}
+        if map_to == "person":
+            return values[f"{variable}:person"]
+        return values[variable]
+
+    monkeypatch.setattr(builder, "_calculate_array", fake_calculate_array)
+
+    refreshed = builder._with_aca_marketplace_source_outputs(
+        frame,
+        specs,
+        seed=42,
+        simulation=object(),
+    )
+    assigned = refreshed.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    assert bool(assigned.loc[10]) is False
+    assert bool(assigned.loc[20]) is True
+    assert bool(assigned.loc[30]) is True
+    assert bool(assigned.loc[40]) is False
+
+
 def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> None:
     builder = _load_builder_module()
     person = pd.DataFrame(
