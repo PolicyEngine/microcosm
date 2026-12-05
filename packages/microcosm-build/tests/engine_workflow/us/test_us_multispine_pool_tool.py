@@ -387,7 +387,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # (through the seed protocol), and the set order of exclude and
             # left_out_levels in the target sets.
             # microcosm#1883's two exact-k target-set inputs move it again.
-            "spec_sha256": "03383c28cfd6e230cfafecd7b1e1caf87fdca3c37ce7cee3c51bd0db5aff7900",
+            "spec_sha256": "2c5553d42cf790297751b5ecd7e55a94c5c77626217f59376f5938357211d6de",
         },
     }
 
