@@ -280,10 +280,12 @@ which route A (`tools/route_a/route_a.sh`) drives:
    refuses a command-line ASEC digest that differs from its year's pin
    (section 4).
 
-The `--exact-k` arm still waits on a reviewed feed re-pin. Chronicle fixed
-chronicle#277 in `b571381f` (merged 28 September 2026 in `0ca1c0d6`), but
-`us/chronicle_feed.json` pins Chronicle `41b2fb2b`, which does not contain the
-fix (a later cherry-pick on an older base). A build from a newer main commit
+The `--exact-k` arm waited on a reviewed feed re-pin. Chronicle fixed
+chronicle#277 in `b571381f` (merged 28 September 2026 in `0ca1c0d6`), and
+`us/chronicle_feed.json` pinned Chronicle `41b2fb2b`, which does not contain
+the fix (a later cherry-pick on an older base). Since 30 November 2026 it pins
+Chronicle `13294b93` (microcosm#1760), which contains the fix. The
+`--exact-k` arm has not been run on that pin yet. A build from a newer main commit
 needs settings beyond the commit; "A build from main" in
 `tools/route_a/README.md` lists them.
 

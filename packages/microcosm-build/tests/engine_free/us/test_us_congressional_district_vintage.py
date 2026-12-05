@@ -71,9 +71,11 @@ def test_translate_cd_facts_conserves_values_and_records_lineage() -> None:
         merged_lineage["congressional_district_vintage_crosswalk_basis"]
         == "block_population"
     )
+    # The source ids keep the record set of the pinned district file, which is
+    # stamped with its own tax year, 2022, since Chronicle 13294b93.
     assert merged_lineage["source_record_ids"] == [
-        "irs_soi.ty2023.congressional_district_2022.all_returns.ca_01.adjusted_gross_income",
-        "irs_soi.ty2023.congressional_district_2022.all_returns.ca_53.adjusted_gross_income",
+        f"{SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID}.ca_01.adjusted_gross_income",
+        f"{SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID}.ca_53.adjusted_gross_income",
     ]
     assert by_geography["5001900US0602"]["lineage"]["source_record_id"].startswith(
         f"{SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID}.current_cd.0602."

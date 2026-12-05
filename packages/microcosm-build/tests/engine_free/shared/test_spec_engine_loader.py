@@ -48,12 +48,15 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
     # Pinning the SCF 2022 reissue and caching SCF members by digest moves it
     # again.
+    # microcosm#1760's feed re-pin moves it again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
     # microcosm#1841's helpers for the QRF chain's target order and each
     # target's profile record name move puf_qrf_chain's attested bytes.
     # microcosm#1883's two exact-k target-set inputs (target names and target
     # values in place of the full target-set hash) move it again.
     assert first.spec_sha256 == (
-        "d8a8436591450403808f2e7684899fad2066ec6c86da231a23554982c4f6bbae"
+        "d5f999cde7b9f770c530e983a1719a77b4664fc4d80342b360b533ca1835b08a"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

@@ -20,6 +20,7 @@ import pytest
 
 from microcosm.build.us_runtime.target_sets import (
     CONGRESSIONAL_DISTRICT_PREDICATE,
+    HELD_OUT_KNOWN_GAP_PREDICATE,
     LOCAL_PRODUCT,
     NATIONAL_PRODUCT,
     STATE_CD_RULE,
@@ -42,31 +43,52 @@ _TEST_PATHS = paths_for("microcosm-build")
 #: ``ledger_geography_level`` and the ladder's ``geography_level``.
 US_LEVELS = {"country", "state", "congressional_district", "county"}
 
-#: Each surface on the pinned 41b2fb2 feed: (count, TargetRegistry.version).
+#: Each surface on the pinned feed: (count, TargetRegistry.version).
+#: Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760).
+#: The district file there has no state or US row of its own, its newly read
+#: measures are deferred, Historic Table 2 carries the state rows of
+#: charitable contributions and the QBI deduction, and ``full`` nests its
+#: district rows in the Historic Table 2 state row as ``state_cd`` does, so the
+#: two give the same SOI rows. Measured again for decision 2 of that issue:
+#: fifteen national SOI rows stop binding (microcosm#1243), and the state rows
+#: of fourteen quantities, with the district rows under them, take the level of
+#: the newer national control. Measured again for the rows that a known gap
+#: holds out of ``national_state`` (102 rows; it was 6,301 at 66fca9192006).
+#: Measured again for the shared rule of one target for each calibration
+#: cell (review of microcosm#1791): Table 1.2 gives the TY2023 national
+#: return count and adjusted gross income with the values of Table 1.1, so
+#: those two cells keep one target each (28,101 and 6,199 before).
 PINNED_NATIONAL = {
-    "full": (31_748, "4cc4cfb7a147"),
-    "national_state": (6_102, "4dfe25b1238a"),
+    "full": (28_099, "e630858e12b1"),
+    "national_state": (6_197, "0bf9adfacd17"),
+}
+#: The rows that a known gap of us/cross_grain_declarations.json holds out of
+#: the national solve, on the pinned feed: gap id -> rows.
+PINNED_HELD_OUT = {
+    "soi_state_charitable_rows_with_no_us_total_of_their_file": 102,
 }
 PINNED_LOCAL = {
-    "state": (4_380, "0ee16ca42be5"),
-    "totals": (255, "c6a0f757c0bc"),
-    "full": (29_977, "b6c71f2e8505"),
-    "state_cd": (26_425, "e0bb302e3add"),
-    "state_county": (4_380, "0ee16ca42be5"),
+    "state": (4_584, "87e120627519"),
+    "totals": (255, "90e0995f7349"),
+    "full": (25_463, "f13dbab3dba0"),
+    "state_cd": (25_463, "f13dbab3dba0"),
+    "state_county": (4_584, "87e120627519"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
 #: No local mode keeps a country row. The ``state`` and ``state_county``
 #: modes also leave out every district row of IRS SOI: the district file's
-#: rows, and the 324 district rows of the Historic Table 2 record set.
+#: rows (50 bound measures x 436 districts).
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
-    ("irs_soi", "country"): 441,
+    # 387 before the rule of one target for each cell (two equal national
+    # rows of Table 1.2 stop binding).
+    ("irs_soi", "country"): 385,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
     **_COUNTRY_ROWS_LEFT_OUT,
-    ("irs_soi", "congressional_district"): 22_996,
+    ("irs_soi", "congressional_district"): 21_800,
 }
 PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state": _STATE_ROWS_LEFT_OUT,
@@ -76,8 +98,8 @@ PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state_county": _STATE_ROWS_LEFT_OUT,
 }
 #: The national_state surface by family and level: every compiled family's
-#: country and state rows; the district file's 49 country and 2,601 state
-#: rows and every district row are out.
+#: country and state rows; every district row is out, and so are the rows
+#: that a known gap holds out (102 IRS SOI state rows).
 PINNED_NATIONAL_STATE_CENSUS = {
     ("bea", "country"): 2,
     ("cbo", "country"): 5,
@@ -91,8 +113,8 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 392,
-    ("irs_soi", "state"): 4_227,
+    ("irs_soi", "country"): 385,
+    ("irs_soi", "state"): 4_329,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
     ("ssa", "state"): 102,
@@ -101,11 +123,12 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("usda_snap", "state"): 102,
 }
 #: The local default with the PUMA ladder's state and district totals
-#: (--geographies state,cd): microcosm#1728's 4,867.
+#: (--geographies state,cd): microcosm#1728's 4,867, and 5,071 since the feed
+#: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more).
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (4_867, "69b952ef181f")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_071, "8f515ec0b209")
 
 
 def _load_tool(name: str):
@@ -199,7 +222,10 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
     assert declarations.level_rule.values == frozenset(US_LEVELS)
     assert declarations.level_rule.conflict == "refuse"
     national_state = declarations.declaration(NATIONAL_PRODUCT, "national_state")
-    assert national_state.compiled[0].exclude == (CONGRESSIONAL_DISTRICT_PREDICATE,)
+    assert national_state.compiled[0].exclude == (
+        CONGRESSIONAL_DISTRICT_PREDICATE,
+        HELD_OUT_KNOWN_GAP_PREDICATE,
+    )
     for mode in ("state", "state_county"):
         clause = us_target_set_declaration(LOCAL_PRODUCT, mode).clause("soi")
         (prefix_test,) = [t for t in clause.metadata if t.kind == "not_prefix"]
@@ -520,9 +546,56 @@ def test_pinned_feed_national_surfaces_are_unchanged(
         if mode == "national_state":
             census = target_set_census(kept, declaration.level_rule)
             assert census == PINNED_NATIONAL_STATE_CENSUS
+            held_out = sum(PINNED_HELD_OUT.values())
+            assert receipt["held_out_known_gap_targets"] == held_out
             assert receipt["dropped_congressional_district_targets"] == (
-                len(registry.specs) - count
+                len(registry.specs) - count - held_out
             )
+        else:
+            assert "held_out_known_gap_targets" not in receipt
+
+
+def test_pinned_feed_holds_out_the_rows_of_a_known_gap(pinned_compile) -> None:
+    """The hold-out finds its rows, and it is still needed.
+
+    A hold-out is for rows that no rule can reconcile yet. The state rows of
+    the charitable deduction wait for the US total of their own file, which
+    the feed does not hold. A feed re-pin that brings it in moves this test:
+    the quantity can then be a pair of the national-to-state pass.
+    """
+
+    from microcosm.build.us_runtime.cross_grain_declarations import (
+        us_national_hold_outs,
+    )
+    from microcosm.build.us_runtime.fiscal_targets import (
+        _soi_all_returns_total_key,
+        us_target_is_held_out_known_gap,
+    )
+
+    _feed, registry = pinned_compile
+    keys = {}
+    for spec in registry.specs:
+        key = _soi_all_returns_total_key(spec)
+        if key is not None:
+            keys.setdefault(key, []).append(spec)
+    held = [spec for spec in registry.specs if us_target_is_held_out_known_gap(spec)]
+    assert len(held) == sum(PINNED_HELD_OUT.values())
+    measured = {}
+    for hold in us_national_hold_outs():
+        rows = [
+            spec
+            for measure in sorted(hold.measures)
+            for spec in keys.get((hold.level, hold.record_set_family, measure), [])
+        ]
+        measured[hold.gap_id] = len(rows)
+        assert all(us_target_is_held_out_known_gap(spec) for spec in rows)
+    assert measured == PINNED_HELD_OUT
+    # No district row is held out here: the district file is another record
+    # set family, and the local surfaces keep the state rows as its parents.
+    assert {spec.metadata["ledger_geography_level"] for spec in held} == {"state"}
+    for measure in ("charitable_amount", "charitable_returns"):
+        assert ("country", "historic_table_2", measure) not in keys
+        assert len(keys[("state", "historic_table_2", measure)]) == 51
 
 
 def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) -> None:
@@ -543,7 +616,9 @@ def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) ->
         assert left_out == PINNED_LOCAL_LEVELS_LEFT_OUT[mode], mode
         assert len(left_out) == len(surface.levels_left_out), mode
         assert surface.soi_receipt["soi_mode"] == mode
-        if mode != "state_cd":
+        # ``state_cd`` and ``full`` run the district rule, whose receipt
+        # counts its rows by kind.
+        if mode not in ("state_cd", "full"):
             soi = sum(spec.family == "irs_soi" for spec in specs)
             assert surface.soi_receipt["counts"] == {"total": soi}
 
@@ -556,7 +631,7 @@ def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) ->
     )
 
 
-def test_pinned_feed_local_default_with_ladder_population_is_4867(
+def test_pinned_feed_local_default_with_ladder_population_is_pinned(
     pinned_compile, local_tool
 ) -> None:
     """Runs when ``MICROCOSM_US_PUMA_LADDER_ARTIFACT`` names the pinned ladder."""
