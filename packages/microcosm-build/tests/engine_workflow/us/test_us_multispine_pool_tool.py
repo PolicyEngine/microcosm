@@ -382,7 +382,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
             # microcosm#1883's two exact-k target-set inputs move it again.
-            "spec_sha256": "85e9887ed89a47f4cae6c0f8891def6f574280c5e9c23b109930ab49aba929c9",
+            "spec_sha256": "79610a824ab5e328452cbf1c503e3bf983f0e898a6c10989a8922be6cc8a38f1",
         },
     }
 

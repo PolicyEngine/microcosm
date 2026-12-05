@@ -344,7 +344,7 @@ class TestAcaFplFillPropensity:
             fpl_bands_table=custom_table,
         )
         assert ref_rec["states"]["06"]["anchor_adjusted"] is True
-        for header in ("count", "n"):
+        for header in ("value", "count", "n"):
             prop, rec = us_aca_fpl_fill_propensity(
                 tax_unit,
                 anchor_column="anchor",
@@ -354,18 +354,42 @@ class TestAcaFplFillPropensity:
             assert rec["states"]["06"]["anchor_adjusted"] is True
             np.testing.assert_allclose(prop, ref_prop)
 
-        # Subnormal positive weights must never overflow to inf/NaN propensities.
-        subnormal = tax_unit.assign(tax_unit_weight=[1e-320, 1e-320, 1e-320])
-        sub_prop, sub_rec = us_aca_fpl_fill_propensity(
-            subnormal,
+        # Header precedence matches source_runtime._TARGET_VALUE_COLUMNS:
+        # value takes precedence over count when both columns exist.
+        dual_header_targets = pd.DataFrame(
+            {"state_fips": ["06"], "value": [100.0], "count": [500.0]}
+        )
+        dual_prop, _ = us_aca_fpl_fill_propensity(
+            tax_unit,
             anchor_column="anchor",
-            state_targets=pd.DataFrame({"state_fips": ["06"], "target": [100.0]}),
+            state_targets=dual_header_targets,
             fpl_bands_table=custom_table,
         )
-        assert np.isfinite(sub_prop).all()
-        assert (sub_prop > 0.0).all()
-        assert np.isfinite(0.5 / sub_prop).all()
-        json.dumps(sub_rec, allow_nan=False)
+        np.testing.assert_allclose(dual_prop, ref_prop)
+
+        # Equal-subnormal AND mixed-scale subnormal weights ([1.0, 1.0, 5e-324])
+        # must never overflow or raise ZeroDivisionError.
+        for extreme_weights in (
+            [1e-320, 1e-320, 1e-320],
+            [1.0, 1.0, 5e-324],
+        ):
+            subnormal = tax_unit.assign(tax_unit_weight=extreme_weights)
+            sub_prop, sub_rec = us_aca_fpl_fill_propensity(
+                subnormal,
+                anchor_column="anchor",
+                state_targets=pd.DataFrame({"state_fips": ["06"], "target": [100.0]}),
+                fpl_bands_table=custom_table,
+            )
+            assert np.isfinite(sub_prop).all()
+            assert (sub_prop > 0.0).all()
+            assert np.isfinite(0.5 / sub_prop).all()
+            json.dumps(sub_rec, allow_nan=False)
+            unanchored_prop, _ = us_aca_fpl_fill_propensity(
+                subnormal,
+                fpl_bands_table=custom_table,
+            )
+            assert np.isfinite(unanchored_prop).all()
+            assert (unanchored_prop > 0.0).all()
 
     def test_validation_refusals(self) -> None:
         with pytest.raises(ValueError, match="requires tax_unit column"):

@@ -256,7 +256,7 @@ def us_aca_fpl_fill_propensity(
             value_col = next(
                 (
                     c
-                    for c in ("target", "count", "n", "value", "target_value")
+                    for c in ("target", "value", "count", "n", "target_value")
                     if c in state_targets.columns
                 ),
                 None,
@@ -397,10 +397,17 @@ def us_aca_fpl_fill_propensity(
                         residual_share = (
                             residual_by_band.get(band, 0.0) / total_residual_scaled
                         )
-                        with np.errstate(
-                            over="ignore", divide="ignore", invalid="ignore"
-                        ):
-                            raw_prop = residual_share / unanchored_share
+                        if unanchored_share <= 0.0:
+                            raw_prop = (
+                                _MAX_POSITIVE_PROPENSITY
+                                if residual_share > 0.0
+                                else _MIN_POSITIVE_PROPENSITY
+                            )
+                        else:
+                            with np.errstate(
+                                over="ignore", divide="ignore", invalid="ignore"
+                            ):
+                                raw_prop = residual_share / unanchored_share
                         if not np.isfinite(raw_prop):
                             raw_prop = _MAX_POSITIVE_PROPENSITY
                         value = min(
@@ -410,8 +417,17 @@ def us_aca_fpl_fill_propensity(
                 else:
                     eligible_share = band_scaled[band] / total_scaled
                     effective_cms_share = raw_cms_by_band[band] / supported_cms_share
-                    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
-                        raw_prop = effective_cms_share / eligible_share
+                    if eligible_share <= 0.0:
+                        raw_prop = (
+                            _MAX_POSITIVE_PROPENSITY
+                            if effective_cms_share > 0.0
+                            else _MIN_POSITIVE_PROPENSITY
+                        )
+                    else:
+                        with np.errstate(
+                            over="ignore", divide="ignore", invalid="ignore"
+                        ):
+                            raw_prop = effective_cms_share / eligible_share
                     if not np.isfinite(raw_prop):
                         raw_prop = _MAX_POSITIVE_PROPENSITY
                     value = min(

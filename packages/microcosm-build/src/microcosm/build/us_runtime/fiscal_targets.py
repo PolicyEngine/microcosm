@@ -923,6 +923,13 @@ def _cms_aca_average_monthly_aptc_by_key(
     return avg_monthly_by_key
 
 
+def _is_canonical_cms_state_marketplace_record_set(
+    record_set_id: str, source_period: str
+) -> bool:
+    year = _parse_source_period_year(source_period)
+    return year is not None and record_set_id == f"cms_aca.oep{year}.state_marketplace"
+
+
 def _with_one_cms_aca_aptc_cohort(
     selected: tuple[tuple[str, LedgerTargetReference], ...],
     facts: tuple[object, ...],
@@ -980,12 +987,14 @@ def _with_one_cms_aca_aptc_cohort(
         }
         period_key = _period_key_from_value(source_period)
         return (
-            paired_states == _US_51_STATE_FIPS and period_key == target_period_key,
+            period_key[:2],
             paired_states == _US_51_STATE_FIPS,
             len(paired_states),
+            _is_canonical_cms_state_marketplace_record_set(
+                record_set_id, source_period
+            ),
             state_set == _US_51_STATE_FIPS,
             len(state_set),
-            period_key,
             record_set_id,
         )
 
@@ -1072,6 +1081,14 @@ def _with_derived_cms_aca_aptc_targets(
             if avg_entry is None:
                 continue
             avg_monthly_value, avg_srid = avg_entry
+            aptc_unit = (
+                str(aptc_spec.metadata.get("ledger_measure_unit", "")).strip().lower()
+            )
+            if aptc_unit != "count":
+                raise ValueError(
+                    f"CMS ACA aptc_recipients target {aptc_spec.name!r} must have "
+                    f"'count' unit, got {aptc_unit!r}."
+                )
             recipients_value = float(aptc_spec.value)
             if not math.isfinite(recipients_value) or recipients_value < 0.0:
                 raise ValueError(
@@ -1148,7 +1165,7 @@ def _with_derived_cms_aca_aptc_targets(
             template_spec is not None
             and set(state_outlays) == _US_51_STATE_FIPS
             and set(state_recipients) == _US_51_STATE_FIPS
-            and _period_key_from_value(source_period) == target_period_key
+            and _period_key_from_value(source_period)[:2] == target_period_key[:2]
         ):
             nat_outlays_name = f"{record_set_id}.us.annualized_aptc_outlays"
             if nat_outlays_name not in existing_names:
@@ -1280,7 +1297,11 @@ def _without_stale_soi_ptc_targets_superseded_by_cms_aca(
                 prev = cms_state_spending_year.get(state_fips)
                 if prev is None or year > prev:
                     cms_state_spending_year[state_fips] = year
-            elif level == "country":
+            elif (
+                level == "country"
+                and spec.name
+                == f"cms_aca.oep{year}.state_marketplace.us.annualized_aptc_outlays"
+            ):
                 if (
                     cms_national_spending_year is None
                     or year > cms_national_spending_year
@@ -1291,7 +1312,11 @@ def _without_stale_soi_ptc_targets_superseded_by_cms_aca(
                 prev = cms_state_recipients_year.get(state_fips)
                 if prev is None or year > prev:
                     cms_state_recipients_year[state_fips] = year
-            elif level == "country":
+            elif (
+                level == "country"
+                and spec.name
+                == f"cms_aca.oep{year}.state_marketplace.us.aptc_recipients"
+            ):
                 if (
                     cms_national_recipients_year is None
                     or year > cms_national_recipients_year
