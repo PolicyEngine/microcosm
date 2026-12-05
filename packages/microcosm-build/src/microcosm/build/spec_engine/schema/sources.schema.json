@@ -2257,6 +2257,91 @@
       "kind": {
        "const": "derive_ons_household_composition"
       },
+      "parent_child_conflicts": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "codes": {
+         "type": "array",
+         "minItems": 2,
+         "maxItems": 2,
+         "items": {
+          "type": "integer"
+         }
+        },
+        "minimum_age_gap": {
+         "type": "integer",
+         "minimum": 1
+        },
+        "settles_against": {
+         "type": "array",
+         "minItems": 1,
+         "uniqueItems": true,
+         "items": {
+          "type": "integer",
+          "minimum": 0
+         }
+        },
+        "rule": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "codes",
+        "minimum_age_gap",
+        "settles_against",
+        "rule"
+       ]
+      },
+      "grid_reverse_codes": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "code": {
+          "type": "integer",
+          "minimum": 1
+         },
+         "reverse": {
+          "type": "integer",
+          "minimum": 1
+         }
+        },
+        "required": [
+         "code",
+         "reverse"
+        ]
+       }
+      },
+      "truncated_reverse_rule": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "vintages": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "from_person": {
+         "type": "integer",
+         "minimum": 2
+        },
+        "doubly_cut_pairs": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "vintages",
+        "from_person",
+        "doubly_cut_pairs"
+       ]
+      },
+      "blank_cells": {
+       "type": "string"
+      },
       "source_columns": {
        "type": "object",
        "additionalProperties": false,
@@ -2515,6 +2600,10 @@
       "family_role_values",
       "household_type_values",
       "reciprocity_mismatch_tolerance",
+      "grid_reverse_codes",
+      "truncated_reverse_rule",
+      "blank_cells",
+      "parent_child_conflicts",
       "documentation"
      ]
     },
@@ -10497,6 +10586,53 @@
       },
       "declared_factor": {
        "type": "number"
+      },
+      "reason": {
+       "type": "string"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "kind",
+      "declaration",
+      "pins",
+      "entities",
+      "row_year",
+      "to_year",
+      "instant",
+      "single_year"
+     ],
+     "properties": {
+      "kind": {
+       "const": "age_records_to_anchor"
+      },
+      "declaration": {
+       "type": "string"
+      },
+      "pins": {
+       "type": "string"
+      },
+      "entities": {
+       "type": "object",
+       "minProperties": 1,
+       "additionalProperties": {
+        "type": "string"
+       }
+      },
+      "row_year": {
+       "type": "string"
+      },
+      "to_year": {
+       "type": "string"
+      },
+      "instant": {
+       "type": "string"
+      },
+      "single_year": {
+       "type": "string"
       },
       "reason": {
        "type": "string"

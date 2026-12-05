@@ -178,6 +178,7 @@ from microcosm.build.uk_runtime.geographic_identity import (
     FRS_RELEASE_ARTIFACT_ROLE,
     FRS_RELEASE_RESOURCE,
     GEOGRAPHIC_IDENTITY_SOURCE,
+    frs_source_household_ids,
     frs_vintages_by_source_year,
 )
 from microcosm.build.uk_runtime.geography_first_roster import (
@@ -1639,7 +1640,7 @@ def _copy_keys(household: pd.DataFrame, rows: _CopyRows, what: str) -> list[str]
             clone_path=path,
         )
         for source, year, path in zip(
-            rows.sources[copies].tolist(),
+            frs_source_household_ids(rows.sources[copies]).tolist(),
             copy_years.tolist(),
             [
                 path

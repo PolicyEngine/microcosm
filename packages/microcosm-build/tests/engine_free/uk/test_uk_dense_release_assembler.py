@@ -216,7 +216,7 @@ def _candidate_dir(
     holdout and ``with_incumbent`` adds the score, the surface evaluation and
     the incumbent extraction manifest (returned third, else None).
     """
-    candidate = root / "f100-k15-RC"
+    candidate = root / "f100-k4-RC"
     (candidate / "logbook-spool").mkdir(parents=True)
     spine = root / "spine.h5"
     spine.write_bytes(b"spine-stand-in")
@@ -284,13 +284,14 @@ def _candidate_dir(
         "parameters": {
             "release_candidate": True,
             "epochs": 2000,
-            "n_clones": 15,
+            "n_clones": 4,
             "skip_holdout": holdout == "skipped",
             "doctrine": {
                 "max_weight_ratio": 10.0,
                 "target_weight_rule": "nation_grain_family_equal_sqrt_count",
                 "solve_epochs": 2000,
-                "clone_count": 15,
+                "clone_count": 4,
+                "frs_vintages": ["2022_23", "2023_24", "2024_25"],
                 "target_loss_cap": 10.0,
                 "scale_rule": "default_target_loss_scales",
             },
@@ -1424,7 +1425,8 @@ def test_assembler_stages_a_graph_built_dense_candidate(
     build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
     assert build_manifest["staging"]["mode"] == "local_only"
     coverage = json.loads((release_dir / "uk_source_coverage.json").read_text())
-    assert coverage["doctrine"]["clone_count"] == 15
+    assert coverage["doctrine"]["clone_count"] == 4
+    assert coverage["doctrine"]["frs_vintages"] == ["2022_23", "2023_24", "2024_25"]
     assert coverage["size"]["sized"] is sized
     # The build records the names each signed-exclusion gate stood on, which
     # the coverage restates from the full gate report (microcosm#1301).

@@ -14,8 +14,9 @@ Two postures, both fail-closed and both printing every failure by name:
            the doctrine's draw, floor and refit penalty, selected by a size
            search in the doctrine's L0 bracket), the spine's geography
            binding a release's (the atomic law on the conditioned supports
-           ``sources.yaml`` registers, at the doctrine's 15 clones, the
-           run's ``n_clones``; microcosm#931), the A15 census household
+           ``sources.yaml`` registers, at the doctrine's 4 clones, the
+           run's ``n_clones``; microcosm#931), the doctrine's three pooled
+           FRS years (microcosm#1765), the A15 census household
            uprating and A17 tenure application and the
            measure exclusions receipted, the rotated holdout either not
            requested (an opt-in diagnostic, microcosm#1301) or measured
@@ -114,6 +115,7 @@ def check_env(
         from microcosm.build.uk_runtime.local_doctrine import (
             UK_LOCAL_CLONE_COUNT,
             UK_LOCAL_DATASET_HOUSEHOLDS,
+            UK_LOCAL_FRS_YEARS,
             UK_LOCAL_L0_SEARCH_FLOOR,
             UK_LOCAL_MAX_WEIGHT_RATIO,
             UK_LOCAL_SOLVE_DOCTRINE,
@@ -123,10 +125,11 @@ def check_env(
         ruled = (
             10.0,
             "nation_grain_family_equal_sqrt_count",
-            15,
+            4,
             2000,
             SIZE_DOCTRINE["dataset_households"],
             SIZE_SEARCH_BRACKET["lower"],
+            ("2022_23", "2023_24", "2024_25"),
         )
         found = (
             float(UK_LOCAL_MAX_WEIGHT_RATIO),
@@ -135,6 +138,7 @@ def check_env(
             int(UK_LOCAL_SOLVE_EPOCHS),
             int(UK_LOCAL_DATASET_HOUSEHOLDS),
             float(UK_LOCAL_L0_SEARCH_FLOOR),
+            tuple(UK_LOCAL_FRS_YEARS),
         )
         if found != ruled:
             failures.append(f"doctrine constants {found} are not the ruled {ruled}.")
@@ -276,16 +280,17 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
         "max_weight_ratio": 10.0,
         "target_weight_rule": "nation_grain_family_equal_sqrt_count",
         "solve_epochs": 2000,
-        "clone_count": 15,
+        "clone_count": 4,
+        "frs_vintages": ["2022_23", "2023_24", "2024_25"],
     }
     for key, value in expected.items():
         if doctrine.get(key) != value:
             failures.append(
                 f"doctrine.{key} = {doctrine.get(key)!r}, expected {value!r}."
             )
-    if parameters.get("epochs") != 2000 or parameters.get("n_clones") != 15:
+    if parameters.get("epochs") != 2000 or parameters.get("n_clones") != 4:
         failures.append(
-            f"run parameters epochs={parameters.get('epochs')} n_clones={parameters.get('n_clones')} are not the doctrine's 2000 / 15."
+            f"run parameters epochs={parameters.get('epochs')} n_clones={parameters.get('n_clones')} are not the doctrine's 2000 / 4."
         )
     if parameters.get("selection_l2") is not None:
         failures.append("a selection L2 penalty was applied (candidate-only).")
@@ -302,7 +307,7 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
     # decides exact once its blocks ran, and nothing else stands in for it.
     # The run's n_clones is its spine's K, which the build takes from the
     # spine it binds and holds its engine blocks to (one or K), so one block
-    # per clone is 15 blocks here (microcosm#931).
+    # per clone is 4 blocks here (microcosm#931, microcosm#1765).
     # The check does not require exact_basis, so a receipt from before the
     # correction, when exact meant identical copies, passes too; whether it
     # should is open for Max's review.

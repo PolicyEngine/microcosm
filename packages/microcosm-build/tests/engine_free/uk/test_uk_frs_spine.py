@@ -27,6 +27,7 @@ from microcosm.build.uk_runtime import (
     frs_disability,
     frs_education_grants,
     frs_legacy_proxies,
+    frs_spine,
     frs_take_up,
     spine_build,
 )
@@ -38,7 +39,6 @@ from microcosm.build.uk_runtime.content_identity import uk_frame_content_identit
 from microcosm.build.uk_runtime.frs_council_tax import (
     FRS_COUNCIL_TAX_OUTPUT_COLUMNS,
     frs_council_tax_operations,
-    frs_council_tax_resource_artifact,
 )
 from microcosm.build.uk_runtime.frs_disability import CARER_LINK_PARAMETERS
 from microcosm.build.uk_runtime.frs_relationships import (
@@ -819,8 +819,6 @@ def _synthetic_spec(
                     ],
                     outputs=FRS_COUNCIL_TAX_OUTPUT_COLUMNS,
                     nonnegative_outputs=("council_tax",),
-                    # S2(a) levels the Scottish bills to the vendored Band D facts.
-                    extra_artifacts=(frs_council_tax_resource_artifact(),),
                 ),
                 source_stage(
                     "frs_disability",
@@ -1207,7 +1205,8 @@ def _synthetic_spec(
             "frs_release.json": packaged.resource_hashes["frs_release.json"],
             # The BRMA layer, which the packaged area_brma stage declares.
             "brma_area_layer.json": packaged.resource_hashes["brma_area_layer.json"],
-            # S2(a): frs_council_tax levels the Scottish bills to these facts.
+            # S2(a): scottish_council_tax_level levels the Scottish bills to
+            # these facts (microcosm#1765).
             "scotgov_band_d_liability_facts.json": "f" * 64,
         },
     )
@@ -1239,10 +1238,16 @@ def _fake_rules_engine(*, clones: int | None = None) -> _FakeUKEngine:
 def test_manifest_stage_and_runtime_agree_on_artifacts_and_operations() -> None:
     stage = _manifest_stage()
 
-    assert len(stage.artifacts) == 15
-    assert [artifact["table"] for artifact in stage.artifacts] == sorted(
-        FRS_SPINE_TABLES
-    )
+    # Every pinned FRS vintage declares the same 15 tables (microcosm#1765).
+    vintages = sorted({artifact["vintage"] for artifact in stage.artifacts})
+    assert vintages == ["2022_23", "2023_24", "2024_25"]
+    assert len(stage.artifacts) == 15 * len(vintages)
+    for vintage in vintages:
+        assert [
+            artifact["table"]
+            for artifact in stage.artifacts
+            if artifact["vintage"] == vintage
+        ] == sorted(FRS_SPINE_TABLES)
     assert {operation.kind for operation in stage.operations} == {
         "read_tables",
         "replace_sentinels",
@@ -3497,10 +3502,11 @@ def test_driver_writes_spine_h5_sidecars_and_logbook(
     }
     assert len(sidecar["stochastic_contract_sha256"]) == 64
     # The geography keys' stage declares the FRS release (microcosm#931).
+    # The council tax stage reads no Scottish facts: its level moved to its own
+    # stage, which this manifest leaves out (microcosm#1765).
     assert sidecar["resource_pins"] == {
         "brma_private_rented_households.json": "f" * 64,
         "frs_release.json": load_country_spec("uk").resource_hashes["frs_release.json"],
-        "scotgov_band_d_liability_facts.json": "f" * 64,
     }
     # Resolve the expected version the way the driver does, so the assertion
     # holds in the engine-hermetic lane too: the real version where
@@ -3824,30 +3830,199 @@ def test_driver_refuses_a_clone_count_outside_the_copy_id_fields_bound(
 def test_a_release_candidate_spine_takes_one_clone_or_the_dense_releases_k(
     tmp_path: Path, clones: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A release candidate builds the spine at one geographic clone, as the
-    national line does, or, on a geography-first roster, at the dense
-    release's 15 (microcosm#931); any other count is refused, by the parser
-    and by the preparation the full build hands a spine request it has marked
-    a release candidate after parsing it."""
+    """A release candidate builds the spine at one geographic clone on the
+    anchor FRS year, as the national line does, or, on a geography-first
+    roster, at the dense release's 4 on the local line's three years
+    (microcosm#931, microcosm#1765); any other count is refused on either
+    line's years, by the parser and by the preparation the full build hands a
+    spine request it has marked a release candidate after parsing it."""
 
     tool = _load_tool()
-    refusal = (
-        "--release-candidate builds the spine at one geographic clone "
-        "(--n-clones 1) or, on a geography-first roster, at the dense release's "
-        "15 (--n-clones 15; microcosm#931)."
-    )
     base = _driver_arguments(
         tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
     )
-    with pytest.raises(SystemExit):
-        tool._parse_args([*base, "--release-candidate", "--n-clones", clones])
-    assert refusal in capsys.readouterr().err
+    for years in ((), ("--frs-years", "2022", "2023", "2024")):
+        asked = "['2024_25']" if not years else "['2022_23', '2023_24', '2024_25']"
+        refusal = (
+            "--release-candidate builds a release line's recipe: the national "
+            "FRS years ['2024_25'] at --n-clones 1, or the local FRS years "
+            "['2022_23', '2023_24', '2024_25'] at --n-clones 4 on a "
+            f"geography-first roster; this spine asks for {asked} at {clones} "
+            "(microcosm#1765)."
+        )
+        with pytest.raises(SystemExit):
+            tool._parse_args(
+                [*base, *years, "--release-candidate", "--n-clones", clones]
+            )
+        assert refusal in capsys.readouterr().err
+        requested = tool._parse_args([*base, *years, "--n-clones", clones])
+        requested.release_candidate = True
+        with pytest.raises(ValueError) as refused:
+            tool.prepare_uk_spine_execution(requested)
+        assert str(refused.value) == refusal
     assert tool._parse_args([*base, "--release-candidate"]).n_clones == 1
-    requested = tool._parse_args([*base, "--n-clones", clones])
-    requested.release_candidate = True
-    with pytest.raises(ValueError) as refused:
-        tool.prepare_uk_spine_execution(requested)
-    assert str(refused.value) == refusal
+
+
+def test_the_spine_reads_frs_years_and_each_years_raw_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--frs-years`` names the pooled FRS vintages, the anchor alone by
+    default; ``--frs-raw-dir VINTAGE=PATH`` names each other year's tab
+    directory, and a plain path stays the anchor's (microcosm#1765)."""
+
+    tool = _load_tool()
+    base = _driver_arguments(
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+    )
+    assert tool._parse_args(base).frs_pool.vintages == ("2024_25",)
+    older = {"2022": tmp_path / "frs_2022_23", "2023_24": tmp_path / "frs_2023_24"}
+    pooled = tool._parse_args(
+        [
+            *base,
+            "--frs-years",
+            "2022",
+            "2023_24",
+            "2024",
+            *(f"--frs-raw-dir={name}={path}" for name, path in older.items()),
+        ]
+    )
+    assert pooled.frs_pool.vintages == ("2022_23", "2023_24", "2024_25")
+    assert pooled.frs_raw_dir == tmp_path
+    assert pooled.frs_raw_dirs == list(older.items())
+    with pytest.raises(SystemExit):
+        tool._parse_args([*base, "--frs-years", "2021", "2024"])
+    assert "'2021' is not a pinned FRS vintage" in capsys.readouterr().err
+    # A year without its directory is refused before any stage runs.
+    for path in older.values():
+        path.mkdir()
+    missing = tool._parse_args(
+        [
+            *base,
+            "--frs-years",
+            "2022",
+            "2023",
+            "2024",
+            f"--frs-raw-dir=2022={older['2022']}",
+        ]
+    )
+    with pytest.raises(ValueError, match=r"missing \['2023_24'\]"):
+        tool._validate_args(missing)
+
+
+def test_the_later_stages_committed_inputs_are_loaded_before_any_stage_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ager's inputs for a pool, each pooled year's earnings window and
+    Scotland's level facts are loaded while the spine is prepared, so their
+    refusals come before any stage runs; each only where its stage is
+    scheduled (microcosm#1765)."""
+    from microcosm.build.uk_runtime.frs_pool import uk_frs_pool
+
+    tool = _load_tool()
+    pool = uk_frs_pool(("2022_23", "2023_24", "2024_25"))
+    seen: list[object] = []
+    monkeypatch.setattr(tool, "check_uk_frs_aging", lambda p: seen.append(p.vintages))
+    monkeypatch.setattr(tool, "load_earnings_growth", seen.append)
+    monkeypatch.setattr(
+        tool, "load_scottish_council_tax_level", lambda: seen.append("level")
+    )
+    tool._check_static_stage_inputs(
+        pool,
+        ["frs_annual_income_spells", "frs_year_aging", "scottish_council_tax_level"],
+    )
+    assert seen == [("2022_23", "2023_24", "2024_25"), 2022, 2023, 2024, "level"]
+    seen.clear()
+    tool._check_static_stage_inputs(pool, ["frs_spine"])
+    assert seen == []
+
+
+def test_a_pooled_spine_needs_the_anchor_years_time_period(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each pooled household's survey year is read off the time period, so a
+    pooled request is refused before any stage runs where the build's time
+    period is not the anchor's survey year (microcosm#1765)."""
+    import dataclasses
+
+    tool = _load_tool()
+    base = _driver_arguments(
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+    )
+    moved = dataclasses.replace(
+        tool.load_uk_frs_release(), base_year=2025, time_period="2025"
+    )
+    monkeypatch.setattr(tool, "load_uk_frs_release", lambda vintage=None: moved)
+    pooled = tool._parse_args([*base, "--frs-years", "2023", "2024"])
+    with pytest.raises(
+        ValueError,
+        match="time period, 2025, to be the anchor FRS year's survey year, 2024",
+    ):
+        tool._validate_args(pooled)
+
+
+def test_a_release_candidate_pools_only_a_release_lines_years(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A release candidate is a release line's recipe: years and K together.
+    The national line reads the anchor alone at one clone, and the local line
+    its three years at the dense release's 4; every other pair is refused,
+    the anchor alone at the dense K and the three years at one clone among
+    them, naming years and clone counts only (microcosm#1765)."""
+
+    tool = _load_tool()
+    base = _driver_arguments(
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+    )
+    pooled = ("--frs-years", "2022", "2023", "2024")
+    refused = (
+        ((), "4", "['2024_25'] at 4"),
+        ((), "15", "['2024_25'] at 15"),
+        (pooled, "1", "['2022_23', '2023_24', '2024_25'] at 1"),
+        (pooled, "15", "['2022_23', '2023_24', '2024_25'] at 15"),
+        (("--frs-years", "2023", "2024"), "4", "['2023_24', '2024_25'] at 4"),
+    )
+    for years, clones, asked in refused:
+        with pytest.raises(SystemExit):
+            tool._parse_args(
+                [*base, *years, "--release-candidate", "--n-clones", clones]
+            )
+        message = capsys.readouterr().err
+        assert "a release line's recipe" in message
+        assert f"this spine asks for {asked} (microcosm#1765)." in message
+    # Each line's own recipe: the packaged spec's roster is geography-first.
+    assert tool._release_candidate_recipe_refusal(("2024_25",), 1) is None
+    assert (
+        tool._release_candidate_recipe_refusal(("2022_23", "2023_24", "2024_25"), 4)
+        is None
+    )
+    local = tool._parse_args([*base, *pooled, "--release-candidate", "--n-clones", "4"])
+    assert (local.n_clones, local.frs_pool.vintages) == (
+        4,
+        ("2022_23", "2023_24", "2024_25"),
+    )
+
+
+def test_the_logbook_digest_names_pooled_years_only_when_there_are_several(
+    tmp_path: Path,
+) -> None:
+    tool = _load_tool()
+    base = _driver_arguments(
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+    )
+
+    def config(argv):
+        return tool._logbook_run_config(
+            tool._parse_args(argv),
+            stage_names=["frs_spine"],
+            artifact_pins_digest="0" * 64,
+            synthetic_fixture=None,
+        )
+
+    assert "frs_years" not in config(base)
+    assert config([*base, "--frs-years", "2023", "2024"])["frs_years"] == [
+        "2023_24",
+        "2024_25",
+    ]
 
 
 def _geography_first_roster():
@@ -3868,12 +4043,13 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """At the dense release's 15 clones a release-candidate spine needs a
-    geography-first roster, one whose stages give every clone its area
-    (microcosm#931, C-38): the parser and the preparation refuse 15 on a
-    roster that lacks them, naming what it lacks and nothing else, and accept
-    it on a geography-first one. The check reads the packaged spec's roster,
-    so it switches on by itself once the spec declares its area stages."""
+    """At the dense release's 4 clones, on the local line's three FRS years
+    (microcosm#1765), a release-candidate spine needs a geography-first
+    roster, one whose stages give every clone its area (microcosm#931, C-38):
+    the parser and the preparation refuse 4 on a roster that lacks them,
+    naming what it lacks and nothing else, and accept it on a geography-first
+    one. The check reads the packaged spec's roster, so it switches on by
+    itself once the spec declares its area stages."""
 
     from microcosm.build.country_spec import load_country_spec
     from microcosm.build.uk_runtime.spine_posture import roster_failures, spec_roster
@@ -3882,7 +4058,8 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
     base = _driver_arguments(
         tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
     )
-    release = [*base, "--release-candidate", "--n-clones", "15"]
+    pooled = ("--frs-years", "2022", "2023", "2024")
+    release = [*base, *pooled, "--release-candidate", "--n-clones", "4"]
     # A roster before the area stages: the clone-first stages and the WAS
     # chain without its localiser.
     pre_geography = (
@@ -3891,7 +4068,7 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
     )
     monkeypatch.setattr(tool, "spec_roster", lambda spec: pre_geography)
     expected = (
-        "--release-candidate builds the spine at the dense release's 15 "
+        "--release-candidate builds the spine at the dense release's 4 "
         "geographic clones only on a geography-first roster, one that assigns "
         "every geographic clone its area (microcosm#931); the packaged UK "
         "spec's roster lacks: stage atomic_area_assign; stage local_authority; "
@@ -3903,24 +4080,24 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
     with pytest.raises(SystemExit):
         tool._parse_args(release)
     assert expected in capsys.readouterr().err
-    requested = tool._parse_args([*base, "--n-clones", "15"])
+    requested = tool._parse_args([*base, *pooled, "--n-clones", "4"])
     requested.release_candidate = True
     with pytest.raises(ValueError) as refused:
         tool.prepare_uk_spine_execution(requested)
     assert str(refused.value) == expected
     monkeypatch.setattr(tool, "spec_roster", lambda spec: _geography_first_roster())
-    assert tool._parse_args(release).n_clones == 15
-    assert tool._release_candidate_clones_refusal(15) is None
+    assert tool._parse_args(release).n_clones == 4
+    assert tool._release_candidate_clones_refusal(4) is None
     assert tool._release_candidate_clones_refusal(7) is not None
     # The packaged spec's roster is geography-first, the WAS chain's
-    # main-residence localiser included, so it takes 15 (microcosm#931).
+    # main-residence localiser included, so it takes 4 (microcosm#931).
     monkeypatch.setattr(tool, "spec_roster", spec_roster)
     packaged = roster_failures(
         *spec_roster(load_country_spec("uk")), from_sidecar=False
     )
     assert packaged == ()
-    assert tool._release_candidate_clones_refusal(15) is None
-    assert tool._parse_args(release).n_clones == 15
+    assert tool._release_candidate_clones_refusal(4) is None
+    assert tool._parse_args(release).n_clones == 4
 
 
 def test_driver_refuses_a_clone_count_its_synthetic_fixture_does_not_make(
@@ -5810,6 +5987,34 @@ class TestScottishWaterAndSewerage:
         with pytest.raises(ValueError, match="cannot be assembled on one basis"):
             scottish_water_and_sewerage_weekly(frame)
 
+    def test_the_older_vintages_pay_their_final_charges_without_a_gross_water_bill(
+        self,
+    ) -> None:
+        # FRS 2022-23 and 2023-24 leave a few households with gross sewerage
+        # and no gross water bill, and still carry the final charges after
+        # discount, which those households pay (microcosm#1765, María's
+        # ruling of 1 December 2026).
+        from microcosm.build.uk_runtime.frs_spine import (
+            FRS_SCOTTISH_WATER_FINAL_CHARGE_VINTAGES,
+        )
+
+        frame = self._frame(CWATAMTD=3.0, CSEWAMT1=5.0, CWATAMT=2.0, CSEWAMT=4.0)
+        assert scottish_water_and_sewerage_weekly(
+            frame, final_charge_where_unbilled=True
+        ).iloc[0] == pytest.approx(6.0)
+        # The anchor's rule still refuses them, and so does the older rule
+        # where the final charges are empty too.
+        with pytest.raises(ValueError, match="cannot be assembled on one basis"):
+            scottish_water_and_sewerage_weekly(frame)
+        with pytest.raises(ValueError, match="cannot be assembled on one basis"):
+            scottish_water_and_sewerage_weekly(
+                self._frame(CWATAMTD=3.0, CSEWAMT1=5.0),
+                final_charge_where_unbilled=True,
+            )
+        assert FRS_SCOTTISH_WATER_FINAL_CHARGE_VINTAGES == frozenset(
+            {"2022_23", "2023_24"}
+        )
+
     def test_household_without_council_tax_cells_is_zero(self) -> None:
         # 21 Scottish households carry no council-tax cells at all.
         frame = self._frame(CWATAMTD="", CWATAMT1="", CSEWAMT1="", CTDISC="", CTREB="")
@@ -7196,6 +7401,31 @@ def test_the_limiting_condition_carrier_reads_health1_and_condit() -> None:
         frs_condition_limits_activities(person, adult[:-1])
 
 
+def test_the_2023_24_rule_reads_a_blank_condit_as_not_asked() -> None:
+    """FRS 2023-24 leaves CONDIT blank for a few adults with a long-standing
+    illness, who read as NOT_ASKED; every other vintage refuses them
+    (microcosm#1765, María's ruling of 1 December 2026)."""
+
+    from microcosm.build.uk_runtime.frs_spine import (
+        FRS_BLANK_CONDIT_NOT_ASKED_VINTAGES,
+    )
+
+    person = pd.DataFrame({"health1": [1, 1], "condit": [1, None]})
+    adult = np.array([True, True])
+
+    assert frs_condition_limits_activities(
+        person, adult, blank_reads_not_asked=True
+    ).tolist() == ["A_LOT", "NOT_ASKED"]
+    with pytest.raises(ValueError, match="codes 1 to 3"):
+        frs_condition_limits_activities(person, adult)
+    # A code outside the listing still refuses under the rule.
+    with pytest.raises(ValueError, match="codes 1 to 3"):
+        frs_condition_limits_activities(
+            person.assign(condit=[1, 9]), adult, blank_reads_not_asked=True
+        )
+    assert FRS_BLANK_CONDIT_NOT_ASKED_VINTAGES == frozenset({"2023_24"})
+
+
 def test_the_spine_carries_the_limiting_condition() -> None:
     from microcosm.build.uk_runtime.frs_spine import OUTPUT_COLUMNS
 
@@ -7329,3 +7559,77 @@ def test_an_interrupt_during_a_spine_refusal_checks_by_receipt_only(tmp_path):
     assert [
         event["status"] for event in emitter.events if event["event_type"] == "run"
     ] == ["blocked"]
+
+
+def _househol_tab(tmp_path: Path, columns: dict[str, list]) -> tuple[Path, dict]:
+    path = tmp_path / "househol_v2.tab"
+    pd.DataFrame(columns).to_csv(path, sep="\t", index=False)
+    return path, {
+        "role": "frs_table",
+        "table": "househol",
+        "vintage": "2022_23",
+        "locator": path.name,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "size_bytes": path.stat().st_size,
+    }
+
+
+def test_ctpaid_from_whynoct_follows_the_questions_routing() -> None:
+    """WHYNOCT is asked exactly when no council tax is paid and no reduction
+    is received: a reason given is CTPAID 3, none is CTPAID 1; recipients and
+    Northern Ireland stay blank (María's ruling of 1 Dec 2026,
+    microcosm#1765)."""
+
+    table = pd.DataFrame(
+        {
+            "whynoct": [np.nan, 5.0, 1.0, np.nan, np.nan],
+            "ctreb": [2.0, 2.0, np.nan, 1.0, 2.0],
+            "gvtregno": [1.0, 7.0, 12.0, 1.0, 13.0],
+        }
+    )
+
+    derived = frs_spine.ctpaid_from_whynoct(table)
+
+    assert derived.iloc[:3].tolist() == [1.0, 3.0, 3.0]
+    assert derived.iloc[3:].isna().all()
+
+
+def test_an_older_vintages_household_tab_derives_ctpaid_on_read(
+    tmp_path: Path,
+) -> None:
+    path, artifact = _househol_tab(
+        tmp_path,
+        {
+            "SERNUM": [1, 2],
+            "WHYNOCT": ["", "5"],
+            "CTREB": [2, 2],
+            "GVTREGNO": [1, 1],
+            "CTANNUAL": [0, 0],
+        },
+    )
+
+    full = frs_spine.read_pinned_tab(path, artifact)
+    chosen = frs_spine.read_pinned_tab(path, artifact, columns=["CTPAID", "CTANNUAL"])
+    # A selective read that asks for no derived column derives none, and
+    # needs none of its sources (the annual income spells read the household
+    # tab this way).
+    other = frs_spine.read_pinned_tab(path, artifact, columns=["CTANNUAL"])
+
+    assert full["ctpaid"].tolist() == [1.0, 3.0]
+    assert chosen["ctpaid"].tolist() == [1.0, 3.0]
+    assert list(other.columns) == ["ctannual"]
+    # The anchor's tab is read as it is: no column is derived.
+    anchor = {**artifact, "vintage": "2024_25"}
+    assert "ctpaid" not in frs_spine.read_pinned_tab(path, anchor).columns
+
+
+def test_a_tab_that_carries_a_column_its_vintage_derives_is_refused(
+    tmp_path: Path,
+) -> None:
+    path, artifact = _househol_tab(
+        tmp_path,
+        {"SERNUM": [1], "WHYNOCT": [""], "CTREB": [2], "GVTREGNO": [1], "CTPAID": [1]},
+    )
+
+    with pytest.raises(ValueError, match="already carries 'ctpaid'"):
+        frs_spine.read_pinned_tab(path, artifact)

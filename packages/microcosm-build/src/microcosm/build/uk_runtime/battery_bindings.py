@@ -99,6 +99,8 @@ from microcosm.build.uk_runtime.source_runtime import UK_NONNEGATIVE_OUTPUTS_BY_
 from microcosm.build.uk_runtime.stage_health import (
     ATOMIC_AREA_SUPPORTS_ARTIFACT,
     SPINE_GEOGRAPHY_ARTIFACT,
+    frs_year_receipts,
+    frs_years_gate_result,
     uk_stage_health_gate,
 )
 from microcosm.build.uk_runtime.terminal_gates import (
@@ -320,17 +322,35 @@ def _evaluate_stage_health(
     receipt = evidence_by_stage.get(stage)
     if not isinstance(receipt, Mapping):
         raise ValueError(f"stage_evidence has no receipt object for {stage!r}.")
-    binding = parameters.get("check") == _STAGE_HEALTH_BINDING_CHECK
-    return uk_stage_health_gate(
-        evidence=receipt,
-        stage=stage,
-        check=str(parameters["check"]),
-        parameters=parameters,
-        frame=context.frame if _stage_health_requires_frame(parameters) else None,
-        geography=context.artifacts.get(SPINE_GEOGRAPHY_ARTIFACT) if binding else None,
-        supports=(
-            context.artifacts.get(ATOMIC_AREA_SUPPORTS_ARTIFACT) if binding else None
-        ),
+    check = str(parameters["check"])
+    binding = check == _STAGE_HEALTH_BINDING_CHECK
+
+    def health(evidence: Mapping[str, object]) -> GateResult:
+        return uk_stage_health_gate(
+            evidence=evidence,
+            stage=stage,
+            check=check,
+            parameters=parameters,
+            frame=context.frame if _stage_health_requires_frame(parameters) else None,
+            geography=(
+                context.artifacts.get(SPINE_GEOGRAPHY_ARTIFACT) if binding else None
+            ),
+            supports=(
+                context.artifacts.get(ATOMIC_AREA_SUPPORTS_ARTIFACT)
+                if binding
+                else None
+            ),
+        )
+
+    # A stage the build ran once per pooled FRS year keeps each year's
+    # receipt (microcosm#1765), and the check holds each one on its own. No
+    # check that reads the frame is declared on such a stage, since the frame
+    # holds every year's rows.
+    by_year = frs_year_receipts(receipt)
+    if by_year is None:
+        return health(receipt)
+    return frs_years_gate_result(
+        stage, check, {vintage: health(year) for vintage, year in by_year.items()}
     )
 
 

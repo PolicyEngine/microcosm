@@ -69,6 +69,10 @@ E7_SOURCE_ROW_STAGE_NAMES = [
     "frs_hmrc_spine_leaves",
     "frs_annual_income_spells",
 ]
+#: microcosm#1765: the FRS year ager, after the last stage that reads a year's
+#: own rules and before the clones, moves a pooled frame's older years to the
+#: anchor year's money, and Scotland's bills are then levelled once.
+FRS_YEAR_AGING_STAGE_NAMES = ["frs_year_aging", "scottish_council_tax_level"]
 #: microcosm#931: the geographic clones and their keys, after every stage that
 #: reads the raw tabs and before the E4 draws, which run on every clone.
 GEOGRAPHIC_CLONE_STAGE_NAMES = [
@@ -196,6 +200,7 @@ UK_SOURCE_STAGE_NAMES = [
     *POST_FRS_SPINE_STAGE_NAMES,
     *E3_STAGE_NAMES,
     *E7_SOURCE_ROW_STAGE_NAMES,
+    *FRS_YEAR_AGING_STAGE_NAMES,
     *GEOGRAPHIC_CLONE_STAGE_NAMES,
     *AREA_STAGE_NAMES,
     *E4_STAGE_NAMES,
@@ -280,7 +285,8 @@ class TestUKSourceStagesManifest:
         # The HMRC leaves and the annual income spells join the raw FRS tabs on
         # raw person ids, so they run on the survey's own rows, and the E4
         # draws then run on every geographic clone, each clone with its area
-        # (microcosm#931).
+        # (microcosm#931). The year ager runs between them, on the survey's
+        # rows (microcosm#1765).
         canonical = _load_json(CANONICAL_SOURCE_STAGES)
         names = [stage["stage"] for stage in canonical["stages"]]
 
@@ -288,6 +294,7 @@ class TestUKSourceStagesManifest:
             names.index(E3_STAGE_NAMES[-1]) + 1 : names.index(E4_STAGE_NAMES[0])
         ] == [
             *E7_SOURCE_ROW_STAGE_NAMES,
+            *FRS_YEAR_AGING_STAGE_NAMES,
             *GEOGRAPHIC_CLONE_STAGE_NAMES,
             *AREA_STAGE_NAMES,
         ]
@@ -486,6 +493,8 @@ class TestUKSourceStagesManifest:
                     "etb_services": _identity,
                     "frs_hmrc_spine_leaves": _identity,
                     "frs_annual_income_spells": _identity,
+                    "frs_year_aging": _identity,
+                    "scottish_council_tax_level": _identity,
                     "geographic_expand": _identity,
                     "geographic_identity": _identity,
                     "spi_support_channel": _identity,
@@ -847,7 +856,7 @@ class TestE3ManifestLockstep:
         spec = load_country_spec("uk")
         stages = {stage.stage: stage for stage in spec.sources.stages}
         spine_pins = {
-            artifact["table"]: (
+            (artifact["table"], artifact["vintage"]): (
                 artifact["locator"],
                 artifact["sha256"],
                 artifact["size_bytes"],
@@ -865,7 +874,7 @@ class TestE3ManifestLockstep:
                     artifact["locator"],
                     artifact["sha256"],
                     artifact["size_bytes"],
-                ) == spine_pins[artifact["table"]]
+                ) == spine_pins[artifact["table"], artifact["vintage"]]
 
     def test_e3_operation_kinds_are_declared_in_order(self) -> None:
         spec = load_country_spec("uk")
@@ -875,13 +884,16 @@ class TestE3ManifestLockstep:
             "read_tables",
             "map_coded_amounts",
         ]
-        # The bill, then its provenance (microcosm#931).
+        # The bill, then its provenance (microcosm#931); Scotland's level runs
+        # in its own stage, after the years are aged (microcosm#1765).
         assert [op.kind for op in stages["frs_council_tax"].operations] == [
             "read_tables",
             "impute_cell_means",
+            "derive",
+        ]
+        assert [op.kind for op in stages["scottish_council_tax_level"].operations] == [
             "verify_vendored_fact_resource",
             "level_scottish_council_tax",
-            "derive",
         ]
         assert [op.kind for op in stages["frs_disability"].operations] == [
             "derive",

@@ -90,7 +90,9 @@ Nothing is overwritten:
 Other subcommands:
 
 - `status --label L`: where each step stands.
-- `fetch`: install and verify the inputs only.
+- `fetch`: install and verify the inputs only. Like `all`, it takes the national
+  recipe's FRS year alone (2024-25); `dense-spine` fetches its own three years,
+  and `--only` fetches any input it names (microcosm#1765).
 - `preflight --label L`: every check, with nothing built.
 - `inputs`: the resolved pins.
 
@@ -519,9 +521,11 @@ constant rewrite is passed only by their size.
 
 ## The dense spine alone
 
-The dense line's spine carries 15 geographic clones of every household
-(microcosm#931), so it needs far more memory than the national cut's
-one-clone spine. `dense-spine` builds only that spine, on a machine large
+The dense line's spine pools three FRS years, 2022-23, 2023-24 and 2024-25,
+and carries 4 geographic clones of every household (microcosm#931,
+microcosm#1765; `local_doctrine.UK_LOCAL_FRS_YEARS` and
+`UK_LOCAL_CLONE_COUNT`), so it needs far more memory than the national cut's
+one-year, one-clone spine. `dense-spine` builds only that spine, on a machine large
 enough for it. The dense calibration then runs wherever the spine's files
 are copied to.
 
@@ -530,21 +534,23 @@ cd <clean checkout of the commit to build>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
 MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY="$(security find-generic-password -a "$USER" -s microcosm-uk-gate-signing-key -w)" \
-  uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
+  uv run --no-sync python tools/run_uk_cut.py dense-spine --label k4-pooled
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
 It first refuses a host with less than 72 GiB of physical memory, before
 it fetches anything; `--min-memory-gib` lowers that floor. It fetches every
-input but the Chronicle artifact. Then it checks the checkout, the
+input but the Chronicle artifact, the two older FRS years' UKDS zips among
+them, and passes each year's tab directory to the spine (`--frs-years`, one
+`--frs-raw-dir VINTAGE=PATH` per older year). Then it checks the checkout, the
 environment, the signing key, the registers' expiries and the host: 400 GB
 of free disk by default, which `--min-free-gb` changes, and the memory floor
 again. A release-candidate spine is shippable
 only once a registered key signs it, so the key must be registered
 **active** ([Signing keys](#signing-keys)). It
 needs no emitter, reference or publication access, and its telemetry stays
-local. It builds the spine as a release candidate at 15 clones, with
-`--stage-profile-dir`:
+local. It builds the spine as a release candidate at the local recipe, three
+FRS years at 4 clones, with `--stage-profile-dir`:
 
 | Path | What it holds |
 |---|---|
@@ -574,7 +580,9 @@ They do not hold
 the stage code, the stage declarations or a resource a stage reads without
 declaring it, so build the dense line at the spine's commit.
 
-**Cost.** The first full-sample spine at 15 clones (24 Nov) peaked at 68.4
+**Cost.** These figures are for the one-year spine at 15 clones; the first
+pooled spine at 4 clones (B3) measures its own, and the memory floor stays
+72 GiB until it does. The first full-sample spine at 15 clones (24 Nov) peaked at 68.4
 GiB of memory in `hmrc_spi_income_spine`, with 54.6 GiB in `nts_bus_travel`
 and 43.7 GiB in `salary_sacrifice`. Its stage nodes took 2.7 hours in all,
 and its H5 is 6.9 GB. So build it on a machine with more than 64 GiB of RAM;
@@ -595,7 +603,7 @@ policyengine-uk before a dense cut on that version exists. There are four
 routes:
 
 1. **Ship together.** Build a dense cut on the same version, from a spine of
-   15 clones built as a release candidate ([The dense spine
+   the local recipe (three FRS years at 4 clones) built as a release candidate ([The dense spine
    alone](#the-dense-spine-alone), then the
    [dense runbook](uk-dense-release-assembly-runbook-762.md)). This is correct
    but slow. Like every cut since microcosm#931, it needs the three
