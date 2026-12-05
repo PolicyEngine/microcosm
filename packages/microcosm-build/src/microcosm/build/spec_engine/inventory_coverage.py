@@ -442,8 +442,8 @@ EXPECTED_HASHES = {
     # Frame.with_columns and Frame.replace_tables, in place of copying every
     # table, move both again: the attested us_runtime modules' bytes change; no
     # draw, RNG rule or QRF target does, and the stage outputs are unchanged.
-    "seed_map": '0d24156895ce11a1066196cef0fb0dac64ae6cedebedc746865a7aec9fefe827',
-    "seed_protocol": '35b5796bb3e0d0ee00a8664f7532ad15c3d99a9c0fbd9a5acf0c408537da4551',
+    "seed_map": 'f28cedc7b61b208eab5157ba87150b1fb9ca4ac2b27621aaa3c4fd9b52c8c0d3',
+    "seed_protocol": '6f8a7c7bd66f933448898978b8237f4ce479b2ad9668ef92e1b54ab45f87cea9',
     "source_manifest": '43e50ea47dcd50e37474d2c162d7cbd19830e0d9bd4476f58cdd22d6bb6f172e',
     "take_up": 'ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c',
     "tail": 'f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936',

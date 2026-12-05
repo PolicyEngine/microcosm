@@ -970,13 +970,15 @@ def _attach_clone_arm_to_seeded_sample(
         }
     }
     trimmed_metadata = {**trimmed.metadata, **manifest}
-    trimmed_mass_log = trimmed.mass_log
-    return Frame(
+    # ``trimmed`` is the frame ``select`` just built for this function, and it
+    # is discarded here, so the result stores its tables without copying
+    # them, with the restored household weights.
+    return Frame.adopt(
         {entity: trimmed.table(entity) for entity in trimmed.entities},
         trimmed.schema,
         weights,
         trimmed.strata,
-        mass_log=trimmed_mass_log,
+        mass_log=trimmed.mass_log,
         metadata=trimmed_metadata,
     )
 
@@ -1080,12 +1082,7 @@ def bind_puf_clone_attachment_tail_descendant(
             "tail_household_source_ids_sha256": _source_ids_sha256(record_source_ids),
         },
     }
-    descendant = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    descendant = frame.replace_tables(
         metadata={
             **frame.metadata,
             PUF_CLONE_ATTACHMENT_MANIFEST_KEY: descendant_manifest,

@@ -811,6 +811,7 @@ def _outputs_carry_signal(person: pd.DataFrame) -> bool:
     )
 
 
+@fragmentation_warnings_silenced()
 def with_us_esi_premium_inputs(frame: Frame, *, seed: int, time_period: int) -> Frame:
     """Run the ``meps_esi_premiums`` stage over a US frame.
 

@@ -65,6 +65,7 @@ from microcosm.frame import (
     Frame,
     WeightKind,
     Weights,
+    fragmentation_warnings_silenced,
     materialize_nullable_booleans_for_pytables,
     put_frame_table,
     read_frame_table,
@@ -4154,7 +4155,10 @@ def _export_table(frame: Frame, entity: str) -> pd.DataFrame:
     if entity != "household":
         return table
     household = table.copy(deep=False)
-    household["household_weight"] = frame.weights_for("household").values
+    # The household table keeps one block for each column the stages added,
+    # so pandas would warn that it is highly fragmented.
+    with fragmentation_warnings_silenced():
+        household["household_weight"] = frame.weights_for("household").values
     return household
 
 
