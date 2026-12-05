@@ -465,8 +465,11 @@ ALL_STAGE_NAMES = (*STAGE_NAMES, HOUSEHOLD_LOCATION_STAGE_NAME)
 #: handed over keeps its columns' memory layout, where a checkpoint read
 #: gives contiguous arrays. pandas 3 copies a column into new, contiguous
 #: memory when it builds a table unless given ``copy=False``, and a review
-#: of the 16 steps' code found no table built that way, so this is not
-#: checked.
+#: of the 16 steps' code found no table built that way. The
+#: capital-gain-distributions step builds its result from shallow copies of
+#: its input's tables (``Frame.with_columns``), so it keeps the layout of a
+#: frame built by the step before it, whose columns are contiguous. So this
+#: is not checked.
 ONE_PROCESS_STEPS = PIPELINE_STEPS[
     PIPELINE_STEPS.index(PUF_CAPITAL_GAINS_TAIL_STAGE_NAME) : (
         PIPELINE_STEPS.index("education_inputs_post_clone") + 1
@@ -4019,12 +4022,11 @@ def _asec_raw_source_mapping_frame(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
-    tables = {
-        entity: source_frame.table(entity).copy(deep=True)
-        for entity in source_frame.entities
-    }
+    # Each join returns a new person table and leaves the one it is given
+    # unchanged, so the frame shares every other table, the weights and the
+    # strata with the source frame instead of copying them.
     person = fill_asec_2022_weeks_unemployed_source(
-        tables["person"],
+        source_frame.table("person"),
         weeks_source,
     )
     person = fill_asec_education_assistance_source(person, education_source)
@@ -4032,21 +4034,7 @@ def _asec_raw_source_mapping_frame(
         person,
         public_assistance_type_source,
     )
-    tables["person"] = person
-    raw_frame = Frame(
-        tables,
-        source_frame.schema,
-        {
-            entity: Weights(
-                source_frame.weights_for(entity).values.copy(),
-                source_frame.weights_for(entity).kind,
-            )
-            for entity in source_frame.weighted_entities
-        },
-        source_frame.strata.copy(deep=True),
-        mass_log=source_frame.mass_log,
-        metadata=source_frame.metadata,
-    )
+    raw_frame = source_frame.replace_tables(person=person)
     assert_operator_free_source_frame(
         raw_frame,
         label="producer ASEC raw_source_mapping artifact",
@@ -4579,7 +4567,10 @@ def _capital_gain_distributions_stage(
             f"{CAPITAL_GAIN_DISTRIBUTIONS_STAGE_NAME!r} read_table contract "
             "must name its tax_unit table and weight."
         )
-    stage_data = staged.table(stage.grain).copy(deep=True)
+    # Adding the weight column to a shallow copy leaves ``staged`` unchanged,
+    # and run_source_stage reads its tables only through a deep copy of its
+    # own, so its operations cannot write into ``staged`` either.
+    stage_data = staged.table(stage.grain).copy(deep=False)
     stage_data[weight_column] = frame.resolve_weights(stage.grain).values
     source_output = run_source_stage(
         stage,
@@ -4606,14 +4597,11 @@ def _capital_gain_distributions_stage(
             "not cover every tax unit."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables[stage.grain][output] = aligned_output.to_numpy(dtype=np.float64)
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    # The result shares every other column with ``frame`` and carries its mass
+    # log and metadata.
+    result = frame.with_columns(
+        stage.grain,
+        **{output: aligned_output.to_numpy(dtype=np.float64)},
     )
     # policyengine-us defines the memo leg as a person input; the stage
     # derives it once per tax unit (LTCG x SOCA share), so any within-unit
@@ -5489,17 +5477,20 @@ def _load_frame(path: Path) -> Frame:
     from policyengine_us.data import USSingleYearDataset
 
     dataset = USSingleYearDataset(file_path=str(path))
+    # Each table is a new DataFrame read from the H5 that only this local
+    # dataset object holds, so the frame takes the tables over instead of
+    # copying them.
     tables = {
-        "person": dataset.person.copy(),
-        "household": dataset.household.copy(),
-        "tax_unit": dataset.tax_unit.copy(),
-        "spm_unit": dataset.spm_unit.copy(),
-        "family": dataset.family.copy(),
-        "marital_unit": dataset.marital_unit.copy(),
+        "person": dataset.person,
+        "household": dataset.household,
+        "tax_unit": dataset.tax_unit,
+        "spm_unit": dataset.spm_unit,
+        "family": dataset.family,
+        "marital_unit": dataset.marital_unit,
     }
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {"household": Weights(weights, WeightKind.CALIBRATED)},
