@@ -124,6 +124,7 @@ def test_the_dry_run_returns_every_request_as_a_descriptor(builder, no_engine) -
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
+        "snap_caseload_composition_holdout",
     ]
 
     smoke = [
@@ -200,6 +201,7 @@ def test_the_dry_run_returns_every_request_as_a_descriptor(builder, no_engine) -
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
+        "snap_caseload_composition_holdout",
     ):
         assert all(request.reform is None for request in recorded[name]), name
 
@@ -685,10 +687,12 @@ def test_the_reform_alias_names_the_three_descriptions() -> None:
 #: record holds the method label too: tracker task 1.4 · 7 raised it to
 #: ``household_batched_written_h5_v2`` (decision 1.1 · 1), and with the
 #: earlier label it still hashes to origin/main's pin
-#: (``_PLAN_SHA256_WITH_THE_FIRST_LABEL``).
+#: (``_PLAN_SHA256_WITH_THE_FIRST_LABEL``). The held-out SNAP caseload
+#: composition report (microcosm#647) adds a consumer, which moved the plan
+#: and both plan digests, and adds its own output.
 _RECORDED_OUTPUT_SHA256 = {
     "calibration_diagnostics.build.post_export_scoring": (
-        "d7fd707ad51ff8e691f8f61a0a5adbb7d5fb3deac4ff5b00c1fc046be0d6423c"
+        "f37c462586869cf8e58a117bc9788d108dbcfbeed0ec9eafdb9ac242f3f19c94"
     ),
     "reform_coverage_smoke": (
         "ffae3964665f34ceed16698a4e17652f72c89bdd09a5d1546007fe9949b90c22"
@@ -705,6 +709,9 @@ _RECORDED_OUTPUT_SHA256 = {
     "medicare_irmaa_holdout": (
         "1962831f0fb368fdadd222e42310ca45a70effe214fe520c11a7f1f60d75337f"
     ),
+    "snap_caseload_composition_holdout": (
+        "264425771bf4ac1efc93143aa38f04cc5d2249b26f830de759688c700ba236e0"
+    ),
 }
 
 
@@ -719,6 +726,7 @@ _PLANNED_REFORM_PASSES = {
     "demographics": 0,
     "ssi_social_security_holdout": 0,
     "medicare_irmaa_holdout": 0,
+    "snap_caseload_composition_holdout": 0,
 }
 
 
@@ -734,11 +742,12 @@ def _json_ready(value):
     return value
 
 
-#: The plan record's digest at origin/main 0ba5e85ee (after the
-#: policyengine-us 2.145.3 refresh, #1676), with the first method label,
-#: ``household_batched_written_h5``.
+#: The plan record's digest with the first method label,
+#: ``household_batched_written_h5``: origin/main 0ba5e85ee's (after the
+#: policyengine-us 2.145.3 refresh, #1676) plus the held-out SNAP caseload
+#: composition report's consumer (microcosm#647).
 _PLAN_SHA256_WITH_THE_FIRST_LABEL = (
-    "0e105751c13b50655263584e9952597479428de8464219013fbd27ae560fc143"
+    "ff5dca8021f6ab1ff1a55ad9266b40e2aa3a1dac272d136c300c5c6f0a0870fd"
 )
 
 

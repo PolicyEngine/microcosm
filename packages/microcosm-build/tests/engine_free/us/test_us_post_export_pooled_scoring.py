@@ -2450,6 +2450,7 @@ def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
             "reform_coverage_smoke.json",
             "reform_validation.json",
             "us_medicare_irmaa_holdout.json",
+            "us_snap_caseload_composition_holdout.json",
             "us_ssi_social_security_holdout.json",
         }
         smoke = json.loads((release_dir / "reform_coverage_smoke.json").read_text())
