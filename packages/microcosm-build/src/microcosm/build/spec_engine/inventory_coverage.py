@@ -161,7 +161,7 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
         (
             "measured_map",
             "assignment",
-            "count_calibration",
+            "assignment",
             "count_calibration",
             "assignment",
             "assignment",
@@ -303,7 +303,6 @@ EXPECTED_SEED_GROUPS: Mapping[str, tuple[str, ...]] = {
     "blake2b_stable_draws": (
         "source_aca_assignment",
         "source_count_calibration",
-        "source_joint_count_calibration",
         "snap_take_up_assignment",
         "pregnancy_assignment",
         "wic_claim_assignment",
@@ -362,12 +361,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "51082a05e7ff8d2c901a9c0de54fdee7378f241cb377a9c0ddeeb12b1fc2db69",
     "early_families": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd",
-    "full_checkpoint": '3f7c45210d9bc80faa427cbe764bfecf858d091cdb0e4bf46bdfd89467e0dd28',
+    "full_checkpoint": "2d4708c94b7012604e423d986c2e24e664a6391647897f6716ebc29982358c2c",
     "gap_fill_schedule": "1c31f9868f7884347cc19cf1ff65da43f950b9114941a715bab168246db414a7",
-    "graph_nodes": '3c19bfdd4c690aec1e6dd1438c55675bff13f0a099f4db2f89f42d69e51adb87',
+    "graph_nodes": "3c19bfdd4c690aec1e6dd1438c55675bff13f0a099f4db2f89f42d69e51adb87",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'e4b5e58718889522991895b3162de386f900b066536b95f6dbd5250922520695',
+    "late_resource_semantics": "f37d00be4828e80755002d8078803a2bec63883093ad55c962104f3feb8ce20a",
     "late_schedule": "c9225891a5ce3522460d805ea047b96082f3befb704e4b8e886d27a4b73ea889",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "dbb5314f85727d4734a37b5e2de9d775a3044e362a18d831521460e1d261ac98",
@@ -438,11 +437,11 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
-    "seed_map": '46a2caa3dbcc6096d797b5cf3e897c4c8f29789838eec17d49fa353752d381c0',
-    "seed_protocol": 'f6475527d87d54235f307f7085a820be306c5488bd7689507052b2bca1bf0c58',
-    "source_manifest": '43e50ea47dcd50e37474d2c162d7cbd19830e0d9bd4476f58cdd22d6bb6f172e',
-    "take_up": 'ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c',
-    "tail": 'f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936',
+    "seed_map": "40ed23f4f47ad17db7c57f5ecef9422ef0176ec3e79f222f58d1cf424f252828",
+    "seed_protocol": "db54ca9c58b25f23d4d4d6542f4e82c446d6f58d0b6a6522c343cb319a7587af",
+    "source_manifest": "58ec98f54c1852b1d85869238e986e6899b4872d3352ce600dfdf2f456c08666",
+    "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
+    "tail": "f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936",
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -513,9 +512,9 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "producer_virtual_resources": 75,
     "release_rungs": 5,
     "resolved_references": 343,
-    "seed_owner_bindings": 112,
+    "seed_owner_bindings": 111,
     "seed_owner_rows": 54,
-    "seed_sites": 53,
+    "seed_sites": 52,
     "seed_streams": 14,
     "source_operators": 16,
     "source_stages": 38,
@@ -1820,7 +1819,7 @@ def build_inventory_coverage(
         "seed_protocol_header_streams_exact",
         clauses={
             "seed protocol id differs": compiled.seed_stream_map.protocol_id
-            == "legacy-v1",
+            == "legacy-v1.1",
             "seed implementation id differs": compiled.seed_stream_map.implementation_id
             == protocol.implementation_id,
             "seed implementation digest differs": compiled.seed_stream_map.implementation_sha256
@@ -1836,7 +1835,7 @@ def build_inventory_coverage(
             "implementation_sha256": protocol.implementation_sha256,
         },
         expected={
-            "protocol": "legacy-v1",
+            "protocol": "legacy-v1.1",
             "streams": list(EXPECTED_SEED_STREAMS),
             "implementation_sha256": EXPECTED_HASHES["seed_protocol"],
         },
@@ -1858,7 +1857,7 @@ def build_inventory_coverage(
         "seed_site_definitions_exact",
         clauses={
             "seed site definitions differ": site_definitions_exact,
-            "seed site count differs": len(protocol_sites) == 53,
+            "seed site count differs": len(protocol_sites) == 52,
         },
         homes=("/bundle/seed_protocol",),
         consumers=("compiler_ir.seed_stream_map.sites", "compiler_ir.node_slices"),
@@ -1866,7 +1865,7 @@ def build_inventory_coverage(
             "sites": len(protocol_sites),
             "sha256": sha256_json([site.to_wire() for site in protocol.sites]),
         },
-        expected={"sites": 53, "relation": "all site fields preserved exactly"},
+        expected={"sites": 52, "relation": "all site fields preserved exactly"},
     )
     binding_by_site = {binding.site: binding for binding in spec.seed_site_bindings}
     binding_exact = set(binding_by_site) == set(compiled_sites) and all(
@@ -1881,7 +1880,7 @@ def build_inventory_coverage(
             "owner binding count differs": sum(
                 len(site.owners) for site in compiled_sites.values()
             )
-            == 112,
+            == 111,
             "one or more sites have no owner": all(
                 site.owners for site in compiled_sites.values()
             ),
@@ -1891,7 +1890,7 @@ def build_inventory_coverage(
         observed={
             "bindings": sum(len(site.owners) for site in compiled_sites.values())
         },
-        expected={"bindings": 112, "coverage": "all 53 sites"},
+        expected={"bindings": 111, "coverage": "all 52 sites"},
     )
     expected_owner_sites: dict[tuple[str, str], list[str]] = {}
     for site in protocol.sites:
@@ -1935,7 +1934,7 @@ def build_inventory_coverage(
             "seed groups overlap": groups_disjoint,
             "seed groups do not cover the protocol exactly": set(grouped_ids)
             == set(protocol_sites),
-            "seed group cardinality differs": len(grouped_ids) == 53,
+            "seed group cardinality differs": len(grouped_ids) == 52,
         },
         homes=("/bundle/seed_protocol", "/spine/seed_site_bindings"),
         consumers=("compiler_ir.seed_stream_map",),
@@ -1945,7 +1944,7 @@ def build_inventory_coverage(
         },
         expected={
             "groups": len(EXPECTED_SEED_GROUPS),
-            "sites": 53,
+            "sites": 52,
             "partition": "disjoint and exhaustive",
         },
     )
