@@ -3347,7 +3347,7 @@ def _cms_aptc_recipients_fact(
     st: str,
     fips: str,
     value: float,
-    period_value: int = 2024,
+    period_value: int | str = 2024,
     record_set_id: str = "cms_aca.oep2024.state_marketplace",
     unit: str = "count",
 ) -> dict[str, object]:
@@ -3366,12 +3366,39 @@ def _cms_aptc_recipients_fact(
     return fact
 
 
+def _cms_country_aptc_recipients_fact(
+    *,
+    value: object,
+    period_value: int | str = 2024,
+    record_set_id: str = "cms_aca.oep2024.state_marketplace",
+    unit: str = "count",
+    geography_id: str = "0100000US",
+    groupby_value_id: str = "us",
+    dimensions: dict[str, object] | None = None,
+) -> dict[str, object]:
+    fact = _dynamic_ledger_fact(
+        source_record_id=f"{record_set_id}.us.aptc_recipients",
+        source_name="cms_aca",
+        measure_id="aptc_recipients",
+        value=0.0,
+        period_value=period_value,
+        geography_level="country",
+        geography_id=geography_id,
+        groupby_value_id=groupby_value_id,
+        layout_record_set_id=record_set_id,
+        dimensions=dimensions,
+    )
+    fact["value"] = value
+    fact["observed_measure"]["unit"] = unit
+    return fact
+
+
 def _cms_avg_monthly_fact(
     *,
     st: str,
     fips: str,
     value: object,
-    period_value: int = 2024,
+    period_value: int | str = 2024,
     record_set_id: str = "cms_aca.oep2024.state_marketplace",
     unit: str = "usd",
     aggregation_method: str = "mean",
@@ -3975,6 +4002,625 @@ def test_cms_aca_strict_average_monthly_aptc_validation() -> None:
                 target_period=2024,
                 age_targets=True,
             )
+
+
+def test_cms_aca_mixed_period_spellings_pair_and_rank_consistently() -> None:
+    """Issue #1906 item 1: Ledger-supported CMS period spellings (``2024``,
+    ``cy2024``, ``cy_2024``, ``calendar_year_2024``) rank above ``2023``,
+    stay in one coherent cohort, pair across ``aptc_recipients`` and
+    ``average_monthly_aptc``, and exclude future ``cy2025`` rows."""
+    from microcosm.build.us_runtime.fiscal_targets import US_STATE_FIPS_TO_POSTAL
+
+    sorted_states = sorted(US_STATE_FIPS_TO_POSTAL.items())
+    national_soi = [
+        _dynamic_ledger_fact(
+            source_record_id="irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount",
+            source_name="irs_soi",
+            measure_id="premium_tax_credit_amount",
+            value=53_910_175_000,
+            period_value=2022,
+            dimensions={"income_range": "all", "filing_status": "all"},
+        ),
+        _dynamic_ledger_fact(
+            source_record_id="irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns",
+            source_name="irs_soi",
+            measure_id="premium_tax_credit_returns",
+            value=7_841_370,
+            period_value=2022,
+            dimensions={"income_range": "all", "filing_status": "all"},
+        ),
+    ]
+
+    # Case 1A: numeric 2023 (51 states + NY Bronze) vs cy2024 (CA-only) ranks
+    # cy2024 higher, drops every 2023 CMS row, and preserves national TY2022 SOI.
+    mixed_vintage_facts = [*packaged_reference_facts(), *national_soi]
+    for idx, (fips, postal) in enumerate(sorted_states, 1):
+        st = postal.lower()
+        mixed_vintage_facts.append(
+            _cms_aptc_recipients_fact(
+                st=st,
+                fips=fips,
+                value=float(idx * 1_000),
+                period_value=2023,
+                record_set_id="cms_aca.oep2023.state_marketplace",
+            )
+        )
+        mixed_vintage_facts.append(
+            _cms_avg_monthly_fact(
+                st=st,
+                fips=fips,
+                value=450.0,
+                period_value=2023,
+                record_set_id="cms_aca.oep2023.state_marketplace",
+            )
+        )
+    mixed_vintage_facts.append(
+        _dynamic_ledger_fact(
+            source_record_id="cms_aca.oep2023.state_metal.ny.bronze_aptc_consumers",
+            source_name="cms_aca",
+            measure_id="bronze_aptc_consumers",
+            value=100_000.0,
+            period_value=2023,
+            geography_level="state",
+            geography_id="0400000US36",
+            groupby_value_id="ny",
+            layout_record_set_id="cms_aca.oep2023.state_metal",
+        )
+    )
+    mixed_vintage_facts.extend(
+        [
+            _cms_aptc_recipients_fact(
+                st="ca",
+                fips="06",
+                value=1_500_000.0,
+                period_value="cy2024",
+                record_set_id="cms_aca.oep2024.state_marketplace",
+            ),
+            _cms_avg_monthly_fact(
+                st="ca",
+                fips="06",
+                value=600.0,
+                period_value="cy2024",
+                record_set_id="cms_aca.oep2024.state_marketplace",
+            ),
+        ]
+    )
+    mixed_vintage_reg = compile_us_fiscal_target_registry(
+        mixed_vintage_facts,
+        target_period=2024,
+        allow_unaged_dollar_targets=True,
+    )
+    mixed_vintage_specs = {spec.name: spec for spec in mixed_vintage_reg.specs}
+    assert not any(
+        spec.name.startswith("cms_aca.oep2023.") for spec in mixed_vintage_reg.specs
+    )
+    assert "cms_aca.oep2024.state_marketplace.ca.aptc_recipients" in mixed_vintage_specs
+    assert mixed_vintage_specs[
+        "cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays"
+    ].value == pytest.approx(1_500_000.0 * 600.0 * 12.0, rel=1e-12)
+    assert (
+        "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount"
+        in mixed_vintage_specs
+    )
+
+    # Case 1B: Changing ONLY California's average_monthly_aptc spelling to
+    # calendar_year_2024 / cy2024 / cy_2024 still pairs CA, emits both national
+    # rollups, ages cleanly as source_equals_build, and drops stale national SOI.
+    for alt_avg_spelling in ("calendar_year_2024", "cy2024", "cy_2024"):
+        facts = [*packaged_reference_facts(), *national_soi]
+        expected_recipients = 0.0
+        expected_outlays = 0.0
+        for idx, (fips, postal) in enumerate(sorted_states, 1):
+            st = postal.lower()
+            recipients = float(idx * 100)
+            avg_monthly = float(400 + idx)
+            expected_recipients += recipients
+            expected_outlays += recipients * avg_monthly * 12.0
+            facts.append(
+                _cms_aptc_recipients_fact(
+                    st=st, fips=fips, value=recipients, period_value=2024
+                )
+            )
+            facts.append(
+                _cms_avg_monthly_fact(
+                    st=st,
+                    fips=fips,
+                    value=avg_monthly,
+                    period_value=alt_avg_spelling if st == "ca" else 2024,
+                )
+            )
+        reg = compile_us_fiscal_target_registry(
+            facts, target_period=2024, age_targets=True
+        )
+        specs = {spec.name: spec for spec in reg.specs}
+        assert "cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays" in specs
+        assert specs[
+            "cms_aca.oep2024.state_marketplace.us.aptc_recipients"
+        ].value == pytest.approx(expected_recipients, rel=1e-12)
+        assert specs[
+            "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays"
+        ].value == pytest.approx(expected_outlays, rel=1e-12)
+        assert (
+            specs[
+                "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays"
+            ].metadata["aging_factor_source"]
+            == "source_equals_build"
+        )
+        assert (
+            "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount"
+            not in specs
+        )
+        assert (
+            "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns"
+            not in specs
+        )
+
+    # Case 1C: Mixed spellings across both aptc_recipients AND average_monthly_aptc
+    # across states stay in ONE cohort (even alongside a competing zz_alt cohort)
+    # and emit deterministic national rollups.
+    mixed_cohort_facts = [*packaged_reference_facts(), *national_soi]
+    expected_recipients = 0.0
+    expected_outlays = 0.0
+    for idx, (fips, postal) in enumerate(sorted_states, 1):
+        st = postal.lower()
+        recipients = float(idx * 100)
+        avg_monthly = 500.0
+        expected_recipients += recipients
+        expected_outlays += recipients * avg_monthly * 12.0
+        recip_period: int | str = 2024
+        avg_period: int | str = 2024
+        if st == "ca":
+            recip_period, avg_period = "cy2024", 2024
+        elif st == "ny":
+            recip_period, avg_period = "calendar_year_2024", "cy_2024"
+        mixed_cohort_facts.append(
+            _cms_aptc_recipients_fact(
+                st=st, fips=fips, value=recipients, period_value=recip_period
+            )
+        )
+        mixed_cohort_facts.append(
+            _cms_avg_monthly_fact(
+                st=st, fips=fips, value=avg_monthly, period_value=avg_period
+            )
+        )
+        mixed_cohort_facts.append(
+            _cms_aptc_recipients_fact(
+                st=st,
+                fips=fips,
+                value=recipients,
+                period_value=2024,
+                record_set_id="cms_aca.oep2024.zz_alt",
+            )
+        )
+        mixed_cohort_facts.append(
+            _cms_avg_monthly_fact(
+                st=st,
+                fips=fips,
+                value=700.0,
+                period_value=2024,
+                record_set_id="cms_aca.oep2024.zz_alt",
+            )
+        )
+    mixed_cohort_reg = compile_us_fiscal_target_registry(
+        mixed_cohort_facts, target_period=2024, age_targets=True
+    )
+    mixed_cohort_specs = {spec.name: spec for spec in mixed_cohort_reg.specs}
+    assert not any(
+        spec.name.startswith("cms_aca.oep2024.zz_alt.")
+        for spec in mixed_cohort_reg.specs
+    )
+    assert mixed_cohort_specs[
+        "cms_aca.oep2024.state_marketplace.us.aptc_recipients"
+    ].value == pytest.approx(expected_recipients, rel=1e-12)
+    assert mixed_cohort_specs[
+        "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays"
+    ].value == pytest.approx(expected_outlays, rel=1e-12)
+    assert (
+        mixed_cohort_specs[
+            "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays"
+        ].metadata["source_period"]
+        == "2024"
+    )
+
+    # Case 1D: Conflicting average_monthly_aptc values across equivalent spellings
+    # (2024 vs cy2024) for the same state & record set must raise ValueError.
+    with pytest.raises(ValueError, match="Conflicting CMS ACA average_monthly_aptc"):
+        compile_us_fiscal_target_registry(
+            [
+                *packaged_reference_facts(),
+                _cms_aptc_recipients_fact(
+                    st="ca", fips="06", value=1_500_000, period_value=2024
+                ),
+                _cms_avg_monthly_fact(
+                    st="ca", fips="06", value=500.0, period_value=2024
+                ),
+                {
+                    **_cms_avg_monthly_fact(
+                        st="ca", fips="06", value=600.0, period_value="cy2024"
+                    ),
+                    "lineage": {
+                        "source_record_id": (
+                            "cms_aca.oep2024.state_marketplace.ca."
+                            "average_monthly_aptc_alt"
+                        )
+                    },
+                },
+            ],
+            target_period=2024,
+            age_targets=True,
+        )
+
+    # Case 1E: Future cy2025 facts on a 2024 build are excluded by period cutoff.
+    future_reg = compile_us_fiscal_target_registry(
+        [
+            *packaged_reference_facts(),
+            _cms_aptc_recipients_fact(
+                st="ca", fips="06", value=1_500_000, period_value=2024
+            ),
+            _cms_avg_monthly_fact(st="ca", fips="06", value=500.0, period_value=2024),
+            _cms_aptc_recipients_fact(
+                st="ca",
+                fips="06",
+                value=2_000_000,
+                period_value="cy2025",
+                record_set_id="cms_aca.oep2025.state_marketplace",
+            ),
+            _cms_avg_monthly_fact(
+                st="ca",
+                fips="06",
+                value=700.0,
+                period_value="cy2025",
+                record_set_id="cms_aca.oep2025.state_marketplace",
+            ),
+        ],
+        target_period=2024,
+        age_targets=True,
+    )
+    future_specs = {spec.name: spec for spec in future_reg.specs}
+    assert not any(
+        spec.name.startswith("cms_aca.oep2025.") for spec in future_reg.specs
+    )
+    assert future_specs[
+        "cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays"
+    ].value == pytest.approx(1_500_000.0 * 500.0 * 12.0, rel=1e-12)
+
+
+def test_cms_aca_direct_country_aptc_recipients_reconciliation() -> None:
+    """Issue #1906 item 2: Direct country CMS ACA ``aptc_recipients`` facts
+    must reconcile with any 51-state cohort (conflicting values/units/periods
+    raise loudly for both canonical and non-canonical names; matching values
+    yield a single canonical national target with no duplicate count), while
+    older country facts drop cleanly and standalone/partial-state country facts
+    compile cleanly."""
+    from microcosm.build.us_runtime.fiscal_targets import US_STATE_FIPS_TO_POSTAL
+
+    sorted_states = sorted(US_STATE_FIPS_TO_POSTAL.items())
+    national_soi = [
+        _dynamic_ledger_fact(
+            source_record_id="irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount",
+            source_name="irs_soi",
+            measure_id="premium_tax_credit_amount",
+            value=53_910_175_000,
+            period_value=2022,
+            dimensions={"income_range": "all", "filing_status": "all"},
+        ),
+        _dynamic_ledger_fact(
+            source_record_id="irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns",
+            source_name="irs_soi",
+            measure_id="premium_tax_credit_returns",
+            value=7_841_370,
+            period_value=2022,
+            dimensions={"income_range": "all", "filing_status": "all"},
+        ),
+    ]
+
+    def _state_51_facts(*, include_avg: bool = True) -> tuple[list[dict], float, float]:
+        facts: list[dict] = [*packaged_reference_facts(), *national_soi]
+        total_recips = 0.0
+        total_outlays = 0.0
+        for fips, postal in sorted_states:
+            st = postal.lower()
+            recipients = 100.0
+            avg_monthly = 500.0
+            total_recips += recipients
+            total_outlays += recipients * avg_monthly * 12.0
+            facts.append(
+                _cms_aptc_recipients_fact(
+                    st=st, fips=fips, value=recipients, period_value=2024
+                )
+            )
+            if include_avg:
+                facts.append(
+                    _cms_avg_monthly_fact(
+                        st=st, fips=fips, value=avg_monthly, period_value=2024
+                    )
+                )
+        return facts, total_recips, total_outlays
+
+    # Cases 2A & 2B: Conflicting direct country value (9,000 vs 51-state sum
+    # 5,100) raises ValueError for BOTH canonical and alternate record-set names.
+    for country_rs in (
+        "cms_aca.oep2024.state_marketplace",
+        "cms_aca.oep2024.national_alt",
+    ):
+        facts, _, _ = _state_51_facts(include_avg=True)
+        facts.append(
+            _cms_country_aptc_recipients_fact(
+                value=9_000.0,
+                period_value=2024,
+                record_set_id=country_rs,
+            )
+        )
+        with pytest.raises(
+            ValueError, match="Conflicting direct country CMS ACA aptc_recipients"
+        ):
+            compile_us_fiscal_target_registry(
+                facts, target_period=2024, age_targets=True
+            )
+
+    # Case 2C: Conflicting direct country value ALSO raises when 51 states have
+    # no average_monthly_aptc facts at all.
+    unpaired_facts, _, _ = _state_51_facts(include_avg=False)
+    unpaired_facts.append(
+        _cms_country_aptc_recipients_fact(value=9_000.0, period_value=2024)
+    )
+    with pytest.raises(
+        ValueError, match="Conflicting direct country CMS ACA aptc_recipients"
+    ):
+        compile_us_fiscal_target_registry(
+            unpaired_facts, target_period=2024, allow_unaged_dollar_targets=True
+        )
+
+    # Case 2D: Exact canonical name with MATCHING value (5,100 == 5,100) under
+    # numeric 2024 OR cy2024 yields ONE canonical national target and supersedes
+    # stale national TY2022 SOI PTC.
+    for country_period in (2024, "cy2024"):
+        facts, total_recips, total_outlays = _state_51_facts(include_avg=True)
+        facts.append(
+            _cms_country_aptc_recipients_fact(
+                value=total_recips,
+                period_value=country_period,
+                record_set_id="cms_aca.oep2024.state_marketplace",
+            )
+        )
+        reg = compile_us_fiscal_target_registry(
+            facts, target_period=2024, age_targets=True
+        )
+        country_recips = [
+            s
+            for s in reg.specs
+            if s.family == "cms_aca"
+            and s.metadata.get("target_role") == "aca_ptc_recipients"
+            and s.metadata.get("ledger_geography_level") == "country"
+        ]
+        assert len(country_recips) == 1
+        assert (
+            country_recips[0].name
+            == "cms_aca.oep2024.state_marketplace.us.aptc_recipients"
+        )
+        assert country_recips[0].value == pytest.approx(total_recips, rel=1e-12)
+        specs = {s.name: s for s in reg.specs}
+        assert specs[
+            "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays"
+        ].value == pytest.approx(total_outlays, rel=1e-12)
+        assert (
+            "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount"
+            not in specs
+        )
+        assert (
+            "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns"
+            not in specs
+        )
+
+    # Case 2E: Non-canonical name with MATCHING value (5,100 == 5,100) retires
+    # the redundant non-canonical country row and emits ONE canonical national
+    # rollup recording the reconciled direct source_record_id.
+    facts, total_recips, total_outlays = _state_51_facts(include_avg=True)
+    facts.append(
+        _cms_country_aptc_recipients_fact(
+            value=total_recips,
+            period_value=2024,
+            record_set_id="cms_aca.oep2024.national_alt",
+        )
+    )
+    alt_match_reg = compile_us_fiscal_target_registry(
+        facts, target_period=2024, age_targets=True
+    )
+    alt_match_country_recips = [
+        s
+        for s in alt_match_reg.specs
+        if s.family == "cms_aca"
+        and s.metadata.get("target_role") == "aca_ptc_recipients"
+        and s.metadata.get("ledger_geography_level") == "country"
+    ]
+    assert len(alt_match_country_recips) == 1
+    assert (
+        alt_match_country_recips[0].name
+        == "cms_aca.oep2024.state_marketplace.us.aptc_recipients"
+    )
+    assert alt_match_country_recips[0].value == pytest.approx(total_recips, rel=1e-12)
+    assert (
+        alt_match_country_recips[0].metadata["reconciled_direct_source_record_ids"]
+        == "cms_aca.oep2024.national_alt.us.aptc_recipients"
+    )
+    alt_match_specs = {s.name: s for s in alt_match_reg.specs}
+    assert "cms_aca.oep2024.national_alt.us.aptc_recipients" not in alt_match_specs
+    assert alt_match_specs[
+        "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays"
+    ].value == pytest.approx(total_outlays, rel=1e-12)
+    assert (
+        "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns"
+        not in alt_match_specs
+    )
+
+    # Case 2F: Bad unit or negative/NaN direct country value raises loudly even
+    # when standalone with no state facts.
+    for bad_kwargs in (
+        {"value": 5_100.0, "unit": "usd"},
+        {"value": -100.0, "unit": "count"},
+        {"value": float("nan"), "unit": "count"},
+    ):
+        with pytest.raises(ValueError, match="aptc_recipients"):
+            compile_us_fiscal_target_registry(
+                [
+                    *packaged_reference_facts(),
+                    _cms_country_aptc_recipients_fact(**bad_kwargs),
+                ],
+                target_period=2024,
+                age_targets=True,
+            )
+
+    # Case 2G: Empty period, mismatched range period (2024-25 vs scalar 2024),
+    # or dimension-filtered direct country fact alongside 51 paired states
+    # raises ValueError instead of shadowing or duplicating.
+    empty_period_facts, total_recips, _ = _state_51_facts(include_avg=True)
+    empty_period_facts.append(
+        _cms_country_aptc_recipients_fact(value=total_recips, period_value="")
+    )
+    with pytest.raises(ValueError, match="source_period"):
+        compile_us_fiscal_target_registry(
+            empty_period_facts, target_period=2024, age_targets=True
+        )
+
+    range_period_facts, total_recips, _ = _state_51_facts(include_avg=True)
+    range_period_facts.append(
+        _cms_country_aptc_recipients_fact(value=total_recips, period_value="2024-25")
+    )
+    with pytest.raises(ValueError, match="different period"):
+        compile_us_fiscal_target_registry(
+            range_period_facts, target_period=2024, age_targets=True
+        )
+
+    filtered_facts, total_recips, _ = _state_51_facts(include_avg=True)
+    filtered_facts.append(
+        _cms_country_aptc_recipients_fact(
+            value=total_recips,
+            period_value=2024,
+            dimensions={"metal_tier": "silver"},
+        )
+    )
+    with pytest.raises(ValueError, match="dimension/universe filters"):
+        compile_us_fiscal_target_registry(
+            filtered_facts, target_period=2024, age_targets=True
+        )
+
+    # Case 2H: Older-period direct country fact (cy2023) alongside 2024 states
+    # is cleanly dropped by vintage filtering so 2024 rollups emit cleanly.
+    older_country_facts, total_recips, total_outlays = _state_51_facts(include_avg=True)
+    older_country_facts.append(
+        _cms_country_aptc_recipients_fact(
+            value=9_000.0,
+            period_value="cy2023",
+            record_set_id="cms_aca.oep2023.state_marketplace",
+        )
+    )
+    older_reg = compile_us_fiscal_target_registry(
+        older_country_facts, target_period=2024, age_targets=True
+    )
+    older_specs = {s.name: s for s in older_reg.specs}
+    assert "cms_aca.oep2023.state_marketplace.us.aptc_recipients" not in older_specs
+    assert older_specs[
+        "cms_aca.oep2024.state_marketplace.us.aptc_recipients"
+    ].value == pytest.approx(total_recips, rel=1e-12)
+    assert older_specs[
+        "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays"
+    ].value == pytest.approx(total_outlays, rel=1e-12)
+
+    # Case 2I: Non-conflicting standalone direct country fact (country-only AND
+    # partial CA-only state feed) compiles cleanly and preserves national SOI.
+    for extra_states in (
+        [],
+        [
+            _cms_aptc_recipients_fact(
+                st="ca", fips="06", value=1_500_000.0, period_value=2024
+            ),
+            _cms_avg_monthly_fact(st="ca", fips="06", value=500.0, period_value=2024),
+        ],
+    ):
+        standalone_reg = compile_us_fiscal_target_registry(
+            [
+                *packaged_reference_facts(),
+                *national_soi,
+                *extra_states,
+                _cms_country_aptc_recipients_fact(
+                    value=19_743_689.0, period_value=2024
+                ),
+            ],
+            target_period=2024,
+            allow_unaged_dollar_targets=True,
+        )
+        standalone_specs = {s.name: s for s in standalone_reg.specs}
+        assert (
+            standalone_specs[
+                "cms_aca.oep2024.state_marketplace.us.aptc_recipients"
+            ].value
+            == 19_743_689.0
+        )
+        assert (
+            "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount"
+            in standalone_specs
+        )
+        assert (
+            "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns"
+            in standalone_specs
+        )
+
+    # Case 2J: Multiple direct country facts without a 51-state cohort:
+    # conflicting values raise ValueError; matching values deduplicate to the
+    # canonical national name.
+    with pytest.raises(
+        ValueError, match="Conflicting direct country CMS ACA aptc_recipients"
+    ):
+        compile_us_fiscal_target_registry(
+            [
+                *packaged_reference_facts(),
+                _cms_country_aptc_recipients_fact(
+                    value=5_100.0,
+                    period_value=2024,
+                    record_set_id="cms_aca.oep2024.state_marketplace",
+                    groupby_value_id="us",
+                ),
+                _cms_country_aptc_recipients_fact(
+                    value=9_000.0,
+                    period_value=2024,
+                    record_set_id="cms_aca.oep2024.national_alt",
+                    groupby_value_id="national",
+                ),
+            ],
+            target_period=2024,
+            age_targets=True,
+        )
+
+    dedup_reg = compile_us_fiscal_target_registry(
+        [
+            *packaged_reference_facts(),
+            _cms_country_aptc_recipients_fact(
+                value=5_100.0,
+                period_value=2024,
+                record_set_id="cms_aca.oep2024.national_alt",
+                groupby_value_id="national",
+            ),
+            _cms_country_aptc_recipients_fact(
+                value=5_100.0,
+                period_value="cy2024",
+                record_set_id="cms_aca.oep2024.state_marketplace",
+                groupby_value_id="us",
+            ),
+        ],
+        target_period=2024,
+        age_targets=True,
+    )
+    dedup_country = [
+        s
+        for s in dedup_reg.specs
+        if s.family == "cms_aca"
+        and s.metadata.get("target_role") == "aca_ptc_recipients"
+        and s.metadata.get("ledger_geography_level") == "country"
+    ]
+    assert len(dedup_country) == 1
+    assert (
+        dedup_country[0].name == "cms_aca.oep2024.state_marketplace.us.aptc_recipients"
+    )
 
 
 def test_soi_ctc_targets_expose_allowed_nonrefundable_basis() -> None:
