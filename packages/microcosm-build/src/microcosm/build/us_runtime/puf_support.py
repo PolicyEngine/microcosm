@@ -300,6 +300,7 @@ PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS = (
     "long_term_capital_gains_on_collectibles",
     "non_sch_d_capital_gains",
     "taxable_private_pension_income",
+    "taxable_public_pension_income",
     "taxable_ira_distributions",
     "social_security_retirement",
     "social_security_disability",
@@ -339,6 +340,11 @@ PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS = (
     "passive_partnership_s_corp_income",
     "partnership_self_employment_net_earnings",
     *US_QBI_OUTPUT_COLUMNS,
+)
+
+PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS = (
+    "taxable_private_pension_income",
+    "taxable_public_pension_income",
 )
 
 PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS = (
@@ -533,6 +539,7 @@ _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS = frozenset(
         "long_term_capital_gains_on_collectibles",
         "taxable_pension_income",
         "taxable_private_pension_income",
+        "taxable_public_pension_income",
         "taxable_ira_distributions",
         "social_security_retirement",
         "social_security_disability",
@@ -2318,6 +2325,13 @@ def finalize_us_puf_tax_detail_predictions(
     tables = {entity: frame.table(entity).copy() for entity in frame.entities}
     tax_unit_ids = tables["tax_unit"].loc[puf_mask, "tax_unit_id"].to_numpy()
     _reconcile_puf_social_security_components(
+        predictions,
+        tables["person"],
+        person_clone_index=person_clone_index,
+        tax_unit_ids=tax_unit_ids,
+        requested_components=person_outputs,
+    )
+    _reconcile_puf_pension_components(
         predictions,
         tables["person"],
         person_clone_index=person_clone_index,
@@ -4824,6 +4838,92 @@ def _reconcile_puf_social_security_components(
         predictions[component] = shares[:, index] * total
 
 
+def _reconcile_puf_pension_components(
+    predictions: pd.DataFrame,
+    person: pd.DataFrame,
+    *,
+    person_clone_index: str,
+    tax_unit_ids: np.ndarray,
+    requested_components: Sequence[str],
+) -> None:
+    """Split predicted PUF total taxable pensions across private/public leaves.
+
+    The PUF reports only total taxable pensions (``E01700``). When both
+    ``taxable_private_pension_income`` and ``taxable_public_pension_income``
+    are requested, preserve each tax unit's measured ASEC private/public share
+    (and fall back to the frame's aggregate ASEC private/public share — or
+    50/50 when no positive ASEC pensions exist — for tax units with zero ASEC
+    pension basis), mirroring :func:`_reconcile_puf_social_security_components`
+    (``PolicyEngine/microcosm#1068``).
+    """
+
+    components = tuple(
+        component
+        for component in PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS
+        if component in requested_components
+    )
+    if not components:
+        return
+    if set(components) != set(PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS):
+        return
+    missing = [component for component in components if component not in predictions]
+    if missing:
+        raise ValueError(
+            "PUF pension predictions are missing component column(s): "
+            f"{missing}."
+        )
+
+    puf_person = person.loc[
+        person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX,
+        ["person_tax_unit_id"],
+    ].copy()
+    for component in components:
+        if component in person.columns:
+            puf_person[component] = (
+                pd.to_numeric(
+                    person.loc[
+                        person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX,
+                        component,
+                    ],
+                    errors="coerce",
+                )
+                .fillna(0.0)
+                .clip(lower=0.0)
+                .to_numpy(dtype=np.float64)
+            )
+        else:
+            puf_person[component] = np.zeros(len(puf_person), dtype=np.float64)
+    basis = (
+        puf_person.groupby("person_tax_unit_id", sort=False)[list(components)]
+        .sum()
+        .reindex(tax_unit_ids)
+        .fillna(0.0)
+    )
+    basis_values = basis.to_numpy(dtype=np.float64)
+    basis_sums = basis_values.sum(axis=1)
+    shares = np.zeros_like(basis_values)
+    has_basis = basis_sums > 0
+    shares[has_basis] = basis_values[has_basis] / basis_sums[has_basis, np.newaxis]
+    aggregate_basis = basis_values.sum(axis=0)
+    aggregate_sum = float(aggregate_basis.sum())
+    if aggregate_sum > 0.0:
+        fallback_shares = aggregate_basis / aggregate_sum
+    else:
+        fallback_shares = np.full(len(components), 1.0 / len(components), dtype=np.float64)
+    shares[~has_basis] = fallback_shares
+
+    total = (
+        predictions.loc[:, list(components)]
+        .apply(pd.to_numeric, errors="coerce")
+        .fillna(0.0)
+        .clip(lower=0.0)
+        .sum(axis=1)
+        .to_numpy(dtype=np.float64)
+    )
+    for index, component in enumerate(components):
+        predictions[component] = shares[:, index] * total
+
+
 # Schedule E line 28 column fields by entity (2014 SOI PUF General Description
 # Booklet, annotated Schedule E Part II): (g) passive income, (j) nonpassive
 # income, (f) passive loss allowed, (h) nonpassive loss, (i) section 179.
@@ -4875,7 +4975,6 @@ def _person_source_values(
         "self_employment_income_before_lsr": ("self_employment_income",),
         "sstb_self_employment_income_before_lsr": ("sstb_self_employment_income",),
         "long_term_capital_gains_before_response": ("long_term_capital_gains",),
-        "taxable_private_pension_income": ("taxable_pension_income",),
         # The PUF observes realized IRA deductions; at baseline the engine's
         # desired-contribution leaf equals the realized amount.
         "traditional_ira_contributions_desired": ("traditional_ira_contributions",),
@@ -4913,6 +5012,15 @@ def _person_source_values(
         if "E87530" in arrays:
             tuition = np.maximum(tuition, _numeric_array(arrays["E87530"]))
         return np.maximum(tuition, 0.0)
+    if output in PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS:
+        if output != "taxable_private_pension_income":
+            for source in ("taxable_pension_income", "E01700"):
+                if source in arrays:
+                    return np.zeros_like(_numeric_array(arrays[source]))
+            return None
+        for source in ("taxable_pension_income", "E01700"):
+            if source in arrays:
+                return _numeric_array(arrays[source])
     if output in PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS:
         if output != "social_security_retirement":
             for source in ("social_security", "total_social_security", "E02400"):

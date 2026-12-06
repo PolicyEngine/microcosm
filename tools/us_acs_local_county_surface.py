@@ -731,6 +731,8 @@ OTHER_INCOME_COLUMNS = (
     "public_assistance_income",
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
     "taxable_ira_distributions",
     "unemployment_compensation",
     "veterans_benefits",

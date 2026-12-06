@@ -17,6 +17,9 @@ from microcosm.build.us_runtime.alimony import (
     US_ASEC_OTHER_INCOME_OUTPUT_COLUMNS,
     derive_us_alimony_from_asec,
 )
+from microcosm.build.us_runtime.pension_source import (
+    split_asec_pensions_public_private,
+)
 from microcosm.build.us_runtime.public_assistance_type_source import (
     PAW_TYPE_TANF_CODES,
     fill_asec_public_assistance_type_source,
@@ -105,6 +108,8 @@ CPS_CARRIED_PERSON_INPUTS = frozenset(
         "social_security_dependents",
         "taxable_private_pension_income",
         "tax_exempt_private_pension_income",
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
         "taxable_ira_distributions",
         "health_insurance_premiums_without_medicare_part_b",
         "other_medical_expenses",
@@ -140,6 +145,7 @@ def derive_us_cps_carried_inputs(
     frame: Frame,
     *,
     public_assistance_type_source: pd.DataFrame | None = None,
+    pension_source: pd.DataFrame | None = None,
 ) -> Frame:
     """Carry raw CPS ASEC values onto PE input leaves.
 
@@ -211,16 +217,29 @@ def derive_us_cps_carried_inputs(
     )
 
     _fill_social_security_leaves(person)
-    pensions = _source(person, "PNSN_VAL") + _source(person, "ANN_VAL")
+    private_pensions, public_pensions = split_asec_pensions_public_private(
+        person,
+        pension_source=pension_source,
+    )
     _fill_missing(
         person,
         "taxable_private_pension_income",
-        pensions * TAXABLE_PENSION_FRACTION,
+        private_pensions * TAXABLE_PENSION_FRACTION,
     )
     _fill_missing(
         person,
         "tax_exempt_private_pension_income",
-        pensions * (1 - TAXABLE_PENSION_FRACTION),
+        private_pensions * (1 - TAXABLE_PENSION_FRACTION),
+    )
+    _fill_missing(
+        person,
+        "taxable_public_pension_income",
+        public_pensions * TAXABLE_PENSION_FRACTION,
+    )
+    _fill_missing(
+        person,
+        "tax_exempt_public_pension_income",
+        public_pensions * (1 - TAXABLE_PENSION_FRACTION),
     )
     _fill_missing(person, "taxable_ira_distributions", _ira_distributions(person))
 

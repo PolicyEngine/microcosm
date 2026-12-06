@@ -155,6 +155,8 @@ ACS_LOCAL_INCOME_TRANSFER_COLUMNS: tuple[str, ...] = tuple(
 ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS: tuple[str, ...] = (
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
     "taxable_ira_distributions",
 )
 #: Informational ACS/donor ratio band for the weighted recipient share and
@@ -212,6 +214,8 @@ ACS_LOCAL_ALIGNED_RETIREMENT_FEATURE = "__acs_transfer_retirement_income_acs_ali
 ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS: tuple[str, ...] = (
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
     "taxable_ira_distributions",
     "taxable_401k_distributions",
     "taxable_403b_distributions",

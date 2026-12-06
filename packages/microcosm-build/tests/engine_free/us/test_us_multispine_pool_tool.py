@@ -1049,7 +1049,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # and agreement stay unchanged. The policyengine-us 2.145.3 lock
         # (microcosm#1676) moves it once more: the pool engine contracts are
         # re-derived and the late schedule drops the retired mortgage leg.
-        "manifest": "4a29fc0f343f6ec3a12066b002f2d46deb3f914c5173cc68fb8652b908349cb8",
+        "manifest": "db3bc00ca0da45e640f557e970f18fc8f49b04d3f73908b28102d3779b7a5611",
     }
 
 

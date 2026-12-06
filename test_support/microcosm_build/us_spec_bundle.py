@@ -202,7 +202,7 @@ EXPECTED_RUNGS = [
 
 LEGACY_COMPATIBILITY_SHA256 = {
     "source_stages.json": (
-        "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8"
+        "c8a6728f2a2016c7bc9af13dfba3921f09e04f9b1a1a575f76934e3b2809a876"
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
