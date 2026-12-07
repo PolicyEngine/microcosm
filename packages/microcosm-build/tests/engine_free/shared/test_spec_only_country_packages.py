@@ -321,12 +321,10 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
         (
             "packages/microcosm-build/src/microcosm/build/nz/gates.json",
             {
-                "other": {
-                    "gates.json.gates[0].parameters.exemptions": {
-                        "social_security_only_temporary_entry_class_visa_holder": (
-                            "Axiom input closure default (False): not observed."
-                        ),
-                    }
+                "gates[0].parameters.exemptions": {
+                    "social_security_only_temporary_entry_class_visa_holder": (
+                        "Axiom input closure default (False): not observed."
+                    ),
                 }
             },
             True,
