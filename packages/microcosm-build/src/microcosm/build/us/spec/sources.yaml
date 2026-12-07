@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: e78e92a20f2a14fc3ba2495cb094138f302acf70ab91b79f75dd34caa9199802
+  sha256: 70fb110a4ba3c73328a4f5d792ddcc6b26d66d960649c62d883d654986a57d37
 stage_manifest:
   version: 1
   country: us
@@ -2901,16 +2901,16 @@ stages:
   - tenure_type
   nonnegative_outputs:
   - pre_subsidy_rent
-  notes: Exact CPS H_TENURE and SPM carries plus the archived 10-predictor ACS rent QRF. receives_housing_assistance
-    receives the retired second-stage CPS-to-PUF QRF, and takes_up_housing_assistance_if_eligible is kept
-    exactly equal to that measured/imputed receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe
-    datasets/cps/cps.py lines 664-682 preserved reporters before adding eligible nonreporters from a 0.50
-    draw; parameters/take_up/housing_assistance.yaml lines 12-15 say 0.50 was an ad hoc eCPS benchmark
-    adjustment pending fuller calibration. Archived db/etl_housing_assistance.py lines 35-169 use a live
-    HUD workbook to produce household-grain state counts, not SPM-unit recipient identities; that workbook
-    is not pinned in the hermetic build and allocating its counts to SPM units would synthesize recipients.
-    Microcosm never turns a reporter off and does not add unobserved take-up. Rent and both tenure enums
-    are cloned unchanged.
+  notes: Exact CPS H_TENURE and SPM carries plus the renter-conditioned 9-predictor ACS rent QRF (non-renters
+    structurally zero). receives_housing_assistance receives the retired second-stage CPS-to-PUF QRF,
+    and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed receipt
+    anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 664-682
+    preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml
+    lines 12-15 say 0.50 was an ad hoc eCPS benchmark adjustment pending fuller calibration. Archived
+    db/etl_housing_assistance.py lines 35-169 use a live HUD workbook to produce household-grain state
+    counts, not SPM-unit recipient identities; that workbook is not pinned in the hermetic build and allocating
+    its counts to SPM units would synthesize recipients. Microcosm never turns a reporter off and does
+    not add unobserved take-up. Rent and both tenure enums are cloned unchanged.
 - stage: vehicle_assets
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html

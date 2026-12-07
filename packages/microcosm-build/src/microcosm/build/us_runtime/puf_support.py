@@ -4220,6 +4220,12 @@ def _puf_tenure_allocation_mask(
             hh_tenure.to_numpy(), index=household["household_id"].to_numpy()
         )
         person_hh_tenure = person["person_household_id"].map(hh_lookup)
+        missing_hh = housing_puf_mask & person_hh_tenure.isna()
+        if missing_hh.any():
+            raise ValueError(
+                f"PUF housing-tenure allocation has {int(missing_hh.sum())} missing "
+                "household.tenure_type value(s)."
+            )
         observed_hh = person_hh_tenure.loc[housing_puf_mask].dropna()
         unknown_hh = sorted(set(observed_hh.astype(str)) - _HOUSEHOLD_VALID_TENURES)
         if unknown_hh:

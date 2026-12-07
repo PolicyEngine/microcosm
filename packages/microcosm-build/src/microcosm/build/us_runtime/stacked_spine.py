@@ -203,6 +203,8 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     CANONICAL_US_LATE_PRODUCER_REGISTRY,
     CANONICAL_US_LATE_PRODUCER_SCHEDULE,
     CANONICAL_US_LATE_TRANSFER_GROUPS,
+    LEGACY_US_LATE_PRODUCER_REGISTRY,
+    LEGACY_US_LATE_PRODUCER_SCHEDULE,
     US_LATE_ACS_EARNINGS_UNIVERSE_CONFIG_INPUT,
     US_LATE_ACS_EARNINGS_UNIVERSE_RECEIPT_INPUT,
     US_LATE_ACS_EARNINGS_UNIVERSE_STAGE,
@@ -4825,9 +4827,14 @@ def validate_stacked_post_puf_transfer_receipt(
             f"{boundary}: stacked post-PUF transfer receipt has no canonical "
             "late-producer schedule; production manifest emission is forbidden."
         )
+    expected_schedule_obj = (
+        LEGACY_US_LATE_PRODUCER_SCHEDULE
+        if legacy_worker_authentication is not None
+        else CANONICAL_US_LATE_PRODUCER_SCHEDULE
+    )
     expected_execution_order = [
         producer
-        for producer in CANONICAL_US_LATE_PRODUCER_SCHEDULE.order
+        for producer in expected_schedule_obj.order
         if producer != US_LATE_PRIMARY_PUF_STAGE
     ]
     if receipt.get("producer_execution_order") != expected_execution_order:
@@ -8353,7 +8360,17 @@ def validate_stacked_late_producer_receipt(
             receipt.get(digest_field), boundary=f"{boundary} {digest_field}"
         )
     execution = receipt.get("execution")
-    expected_order = CANONICAL_US_LATE_PRODUCER_SCHEDULE.order
+    expected_schedule_obj = (
+        LEGACY_US_LATE_PRODUCER_SCHEDULE
+        if legacy_worker_authentication is not None
+        else CANONICAL_US_LATE_PRODUCER_SCHEDULE
+    )
+    expected_registry = (
+        LEGACY_US_LATE_PRODUCER_REGISTRY
+        if legacy_worker_authentication is not None
+        else CANONICAL_US_LATE_PRODUCER_REGISTRY
+    )
+    expected_order = expected_schedule_obj.order
     if not isinstance(execution, list) or len(execution) != len(expected_order):
         raise ValueError(
             f"{boundary}: stacked late-producer DAG must carry exactly "
@@ -8369,7 +8386,7 @@ def validate_stacked_late_producer_receipt(
         raw_row = execution[index]
         previous_sha256 = _validate_late_execution_row(
             raw_row,
-            contract=CANONICAL_US_LATE_PRODUCER_REGISTRY[producer_name],
+            contract=expected_registry[producer_name],
             execution_index=index,
             expected_previous_sha256=previous_sha256,
             boundary=boundary,

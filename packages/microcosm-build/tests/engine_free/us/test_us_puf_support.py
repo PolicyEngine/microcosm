@@ -2627,9 +2627,33 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     )
     bad_hh = bad_hu.table("household")
     bad_hh["TYPEHUGQ"] = np.ones(len(bad_hh), dtype=np.float64)
-    with pytest.raises(ValueError, match="missing spm_unit.spm_unit_tenure_type"):
+    with pytest.raises(ValueError, match="missing household.tenure_type"):
         puf_support_module.finalize_us_puf_tax_detail_predictions(
             bad_hu,
+            donor,
+            predictions[["real_estate_taxes"]],
+            person_outputs=("real_estate_taxes",),
+            tax_unit_outputs=(),
+            tail_bound_diagnostics=[],
+        )
+
+    # A missing household.tenure_type must fail closed even when SPM tenure
+    # says OWNER_WITHOUT_MORTGAGE, because CPS assigns that SPM code to
+    # no-cash-rent (household NONE) units.
+    null_hh_with_spm_owner = _tenure_puf_frame(
+        spm_tenures=[
+            "OWNER_WITH_MORTGAGE",
+            "OWNER_WITHOUT_MORTGAGE",
+            "RENTER",
+            "RENTER",
+        ],
+        household_tenures=["OWNED_WITH_MORTGAGE", None, "RENTED", "RENTED"],
+    )
+    null_hh_table = null_hh_with_spm_owner.table("household")
+    null_hh_table["TYPEHUGQ"] = np.ones(len(null_hh_table), dtype=np.float64)
+    with pytest.raises(ValueError, match="missing household.tenure_type"):
+        puf_support_module.finalize_us_puf_tax_detail_predictions(
+            null_hh_with_spm_owner,
             donor,
             predictions[["real_estate_taxes"]],
             person_outputs=("real_estate_taxes",),

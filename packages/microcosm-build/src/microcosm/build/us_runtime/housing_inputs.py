@@ -258,10 +258,10 @@ def load_acs_2022_rent_donor(
     """Load the archived processed ACS 2022 household-head rent donor.
 
     The loader reads entity arrays directly, aligns household variables through
-    ``person_household_id``, collapses ACS owned-outright tenure exactly as the
-    retired rent stage did, and retains only household heads.  Both archived
-    target-allocation flags remain attached so the exact joint target sample
-    can be replayed before the rent-specific fit.
+    ``person_household_id``, collapses ACS owned-outright tenure to the CPS
+    tenure enum, and retains only household heads.  The archived allocation
+    flags remain attached so the renter-only rent QRF trains exclusively on
+    unallocated renter households.
     """
 
     import h5py
