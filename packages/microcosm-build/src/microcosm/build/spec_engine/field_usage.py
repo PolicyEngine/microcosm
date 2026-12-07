@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 32827
+EXPECTED_AUTHORED_FIELD_COUNT = 32833
 EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18187
-EXPECTED_CONFIGURATION_FIELD_COUNT = 51014
+EXPECTED_CONFIGURATION_FIELD_COUNT = 51020
 
 
 class FieldUsageError(AssertionError):
@@ -361,16 +361,16 @@ _PINS: dict[str, tuple[int, str]] = {
         "36564747627fb0058bb99e8e8c4397e41d8ecc472a20c49d4b6d7df1003a80ec",
     ),
     "calibration": (
-        318,
-        "0cce138fea5e0bcdb2bd5b43c2a38b97228ef9d5eb5aa18e28921a146b6dd5a0",
+        319,
+        "3d8380258467bcfad9e405f8b7eac0b8ea80fbf0c3ace496b1ae65e59b06547c",
     ),
     "catalog_columns": (
         1611,
         "962869de3839c446df5bae610a522460e24586c8f48a4d21d7f416d5a55ce971",
     ),
     "country_manifest": (
-        122,
-        "5887af82b9909867a4f39af35d63d857174c22509a036a5c94cdeeb7f5d27ac3",
+        125,
+        "ee8c13bc1387356a5708e14116aba8693a52ca61be0239e8d214fc3a771f63b6",
     ),
     "generated_authorities": (
         17032,
@@ -526,8 +526,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "e1c532e71f9f8e823cd9b7f1c2281a91062eb7ec9807305705fbecb48c307ec1",
     ),
     "target_sets": (
-        164,
-        "c1a9245821b6dd9abc1e16c2a9548ab4e7b5dd160fbc948dcf4830256deba0e0",
+        166,
+        "fe15455aec185aec2f0d750e280ee36e754e79bf7b26518c85fc9d24d40b7e6e",
     ),
     "vintage_records": (
         120,
