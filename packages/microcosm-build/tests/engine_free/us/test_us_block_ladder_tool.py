@@ -345,6 +345,7 @@ def test_builder_writes_zcta_school_district_and_compact_spine(
     # Default ladder assignment keeps legacy policyengine-us export columns
     # (emitting zcta, omitting school_district unless explicitly requested).
     import pandas as pd
+
     from microcosm.build.us_runtime.geography_ladder import assign_us_geography_ladder
 
     hh = pd.DataFrame({"state_fips": [9], "congressional_district_geoid": [904]})

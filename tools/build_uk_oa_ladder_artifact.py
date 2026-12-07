@@ -660,9 +660,6 @@ _NI_DEA_TO_BRMA = {
     "N10000702": "BELFAST",  # Castlereagh South
     # Derry City and Strabane (N09000005): Derg DEA (Castlederg/Newtownstewart) in South West NI
     "N10000502": "SOUTH_WEST_NI",  # Derg
-    # Antrim and Newtownabbey (N09000001): Newtownabbey urban DEAs in Belfast BRMA
-    "N10000105": "BELFAST",  # Glengormley Urban
-    "N10000106": "BELFAST",  # Macedon
     # Newry, Mourne and Down (N09000010): former Down DEAs in South East NI BRMA
     "N10001002": "SOUTH_EAST_NI",  # Downpatrick
     "N10001004": "SOUTH_EAST_NI",  # Rowallane

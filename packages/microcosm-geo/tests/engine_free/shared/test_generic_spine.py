@@ -76,3 +76,19 @@ def test_flat_spine_roundtrip_resolve_and_lookup(tmp_path: Path):
         "",
     ]
     assert spine.lookup_column(indices, "band").tolist() == [3, 1, 0, 0, 0]
+
+
+def test_generic_spine_empty_populated_mask_raises():
+    from microcosm.geo.spine import GeographySpine
+
+    empty_spine = GeographySpine(
+        mode="flat_str",
+        anchor_name="oa_code",
+        anchors=np.array(["E00000001"], dtype="U9"),
+        populated_mask=np.array([False], dtype=bool),
+        int_columns={},
+        cat_columns={},
+        metadata={},
+    )
+    with pytest.raises(GeographyConflictError):
+        empty_spine.resolve_mask([])

@@ -198,3 +198,15 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
 def test_uk_conflicts_raise(bad):
     with pytest.raises(GeographyConflictError):
         resolve("uk", bad)
+
+
+def test_uk_glengormley_newtownabbey_maps_to_lough_neagh_upper():
+    # Glengormley Library (BT36 6HP) sits in Data Zone N20000237 (Antrim & Newtownabbey)
+    # which is in the Lough Neagh Upper BRMA (BT36/BT37), not Belfast.
+    res = resolve("uk", {"oa_code": "N20000237"})
+    assert res.anchor == "N20000237"
+    attrs = lookup("uk", ["N20000237"])
+    assert attrs.brma[0] == "LOUGH_NEAGH_UPPER"
+    # Compatible OA + BRMA resolves cleanly without conflict
+    res_pair = resolve("uk", {"oa_code": "N20000237", "brma": "LOUGH_NEAGH_UPPER"})
+    assert res_pair.anchor == "N20000237"

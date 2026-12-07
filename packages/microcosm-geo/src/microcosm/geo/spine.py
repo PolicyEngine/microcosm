@@ -235,6 +235,11 @@ class GeographySpine:
     ) -> tuple[int, str]:
         """Intersect predicates over populated rows and return ``(idx, min_anchor)``."""
         mask = self.populated_mask.copy()
+        if not mask.any():
+            msg = f"No populated {self.anchor_name} matches constraints" + (
+                f": {error_context}." if error_context else "."
+            )
+            raise GeographyConflictError(msg)
         for pred in predicates:
             mask &= pred(self)
             if not mask.any():
