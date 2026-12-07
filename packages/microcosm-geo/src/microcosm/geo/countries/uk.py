@@ -147,6 +147,8 @@ class UKOutputAreaAttributes:
     itl2_code: np.ndarray
     itl1_code: np.ndarray
     brma: np.ndarray
+    legacy_local_authority: np.ndarray = None  # type: ignore[assignment]
+    legacy_local_authority_code: np.ndarray = None  # type: ignore[assignment]
 
 
 def _resolve_uk_spine_path(path: str | Path | None = None) -> Path:
@@ -284,10 +286,25 @@ def _normalize_uk_constraints(
                 spine, col, raw, aliases_applied=aliases_applied
             )
             items.append((target_col, canonical_val))
+        elif col == "local_authority_code":
+            text = _as_text(raw).upper()
+            if not text or text == "UNKNOWN":
+                continue
+            lad_vocab = spine.cat_columns["local_authority_code"][2]
+            legacy_lad_vocab = (
+                spine.cat_columns["legacy_local_authority_code"][2]
+                if "legacy_local_authority_code" in spine.cat_columns
+                else {}
+            )
+            if text in lad_vocab:
+                items.append(("local_authority_code", text))
+            elif text in legacy_lad_vocab:
+                items.append(("legacy_local_authority_code", text))
+            else:
+                items.append(("local_authority_code", text))
         elif col in (
             "lsoa_code",
             "msoa_code",
-            "local_authority_code",
             "ward_code",
             "constituency_code",
             "region_code",
@@ -386,7 +403,13 @@ class UKGeographyResolver:
         supplied_keys = tuple(
             sorted(
                 {
-                    "local_authority" if k == "legacy_local_authority" else k
+                    "local_authority"
+                    if k == "legacy_local_authority"
+                    else (
+                        "local_authority_code"
+                        if k == "legacy_local_authority_code"
+                        else k
+                    )
                     for k, _ in canonical
                 }
             )
@@ -419,6 +442,10 @@ class UKGeographyResolver:
         for k, v in canonical:
             if k == "legacy_local_authority":
                 aliases_applied["local_authority"] = f"{v}->{attrs['local_authority']}"
+            elif k == "legacy_local_authority_code":
+                aliases_applied["local_authority_code"] = (
+                    f"{v}->{attrs['local_authority_code']}"
+                )
         supplied_set = set(supplied_keys)
         inferred = tuple(sorted(k for k in attrs if k not in supplied_set))
         return ResolvedGeography(
@@ -436,8 +463,10 @@ class UKGeographyResolver:
     def lookup(self, oa_codes: Sequence[Any] | np.ndarray) -> UKOutputAreaAttributes:
         """Vectorized O(log N) lookup of derived UK columns for OA codes."""
         spine = self.load_spine()
-        indices = spine.find_anchor_indices(oa_codes)
+        norm_codes = [_as_text(c).upper() for c in oa_codes]
+        indices = spine.find_anchor_indices(norm_codes)
         matched = indices >= 0
+        empty = np.full(len(indices), "", dtype=object)
         return UKOutputAreaAttributes(
             matched=matched,
             lsoa_code=spine.lookup_column(indices, "lsoa_code"),
@@ -453,4 +482,14 @@ class UKGeographyResolver:
             itl2_code=spine.lookup_column(indices, "itl2_code"),
             itl1_code=spine.lookup_column(indices, "itl1_code"),
             brma=spine.lookup_column(indices, "brma"),
+            legacy_local_authority=(
+                spine.lookup_column(indices, "legacy_local_authority")
+                if "legacy_local_authority" in spine.cat_columns
+                else empty
+            ),
+            legacy_local_authority_code=(
+                spine.lookup_column(indices, "legacy_local_authority_code")
+                if "legacy_local_authority_code" in spine.cat_columns
+                else empty
+            ),
         )

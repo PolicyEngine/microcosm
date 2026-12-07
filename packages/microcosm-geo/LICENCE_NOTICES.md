@@ -29,9 +29,10 @@ geographies.
     Constituency (2024) lookups.
   - © Crown copyright 2021–2025, licensed under the Open Government Licence v3.0.
 - **Broad Rental Market Areas (BRMA)**:
-  - Valuation Office Agency (VOA, England & Wales), Scottish Government, and
-    Northern Ireland Housing Executive (NIHE) administrative area mappings
-    (Open Government Licence v3.0).
+  - Valuation Office Agency (VOA, England), Rent Officers Wales (Wales),
+    Scottish Government (Scotland), and Northern Ireland Housing Executive
+    (NIHE, Northern Ireland) administrative area mappings (Open Government
+    Licence v3.0).
 
 **Exclusion of Royal Mail PAF / Postcode Directory:** `uk_oa_spine_2021.npz`
 intentionally excludes ONS Postcode Directory / Royal Mail Postcode Address File

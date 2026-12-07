@@ -393,6 +393,22 @@ def _load_ct_planning_region_tracts() -> dict[str, tuple[int, ...]]:
     return {k: tuple(int(t) for t in v) for k, v in raw.items()}
 
 
+@lru_cache(maxsize=1)
+def ct_tract_to_planning_region_map() -> dict[str, str]:
+    """Return exact 11-digit 2020 CT tract GEOID -> 5-digit CT 2022 planning-region FIPS."""
+    table_path = Path(
+        str(resources.files(US_SPINE_PACKAGE) / US_CT_PLANNING_REGION_TRACTS_FILENAME)
+    )
+    if not table_path.exists():
+        return {}
+    raw = json.loads(table_path.read_text(encoding="utf-8"))
+    return {
+        f"{int(tract):011d}": str(pr_fips).zfill(5)
+        for pr_fips, tracts in raw.items()
+        for tract in tracts
+    }
+
+
 def _parse_bool_flag(var_name: str, raw: Any) -> bool:
     if isinstance(raw, (bool, np.bool_)):
         return bool(raw)
@@ -949,9 +965,7 @@ class USGeographyResolver:
         if territory is not None:
             spine = self.load_spine()
             inferred = tuple(
-                sorted(
-                    k for k in territory.attributes if k not in set(supplied_keys)
-                )
+                sorted(k for k in territory.attributes if k not in set(supplied_keys))
             )
             return ResolvedGeography(
                 country=territory.country,

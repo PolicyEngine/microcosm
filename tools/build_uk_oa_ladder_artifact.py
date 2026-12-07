@@ -618,13 +618,28 @@ _UK_REGION_TO_COUNTRY = {
     "NORTHERN_IRELAND": "NORTHERN_IRELAND",
 }
 
-#: NIHE Broad Rental Market Area assignment by 2014 District Electoral Area
-#: (DEA2014_cd, stored as ``ward_code`` in the UK OA ladder) with 2014 LGD
-#: fallback. 100% OGL v3.0 NISRA geography (excludes Royal Mail PAF).
+#: NIHE Broad Rental Market Area assignment by 2021 Super Data Zone
+#: (SDZ2021_cd, stored as ``msoa_code`` in the UK OA ladder) for fine-grained
+#: Lisburn & Castlereagh overlaps, then 2014 District Electoral Area
+#: (DEA2014_cd, stored as ``ward_code``), then 2014 LGD fallback.
+#: 100% OGL v3.0 NISRA geography (excludes Royal Mail PAF).
+_NI_SDZ_TO_BRMA = {
+    # Lisburn and Castlereagh (N09000007): Glenavy & Ballinderry in Lough Neagh Upper
+    "N21000518": "LOUGH_NEAGH_UPPER",  # Killultagh_A (Glenavy)
+    "N21000520": "LOUGH_NEAGH_UPPER",  # Killultagh_C (Ballinderry)
+    # Lisburn and Castlereagh (N09000007): Moira, Aghalee & Maghaberry in Lough Neagh Lower
+    "N21000513": "LOUGH_NEAGH_LOWER",  # Downshire_West_C (Moira West)
+    "N21000514": "LOUGH_NEAGH_LOWER",  # Downshire_West_D (Moira East)
+    "N21000523": "LOUGH_NEAGH_LOWER",  # Killultagh_F (Aghalee)
+    "N21000525": "LOUGH_NEAGH_LOWER",  # Killultagh_H (Maghaberry)
+}
+
 _NI_DEA_TO_BRMA = {
     # Lisburn and Castlereagh (N09000007): Castlereagh DEAs lie in Belfast BRMA
     "N10000701": "BELFAST",  # Castlereagh East
     "N10000702": "BELFAST",  # Castlereagh South
+    # Derry City and Strabane (N09000005): Derg DEA (Castlederg/Newtownstewart) in South West NI
+    "N10000502": "SOUTH_WEST_NI",  # Derg
     # Antrim and Newtownabbey (N09000001): Newtownabbey urban DEAs in Belfast BRMA
     "N10000105": "BELFAST",  # Glengormley Urban
     "N10000106": "BELFAST",  # Macedon
@@ -660,29 +675,37 @@ def _load_legacy_lad22_overrides(
     cache_dir: Path | None,
     oa_codes: list[str],
     lad23_keys: list[str],
-) -> list[str]:
-    """Return 2022 LAD enum keys for English OAs whose LAD merged in April 2023."""
+) -> tuple[list[str], list[str]]:
+    """Return 2022 LAD enum keys and codes for English OAs whose LAD merged in April 2023."""
     if cache_dir is None:
-        return [""] * len(oa_codes)
+        return [""] * len(oa_codes), [""] * len(oa_codes)
     hier_path = cache_dir / "ew_oa21_lsoa_msoa_lad22_hierarchy.csv"
     if not hier_path.exists():
-        return [""] * len(oa_codes)
+        return [""] * len(oa_codes), [""] * len(oa_codes)
     import csv
     import re
 
     non_alnum = re.compile(r"[^A-Z0-9]+")
-    oa_to_lad22: dict[str, str] = {}
+    oa_to_lad22: dict[str, tuple[str, str]] = {}
     with hier_path.open(encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         for row in reader:
             oa = row["OA21CD"].strip()
+            lad22_cd = row["LAD22CD"].strip()
             lad22_nm = row["LAD22NM"].strip()
             key = non_alnum.sub("_", lad22_nm.replace("'", "").upper()).strip("_")
-            oa_to_lad22[oa] = key
-    return [
-        oa_to_lad22[oa] if oa in oa_to_lad22 and oa_to_lad22[oa] != lad23 else ""
-        for oa, lad23 in zip(oa_codes, lad23_keys, strict=True)
-    ]
+            oa_to_lad22[oa] = (key, lad22_cd)
+    legacy_names: list[str] = []
+    legacy_codes: list[str] = []
+    for oa, lad23 in zip(oa_codes, lad23_keys, strict=True):
+        entry = oa_to_lad22.get(oa)
+        if entry is not None and entry[0] != lad23:
+            legacy_names.append(entry[0])
+            legacy_codes.append(entry[1])
+        else:
+            legacy_names.append("")
+            legacy_codes.append("")
+    return legacy_names, legacy_codes
 
 
 def _export_uk_geo_spine(
@@ -720,21 +743,32 @@ def _export_uk_geo_spine(
     region_code_list = ladder.region_code.tolist()
 
     local_authorities = resolve_local_authority_engine_keys(lad_list).tolist()
-    legacy_local_authorities = _load_legacy_lad22_overrides(
-        cache_dir, oa_list, local_authorities
+    legacy_local_authorities, legacy_local_authority_codes = (
+        _load_legacy_lad22_overrides(cache_dir, oa_list, local_authorities)
     )
     regions = [_UK_REGION_CODE_TO_NAME[rc] for rc in region_code_list]
     countries = [_UK_REGION_TO_COUNTRY[r] for r in regions]
     ward_list = ladder.ward_code.tolist()
+    msoa_list = ladder.msoa_code.tolist()
 
     brmas: list[str] = []
-    for oa, lsoa, lad, rc, ward in zip(
-        oa_list, lsoa_list, lad_list, region_code_list, ward_list, strict=True
+    for oa, lsoa, msoa, lad, rc, ward in zip(
+        oa_list,
+        lsoa_list,
+        msoa_list,
+        lad_list,
+        region_code_list,
+        ward_list,
+        strict=True,
     ):
         if rc == "S99999999":
             brma = scot_oa_to_brma.get(oa, "")
         elif rc == "N99999999":
-            brma = _NI_DEA_TO_BRMA.get(ward) or _NI_LGD_TO_BRMA[lad]
+            brma = (
+                _NI_SDZ_TO_BRMA.get(msoa)
+                or _NI_DEA_TO_BRMA.get(ward)
+                or _NI_LGD_TO_BRMA[lad]
+            )
         else:
             brma = ew_lsoa_to_brma.get(lsoa, "")
         if not brma:
@@ -752,10 +786,11 @@ def _export_uk_geo_spine(
         anchors=oa_list,
         columns={
             "lsoa_code": lsoa_list,
-            "msoa_code": ladder.msoa_code.tolist(),
+            "msoa_code": msoa_list,
             "local_authority_code": lad_list,
             "local_authority": local_authorities,
             "legacy_local_authority": legacy_local_authorities,
+            "legacy_local_authority_code": legacy_local_authority_codes,
             "ward_code": ward_list,
             "constituency_code": ladder.constituency_code.tolist(),
             "region_code": region_code_list,
@@ -772,7 +807,7 @@ def _export_uk_geo_spine(
             "kind": "uk_oa_spine",
             "licence": "OGL-3.0 (ONS / Nomis / NRS / NISRA; excludes Royal Mail PAF)",
             "layer_vintages": dict(ladder.layer_vintages),
-            "brma_source": "microcosm.build.uk/brma_area_layer.json + NIHE DEA2014/LGD mapping",
+            "brma_source": "microcosm.build.uk/brma_area_layer.json + NIHE SDZ2021/DEA2014/LGD mapping",
         },
     )
     return {

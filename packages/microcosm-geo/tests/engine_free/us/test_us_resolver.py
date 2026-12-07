@@ -46,7 +46,9 @@ def test_us_coarse_and_exact_resolution():
     # Connecticut 2022 planning region FIPS uses exact tract membership (09110 Capitol)
     ct = resolve("us", {"county_fips": "09110"})
     assert ct.attributes["state_code"] == "CT"
-    assert ct.aliases_applied == {"county_fips": f"09110->{ct.attributes['county_fips']}"}
+    assert ct.aliases_applied == {
+        "county_fips": f"09110->{ct.attributes['county_fips']}"
+    }
     # Coventry (ZIP 06238, Tolland County) belongs to Capitol planning region (09110)
     ct_cov = resolve("us", {"county_fips": "09110", "zip_code": "06238"})
     assert ct_cov.attributes["zcta"] == "06238"

@@ -52,20 +52,49 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
     assert carlisle.attributes["local_authority"] == "CUMBERLAND"
     assert carlisle.attributes["region"] == "NORTH_WEST"
     assert carlisle.aliases_applied == {"local_authority": "CARLISLE->CUMBERLAND"}
+    carlisle_by_code = resolve("uk", {"local_authority_code": "E07000028"})
+    assert carlisle_by_code.anchor == carlisle.anchor
+    assert carlisle_by_code.aliases_applied == {
+        "local_authority_code": "E07000028->E06000063"
+    }
+    carlisle_attrs = lookup("uk", [carlisle.anchor])
+    assert carlisle_attrs.legacy_local_authority.tolist() == ["CARLISLE"]
+    assert carlisle_attrs.legacy_local_authority_code.tolist() == ["E07000028"]
     allerdale = resolve("uk", {"local_authority": "ALLERDALE"})
     assert allerdale.anchor != carlisle.anchor
 
     harrogate = resolve("uk", {"local_authority": "HARROGATE"})
     assert harrogate.attributes["local_authority"] == "NORTH_YORKSHIRE"
-    assert harrogate.aliases_applied == {"local_authority": "HARROGATE->NORTH_YORKSHIRE"}
+    assert harrogate.aliases_applied == {
+        "local_authority": "HARROGATE->NORTH_YORKSHIRE"
+    }
 
-    # NI multi-BRMA LGD overlap via 100% OGL v3.0 DEA2014 mapping
-    lisburn_belfast = resolve(
-        "uk", {"local_authority": "LISBURN_AND_CASTLEREAGH", "brma": "BELFAST"}
-    )
-    assert lisburn_belfast.anchor.startswith("N")
-    assert lisburn_belfast.attributes["local_authority"] == "LISBURN_AND_CASTLEREAGH"
-    assert lisburn_belfast.attributes["brma"] == "BELFAST"
+    # NI multi-BRMA LGD overlaps via 100% OGL v3.0 SDZ2021 / DEA2014 mapping
+    for brma in (
+        "BELFAST",
+        "SOUTH_EAST_NI",
+        "LOUGH_NEAGH_LOWER",
+        "LOUGH_NEAGH_UPPER",
+    ):
+        lisburn_pair = resolve(
+            "uk", {"local_authority": "LISBURN_AND_CASTLEREAGH", "brma": brma}
+        )
+        assert lisburn_pair.anchor.startswith("N")
+        assert lisburn_pair.attributes["local_authority"] == "LISBURN_AND_CASTLEREAGH"
+        assert lisburn_pair.attributes["brma"] == brma
+
+    for brma in ("NORTH_WEST_NI", "SOUTH_WEST_NI"):
+        derry_pair = resolve(
+            "uk", {"local_authority": "DERRY_CITY_AND_STRABANE", "brma": brma}
+        )
+        assert derry_pair.anchor.startswith("N")
+        assert derry_pair.attributes["local_authority"] == "DERRY_CITY_AND_STRABANE"
+        assert derry_pair.attributes["brma"] == brma
+
+    # Lowercase OA codes match cleanly in lookup()
+    lower_attrs = lookup("uk", ["s00135307"])
+    assert lower_attrs.matched.tolist() == [True]
+    assert lower_attrs.country.tolist() == ["SCOTLAND"]
 
     # Scotland
     edinburgh = resolve("uk", {"local_authority": "CITY_OF_EDINBURGH"})
