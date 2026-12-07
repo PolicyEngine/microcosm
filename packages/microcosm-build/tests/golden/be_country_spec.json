@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "06a79b201d9f65e09e0201079d85c0dd1cf5514b4f466099e6a23ae2e49a32e5",
+  "fingerprint": "b84e759bca4ac21216aaeb8219742ef4dc902c246a7cef87efd6c2d188d4f82b",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -67,7 +67,7 @@
     "spec/vintages.yaml": "1a10d5aedd24cdb2fc9544c7a0d444df0b06d4b089dcb769bf0a7de9218df696",
     "target_references.json": "4095e9a2c9bc5ad28c953794a529e229c3084dbaefdf2b218de4f743c02ae36e",
     "transport_atomic_geography_support.json": "32d46539a4be2c9a774a75396bf670e0b900e77df1bdb8ec193ff126936d0fa2",
-    "transport_graph.json": "86bf7b96757f5f7ef6131481b9f2ad2f6344e123653fbfa809ae993bb82f64e0",
+    "transport_graph.json": "b6fdacbd999ee949a3d4e6770f328a79d0a239f2ae4f87f382add1b1b1eaad68",
     "transport_inputs.json": "079df74f40b30f16dfdd9072be64783c504ae2b98d258144999a55bdbbd3995f",
     "unit_declarations.json": "6728d6c080390713571ea8730d2838450bb061caab72dabb2f62664e8600211e"
   },

@@ -2413,12 +2413,23 @@ def _unruled_rows_if_activatable(spec):
 
 
 def test_packaged_belgium_cannot_activate_with_unruled_rows():
-    assert _unruled_rows_if_activatable(load_transport_spec(_SPEC)) == [], (
+    message = (
         "Belgium would activate with unruled rows. Carry out d3517 first (D2c0), or "
         "park these rows (requires_d3517_ruling, not exempt) in the PR that lands "
         "receipts. Never exempt them, relabel method_card_status without Max's "
         "ruling, or edit this test."
     )
+    spec = load_transport_spec(_SPEC)
+    # An exempt row leaves this guard's view, so the demography rows must
+    # never be exempt, parked or not.
+    exempt = {
+        row["name"]
+        for row in selection_resources(spec["resources"]["reference_selection"])
+        .get("target_references", {})
+        .get("exempt", ())
+    }
+    assert exempt.isdisjoint(_DEMOGRAPHY_NAMES), message
+    assert _unruled_rows_if_activatable(spec) == [], message
 
 
 def test_tripwire_bites_on_unruled_rows():
@@ -2428,6 +2439,9 @@ def test_tripwire_bites_on_unruled_rows():
         resources["receipt_contract"] = copy.deepcopy(_RECEIPT_STUB)
         for row in resources["target_references"]["target_references"]:
             if row["name"] in _DEMOGRAPHY_NAMES:
+                # Start each case from active rows, so the cases still hold
+                # if a later PR parks the packaged rows (D2c's fallback).
+                row["metadata"]["activation_status"] = "active"
                 row["metadata"].update(demography_metadata)
         return spec
 
@@ -2449,6 +2463,16 @@ def test_tripwire_bites_on_unruled_rows():
         if row["metadata"]["activation_status"] == "active"
     )
     precal["metadata"]["method_card_status"] = "proposed_x"
+    assert _unruled_rows_if_activatable(spec) == [("precal_references", precal["name"])]
+
+    # A row with no method-card status counts as unruled.
+    spec = with_receipts(method_card_status="adopted_d3517")
+    precal = next(
+        row
+        for row in spec["resources"]["precal_references"]["target_references"]
+        if row["metadata"]["activation_status"] == "active"
+    )
+    del precal["metadata"]["method_card_status"]
     assert _unruled_rows_if_activatable(spec) == [("precal_references", precal["name"])]
 
     spec = with_receipts(activation_status="requires_d3517_ruling")

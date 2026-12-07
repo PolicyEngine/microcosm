@@ -1007,7 +1007,7 @@
     ]
   },
   "pending_outputs": [
-    "No Belgian method-card row states ordered Adam epochs or learning_rate. These settings stay unset and must be set before any calibration run.",
+    "No Belgian method-card row states ordered Adam epochs or learning_rate. These settings stay unset and must be set before any calibration run, with the solver's mass parameter set to the weight transition's free.",
     "Family-benefit routing awaits an integer community encoder and family-benefit rules, selectors and receipts.",
     "The export projects no money columns while Belgian money methods remain pending."
   ]
