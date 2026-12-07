@@ -29,6 +29,8 @@ from microcosm.build.ledger_cells import (
 from microcosm.build.ledger_targets import (
     LedgerTargetParityReport,
     LedgerTargetReference,
+    _normalize_period_value,
+    _period_key_from_value,
     apply_ledger_target_profile,
     compile_ledger_target_references,
     constraint_bound_shadowing_dimensions,
@@ -73,6 +75,7 @@ from microcosm.calibrate import (
     CalibrationHierarchy,
     CalibrationHierarchySeed,
     HierarchyCategory,
+    HierarchyGeography,
     HierarchyNode,
     TargetRegistry,
     TargetSpec,
@@ -396,6 +399,7 @@ def compile_us_fiscal_target_registry(
     age_targets: bool = False,
     allow_unaged_dollar_targets: bool = False,
     student_loan_targets: bool = False,
+    supersede_stale_soi_ptc_with_cms_aca: bool = True,
 ) -> TargetRegistry:
     """Resolve US fiscal targets from an external Ledger fact feed.
 
@@ -477,6 +481,13 @@ def compile_us_fiscal_target_registry(
     registry = _uprate_cross_period_eitc_decompositions(registry)
     registry = _with_derived_chip_enrollment_targets(registry)
     registry = _without_m_chip_state_chip_enrollment_targets(registry)
+    registry = _with_derived_cms_aca_aptc_targets(
+        registry,
+        materialized_facts,
+        target_period=target_period,
+    )
+    if supersede_stale_soi_ptc_with_cms_aca:
+        registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
     registry = _rebase_stale_soi_taxable_interest_distributions(
         registry,
         materialized_facts,
@@ -864,6 +875,1027 @@ def _derived_chip_enrollment_metadata(
     if level:
         metadata["ledger_geography_level"] = level
     return metadata
+
+
+_CMS_ACA_AVERAGE_MONTHLY_APTC_MEASURE = "average_monthly_aptc"
+_SOI_PTC_MEASURE_IDS = frozenset(
+    {"premium_tax_credit_amount", "premium_tax_credit_returns"}
+)
+_US_51_STATE_FIPS = frozenset(US_STATE_FIPS_TO_POSTAL)
+
+
+def _cms_aca_record_set_id(source_record_id: str, layout_record_set_id: str) -> str:
+    if layout_record_set_id:
+        return layout_record_set_id
+    parts = source_record_id.rsplit(".", 2)
+    return parts[0] if len(parts) == 3 else source_record_id
+
+
+def _parse_source_period_year(value: object) -> int | None:
+    is_parsed, encoded, _ = _period_key_from_value(value)
+    if not is_parsed:
+        return None
+    year = encoded // 100
+    return year if 1000 <= year <= 9999 else None
+
+
+_CMS_ACA_NATIONAL_GEOGRAPHY_DIMENSIONS = frozenset(
+    {
+        "state",
+        "state_abrvtn",
+        "geography",
+        "jurisdiction",
+        "area",
+        "country",
+        "nation",
+    }
+)
+_CMS_ACA_NATIONAL_TOTAL_GROUPBY_VALUES = frozenset(
+    {"us", "all", "total", "national", "united_states"}
+)
+
+
+def _is_national_geography_groupby(dim_id: str, value_id: str) -> bool:
+    leaf = dim_id.strip().lower().rsplit(".", 1)[-1]
+    return (
+        leaf in _CMS_ACA_NATIONAL_GEOGRAPHY_DIMENSIONS
+        and value_id.strip().lower() in _CMS_ACA_NATIONAL_TOTAL_GROUPBY_VALUES
+    )
+
+
+def _direct_country_cms_aca_slice_filters(
+    spec: TargetSpec,
+) -> tuple[tuple[str, str], ...]:
+    """Return any non-geographic dimension/constraint/layout slices on a direct
+    country CMS ACA spec.
+
+    A genuine national total row carries no ``ledger_filter_*`` keys, no
+    universe constraints, and either no layout group-by dimension or only a
+    geography/state total sentinel (e.g. ``cms_aca.state_abrvtn == "us"``).
+    """
+    filters: list[tuple[str, str]] = [
+        (k, str(v))
+        for k, v in spec.metadata.items()
+        if k.startswith("ledger_filter_") or k == "ledger_universe_constraint_count"
+    ]
+    groupby_dim = spec.metadata.get("ledger_layout_groupby_dimension", "").strip()
+    groupby_val = spec.metadata.get("ledger_layout_groupby_value_id", "").strip()
+    if groupby_dim and not _is_national_geography_groupby(groupby_dim, groupby_val):
+        filters.append((f"layout_groupby:{groupby_dim}", groupby_val))
+    if spec.hierarchy is not None:
+        for dim in spec.hierarchy.dimensions:
+            if not _is_national_geography_groupby(dim.id, dim.value_id):
+                filters.append((f"hierarchy_dimension:{dim.id}", dim.value_id))
+    return tuple(sorted(set(filters)))
+
+
+def _canonical_cms_period_key(
+    value: object,
+    *,
+    declared_type: str = "",
+) -> tuple[int, int, str]:
+    """Normalize equivalent CMS period spellings to one comparable/hashable key.
+
+    Passes ``declared_type`` (``period.type`` / ``ledger_period_type``) into
+    Ledger's type-aware ``_normalize_period_value`` so typed spellings such as
+    ``month`` + ``"2024-25"`` (invalid month 25) or ``month`` + ``"2011-12"``
+    vs ``calendar_year`` + ``"2011-12"`` are never conflated. Equivalent scalar
+    spellings (e.g. ``2024``, ``"2024"``, ``"cy2024"``,
+    ``"calendar_year_2024"``) collapse to ``(1, encoded, "")`` while annual
+    ranges (e.g. ``"2024-25"``) retain their explicit end year so a range does
+    not collide with a scalar year. Unparseable or malformed typed labels keep
+    ``(0, 0, raw_tag)`` so distinct opaque/malformed labels do not collide.
+    """
+    normalized_type = declared_type.strip().lower()
+    (is_parsed, encoded, label), type_hint, range_end, malformed = (
+        _normalize_period_value(value, declared_type=normalized_type)
+    )
+    if is_parsed and normalized_type and type_hint and type_hint != normalized_type:
+        is_parsed = False
+        malformed = True
+    if is_parsed and not malformed:
+        return (1, encoded, f"range:{range_end}" if range_end is not None else "")
+    raw_tag = f"{normalized_type}:{label}" if normalized_type else label
+    return (0, 0, raw_tag)
+
+
+def _cms_period_key(fact: object) -> tuple[int, int, str]:
+    value = _period_value(fact)
+    label = "" if value is None else str(value)
+    is_parsed, encoded, _ = _canonical_cms_period_key(
+        value,
+        declared_type=_str_at(fact, "period", "type"),
+    )
+    return (1, encoded, label) if is_parsed else (0, 0, label)
+
+
+def _canonical_cms_period_key_token(
+    value: object,
+    *,
+    declared_type: str = "",
+) -> str:
+    """String token for ``_canonical_cms_period_key`` inside ``tuple[str, ...]`` keys."""
+    is_parsed, encoded, suffix = _canonical_cms_period_key(
+        value,
+        declared_type=declared_type,
+    )
+    if is_parsed:
+        return f"parsed:{encoded}:{suffix}" if suffix else f"parsed:{encoded}"
+    return f"raw:{suffix}"
+
+
+def _year_from_canonical_cms_period_key(
+    period_key: tuple[int, int, str],
+) -> int | None:
+    is_parsed, encoded, suffix = period_key
+    if not is_parsed or suffix:
+        return None
+    year = encoded // 100
+    return year if 1000 <= year <= 9999 else None
+
+
+def _derived_cms_aca_hierarchy(
+    template_spec: TargetSpec,
+    *,
+    category_suffix: str | None,
+    category_label: str | None,
+    target_name: str,
+    target_label: str,
+    national: bool,
+) -> CalibrationHierarchy:
+    hierarchy = template_spec.hierarchy
+    if hierarchy is None:
+        raise ValueError(
+            f"CMS ACA source target {template_spec.name!r} has no hierarchy for "
+            f"derived target {target_name!r}."
+        )
+    geography = (
+        HierarchyGeography("0100000US", "United States", "country")
+        if national
+        else hierarchy.geography
+    )
+    category = (
+        hierarchy.category
+        if category_suffix is None
+        else HierarchyCategory(
+            f"{hierarchy.provider.id}.{category_suffix}",
+            category_label or category_suffix,
+            hierarchy.provider.id,
+        )
+    )
+    return CalibrationHierarchy(
+        provider=hierarchy.provider,
+        category=category,
+        geography=geography,
+        dimensions=() if national else hierarchy.dimensions,
+        target=HierarchyNode(target_name, target_label),
+    )
+
+
+def _cms_aca_average_monthly_aptc_by_key(
+    facts: Iterable[object],
+    *,
+    target_period_key: tuple[int, int, str],
+) -> dict[tuple[str, tuple[int, int, str], str], tuple[float, str]]:
+    """Parse observed monthly USD ``average_monthly_aptc`` state facts strictly.
+
+    Missing (``None``) observations are skipped as incomplete pairs rather than
+    coerced to zero; non-null malformed, boolean, non-finite, negative,
+    non-USD, or non-mean operands fail loudly. Genuine ``0.0`` values remain
+    valid.
+    """
+    avg_monthly_by_key: dict[
+        tuple[str, tuple[int, int, str], str], tuple[float, str]
+    ] = {}
+    for fact in facts:
+        if (
+            _source_name(fact) != "cms_aca"
+            or _measure_id(fact) != _CMS_ACA_AVERAGE_MONTHLY_APTC_MEASURE
+            or _geography_level(fact) != "state"
+        ):
+            continue
+        canonical_period = _canonical_cms_period_key(
+            _period_value(fact),
+            declared_type=_str_at(fact, "period", "type"),
+        )
+        if not canonical_period[0] or not _not_after_target_period(
+            (canonical_period[0], canonical_period[1], ""),
+            target_period_key,
+        ):
+            continue
+        state_fips = _state_fips(fact)
+        source_record_id = _source_record_id(fact)
+        if not state_fips or not source_record_id:
+            continue
+        assertion = _str_at(fact, "assertion").strip().lower()
+        if assertion and assertion != "observation":
+            continue
+        raw_value = _at(fact, "value")
+        if raw_value is None:
+            continue
+        unit = _str_at(fact, "observed_measure", "unit").strip().lower()
+        if unit != "usd":
+            raise ValueError(
+                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must have "
+                f"USD unit, got {unit!r}."
+            )
+        aggregation_method = _str_at(fact, "aggregation", "method").strip().lower()
+        if aggregation_method not in {"mean", "average"}:
+            raise ValueError(
+                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must have "
+                f"mean/average aggregation method, got {aggregation_method!r}."
+            )
+        if isinstance(raw_value, bool):
+            raise ValueError(
+                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must be "
+                f"a numeric USD amount, got boolean {raw_value!r}."
+            )
+        avg_value = _parsed_value_or_none(fact)
+        if avg_value is None or not math.isfinite(avg_value) or avg_value < 0.0:
+            raise ValueError(
+                f"CMS ACA average_monthly_aptc fact {source_record_id!r} must be "
+                f"finite and non-negative, got {raw_value!r}."
+            )
+        record_set_id = _cms_aca_record_set_id(
+            source_record_id,
+            _str_at(fact, "layout", "record_set_id"),
+        )
+        key = (
+            record_set_id,
+            canonical_period,
+            state_fips,
+        )
+        if key in avg_monthly_by_key and not math.isclose(
+            avg_monthly_by_key[key][0], avg_value, rel_tol=1e-12, abs_tol=1e-12
+        ):
+            raise ValueError(
+                f"Conflicting CMS ACA average_monthly_aptc facts for {key!r}: "
+                f"{avg_monthly_by_key[key][1]!r} vs {source_record_id!r}."
+            )
+        avg_monthly_by_key[key] = (float(avg_value), source_record_id)
+    return avg_monthly_by_key
+
+
+def _is_canonical_cms_state_marketplace_record_set(
+    record_set_id: str,
+    period: str | tuple[int, int, str],
+) -> bool:
+    year = (
+        _year_from_canonical_cms_period_key(period)
+        if isinstance(period, tuple)
+        else _parse_source_period_year(period)
+    )
+    return year is not None and record_set_id == f"cms_aca.oep{year}.state_marketplace"
+
+
+def _with_one_cms_aca_aptc_cohort(
+    selected: tuple[tuple[str, LedgerTargetReference], ...],
+    facts: tuple[object, ...],
+    *,
+    target_period: int | str,
+) -> tuple[tuple[str, LedgerTargetReference], ...]:
+    """Keep one coherent CMS ACA vintage across all ``cms_aca`` rows and one
+    ``(record_set_id, canonical_period)`` cohort for state ``aptc_recipients``.
+
+    Filtering all ``cms_aca`` rows (APTC recipients, Bronze, marketplace
+    enrollment) to the latest eligible CMS ACA period prevents an older
+    vintage (e.g. ``cms_aca.oep2023`` Bronze rows) from surviving beside a
+    partial newer vintage and tripping release target parity. Within that
+    vintage, state ``aptc_recipients`` select one cohort preferring complete
+    51-state paired cohorts, most paired states, and the canonical
+    ``cms_aca.oep{year}.state_marketplace`` record set.
+    """
+    fact_by_srid = {srid: fact for fact in facts if (srid := _source_record_id(fact))}
+
+    def _ref_canonical_period(
+        source_record_id: str, reference: LedgerTargetReference
+    ) -> tuple[int, int, str]:
+        fact = fact_by_srid.get(source_record_id)
+        declared_type = _str_at(fact, "period", "type") if fact is not None else ""
+        return _canonical_cms_period_key(
+            reference.metadata.get("source_period"),
+            declared_type=declared_type,
+        )
+
+    cms_period_keys = [
+        _ref_canonical_period(source_record_id, reference)[:2]
+        for source_record_id, reference in selected
+        if reference.family == "cms_aca" and reference.metadata.get("source_period")
+    ]
+    if not cms_period_keys:
+        return selected
+
+    winning_cms_period = max(cms_period_keys)
+
+    def _keep_in_vintage(
+        source_record_id: str, reference: LedgerTargetReference
+    ) -> bool:
+        if reference.family != "cms_aca" or not reference.metadata.get("source_period"):
+            return True
+        period_key = _ref_canonical_period(source_record_id, reference)
+        if period_key[:2] == winning_cms_period:
+            return True
+        # Preserve direct country aptc_recipients rows whose period is
+        # unparseable (e.g. "oep-unknown") so downstream reconciliation fails
+        # loudly rather than silently dropping a malformed country control.
+        fact = fact_by_srid.get(source_record_id)
+        if (
+            not period_key[0]
+            and reference.metadata.get("target_role") == "aca_ptc_recipients"
+            and fact is not None
+            and _geography_level(fact) == "country"
+        ):
+            return True
+        return False
+
+    vintage_filtered = tuple(
+        (source_record_id, reference)
+        for source_record_id, reference in selected
+        if _keep_in_vintage(source_record_id, reference)
+    )
+
+    cohorts: dict[
+        tuple[str, tuple[int, int, str]],
+        dict[str, list[tuple[str, LedgerTargetReference]]],
+    ] = {}
+    for source_record_id, reference in vintage_filtered:
+        if (
+            reference.family != "cms_aca"
+            or reference.metadata.get("target_role") != "aca_ptc_recipients"
+        ):
+            continue
+        state_fips = reference.metadata.get("state_fips", "")
+        source_period = reference.metadata.get("source_period", "")
+        if not state_fips or not source_period:
+            continue
+        fact = fact_by_srid.get(source_record_id)
+        record_set_id = _cms_aca_record_set_id(
+            source_record_id,
+            _str_at(fact, "layout", "record_set_id") if fact is not None else "",
+        )
+        canonical_period = _ref_canonical_period(source_record_id, reference)
+        cohorts.setdefault((record_set_id, canonical_period), {}).setdefault(
+            state_fips, []
+        ).append((source_record_id, reference))
+
+    if len(cohorts) <= 1:
+        return vintage_filtered
+
+    target_period_key = _period_key_from_value(target_period)
+    avg_monthly_by_key = _cms_aca_average_monthly_aptc_by_key(
+        facts,
+        target_period_key=target_period_key,
+    )
+
+    def _cohort_rank(
+        item: tuple[tuple[str, tuple[int, int, str]], dict[str, list]],
+    ) -> tuple:
+        (record_set_id, canonical_period), states = item
+        state_set = set(states)
+        paired_states = {
+            fips
+            for fips in state_set
+            if (record_set_id, canonical_period, fips) in avg_monthly_by_key
+        }
+        return (
+            canonical_period[:2],
+            paired_states == _US_51_STATE_FIPS,
+            len(paired_states),
+            state_set == _US_51_STATE_FIPS,
+            len(state_set),
+            _is_canonical_cms_state_marketplace_record_set(
+                record_set_id, canonical_period
+            ),
+            record_set_id,
+        )
+
+    winning_cohort = max(cohorts.items(), key=_cohort_rank)[0]
+    kept: list[tuple[str, LedgerTargetReference]] = []
+    for source_record_id, reference in vintage_filtered:
+        if (
+            reference.family == "cms_aca"
+            and reference.metadata.get("target_role") == "aca_ptc_recipients"
+            and reference.metadata.get("state_fips")
+            and reference.metadata.get("source_period")
+        ):
+            fact = fact_by_srid.get(source_record_id)
+            record_set_id = _cms_aca_record_set_id(
+                source_record_id,
+                _str_at(fact, "layout", "record_set_id") if fact is not None else "",
+            )
+            if (
+                record_set_id,
+                _ref_canonical_period(source_record_id, reference),
+            ) != winning_cohort:
+                continue
+        kept.append((source_record_id, reference))
+    return tuple(kept)
+
+
+def _with_derived_cms_aca_aptc_targets(
+    registry: TargetRegistry,
+    facts: tuple[object, ...],
+    *,
+    target_period: int | str,
+) -> TargetRegistry:
+    """Derive CMS OEP annualized APTC outlays and national rollups (d3800).
+
+    The pinned CMS Marketplace OEP state-level feed carries both
+    ``aptc_recipients`` (``APTC_Cnsmr``) and ``average_monthly_aptc``
+    (``APTC_Cnsmr_Avg_APTC``) for all 50 states plus DC. Multiplying
+    ``aptc_recipients * average_monthly_aptc * 12`` gives state and national
+    annualized APTC outlays on the exact same CMS OEP period and population as
+    the state APTC recipient targets, replacing stale TY2022 IRS SOI PTC levels
+    (which predate the 2023-2024 +62.5% enrollment expansion; microcosm#168/#232).
+
+    If a feed also carries direct country-level ``cms_aca`` ``aptc_recipients``
+    facts, they are validated unconditionally (``count`` unit, finite
+    non-negative value, US country geography) and reconciled against any
+    complete 51-state cohort: conflicting values or mismatched periods fail
+    loudly, while matching direct country facts reconcile cleanly into one
+    canonical national target without duplicate counts (microcosm#1906).
+    """
+    specs = list(registry.specs)
+    # Validate count unit and finite non-negative value on EVERY compiled CMS ACA
+    # aptc_recipients target before derivation (including direct country facts
+    # and unpaired state rows without average_monthly_aptc) so malformed or
+    # mislabeled USD facts can never compile into people-count targets.
+    for spec in specs:
+        if (
+            spec.family == "cms_aca"
+            and spec.metadata.get("target_role") == "aca_ptc_recipients"
+        ):
+            aptc_unit = (
+                str(spec.metadata.get("ledger_measure_unit", "")).strip().lower()
+            )
+            if aptc_unit != "count":
+                raise ValueError(
+                    f"CMS ACA aptc_recipients target {spec.name!r} must have "
+                    f"'count' unit, got {aptc_unit!r}."
+                )
+            recipients_value = float(spec.value)
+            if not math.isfinite(recipients_value) or recipients_value < 0.0:
+                raise ValueError(
+                    f"CMS ACA aptc_recipients target {spec.name!r} must be "
+                    f"finite and non-negative, got {recipients_value!r}."
+                )
+
+    direct_country_recipients_specs = [
+        spec
+        for spec in specs
+        if spec.family == "cms_aca"
+        and spec.metadata.get("target_role") == "aca_ptc_recipients"
+        and spec.metadata.get("ledger_geography_level") == "country"
+    ]
+    if len(direct_country_recipients_specs) > 1:
+        first_spec = direct_country_recipients_specs[0]
+        first_period = _canonical_cms_period_key(
+            first_spec.metadata.get("source_period", ""),
+            declared_type=first_spec.metadata.get("ledger_period_type", ""),
+        )
+        first_geo_id = first_spec.metadata.get("ledger_geography_id", "")
+        first_filters = _direct_country_cms_aca_slice_filters(first_spec)
+        first_value = float(first_spec.value)
+        for other_spec in direct_country_recipients_specs[1:]:
+            other_period = _canonical_cms_period_key(
+                other_spec.metadata.get("source_period", ""),
+                declared_type=other_spec.metadata.get("ledger_period_type", ""),
+            )
+            other_geo_id = other_spec.metadata.get("ledger_geography_id", "")
+            other_filters = _direct_country_cms_aca_slice_filters(other_spec)
+            other_value = float(other_spec.value)
+            if (
+                other_period != first_period
+                or other_geo_id != first_geo_id
+                or other_filters != first_filters
+                or not math.isclose(
+                    other_value, first_value, rel_tol=1e-12, abs_tol=1e-12
+                )
+            ):
+                raise ValueError(
+                    "Conflicting direct country CMS ACA aptc_recipients targets: "
+                    f"{first_spec.name!r} (value={first_value!r}, "
+                    f"period={first_spec.metadata.get('source_period', '')!r}) vs "
+                    f"{other_spec.name!r} (value={other_value!r}, "
+                    f"period={other_spec.metadata.get('source_period', '')!r})."
+                )
+
+    target_period_key = _period_key_from_value(target_period)
+    target_canonical_period = _canonical_cms_period_key(target_period)
+    avg_monthly_by_key = _cms_aca_average_monthly_aptc_by_key(
+        facts,
+        target_period_key=target_period_key,
+    )
+
+    aptc_specs_by_group: dict[
+        tuple[str, tuple[int, int, str]], dict[str, TargetSpec]
+    ] = {}
+    for spec in specs:
+        if (
+            spec.family != "cms_aca"
+            or spec.metadata.get("target_role") != "aca_ptc_recipients"
+            or spec.metadata.get("ledger_geography_level") != "state"
+        ):
+            continue
+        state_fips = spec.metadata.get("state_fips", "")
+        source_period = spec.metadata.get("source_period", "")
+        if not state_fips or not source_period:
+            continue
+        source_record_id = spec.metadata.get("ledger_source_record_id", spec.name)
+        record_set_id = _cms_aca_record_set_id(
+            source_record_id,
+            spec.metadata.get("ledger_layout_record_set_id", ""),
+        )
+        canonical_period = _canonical_cms_period_key(
+            source_period,
+            declared_type=spec.metadata.get("ledger_period_type", ""),
+        )
+        aptc_specs_by_group.setdefault((record_set_id, canonical_period), {})[
+            state_fips
+        ] = spec
+
+    # Reconcile any direct country aptc_recipients facts against complete
+    # 51-state cohorts even when average_monthly_aptc is absent or partial.
+    if direct_country_recipients_specs:
+        for (record_set_id, canonical_period), state_specs in sorted(
+            aptc_specs_by_group.items()
+        ):
+            if set(state_specs) != _US_51_STATE_FIPS:
+                continue
+            state_sum_recipients = float(
+                sum(float(s.value) for s in state_specs.values())
+            )
+            for direct_spec in direct_country_recipients_specs:
+                direct_period_raw = direct_spec.metadata.get("source_period", "")
+                direct_canonical_period = _canonical_cms_period_key(
+                    direct_period_raw,
+                    declared_type=direct_spec.metadata.get("ledger_period_type", ""),
+                )
+                if direct_canonical_period != canonical_period:
+                    raise ValueError(
+                        f"Direct country CMS ACA aptc_recipients target "
+                        f"{direct_spec.name!r} (period={direct_period_raw!r}) "
+                        f"has a different period from the 51-state cohort for "
+                        f"{record_set_id!r}."
+                    )
+                direct_geo_id = direct_spec.metadata.get("ledger_geography_id", "")
+                if direct_geo_id and direct_geo_id != "0100000US":
+                    raise ValueError(
+                        f"Direct country CMS ACA aptc_recipients target "
+                        f"{direct_spec.name!r} must target US geography "
+                        f"'0100000US', got {direct_geo_id!r}."
+                    )
+                if _direct_country_cms_aca_slice_filters(direct_spec):
+                    raise ValueError(
+                        f"Direct country CMS ACA aptc_recipients target "
+                        f"{direct_spec.name!r} carries dimension/universe "
+                        f"filters and cannot reconcile with the unfiltered "
+                        f"51-state rollup for {record_set_id!r}."
+                    )
+                direct_value = float(direct_spec.value)
+                if not math.isclose(
+                    direct_value,
+                    state_sum_recipients,
+                    rel_tol=1e-12,
+                    abs_tol=1e-12,
+                ):
+                    raise ValueError(
+                        f"Conflicting direct country CMS ACA aptc_recipients "
+                        f"target {direct_spec.name!r} (value={direct_value!r}, "
+                        f"period={direct_period_raw!r}) disagrees with the "
+                        f"51-state sum {state_sum_recipients!r} for "
+                        f"{record_set_id!r}."
+                    )
+
+    specs_by_name = {spec.name: spec for spec in specs}
+    existing_names = set(specs_by_name)
+    retired_direct_country_names: set[str] = set()
+    reconciled_direct_audit_by_kept_name: dict[str, str] = {}
+    reconciled_canonical_national_rollup = False
+    added = False
+
+    for (record_set_id, canonical_period), state_specs in sorted(
+        aptc_specs_by_group.items()
+    ):
+        state_outlays: dict[str, float] = {}
+        state_recipients: dict[str, float] = {}
+        template_spec: TargetSpec | None = None
+
+        if avg_monthly_by_key:
+            for state_fips, aptc_spec in sorted(state_specs.items()):
+                avg_entry = avg_monthly_by_key.get(
+                    (record_set_id, canonical_period, state_fips)
+                )
+                if avg_entry is None:
+                    continue
+                avg_monthly_value, avg_srid = avg_entry
+                recipients_value = float(aptc_spec.value)
+                annualized_value = recipients_value * avg_monthly_value * 12.0
+                aptc_srid = aptc_spec.metadata.get(
+                    "ledger_source_record_id", aptc_spec.name
+                )
+                state_source_period = aptc_spec.metadata.get("source_period", "")
+                state_outlays_name = (
+                    aptc_srid[: -len(".aptc_recipients")] + ".annualized_aptc_outlays"
+                    if aptc_srid.endswith(".aptc_recipients")
+                    else f"{aptc_srid}.annualized_aptc_outlays"
+                )
+                state_outlays[state_fips] = annualized_value
+                state_recipients[state_fips] = recipients_value
+                if template_spec is None:
+                    template_spec = aptc_spec
+
+                if state_outlays_name in existing_names:
+                    existing_state_outlays = specs_by_name.get(state_outlays_name)
+                    if existing_state_outlays is not None and not math.isclose(
+                        float(existing_state_outlays.value),
+                        annualized_value,
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    ):
+                        raise ValueError(
+                            f"Existing target {state_outlays_name!r} "
+                            f"(value={existing_state_outlays.value!r}) conflicts "
+                            f"with derived state annualized APTC outlays "
+                            f"{annualized_value!r}."
+                        )
+                    continue
+                existing_names.add(state_outlays_name)
+                added = True
+                state_outlays_spec = TargetSpec(
+                    name=state_outlays_name,
+                    entity=aptc_spec.entity,
+                    measure=state_outlays_name,
+                    value=annualized_value,
+                    period=aptc_spec.period,
+                    source=(
+                        "Derived from CMS Marketplace OEP APTC recipients times "
+                        "average monthly APTC times 12"
+                    ),
+                    family="cms_aca",
+                    metadata={
+                        "materializer": "policyengine_variable",
+                        "measure_mode": "sum",
+                        "source_measure_id": "derived_annualized_aptc_outlays",
+                        "source_period": state_source_period,
+                        "target_period": str(target_period),
+                        "target_role": "aca_spending",
+                        "base_variable": "assigned_aca_ptc",
+                        "state_fips": state_fips,
+                        "ledger_source_record_id": state_outlays_name,
+                        "ledger_geography_level": "state",
+                        "ledger_geography_id": aptc_spec.metadata.get(
+                            "ledger_geography_id", f"0400000US{state_fips}"
+                        ),
+                        "ledger_measure_unit": "usd",
+                        "derived_operation": (
+                            "aptc_recipients_times_average_monthly_aptc_times_12"
+                        ),
+                        "derived_source_record_ids": f"{aptc_srid},{avg_srid}",
+                    },
+                    hierarchy=_derived_cms_aca_hierarchy(
+                        aptc_spec,
+                        category_suffix="annualized_aptc_outlays",
+                        category_label="Annualized APTC outlays",
+                        target_name=state_outlays_name,
+                        target_label="Annualized APTC outlays",
+                        national=False,
+                    ),
+                )
+                specs.append(state_outlays_spec)
+                specs_by_name[state_outlays_name] = state_outlays_spec
+
+        is_canonical_target_51_state_cohort = (
+            set(state_specs) == _US_51_STATE_FIPS
+            and canonical_period == target_canonical_period
+            and _is_canonical_cms_state_marketplace_record_set(
+                record_set_id, canonical_period
+            )
+        )
+        is_complete_paired_canonical_cohort = (
+            is_canonical_target_51_state_cohort
+            and template_spec is not None
+            and set(state_outlays) == _US_51_STATE_FIPS
+            and set(state_recipients) == _US_51_STATE_FIPS
+        )
+        should_canonicalize_direct_country = (
+            is_canonical_target_51_state_cohort
+            and bool(direct_country_recipients_specs)
+        )
+
+        # Only emit national rollups (which supersede national TY2022 SOI PTC
+        # critical targets) when the complete 51-state paired cohort is the
+        # canonical ``cms_aca.oep{year}.state_marketplace`` record set matching
+        # ``target_period``; non-canonical or prior-year cohorts keep state
+        # controls coherent without creating conflicting national spending
+        # targets or dropping the TY2022 SOI critical targets required by
+        # ``us_critical_targets.py``. When direct country aptc_recipients facts
+        # already accompany a canonical 51-state target-period cohort (even
+        # without complete monthly spending averages), canonicalize them onto
+        # the canonical national name so critical-target matching stays intact.
+        if is_complete_paired_canonical_cohort or should_canonicalize_direct_country:
+            rollup_template = template_spec or state_specs[min(state_specs)]
+            unique_state_periods = {
+                spec.metadata.get("source_period", "")
+                for spec in state_specs.values()
+                if spec.metadata.get("source_period")
+            }
+            if len(unique_state_periods) == 1:
+                rollup_source_period = next(iter(unique_state_periods))
+            elif (
+                canonical_period[0]
+                and not canonical_period[2]
+                and canonical_period[1] % 100 == 99
+            ):
+                rollup_source_period = str(canonical_period[1] // 100)
+            else:
+                rollup_source_period = rollup_template.metadata.get("source_period", "")
+
+            if is_complete_paired_canonical_cohort:
+                nat_outlays_name = f"{record_set_id}.us.annualized_aptc_outlays"
+                rollup_outlays = float(sum(state_outlays.values()))
+                if nat_outlays_name in existing_names:
+                    existing_nat_outlays = specs_by_name.get(nat_outlays_name)
+                    if existing_nat_outlays is not None and not math.isclose(
+                        float(existing_nat_outlays.value),
+                        rollup_outlays,
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    ):
+                        raise ValueError(
+                            f"Existing target {nat_outlays_name!r} "
+                            f"(value={existing_nat_outlays.value!r}) conflicts "
+                            f"with derived national annualized APTC outlays "
+                            f"{rollup_outlays!r}."
+                        )
+                else:
+                    existing_names.add(nat_outlays_name)
+                    added = True
+                    nat_outlays_spec = TargetSpec(
+                        name=nat_outlays_name,
+                        entity=rollup_template.entity,
+                        measure=nat_outlays_name,
+                        value=rollup_outlays,
+                        period=rollup_template.period,
+                        source=(
+                            "Derived from 51-jurisdiction sum of CMS Marketplace "
+                            "OEP APTC recipients times average monthly APTC times 12"
+                        ),
+                        family="cms_aca",
+                        metadata={
+                            "materializer": "policyengine_variable",
+                            "measure_mode": "sum",
+                            "source_measure_id": "derived_annualized_aptc_outlays",
+                            "source_period": rollup_source_period,
+                            "target_period": str(target_period),
+                            "target_role": "aca_spending",
+                            "base_variable": "assigned_aca_ptc",
+                            "geography_scope": "national",
+                            "ledger_source_record_id": nat_outlays_name,
+                            "ledger_geography_level": "country",
+                            "ledger_geography_id": "0100000US",
+                            "ledger_measure_unit": "usd",
+                            "derived_operation": (
+                                "sum_51_states_aptc_recipients_times_"
+                                "average_monthly_aptc_times_12"
+                            ),
+                            "derived_state_count": "51",
+                        },
+                        hierarchy=_derived_cms_aca_hierarchy(
+                            rollup_template,
+                            category_suffix="annualized_aptc_outlays",
+                            category_label="Annualized APTC outlays",
+                            target_name=nat_outlays_name,
+                            target_label="Annualized APTC outlays",
+                            national=True,
+                        ),
+                    )
+                    specs.append(nat_outlays_spec)
+                    specs_by_name[nat_outlays_name] = nat_outlays_spec
+
+            nat_recipients_name = f"{record_set_id}.us.aptc_recipients"
+            rollup_recipients = float(sum(float(s.value) for s in state_specs.values()))
+            direct_country_names = {
+                spec.name for spec in direct_country_recipients_specs
+            }
+            if (
+                nat_recipients_name in existing_names
+                and nat_recipients_name not in direct_country_names
+            ):
+                raise ValueError(
+                    f"Existing target {nat_recipients_name!r} collides with "
+                    f"derived CMS ACA national aptc_recipients rollup for "
+                    f"{record_set_id!r}."
+                )
+            non_canonical_direct_names = sorted(
+                spec.name
+                for spec in direct_country_recipients_specs
+                if spec.name != nat_recipients_name
+            )
+            retired_direct_country_names.update(non_canonical_direct_names)
+            reconciled_canonical_national_rollup = True
+            if nat_recipients_name in existing_names:
+                if non_canonical_direct_names:
+                    reconciled_direct_audit_by_kept_name[nat_recipients_name] = (
+                        ",".join(non_canonical_direct_names)
+                    )
+            else:
+                existing_names.add(nat_recipients_name)
+                added = True
+                nat_recipients_metadata = {
+                    "materializer": "policyengine_variable",
+                    "measure_mode": "indicator_sum",
+                    "indicator_map_to": "person",
+                    "indicator_filter_variable": "is_aca_ptc_eligible",
+                    "source_measure_id": "derived_aptc_recipients",
+                    "source_period": rollup_source_period,
+                    "target_period": str(target_period),
+                    "target_role": "aca_ptc_recipients",
+                    "base_variable": "assigned_aca_ptc",
+                    "geography_scope": "national",
+                    "ledger_source_record_id": nat_recipients_name,
+                    "ledger_geography_level": "country",
+                    "ledger_geography_id": "0100000US",
+                    "ledger_measure_unit": "count",
+                    "derived_operation": "sum_51_states_aptc_recipients",
+                    "derived_state_count": "51",
+                }
+                if non_canonical_direct_names:
+                    nat_recipients_metadata["reconciled_direct_source_record_ids"] = (
+                        ",".join(non_canonical_direct_names)
+                    )
+                nat_recipients_spec = TargetSpec(
+                    name=nat_recipients_name,
+                    entity=rollup_template.entity,
+                    measure=nat_recipients_name,
+                    value=rollup_recipients,
+                    period=rollup_template.period,
+                    source=(
+                        "Derived from 51-jurisdiction sum of CMS Marketplace "
+                        "OEP APTC recipients"
+                    ),
+                    family="cms_aca",
+                    metadata=nat_recipients_metadata,
+                    hierarchy=_derived_cms_aca_hierarchy(
+                        rollup_template,
+                        category_suffix=None,
+                        category_label=None,
+                        target_name=nat_recipients_name,
+                        target_label="APTC recipients",
+                        national=True,
+                    ),
+                )
+                specs.append(nat_recipients_spec)
+                specs_by_name[nat_recipients_name] = nat_recipients_spec
+
+    if (
+        not reconciled_canonical_national_rollup
+        and len(direct_country_recipients_specs) > 1
+    ):
+        # Multiple agreeing direct country aptc_recipients facts with no
+        # canonical 51-state rollup: retain one deterministically (preferring
+        # the canonical state_marketplace national name if present).
+        def _direct_country_rank(spec: TargetSpec) -> tuple[bool, str]:
+            year = _parse_source_period_year(spec.metadata.get("source_period"))
+            is_canonical_name = (
+                year is not None
+                and spec.name
+                == f"cms_aca.oep{year}.state_marketplace.us.aptc_recipients"
+            )
+            return (not is_canonical_name, spec.name)
+
+        kept_direct = min(direct_country_recipients_specs, key=_direct_country_rank)
+        retired_names = sorted(
+            spec.name
+            for spec in direct_country_recipients_specs
+            if spec.name != kept_direct.name
+        )
+        retired_direct_country_names.update(retired_names)
+        if retired_names:
+            reconciled_direct_audit_by_kept_name[kept_direct.name] = ",".join(
+                retired_names
+            )
+
+    if retired_direct_country_names or reconciled_direct_audit_by_kept_name:
+        updated_specs: list[TargetSpec] = []
+        for spec in specs:
+            if spec.name in retired_direct_country_names:
+                continue
+            audit_ids = reconciled_direct_audit_by_kept_name.get(spec.name)
+            if audit_ids:
+                spec = replace(
+                    spec,
+                    metadata={
+                        **dict(spec.metadata),
+                        "reconciled_direct_source_record_ids": audit_ids,
+                    },
+                )
+            updated_specs.append(spec)
+        specs = updated_specs
+        added = True
+
+    if not added:
+        return registry
+    return TargetRegistry(specs, country=registry.country)
+
+
+def _without_stale_soi_ptc_targets_superseded_by_cms_aca(
+    registry: TargetRegistry,
+) -> TargetRegistry:
+    """Drop stale prior-year IRS SOI PTC targets only where newer CMS ACA
+    targets supply a replacement at the same geography (decision d3800).
+
+    - State SOI ``premium_tax_credit_amount`` is dropped for state ``s`` only
+      when a strictly newer CMS ACA ``aca_spending`` target exists for ``s``.
+    - State SOI ``premium_tax_credit_returns`` is dropped for state ``s`` only
+      when strictly newer CMS ACA ``aca_spending`` and ``aca_ptc_recipients``
+      targets both exist for ``s``.
+    - National SOI PTC amount/returns are dropped only when BOTH national CMS
+      ACA ``aca_spending`` and ``aca_ptc_recipients`` rollups exist at a
+      strictly newer period (i.e. a complete 51-jurisdiction CMS cohort).
+    """
+    cms_state_spending_year: dict[str, int] = {}
+    cms_state_recipients_year: dict[str, int] = {}
+    cms_national_spending_year: int | None = None
+    cms_national_recipients_year: int | None = None
+
+    for spec in registry.specs:
+        if spec.family != "cms_aca":
+            continue
+        year = _parse_source_period_year(spec.metadata.get("source_period"))
+        if year is None:
+            continue
+        role = spec.metadata.get("target_role")
+        level = spec.metadata.get("ledger_geography_level")
+        state_fips = spec.metadata.get("state_fips", "")
+        if role == "aca_spending":
+            if level == "state" and state_fips:
+                prev = cms_state_spending_year.get(state_fips)
+                if prev is None or year > prev:
+                    cms_state_spending_year[state_fips] = year
+            elif (
+                level == "country"
+                and spec.name
+                == f"cms_aca.oep{year}.state_marketplace.us.annualized_aptc_outlays"
+            ):
+                if (
+                    cms_national_spending_year is None
+                    or year > cms_national_spending_year
+                ):
+                    cms_national_spending_year = year
+        elif role == "aca_ptc_recipients":
+            if level == "state" and state_fips:
+                prev = cms_state_recipients_year.get(state_fips)
+                if prev is None or year > prev:
+                    cms_state_recipients_year[state_fips] = year
+            elif (
+                level == "country"
+                and spec.name
+                == f"cms_aca.oep{year}.state_marketplace.us.aptc_recipients"
+            ):
+                if (
+                    cms_national_recipients_year is None
+                    or year > cms_national_recipients_year
+                ):
+                    cms_national_recipients_year = year
+
+    if not cms_state_spending_year and cms_national_spending_year is None:
+        return registry
+
+    national_cms_year = (
+        min(cms_national_spending_year, cms_national_recipients_year)
+        if cms_national_spending_year is not None
+        and cms_national_recipients_year is not None
+        else None
+    )
+
+    def _is_superseded_soi_ptc(spec: TargetSpec) -> bool:
+        if spec.family != "irs_soi":
+            return False
+        measure_id = spec.metadata.get("source_measure_id")
+        if measure_id not in _SOI_PTC_MEASURE_IDS:
+            return False
+        soi_year = _parse_source_period_year(spec.metadata.get("source_period"))
+        if soi_year is None:
+            return False
+        level = spec.metadata.get("ledger_geography_level")
+        if level == "country":
+            return national_cms_year is not None and soi_year < national_cms_year
+        if level == "state":
+            state_fips = spec.metadata.get("state_fips", "")
+            spend_year = cms_state_spending_year.get(state_fips)
+            if spend_year is None:
+                return False
+            if measure_id == "premium_tax_credit_amount":
+                return soi_year < spend_year
+            recip_year = cms_state_recipients_year.get(state_fips)
+            return recip_year is not None and soi_year < min(spend_year, recip_year)
+        return False
+
+    kept = tuple(spec for spec in registry.specs if not _is_superseded_soi_ptc(spec))
+    if len(kept) == len(registry.specs):
+        return registry
+    return TargetRegistry(kept, country=registry.country)
 
 
 def _uprate_cross_period_eitc_decompositions(
@@ -3226,10 +4258,57 @@ def _latest_dynamic_target_references(
                 band_vintages[_source_record_id(fact)] = (
                     _state_agi_band_vintage_from_fact(fact)
                 )
+            elif (
+                reference.family == "cms_aca"
+                and reference.metadata.get("target_role") == "aca_ptc_recipients"
+                and reference.metadata.get("state_fips")
+            ):
+                # Keep every eligible (record_set_id, canonical_period) cohort for
+                # CMS ACA state APTC recipients so cohort selection chooses one
+                # coherent vintage across states rather than splitting a complete
+                # cohort, while collapsing equivalent period spellings within a
+                # cohort (microcosm#1906).
+                record_set_id = _cms_aca_record_set_id(
+                    _source_record_id(fact),
+                    _str_at(fact, "layout", "record_set_id"),
+                )
+                key = (
+                    *key,
+                    record_set_id,
+                    _canonical_cms_period_key_token(
+                        _period_value(fact),
+                        declared_type=_str_at(fact, "period", "type"),
+                    ),
+                )
+            elif (
+                reference.family == "cms_aca"
+                and reference.metadata.get("target_role") == "aca_ptc_recipients"
+                and _geography_level(fact) == "country"
+            ):
+                # Keep every eligible direct country CMS ACA aptc_recipients
+                # candidate through latest-vintage selection so reconciliation
+                # compares all competing country rows independent of feed order
+                # (microcosm#1906).
+                source_record_id = _source_record_id(fact)
+                record_set_id = _cms_aca_record_set_id(
+                    source_record_id,
+                    _str_at(fact, "layout", "record_set_id"),
+                )
+                key = (
+                    *key,
+                    record_set_id,
+                    _canonical_cms_period_key_token(
+                        _period_value(fact),
+                        declared_type=_str_at(fact, "period", "type"),
+                    ),
+                    source_record_id,
+                )
             candidates.append(
                 (
                     key,
-                    _period_key(fact),
+                    _cms_period_key(fact)
+                    if reference.family == "cms_aca"
+                    else _period_key(fact),
                     _numeric_value(fact),
                     _source_record_id(fact),
                     reference,
@@ -3273,13 +4352,18 @@ def _latest_dynamic_target_references(
             if source_record_id < current[1]:
                 latest[key] = (period_key, source_record_id, reference)
     _require_one_value_at_the_latest_period(at_latest)
-    return _with_one_state_agi_band_vintage(
+    selected_with_agi_vintage = _with_one_state_agi_band_vintage(
         tuple(
             (source_record_id, reference)
             for _, source_record_id, reference in latest.values()
         ),
         facts,
         band_vintages,
+    )
+    return _with_one_cms_aca_aptc_cohort(
+        selected_with_agi_vintage,
+        facts,
+        target_period=target_period,
     )
 
 
@@ -3682,24 +4766,6 @@ def _is_period_token(value: str) -> bool:
 
 def _period_key(fact: object) -> tuple[int, int, str]:
     return _period_key_from_value(_period_value(fact))
-
-
-def _period_key_from_value(value: object) -> tuple[int, int, str]:
-    label = "" if value is None else str(value)
-    normalized = label.lower().replace("-", "_")
-    for prefix in ("month", "tax_year_", "calendar_year_", "fiscal_year_"):
-        if normalized.startswith(prefix):
-            normalized = normalized[len(prefix) :]
-            break
-    parts = normalized.split("_", maxsplit=1)
-    if len(parts) == 2:
-        year, month = parts
-        if year.isdigit() and month.isdigit():
-            return (1, int(year) * 100 + int(month), label)
-    try:
-        return (1, int(normalized) * 100 + 99, label)
-    except ValueError:
-        return (0, 0, label)
 
 
 def _prefer_candidate(

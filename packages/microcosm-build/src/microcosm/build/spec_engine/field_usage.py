@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 32820
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18204
-EXPECTED_CONFIGURATION_FIELD_COUNT = 51024
+EXPECTED_AUTHORED_FIELD_COUNT = 32832
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18187
+EXPECTED_CONFIGURATION_FIELD_COUNT = 51019
 
 
 class FieldUsageError(AssertionError):
@@ -417,8 +417,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "e1dd7dc5123ab0f39d08ea4939d98dd09a6fdb8e7449a7ca3125fb1ddbd5b4e9",
     ),
     "imputation_producer_graph": (
-        24486,
-        "3eaf79ed1ef14337fa2b585a532d10dfb68dae9a07d9fc9d91b6456633d0e90e",
+        24502,
+        "3178a0146c1979e8bc76c4c43e046b743fe9b8dea37382d698473e33be18f18d",
     ),
     "imputation_transfer_execution": (
         110,
@@ -449,12 +449,12 @@ _PINS: dict[str, tuple[int, str]] = {
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
     "resolved_seed_protocol": (
-        828,
-        "c358fa57ee3bf91f3b25df541cd6e4cf833e49f976a3d57b37006b7f5960b2fc",
+        814,
+        "3edea89ca44c62e2b59e5bd7fee8d42798f65b7e2e96f146047a2cc257222270",
     ),
     "resolved_seed_site_bindings": (
-        277,
-        "368fc19a8f07c4abf38ebcf2fbc4414d33c403c0f1f9881c2d2e3f5d6160feb6",
+        274,
+        "e528f7bb3b4f5768e52c990659e6039043c2dd8e916482f52618b2eaafdac422",
     ),
     "resolved_vintage_authorities": (
         67,
@@ -481,8 +481,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
     "source_stages": (
-        1924,
-        "39a5ecb233601c5a75e710b97b549d3b5a06c780c73db70daa27c40f1aa2c4af",
+        1923,
+        "96f05253aa9472a1c868acd5b71307847f2a461430c4c91a1a6ca4107b088ed6",
     ),
     "spine_assembly_household_mass_shares": (
         2,
@@ -509,8 +509,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
     ),
     "spine_seed_site_bindings": (
-        277,
-        "dfa7ae701f62f7b1f06954798d29cfba3fc53a0be21e1751646d1f5bafd6071f",
+        274,
+        "c6dd19d9771980689b32fad15b4d71aff7f2cfedac0cad178ede83c9e70b3ef2",
     ),
     "spine_support_roles": (
         29,
@@ -526,7 +526,7 @@ _PINS: dict[str, tuple[int, str]] = {
     ),
     "take_up": (
         364,
-        "499f61d37fba43fe1dda622ef0206cd10dba2c85975f6a22640509b9e39739b1",
+        "e1c532e71f9f8e823cd9b7f1c2281a91062eb7ec9807305705fbecb48c307ec1",
     ),
     "target_sets": (
         166,

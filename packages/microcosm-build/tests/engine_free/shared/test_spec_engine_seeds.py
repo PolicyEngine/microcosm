@@ -490,12 +490,43 @@ def test_qrf_multi_regime_chain_has_golden_shared_draw_state() -> None:
     )
 
 
-def test_legacy_v1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
+def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_immutable() -> (
+    None
+):
+    from microcosm.build.spec_engine.seeds import (
+        F0_SEED_PROTOCOLS,
+        LEGACY_V1_1_PROTOCOL,
+        LEGACY_V1_PROTOCOL,
+    )
+
+    assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
+    assert len(LEGACY_V1_PROTOCOL.sites) == 53
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_1_PROTOCOL.sites
+    } == {"source_joint_count_calibration"}
+    # Measured on this tree. The nesting branch (microcosm#1760) changes one
+    # kernel module of the protocol, us_runtime/congressional_district_geography
+    # (the district file's record set at the re-pinned feed, and the D.C. seat
+    # 98 read at seat 00), so the digest is not the one of main, c8ff151e....
+    assert (
+        LEGACY_V1_PROTOCOL.implementation_sha256
+        == "d1539ca3d1ec6f671336f94068d097902ed2b52d5972de8e603d35ddecf7498c"
+    )
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256
+        != LEGACY_V1_PROTOCOL.implementation_sha256
+    )
+
+
+def test_legacy_v1_1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
     """Engine-free tripwire: a byte edit to any seed-kernel module (even a
     formatter pass) moves this digest; the engine lane's coverage check would
     otherwise be the first to notice."""
 
     from microcosm.build.spec_engine.inventory_coverage import EXPECTED_HASHES
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
 
-    assert LEGACY_V1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    )

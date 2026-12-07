@@ -90,26 +90,29 @@ PINNED_REGISTERS = {
 #: Measured again for the shared rule of one target for each calibration cell
 #: (review of microcosm#1791): Table 1.2's TY2023 national return count and
 #: adjusted gross income equal Table 1.1's, so each cell keeps one target.
+#: Measured again after the merge of microcosm#1905: 53 CMS ACA rows come in,
+#: and the 104 stale SOI premium tax credit rows that the newer CMS ACA rows
+#: replace go out (51 targets fewer under each flag set).
 PINNED_COMPILES = {
     "unaged": (
-        28_098,
-        "42651659140f",
-        "a1c496babac72e48e9661f8006b88b3fcd489f171de06568ed158c23cc6a407a",
+        28_047,
+        "9530b7af1eb5",
+        "12fcfc1e0a5fe78873284e89f62537faeea3c3415706ff9f4ca2a9dacb7330ef",
     ),
     "aged": (
-        28_098,
-        "fb7867a482c1",
-        "e2b6df67741d9e87e05235b674b9bb223a91c27c0452d519cb895554290de01c",
+        28_047,
+        "46bf65804c67",
+        "f721a7326196b41c2894d5b262792c01130d1e70e395ff7471ed625ab606da9b",
     ),
     "unaged_student_loans": (
-        28_228,
-        "262f47360ec2",
-        "18c95a9a741808d0a44e1f9e93fde17f3fda7eb687cfcc2d8f43797a67e90b5e",
+        28_177,
+        "7c0a25c93b7d",
+        "b35a83f39f69ae038913c2b868814a84766457f4a45000a36fde9372f09b40d1",
     ),
     "aged_student_loans": (
-        28_228,
-        "c61341d47590",
-        "2deac10fe4afd02b1f345f8b7071535f0d79354eb0368031adb20d72f657a75f",
+        28_177,
+        "04b8ed07a011",
+        "93ed8a4a19091f5396f9fdab0c0981973eb348db93804057a0f9456f7e383a69",
     ),
 }
 COMPILE_FLAGS = {

@@ -2153,9 +2153,10 @@ def _assert_invariants(
         late_authored_output_count,
         len(tolerated_receipts),
     )
-    # (2747, 92, 230, 35, 0, 214) before policyengine-us#9605 retired the two
-    # first/second_home_mortgage_interest outputs and their passthroughs.
-    expected_graph_counts = (2744, 92, 227, 35, 0, 212)
+    # (2744, 92, 227, 35, 0, 212) before primary_puf_qrf bound optional
+    # household.tenure_type and spm_unit.spm_unit_tenure_type for housing-tenure
+    # conditioning (+2 inputs, +2 optional-absence receipts).
+    expected_graph_counts = (2746, 92, 227, 35, 0, 214)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "
