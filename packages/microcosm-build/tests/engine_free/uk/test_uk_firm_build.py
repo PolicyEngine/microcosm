@@ -26,7 +26,10 @@ from microcosm.build.uk_runtime.firm_build import (
     UK_FIRM_TABLE_FILE,
     build_uk_firm_dataset,
 )
-from microcosm.build.uk_runtime.firm_generation import UKFirmGenerationConfig
+from microcosm.build.uk_runtime.firm_generation import (
+    INPUT_FILES,
+    UKFirmGenerationConfig,
+)
 from microcosm.build.uk_runtime.firm_rules import (
     UK_FIRM_RULE_PERIOD_NOTE,
     UKFirmRuleOutputs,
@@ -132,10 +135,20 @@ def test_receipt_hashes_match_the_files(builds) -> None:
     assert built["receipt_path"].name == UK_FIRM_RECEIPT_FILE
     assert receipt == built["receipt"]
     assert receipt["output"]["sha256"] == _sha256(built["table_path"])
-    for role, directory in (("processed", PROCESSED),):
-        expected = {path.name: _sha256(path) for path in directory.glob("*.csv")}
-        assert expected
-        assert receipt["inputs"][role] == expected
+    expected = {
+        role: {"file": name, "sha256": _sha256(PROCESSED / name)}
+        for role, name in INPUT_FILES.items()
+    }
+    assert receipt["inputs"]["processed"] == expected
+
+
+def test_receipt_separates_in_sample_from_held_out_scores(builds) -> None:
+    basis = builds[0]["receipt"]["validation_basis"]
+    assert basis["held_out"] == ["vat_liability_sector"]
+    assert "vat_liability_sector" not in basis["in_sample"]
+    assert set(basis["in_sample"]) | set(basis["held_out"]) == set(
+        builds[0]["receipt"]["validation"]
+    )
 
 
 def test_receipt_records_the_run(builds) -> None:

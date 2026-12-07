@@ -40,7 +40,7 @@ def _load_tool():
 
 
 def _receipt(tool, tax: str, value: float | None):
-    return tool.Receipt(
+    return tool.OfficialFigure(
         name=tax,
         official_value=value,
         period="2024-25",

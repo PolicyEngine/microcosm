@@ -10,7 +10,9 @@
 
 It writes ``uk_firms.parquet`` and ``uk_firms.receipt.json`` to the output
 directory and nothing else: there is no publication, staging or upload path.
-The receipt holds the inputs' hashes keyed by role and file name, the rule
+The receipt holds the sha256 of each input file the generator read, keyed by
+its role (``inputs.processed``), which ``validation`` scores are in-sample
+fits and which are held out (``validation_basis``), the rule
 period with a note on how it treats mid-year changes, the years the source
 data describe (``data_years``, which can lag the rule period), the
 configuration's JSON-safe fields, the output's hash and shape, the
@@ -21,7 +23,6 @@ It holds no timestamp, hostname or absolute path, so two builds from the same in
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import math
 from collections.abc import Mapping
@@ -32,6 +33,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.trace import sha256_file
 from microcosm.build.uk_runtime.firm_generation import (
     UKFirmGenerationConfig,
     generate_uk_firm_population,
@@ -125,7 +127,10 @@ def build_uk_firm_dataset(
         "data_years": data_years_for_vintage(result.config.data_vintage),
         "config": _config_record(result.config),
         "inputs": {
-            "processed": _csv_hashes(processed),
+            "processed": {
+                role: {"file": name, "sha256": _sha256(processed / name)}
+                for role, name in sorted(run_config.input_files.items())
+            },
         },
         "output": {
             "file": UK_FIRM_TABLE_FILE,
@@ -141,6 +146,7 @@ def build_uk_firm_dataset(
             },
             "overall": float(validation.overall),
         },
+        "validation_basis": _validation_basis(result.config),
         "calibration": {
             "initial_loss": float(result.calibration.initial_loss),
             "final_loss": float(result.calibration.final_loss),
@@ -164,13 +170,37 @@ def build_uk_firm_dataset(
 
 
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return sha256_file(path)
 
 
-def _csv_hashes(directory: Path) -> dict[str, str]:
-    """Every CSV directly in ``directory``, by file name, to its sha256."""
+#: Validation scores that measure the fit to a calibration target. They show
+#: the solve converged, not that the data are right.
+_IN_SAMPLE_VALIDATION = (
+    "hmrc_bands",
+    "ons_population",
+    "employment",
+    "sector",
+    "vat_liability_band",
+    "total_population",
+    "overall",
+)
 
-    return {path.name: _sha256(path) for path in sorted(directory.glob("*.csv"))}
+
+def _validation_basis(config: UKFirmGenerationConfig) -> dict[str, list[str]]:
+    """Which ``validation`` scores are in-sample fits and which are held out.
+
+    Net VAT by sector is held out unless the run calibrates to it
+    (``calibrate_vat_liability_sector``); every other score is a fit to a
+    calibration target.
+    """
+
+    in_sample = list(_IN_SAMPLE_VALIDATION)
+    held_out: list[str] = []
+    if config.calibrate_vat_liability_sector:
+        in_sample.append("vat_liability_sector")
+    else:
+        held_out.append("vat_liability_sector")
+    return {"in_sample": in_sample, "held_out": held_out}
 
 
 def _config_record(config: UKFirmGenerationConfig) -> dict[str, Any]:

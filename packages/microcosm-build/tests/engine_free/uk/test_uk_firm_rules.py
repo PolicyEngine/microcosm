@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -22,6 +24,9 @@ from microcosm.build.uk_runtime.firm_table import (
     ASSUMED_INPUT_VAT_RATE,
     build_candidate_rules_table,
 )
+from test_support.paths import paths_for
+
+FIXTURE_DIR = paths_for("microcosm-build").tests / "fixtures" / "uk" / "firm_2024_25"
 
 
 class _RecordingEvaluator:
@@ -194,7 +199,16 @@ def test_data_years_are_recorded_apart_from_the_rule_period() -> None:
     years = data_years_for_vintage("2024-25")
     assert rule_period_for_vintage("2024-25") == 2024
     assert years["ons_frame_turnover"] == "2023-24"
-    assert "note 4" in years["ons_frame_turnover_note"]
+    # The 2023-24 turnover year is the workbook's own note 4, recorded in the
+    # processed fixture's provenance.
+    workbook = json.loads(
+        (FIXTURE_DIR / ".provenance.json").read_text(encoding="utf-8")
+    )["ons_workbook"]
+    assert "financial year 2023/2024" in workbook["reference_period_note"]
+    assert workbook["published"] in years["ons_frame_turnover_note"]
+    assert workbook["source_url"].split("//", 1)[1].replace("/", "") in (
+        years["ons_frame_turnover_note"].replace("/", "").replace(" ", "")
+    )
     assert years["hmrc_vat_statistics"] == "2024-25"
     assert data_years_for_vintage("2023-24") is None
     assert set(UK_FIRM_DATA_YEARS_BY_VINTAGE) == set(UK_FIRM_RULE_PERIOD_BY_VINTAGE)

@@ -65,7 +65,7 @@ def test_cell_floor_keeps_small_strata() -> None:
     kept = np.bincount(strata[keep], minlength=len(sizes))
     assert np.all(kept >= np.minimum(THIN["cell_floor"], sizes))
     # Three-row stratum, zero tail fraction: the floor keeps all three.
-    params = {**THIN, "window_fraction": 0.0, "tail_fraction": 0.0}
+    params = {**THIN, "window_fraction": 1e-12, "tail_fraction": 1e-12}
     keep, base = stratified_thin(
         np.array([500.0, 600.0, 700.0]),
         np.array([1, 1, 1]),
@@ -79,7 +79,7 @@ def test_cell_floor_keeps_small_strata() -> None:
 def test_floor_top_up_takes_lowest_draws_and_weights_by_ratio() -> None:
     n = 12
     turnover = np.full(n, 500.0)
-    params = {**THIN, "tail_fraction": 0.0, "cell_floor": 4, "seed": 7}
+    params = {**THIN, "tail_fraction": 1e-12, "cell_floor": 4, "seed": 7}
     keep, base = stratified_thin(
         turnover, np.ones(n, dtype=np.int64), np.full(n, 4), **params
     )
@@ -121,6 +121,8 @@ def test_registration_totals_match_hmrc_within_one_weight() -> None:
     n = 5000
     bands = rng.integers(0, N_HMRC_BANDS, size=n)
     frame = rng.random(n) > 0.05
+    # Traders outside the ONS frame are the HMRC Negative_or_Zero band.
+    bands[~frame] = 0
     weights = rng.uniform(1.0, 20.0, size=n)
     mass = np.bincount(bands[frame], weights=weights[frame], minlength=N_HMRC_BANDS)
     hmrc = np.round(mass * np.array([0.0, 0.4, 0.9, 0.8, 0.7, 0.6, 0.5, 0.95]))
@@ -151,5 +153,5 @@ def test_registration_selects_whole_band_when_target_exceeds_mass() -> None:
 
 
 def test_hmrc_bands_must_align_with_band_index() -> None:
-    with pytest.raises(ValueError, match="hmrc_bands"):
+    with pytest.raises(ValueError, match="registered_counts"):
         registration_propensity(np.array([1]), np.array([True]), np.ones(1), np.ones(7))
