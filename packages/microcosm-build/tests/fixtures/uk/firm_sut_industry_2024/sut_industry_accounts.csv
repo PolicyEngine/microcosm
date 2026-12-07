@@ -1,0 +1,104 @@
+industry_code,industry_label,sic_section,imputed_rent,intermediate_consumption,taxes_less_subsidies_on_production,compensation_of_employees,gross_operating_surplus_mixed_income,output_basic_prices
+A01,"Crop And Animal Production, Hunting And Related Service Activities",A,false,25540,203,3677,12270,41690
+A02,Forestry And Logging,A,false,1226,27,1023,530,2806
+A03,Fishing And Aquaculture,A,false,1654,4,436,531,2625
+B05 & B06,"Mining Of Coal And Lignite, Extraction Of Crude Petroleum And Natural Gas",B,false,10135,334,2205,12480,25154
+B07 & B08,Mining Of Metal Ores & Other Mining And Quarrying,B,false,5473,71,1081,1437,8062
+B09,Mining Support Service Activities,B,false,4034,0,1273,481,5788
+C101,Processing and preserving of meat and production of meat products,C,false,19898,-17,4267,1688,25836
+C102_3,"Processing and preserving of fish, crustaceans, molluscs, fruit and vegetables",C,false,8624,-17,1995,1293,11895
+C104,Manufacture of vegetable and animal oils and fats,C,false,1002,-59,105,66,1114
+C105,Manufacture of dairy products,C,false,10568,-32,1452,835,12823
+C106,"Manufacture of grain mill products, starches and starch products",C,false,5534,-44,882,968,7340
+C107,Manufacture of bakery and farinaceous products,C,false,9587,35,3634,1008,14264
+C108,Manufacture of other food products,C,false,16647,98,5572,2403,24720
+C109,Manufacture of prepared animal feeds,C,false,7715,-34,977,468,9126
+C1101T1106 & C12,Manufacture of alcoholic beverages & Tobacco Products,C,false,11676,-16,2482,6401,20543
+C1107,Manufacture of soft drinks; production of mineral waters and other bottled waters,C,false,5590,-36,850,1068,7472
+C13,Manufacture Of Textiles,C,false,3576,-1,2244,1514,7333
+C14,Manufacture Of Wearing Apparel,C,false,1721,-46,1482,720,3877
+C15,Manufacture Of Leather And Related Products,C,false,426,-52,245,338,957
+C16,"Manufacture Of Wood & Products Of Wood & Cork, Except Furniture; Manuf. Of Articles Of Straw",C,false,6449,63,2644,1905,11061
+C17,Manufacture Of Paper And Paper Products,C,false,8866,97,3061,1014,13038
+C18,Printing And Reproduction Of Recorded Media,C,false,4933,40,2606,1695,9274
+C19,Manufacture Of Coke And Refined Petroleum Products,C,false,29861,303,701,1787,32652
+C203,"Manufacture of paints, varnishes and similar coatings, printing ink and mastics",C,false,2423,-37,1345,260,3991
+C204,"Manufacture of soap & detergents, cleaning & polishing, perfumes & toilet preparations",C,false,4464,-18,1929,1650,8025
+C205,Manufacture of other chemical products,C,false,5185,-39,985,562,6693
+C20A,"Manufacture of industrial gases, inorganics and fertilisers (inorganic chemicals) - 20.11/13/15",C,false,3446,-36,588,990,4988
+C20B,Manufacture of petrochemicals - 20.14/16/17/60,C,false,7170,69,1416,346,9001
+C20C,"Manufacture of dyestuffs, agro-chemicals - 20.12/20",C,false,1519,-53,473,348,2287
+C21,Manufacture Of Basic Pharmaceutical Products And Pharmaceutical Preparations,C,false,28871,29,7217,19320,55437
+C22,Manufacture Of Rubber And Plastic Products,C,false,16712,174,6659,2833,26378
+C235_6,"Manufacture of cement, lime, plaster and articles of concrete, cement and plaster",C,false,5225,136,1879,1549,8789
+C23OTHER,"Manufacture of glass, refractory, clay, porcelain, ceramic, stone products - 23.1-4/7-9",C,false,4553,72,2129,1305,8059
+C241T243,Manufacture of basic iron and steel,C,false,7119,235,1801,140,9295
+C244_5,Manufacture of other basic metals and casting,C,false,3643,18,1568,1114,6343
+C25,Manufacture of fabricated metal products,C,false,25279,403,12960,6589,45231
+C26,"Manufacture Of Computer, Electronic And Optical Products",C,false,13571,93,11063,3438,28165
+C27,Manufacture Of Electrical Equipment,C,false,9738,63,4471,1823,16095
+C28,Manufacture Of Machinery And Equipment N.E.C.,C,false,26888,196,10856,4042,41982
+C29,"Manufacture Of Motor Vehicles, Trailers And Semi-Trailers",C,false,58035,220,9732,4360,72347
+C301,Building of ships and boats,C,false,5315,-28,2664,763,8714
+C303,Manufacture of air and spacecraft and related machinery,C,false,21522,13,6433,6319,34287
+C30OTHER,Manufacture of other transport equipment - 30.2/4/9,C,false,1863,-45,568,350,2736
+C31,Manufacture Of Furniture,C,false,5342,50,2969,978,9339
+C32,Other Manufacturing,C,false,8002,20,3965,1667,13654
+C3315,Repair and maintenance of ships and boats,C,false,503,-60,560,313,1316
+C3316,Repair and maintenance of aircraft and spacecraft,C,false,3350,-37,1496,485,5294
+C33OTHER,Rest of repair; Installation - 33.11-14/17/19/20,C,false,9069,21,4567,2837,16494
+D351,"Electric power generation, transmission and distribution",D,false,115420,4027,7413,25793,152653
+D352_3,Manufacture of gas; distribution of gaseous fuels through mains; steam and aircon supply,D,false,40089,580,1516,9217,51402
+E36,"Water Collection, Treatment And Supply",E,false,5333,496,3024,6042,14895
+E37,Sewerage,E,false,2282,159,2046,7196,11683
+E38,"Waste Collection, Treatment And Disposal Activities; Materials Recovery",E,false,21976,308,6499,4172,32955
+E39,Remediation Activities And Other Waste Management Services,E,false,583,0,282,267,1132
+"F41, F42 & F43",Construction,F,false,249722,2213,62441,83685,398061
+G45,Wholesale And Retail Trade And Repair Of Motor Vehicles And Motorcycles,G,false,35503,1286,28067,8859,73715
+G46,"Wholesale Trade, Except Of Motor Vehicles And Motorcycles",G,false,88311,2569,58586,33164,182630
+G47,"Retail Trade, Except Of Motor Vehicles And Motorcycles",G,false,81332,5939,70122,38463,195856
+H491_2,Rail transport,H,false,13592,-2205,4871,1346,17604
+H493T495,"Land transport services and transport services via pipelines, excluding rail transport",H,false,31901,851,23915,7299,63966
+H50,Water Transport,H,false,11393,168,3537,3624,18722
+H51,Air Transport,H,false,25056,14,3745,1041,29856
+H52,Warehousing And Support Activities For Transportation,H,false,39572,1413,23172,7906,72063
+H53,Postal And Courier Activities,H,false,12023,310,9051,4527,25911
+I55,Accommodation,I,false,17668,1027,13789,8959,41443
+I56,Food And Beverage Service Activities,I,false,55521,2079,40990,6676,105266
+J58,Publishing Activities,J,false,11103,-53,7831,5858,24739
+J59 & J60,"Motion Picture, Video & TV Programme Production, Sound Recording & Music Publishing Activities & Programming And Broadcasting Activities",J,false,43695,-2191,12616,13167,67287
+J61,Telecommunications,J,false,30030,244,20327,15399,66000
+J62,"Computer Programming, Consultancy And Related Activities",J,false,75408,654,62116,20013,158191
+J63,Information Service Activities,J,false,11412,-45,7946,8694,28007
+K64,"Financial Service Activities, Except Insurance And Pension Funding",K,false,102473,2234,55820,43638,204165
+K65.1-2 & K65.3,"Insurance, reinsurance and pension funding services, except compulsory social security",K,false,40925,636,10205,34277,86043
+K66,Activities Auxiliary To Financial Services And Insurance Activities,K,false,42388,383,36505,29359,108635
+L68BXL683,"Buying and selling, renting and operating of own or leased real estate, excluding imputed rent",L,false,54219,-5039,12450,70371,132001
+L68A,Owner-Occupiers' Housing,L,true,10417,0,0,273654,284071
+L683,Real estate activities on a fee or contract basis,L,false,10908,355,7688,12815,31766
+M691,Legal activities,M,false,12898,626,18170,20145,51839
+M692,"Accounting, bookkeeping and auditing activities; tax consultancy",M,false,10108,222,26171,8525,45026
+M70,Activities Of Head Offices; Management Consultancy Activities,M,false,46243,501,34389,8508,89641
+M71,Architectural And Engineering Activities; Technical Testing And Analysis,M,false,42338,492,27491,8266,78587
+M72,Scientific Research And Development,M,false,17400,-32,11278,18689,47335
+M73,Advertising And Market Research,M,false,17725,-18,12760,10665,41132
+M74,"Other Professional, Scientific And Technical Activities",M,false,16872,102,9758,3420,30152
+M75,Veterinary Activities,M,false,2305,-165,5189,2003,9332
+N77,Rental And Leasing Activities,N,false,16017,577,12878,18317,47789
+N78,Employment Activities,N,false,26953,261,28310,5388,60912
+N79,"Travel Agency, Tour Operator And Other Reservation Service And Related Activities",N,false,20843,44,6958,4745,32590
+N80,Security And Investigation Activities,N,false,4310,31,3382,1565,9288
+N81,Services To Buildings And Landscape Activities,N,false,19931,92,12048,5775,37846
+N82,"Office Administrative, Office Support And Other Business Support Activities",N,false,29597,585,25376,13846,69404
+O84,Public Administration And Defence; Compulsory Social Security,O,false,100448,0,94792,38451,233691
+P85,Education,P,false,60417,667,118590,34054,213728
+Q86,Human Health Activities,Q,false,95863,344,123867,29844,249918
+Q87 & Q88,Residential Care & Social Work Activities,Q,false,40418,541,58625,8174,107758
+R90,"Creative, Arts And Entertainment Activities",R,false,9754,95,4708,7388,21945
+R91,"Libraries, Archives, Museums And Other Cultural Activities",R,false,2171,-21,2194,798,5142
+R92,Gambling And Betting Activities,R,false,5715,165,2379,2046,10305
+R93,Sports Activities And Amusement And Recreation Activities,R,false,15367,402,12249,6383,34401
+S94,Activities Of Membership Organisations,S,false,8649,139,8543,1431,18762
+S95,Repair Of Computers And Personal And Household Goods,S,false,2140,33,1996,1441,5610
+S96,Other Personal Service Activities,S,false,7724,358,8675,17224,33981
+T97,Activities Of Households As Employers Of Domestic Personnel,T,false,0,0,3360,0,3360

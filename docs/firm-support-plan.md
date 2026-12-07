@@ -113,6 +113,28 @@ output is imputed, non-market or unincorporated. Trade turnover is gross,
 while SUT trade output is the margin only. The SUT year (2024) is not BPE's
 (2025).
 
+Tier 2 step 1 (opt-in, `--sut-industry-dir` with `--sut-input-ratio`,
+`uk_runtime/firm_sut_ratio.py`, status "assumed") re-centres the paper's
+input-ratio draw per SIC section on the ONS Supply and Use Tables 2024
+(`tests/fixtures/uk/firm_sut_industry_2024`). SUT section totals are not
+solve targets: the frame's turnover covers about 57% of SUT output, from 2% of
+section O to more than all of section G. Each section's turnover-weighted
+input ratio is centred on intermediate consumption over output, with the
+imputed rent of owner-occupiers and section T left out. Trade is rescaled to
+gross sales with distributors' margins (`phi_G`, an assumption), because SUT
+nets goods bought for resale out of both trade output and its intermediate
+consumption; supply at purchasers' prices probably overstates trade's gross
+sales, so the G target (0.878) likely sits high. This industry-basis G ratio
+differs from #1786's report-only `firm_sut_input_ratio` column, which uses a
+product basis with ABS gross turnover for G. K, O, P and Q keep their SUT
+centres but are flagged: their
+tables are whole-industry (non-market output, FISIM) while frame firms are
+their market fringe. The draws are the paper's, shifted once per section on
+the full frame, so the solve, which still calibrates to the same VAT and ONS
+targets, moves the solved ratios off their centres by a few points.
+Compensation of employees and gross operating surplus are report-only
+checks.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
