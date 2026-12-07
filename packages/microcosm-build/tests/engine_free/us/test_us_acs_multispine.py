@@ -12,6 +12,7 @@ import pytest
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.us_runtime import acs_multispine
+from microcosm.build.us_runtime.acs_local_cps_predictors import AcsLocalDonor
 from microcosm.build.us_runtime.acs_local_hours import ACS_UNDER15_ZERO_POLICY
 from microcosm.build.us_runtime.acs_pums import AcsPumsSource
 from microcosm.build.us_runtime.acs_transfer import (
@@ -940,3 +941,190 @@ def test__given_no_wic_take_up__then_no_wic_step_runs(monkeypatch, tmp_path) -> 
     )
 
     assert "wic_take_up" not in result.provenance
+
+
+def _obbba_donor(name: str) -> AcsLocalDonor:
+    return AcsLocalDonor(pd.DataFrame({"donor": [name]}), {"path": f"{name}.file"})
+
+
+def _transferred(recipient: object, donor: object, **kwargs: object) -> object:
+    return SimpleNamespace(
+        frame=SimpleNamespace(table=lambda entity: pd.DataFrame()),
+        imputed_inputs=(),
+        fit_records=(),
+        deferred_inputs=(),
+        resolved_donor_channel="puf_support",
+    )
+
+
+def test__given_obbba_input_donors__then_each_runs_on_acs_rows_before_pooling(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    """microcosm#1720: the tip, overtime and car-loan steps run on the
+    ACS-only frame, in that order, after every other ACS-only step and before
+    pooling. ACS RAC1P and HISP are checked before the mapping and any fit,
+    and the car-loan step reads the donor release only for its receipt."""
+
+    events: list[tuple[Any, ...]] = []
+    raw_acs = SimpleNamespace(table=lambda entity: pd.DataFrame({"entity": [entity]}))
+    mapped_acs = object()
+    status_acs = object()
+    transferred = _transferred(None, None)
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    source = AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip")
+    donors = {name: _obbba_donor(name) for name in ("tips", "overtime", "loans")}
+
+    def fake_load(source, *, chunksize):
+        events.append(("load",))
+        return raw_acs, {"spine": "acs_2024_1yr"}
+
+    def fake_race(person):
+        events.append(("race", person["entity"].iloc[0]))
+
+    def fake_status(frame):
+        events.append(("status", frame))
+        return SimpleNamespace(frame=status_acs, native_inputs={}, receipt={})
+
+    def fake_transfer(recipient, donor, **kwargs):
+        events.append(("transfer", recipient))
+        return transferred
+
+    def fake_wic(frame, *, seed, time_period):
+        events.append(("wic", frame))
+        return "after_wic", {"issue": "microcosm#1154"}
+
+    def fake_tips(frame, *, sipp_donor, donor_identity, seed):
+        assert sipp_donor is donors["tips"].table
+        events.append(("tips", frame, dict(donor_identity), seed))
+        return "after_tips", {"step": "tips", "share": np.float64(0.01)}
+
+    def fake_overtime(frame, *, org_donor, donor_identity, seed, time_period):
+        assert org_donor is donors["overtime"].table
+        events.append(("overtime", frame, dict(donor_identity), seed, time_period))
+        return "after_overtime", {"step": "overtime"}
+
+    def fake_loans(frame, *, scf_donor, donor_identity, seed, donor_release):
+        assert scf_donor is donors["loans"].table
+        events.append(("loans", frame, dict(donor_identity), seed, donor_release))
+        return "after_loans", {"step": "loans"}
+
+    def fake_pool(actual_base, actual_acs, **kwargs):
+        events.append(("pool", actual_acs))
+        return SimpleNamespace(table=lambda entity: pd.DataFrame())
+
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", fake_load)
+    monkeypatch.setattr(acs_multispine, "acs_cps_race_predictors", fake_race)
+    monkeypatch.setattr(
+        acs_multispine,
+        "map_acs_native_inputs",
+        lambda frame: SimpleNamespace(frame=mapped_acs, native_inputs={}),
+    )
+    monkeypatch.setattr(acs_multispine, "map_acs_local_status_inputs", fake_status)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", fake_transfer)
+    monkeypatch.setattr(
+        acs_multispine, "require_complete_us_wic_take_up", lambda person, *, what: None
+    )
+    monkeypatch.setattr(acs_multispine, "with_acs_local_wic_take_up", fake_wic)
+    monkeypatch.setattr(acs_multispine, "with_acs_local_tips", fake_tips)
+    monkeypatch.setattr(acs_multispine, "with_acs_local_overtime", fake_overtime)
+    monkeypatch.setattr(acs_multispine, "with_acs_local_auto_loans", fake_loans)
+    monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", fake_pool)
+
+    result = acs_multispine.build_optional_acs_multispine(
+        cast(Frame, base),
+        source,
+        status_inputs=True,
+        wic_take_up=True,
+        tips_donor=donors["tips"],
+        overtime_donor=donors["overtime"],
+        auto_loans_donor=donors["loans"],
+        seed=5,
+    )
+
+    assert events == [
+        ("load",),
+        ("race", "person"),
+        ("status", mapped_acs),
+        ("transfer", status_acs),
+        ("wic", transferred.frame),
+        ("tips", "after_wic", {"path": "tips.file"}, 5),
+        ("overtime", "after_tips", {"path": "overtime.file"}, 5, source.vintage),
+        ("loans", "after_overtime", {"path": "loans.file"}, 5, base),
+        ("pool", "after_loans"),
+    ]
+    assert result.provenance["acs_local_tips"] == {"step": "tips", "share": 0.01}
+    assert result.provenance["acs_local_overtime"] == {"step": "overtime"}
+    assert result.provenance["acs_local_auto_loans"] == {"step": "loans"}
+    json.dumps(result.provenance, allow_nan=False)
+
+
+def test__given_no_obbba_input_donors__then_no_obbba_step_runs(
+    monkeypatch, tmp_path
+) -> None:
+    """Each step is the ACS local lane's and runs only when its donor is given."""
+
+    for name in (
+        "acs_cps_race_predictors",
+        "with_acs_local_tips",
+        "with_acs_local_overtime",
+        "with_acs_local_auto_loans",
+    ):
+        monkeypatch.setattr(acs_multispine, name, _must_not_run)
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (object(), {"spine": "acs_2024_1yr"}),
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "map_acs_native_inputs",
+        lambda frame: SimpleNamespace(frame=object(), native_inputs={}),
+    )
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", _transferred)
+    monkeypatch.setattr(
+        acs_multispine, "with_optional_acs_spine", lambda *args, **kwargs: object()
+    )
+
+    result = acs_multispine.build_optional_acs_multispine(
+        cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+    )
+
+    for key in ("acs_local_tips", "acs_local_overtime", "acs_local_auto_loans"):
+        assert key not in result.provenance
+
+
+def test__given_an_overtime_donor_without_status_inputs__then_nothing_loads(
+    monkeypatch, tmp_path
+) -> None:
+    """The overtime step reads the status-inputs step's exemption flags."""
+
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", _must_not_run)
+    with pytest.raises(ValueError, match=r"status_inputs=True \(microcosm#1720\)"):
+        acs_multispine.build_optional_acs_multispine(
+            cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            overtime_donor=_obbba_donor("overtime"),
+        )
+
+
+def test__given_a_car_loan_donor__then_unreadable_race_fails_before_any_fit(
+    monkeypatch, tmp_path
+) -> None:
+    raw_acs = SimpleNamespace(
+        table=lambda entity: pd.DataFrame({"RAC1P": [1, 11], "HISP": [1, 2]})
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (raw_acs, {"spine": "acs_2024_1yr"}),
+    )
+    monkeypatch.setattr(acs_multispine, "map_acs_native_inputs", _must_not_run)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", _must_not_run)
+    with pytest.raises(ValueError, match="RAC1P is blank or outside its 2024 codes"):
+        acs_multispine.build_optional_acs_multispine(
+            cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            auto_loans_donor=_obbba_donor("loans"),
+        )

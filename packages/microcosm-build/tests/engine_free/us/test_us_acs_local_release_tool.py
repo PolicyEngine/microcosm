@@ -762,6 +762,35 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     ):
         assert fragment in staged["reason"], fragment
     assert "NEVER_DEFAULT_FILLED" in staged["treatment"]
+    # microcosm#1720: the tip, overtime and car-loan inputs the donor's own
+    # functions write on ACS rows; each is a never-default column on its
+    # own entity, and the Florida School Readiness double count and the
+    # car-loan share's pending basis are stated.
+    for entity, columns in (
+        ("person", module.ACS_LOCAL_TIPS_COLUMNS),
+        ("person", module.ACS_LOCAL_OVERTIME_COLUMNS),
+        ("household", module.ACS_LOCAL_AUTO_LOANS_COLUMNS),
+    ):
+        assert set(columns) <= set(staged["columns"])
+        for column in columns:
+            assert (entity, column) in module.NEVER_DEFAULT_FILLED, column
+    for fragment in (
+        "impute_us_sipp_tips",
+        "impute_us_org_wages",
+        "derive_flsa_overtime_premium",
+        "impute_us_scf_auto_loans",
+        "qualified_auto_loan_interest_proxy",
+        "PRDTRACE and PRDTHSP from RAC1P and HISP",
+        "Florida School Readiness",
+        "counts tips twice",
+        "known bias, understates",
+        "own design weights",
+        "awaits a ruling",
+        "start in tax year 2025",
+    ):
+        assert fragment in staged["reason"], fragment
+    for receipt in ("acs_local_tips", "acs_local_overtime", "acs_local_auto_loans"):
+        assert receipt in staged["treatment"], receipt
     # microcosm#1021: native ACS disability is a reviewed method; weeks worked
     # is staged only, and is_veteran is documented, not exported.
     work_disability = by_id["acs_work_disability_inputs"]
@@ -7464,7 +7493,7 @@ _REVIEWED_FILLS_RETIRED_SINCE_767312D60 = {
 
 
 def test_the_register_covers_every_remaining_reviewed_fill() -> None:
-    """Release 767312d60 default-filled 79 columns; the stack now fills 37 of
+    """Release 767312d60 default-filled 79 columns; the stack now fills 48 of
     them (NEVER_DEFAULT_FILLED), and every other one has a register entry,
     except one the reviewed engine no longer defines, as does each reviewed
     fill added since."""
@@ -7485,7 +7514,7 @@ def test_the_register_covers_every_remaining_reviewed_fill() -> None:
     assert len(released) == 79
     now_filled = released & set(module.NEVER_DEFAULT_FILLED)
     registered = {(entry["entity"], entry["column"]) for entry in document["entries"]}
-    # 37 are filled natively, 1 is retired and 41 are registered. The ACS
+    # 48 are filled natively, 1 is retired and 30 are registered. The ACS
     # vehicle count returned to a reviewed fill after the microcosm#1064 review
     # (VEH counts vehicles available, not owned): it left NEVER_DEFAULT_FILLED
     # and gained an entry together, so this still holds. microcosm#1720:
@@ -7493,8 +7522,9 @@ def test_the_register_covers_every_remaining_reviewed_fill() -> None:
     # attributes their self-employed health premiums, and draws their weeks
     # unemployed and three retirement deferrals, and their tax units'
     # voluntary filing; materialize draws the tax units' ACA take-up and
-    # plan ratio.
-    assert len(now_filled) == 37
+    # plan ratio. Staging also runs the donor's tip, ORG wage and overtime,
+    # and SCF car-loan functions on the ACS rows (eleven columns).
+    assert len(now_filled) == 48
     assert _REVIEWED_FILLS_RETIRED_SINCE_767312D60 <= released - now_filled
     assert (
         registered

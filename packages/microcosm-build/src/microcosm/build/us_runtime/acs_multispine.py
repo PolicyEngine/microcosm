@@ -27,8 +27,15 @@ from microcosm.build.us_runtime.acs_inputs import (
     with_acs_spm_independence_role,
     without_acs_group_quarters_children,
 )
+from microcosm.build.us_runtime.acs_local_auto_loans import (
+    with_acs_local_auto_loans,
+)
 from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     with_acs_local_coverage_anchors,
+)
+from microcosm.build.us_runtime.acs_local_cps_predictors import (
+    AcsLocalDonor,
+    acs_cps_race_predictors,
 )
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
@@ -51,6 +58,9 @@ from microcosm.build.us_runtime.acs_local_income import (
     require_acs_local_income_donor,
     without_acs_local_other_income,
 )
+from microcosm.build.us_runtime.acs_local_overtime import (
+    with_acs_local_overtime,
+)
 from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     require_acs_receipt_anchor_sources,
     with_acs_local_snap_receipt_anchor,
@@ -61,6 +71,7 @@ from microcosm.build.us_runtime.acs_local_se_health_premiums import (
 from microcosm.build.us_runtime.acs_local_status_inputs import (
     map_acs_local_status_inputs,
 )
+from microcosm.build.us_runtime.acs_local_tips import with_acs_local_tips
 from microcosm.build.us_runtime.acs_local_weeks_deferrals import (
     with_acs_local_weeks_deferrals,
 )
@@ -153,6 +164,9 @@ def build_optional_acs_multispine(
     native_receipt_anchors: bool = False,
     wic_take_up: bool = False,
     semp_covers_partnership_income: bool = False,
+    tips_donor: AcsLocalDonor | None = None,
+    overtime_donor: AcsLocalDonor | None = None,
+    auto_loans_donor: AcsLocalDonor | None = None,
     donor_spine: str = ASEC_PUF_DONOR_SPINE,
     donor_channel: str | None = ACS_DONOR_CHANNEL_AUTO,
     seed: int = 0,
@@ -242,6 +256,23 @@ def build_optional_acs_multispine(
     :func:`~microcosm.build.us_runtime.acs_transfer.keep_semp_covered_partnership_income`).
     Only the shared call receives it; the hours, income and ESI passes do
     not draw ``partnership_income``.
+    ``tips_donor``, ``overtime_donor`` and ``auto_loans_donor`` (the ACS
+    local lane, microcosm#1720) run the donor release's own SIPP tip, CPS ORG
+    wage and FLSA premium, and SCF car-loan functions on the ACS rows, in
+    that order, after every other ACS-only step and before pooling; each
+    fills only missing cells of the three OBBBA inputs (``tip_income`` and
+    ``treasury_tipped_occupation_code``; ``fsla_overtime_premium`` and its
+    ORG inputs; ``qualified_passenger_vehicle_loan_interest`` and the two
+    SCF amounts), and runs only when its donor is given. The overtime step
+    reads reference-week hours from the shared transfer and the exemption
+    flags ``status_inputs`` writes, so it requires that step; ACS ``RAC1P``
+    and ``HISP``, which the overtime and car-loan models read through the
+    release predictor crosswalk, are checked before any fit. The car-loan
+    share of qualifying interest is computed on the ACS rows' own design
+    weights, and the receipt records the donor release's own share beside it.
+    Their receipts are ``provenance["acs_local_tips"]``,
+    ``provenance["acs_local_overtime"]`` and
+    ``provenance["acs_local_auto_loans"]``.
     ``esi_premium_donor_factory`` (the ACS local lane, microcosm#454)
     qualifies the base as the donor of the employer premium and returns its
     ASEC observation role. The premium then reaches the ACS rows through its
@@ -294,6 +325,11 @@ def build_optional_acs_multispine(
         # microcosm#1154: the donor's WIC decisions are kept, never redrawn,
         # so they must be complete before any ACS record is loaded.
         require_complete_us_wic_take_up(base.table("person"), what="ACS pool donor")
+    if overtime_donor is not None and not status_inputs:
+        raise ValueError(
+            "The ACS local overtime step reads the exemption flags the "
+            "status-inputs step writes; pass status_inputs=True (microcosm#1720)."
+        )
     raw_acs, loader_metadata = build_acs_pums_unit_frame(
         source,
         chunksize=chunksize,
@@ -303,6 +339,10 @@ def build_optional_acs_multispine(
         # Local lane only (microcosm#1022): refuse a source whose FS or PAP
         # the post-transfer anchor cannot read before any fit runs.
         require_acs_receipt_anchor_sources(raw_acs)
+    if overtime_donor is not None or auto_loans_donor is not None:
+        # Local lane only (microcosm#1720): refuse a source whose RAC1P or
+        # HISP the ORG and SCF models cannot read before any fit runs.
+        acs_cps_race_predictors(raw_acs.table("person"))
 
     # Interim (microcosm#1263, d1484): a group-quarters child under 15 can
     # have no classified SPM adult, and an engine that measures every unit
@@ -604,6 +644,37 @@ def build_optional_acs_multispine(
         transferred_frame, wic_take_up_receipt = with_acs_local_wic_take_up(
             transferred_frame, seed=seed, time_period=source.vintage
         )
+    # microcosm#1720: the donor release's own tip, overtime and car-loan
+    # functions on the ACS rows. After every other ACS-only step, so they read
+    # the final wages, hours, flags and income; before pooling, so the frame
+    # holds ACS rows only and its household weights are the ACS design
+    # weights the car-loan share is computed on.
+    tips_receipt = None
+    if tips_donor is not None:
+        transferred_frame, tips_receipt = with_acs_local_tips(
+            transferred_frame,
+            sipp_donor=tips_donor.table,
+            donor_identity=tips_donor.identity,
+            seed=seed,
+        )
+    overtime_receipt = None
+    if overtime_donor is not None:
+        transferred_frame, overtime_receipt = with_acs_local_overtime(
+            transferred_frame,
+            org_donor=overtime_donor.table,
+            donor_identity=overtime_donor.identity,
+            seed=seed,
+            time_period=source.vintage,
+        )
+    auto_loans_receipt = None
+    if auto_loans_donor is not None:
+        transferred_frame, auto_loans_receipt = with_acs_local_auto_loans(
+            transferred_frame,
+            scf_donor=auto_loans_donor.table,
+            donor_identity=auto_loans_donor.identity,
+            seed=seed,
+            donor_release=base,
+        )
 
     pool_options: dict[str, Any] = {"acs_share": acs_share}
     if block_location:
@@ -664,6 +735,13 @@ def build_optional_acs_multispine(
     }
     if wic_take_up_receipt is not None:
         provenance["wic_take_up"] = _json_ready(wic_take_up_receipt)
+    for key, receipt in (
+        ("acs_local_tips", tips_receipt),
+        ("acs_local_overtime", overtime_receipt),
+        ("acs_local_auto_loans", auto_loans_receipt),
+    ):
+        if receipt is not None:
+            provenance[key] = _json_ready_mapping(receipt)
     if status_inputs_receipt is not None:
         provenance["acs_local_status_inputs"] = status_inputs_receipt
     if coverage_receipt is not None:

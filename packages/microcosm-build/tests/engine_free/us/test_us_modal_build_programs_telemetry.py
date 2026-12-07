@@ -550,6 +550,8 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
     monkeypatch.setattr(
         module, "_load_voluntary_filing_donor", lambda ssi_identity: (None, {})
     )
+    # microcosm#1720: the tip, overtime and car-loan donor loaders would fetch.
+    monkeypatch.setattr(module, "_load_obbba_input_donors", lambda args: {})
     monkeypatch.setattr(module, "_row_counts", lambda frame: {})
     monkeypatch.setattr(module, "load_us_puma_ladder", lambda path: None)
 

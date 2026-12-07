@@ -327,6 +327,15 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # origin tags exist, and the take-up gate grades both spines. Outside
         # the registry.
         "acs_local_wic_take_up.py",
+        # Local-lane OBBBA inputs of ACS rows (#1720): the donor release's
+        # SIPP tip, CPS ORG wage and overtime, and SCF car-loan functions on
+        # the ACS-only frame after every other staging step and before
+        # pooling, with their shared CPS-named predictor helpers; tag-free.
+        # Outside the registry.
+        "acs_local_cps_predictors.py",
+        "acs_local_tips.py",
+        "acs_local_overtime.py",
+        "acs_local_auto_loans.py",
         # Reviewed-fill consumer register loader, dependency walk and release
         # gate (#1022); reads fill manifests and the packaged register, never a
         # frame. Outside the registry.
