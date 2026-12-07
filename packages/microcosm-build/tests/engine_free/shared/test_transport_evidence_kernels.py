@@ -184,11 +184,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#168/#232: us_runtime re-exports the CMS 2024 OEP FPL-band
         # ACA take-up propensity and subsidy-depth diagnostics module.
         "microcosm.build.us_runtime.aca_take_up",
-        # microcosm#1405: the gate battery refuses a signing key the committed
-        # registry does not let sign, so it imports
-        # microcosm.data.gate_signing_keys, and with it the microcosm.data
-        # package, whose __init__ imports contract, loader, registry and
-        # release, and through them the rest.
+        # us_runtime.household_batches imports
+        # microcosm.data.compatibility_recertification, and with it the
+        # microcosm.data package, whose __init__ imports contract, loader,
+        # registry and release, and through them the rest.
         "microcosm.data",
         "microcosm.data.annual_projections",
         # microcosm#1570: compatibility_recertification reads a parent's
@@ -197,7 +196,6 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.data.compatibility_recertification",
         "microcosm.data.contract",
         "microcosm.data.denied_pools",
-        "microcosm.data.gate_signing_keys",
         "microcosm.data.h5_boolean_append",
         "microcosm.data.h5_enrichment",
         "microcosm.data.loader",

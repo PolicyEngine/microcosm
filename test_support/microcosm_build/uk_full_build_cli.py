@@ -24,7 +24,6 @@ from microcosm.build.gate_battery import (
     GatePhaseReport,
     GateStatus,
     gate_phase_report_payload,
-    gate_signing_key_env,
 )
 from microcosm.build.gates import GateResult
 from microcosm.build.logbook import LOGBOOK_ROW_FIELDS, load_spool_rows
@@ -388,11 +387,9 @@ def committed_registers_review_date() -> str:
 
 
 STEM = "microcosm_uk_2024_25_local"
-#: The UK gate signing key's variable and a synthetic 32-byte key: a
-#: release-candidate request is refused without one, and the dense build signs
-#: its local gate report with it.
-SIGNING_KEY_ENV = gate_signing_key_env("uk")
-TEST_SIGNING_KEY = base64.b64encode(b"\x05" * 32).decode()
+#: The retired UK report-signing key's variable: tests unset it to show that
+#: no build step reads it.
+SIGNING_KEY_ENV = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
 
 _TEST_PATHS = paths_for("microcosm-build")
 

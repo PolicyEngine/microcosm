@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import hmac
 import json
 from pathlib import Path
 
@@ -13,33 +11,28 @@ import pytest
 from microcosm.data import contract as dc
 from microcosm.data.contract import (
     ReleaseContractError,
-    _canonical_json_bytes,
     _canonical_sha256,
     validate_release_dir,
 )
 
 DENSE_ID = "microcosm-uk-2024-25-dense"
-#: The calibration attempt the signed report is bound to: the dense build.
+#: The calibration attempt the report is bound to: the dense build.
 DENSE_BUILD = "uk-local-candidate-f100-s42-20260903T105422Z-ca611e43"
-KEY = base64.b64encode(b"\x07" * 32).decode()
-KEY_BYTES = base64.b64decode(KEY)
-
-
-@pytest.fixture(autouse=True)
-def _trusted_key(monkeypatch) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
 
 
 def _sha(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _signed_report(
+def _local_report(
     *,
     blocking_status: str = "passed",
     release_candidate: bool = True,
     area_support_details: dict | None = None,
 ):
+    """The dense line's local gate-battery report, as the build writes it:
+    an attestation with the SHA-256 of the gate outcomes and no signature
+    fields."""
     gates = {}
     for entry_id in sorted(dc._UK_DENSE_GATE_ENTRY_IDS):
         blocking = entry_id in dc._UK_DENSE_RELEASE_BLOCKING_IDS
@@ -71,9 +64,6 @@ def _signed_report(
         "release_evidence": {},
         "evidence_sha256": {},
         "gate_outcomes_sha256": _canonical_sha256(gates),
-        "signature_algorithm": "hmac-sha256",
-        "signing_key_sha256": hashlib.sha256(KEY_BYTES).hexdigest(),
-        "signature": None,
     }
     report = {
         "schema_version": dc._UK_GATE_BATTERY_SCHEMA_VERSION,
@@ -95,22 +85,15 @@ def _signed_report(
         "scope_exclusions": {},
         "aggregate_admin_measurement": None,
     }
-    attestation["signature"] = hmac.new(
-        KEY_BYTES, _canonical_json_bytes(report), hashlib.sha256
-    ).hexdigest()
     return report
 
 
-def _resigned(report: dict, gate_id: str, details: dict) -> dict:
-    """``report`` with one gate's details replaced, re-signed with the test key."""
+def _with_gate_details(report: dict, gate_id: str, details: dict) -> dict:
+    """``report`` with one gate's details replaced and the attestation's
+    ``gate_outcomes_sha256`` recomputed."""
     report = json.loads(json.dumps(report))
     report["gates"][gate_id]["details"] = json.loads(json.dumps(details))
-    attestation = report["attestation"]
-    attestation["gate_outcomes_sha256"] = _canonical_sha256(report["gates"])
-    attestation["signature"] = None
-    attestation["signature"] = hmac.new(
-        KEY_BYTES, _canonical_json_bytes(report), hashlib.sha256
-    ).hexdigest()
+    report["attestation"]["gate_outcomes_sha256"] = _canonical_sha256(report["gates"])
     return report
 
 
@@ -137,14 +120,14 @@ def write_dense_bundle(
     incumbent files, ``holdout="measured"`` reports a holdout, and ``sized``
     records a sized release, each with its matching limitation. The candidate
     manifest records the same holdout and size. Every reviewed exclusion the
-    signed report's local target-fit and area-support gates stood on, and each
+    report's local target-fit and area-support gates stood on, and each
     of ``national_exclusions`` (a ``uk_target_fit`` name), is named in the
     coverage and the manifest's limitations, the areas in ``area_support``;
     the candidate manifest records the target-fit and input-mass names under
     ``reviewed_exclusions_stood_on``, as the build does.
 
     A release in the build-folder layout (the dense release) names its
-    ``build``, the signed report's attempt unless ``build`` says otherwise, in
+    ``build``, the report's attempt unless ``build`` says otherwise, in
     both manifests, and pins no artifact ``revision`` unless ``revision`` asks
     for one. Any other release ID gets the tagged layout, pinned to
     ``revision`` or the release ID.
@@ -152,7 +135,7 @@ def write_dense_bundle(
     build_folder = release_id.startswith("microcosm-uk-2024-25-")
     release_dir = root / "releases" / release_id
     release_dir.mkdir(parents=True)
-    report = report or _signed_report()
+    report = report or _local_report()
     stood_on = {
         gate_id: sorted(
             (report["gates"].get(gate_id, {}).get("details") or {}).get(
@@ -783,6 +766,37 @@ def test_valid_dense_bundle_passes(tmp_path: Path) -> None:
     validate_release_dir(write_dense_bundle(tmp_path))
 
 
+def test_an_unsigned_dense_report_passes_without_a_key(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The report is tied to the build by the manifest's SHA-256 digest."""
+
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    report = _local_report()
+    attestation = report["attestation"]
+    for field in ("signature_algorithm", "signing_key_sha256", "signature"):
+        attestation.pop(field, None)
+    attestation["schema_version"] = 7
+
+    try:
+        validate_release_dir(write_dense_bundle(tmp_path, report=report))
+    except ReleaseContractError as error:
+        pytest.fail(str(error))
+
+
+def test_a_dense_report_of_an_older_attestation_schema_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """Attestation schema 6 carried an HMAC signature; upload refuses a dense
+    report written by that code."""
+
+    report = _local_report()
+    report["attestation"]["schema_version"] = 6
+    assert "attestation.schema_version must be 7" in _failures(
+        write_dense_bundle(tmp_path, report=report)
+    )
+
+
 def test_dense_bundle_rejects_stale_ledger_identity_key(tmp_path: Path) -> None:
     release_dir = write_dense_bundle(tmp_path)
     candidate_path = release_dir / "rowwise_candidate_manifest.json"
@@ -825,35 +839,27 @@ def test_default_slot_claim_is_rejected(tmp_path: Path) -> None:
 
 def test_failing_release_blocking_gate_is_rejected(tmp_path: Path) -> None:
     text = _failures(
-        write_dense_bundle(tmp_path, report=_signed_report(blocking_status="failed"))
+        write_dense_bundle(tmp_path, report=_local_report(blocking_status="failed"))
     )
     assert "did not pass" in text and "shippable" in text
 
 
 def test_dev_posture_report_is_rejected(tmp_path: Path) -> None:
     text = _failures(
-        write_dense_bundle(tmp_path, report=_signed_report(release_candidate=False))
+        write_dense_bundle(tmp_path, report=_local_report(release_candidate=False))
     )
     assert "release_candidate must be true" in text
 
 
-def test_tampered_signature_is_rejected(tmp_path: Path) -> None:
-    report = _signed_report()
-    report["attestation"]["signature"] = "0" * 64
-    assert "signature does not authenticate" in _failures(
-        write_dense_bundle(tmp_path, report=report)
-    )
-
-
-def test_report_edited_after_signing_is_rejected(tmp_path: Path) -> None:
-    report = _signed_report()
+def test_report_edited_after_its_outcome_digest_is_rejected(tmp_path: Path) -> None:
+    report = _local_report()
     report["gates"]["uk_local_target_fit"]["status"] = "failed"
     text = _failures(write_dense_bundle(tmp_path, report=report))
     assert "gate_outcomes_sha256" in text
 
 
 def test_foreign_entry_ids_are_rejected(tmp_path: Path) -> None:
-    report = _signed_report()
+    report = _local_report()
     report["gates"]["uk_terminal_something"] = report["gates"].pop(
         "uk_local_weight_ess"
     )
@@ -870,12 +876,6 @@ def test_missing_coverage_object_is_rejected(tmp_path: Path) -> None:
 
 def test_diagnostics_without_households_are_rejected(tmp_path: Path) -> None:
     assert "households" in _failures(write_dense_bundle(tmp_path, drop_households=True))
-
-
-def test_missing_key_env_names_the_hole(tmp_path: Path, monkeypatch) -> None:
-    release_dir = write_dense_bundle(tmp_path)
-    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY")
-    assert "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY" in _failures(release_dir)
 
 
 def test_other_local_area_ids_keep_the_generic_contract(tmp_path: Path) -> None:
@@ -1390,18 +1390,18 @@ def test_limitations_must_match_what_ran(tmp_path, options, mutate, expected):
     assert expected in _failures(release_dir)
 
 
-#: A local cell and an area the signed gates excused (synthetic records).
+#: A local cell and an area the local gates excused (synthetic records).
 _SIGNED_CELL = "synthetic_family/E06000053/synthetic_metric"
 _SIGNED_AREA = "local_authority/E06000053"
 _NATIONAL_EXCLUSION = "synthetic.target_fit_row@2025"
 
 
-def _signed_bundle(tmp_path: Path, **options) -> Path:
+def _bundle_with_gate_exclusions(tmp_path: Path, **options) -> Path:
     """A dense bundle whose gates stood on a reviewed local cell, a reviewed
     area and a reviewed national row (microcosm#1301)."""
-    report = _resigned(
-        _resigned(
-            _signed_report(),
+    report = _with_gate_details(
+        _with_gate_details(
+            _local_report(),
             "uk_local_target_fit",
             {"reviewed_exclusions": {_SIGNED_CELL: {"reason": "synthetic"}}},
         ),
@@ -1417,7 +1417,7 @@ def _signed_bundle(tmp_path: Path, **options) -> Path:
 
 
 def test_a_bundle_naming_every_signed_exclusion_validates(tmp_path) -> None:
-    release_dir = _signed_bundle(tmp_path)
+    release_dir = _bundle_with_gate_exclusions(tmp_path)
     manifest = json.loads((release_dir / "release_manifest.json").read_text())
     ids = {item["id"] for item in manifest["reviewed_limitations"]}
     assert {
@@ -1482,11 +1482,11 @@ def _add_coverage_name(gate_id: str, name: str):
             "exclusion(s) the gates did not stand on",
         ),
         (
-            # The coverage and the manifest both drop the signed cell: the
-            # signed report still names it.
+            # The coverage and the manifest both drop the excused cell: the
+            # report still names it.
             _drop_limitation(f"reviewed_exclusion:uk_local_target_fit:{_SIGNED_CELL}"),
             _drop_coverage_name("uk_local_target_fit", _SIGNED_CELL),
-            "does not match the reviewed exclusions the signed uk_local_gates.json",
+            "does not match the reviewed exclusions the uk_local_gates.json",
         ),
         (
             # The coverage and the manifest both drop the national row: the
@@ -1517,7 +1517,7 @@ def _add_coverage_name(gate_id: str, name: str):
         ),
         (
             # The block and the limitation both drop the excused area: the
-            # signed report still names it.
+            # report still names it.
             lambda m: (
                 m["area_support"].__setitem__("below_floor", {}),
                 _drop_limitation(f"area_support_exclusion:{_SIGNED_AREA}")(m),
@@ -1545,8 +1545,8 @@ def test_every_signed_exclusion_is_named_in_the_manifest(
     """After microcosm#1301 local cells and areas are signed at the gate only,
     so the manifest's limitations are where a consumer learns of them: every
     gate's names are checked against the candidate manifest's record, the
-    local names against the signed report too."""
-    release_dir = _signed_bundle(tmp_path)
+    local names against the local gate report too."""
+    release_dir = _bundle_with_gate_exclusions(tmp_path)
     if coverage_edit is not None:
         _rewrite_coverage(release_dir, coverage_edit)
     if manifest_edit is not None:
@@ -1573,7 +1573,7 @@ def test_a_candidate_must_record_the_exclusions_its_gates_stood_on(
     """Without the build's record nothing shipped names the national
     exclusions the gates stood on, so the release refuses (microcosm#1301)."""
 
-    release_dir = _signed_bundle(tmp_path)
+    release_dir = _bundle_with_gate_exclusions(tmp_path)
     path = release_dir / "rowwise_candidate_manifest.json"
     candidate = json.loads(path.read_text())
     if record == "missing":
@@ -1831,7 +1831,7 @@ _OTHER_AREA = "E06999998"
 _FIGURES = ("37", "23.75", "29", "41")
 
 
-#: The area-support details a signed report may ship: the floors an excused
+#: The area-support details a local gate report may ship: the floors an excused
 #: area misses and its signed record, and area counts by level.
 _FLOOR_ONLY_DETAILS = {
     "floors": {
@@ -1856,7 +1856,7 @@ def test_floor_only_area_support_details_ship(tmp_path: Path) -> None:
         validate_release_dir(
             write_dense_bundle(
                 tmp_path,
-                report=_signed_report(area_support_details=_FLOOR_ONLY_DETAILS),
+                report=_local_report(area_support_details=_FLOOR_ONLY_DETAILS),
             )
         )
         == []
@@ -1871,7 +1871,7 @@ def _with_figures(details: dict) -> dict:
     return figures
 
 
-@pytest.mark.parametrize("inject", ["summary_shortfall_text", "signed_report_figures"])
+@pytest.mark.parametrize("inject", ["summary_shortfall_text", "local_report_figures"])
 def test_a_dense_release_ships_per_area_support_figures(
     tmp_path: Path, inject: str
 ) -> None:
@@ -1879,10 +1879,10 @@ def test_a_dense_release_ships_per_area_support_figures(
     support figures (microcosm#1301): a shipped document carrying an area's
     rows, ESS or sources draws no warning."""
 
-    if inject == "signed_report_figures":
+    if inject == "local_report_figures":
         release_dir = write_dense_bundle(
             tmp_path,
-            report=_signed_report(
+            report=_local_report(
                 area_support_details=_with_figures(_FLOOR_ONLY_DETAILS)
             ),
         )

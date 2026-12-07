@@ -137,7 +137,7 @@ def test_certifier_refuses_a_spine_that_is_not_the_candidates_recorded_parent(
     monkeypatch, tmp_path: Path
 ) -> None:
     """Review C1: the supplied spine pins fine on its own hash but is not the
-    parent the build record and the signed diagnostics name; the certifier
+    parent the build record and the certified diagnostics name; the certifier
     refuses before any gate reads its receipts."""
     candidate = tmp_path / "microcosm_uk_2024_25.h5"
     candidate.write_bytes(b"candidate bytes")

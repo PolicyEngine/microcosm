@@ -48,9 +48,7 @@ from microcosm.build.uk_runtime.weighted_integrity import coerce_reviewed_exclus
 from test_support.git_repositories import NO_BACKGROUND_MAINTENANCE
 from test_support.microcosm_build.uk_full_build_cli import (
     SELECTION,
-    SIGNING_KEY_ENV,
     STEM,
-    TEST_SIGNING_KEY,
 )
 from test_support.paths import paths_for
 
@@ -569,13 +567,11 @@ def write_run(
 
 @pytest.fixture(autouse=True)
 def _synthetic_environment(monkeypatch):
-    """Sign with the test key, wire the local target-fit register, keep the
-    real registers' windows out of the national review invariant (its own
-    tests below exercise it) and verify on build 2's gate clock. The signed
-    reports carry the live dense digests, so --verify checks them against the
-    contract's committed pin."""
+    """Wire the local target-fit register, keep the real registers' windows
+    out of the national review invariant (its own tests below exercise it)
+    and verify on build 2's gate clock. The reports carry the live dense
+    digests, so --verify checks them against the contract's committed pin."""
 
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     monkeypatch.setattr(
         TOOL, "register_wiring", lambda gates=None: dict.fromkeys(SPECS)
     )

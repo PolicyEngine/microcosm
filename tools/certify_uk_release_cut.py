@@ -6,7 +6,7 @@ the executable home the June driver's retirement left empty — then composes
 the multi-part certification over the spine build's battery report, the
 calibration seam's battery report, and the fresh release-cut report. The
 parts must union to the full declared gate-entry set with no gap and no
-overlap beyond the declared shared ids, each signed by its producer, over
+overlap beyond the declared shared ids, each recorded by its SHA-256, over
 one closed identity join (spine report -> sidecar -> build record ->
 diagnostics -> candidate bytes). The spine's build sidecar must be the one
 the build record's digest names, and its geography binding a release's: one
@@ -20,8 +20,8 @@ driver writes.
 
 The battery always runs at release-candidate strictness: evidence_absent
 gaps block. The head-to-head score receipt is cross-pinned into the
-certification (the audit's third carried defect), so the comparison is signed
-run evidence rather than a null slot. The certification names the reference
+certification (the audit's third carried defect), so the comparison is
+recorded run evidence rather than a null slot. The certification names the reference
 the cut was compared with, the current national build the cut recorded
 (``--reference-record``, microcosm#1095), and refuses a receipt measured
 against any other.
@@ -343,7 +343,7 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
         )
     # The spine is stage evidence for the family build-state gates, so it
     # must be the parent the calibration actually consumed: the build record
-    # and the signed diagnostics both carry that parent's digest. A spine
+    # and the diagnostics both carry that parent's digest. A spine
     # regenerated at the same path after the solve pins fine on its own hash
     # and would lend another build's receipts to this candidate.
     recorded_parents = {
@@ -385,7 +385,7 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
         )
     # The geography binding, before any gate runs: the composer holds the
     # sidecar to it again, but a spine it refuses should not cost the
-    # release-cut battery and its signed report first (microcosm#931).
+    # release-cut battery and its report first (microcosm#931).
     try:
         _verify_spine_geography(sidecar)
     except UKReleaseCertificationError as refused:
