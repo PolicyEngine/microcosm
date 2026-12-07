@@ -3461,7 +3461,9 @@ def test_package_binds_the_hours_gate_to_the_packaged_bytes(
     assert build_manifest["staging_orchestration"]["max_households"] is None
 
 
-def test_a_reduced_size_runs_resource_plan_records_its_sample_fraction() -> None:
+def test_a_reduced_size_runs_resource_plan_records_its_sample_fraction(
+    tmp_path: Path,
+) -> None:
     """Tracker task 2.6 · 1: a run at a reduced size (--sample-fraction below
     1) says so in its resource plan, which its telemetry's first event
     carries, so the per-stage cost model keeps its figures apart from
@@ -3479,6 +3481,8 @@ def test_a_reduced_size_runs_resource_plan_records_its_sample_fraction() -> None
             hh_chunk=20_000,
             sample_fraction=fraction,
             stages=["materialize", "calibrate"],
+            staging_h5=tmp_path / "staging.h5",
+            staging_summary=None,
         )
 
     reduced = module._local_resource_plan(options(0.04), budget)
@@ -3556,9 +3560,67 @@ def test_a_later_stage_records_the_sample_its_checkpoint_was_drawn_at(
         sample_fraction=option_fraction,
         stages=stages,
         checkpoint_dir=checkpoint,
+        staging_h5=tmp_path / "staging.h5",
+        staging_summary=None,
     )
     plan = module._local_resource_plan(args, budget)
     assert plan.get("sample") == recorded
+
+
+@pytest.mark.parametrize(
+    ("summary", "named_by_option", "recorded"),
+    [
+        (
+            {"orchestration": {"max_households": 2_000}},
+            False,
+            {"option": "staging --max-households", "households": 2_000},
+        ),
+        (
+            {"orchestration": {"max_households": 2_000}},
+            True,
+            {"option": "staging --max-households", "households": 2_000},
+        ),
+        ({"orchestration": {"max_households": None}}, False, None),
+        # A summary that records no cap, a missing summary and one that is
+        # not JSON say nothing here; package refuses the first two.
+        ({"orchestration": {}}, False, None),
+        (None, False, None),
+        ("not JSON", False, None),
+    ],
+)
+def test_a_run_on_a_household_capped_staging_file_records_the_cap(
+    tmp_path: Path, summary, named_by_option, recorded
+) -> None:
+    """Review round 3: materialize, calibrate, qa and finalize run on a
+    staging file built with --max-households (only package refuses it), so
+    the plan records the staging summary's cap, and the per-stage cost model
+    leaves the run out (tracker task 2.6 · 1)."""
+    module = _load_tool_module()
+    budget = module.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    staging = tmp_path / "staging.h5"
+    summary_path = (
+        tmp_path / "elsewhere.summary.json"
+        if named_by_option
+        else staging.with_suffix(".summary.json")
+    )
+    if isinstance(summary, dict):
+        summary_path.write_text(json.dumps(summary))
+    elif isinstance(summary, str):
+        summary_path.write_text(summary)
+    args = SimpleNamespace(
+        memory_budget=None,
+        max_cores=None,
+        hh_chunk=20_000,
+        sample_fraction=1.0,
+        stages=["materialize", "calibrate", "qa", "finalize"],
+        checkpoint_dir=tmp_path / "checkpoints",
+        staging_h5=staging,
+        staging_summary=summary_path if named_by_option else None,
+    )
+    plan = module._local_resource_plan(args, budget)
+    assert plan.get("household_limit") == recorded
 
 
 def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
@@ -8883,13 +8945,16 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
     """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
     import contextlib
 
-    # hh_chunk and sample_fraction, which the parser always gives, size the
-    # run's resource plan (tracker tasks 1.8 · 4 and 2.6 · 1).
+    # hh_chunk, sample_fraction and the staging file (whose summary records
+    # any household cap), which the parser always gives, size the run's
+    # resource plan (tracker tasks 1.8 · 4 and 2.6 · 1).
     args = SimpleNamespace(
         stages=list(stages),
         checkpoint_dir=checkpoint,
         hh_chunk=40_000,
         sample_fraction=1.0,
+        staging_h5=checkpoint.parent / "staging.h5",
+        staging_summary=None,
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for name in (

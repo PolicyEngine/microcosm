@@ -99,12 +99,15 @@ def _run_acs_release(
 ) -> tuple[Callable[[], object], list]:
     module = _acs_release()
     ran: list[str] = []
-    # sample_fraction: the parser's default, a full-size run.
+    # sample_fraction: the parser's default, a full-size run; the staging
+    # file has no summary, so no household cap.
     args = SimpleNamespace(
         stages=list(stages),
         checkpoint_dir=tmp_path / "checkpoints",
         hh_chunk=40_000,
         sample_fraction=1.0,
+        staging_h5=tmp_path / "staging.h5",
+        staging_summary=None,
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for stage in ACS_RELEASE_STAGES:

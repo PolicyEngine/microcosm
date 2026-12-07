@@ -465,6 +465,71 @@ def test_an_address_that_is_not_http_is_refused(
     assert "http" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "address_template",
+    [
+        # No host: Python's HTTP client connects to an empty host name, which
+        # resolves to this machine, so the token would reach its port.
+        "http://:{port}",
+        "http://user@:{port}",
+        # A port that is not a number, and an unclosed IPv6 bracket.
+        "http://127.0.0.1:not-a-port",
+        "http://[::1",
+    ],
+)
+def test_an_address_without_a_host_or_with_a_malformed_part_is_refused(
+    tmp_path, monkeypatch, capsys, collector_with, address_template
+) -> None:
+    """Review round 3: the address check sends nothing to an address that
+    names no host, and a malformed address is a usage error, not a
+    traceback or a connection failure."""
+    tool = _load_tool()
+    model = _model_file(tmp_path, newest_run_started_at="2026-12-01T00:00:00Z")
+    before = model.read_bytes()
+    collector = collector_with(
+        [_run_document("new-run", "2026-12-06T09:00:00Z", peak=34 * GIB)]
+    )
+    port = collector.server.server_address[1]
+    address = address_template.format(port=port)
+    monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+    try:
+        code = tool.main(
+            ["--model", str(model), "--collector-url", address, "--run-id", "new-run"]
+        )
+    except Exception as error:  # the tool's error message, not a traceback
+        pytest.fail(f"the refresh ended in {type(error).__name__}: {error}")
+    captured = capsys.readouterr()
+    assert collector.requests == []
+    assert code == 2
+    assert "host" in captured.err
+    assert TOKEN not in captured.out + captured.err
+    assert model.read_bytes() == before
+
+
+def test_a_token_outside_printable_ascii_is_refused_and_not_printed(
+    tmp_path, monkeypatch, capsys, collector_with
+) -> None:
+    """Review round 3: Python's HTTP client cannot send a header holding a
+    character outside Latin-1, and HTTP header values are printable ASCII;
+    the tool refuses such a token by name before any request."""
+    tool = _load_tool()
+    model = _model_file(tmp_path, newest_run_started_at="2026-12-01T00:00:00Z")
+    before = model.read_bytes()
+    collector = collector_with(
+        [_run_document("new-run", "2026-12-06T09:00:00Z", peak=34 * GIB)]
+    )
+    monkeypatch.setenv(TOKEN_VARIABLE, f"{TOKEN}\N{EURO SIGN}")
+    code = tool.main(
+        ["--model", str(model), "--collector-url", collector.url, "--run-id", "new-run"]
+    )
+    captured = capsys.readouterr()
+    assert TOKEN not in captured.out + captured.err
+    assert code == 2
+    assert TOKEN_VARIABLE in captured.err
+    assert collector.requests == []
+    assert model.read_bytes() == before
+
+
 def test_a_run_the_collector_lists_as_running_is_named(tmp_path, capsys) -> None:
     """Its stages that end after this refresh are read at a later refresh
     only when it is the newest run or is named, so the tool names it."""
