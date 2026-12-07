@@ -692,6 +692,10 @@ def _normalize_us_constraints(
     county_resolver: Callable[[str, Any], str | None] | None = None,
     aliases_applied: dict[str, str] | None = None,
 ) -> tuple[tuple[str, Any], ...]:
+    has_military_state = any(
+        _normalize_military_state_code(constraints.get(k)) is not None
+        for k in ("state_name", "state_code", "state_code_str")
+    )
     items: list[tuple[str, Any]] = []
     for key in sorted(constraints):
         raw = constraints[key]
@@ -716,6 +720,17 @@ def _normalize_us_constraints(
                 )
             items.append(("tract_geoid", int(text)))
         elif key in ("state_fips", "state_name", "state_code", "state_code_str"):
+            if key == "state_fips" and has_military_state:
+                if (
+                    isinstance(raw, (int, np.integer))
+                    and not isinstance(raw, bool)
+                    and int(raw) == 0
+                ) or (
+                    isinstance(raw, (str, bytes))
+                    and _is_ascii_digits(_as_text(raw))
+                    and int(_as_text(raw)) == 0
+                ):
+                    continue
             if key != "state_fips":
                 mil_code = _normalize_military_state_code(raw)
                 if mil_code is not None:

@@ -310,8 +310,14 @@ def test_us_palau_and_armed_forces_passthrough():
         res_zip = resolve("us", {"zip_code": sample_zip})
         assert res_zip.is_passthrough is True
         assert res_zip.attributes["state_code"] == code
+        res_with_zero_fips = resolve("us", {"state_fips": 0, "state_code_str": code})
+        assert res_with_zero_fips.is_passthrough is True
+        assert res_with_zero_fips.attributes["state_code"] == code
+        assert res_with_zero_fips.attributes["state_fips"] == 0
 
     for bad in (
+        {"state_fips": 0},
+        {"state_fips": 0, "state_code": "NY"},
         {"state_code": "AE", "state_fips": 36},
         {"state_code": "AE", "zip_code": "10001"},
         {"state_code": "AE", "zip_code": "96205"},
