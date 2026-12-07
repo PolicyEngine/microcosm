@@ -146,6 +146,11 @@ _ACS_NATIVE_INPUT_CONTRACTS: Mapping[
     "age": ("person", ("AGEP",), "identity"),
     "is_female": ("person", ("SEX",), "SEX == 2"),
     "is_household_head": ("person", ("RELSHIPP",), "RELSHIPP == 20"),
+    "is_unmarried_partner_of_household_head": (
+        "person",
+        ("RELSHIPP",),
+        "RELSHIPP in {22, 24}",
+    ),
     "employment_income_before_lsr": (
         "person",
         ("WAGP", "ADJINC"),
