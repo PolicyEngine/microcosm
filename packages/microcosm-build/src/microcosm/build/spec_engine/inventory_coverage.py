@@ -443,8 +443,9 @@ EXPECTED_HASHES = {
     # the sign classifier's inputs at new edges, so some imputed values change.
     # The lock move to quantile-forest 1.5.0 moves both again: each QRF seed
     # site's rng_version names it, and microcosm.fit.qrf drops its leaf-array
-    # subclass and passes interpolation="linear" to predict. Some imputed
-    # values change by floating-point rounding.
+    # subclass and passes interpolation="linear" to predict. Imputed values
+    # change by floating-point rounding, and wherever a leaf holds more rows
+    # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
     "seed_map": "f76fc69f33cf4eae8772e874a40cc469f15f5b3734beb886b8c12406d41fb122",
     "seed_protocol": "bddf2ba0f19a15114ca2839b779a2444ed24d8efb2ea99f2f0f6409e330a6044",
     "source_manifest": "43e50ea47dcd50e37474d2c162d7cbd19830e0d9bd4476f58cdd22d6bb6f172e",
