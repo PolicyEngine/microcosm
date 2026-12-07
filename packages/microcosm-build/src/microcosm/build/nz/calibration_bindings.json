@@ -42,6 +42,7 @@
       "age": "age",
       "reference_person_id": "reference_person_id",
       "assigned_parent_max_age": 15,
+      "assigned_parent_min_age": 18,
       "split_parents": "parent_1",
       "outputs": {
         "1": "census_families_type_1",

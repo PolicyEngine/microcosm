@@ -501,6 +501,7 @@ def calibration_bindings():
                 "age": "age",
                 "reference_person_id": "reference_person_id",
                 "assigned_parent_max_age": 15,
+                "assigned_parent_min_age": 18,
                 "split_parents": "parent_1",
                 "outputs": {
                     "1": "census_families_type_1",
@@ -2111,7 +2112,8 @@ def _receipts(inventory, erp, documents, feed_pin, ta_facts, family_declaration)
                 "handling": "Preserve raw published discrepancies and allocate each region's independently computed residual under d1886; national calculations remain separate diagnostics."
                 if table != "family_type"
                 else "Preserve published leaves and totals as diagnostics. Apply the declared d1932 signed reconciliation to each regional family total before one ERP bridge; this is a disclosed modelling adjustment, not an observed category.",
-                "activation": "parked: " + FAMILY_REASON
+                "activation": "active on 16 mainland regions (01-09, 12-18); region 99 exempt pending G8-w4: "
+                + FAMILY_REASON
                 if table == "family_type"
                 else "Requires d1886 reference-profile resolution; total is an allocation operand and never an additional fitted target.",
             }

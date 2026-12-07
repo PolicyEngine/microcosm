@@ -563,22 +563,35 @@ def test_nullable_identity_predicate_treats_missing_as_false(dtype: str):
                 "entity": "person",
                 "name": "is_one",
                 "predicates": [{"column": "ptr", "operator": "eq", "value": 1}],
-            }
+            },
+            {
+                "entity": "person",
+                "name": "in_null_or_one",
+                "predicates": [{"column": "ptr", "operator": "in", "value": [None, 1]}],
+            },
         ],
     }
     validate_calibration_inputs(tables, bindings)
     mask = calibration_predicate_mask(tables, bindings, entity="person", name="is_one")
     assert mask.tolist() == [True, False, False, False]
+    in_mask = calibration_predicate_mask(
+        tables, bindings, entity="person", name="in_null_or_one"
+    )
+    assert in_mask.tolist() == [True, True, False, False]
 
 
-def test_nullable_identity_validator_rejects_imprecise_float_above_2_53():
+@pytest.mark.parametrize(
+    "series",
+    [
+        pd.Series([float(1 << 53), np.nan], dtype="float64"),
+        pd.Series([np.float32((1 << 24) + 1), None], dtype=object),
+        pd.Series([np.float16((1 << 11) + 1), None], dtype=object),
+    ],
+)
+def test_nullable_identity_validator_rejects_imprecise_floats(series: pd.Series):
     from microcosm.build.calibration_predicates import validate_calibration_inputs
 
-    tables = {
-        "person": pd.DataFrame(
-            {"ptr": pd.Series([float(1 << 53), np.nan], dtype="float64")}
-        )
-    }
+    tables = {"person": pd.DataFrame({"ptr": series})}
     bindings = {
         "schema_version": 1,
         "required_inputs": {"person": ["ptr"]},

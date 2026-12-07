@@ -1057,7 +1057,7 @@
       "published_national_leaf_sum": 1294503.0,
       "deficit": 0.0,
       "handling": "Preserve published leaves and totals as diagnostics. Apply the declared d1932 signed reconciliation to each regional family total before one ERP bridge; this is a disclosed modelling adjustment, not an observed category.",
-      "activation": "parked: G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
+      "activation": "active on 16 mainland regions (01-09, 12-18); region 99 exempt pending G8-w4: G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "regional_type_sums": {
         "1": 537489,
         "2": 543477,

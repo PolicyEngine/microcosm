@@ -87,17 +87,17 @@ are 549,916.657264, 556,873.115175 and 218,627.654345. Both sum to
 1,325,417.426784, subject only to the declared absolute 0.000001 check on
 these printed decimals; the underlying calculations are exact fractions.
 
-G8-r3b activates the 48 mainland regional family-type rows (regions `01`–`18`
-× types 1–3) via `family_discrepancy` profile resolution while keeping the 3
-region-99 rows exempt under `requires_region_99_release_evidence` pending
-G8-w4. Each row pairs its type-specific household measure
+G8-r3b activates the 48 mainland regional family-type rows (regions `01`–`09`
+and `12`–`18` × types 1–3) via `family_discrepancy` profile resolution while
+keeping the 3 region-99 rows exempt under `requires_region_99_release_evidence`
+pending G8-w4. Each row pairs its type-specific household measure
 (`household.census_families_type_1`, `household.census_families_type_2`, or
 `household.census_families_type_3`, prepared by `prepare_census_family_counts`
-with Stats NZ Census 2023 Step 2e parent-role assignment for parentless
-children under 15 using `household.reference_person_id`) with a matching
-regional mask. A household may contain several nuclei, so these measures retain
-multiplicities. Region-99 geography support comes from G8-m2 (#1393, main
-4e31e42e).
+using a `household.reference_person_id` / oldest-adult-aged-18+ approximation of
+Stats NZ Census 2023 Step 2e parent-role assignment for parentless children
+under 15) with a matching regional mask. A household may contain several nuclei,
+so these measures retain multiplicities. Region-99 geography support comes from
+G8-m2 (#1393, main 4e31e42e).
 
 **Dollar-level calibration design (numerator/denominator):**
 - **Denominator (full-entitlement modelled $):** our own rules × calibrated population. Treasury DistributionExplorer CSVs (#5) are TAWA-modelled; AS values assigned by TAWA's take-up model; an independent comparison, not full entitlement, for AS; TAWA assumes full take-up for the WFF credits ([TAWA methodology](https://treasury.govt.nz/sites/default/files/2024-08/tawa-model-methodology.pdf), "Modelling take-up").

@@ -86,7 +86,16 @@ def predicate_mask(
         elif operator == "lt":
             part = values.lt(value)
         elif operator == "in" and isinstance(value, (list, tuple)) and value:
-            part = values.isin(value)
+            non_null = [v for v in value if v is not None and not pd.isna(v)]
+            part_mask = (
+                values.isin(non_null).fillna(False).to_numpy(dtype=bool)
+                if non_null
+                else np.zeros(len(values), dtype=bool)
+            )
+            if len(non_null) < len(value):
+                part_mask = part_mask | values.isna().to_numpy(dtype=bool)
+            mask &= part_mask
+            continue
         else:
             raise ValueError(f"Unsupported calibration predicate {operator!r}.")
         mask &= part.fillna(False).to_numpy(dtype=bool)
@@ -149,7 +158,8 @@ def _identity(value: object) -> tuple[type, object]:
     return (str, value) if isinstance(value, str) else (int, int(value))
 
 
-def _float_safe_int_limit(dtype: object) -> int:
+def _float_safe_int_limit(dtype_or_value: object) -> int:
+    dtype = getattr(dtype_or_value, "dtype", dtype_or_value)
     itemsize = getattr(dtype, "itemsize", None)
     if itemsize == 2:
         return 1 << 11
@@ -166,12 +176,9 @@ def _validate_input(values: pd.Series, domain: Mapping[str, Any], name: str) -> 
             if value is None or pd.isna(value):
                 continue
             if isinstance(value, (float, np.floating)) and not isinstance(value, bool):
+                eff_limit = min(float_limit, _float_safe_int_limit(value))
                 fval = float(value)
-                if (
-                    math.isfinite(fval)
-                    and fval == int(fval)
-                    and abs(fval) < float_limit
-                ):
+                if math.isfinite(fval) and fval == int(fval) and abs(fval) < eff_limit:
                     continue
                 raise ValueError(
                     f"Calibration input {name} is outside its declared domain."

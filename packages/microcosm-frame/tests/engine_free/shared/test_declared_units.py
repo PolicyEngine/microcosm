@@ -818,3 +818,114 @@ def test_prepare_census_family_counts_rejects_imprecise_float_pointers_above_2_5
             [_census_family_entry("parent_1")],
             _census_family_required(),
         )
+
+    # Object Series holding np.float32 / np.float16 scalars above their own precision limits
+    # must also be refused (not checked against float64's 2**53 limit).
+    for scalar in (np.float32((1 << 24) + 1), np.float16((1 << 11) + 1)):
+        m_low = int(scalar)
+        p_obj = pd.DataFrame(
+            {
+                "person_id": pd.array([m_low, m_low + 1, 3, 4], dtype="int64"),
+                "person_household_id": [1, 1, 1, 1],
+                "partner_person_id": pd.array([3, pd.NA, m_low, pd.NA], dtype="Int64"),
+                "parent_1_person_id": pd.Series(
+                    [None, None, None, scalar], dtype=object
+                ),
+                "parent_2_person_id": pd.array([pd.NA] * 4, dtype="Int64"),
+            }
+        )
+        with pytest.raises(ValueError, match="precision"):
+            prepare_census_family_counts(
+                {"household": household.copy(), "person": p_obj},
+                [_census_family_entry("parent_1")],
+                _census_family_required(),
+            )
+
+
+def test_prepare_census_family_counts_step_2e_min_age_18_role_order_and_tiebreak():
+    entry = _census_family_entry("parent_1")
+    entry["age"] = "age"
+    entry["reference_person_id"] = "reference_person_id"
+    entry["assigned_parent_max_age"] = 15
+    entry["assigned_parent_min_age"] = 18
+    req = _census_family_required()
+    req["person"] = {*req["person"], "age"}
+    req["household"] = {*req["household"], "reference_person_id"}
+
+    # 1. 17-year-old + parentless 10-year-old: nobody is >= 18 -> (0, 0, 0).
+    t_minor = {
+        "household": pd.DataFrame({"household_id": [1], "reference_person_id": [1]}),
+        "person": pd.DataFrame(
+            {
+                "person_id": [1, 2],
+                "person_household_id": [1, 1],
+                "age": [17, 10],
+                "partner_person_id": pd.array([pd.NA, pd.NA], dtype="Int64"),
+                "parent_1_person_id": pd.array([pd.NA, pd.NA], dtype="Int64"),
+                "parent_2_person_id": pd.array([pd.NA, pd.NA], dtype="Int64"),
+            }
+        ),
+    }
+    prepare_census_family_counts(t_minor, [entry], req)
+    assert (
+        t_minor["household"]["census_families_type_1"].iloc[0],
+        t_minor["household"]["census_families_type_2"].iloc[0],
+        t_minor["household"]["census_families_type_3"].iloc[0],
+    ) == (0, 0, 0)
+
+    # 2. 25yo reference person who is adult child of co-resident couple + parentless 10yo:
+    # Step 2e link runs BEFORE role derivation -> 25yo forms a one-parent family (1, 0, 1),
+    # matching explicit parent_1_person_id = 3.
+    t_multigen = {
+        "household": pd.DataFrame({"household_id": [1], "reference_person_id": [3]}),
+        "person": pd.DataFrame(
+            {
+                "person_id": [1, 2, 3, 4],
+                "person_household_id": [1, 1, 1, 1],
+                "age": [55, 54, 25, 10],
+                "partner_person_id": pd.array([2, 1, pd.NA, pd.NA], dtype="Int64"),
+                "parent_1_person_id": pd.array([pd.NA, pd.NA, 1, pd.NA], dtype="Int64"),
+                "parent_2_person_id": pd.array([pd.NA, pd.NA, 2, pd.NA], dtype="Int64"),
+            }
+        ),
+    }
+    prepare_census_family_counts(t_multigen, [entry], req)
+    assert (
+        t_multigen["household"]["census_families_type_1"].iloc[0],
+        t_multigen["household"]["census_families_type_2"].iloc[0],
+        t_multigen["household"]["census_families_type_3"].iloc[0],
+    ) == (1, 0, 1)
+
+    # 3. Oldest-caregiver fallback tie-break is invariant to row order.
+    base_rows = [
+        (1, 1, 40, 2, pd.NA, pd.NA),
+        (2, 1, 38, 1, pd.NA, pd.NA),
+        (3, 1, 40, pd.NA, pd.NA, pd.NA),
+        (4, 1, 10, pd.NA, pd.NA, pd.NA),
+    ]
+    results = []
+    for rows in (base_rows, list(reversed(base_rows))):
+        t_tie = {
+            "household": pd.DataFrame(
+                {"household_id": [1], "reference_person_id": [4]}
+            ),
+            "person": pd.DataFrame(
+                {
+                    "person_id": [r[0] for r in rows],
+                    "person_household_id": [r[1] for r in rows],
+                    "age": [r[2] for r in rows],
+                    "partner_person_id": pd.array([r[3] for r in rows], dtype="Int64"),
+                    "parent_1_person_id": pd.array([r[4] for r in rows], dtype="Int64"),
+                    "parent_2_person_id": pd.array([r[5] for r in rows], dtype="Int64"),
+                }
+            ),
+        }
+        prepare_census_family_counts(t_tie, [entry], req)
+        results.append(
+            (
+                int(t_tie["household"]["census_families_type_1"].iloc[0]),
+                int(t_tie["household"]["census_families_type_2"].iloc[0]),
+                int(t_tie["household"]["census_families_type_3"].iloc[0]),
+            )
+        )
+    assert results[0] == results[1] == (0, 1, 0)
