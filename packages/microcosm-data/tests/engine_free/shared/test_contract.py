@@ -213,16 +213,16 @@ def _trusted_terminal_gate_signing_key(monkeypatch) -> None:
 UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 UK_GATE_BATTERY_SIGNING_KEY_ENV = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "31eeba9ac55c55f1da0d44a7434a2ab8488d8deb9963ccaad5cd3f891aea1981"
+    "428d83b4e0c6c67b23efeb7b26c5df974d1dfae49742d51f192c2dcccba5e090"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "26cb5b862fa88d18b724dda1ed323ef79e5896e01e12383393ada7ee041887c5"
+    "ae360b0faaa5d79298286dfee6942791d596c716fff9208a5c3653183859165b"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "44c6f5cb87e2244d968c09e737c52e1ece7e2b4398a33d43210ca3156346209d"
+    "53132051d2c2a2c407790567c35bf214200f6c7bc10dfe566e90febe74750cc0"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
-    "acd8465979b3bc64bf1a239c26128d4dab74ef1e36eea0d40a5bfa0cfdb742c6"
+    "4a4f220300577477ea67ac07d5e7dfa8d857ea880281bdd5e21dc95c143d6b29"
 )
 # The input-mass evidence digest covers the reference build's own totals, so
 # it is not pinned (microcosm#1095); a fixture value stands in.
@@ -494,6 +494,7 @@ UK_GATE_BATTERY_ENTRIES = {
     ),
     "uk_target_surface": ("target_surface", "terminal", "target_surface"),
     "uk_target_fit": ("target_fit", "terminal", "target_fit"),
+    "uk_universal_credit_coverage": ("named_target_fit", "terminal", None),
     "uk_cgt_projection_entrants": ("cgt_projection_entrants", "terminal", None),
     "uk_input_mass_parity": ("input_mass_parity", "terminal", "input_mass_parity"),
     "uk_local_geography_ladder_post_calibration": (
@@ -1545,6 +1546,18 @@ def _gate_battery_payload(
             }
         elif entry_id == "uk_calibration_reference_coverage":
             details = {"activated": 388, "resolved": 388, "matrix": 388}
+        elif entry_id == "uk_universal_credit_coverage":
+            details = {
+                "targets": ["dwp.uc.households", "obr.universal_credit"],
+                "max_abs_relative_error": 0.1,
+                "targets_checked": 2,
+                "relative_errors": {
+                    "dwp.uc.households@2025": 0.02,
+                    "obr.universal_credit@2025": -0.03,
+                },
+                "failing_targets": {},
+                "missing_targets": [],
+            }
         elif entry_id == "uk_cgt_projection_entrants":
             details = {
                 "max_entrants": 41_000.0,
@@ -7470,3 +7483,61 @@ def test_property_the_manifest_block_is_the_verdict_for_the_pinned_bytes() -> No
         assert block["dataset_sha256"] == dataset_sha256
 
     check()
+
+
+def test_us_critical_target_fit_accepts_and_enforces_cms_2024_aca_targets() -> None:
+    """Decision d3800: US critical target fit accepts CMS 2024 OEP national
+    annualized APTC outlays and APTC recipients as primary targets (while
+    retaining TY2022 SOI fallbacks for historical releases) and rejects
+    out-of-tolerance CMS 2024 ACA errors."""
+    rows = _calibration_diagnostics()["targets"]
+    cms_rows = []
+    for row in rows:
+        if row["name"].endswith("premium_tax_credit_amount@2024"):
+            cms_rows.append(
+                _target_row(
+                    "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024",
+                    target_name="cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays",
+                    target=127_040_686_092.0,
+                    initial_estimate=127_040_686_092.0,
+                    final_estimate=125_000_000_000.0,
+                    relative_error=(125_000_000_000.0 - 127_040_686_092.0)
+                    / 127_040_686_092.0,
+                    family="cms_aca",
+                    target_role="aca_spending",
+                )
+            )
+        elif row["name"].endswith("premium_tax_credit_returns@2024"):
+            cms_rows.append(
+                _target_row(
+                    "cms_aca.oep2024.state_marketplace.us.aptc_recipients@2024",
+                    target_name="cms_aca.oep2024.state_marketplace.us.aptc_recipients",
+                    target=19_743_689.0,
+                    initial_estimate=19_743_689.0,
+                    final_estimate=19_800_000.0,
+                    relative_error=(19_800_000.0 - 19_743_689.0) / 19_743_689.0,
+                    family="cms_aca",
+                    target_role="aca_ptc_recipients",
+                )
+            )
+        else:
+            cms_rows.append(row)
+
+    failures: list[str] = []
+    contract._check_us_critical_target_fit({"targets": cms_rows}, failures)
+    assert failures == []
+
+    # Blowing CMS 2024 outlays beyond the 15% critical threshold must fail.
+    bad_rows = copy.deepcopy(cms_rows)
+    for row in bad_rows:
+        if row["name"] == (
+            "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024"
+        ):
+            row["final_estimate"] = 60_000_000_000.0
+            row["relative_error"] = (60_000_000_000.0 - 127_040_686_092.0) / (
+                127_040_686_092.0
+            )
+    bad_failures: list[str] = []
+    contract._check_us_critical_target_fit({"targets": bad_rows}, bad_failures)
+    assert len(bad_failures) == 1
+    assert "annualized_aptc_outlays@2024" in bad_failures[0]

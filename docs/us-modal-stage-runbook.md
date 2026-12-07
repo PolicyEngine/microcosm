@@ -551,6 +551,94 @@ record shows what Modal sets in the `acs-staging` class. The tools at `4b57d15a2
 and `74f5e6123`, the commits pinned by the historical base plan and the ACS
 staging plan, predate the setting and ignore it.
 
+## Memory budget and core limit
+
+The same commands take `--memory-budget` and `--max-cores` (tracker task
+1.8 · 1). Each copies a given option into `MICROCOSM_MEMORY_BUDGET` or
+`MICROCOSM_MAX_CORES` before numpy loads, so child processes and pool workers
+inherit it, and refuses an option that disagrees with its variable. A Modal plan
+sets either variable in its `env`; its `options` take only the flags each tool
+lists, which do not include these two.
+
+- `--memory-budget`: the memory a build may plan to use, a share of total memory
+  from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
+  `24GiB`. A bare number above 1, and a budget above total memory, are refused.
+  Today it sizes the post-export scoring pool only (`plan_post_export_workers`);
+  task 2.6 · 2's planner will read it for every stage.
+- `--max-cores N`: the most threads any library may use, and the most cores the
+  post-export pool's formula plans for (N − 1 workers at most, and at least
+  one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`, `POPULACE_FIT_N_JOBS` or
+  `POPULACE_FIT_PREDICT_WORKERS` is used as given). The thread count becomes
+  the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
+  already above N is lowered to N (each level of an `OMP_NUM_THREADS` list),
+  and a `MICROCOSM_THREADS` above N is refused. N binds only below the
+  machine's CPU count, because no library uses more threads than that: only
+  then does a command with no count of its own fill N (the ACS local-release
+  command and the release-gate dry run fill the release default, held to N),
+  a blank variable (which leaves the library its own count) become N, or a
+  value that is not a count get refused. The CPU count is `os.cpu_count()`,
+  which Python 3.13 takes from `PYTHON_CPU_COUNT` when that is set; the
+  libraries do not, so with `PYTHON_CPU_COUNT` below N the cap binds nothing
+  although they may use more than N threads. So
+  a cap at or above every count a build uses changes nothing, as without the
+  option. A count below the one a build uses otherwise can change output bytes
+  on Linux (above), so leave it unset for a build whose outputs must match an
+  earlier one. Programs that are not build commands and load numpy before the
+  release tool, such as the post-export probe (`tools/probe_us_post_export.py`)
+  and the base preflight, get the cap only for the libraries they load
+  afterwards and, for the probe, its worker count.
+
+Total memory, free memory and the machine's CPU count are read through
+`microcosm.build.host_resources`, except three readings that stay as they were:
+the QRF's own worker sizing (`joblib.cpu_count()`, which `--max-cores` reaches
+through `LOKY_MAX_CPU_COUNT`), the Modal runner's record of what the container
+shows (`_cpu_visibility`), and the worker identity's reproduction of older
+records (`os.cpu_count()`).
+Total memory is physical memory, or a Linux cgroup memory limit where lower;
+usable cores are `os.process_cpu_count()`, or a cgroup CPU quota rounded up
+where lower. Inside a Modal stage container both come from
+`MICROCOSM_MODAL_RESOURCES` instead (Anthony, 1 December 2026): total memory is
+the class's `memory_mib`, because no class sets a memory limit and gVisor
+reports the host's memory; usable cores are the class's `cpu_limit`, or its
+`cpu` request when it sets none, rounded up (4 for `heavy`, so its default
+budget is 96 GiB of 128 GiB). A value of that variable that is not the
+runner's request stops the command rather than letting it size itself from the
+host.
+
+### The resource plan each run records
+
+Each run records the plan it ran under, as run metadata that no output and no
+output comparison depends on (tracker task 1.8 · 4,
+`microcosm.build.resource_plan`): the machine's memory and usable cores and
+where each reading came from, the memory budget and the core limit with their
+sources (the option, its variable or the default), the value of
+`MICROCOSM_THREADS` and of every thread variable it fills, the QRF's fit jobs
+and prediction workers, the command's batch or chunk option, and, for a run
+that scores the written H5, the post-export workers it chose. The run's first
+telemetry event carries it (`details.identity.resource_plan`), and:
+
+- the national release's build run records its plan in `build_record.json`
+  (schema 4; certification refuses a schema 3 record and names the code that
+  built it), and certification writes it, with its own plan, into both
+  manifests as `resource_plan` (`build` and `certification`);
+- the local-area release keeps each invocation's plan, with the stages it
+  finished, in `resource_plans.json` in its checkpoint directory, so stages
+  run on separate machines each keep theirs. A stage finished again moves to
+  the later entry, and an invocation that finishes nothing (refused by its
+  own checks, say) leaves no entry. The package stage writes every plan, its
+  own included, into both manifests, and the file takes the stage once it
+  returns;
+- the base and the ACS staging commands write `resource_plan.json` beside
+  their summary, because the base's resume check hashes the summary: one
+  entry per invocation, with the steps it finished. A resumed base run lists
+  the steps it added to the checkpoint run context; a base run that starts
+  with nothing finished (a new checkpoint directory, or no checkpoint
+  directory) starts a new build, so once it finishes a step the file
+  describes that build alone, whose outputs replace the earlier build's in
+  `--out` when it finishes; and a base child stage leaves the file to its
+  parent;
+- the post-export probe's report holds its plan.
+
 ## Resources and cost
 
 The heavy and light classes are sized from the #974 measured peaks

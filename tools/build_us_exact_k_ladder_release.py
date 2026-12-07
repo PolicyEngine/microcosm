@@ -20,10 +20,10 @@ Example::
         --config configs/us_exact_k_57240.json \
         --out build/us-exact-k
 
-Schema-v1 configuration (paths are resolved relative to the config file)::
+Schema-v2 configuration (paths are resolved relative to the config file)::
 
     {
-      "schema_version": 1,
+      "schema_version": 2,
       "pool": {"release_id": "...", "manifest_sha256": "<sha256>"},
       "ladder": {"k": 57240, "seed": 17, "pi_hi": 0.95},
       "targets": {
@@ -31,7 +31,8 @@ Schema-v1 configuration (paths are resolved relative to the config file)::
         "ledger_manifest_sha256": "<sha256>",
         "incumbent_diagnostics": "...",
         "incumbent_diagnostics_sha256": "<sha256>",
-        "target_surface_sha256": "<sha256>"
+        "target_names_sha256": "<sha256>",
+        "target_values_sha256": "<sha256>"
       },
       "calibration": {
         "epochs": 256, "learning_rate": 0.02, "max_weight_ratio": 20,
@@ -44,6 +45,17 @@ Schema-v1 configuration (paths are resolved relative to the config file)::
 
 ``release.id`` is the build ID; the build's release is always the national
 one.
+
+``targets.target_names_sha256`` and ``targets.target_values_sha256`` are the
+recorded exact-k fingerprint: copy them from ``target_surface.names_sha256``
+and ``target_surface.values_sha256`` in the ``incumbent_diagnostics`` file.
+The launcher refuses that file unless both equal the recorded values, and the
+build refuses a target set whose names or values differ from them. The full
+target-set hash (``target_surface.sha256``) is not recorded: it may change
+while target names and values stay equal. A schema-1 configuration, which
+recorded that full hash as ``targets.target_surface_sha256``, is refused; to
+update one, set ``schema_version`` to 2, copy the two values as above, and
+remove ``targets.target_surface_sha256``.
 
 ``ladder.k`` accepts exactly ``"N"``, ``57240``, or ``20000``. ``targets``
 may additionally carry the paired
@@ -79,7 +91,7 @@ from microcosm.build.us_runtime.h5_io import (
 from microcosm.data.build_folder_manifests import publication_commands
 from microcosm.data.contract import US_NATIONAL_RELEASE_ID
 
-CONFIG_SCHEMA_VERSION = 1
+CONFIG_SCHEMA_VERSION = 2
 RATIFIED_SPARSE_K = fiscal_release.RATIFIED_EXACT_K_COUNTS
 US_RELEASE_REPO_ID = "policyengine/populace-us"
 _LOWERCASE_SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -100,7 +112,8 @@ class LadderReleaseConfig:
     ledger_manifest_sha256: str
     incumbent_diagnostics: Path
     incumbent_diagnostics_sha256: str
-    target_surface_sha256: str
+    target_names_sha256: str
+    target_values_sha256: str
     ssi_take_up_prior_weight_basis: Path | None
     ssi_take_up_prior_weight_basis_sha256: str | None
     epochs: int
@@ -125,7 +138,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--config",
         type=Path,
         required=True,
-        help="Strict schema-v1 JSON release configuration.",
+        help="Strict schema-2 JSON release configuration.",
     )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument(
@@ -161,9 +174,19 @@ def _read_config(path: Path) -> LadderReleaseConfig:
         isinstance(root["schema_version"], bool)
         or root["schema_version"] != CONFIG_SCHEMA_VERSION
     ):
+        update_steps = (
+            " Schema 2 records targets.target_names_sha256 and "
+            "targets.target_values_sha256 in place of the full target-set hash: "
+            "set schema_version to 2, copy names_sha256 and values_sha256 from "
+            "target_surface in the incumbent_diagnostics file, and remove "
+            "targets.target_surface_sha256."
+            if type(root["schema_version"]) is int and root["schema_version"] == 1
+            else ""
+        )
         raise ValueError(
             f"Ladder config {path} schema_version must be "
             f"{CONFIG_SCHEMA_VERSION}, got {root['schema_version']!r}."
+            f"{update_steps}"
         )
 
     pool = _object(root["pool"], label="pool")
@@ -179,7 +202,8 @@ def _read_config(path: Path) -> LadderReleaseConfig:
             "ledger_manifest_sha256",
             "incumbent_diagnostics",
             "incumbent_diagnostics_sha256",
-            "target_surface_sha256",
+            "target_names_sha256",
+            "target_values_sha256",
         },
         optional={
             "ssi_take_up_prior_weight_basis",
@@ -302,9 +326,13 @@ def _read_config(path: Path) -> LadderReleaseConfig:
             targets["incumbent_diagnostics_sha256"],
             label="targets.incumbent_diagnostics_sha256",
         ),
-        target_surface_sha256=_sha256_value(
-            targets["target_surface_sha256"],
-            label="targets.target_surface_sha256",
+        target_names_sha256=_sha256_value(
+            targets["target_names_sha256"],
+            label="targets.target_names_sha256",
+        ),
+        target_values_sha256=_sha256_value(
+            targets["target_values_sha256"],
+            label="targets.target_values_sha256",
         ),
         ssi_take_up_prior_weight_basis=prior_basis,
         ssi_take_up_prior_weight_basis_sha256=prior_basis_sha,
@@ -383,15 +411,32 @@ def _validate_pins_and_resolve_k(
         json.loads(incumbent_bytes),
         label="incumbent diagnostics",
     )
+    incumbent_label = f"Incumbent diagnostics {config.incumbent_diagnostics}"
     target_surface = _object(
         incumbent.get("target_surface"),
-        label="incumbent diagnostics target_surface",
+        label=f"{incumbent_label} target_surface",
     )
-    if target_surface.get("sha256") != config.target_surface_sha256:
+    # The same name and value hash checks the release tool applies to an
+    # earlier release's diagnostics file.
+    incumbent_hashes = fiscal_release._compared_target_set_hashes(
+        target_surface, owner=incumbent_label
+    )
+    differences = fiscal_release._target_set_hash_differences(
+        {
+            "names_sha256": config.target_names_sha256,
+            "values_sha256": config.target_values_sha256,
+        },
+        incumbent_hashes,
+        first_label="recorded",
+        second_label="incumbent",
+    )
+    if differences:
         raise ValueError(
-            "Incumbent diagnostics target-surface SHA-256 mismatch: got "
-            f"{target_surface.get('sha256')!r}, expected "
-            f"{config.target_surface_sha256!r}."
+            f"{incumbent_label}: target names or values differ from the "
+            "config's recorded fingerprint (targets.target_names_sha256, "
+            f"targets.target_values_sha256): {'; '.join(differences)}. Copy "
+            "both from this file's target_surface, or name the diagnostics "
+            "file they were recorded from."
         )
     if config.ssi_take_up_prior_weight_basis is not None:
         if not config.ssi_take_up_prior_weight_basis.is_file():
@@ -440,8 +485,10 @@ def _builder_argv(
         str(config.incumbent_diagnostics),
         "--incumbent-diagnostics-sha256",
         config.incumbent_diagnostics_sha256,
-        "--frozen-target-surface-sha256",
-        config.target_surface_sha256,
+        "--frozen-target-names-sha256",
+        config.target_names_sha256,
+        "--frozen-target-values-sha256",
+        config.target_values_sha256,
         "--out",
         str(out),
         "--release-id",

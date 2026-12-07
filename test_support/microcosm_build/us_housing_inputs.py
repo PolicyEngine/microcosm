@@ -127,7 +127,8 @@ def _donor(n: int = 60) -> pd.DataFrame:
     donor["tenure_type"] = np.resize(
         np.array(["NONE", "OWNED_WITH_MORTGAGE", "RENTED"]), n
     )
-    donor["state_code_str"] = np.resize(np.array(["06", "36", "48"]), n)
+    states = np.array(["06", "36", "48"])
+    donor["state_code_str"] = states[(np.arange(n) // 3) % len(states)]
     donor["rent"] = np.where(donor["tenure_type"] == "RENTED", 12_000.0, 0.0)
     donor["rent_is_allocated"] = False
     donor["real_estate_taxes"] = np.where(
@@ -140,9 +141,8 @@ def _donor(n: int = 60) -> pd.DataFrame:
 
 class _RentFitted:
     def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
-        rented = test["tenure_type__RENTED"] > 0
         return pd.DataFrame(
-            {"rent": np.where(rented, 12_000.0, 0.0)},
+            {"rent": np.full(len(test), 12_000.0, dtype=np.float64)},
             index=test.index,
         )
 

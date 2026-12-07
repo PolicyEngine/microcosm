@@ -77,6 +77,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from microcosm.build import host_resources
 from microcosm.build.uk_runtime.cut_reference import (
     UK_CUT_REFERENCE_EVIDENCE_NAME,
     UK_CUT_REFERENCE_INPUT_MASS_NAME,
@@ -1579,7 +1580,7 @@ def host_checks(
         Check(
             "load",
             True,
-            f"load5 {load5:.1f} on {os.cpu_count()} CPUs",
+            f"load5 {load5:.1f} on {host_resources.machine_cpu_count()} CPUs",
             blocking=False,
         )
     )
@@ -1605,57 +1606,17 @@ def host_checks(
     return checks
 
 
-#: Where a Linux container's memory limit is read: cgroup v2's file, then
-#: cgroup v1's.
-_CGROUP_MEMORY_LIMITS = (
-    Path("/sys/fs/cgroup/memory.max"),
-    Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
-)
-#: A cgroup v1 limit at or above this many bytes is its "no limit", a value
-#: near 2**63.
-_CGROUP_NO_LIMIT_BYTES = 2**60
-
-
-def container_memory_limit_gib(
-    paths: Sequence[Path] = _CGROUP_MEMORY_LIMITS,
-) -> float | None:
-    """A Linux container's memory limit in GiB, or None where none is set or
-    none can be read: the first of ``paths`` that reads, where cgroup v2's
-    ``max`` and cgroup v1's near-2**63 value both mean no limit
-    (microcosm#931)."""
-
-    for path in paths:
-        try:
-            text = path.read_text(encoding="ascii").strip()
-        except OSError:
-            continue
-        if text == "max":
-            return None
-        try:
-            limit = int(text)
-        except ValueError:
-            continue
-        if limit <= 0 or limit >= _CGROUP_NO_LIMIT_BYTES:
-            return None
-        return limit / 2**30
-    return None
-
-
 def physical_memory_gib() -> float | None:
-    """The memory this host gives a build, in GiB: its physical memory, or a
-    container's limit where that is lower (microcosm#931); None where the
-    system does not give its physical memory."""
+    """The memory this host gives a build, in GiB: the build's one reading of
+    it (``microcosm.build.host_resources.total_memory_bytes``): physical
+    memory, a container's cgroup limit where that is lower (microcosm#931),
+    and a Modal stage container's request. None where the machine does not
+    give its memory."""
 
     try:
-        page_size = os.sysconf("SC_PAGE_SIZE")
-        pages = os.sysconf("SC_PHYS_PAGES")
-    except (AttributeError, OSError, ValueError):  # no sysconf, or no such name
+        return host_resources.total_memory_bytes() / 2**30
+    except host_resources.HostResourcesError:
         return None
-    if page_size <= 0 or pages <= 0:  # sysconf's -1: the value is indeterminate
-        return None
-    host = page_size * pages / 2**30
-    limit = container_memory_limit_gib()
-    return host if limit is None else min(host, limit)
 
 
 def _memory_floor_gib(value: str) -> float:

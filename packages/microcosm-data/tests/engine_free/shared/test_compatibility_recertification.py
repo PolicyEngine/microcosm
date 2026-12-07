@@ -1031,6 +1031,97 @@ def test_signed_component_scores_soi_rows_as_the_release_tool_does():
     ]
 
 
+def test_drift_metric_definitions_scores_cms_2024_aca_and_legacy_soi_ptc_targets():
+    cms_diagnostics = {
+        "targets": [
+            {
+                "name": "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024",
+                "metadata": {
+                    "materializer": "policyengine_variable",
+                    "base_variable": "aca_ptc",
+                    "measure_mode": "sum",
+                    "target_role": "aca_spending",
+                    "ledger_measure_unit": "usd",
+                    "diagnostic_target_label": "CMS 2024 OEP annualized APTC outlays",
+                },
+            },
+            {
+                "name": "cms_aca.oep2024.state_marketplace.us.aptc_recipients@2024",
+                "metadata": {
+                    "materializer": "policyengine_variable",
+                    "base_variable": "aca_ptc",
+                    "measure_mode": "indicator_sum",
+                    "indicator_map_to": "person",
+                    "indicator_filter_variable": "is_aca_ptc_eligible",
+                    "target_role": "aca_ptc_recipients",
+                    "ledger_measure_unit": "count",
+                    "diagnostic_target_label": "CMS 2024 OEP APTC recipients",
+                },
+            },
+        ]
+    }
+    cms_defs = recert.drift_metric_definitions(cms_diagnostics)
+    assert cms_defs["unscored_critical_rows"] == []
+    by_target = {
+        metric["target_name"]: metric
+        for metric in cms_defs["metrics"]
+        if metric.get("target_name")
+    }
+    outlays_name = "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024"
+    recips_name = "cms_aca.oep2024.state_marketplace.us.aptc_recipients@2024"
+    assert by_target[outlays_name]["entity"] == "household_members"
+    assert by_target[outlays_name]["variables"] == ("aca_ptc",)
+    assert by_target[outlays_name]["statistic"] == recert.STATISTIC_SUM
+    assert by_target[outlays_name]["requirement_id"] == "premium_tax_credit_amount"
+    assert by_target[recips_name]["entity"] == "person"
+    assert by_target[recips_name]["variables"] == ("aca_ptc", "is_aca_ptc_eligible")
+    assert by_target[recips_name]["combine"] == "filtered_positive"
+    assert by_target[recips_name]["statistic"] == recert.STATISTIC_POSITIVE_COUNT
+    assert by_target[recips_name]["requirement_id"] == "premium_tax_credit_returns"
+
+    legacy_soi_diagnostics = {
+        "targets": [
+            {
+                "name": "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount@2024",
+                "metadata": {
+                    "materializer": "irs_soi_slice",
+                    "base_variable": "aca_ptc",
+                    "source_variable": "aca_ptc",
+                    "measure_mode": "sum",
+                    "agi_lower_bound": "-inf",
+                    "agi_upper_bound": "inf",
+                    "filing_status": "All",
+                    "target_role": "aca_spending",
+                },
+            },
+            {
+                "name": "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns@2024",
+                "metadata": {
+                    "materializer": "irs_soi_slice",
+                    "base_variable": "aca_ptc",
+                    "source_variable": "aca_ptc",
+                    "measure_mode": "indicator_sum",
+                    "agi_lower_bound": "-inf",
+                    "agi_upper_bound": "inf",
+                    "filing_status": "All",
+                    "target_role": "aca_ptc_returns",
+                },
+            },
+        ]
+    }
+    legacy_defs = recert.drift_metric_definitions(legacy_soi_diagnostics)
+    assert legacy_defs["unscored_critical_rows"] == []
+    legacy_targets = {
+        metric["target_name"]: metric
+        for metric in legacy_defs["metrics"]
+        if metric.get("target_name")
+    }
+    assert set(legacy_targets) == {
+        "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount@2024",
+        "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns@2024",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Publication.
 # ---------------------------------------------------------------------------

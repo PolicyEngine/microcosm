@@ -113,6 +113,7 @@ from microcosm.build.uk_runtime.terminal_gates import (
     uk_default_target_fit_reviewed_exclusions,
     uk_degenerate_release_surface_gate,
     uk_export_surface_gate,
+    uk_named_target_fit_gate,
     uk_target_fit_gate,
     uk_target_surface_gate,
     uk_weight_ess_gate,
@@ -1826,6 +1827,20 @@ def _evaluate_target_fit(
     return _with_out_of_line(result, context, out_of_line)
 
 
+def _evaluate_named_target_fit(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    """The named targets' rows in the calibration's own relative errors, the
+    figures the target-fit gate reads; no exclusion register applies."""
+
+    parity = context.artifacts["parity_evidence"]
+    return uk_named_target_fit_gate(
+        parity.target_relative_errors,
+        targets=parameters["targets"],
+        max_abs_relative_error=parameters["max_abs_relative_error"],
+    )
+
+
 def _target_fit_required_artifacts(
     parameters: Mapping[str, Any],
 ) -> frozenset[str]:
@@ -2520,6 +2535,13 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
             {"max_abs_relative_error", "reviewed_exclusions_resource", "surface"}
         ),
         artifact_selector=_target_fit_required_artifacts,
+        needs_frame=False,
+    ),
+    "named_target_fit": UKGateBinding(
+        name="named_target_fit",
+        evaluator=_evaluate_named_target_fit,
+        parameter_keys=frozenset({"targets", "max_abs_relative_error"}),
+        artifact_keys=frozenset({"parity_evidence"}),
         needs_frame=False,
     ),
     "input_mass_parity": UKGateBinding(

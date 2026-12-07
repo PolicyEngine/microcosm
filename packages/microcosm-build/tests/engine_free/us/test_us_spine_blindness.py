@@ -250,6 +250,9 @@ _GATE_SOURCE_SCOPE_HELPER_CALLERS = {
 _OTHER_US_RUNTIME_MODULES = frozenset(
     {
         "__init__.py",
+        # CMS 2024 OEP FPL-band propensity & subsidy-depth diagnostics
+        # (#168/#232); outside the population-treatment registry.
+        "aca_take_up.py",
         # Exact source-universe validator/receipt owner; no population treatment.
         "acs_income_universe.py",
         "acs_inputs.py",
@@ -396,6 +399,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reviewed held-out population-structure diagnostic over the written
         # H5; no population treatment.
         "population_structure_holdout.py",
+        # The units, results and worker entry points of the release's pooled
+        # post-export scoring; reads no frame and treats no population.
+        "post_export_pool.py",
         # Picklable descriptions of the release's post-export scoring requests
         # and the reforms they carry; reads no frame and treats no population.
         "post_export_requests.py",

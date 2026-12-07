@@ -358,6 +358,7 @@ def test_existing_local_statistical_failure_can_export_but_blocks_full_release()
         "uk_nonnegative_columns",
         "uk_input_mass_parity",
         "uk_target_fit",
+        "uk_universal_credit_coverage",
         "uk_calibration_reference_coverage",
     ],
 )

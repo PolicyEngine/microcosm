@@ -181,6 +181,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1776: us_runtime.other_health_insurance runs its premium
         # batches through us_runtime.household_batches.
         "microcosm.build.us_runtime.household_batches",
+        # microcosm#168/#232: us_runtime re-exports the CMS 2024 OEP FPL-band
+        # ACA take-up propensity and subsidy-depth diagnostics module.
+        "microcosm.build.us_runtime.aca_take_up",
         # microcosm#1405: the gate battery refuses a signing key the committed
         # registry does not let sign, so it imports
         # microcosm.data.gate_signing_keys, and with it the microcosm.data

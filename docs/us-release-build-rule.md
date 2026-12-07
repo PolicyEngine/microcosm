@@ -224,6 +224,31 @@ A US national build and its certification are two steps (microcosm#1585 item
   certification.
 - **Timing.** Both manifests' `timing` blocks carry `build_seconds` and
   `certify_seconds`; `total_build_seconds` is their sum.
+- **Each stage's memory and CPU time.** The build run and certification each
+  record, for every telemetry stage, the memory footprint of the tool's
+  process and all its descendants (worker-pool processes, child interpreters
+  and the emitter), read every 0.5 seconds: the largest total
+  (`tree_peak_footprint_bytes`), the tool's own process's largest
+  (`main_process_peak_footprint_bytes`) and the largest any one descendant
+  reached (`largest_child_peak_footprint_bytes`). They also record the tree's
+  CPU time during the stage (`tree_cpu_user_seconds`,
+  `tree_cpu_system_seconds`), the number of footprint readings
+  (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). The
+  event that ends each stage carries these figures, and a running stage sends
+  them so far every 60 seconds. The tool ends each stage itself to attach
+  them, so the emitter records every stage end's `stage_span.closed_by` as
+  null (the build ended the stage) rather than naming what ended it. The build
+  record keeps the build run's stages,
+  and both manifests' `stage_resource_use` block lists the build run's stages
+  and then certification's. The build run's last stage (`write_calibration_npz`,
+  open while the record is written) and certification's `manifests` stage end
+  after what they write, so their figures are in telemetry only. The
+  local-area tool (`tools/build_us_acs_local_release.py`) records its stages
+  the same way, keeps them in its checkpoint's `stage_resource_use.json`, and
+  `package` writes them to both manifests. They are run metadata, like
+  `timing`: no data output and no digest of one changes with them.
+  `microcosm.build.stage_resource_use` says how each figure is read on macOS
+  and Linux.
 - **Drivers.** Route A (`tools/route_a/route_a.sh`) stops after the build with
   `ROUTE_A_BUILT.json`; `route_a.sh --certify` on the same `RUN_ROOT` certifies
   that build at the tier `ROUTE_A_CERTIFY_TIER` chooses (`certified` or
@@ -517,18 +542,191 @@ one Microsimulation over the whole file.
 - `_record_post_export_request_descriptors` runs the same dry run and returns
   every request, baseline and reform, as a picklable `PostExportRequest`
   (`microcosm.build.us_runtime.post_export_requests`), which a process started
-  with `spawn` can unpickle; the release itself still takes only the baseline
-  plans and reform-pass counts. A `prefetch` of several keys of one reformed
-  simulation is one pass, and its keys follow in ascending period order, as
-  the scorer computes them. A reform request holds
+  with `spawn` can unpickle, and the reform passes the scorer runs for them.
+  A `prefetch` of several keys of one reformed simulation is one pass, and its
+  keys follow in ascending period order, as the scorer computes them. A reform request holds
   the description its stage builds the reform from: the smoke probe, the
   reform-validation spec, or a cumulative OBBBA state's parameter changes. The
   dry run builds no reform, and refuses a reform it cannot describe or pickle.
   It also refuses a key asked of a reformed simulation after its stage opened
   the next one: the scorer finishes a reformed simulation when the next opens
   and refuses it further keys, so the plan fails before the export instead.
-  Nothing records the descriptors; the guard sweep below rebuilds each reform
-  from its descriptor in the worker that scores it.
+  Nothing records the descriptors in a file; pooled scoring (next item) and
+  the guard sweep below rebuild each reform from its descriptor in the worker
+  that scores it.
+- Certification scores the reform passes in the shared worker pool by
+  default (`_PooledPostExportScorer`, `microcosm.build.worker_pool`), after
+  running the baseline passes itself, and the stages run afterwards in the
+  certifying process, over the results. The worker
+  settings are tracker decision 1.4 · 6's, with the memory figures Anthony
+  set on 30 November and 1 December, until task 2.6 · 2's planner replaces
+  them (`plan_post_export_workers` in
+  `microcosm.build.us_runtime.post_export_pool`):
+  - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
+    min(cores − 1, ⌊(budget − 6 GiB) ÷ W⌋) workers, at least
+    one. W, one worker's planned peak, follows the largest household batch
+    the build recorded (`--maximum-microsim-batch-size`, read from its
+    scoring plan): 6 GiB for batches of up to 2,000 households, which Route
+    A's builds use, and 8 GiB for larger batches, a whole-file batch or a
+    size not recorded. At 2,000 that is 3 workers on a 32 GiB machine and 15
+    on the 128 GiB build Mac; at the release tool's default 5,000, 2 and 11.
+    Cores are the CPUs the process may run on, limited by a cgroup CPU
+    quota and by `--max-cores` (`MICROCOSM_MAX_CORES`); the budget is
+    `--memory-budget` (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by
+    default (decision 1.1 · 2), and memory is the machine's, limited by a
+    cgroup memory limit, or a Modal stage container's request
+    (`microcosm.build.host_resources`, tracker task 1.8 · 1). 6 GiB is the
+    certifying process's planned peak. With the default budget, a machine under 16 GiB
+    (batches of up to 2,000 households) or about 18.7 GiB (larger batches)
+    leaves no room for one worker, and certification refuses before it
+    places the build or loads the H5.
+  - A positive whole number: that many workers (`1` is one worker, a process
+    of its own), whatever the formula gives; `serial`: every pass in the
+    certifying process, as before. Anything else stops certification at the
+    same point.
+  - Each worker is replaced after 2 units and capped at
+    max(W, (budget − 6 GiB) ÷ workers) of memory footprint; a
+    worker over its cap is killed and its unit runs again in a fresh worker.
+    No more workers start than a pool run has units.
+  - Certification prints the plan: the workers, the batch size and W, the
+    planned peak beside the budget, and each worker's cap. Both manifests
+    hold the same in certification's resource plan
+    (`resource_plan.certification.post_export_workers`, with the machine,
+    the budget and the core limit beside it, tracker task 1.8 · 4), and the
+    `execution` record holds what the pool did. `tools/probe_us_post_export.py`
+    reads the same setting the same way, with W for its `--batch-size`, and
+    its report holds its resource plan.
+  - Every baseline pass runs in the certifying process, with the serial
+    scorer's own code, when the first stage opens and before any worker
+    starts (Anthony's decision of 27 November). First the shared baseline
+    pass. If it raises (`MemoryError` included), every stage's own baseline
+    pass runs next, in the order the stages run, where the serial scorer runs
+    each one when its stage opens; a stage whose own pass raised gets that
+    error when it opens, with the original traceback as a note, and the
+    exceptions it was raised from or while handling, so the build's run
+    outcome still reads them (out of memory). A changed batch file, or an
+    error raised while the build is being interrupted or terminated, in the
+    shared pass or a stage's own, stops scoring at once. Each batch engine is released before
+    the next is built, so no baseline engine is held in the certifying
+    process while workers run.
+  - After a failed shared pass this differs from the serial scorer in time
+    and memory, not in values: every stage's own pass runs when the first
+    stage opens (the export probe's held-out reports' too, which it never
+    opens), so the build telemetry and the probe count them all under that
+    stage, and a stage whose own pass failed gets its error only after the
+    other stages' own passes have run. Every stage's own values are held
+    until that stage opens or the scorer closes; a key several stages plan
+    is held once per stage.
+  - The pool then runs one unit per reformed simulation, holding all of that
+    simulation's recorded passes over every batch, in the order the stages
+    run: a worker builds the reform's rules once per unit, as the serial
+    scorer builds them once per reformed simulation. A build whose stages
+    open no reform starts no pool.
+  - Why: the worker cap is sized for reform passes. In the pooled export
+    probe on a 5% sample of a published file (27 November), a baseline pass
+    over one batch of 2,000 households went over the 5.25 GiB cap that
+    machine then had on every attempt, the shared pass at 5.37 and 5.38 GiB and the smoke's own pass
+    at 5.43 and 5.34 GiB, while the reform passes peaked at 1.35 to 2.00
+    GiB. The release tool's default batches are up to 5,000 households;
+    Route A's builds set 2,000 (`--maximum-microsim-batch-size 2000`), and
+    certification scores at the size the build recorded.
+  - A worker reads each batch from the scorer's batch file, refusing one that
+    changed, and scores it with the serial scorer's own code
+    (`_score_post_export_batches`): one engine per batch, keys in ascending
+    period order, the population-aggregate refusal in a pass over more than
+    one batch, and the baseline-branch refusal and the behavioral-response
+    check of a reform pass.
+  - A failure in a worker comes back with the unit's results. The certifying
+    process raises it when the stage asks for that pass, where the serial
+    scorer would have raised, as an error with the worker's exception's class
+    name and message, so a held-out report that records the error records the
+    same text. A changed batch file raises `PostExportBatchFileError`. A unit
+    that failed on every attempt (its worker ran out of memory, went over its
+    cap or died) raises `WorkerPoolUnitError` in the stage that asks for it,
+    even when it failed while workers were still running an earlier stage's
+    units, and the pool goes on with the other units in fresh workers. The
+    shared pool stops a run at such a failure, so the units then in flight,
+    the one due among them, start again in the fresh pool. When the pool's
+    workers cannot start, the first request that needs them raises the
+    pool's `WorkerPoolError` and every later one `PostExportPoolStoppedError`;
+    a stage's baseline values, scored in the certifying process, are still
+    served. When the pool cannot be built at all, the first stage's opening
+    raises that error and every later stage is refused with
+    `PostExportPoolStoppedError`, as after a changed batch file. Each of
+    these stops certification, the held-out reports included, where the
+    serial scorer, which has no memory cap, may have finished: the first
+    stage's error is the pool's or the batch file's own, and every later one
+    is a `WorkerPoolError`.
+  - The smoke's reform units are the first units the pool runs, after every
+    baseline pass has run in the certifying process, so its result is known
+    before reform validation's units are due. Workers still run ahead of the
+    stages, by up to twice the worker count of units: with two or more
+    workers, reform validation's first units start while the smoke's last are
+    running, and with one, its first unit is handed out as the smoke's last
+    result comes back, before the smoke's result is decided. Any error that
+    stops certification during scoring (the smoke's refusal at the certified
+    tier, an evidence-tier failure with no owner, a stage's own error, a
+    SIGTERM) closes the scorer before the error leaves certification: workers
+    still running a unit are killed at once, idle workers are told to exit
+    and killed if they have not within 10 seconds, and the batch files are
+    removed. The batch files are removed even when closing fails partway,
+    before any error is raised, so a kill after that leaves none behind. An
+    ordinary error from closing or from that removal is printed and the first
+    error raised; an interrupt while closing (Ctrl-C, or a first SIGTERM) is
+    raised instead. A failed smoke that certification goes on past (the
+    allow option, or an evidence failure with an owner) cancels nothing. The
+    serial scorer is closed the same way.
+  - Each stage then runs as in the serial path and builds its own reforms (the
+    smoke records each list edit's resolved lists from its own). Its baseline
+    is served its recorded plan, and each reformed simulation its recorded
+    passes in order. Each stage's own builders mark every reform they build
+    with the description they built it from, and each reformed simulation
+    must be opened with the reform the dry run recorded at that place. A
+    stage that asks for anything else is refused, so a stage whose requests
+    depended on the values it got back cannot be served values scored for a
+    different request or another reform. Each key's per-batch values are
+    joined in batch order, so every output, both manifests' consumer records
+    and the smoke's scoring record are byte-identical to the serial scorer's.
+  - Workers inherit the certifying process's environment, thread variables
+    included, unless the pool settings set others, and each is given the
+    process's policyengine-us lock-check record
+    (`MICROCOSM_ENGINE_ABI_LOCK_CHECK_RECORD`), so its import of the release
+    tool skips the lock-file check. A worker spawned from certification runs
+    certification's script again as `__mp_main__`, which imports the release
+    tool; that is the import the worker needs, so it runs once per worker
+    start. A worker refuses to start with a release tool whose bytes differ
+    from the certifying process's, so a tool file changed during a run cannot
+    mix two versions' results (the microcosm packages are not checked).
+  - The manifests' `post_export_scoring` block records how scoring ran under
+    `execution`: `{"mode": "serial"}`, or the pool's settings, how the worker
+    count was chosen, the plan's memory and core readings, the number of
+    reform units, each baseline pass run in the certifying process (its
+    label, keys, wall and CPU time, and error if it raised), that process's
+    memory footprint when the workers started, why the shared pass fell back
+    if it did, and the report of every pool the scorer ran
+    (worker starts, failed attempts, peak worker memory). That record is run
+    metadata, outside every output comparison (decision 1.1 · 1).
+  - Where the figures come from: 1.4 · 6 set 5 GiB per worker and 3 GiB
+    for the certifying process from reform passes over 2,000-household
+    batches (about 3.5-4.7 GiB over two). In the export probe at the release
+    tool's default of 5,000 households per batch (28 November, a 12%
+    subsample of a published file), one reform pass, the smoke's
+    `state_income_tax@2024` reform, reached 5.93 GiB in a worker, and the
+    certifying process's footprint was 4.05 GiB when the workers started;
+    Anthony raised the figures to 8 GiB and 6 GiB. That probe measured 24 of
+    the 108 reform units; reform validation's did not run, because its
+    baseline pass stopped on the file's `SPMInputError`. Review then pointed
+    out that Route A's builds use 2,000-household batches, where 8 GiB is
+    above anything measured; on 1 December Anthony set 6 GiB per worker for
+    batches of up to 2,000 households, about 1.3 GiB above 1.4 · 6's
+    largest reading at that size. The reform pass that reached 5.93 GiB at
+    5,000 has not been measured alone at 2,000.
+  - The certifying process's 6 GiB applies while workers run, after its
+    baseline engines are released; its peak during the baseline passes is
+    the serial scorer's, with no worker running. Freed memory is not always
+    returned to the system. The execution record reports the process's
+    footprint when the workers start, so a run shows how it compares with
+    the 6 GiB; nothing checks it or changes the plan.
 - Each batch engine keeps policyengine-us's projection of the release year to
   its last CPI-U year (2035), because the plans request keys in later years
   (reform validation reaches past 2025). The build's own simulations hold
@@ -615,10 +813,10 @@ counts and the scored H5 digest.
 Run this fixture sweep before R4's full-export timing steps, and repeat it
 after a probe, spec or engine-lock change before starting a release.
 R4's existing full-export rehearsal times the smoke and validation
-baseline plans plus three selected reform passes (`tools/probe_us_post_export.py`
-still scores each stage's baseline plan in a pass of its own, which the release
-no longer does); it does not cover every
-reform and does not replace this sweep.
+baseline plans plus three selected reform passes; it does not cover every
+reform and does not replace this sweep. `tools/probe_us_post_export.py`
+registers every stage's baseline plan and the two held-out reports', as
+certification does, so its baseline is certification's shared pass.
 
 `calibration_diagnostics.json` records the plan under `build.post_export_scoring`
 (method, batch size, batch count, each stage's baseline keys and periods), and
@@ -731,6 +929,147 @@ does), compares each smoke effect with the full-size one, and checks two
 things that do not depend on the data: the probe's baseline plans and reform
 pass counts equal the build manifest's, and the source export's QRF tail
 result equals the release's `qrf_tail_concentration.json`.
+
+## Sampling a base H5 for the 5% national run
+
+The 5% national run runs the national release on a sample of a full base H5
+(`tools/build_us_puf_support_base.py`'s output) instead of the whole base, so
+a change can be run, and compared with the release before it, in hours.
+`tools/sample_us_base_households.py` writes that sample and its receipt:
+
+```bash
+uv run --no-sync python tools/sample_us_base_households.py \
+  --base /path/to/base-out/base_populace_us_2024_puf_support.h5 \
+  --out /path/to/base-sample
+```
+
+It defaults to `--fraction 0.05` and `--seed 0`, keeps the base's file name
+unless `--dataset-filename` gives another, and writes `sample_receipt.json`
+beside the sample (receipt `kind` `us_base_source_household_sample`). It reuses
+the export sampler's reader, rules, draw and post-write check, with these
+differences:
+
+- A base holds each source household in two or three copies sharing
+  `household_source_id`: the ASEC record, its PUF tax-detail copy and, on
+  some, the capital-gains copy, told apart by `household_support_clone_index`.
+  The draw's unit is the source household, which enters with every copy.
+- Source households are grouped by `source_year` and by whether they have a
+  capital-gains copy. Every copy of a drawn source household is scaled by its
+  group's one factor, so each group's weight total is kept and the weight
+  ratios between its copies are unchanged.
+- The export sampler's two rules keep source households whole at their source
+  weights: every carrier of a probe expecting fewer than 30 sampled carriers,
+  and every carrier holding at least twice the weighted amount one sampled
+  carrier stands for. A copy's amount counts at that copy's own weight. The
+  second rule also checks `long_term_capital_gains_before_response` and
+  `short_term_capital_gains` together.
+- The base's root attributes are copied onto the sample. The release checks
+  the congressional-district crosswalk attributes on every run (against the
+  packaged crosswalk unless `--congressional-district-vintage-crosswalk`
+  names another) and refuses a base without them, and the writer sets none.
+- The receipt keeps the export sampler's layout where the meaning is the
+  same: `strata` holds the groups and `certainty` the kept source households.
+  A count named `source_households` counts source households, and one named
+  `households` counts base households.
+
+The sample is diagnostic input, not a base to publish from.
+
+## Running the release on a base sample
+
+`--sample-receipt` runs the national release on that sample. Pass the
+sample as `--base-h5` and its receipt beside it:
+
+```bash
+uv run --no-sync python tools/build_us_fiscal_refresh_release.py \
+  --base-h5 /path/to/base-sample/base_populace_us_2024_puf_support.h5 \
+  --sample-receipt /path/to/base-sample/sample_receipt.json \
+  --ledger-facts /path/to/facts.jsonl \
+  --out /path/to/sample-build \
+  --no-staging
+```
+
+The build reads the receipt before it starts and refuses a receipt of another
+kind or schema, and an H5 whose SHA-256 is not the receipt's sampled H5.
+After loading the H5 it refuses a household count other than the receipt's.
+It differs from a full build in these ways:
+
+- Targets. The target surface is `national_state`, and another
+  `--target-surface` is refused. After the targets are materialized, a state
+  target is kept only when at least 30 sampled source households hold a
+  nonzero value of its measure inside its filter. A source household counts
+  once, whatever number of its copies hold the value. National targets are
+  all kept. `--audit-export-targets` checks the targets the build calibrated,
+  so it leaves out the dropped state targets.
+- Batch size. `--maximum-microsim-batch-size` defaults to the smaller of the
+  full build's default and a third of the sampled households, so every
+  batched step runs in at least three batches. An explicit value above that
+  third, or `0`, is refused.
+- Checks. 35 checks are recorded as information instead of failing the
+  build: the 25 whose verdict can change with about twenty times fewer
+  households, and the 10 whose dependence on the household count the code
+  does not settle (the full-file value that decides them is not recorded).
+  `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
+  its reason. Every other check fails a sample build as it fails a full one.
+  Each recorded check's verdict and failure lines go to the build record,
+  not to `terminal_gate_failures`, and a check before the solve does not stop
+  the build. The second evaluation of the checks from `us/gates.json` still
+  evaluates every entry, and its files name `--sample-receipt` beside each
+  entry a recorded check belongs to, as they name an `--allow-*` option.
+- Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,
+  and a `--release-id` must contain `-sample-`. No build without the flag may
+  use an ID containing `-sample-`. Telemetry run IDs begin
+  `populace-us-sample-build-`.
+- Dry run. `--dry-run-gates-report`, which
+  `tools/dry_run_us_release_gates.py` adds to the release's own arguments,
+  runs on a sample build. It grades every check as for a full build, but
+  marks each group of recorded checks `SKIPPED`, keeping its failure and
+  at-risk text and its graded status (`details.sample_build`), so its exit
+  code reflects only the checks that fail a sample build. Six groups
+  (`qrf_tail_register`, `export_input_mass`, `degenerate_input_register`,
+  `ecps_parity_register`, `input_coverage_register` and
+  `zero_support_preview`) hold only recorded checks. The recorded
+  reported-coverage vintage and input-mass reference results leave
+  `pre_solve_battery` for `pre_solve_battery_recorded_on_sample`, and the
+  export re-grade of the reported-coverage vintage leaves
+  `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
+  A check the dry run could not evaluate, or a QRF tail register it could
+  not read, still fails it, as either fails the build. The report's
+  `inputs.sample` names the sample and the checks the build recorded before
+  the dry run stopped, with their results; those include recorded checks no
+  group grades.
+- Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
+  (the staging contract records full runs only), and refuses
+  `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a
+  sample build) and `--incumbent-diagnostics` (after the solve, an
+  incumbent's calibrated targets must equal the build's, and a sample build
+  keeps only the state targets its sample holds). A build
+  without the flag refuses a `--base-h5` with the base sampler's receipt for
+  it in the same directory, so a sample never runs as a full build.
+
+The build record's `sample` section names the receipt (path and SHA-256),
+the sampled and full bases' SHA-256, the fraction and seed, the sampled
+households and source households, the batch size, the state targets it kept
+and dropped (each dropped target with its source-household count), and the
+recorded checks: each one's verdict, failure lines and reason, the ones that
+failed, and the ones the build did not reach. A build without the flag writes
+no `sample` key, and its outputs are unchanged.
+
+No tier certifies a sample build: `tools/certify_us_national_build.py`
+refuses it with or without `--evidence-release`. Its files start no later
+build and are no check's reference, since a later build would otherwise
+calibrate a sample under an ID that claims none. The release refuses any
+file under its `--out` as `--base-h5` (even beside
+`--export-input-mass-reference-h5`), `--selection-source-h5`,
+`--selection-source-manifest`, `--warm-start-calibration-npz`,
+`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5`,
+`--export-input-mass-reference-h5` or `--incumbent-diagnostics`. The
+preflight (`tools/preflight_us_release_gates.py`) refuses its H5 as
+`--export-input-mass-reference-h5`, and the probe
+(`tools/probe_us_post_export.py`) refuses its directories and files as the
+reference. A sample build that stopped before writing its record is known by
+the ID in its `build_incomplete.json`, which is read before any earlier
+build's record in the same `--out`. Its `--out` awaits no certification, so a
+later build may write into it.
 
 ## Measured stage times
 
