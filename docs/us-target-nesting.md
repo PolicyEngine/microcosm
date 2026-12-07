@@ -60,7 +60,7 @@ receipt); no build acts on it.
 | Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of fourteen SOI quantities (`scaled`) |
 | Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | Both selectors: +0.25 and -0.20 around the median, `unbind` |
 | Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ladder, with one combined cell |
-| Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (eight `subset` pairs) and `local_routes` (three families with no higher control) |
+| Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (ten `subset` pairs) and `local_routes` (three families with rows that have no higher control) |
 
 `bridges` (by id) and `partitions` are empty in the US file.
 
@@ -655,11 +655,14 @@ it compiles the registry and checks these things:
 - each role that the top level and a lower level both hold is named: by a
   relation of its own, or by a derived control, a compile rule or a known gap
   that lists the role. A family is covered as a whole, so without this a new
-  role in a covered family would pass unseen. On the pinned feed ten roles
-  are at two levels: eight have a relation (SNAP, Medicaid, CHIP, TANF and
-  the two premium tax credit roles of Historic Table 2), the national-to-state
-  pass lists one (the general SOI role), and a known gap lists one (the
-  Census age rows);
+  role in a covered family would pass unseen. On the pinned feed twelve roles
+  are at two levels: ten have a relation (SNAP, Medicaid, CHIP, TANF, the
+  two premium tax credit roles of Historic Table 2 and the two roles of the
+  CMS Marketplace file), the national-to-state pass lists one (the general
+  SOI role), and a known gap lists one (the Census age rows). The two
+  CMS Marketplace roles came with microcosm#1905, which makes a US row as
+  the sum of the 51 state rows: this test found them as roles with no
+  relation, and the declaration now names them;
 - no declaration names rows that are gone;
 - each compile rule's marker is on a row of its family and levels;
 - no `subset` part is larger than its whole beyond the declared
@@ -669,6 +672,12 @@ What it does not prove: that a compile rule marks every row it should (it
 asks for one marked row), and anything about a row with no ledger level in
 its metadata. The rows that a pass makes are such rows, and their pass
 declares them.
+
+The test reads one compile: that of the ACS local release, which keeps the
+premium tax credit rows of Historic Table 2. The national compile drops those
+rows where the CMS Marketplace rows replace them (microcosm#1905). So in the
+national compile the two Historic Table 2 relations have no rows, and this
+test does not read that compile.
 
 It is a test of the declaration. It refuses nothing in a build and it is not
 a release gate.

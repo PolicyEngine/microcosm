@@ -304,12 +304,34 @@
       "part": "irs_soi.aca_spending@state",
       "whole": "irs_soi.aca_spending@country",
       "reason": "Cells of one publication: the state rows and the US row of Historic Table 2 for tax year 2022 (premium tax credit amount). The 51 state rows sum to 0.9997 of the US row, which also counts returns of other areas. No rule scales them."
+    },
+    {
+      "targets": [
+        "cms_aca.aca_ptc_recipients@state",
+        "cms_aca.aca_ptc_recipients@country"
+      ],
+      "relation": "subset",
+      "part": "cms_aca.aca_ptc_recipients@state",
+      "whole": "cms_aca.aca_ptc_recipients@country",
+      "max_excess": 1e-09,
+      "reason": "No source row gives the US total: the compile makes the US row as the sum of the 51 state rows of one CMS Marketplace open enrollment file (_with_derived_cms_aca_aptc_targets in us_runtime/fiscal_targets.py, microcosm#1905), and only when all 51 are there. So the state rows sum to the US row (1.0 on the pinned feed) and no rule scales them. The allowance is for float rounding only: the compile and this check add the rows in two ways."
+    },
+    {
+      "targets": [
+        "cms_aca.aca_spending@state",
+        "cms_aca.aca_spending@country"
+      ],
+      "relation": "subset",
+      "part": "cms_aca.aca_spending@state",
+      "whole": "cms_aca.aca_spending@country",
+      "max_excess": 1e-09,
+      "reason": "No source row gives the US total: the compile makes each state row (recipients of the advance premium tax credit times the average monthly credit times 12) and the US row as the sum of the 51 state rows (_with_derived_cms_aca_aptc_targets in us_runtime/fiscal_targets.py, microcosm#1905), and only when all 51 are there. So the state rows sum to the US row (1.0 on the pinned feed) and no rule scales them. The allowance is for float rounding only: the compile and this check add the rows in two ways."
     }
   ],
   "local_routes": {
     "cms_aca@state": {
       "route": "no_higher_control",
-      "reason": "The compiled registry holds the ACA marketplace rows at state level only: no national row of the family binds."
+      "reason": "The marketplace enrollment rows (the role aca_enrollment) are at state level only: no national row of that role binds. The two roles that also have a US row each have a relation."
     },
     "state_income_tax@state": {
       "route": "no_higher_control",
