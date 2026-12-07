@@ -424,6 +424,47 @@ def test_a_connection_closed_without_an_answer_stops_the_refresh(
     assert model.read_bytes() == before
 
 
+@pytest.mark.parametrize("token", [f"{TOKEN}\r", f"{TOKEN}\n", f" {TOKEN}"])
+def test_a_token_with_white_space_is_refused_and_not_printed(
+    tmp_path, monkeypatch, capsys, collector_with, token
+) -> None:
+    """A token copied with a line break would be refused by Python's HTTP
+    client in a message that holds it; the tool refuses it first, by name."""
+    tool = _load_tool()
+    model = _model_file(tmp_path, newest_run_started_at="2026-12-01T00:00:00Z")
+    before = model.read_bytes()
+    collector = collector_with(
+        [_run_document("new-run", "2026-12-06T09:00:00Z", peak=34 * GIB)]
+    )
+    monkeypatch.setenv(TOKEN_VARIABLE, token)
+    code = tool.main(
+        ["--model", str(model), "--collector-url", collector.url, "--run-id", "new-run"]
+    )
+    captured = capsys.readouterr()
+    assert TOKEN not in captured.out + captured.err
+    assert code == 2
+    assert TOKEN_VARIABLE in captured.err
+    assert collector.requests == []
+    assert model.read_bytes() == before
+
+
+@pytest.mark.parametrize("address", ["collector.invalid", "ftp://collector.invalid"])
+def test_an_address_that_is_not_http_is_refused(
+    tmp_path, monkeypatch, capsys, address
+) -> None:
+    tool = _load_tool()
+    model = _model_file(tmp_path, newest_run_started_at="2026-12-01T00:00:00Z")
+    monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+    try:
+        code = tool.main(
+            ["--model", str(model), "--collector-url", address, "--run-id", "a-run"]
+        )
+    except Exception as error:  # the tool's error message, not a traceback
+        pytest.fail(f"the refresh ended in {type(error).__name__}: {error}")
+    assert code == 2
+    assert "http" in capsys.readouterr().err
+
+
 def test_a_run_the_collector_lists_as_running_is_named(tmp_path, capsys) -> None:
     """Its stages that end after this refresh are read at a later refresh
     only when it is the newest run or is named, so the tool names it."""

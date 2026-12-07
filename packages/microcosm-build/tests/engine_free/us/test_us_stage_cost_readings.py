@@ -104,10 +104,11 @@ class _Events:
         interval_peak: int,
         *,
         cores: float = 1.0,
-        interval: float = 30.0,
+        interval: float | None = 30.0,
     ) -> _Events:
         """A heartbeat at ``seconds``: the stage open then, and the tree's
-        peak and the cores it used over the ``interval`` seconds before."""
+        peak and the cores it used over the ``interval`` seconds before
+        (``None``: a reading that does not say how long its interval was)."""
         reading = {
             "interval_seconds": interval,
             "late_seconds": 0.0,
@@ -125,6 +126,8 @@ class _Events:
             },
             "machine": {},
         }
+        if interval is None:
+            del reading["interval_seconds"]
         return self.add("heartbeat", stages[0], "progress", seconds, reading=reading)
 
 
@@ -452,6 +455,57 @@ def test_a_short_step_s_tree_peak_is_at_least_its_own_process_peak() -> None:
         reading.tree_peak.source,
     ) == (9 * GIB, "rss", "base_step_figures")
     assert reading.main_process_peak.bytes == 9 * GIB
+
+
+def test_a_heartbeat_without_its_interval_counts_only_where_it_was_taken() -> None:
+    """A reading that does not say how long its interval was is read as
+    taken at one instant: its peak is the stage's open then, and it gives no
+    CPU seconds."""
+    events = (
+        _Events()
+        .stage("source_inputs", "started", 0, cpu=1.0)
+        .heartbeat(30, ["source_inputs"], 10 * GIB, interval=None)
+        .stage("source_inputs", "completed", 40, cpu=9.0)
+        .stage("calibrating", "started", 40)
+        .heartbeat(50, ["calibrating"], 20 * GIB, interval=None)
+        # Its interval, 40 to 70 seconds, starts when the stage before ended.
+        .heartbeat(70, ["calibrating"], 21 * GIB)
+        .stage("calibrating", "completed", 80)
+    )
+    readings = readings_from_run(_run(events)).readings
+    earlier = _only(readings, "source_inputs").reading
+    assert earlier.tree_peak.bytes == 10 * GIB
+    assert (earlier.cpu_seconds.seconds, earlier.cpu_seconds.source) == (
+        8.0,
+        "stage_events",
+    )
+    assert _only(readings, "calibrating").reading.tree_peak.bytes == 21 * GIB
+
+
+def test_a_stage_open_at_a_heartbeat_in_one_entry_only_takes_its_largest_peak() -> None:
+    """One entry is read from heartbeats (footprint), the other, open at no
+    heartbeat, from its events (resident memory); the reading keeps the
+    larger, with its own measure and source."""
+    events = (
+        _Events()
+        .stage("voluntary_filing_input", "started", 0)
+        .heartbeat(30, ["voluntary_filing_input"], 9 * GIB)
+        .stage("voluntary_filing_input", "completed", 40)
+        .stage("ssi_take_up", "started", 40)
+        .heartbeat(70, ["ssi_take_up"], 5 * GIB)
+        .stage("ssi_take_up", "completed", 75)
+        .stage("voluntary_filing_input", "started", 75, rss=12 * GIB)
+        .stage("voluntary_filing_input", "completed", 80, rss=11 * GIB)
+    )
+    reading = _only(
+        readings_from_run(_run(events)).readings, "voluntary_filing_input"
+    ).reading
+    assert (
+        reading.tree_peak.bytes,
+        reading.tree_peak.measure,
+        reading.tree_peak.source,
+    ) == (12 * GIB, "rss", "stage_events")
+    assert reading.wall_seconds == 45.0
 
 
 def test_a_base_step_reads_its_own_process_from_the_step_figures() -> None:
