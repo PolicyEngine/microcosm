@@ -811,7 +811,10 @@ def test_dense_ssi_fences_cover_the_enforced_bands_and_cite_the_adjudication() -
         assert "microcosm#508" in text, band
         assert "Re-adjudicates" in text, band
         assert "--dense-default-dataset arm" in text, band
-        assert "The L0+refit and --exact-k arms pass no fences" in text, band
+        assert (
+            "The --exact-k arm passes no fences and keeps hard enforcement, and "
+            "so does the L0+refit arm unless --fence-ssi-adult-bands is set"
+        ) in text, band
         # The text names arms by builder flag, not by the retired
         # "dense diagnostic" and "sparse certified default" labels.
         assert "diagnostic arm" not in text, band
@@ -828,11 +831,13 @@ def test_dense_ssi_fences_cover_the_enforced_bands_and_cite_the_adjudication() -
         assert "oscillat" not in source_path.read_text().lower(), source_path
 
 
-def test_ssi_delivery_fences_are_passed_on_the_dense_arm_only() -> None:
-    """The L0+refit and --exact-k arms must keep hard enforcement: structurally,
-    main()'s single _enforce_ssi_take_up_delivery call may pass the fence
-    table only under args.dense_default_dataset, with None otherwise (the
-    #443 AST-guard pattern)."""
+def test_ssi_delivery_fences_follow_the_arm_and_the_l0_flag() -> None:
+    """The --exact-k arm, and the L0+refit arm without --fence-ssi-adult-bands,
+    must keep hard enforcement: structurally, main()'s single
+    _enforce_ssi_take_up_delivery call passes the dense table under
+    args.dense_default_dataset, the L0+refit table under
+    args.fence_ssi_adult_bands, and None otherwise (the #443 AST-guard
+    pattern); the parser refuses the flag beside --exact-k."""
     import ast
 
     builder = _load_builder_module()
@@ -857,7 +862,131 @@ def test_ssi_delivery_fences_are_passed_on_the_dense_arm_only() -> None:
     assert getattr(value.test.value, "id", "") == "args"
     assert value.test.attr == "dense_default_dataset"
     assert getattr(value.body, "id", "") == "US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES"
-    assert isinstance(value.orelse, ast.Constant) and value.orelse.value is None
+    nested = value.orelse
+    assert isinstance(nested, ast.IfExp), "the L0+refit fence must be flag-gated"
+    assert isinstance(nested.test, ast.Attribute)
+    assert getattr(nested.test.value, "id", "") == "args"
+    assert nested.test.attr == "fence_ssi_adult_bands"
+    assert getattr(nested.body, "id", "") == "US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES"
+    assert isinstance(nested.orelse, ast.Constant) and nested.orelse.value is None
+
+
+def test_l0_ssi_fences_cover_the_enforced_bands_and_cite_the_child_gap() -> None:
+    """The L0+refit arm's fence table covers exactly the normally-enforced
+    bands with its own adjudication: the flag that sets it, the child gap it
+    accepts (microcosm#453), the current default that carries the same gap,
+    its re-adjudication trigger, and the arms that keep hard enforcement."""
+    from microcosm.build.us_runtime.ssi_take_up import (
+        US_SSI_TAKE_UP_ENFORCED_BAND_KEYS,
+    )
+
+    builder = _load_builder_module()
+    fences = builder.US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES
+    assert set(fences) == set(US_SSI_TAKE_UP_ENFORCED_BAND_KEYS)
+    for band, text in fences.items():
+        assert "--fence-ssi-adult-bands" in text, band
+        assert "L0+refit arm" in text, band
+        assert "microcosm#453" in text, band
+        assert "populace-us-2024-spm-20260915" in text, band
+        assert "Re-adjudicates when microcosm#453 lands" in text, band
+        assert "the --exact-k arm always does" in text, band
+        assert text != builder.US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES[band], band
+
+
+def _l0_builder_argv(*extra: str) -> list[str]:
+    return ["--ledger-facts", "facts.jsonl", "--out", "release", *extra]
+
+
+def test_l0_target_records_and_the_adult_band_fence_parse_on_the_l0_arm() -> None:
+    builder = _load_builder_module()
+    plain = builder._parse_args(_l0_builder_argv())
+    assert plain.l0_target_records is None
+    assert plain.fence_ssi_adult_bands is False
+    cut = builder._parse_args(
+        _l0_builder_argv("--l0-target-records", "57240", "--fence-ssi-adult-bands")
+    )
+    assert cut.l0_target_records == 57_240
+    assert cut.fence_ssi_adult_bands is True
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (
+            ("--l0-target-records", "57240", "--dense-default-dataset"),
+            "--dense-default-dataset keeps every household",
+        ),
+        (("--l0-target-records", "0"), "must be a positive household count"),
+        (("--l0-target-records", "-5"), "must be a positive household count"),
+        (
+            ("--fence-ssi-adult-bands", "--dense-default-dataset"),
+            "--dense-default-dataset fences them already",
+        ),
+    ],
+)
+def test_the_l0_count_and_fence_are_refused_off_the_l0_arm(
+    capsys, extra: tuple[str, ...], message: str
+) -> None:
+    builder = _load_builder_module()
+    with pytest.raises(SystemExit) as raised:
+        builder._parse_args(_l0_builder_argv(*extra))
+    assert raised.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("flag", "message"),
+    [
+        (("--l0-target-records", "20000"), "--exact-k sets its own count"),
+        (("--fence-ssi-adult-bands",), "--exact-k keeps hard enforcement"),
+    ],
+)
+def test_the_l0_count_and_fence_are_refused_beside_exact_k(
+    capsys, flag: tuple[str, ...], message: str
+) -> None:
+    builder = _load_builder_module()
+    builder._parse_args(_exact_k_builder_argv("20000"))
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as raised:
+        builder._parse_args([*_exact_k_builder_argv("20000"), *flag])
+    assert raised.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_the_l0_refit_call_takes_the_household_count_and_records_its_search() -> None:
+    """The L0+refit arm hands --l0-target-records to calibrate_l0_refit with
+    the search's solve budget and keeps the fixed penalty as its first try.
+    Only with the flag does the default-dataset block record the count and
+    the search receipt, so a run without it keeps the record it had."""
+    import ast
+
+    builder = _load_builder_module()
+    main_fn = _builder_function(builder, "_main")
+    (call,) = _calls_named(main_fn, "calibrate_l0_refit")
+    keywords = {keyword.arg: keyword.value for keyword in call.keywords}
+    assert ast.unparse(keywords["target_records"]) == "args.l0_target_records"
+    assert ast.unparse(keywords["budget_iters"]) == "L0_TARGET_RECORDS_BUDGET_ITERS"
+    assert ast.unparse(keywords["l0_lambda"]) == "float(l0_refit_lambda)"
+    assert builder.L0_TARGET_RECORDS_BUDGET_ITERS == 10
+    recorded = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.If)
+        and ast.unparse(node.test) == "args.l0_target_records is not None"
+        and any(
+            "default_dataset['l0_budget_search']" in ast.unparse(statement)
+            for statement in node.body
+        )
+    ]
+    assert len(recorded) == 1
+    body = [ast.unparse(statement) for statement in recorded[0].body]
+    assert body == [
+        "default_dataset['l0_target_records'] = int(args.l0_target_records)",
+        "default_dataset['l0_budget_search'] = dict(result.selection.options."
+        "get('budget_search') or {})",
+    ]
+    source = ast.unparse(main_fn)
+    assert source.count("'l0_target_records'") == 1
 
 
 def test_delivery_gate_result_reaches_the_manifest_gates_block() -> None:

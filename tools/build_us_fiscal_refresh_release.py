@@ -584,7 +584,8 @@ POST_EXPORT_RELATIVE_TOLERANCE = 5e-4
 # arm (--dense-default-dataset) therefore FENCES its adult bands — the
 # under-18 pattern extended: the miss ships in the scorecard as a known
 # boundary, never as an enforced contract and never as saturation-as-success.
-# The L0+refit and --exact-k arms pass no fences and keep hard enforcement.
+# The --exact-k arm passes no fences and keeps hard enforcement, and so does
+# the L0+refit arm unless --fence-ssi-adult-bands is set (see below).
 # RE-ADJUDICATES when microcosm#566's damped fixed-point protocol lands.
 _US_DENSE_SSI_FENCE_ADJUDICATION = (
     "Fenced for the --dense-default-dataset arm (microcosm#566/#567): "
@@ -597,8 +598,8 @@ _US_DENSE_SSI_FENCE_ADJUDICATION = (
     "deleted microcosm#463-class loop. This band's miss ships in the "
     "scorecard as a known boundary — never as an enforced contract. "
     "Re-adjudicates when the microcosm#566 damped fixed-point protocol "
-    "lands. The L0+refit and --exact-k arms pass no fences and keep hard "
-    "enforcement."
+    "lands. The --exact-k arm passes no fences and keeps hard enforcement, "
+    "and so does the L0+refit arm unless --fence-ssi-adult-bands is set."
 )
 US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES: dict[str, str] = {
     "18_64": _US_DENSE_SSI_FENCE_ADJUDICATION,
@@ -612,6 +613,40 @@ assert set(US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
     "adjudication first: fence it here with its documented reason, or "
     "amend this assertion as the record of the decision to enforce it "
     "on the dense arm too."
+)
+# The L0+refit arm's fence, passed only with --fence-ssi-adult-bands. The 51
+# state SSI recipient totals count children, and the build cannot deliver
+# most under-18 recipients until the child disability stage lands
+# (microcosm#453 / PR #509): about 80% of the band is missing, on build
+# 12693b9db's dense frame and on the current default alike. A solve that hits
+# the state totals then fills the gap with adult recipients, so the adult
+# bands cannot both land: build 12693b9db's dense frame delivered 18-64 at
+# +21.6% with the state totals hit, where the current default
+# (populace-us-2024-spm-20260915) delivered its adult bands and left the
+# state totals 10.8% short. The sparse cut of build 12693b9db (7 December
+# 2026) accepts the same child gap as the current default, so its adult
+# bands' misses ship in the scorecard with this text instead of failing the
+# build. RE-ADJUDICATES when microcosm#453 lands.
+_US_L0_SSI_FENCE_ADJUDICATION = (
+    "Fenced for the L0+refit arm by --fence-ssi-adult-bands (7 December "
+    "2026): until the child disability stage lands (microcosm#453), the "
+    "build cannot deliver most under-18 SSI recipients, and a solve that "
+    "hits the 51 state SSI recipient totals, which count children, fills "
+    "that gap with adult recipients. The current default, "
+    "populace-us-2024-spm-20260915, carries the same child gap. This band's "
+    "miss ships in the scorecard as a known boundary — never as an enforced "
+    "contract. Re-adjudicates when microcosm#453 lands. Without the flag the "
+    "L0+refit arm keeps hard enforcement; the --exact-k arm always does."
+)
+US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES: dict[str, str] = {
+    "18_64": _US_L0_SSI_FENCE_ADJUDICATION,
+    "65_plus": _US_L0_SSI_FENCE_ADJUDICATION,
+}
+assert set(US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
+    US_SSI_TAKE_UP_ENFORCED_BAND_KEYS
+), (
+    "The L0+refit fence adjudication must cover exactly the "
+    "normally-enforced SSI bands, as the dense arm's does."
 )
 
 US_FISCAL_TARGET_LOSS_CAP = 1.0
@@ -705,6 +740,9 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 2
 TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 13
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
+# The most selection solves an --l0-target-records search may spend: the
+# solver's own default, passed explicitly so the build records it.
+L0_TARGET_RECORDS_BUDGET_ITERS = 10
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
 
 
@@ -1592,11 +1630,32 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "divides the share by the candidate household count and uses the "
             "result as a fixed L0 penalty; the L0+refit arm then refits "
             "ordinary calibration on the households its L0 gates keep. "
+            "With --l0-target-records, that penalty is only the first one the "
+            "household-count search tries. "
             "--dense-default-dataset ignores it. As of 2026-11-15, none of "
             "the US national calibrations that PolicyEngine had tagged in "
             "policyengine/populace-us since 2026-07-01 ran an L0 stage; "
             "docs/us-release-build-rule.md lists the households each one "
             "calibrated."
+        ),
+    )
+    parser.add_argument(
+        "--l0-target-records",
+        type=int,
+        default=None,
+        metavar="HOUSEHOLDS",
+        help=(
+            "L0+refit arm only: the number of households the L0 selection "
+            "should keep. The solver searches the L0 penalty, starting from "
+            "--l0-refit-lambda-share divided by the candidate household "
+            "count, and stops at the first penalty whose selection keeps "
+            "HOUSEHOLDS within 5%%, or at the closest one after at most "
+            f"{L0_TARGET_RECORDS_BUDGET_ITERS} selection solves; the refit "
+            "then calibrates the households it kept. Each try is a full "
+            "selection solve. The build record keeps every penalty tried "
+            "and the households it kept. Without it the fixed penalty sets "
+            "the count. The builder refuses it with --dense-default-dataset "
+            "and with --exact-k."
         ),
     )
     parser.add_argument(
@@ -1637,7 +1696,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "so a delivery miss there ships in the scorecard. The other arms "
             "count a miss of more than 5%% as a release-gate failure, which "
             "fails the build; only an evidence-tier certification, with an "
-            "owner for the miss, can ship it. As of 2026-11-15, every US "
+            "owner for the miss, can ship it, unless the L0+refit arm sets "
+            "--fence-ssi-adult-bands. As of 2026-11-15, every US "
             "national calibration that PolicyEngine had tagged in "
             "policyengine/populace-us since 2026-07-01 came from this arm, "
             "and docs/us-release-build-rule.md lists them. A selection source "
@@ -1646,6 +1706,22 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "solve covers every household the builder loads. The builder "
             "refuses to combine this flag with --exact-k, and the L0+refit "
             "arm runs when the caller sets neither."
+        ),
+    )
+    parser.add_argument(
+        "--fence-ssi-adult-bands",
+        action="store_true",
+        help=(
+            "L0+refit arm only: fence the SSI take-up bands for ages 18-64 "
+            "and 65+ as --dense-default-dataset does, so a delivery miss "
+            "there ships in the scorecard, with the adjudication text, "
+            "instead of failing the build. The state SSI recipient totals "
+            "count children, whom the build cannot deliver until "
+            "microcosm#453 lands, so a solve that hits them fills the gap "
+            "with adult recipients. The build and release manifests record "
+            "the fenced bands. The builder refuses it with "
+            "--dense-default-dataset, which fences these bands already, and "
+            "with --exact-k, which keeps hard enforcement."
         ),
     )
     parser.add_argument(
@@ -2124,6 +2200,23 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         parser.error(
             "--refit-l2-lambda sets the refit stage's penalty, but "
             "--dense-default-dataset has no refit stage (use --l2-lambda)."
+        )
+    if args.l0_target_records is not None:
+        if args.dense_default_dataset or args.exact_k is not None:
+            parser.error(
+                "--l0-target-records sets the L0+refit arm's household count: "
+                "--dense-default-dataset keeps every household, and --exact-k "
+                "sets its own count."
+            )
+        if args.l0_target_records <= 0:
+            parser.error("--l0-target-records must be a positive household count.")
+    if args.fence_ssi_adult_bands and (
+        args.dense_default_dataset or args.exact_k is not None
+    ):
+        parser.error(
+            "--fence-ssi-adult-bands fences the L0+refit arm's adult SSI "
+            "bands: --dense-default-dataset fences them already, and --exact-k "
+            "keeps hard enforcement."
         )
     if not args.no_staging and not args.staging_dir and not args.staging_repo_id:
         # Staging with nowhere to write is a configuration error, not a quiet
@@ -18429,7 +18522,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             max_weight_ratio=args.max_weight_ratio,
             seed=args.seed,
             mass="conserve",
+            # With --l0-target-records this fixed penalty is the household-
+            # count search's first try, and the search settles the penalty.
             l0_lambda=float(l0_refit_lambda),
+            target_records=args.l0_target_records,
+            budget_iters=L0_TARGET_RECORDS_BUDGET_ITERS,
             l2_lambda=args.l2_lambda,
             refit_l2_lambda=args.refit_l2_lambda,
             target_loss_weights=target_loss_weights,
@@ -18461,6 +18558,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "refit_initial_loss": _finite_or_none(result.initial_loss),
             "refit_final_loss": _finite_or_none(result.final_loss),
         }
+        if args.l0_target_records is not None:
+            # The household count asked for, and each penalty the search
+            # tried with the households it kept. Recorded only with the flag,
+            # so a run without it keeps the record it had.
+            default_dataset["l0_target_records"] = int(args.l0_target_records)
+            default_dataset["l0_budget_search"] = dict(
+                result.selection.options.get("budget_search") or {}
+            )
     # Frame.with_weights copies the target tables into each calibrated frame.
     # Drop the input now and replace those result frames after building the
     # clean export from base_frame and the calibrated weights below.
@@ -18576,12 +18681,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             release_dir=release_dir,
             telemetry=telemetry,
             # The dense arm (--dense-default-dataset) fences its adult bands
-            # per the microcosm#566/#567 fence adjudication; the L0+refit and
-            # --exact-k arms pass no fences and keep hard enforcement.
+            # per the microcosm#566/#567 fence adjudication, and the L0+refit
+            # arm fences them only with --fence-ssi-adult-bands (the parser
+            # refuses that flag beside --exact-k, which keeps hard
+            # enforcement).
             enforcement_fences=(
                 US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES
                 if args.dense_default_dataset
-                else None
+                else (
+                    US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES
+                    if args.fence_ssi_adult_bands
+                    else None
+                )
             ),
         )
     )

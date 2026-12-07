@@ -1652,8 +1652,11 @@ def us_ssi_take_up_delivery_gate(
     the fences on the flag alone, so a dense run whose selection source
     first cuts the pool is fenced too. The fence text rides each fenced
     row. The L0+refit arm (neither ``--exact-k`` nor
-    ``--dense-default-dataset``) and the ``--exact-k`` arm pass no fences
-    and keep hard enforcement.
+    ``--dense-default-dataset``) passes its own adult-band fences only with
+    ``--fence-ssi-adult-bands``: the state SSI recipient totals count
+    children the build cannot deliver until microcosm#453 lands, so a solve
+    that hits them fills the gap with adult recipients. Without that flag it
+    keeps hard enforcement, and the ``--exact-k`` arm always does.
     """
 
     expected_targets = _normalize_targets(targets)

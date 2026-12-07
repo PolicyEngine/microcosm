@@ -58,6 +58,20 @@ into its own folder of that release without making it current, and the same
 command with `--promote` makes it the release's current build. Only that
 promotion, in the national release, makes a build the certified default.
 
+The SSI take-up delivery gate holds the 18-64 and 65+ recipient bands within
+5% of their targets. The dense arm (`--dense-default-dataset`) fences both bands
+(microcosm#566/#567). The L0+refit arm fences them only with
+`--fence-ssi-adult-bands`, and the `--exact-k` arm never does. A fenced band's
+miss ships in the SSI scorecard and does not fail the build. The L0+refit fence
+was decided on 7 December 2026 for the sparse cut of build 12693b9db
+(`tools/route_a/sparse_cut.sh`). Until the child disability stage lands
+(microcosm#453), the build cannot deliver most under-18 recipients. A solve
+that hits the 51 state SSI recipient totals, which count children, fills that
+gap with adult recipients. The current default, `populace-us-2024-spm-20260915`,
+carries the same child gap. `--l0-target-records` sets the L0+refit arm's
+household count: the L0 penalty is searched, in at most 10 selection solves,
+until the selection keeps that many households within 5%.
+
 ## Build, then certify
 
 A US national build and its certification are two steps (microcosm#1585 item

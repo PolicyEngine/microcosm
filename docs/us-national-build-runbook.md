@@ -23,6 +23,14 @@ start; after the quick check only if it found something; and at any stop.
 Each step keeps its logs and records in the run directory, and one command
 collects them. Nothing is published at any step.
 
+The sparse cut of this build (7 December 2026) is one command, with none of
+these steps between: `bash tools/route_a/sparse_cut.sh`, from a checkout of
+its commit on the machine that holds the dense run. It builds on that run's
+base and compiled targets, cuts the L0+refit arm to about 57,240 households,
+certifies the build and runs both preflights, then packs the evidence. See
+"The sparse cut of build 12693b9db" in
+[tools/route_a/README.md](../tools/route_a/README.md).
+
 The settings below come from María's rulings of 17 and 18 November 2026. On the
 hosts, staging and publication she ruled on 18 November:
 
