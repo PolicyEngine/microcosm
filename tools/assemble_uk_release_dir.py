@@ -195,8 +195,8 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         "build_record.artifacts.terminal_gate_json",
     )
     uk_part = _mapping(certification.get("uk"), "release_certification.uk")
-    # The parts' summaries give the build manifest its gate statuses; the
-    # checks name each part's report by digest.
+    # The parts' summaries give the build manifest each part's check results;
+    # the record's checks name each part's report by digest.
     parts = _mapping(uk_part.get("parts"), "release_certification.uk.parts")
     spine_part = _mapping(parts.get("spine"), "release_certification.uk.parts.spine")
     seam_part = _mapping(

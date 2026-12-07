@@ -21,8 +21,8 @@ The certification is the record every certified US and UK build ships,
 (:mod:`microcosm.data.release_certification`, tracker task 7b · 6), with
 the UK's fields in its ``uk`` part. Builds certified before that record
 carry a record of kind ``uk_release_certification``; nothing writes that
-kind any more, and the release contract and the choice of a cut's
-reference still read it.
+kind any more, and the release contract and the UK reference lookup
+(:mod:`microcosm.build.uk_runtime.cut_reference`) still read it.
 
 Evidence adaptation only, never verdict re-implementation: every gate in
 the release-cut battery runs the same ``UK_GATE_REGISTRY`` binding the June
@@ -93,7 +93,7 @@ __all__ = [
 #: shared record (tracker task 7b · 6). Nothing writes it now; the release
 #: contract mirrors both to check builds certified before that change.
 #: Schema 3 dropped schema 2's HMAC-SHA256 ``attestation`` block. Schema 2
-#: (microcosm#1095) named the reference the cut was compared with, the
+#: (microcosm#1095) named the reference build the candidate was compared with, the
 #: current national build, and read a head-to-head receipt with no verdict;
 #: schema 1 compared with the enhanced FRS under a strict rule.
 UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 3

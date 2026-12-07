@@ -1,4 +1,4 @@
-"""Build, certify and assemble a Microcosm UK national cut in one resumable command.
+"""Build and certify a Microcosm UK national cut in one resumable command.
 
 A cut used to be five commands run by hand on one machine (spine, national
 calibration, certify, assemble, publish; ``docs/uk-national-release-assembly-runbook-806.md``),
@@ -29,6 +29,10 @@ exist and verify (the done-check), and skips if so. A step that fails leaves
 its outputs for inspection; nothing here deletes a spine, a calibration run
 or a release directory. Re-run ``all`` after fixing the cause; a failed
 national run is moved aside only with ``--retry-national``.
+
+The ``certify`` step runs ``tools/certify_build.py`` on the build folder: it
+certifies the build, writing ``release_certification.json``, then assembles
+the release folder, ``<cut>/releases/<release>/``, in one step.
 
 The cut checks and certifies its candidate against the current build of the
 national line, as the Hub's ``releases.json`` names it (microcosm#1095). The
@@ -93,10 +97,12 @@ from microcosm.build.uk_runtime.cut_reference import (
     write_uk_cut_reference_evidence,
 )
 from microcosm.build.uk_runtime.national_build_folder import (
+    UK_RELEASE_CUT_CERTIFICATION_PIPELINE,
     national_artifacts_directory,
     national_build_files_directory,
     national_build_record_path,
 )
+from microcosm.data.release_certification import RELEASE_CERTIFICATION_FILENAME
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UK_DIR = REPO_ROOT / "packages/microcosm-build/src/microcosm/build/uk"
@@ -931,76 +937,12 @@ def score_argv(
     ]  # fmt: skip
 
 
-def certify_argv(
-    paths: CutPaths,
-    *,
-    python: str,
-    candidate_sha256: str,
-    spine_sha256: str,
-    sources: Mapping,
-    logbook_prev_row_digest: str | None = None,
-) -> list[str]:
-    chronicle = {pin.name: pin.sha256 for pin in sources["chronicle_uk"].files}
-    argv = [
-        python,
-        str(REPO_ROOT / "tools/certify_uk_release_cut.py"),
-        "--candidate-h5", str(paths.candidate_h5),
-        "--candidate-sha256", candidate_sha256,
-        "--candidate-name", CANDIDATE_NAME,
-        "--spine-h5", str(paths.spine_h5),
-        "--spine-sha256", spine_sha256,
-        "--diagnostics-json", str(paths.build_files / "calibration_diagnostics.json"),
-        "--build-record-json", str(paths.build_record),
-        "--seam-gate-report",
-        str(paths.build_files / f"{CANDIDATE_NAME}.terminal_gates.json"),
-        "--ledger-facts", str(paths.inputs / "chronicle_uk"),
-        "--ledger-facts-sha256", chronicle["consumer_facts.jsonl"],
-        "--ledger-manifest-sha256", chronicle["manifest.json"],
-        "--input-mass-reference", str(paths.reference_input_mass),
-        "--reference-surface", str(paths.reference_surface),
-        "--score-receipt", str(paths.score_receipt),
-        "--reference-record", str(paths.reference_record),
-        "--release-id", RELEASE_ID,
-        # Beside the build's other files, not beside the candidate (the
-        # certifier's default): the dataset folder holds only the dataset.
-        "--release-cut-gate-json", str(paths.release_cut_gates),
-        "--certification-json", str(paths.certification),
-    ]  # fmt: skip
-    # The conditioned supports the spine read, from which the certifier
-    # recomputes the spine's area definition (microcosm#931).
-    from microcosm.build.uk_runtime.spine_build import SPINE_SUPPORT_FLAGS
+def certify_argv(paths: CutPaths, *, python: str) -> list[str]:
+    """Certify the build and assemble its release folder, into
+    ``<cut>/releases/<release>/``: ``tools/certify_build.py`` takes every
+    input from the build folder and the work dir's inputs."""
 
-    for system, flag in SPINE_SUPPORT_FLAGS.items():
-        argv += [
-            flag,
-            str(
-                paths.input_file(
-                    CONDITIONED_SUPPORTS_DIRECTORY, conditioned_support_file(system)
-                )
-            ),
-        ]
-    if logbook_prev_row_digest:
-        argv += ["--logbook-prev-row-digest", logbook_prev_row_digest]
-    return argv
-
-
-def assemble_argv(paths: CutPaths, *, python: str) -> list[str]:
-    """The assembly, into ``<cut>/releases/<release>/``."""
-
-    return [
-        python,
-        str(REPO_ROOT / "tools/assemble_uk_release_dir.py"),
-        "--candidate-h5", str(paths.candidate_h5),
-        "--spine-h5", str(paths.spine_h5),
-        "--certification-json", str(paths.certification),
-        "--build-record-json", str(paths.build_record),
-        "--diagnostics-json", str(paths.build_files / "calibration_diagnostics.json"),
-        "--seam-gate-report",
-        str(paths.build_files / f"{CANDIDATE_NAME}.terminal_gates.json"),
-        "--release-cut-gate-json", str(paths.release_cut_gates),
-        "--score-receipt", str(paths.score_receipt),
-        "--out-dir", str(paths.release_dir.parent),
-    ]  # fmt: skip
+    return [python, str(REPO_ROOT / "tools/certify_build.py"), str(paths.cut)]
 
 
 def publish_argv(paths: CutPaths, *, python: str, preflight_only: bool) -> list[str]:
@@ -1153,26 +1095,24 @@ def score_done(paths: CutPaths) -> tuple[bool, str]:
 
 
 def certify_done(paths: CutPaths) -> tuple[bool, str]:
-    cert = _read_json(paths.certification)
-    if cert is None:
-        return False, "no release certification"
-    if cert.get("shippable") is not True:
-        return False, "certification is not shippable"
-    if (cert.get("candidate") or {}).get("sha256") != candidate_sha256(paths):
-        return False, "certification names another candidate"
-    if not _names_the_reference(cert.get("reference"), cut_reference(paths)):
-        return False, "certification names another reference"
-    return True, "certified shippable"
+    """The assembled release folder, whose certification record certifies
+    this candidate against the reference the build folder records."""
 
-
-def assemble_done(paths: CutPaths) -> tuple[bool, str]:
     manifest = paths.release_dir / "release_manifest.json"
     summary = _read_json(paths.cut / "assemble_summary.json")
     if not manifest.exists():
         return False, "no release directory"
     if summary is None or not summary.get("build"):
         return False, "release directory exists but its assembly summary is missing"
-    return True, f"assembled {summary['build']}"
+    record = _read_json(paths.release_dir / RELEASE_CERTIFICATION_FILENAME)
+    if record is None or record.get("certified") is not True:
+        return False, "the release directory holds no certified record"
+    if (record.get("dataset") or {}).get("sha256") != candidate_sha256(paths):
+        return False, "certification names another candidate"
+    comparison = record.get("comparison") or {}
+    if not _names_the_reference(comparison.get("reference"), cut_reference(paths)):
+        return False, "certification names another reference"
+    return True, f"certified and assembled {summary['build']}"
 
 
 # --------------------------------------------------------------------------- #
@@ -1942,18 +1882,30 @@ def run_score(runner: Runner) -> None:
         raise CutError(f"the comparison with the reference is not usable: {detail}")
 
 
+def _logbook_row_pipeline(row: Path) -> object:
+    payload = _read_json(row)
+    return payload.get("pipeline") if isinstance(payload, Mapping) else None
+
+
 def national_logbook_row(paths: CutPaths) -> str:
     """The digest of the national build's own Logbook row.
 
     The build spools exactly one row under ``logbook-spool/``, named by its
     digest; the certification's row chains on it, as the hand-run launchers
-    chain it, so the two never share a predecessor.
+    chain it, so the two never share a predecessor. Each certification
+    attempt spools its own row there too, under
+    ``UK_RELEASE_CUT_CERTIFICATION_PIPELINE``; those are not the build's.
     """
 
-    rows = sorted((paths.build_files / "logbook-spool").glob("*.json"))
+    spool = paths.build_files / "logbook-spool"
+    rows = [
+        row
+        for row in sorted(spool.glob("*.json"))
+        if _logbook_row_pipeline(row) != UK_RELEASE_CUT_CERTIFICATION_PIPELINE
+    ]
     if len(rows) != 1:
         raise CutError(
-            f"{paths.build_files / 'logbook-spool'} holds {len(rows)} Logbook rows; "
+            f"{spool} holds {len(rows)} Logbook rows of the build; "
             "certification chains on the national build's single row."
         )
     return rows[0].stem
@@ -1976,7 +1928,10 @@ def _refuse_a_withdrawn_reference(paths: CutPaths) -> None:
         )
 
 
-def run_certify(runner: Runner) -> None:
+def run_certify(runner: Runner) -> dict[str, Any]:
+    """Certify the build and assemble its release folder; return the
+    assembly's summary."""
+
     paths = runner.paths
     # Before the early return: a cut certified against a build withdrawn
     # since must not go on to publish (round 2 of the review).
@@ -1984,22 +1939,31 @@ def run_certify(runner: Runner) -> None:
     done, detail = certify_done(paths)
     if done:
         runner.log(f"[certify] done: {detail}")
-        return
+        return _read_json(paths.cut / "assemble_summary.json") or {}
+    if paths.release_dir.exists():
+        raise CutError(
+            f"{paths.release_dir} exists, but {detail}; inspect it. Certification "
+            "assembles the release directory and refuses an existing one, so "
+            "move it aside, with assemble_summary.json and the calibration "
+            "weights beside the dataset, to certify the build again."
+        )
+    # Certification chains its Logbook row on the build's own row; refused
+    # here before the step starts.
+    national_logbook_row(paths)
     _set_aside(runner, "certify", paths.release_cut_gates, paths.certification)
-    runner.run(
-        "certify",
-        certify_argv(
-            paths,
-            python=runner.python,
-            candidate_sha256=candidate_sha256(paths),
-            spine_sha256=spine_sha256(paths),
-            sources=runner.sources,
-            logbook_prev_row_digest=national_logbook_row(paths),
-        ),
+    runner.run("certify", certify_argv(paths, python=runner.python))
+    # tools/certify_build.py prints the assembly's summary last.
+    summary = _last_json_object((paths.logs / "certify.log").read_text())
+    build = summary.get("build")
+    if not isinstance(build, str) or not build:
+        raise CutError("certification printed no assembled build; see logs/certify.log")
+    (paths.cut / "assemble_summary.json").write_text(
+        json.dumps(summary, indent=2, sort_keys=True)
     )
     done, detail = certify_done(paths)
     if not done:
         raise CutError(f"the release cut is not certified: {detail}")
+    return summary
 
 
 def stage1_done(paths: CutPaths, previous_h5: Path) -> tuple[bool, str]:
@@ -2050,29 +2014,6 @@ def run_stage1(runner: Runner, previous_h5: Path | None) -> None:
             "--output", str(output),
         ],
     )  # fmt: skip
-
-
-def run_assemble(runner: Runner) -> dict[str, Any]:
-    paths = runner.paths
-    done, detail = assemble_done(paths)
-    if done:
-        runner.log(f"[assemble] done: {detail}")
-        return _read_json(paths.cut / "assemble_summary.json") or {}
-    if paths.release_dir.exists():
-        raise CutError(
-            f"{paths.release_dir} exists without an assembly summary; inspect it. "
-            "Assembly refuses an existing release directory."
-        )
-    paths.release_dir.parent.mkdir(parents=True, exist_ok=True)
-    runner.run("assemble", assemble_argv(paths, python=runner.python), cwd=paths.cut)
-    summary = _last_json_object((paths.logs / "assemble.log").read_text())
-    build = summary.get("build")
-    if not isinstance(build, str) or not build:
-        raise CutError("assembly printed no build; see logs/assemble.log")
-    (paths.cut / "assemble_summary.json").write_text(
-        json.dumps(summary, indent=2, sort_keys=True)
-    )
-    return summary
 
 
 def _last_json_object(text: str) -> dict[str, Any]:
@@ -2323,8 +2264,8 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         args.min_free_gb = (
             DENSE_SPINE_MIN_FREE_GB if args.command == "dense-spine" else 60.0
         )
-    # Steps run from different working directories (assembly and publication
-    # from the release directory), so every path must be absolute.
+    # Steps run from different working directories (publication from the
+    # build folder), so every path must be absolute.
     args.work_dir = args.work_dir.expanduser().resolve()
     if args.reservation_tool is not None:
         args.reservation_tool = args.reservation_tool.expanduser().resolve()
@@ -2438,7 +2379,6 @@ def status(paths: CutPaths, *, check_current=None, check_withdrawal=None) -> Non
         ("national", national_done),
         ("score", score_done),
         ("certify", certify_done),
-        ("assemble", assemble_done),
     ):
         try:
             done, detail = check(paths)
@@ -2550,13 +2490,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             logbook_prev_row_digest=args.logbook_prev_row_digest,
         )
         run_score(runner)
-        run_certify(runner)
+        summary = run_certify(runner)
         run_stage1(runner, args.previous_h5)
-        summary = run_assemble(runner)
         build = summary["build"]
         run_publish(runner, build, publish=args.publish)
         write_receipt(runner, {"build": build, "published": args.publish})
-        print(f"\nbuild {build} assembled; receipt {paths.receipt}")
+        print(f"\nbuild {build} certified and assembled; receipt {paths.receipt}")
         print(
             "Next, each a separate, deliberate call once it is published:\n"
             f"  promote: {promote_command(paths)}\n"

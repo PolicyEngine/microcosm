@@ -1082,7 +1082,7 @@ def refuse_dense_role_arguments(
     ``--release-candidate`` is refused outright with the seam's own reason: the
     calibration-seam battery covers eight of the declared entries and must never
     make a shippability claim; a national cut's verdict comes only from the
-    release-cut certification producer (``tools/certify_uk_release_cut.py``).
+    release-cut certification producer (``tools/certify_build.py``).
     """
 
     if args.release_candidate:
@@ -1090,7 +1090,7 @@ def refuse_dense_role_arguments(
             "--release-candidate is refused on the national role: the "
             "calibration seam's scoped battery cannot claim shippability; run "
             "the release-cut certification producer "
-            "(tools/certify_uk_release_cut.py) on the finished build instead."
+            "(tools/certify_build.py) on the finished build instead."
         )
     explicit = args._explicit_arguments
     refused: list[str] = []

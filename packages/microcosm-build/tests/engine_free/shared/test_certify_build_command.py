@@ -250,8 +250,8 @@ def test_a_uk_build_derives_every_certification_input_from_its_folder(
     tmp_path: Path,
 ) -> None:
     """Every input of the certification comes from the build folder and the
-    work dir's inputs, as the cut lays them out; its Logbook row follows the
-    build's own, past the rows of earlier certification attempts."""
+    work dir's inputs, as tools/run_uk_cut.py lays them out; its Logbook row
+    follows the build's own, past the rows of earlier certification attempts."""
     paths = _uk_cut(tmp_path)
     from microcosm.build.uk_runtime.spine_build import SPINE_SUPPORT_FLAGS
 
@@ -323,7 +323,8 @@ def test_a_uk_build_is_certified_then_assembled_with_the_summary_printed_last(
 ) -> None:
     """Certification runs on the derived inputs and prints its summary; the
     assembly then builds ``releases/<release>/`` from the certified files and
-    prints its own summary, the last JSON object, which the cut reads."""
+    prints its own summary, the last JSON object, which tools/run_uk_cut.py
+    reads."""
     paths = _uk_cut(tmp_path)
     certified: list[object] = []
     assembled: list[list[str]] = []

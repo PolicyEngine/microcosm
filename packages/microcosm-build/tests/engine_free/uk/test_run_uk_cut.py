@@ -329,7 +329,7 @@ def _tool(name: str):
 
 
 def test_the_certify_step_runs_the_one_certification_command_on_the_cut(tmp_path):
-    """The certify step hands ``tools/certify_build.py`` the cut's folder
+    """The certify step hands ``tools/certify_build.py`` the build folder
     alone: the command takes every input from it and the work dir's inputs,
     certifies the build and assembles its release folder."""
 
@@ -796,7 +796,7 @@ def _all(runner):
 
 def test_certification_chains_on_the_national_build_row(tmp_path):
     """The national build chains on the given row; certification, run on the
-    cut's folder, chains on the build's own row, which certification rows
+    build folder, chains on the build's own row, which certification rows
     beside it never replace."""
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)
@@ -1433,7 +1433,7 @@ def test_a_certification_against_another_reference_is_not_done(tmp_path):
 def test_a_cut_re_resolved_after_assembly_refuses_to_certify_over_its_release(
     tmp_path,
 ):
-    """Once the cut compares with another reference, its assembled release
+    """Once the build folder records another reference, its assembled release
     certifies the earlier comparison; certification assembles the release
     folder and refuses an existing one, so the step refuses before it runs
     and names what to move aside."""

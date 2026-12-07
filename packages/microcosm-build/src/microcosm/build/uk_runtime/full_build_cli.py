@@ -1619,7 +1619,7 @@ def prepare_full_build(
         progress_callback=None if args.dry_run else _solve_observer(args, telemetry),
     )
     # The gate batteries take the coverage engine, as the release-cut producer
-    # hands them (tools/certify_uk_release_cut.py): its variables() enumerates
+    # hands them (uk_runtime.release_cut_certifier): its variables() enumerates
     # the loadable inputs the coverage manifest is checked against, whereas the
     # spine adapter's enumerates the frame's non-computed columns (found by the
     # first licensed graph build: sixteen live inputs reported as drift).
@@ -3237,7 +3237,7 @@ def execute_national_build(
         dataset = national_artifacts_directory(output) / record["dataset_name"]
         print(
             f"UK national build: {dataset}; the release verdict is "
-            "tools/certify_uk_release_cut.py's.",
+            "tools/certify_build.py's.",
             file=sys.stderr,
         )
     if attempt is not None:

@@ -1772,7 +1772,7 @@ def national_build_record(
         # the release-cut certification's, produced over this record.
         "certification": {
             "expected_artifact": str(certification_path),
-            "producer": "tools/certify_uk_release_cut.py",
+            "producer": "tools/certify_build.py",
         },
         "artifacts": {k: dict(v) for k, v in artifacts.items()},
         "graph": dict(graph),
