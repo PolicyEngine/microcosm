@@ -35,6 +35,22 @@ from microcosm.build.source_manifest import (
     load_source_manifest,
     load_support_spine_manifest,
 )
+from microcosm.build.us_runtime.aca_take_up import (
+    CMS_ACA_OEP_2024_FPL_BANDS_FILENAME,
+    CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE,
+    CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE,
+    CMS_ACA_OEP_2024_FPL_BANDS_SHA256,
+    US_ACA_ABOVE_400_FPL_BANDS,
+    US_ACA_FPL_BANDS,
+    US_ACA_FPL_UNKNOWN_BAND,
+    classify_aca_fpl_band,
+    load_cms_aca_oep_2024_fpl_bands,
+    prepare_us_aca_fpl_fill_draws_from_manifest,
+    us_aca_fpl_fill_propensity,
+    us_aca_source_operation_handlers,
+    us_aca_take_up_diagnostics,
+    write_us_aca_take_up_diagnostics,
+)
 from microcosm.build.us_runtime.adult_care import (
     US_ADULT_CARE_CHILD_QUALIFYING_AGE_LIMIT,
     US_ADULT_CARE_EARNED_INCOME_SOURCES,
@@ -159,6 +175,7 @@ from microcosm.build.us_runtime.cps_carried import (
     CPS_CARRIED_FORMULA_OWNED_COLUMNS,
     CPS_CARRIED_PERSON_INPUTS,
     CPS_CARRIED_SPM_UNIT_INPUTS,
+    CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN,
     CPS_REPORTED_TANF_AMOUNT_RAW_COLUMN,
     CPS_REPORTED_TANF_TYPE_RAW_COLUMN,
     CPS_REPORTED_WIC_RAW_COLUMN,
@@ -166,6 +183,7 @@ from microcosm.build.us_runtime.cps_carried import (
     US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS,
     WIC_CARRIER_ADJUDICATION_URL,
     derive_us_cps_carried_inputs,
+    reported_subsidized_marketplace_coverage_at_interview,
     reported_tanf_enrollment_by_spm_unit,
     reported_wic_receipt_carrier,
 )
@@ -420,6 +438,7 @@ from microcosm.build.us_runtime.medicaid_take_up import (
     us_medicaid_source_person_table,
     us_medicaid_take_up_diagnostics,
     us_medicaid_take_up_gate,
+    with_us_medicaid_state_population_weights,
     with_us_medicaid_take_up,
     write_us_medicaid_take_up_diagnostics,
 )
@@ -1172,6 +1191,7 @@ __all__ = [
     "CPS_CARRIED_FORMULA_OWNED_COLUMNS",
     "CPS_CARRIED_PERSON_INPUTS",
     "CPS_CARRIED_SPM_UNIT_INPUTS",
+    "CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN",
     "CPS_REPORTED_TANF_AMOUNT_RAW_COLUMN",
     "CPS_REPORTED_TANF_TYPE_RAW_COLUMN",
     "CPS_REPORTED_WIC_RAW_COLUMN",
@@ -1339,6 +1359,20 @@ __all__ = [
     "ALIMONY_PUF_ARCHIVED_DERIVATION_URL",
     "STRIKE_BENEFITS_ASEC_ARCHIVED_DERIVATION_URL",
     "US_ASEC_OTHER_INCOME_OUTPUT_COLUMNS",
+    "CMS_ACA_OEP_2024_FPL_BANDS_FILENAME",
+    "CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE",
+    "CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE",
+    "CMS_ACA_OEP_2024_FPL_BANDS_SHA256",
+    "US_ACA_ABOVE_400_FPL_BANDS",
+    "US_ACA_FPL_BANDS",
+    "US_ACA_FPL_UNKNOWN_BAND",
+    "classify_aca_fpl_band",
+    "load_cms_aca_oep_2024_fpl_bands",
+    "prepare_us_aca_fpl_fill_draws_from_manifest",
+    "us_aca_fpl_fill_propensity",
+    "us_aca_source_operation_handlers",
+    "us_aca_take_up_diagnostics",
+    "write_us_aca_take_up_diagnostics",
     "US_ADULT_CARE_CHILD_QUALIFYING_AGE_LIMIT",
     "US_ADULT_CARE_EARNED_INCOME_SOURCES",
     "US_ADULT_CARE_OUTPUT_COLUMNS",
@@ -1912,6 +1946,7 @@ __all__ = [
     "us_take_up_participation_diagnostics",
     "us_take_up_signal_gate",
     "us_take_up_summary",
+    "with_us_medicaid_state_population_weights",
     "with_us_medicaid_take_up",
     "with_us_take_up_inputs",
     "write_us_medicaid_take_up_diagnostics",
@@ -1989,6 +2024,7 @@ __all__ = [
     "congressional_district_assignment_summary",
     "congressional_district_distribution_from_ledger_facts",
     "derive_us_cps_carried_inputs",
+    "reported_subsidized_marketplace_coverage_at_interview",
     "reported_tanf_enrollment_by_spm_unit",
     "reported_wic_receipt_carrier",
     "us_reported_coverage_vintage_signal_gate",
@@ -2357,8 +2393,9 @@ US_DONORS: Mapping[str, DonorSpec] = {
         survey="Census CPS ASEC",
         source="https://www.census.gov/programs-surveys/cps.html",
         notes=(
-            "Measured household-head and marital-status flags mapped exactly "
-            "from P_SEQ and A_MARITL; nothing is imputed."
+            "Measured household-head, marital-status and unmarried-partner "
+            "flags mapped exactly from P_SEQ, A_MARITL and PERRP (restored "
+            "from the pinned Census person file); nothing is imputed."
         ),
     ),
     US_SPM_INDEPENDENCE_ROLE_STAGE_NAME: DonorSpec(

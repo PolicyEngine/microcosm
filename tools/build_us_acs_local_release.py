@@ -771,6 +771,10 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
+        # ACS local's declared family allowlist ({snap, medicaid, soi}) omits
+        # cms_aca, so dropping SOI PTC rows here would leave ACS local with no
+        # state ACA fiscal controls (d3800 applies to the national build).
+        supersede_stale_soi_ptc_with_cms_aca=False,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
 
@@ -5785,6 +5789,47 @@ def _donor_build_id(donor_release: dict) -> str | None:
     return donor_release.get("release_id") or donor_release.get("build")
 
 
+def _withheld_partner_flag_limitation(staging_summary: dict) -> dict | None:
+    """Disclose withheld unmarried-partner input when staged on a pre-#38 base."""
+
+    orchestration = staging_summary.get("orchestration") or {}
+    provenance = orchestration.get("provenance") or {}
+    withheld = (
+        staging_summary.get("withheld_native_inputs")
+        or orchestration.get("withheld_native_inputs")
+        or provenance.get("withheld_native_inputs")
+        or {}
+    )
+    if (
+        not isinstance(withheld, dict)
+        or "is_unmarried_partner_of_household_head" not in withheld
+    ):
+        return None
+    return {
+        "id": "acs_unmarried_partner_flag_withheld",
+        "status": "reviewed_inherited_absence",
+        "issue": "microcosm#38",
+        "column": "is_unmarried_partner_of_household_head",
+        "affected_spines": ["asec_puf", "acs_2024_1yr"],
+        "withheld_native_inputs": dict(withheld),
+        "reason": (
+            "The staging donor base lacked "
+            "is_unmarried_partner_of_household_head (built before "
+            "microcosm#38), so staging withheld the ACS native RELSHIPP 22/24 "
+            "flag and left the column off both spines. Packaged simulations "
+            "therefore evaluate at the engine default False across both "
+            "spines, affecting spm_unit_head_spouse_earned_cap and other "
+            "unmarried-partner head/spouse logic."
+        ),
+        "treatment": (
+            "Recorded in us_source_coverage.json (withheld_native_inputs). "
+            "Rebuild staging against a post-#38 donor base carrying Census "
+            "PERRP to populate both spines."
+        ),
+        "calibration_blocker": False,
+    }
+
+
 def _social_security_erasure_limitation(donor_release: dict) -> dict | None:
     """The inherited microcosm#1178 erasure, unless the donor is verified free."""
 
@@ -6467,6 +6512,9 @@ def finalize_reviewed_limitations(
     acs_wic = _acs_wic_takeup_limitation(consumer_export)
     if acs_wic is not None:
         limitations.append(acs_wic)
+    withheld_partner = _withheld_partner_flag_limitation(staging_summary)
+    if withheld_partner is not None:
+        limitations.append(withheld_partner)
     deduped: dict[str, dict] = {}
     for limitation in limitations:
         deduped[limitation["id"]] = limitation
@@ -8650,6 +8698,14 @@ def do_package(
             county_solver_profile=county_profile,
         )
 
+    staging_withheld = (
+        staging_summary.get("withheld_native_inputs")
+        or (staging_summary.get("orchestration") or {}).get("withheld_native_inputs")
+        or ((staging_summary.get("orchestration") or {}).get("provenance") or {}).get(
+            "withheld_native_inputs"
+        )
+        or {}
+    )
     source_coverage = {
         "schema_version": 1,
         "note": "ACS local-area artifact coverage summary.",
@@ -8657,6 +8713,9 @@ def do_package(
         "geography_ladder": staging_summary.get("geography_ladder"),
         "transfer_coverage": staging_summary.get("transfer_coverage"),
         "donor_release": donor_release,
+        "withheld_native_inputs": dict(staging_withheld)
+        if isinstance(staging_withheld, dict)
+        else {},
         "input_coverage_gate": gate_report.get("gates", {}).get("input_coverage"),
     }
 

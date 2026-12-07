@@ -189,8 +189,12 @@ from microcosm.build.us_runtime import (
     load_scf_2025_education_debt_donor,
     load_sipp_2023_tip_donor,
     read_sipp_december_person_rows,
+    reported_subsidized_marketplace_coverage_at_interview,
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
+    us_aca_fpl_fill_propensity,
+    us_aca_source_operation_handlers,
+    us_aca_take_up_diagnostics,
     us_alimony_signal_gate,
     us_capital_gain_details_signal_gate,
     us_casualty_loss_signal_gate,
@@ -241,7 +245,6 @@ from microcosm.build.us_runtime import (
     us_snap_state_take_up_gate,
     us_snap_take_up_signal_gate,
     us_source_coverage_diagnostics,
-    us_source_operation_handlers,
     us_spm_independence_role_signal_gate,
     us_ssi_disability_criteria_signal_gate,
     us_ssi_take_up_delivery_gate,
@@ -286,6 +289,7 @@ from microcosm.build.us_runtime import (
     with_us_voluntary_filing_input,
     with_us_weeks_unemployed,
     with_us_wic_claim_input,
+    write_us_aca_take_up_diagnostics,
     write_us_medicaid_take_up_diagnostics,
     write_us_snap_state_take_up_diagnostics,
     write_us_source_coverage_diagnostics,
@@ -1102,8 +1106,6 @@ US_ACA_TARGET_ROLE_TABLES = {
     "aca_bronze_aptc_consumers": "cms_aca_bronze_aptc_consumers_by_state",
     "aca_bronze_ptc_consumers": "cms_aca_bronze_aptc_consumers_by_state",
     "aca_below_benchmark_ptc_consumers": "cms_aca_bronze_aptc_consumers_by_state",
-    "aca_spending": "irs_soi_premium_tax_credit_amount_by_state",
-    "aca_ptc_returns": "irs_soi_premium_tax_credit_returns_by_state",
 }
 US_ACA_PERSON_COUNT_TARGET_TABLES = frozenset(
     {
@@ -5019,6 +5021,7 @@ def _integer_geography_codes(values: Iterable[object], *, column: str) -> np.nda
 
 def _aca_source_target_tables(target_specs: tuple) -> dict[str, pd.DataFrame]:
     rows_by_table: dict[str, list[dict[str, object]]] = {}
+    seen_state_keys: dict[tuple[str, str], str] = {}
     for spec in target_specs:
         if spec.metadata.get("ledger_geography_level") != "state":
             continue
@@ -5034,9 +5037,18 @@ def _aca_source_target_tables(target_specs: tuple) -> dict[str, pd.DataFrame]:
         table_name = US_ACA_TARGET_ROLE_TABLES.get(spec.metadata.get("target_role"))
         if table_name is None:
             continue
+        norm_state = str(state_fips).zfill(2)
+        state_key = (table_name, norm_state)
+        if state_key in seen_state_keys:
+            raise RuntimeError(
+                f"ACA source target table {table_name!r} received duplicate state "
+                f"target for state_fips={norm_state!r}: "
+                f"{seen_state_keys[state_key]!r} vs {spec.name!r}."
+            )
+        seen_state_keys[state_key] = spec.name
         rows_by_table.setdefault(table_name, []).append(
             {
-                "state_fips": str(state_fips).zfill(2),
+                "state_fips": norm_state,
                 "target": float(spec.value),
                 "source_record_id": spec.name,
             }
@@ -5138,10 +5150,14 @@ def _aca_source_person_table(frame: Frame) -> pd.DataFrame:
 
     person["tax_unit_id"] = person["person_tax_unit_id"]
     if US_ACA_REPORTED_SUBSIDIZED_ANCHOR not in person:
-        # Observed Marketplace coverage is broader than subsidized coverage.
-        # When the narrower anchor is unavailable, leave no preserved APTC
-        # anchor rather than freezing unsubsidized observations as recipients.
-        person[US_ACA_REPORTED_SUBSIDIZED_ANCHOR] = False
+        # Census ASEC NOW_MRKS == 1 identifies subsidized Marketplace coverage
+        # at interview, distinct from broader NOW_MRK (which also includes
+        # unsubsidized Marketplace enrollees with NOW_MRKS == 2). When NOW_MRKS
+        # is absent, leave no preserved APTC anchor rather than freezing
+        # unsubsidized Marketplace observations as recipients (microcosm#74).
+        person[US_ACA_REPORTED_SUBSIDIZED_ANCHOR] = (
+            reported_subsidized_marketplace_coverage_at_interview(person)
+        )
     return person
 
 
@@ -5170,13 +5186,18 @@ def _aca_source_tax_unit_table_from_simulation(
         > 0
     )
     # Source-runtime support must ignore pre-refresh take-up flags:
-    # assigned_aca_ptc is aca_ptc multiplied by takes_up_aca_if_eligible.
-    potential_aca_ptc = _calculate_array(
+    # assigned_aca_ptc multiplies by takes_up_aca_if_eligible, and aca_ptc's
+    # filing gate (files_return_for_aca_ptc) also depends on takes_up_aca_if_eligible
+    # for nonfilers. Use aca_ptc_before_filing_gate for candidate support and
+    # potential PTC dollars so eligible NOW_MRKS == 1 anchors and the FPL
+    # propensity denominator stay invariant to prior take-up values.
+    raw_potential_aca_ptc = _calculate_array(
         simulation,
-        "aca_ptc",
+        "aca_ptc_before_filing_gate",
         map_to="tax_unit",
     )
-    has_potential_ptc = potential_aca_ptc > 0
+    has_potential_ptc = np.isfinite(raw_potential_aca_ptc) & (raw_potential_aca_ptc > 0)
+    potential_aca_ptc = np.where(has_potential_ptc, raw_potential_aca_ptc, 0.0)
     if has_person_count_targets:
         eligible_people = (
             _calculate_array(
@@ -5205,6 +5226,11 @@ def _aca_source_tax_unit_table_from_simulation(
     tax_unit["assigned_aca_ptc"] = potential_aca_ptc
     tax_unit["weighted_assigned_aca_ptc"] = potential_aca_ptc * household_weights
     tax_unit["slcsp"] = _calculate_array(simulation, "slcsp", map_to="tax_unit")
+    tax_unit["aca_magi_fraction"] = _calculate_array(
+        simulation,
+        "aca_magi_fraction",
+        map_to="tax_unit",
+    )
     return _with_state_take_up_rates(tax_unit, target_tables)
 
 
@@ -5245,6 +5271,7 @@ def _aca_source_tax_unit_table_batched(
         "assigned_aca_ptc",
         "weighted_assigned_aca_ptc",
         "slcsp",
+        "aca_magi_fraction",
     )
     tax_unit["tax_unit_weight"] = 0.0
     tax_unit["household_weight"] = frame.weights_for("household").values[positions]
@@ -5253,6 +5280,7 @@ def _aca_source_tax_unit_table_batched(
     tax_unit["assigned_aca_ptc"] = 0.0
     tax_unit["weighted_assigned_aca_ptc"] = 0.0
     tax_unit["slcsp"] = 0.0
+    tax_unit["aca_magi_fraction"] = np.nan
 
     tax_unit_positions = pd.Series(
         np.arange(len(tax_unit), dtype=np.int64),
@@ -5352,6 +5380,7 @@ def _with_aca_marketplace_source_outputs(
     seed: int,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    diagnostics_out: dict[str, object] | None = None,
 ) -> Frame:
     target_tables = _aca_source_target_tables(target_specs)
     if US_ACA_APTC_TARGET_TABLE not in target_tables:
@@ -5366,20 +5395,21 @@ def _with_aca_marketplace_source_outputs(
         if "cms_aca_bronze_aptc_consumers_by_state" in target_tables
         else "support_clip"
     )
+    aca_tax_unit = _aca_source_tax_unit_table(
+        frame,
+        target_tables,
+        simulation=simulation,
+        maximum_microsim_batch_size=maximum_microsim_batch_size,
+    )
     tables = {
         "cps_person": _aca_source_person_table(frame),
-        "tax_unit": _aca_source_tax_unit_table(
-            frame,
-            target_tables,
-            simulation=simulation,
-            maximum_microsim_batch_size=maximum_microsim_batch_size,
-        ),
+        "tax_unit": aca_tax_unit,
         **target_tables,
     }
     source_output = run_source_stage(
         stage,
         tables=tables,
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=seed, target_year=PERIOD),
         stop_after=stop_after,
     )
@@ -5396,6 +5426,35 @@ def _with_aca_marketplace_source_outputs(
             "ACA source runtime output is missing declared column(s): "
             f"{missing_outputs}."
         )
+
+    if diagnostics_out is not None:
+        required_diag_cols = {
+            "state_fips",
+            "is_aca_ptc_eligible",
+            "takes_up_aca_if_eligible",
+            "tax_unit_weight",
+            "household_weight",
+            "assigned_aca_ptc",
+        }
+        if required_diag_cols.issubset(source_output.columns):
+            state_aptc_targets = target_tables.get(US_ACA_APTC_TARGET_TABLE)
+            diagnostics = us_aca_take_up_diagnostics(
+                source_output,
+                state_targets=state_aptc_targets,
+            )
+            if "aca_fpl_band" in source_output.columns:
+                _, propensity_record = us_aca_fpl_fill_propensity(
+                    source_output,
+                    anchor_column=(
+                        US_ACA_REPORTED_SUBSIDIZED_ANCHOR
+                        if US_ACA_REPORTED_SUBSIDIZED_ANCHOR in source_output.columns
+                        else None
+                    ),
+                    state_targets=state_aptc_targets,
+                )
+                diagnostics["fpl_propensity"] = propensity_record
+            diagnostics_out.clear()
+            diagnostics_out.update(diagnostics)
 
     tax_unit = frame.table("tax_unit").copy()
     output_by_id = source_output.set_index("tax_unit_id")
@@ -5640,6 +5699,97 @@ def _ssi_person_uncapped_amount(
     return uncapped
 
 
+def _state_population_target_table(target_specs: tuple) -> pd.DataFrame:
+    """State Census PEP resident populations summed over disjoint age bands.
+
+    Each compiled state ``population_age`` family partitions ``[0, inf)`` into
+    half-open age bands (for example, 18 five-year bands ``[0, 5)`` through
+    ``[85, inf)``). This verifies that every state's bands form an exact
+    non-overlapping partition of ``[0, inf)`` before summing so an overlapping
+    or incomplete age feed fails loudly instead of mis-scaling Medicaid take-up
+    weights (microcosm#1656). Returns an empty DataFrame when ``target_specs``
+    carries no state ``population_age`` targets.
+    """
+    bands_by_state: dict[str, list[tuple[float, float, float, str]]] = {}
+    for spec in target_specs:
+        metadata = getattr(spec, "metadata", None)
+        if not isinstance(metadata, Mapping):
+            continue
+        if metadata.get("target_role") != "population_age":
+            continue
+        if metadata.get("geography_scope") != "state":
+            continue
+        if metadata.get("congressional_district_geoid"):
+            continue
+        groupby_dimension = metadata.get("ledger_layout_groupby_dimension")
+        if (
+            isinstance(groupby_dimension, str)
+            and "congressional_district" in groupby_dimension
+        ):
+            continue
+        state_fips = metadata.get("state_fips")
+        if not state_fips:
+            continue
+        lower = _as_bound(metadata.get("age_lower_bound", "-inf"))
+        upper = _as_bound(metadata.get("age_upper_bound", "inf"))
+        value = float(spec.value)
+        bands_by_state.setdefault(str(state_fips).zfill(2), []).append(
+            (lower, upper, value, str(getattr(spec, "name", "")))
+        )
+
+    if not bands_by_state:
+        return pd.DataFrame(columns=["state_fips", "population"])
+
+    rows: list[dict[str, object]] = []
+    for state_fips, bands in sorted(bands_by_state.items()):
+        ordered = sorted(bands, key=lambda item: (item[0], item[1]))
+        first_lower = ordered[0][0]
+        if math.isnan(first_lower) or first_lower != 0.0:
+            raise RuntimeError(
+                f"State population_age targets for state_fips {state_fips!r} "
+                f"must start at age 0 (lowest lower bound: {first_lower!r})."
+            )
+        prev_upper: float | None = None
+        total = 0.0
+        for lower, upper, value, name in ordered:
+            if (
+                math.isnan(lower)
+                or math.isnan(upper)
+                or not math.isfinite(value)
+                or value < 0.0
+                or upper <= lower
+            ):
+                raise RuntimeError(
+                    f"State population_age target {name!r} for state_fips "
+                    f"{state_fips!r} has invalid bounds/value "
+                    f"([{lower!r}, {upper!r}), value={value!r})."
+                )
+            if prev_upper is not None:
+                if lower != prev_upper:
+                    kind = "overlap" if lower < prev_upper else "gap"
+                    raise RuntimeError(
+                        f"State population_age targets for state_fips "
+                        f"{state_fips!r} have an age-band {kind} between "
+                        f"{prev_upper!r} and {lower!r} (target {name!r}); "
+                        "cannot derive a total state population without a "
+                        "disjoint exhaustive partition of [0, inf)."
+                    )
+            prev_upper = upper
+            total += value
+        if prev_upper is None or not (math.isinf(prev_upper) and prev_upper > 0):
+            raise RuntimeError(
+                f"State population_age targets for state_fips {state_fips!r} "
+                f"do not extend to +inf (highest upper bound: {prev_upper!r})."
+            )
+        if total <= 0.0:
+            raise RuntimeError(
+                f"State population_age targets for state_fips {state_fips!r} "
+                f"sum to non-positive population {total!r}."
+            )
+        rows.append({"state_fips": state_fips, "population": total})
+    return pd.DataFrame(rows, columns=["state_fips", "population"])
+
+
 def _with_medicaid_take_up_outputs(
     frame: Frame,
     target_specs: tuple,
@@ -5667,6 +5817,7 @@ def _with_medicaid_take_up_outputs(
             f"({US_MEDICAID_ENROLLMENT_TARGET_TABLE}); none were compiled from "
             "the ledger facts."
         )
+    state_population_targets = _state_population_target_table(target_specs)
     eligibility = _medicaid_person_eligibility(
         frame,
         simulation=simulation,
@@ -5681,6 +5832,9 @@ def _with_medicaid_take_up_outputs(
         state_targets=target_table,
         seed=seed,
         substitutions=substitutions,
+        state_population_targets=(
+            None if state_population_targets.empty else state_population_targets
+        ),
     )
 
 
@@ -12578,6 +12732,22 @@ def _load_ssi_take_up_prior_weight_basis(
         ) from error
 
 
+def _attach_medicaid_stage_time_diagnostics(
+    final_diagnostics: dict[str, object],
+    stage_diagnostics: Mapping[str, object],
+) -> dict[str, object]:
+    """Attach stage-time Medicaid diagnostics onto a non-quarantined final payload.
+
+    Preserves the empty ``{}`` quarantine contract when final evaluation was
+    skipped or quarantined under microcosm#547, while ensuring every normal
+    release persists the stage-time saturation, rate-clipping, and population-
+    scaling surface inside ``us_medicaid_take_up.json`` (microcosm#1656).
+    """
+    if not final_diagnostics:
+        return final_diagnostics
+    return {**final_diagnostics, "stage_time": dict(stage_diagnostics)}
+
+
 def _final_medicaid_diagnostics_or_quarantine(
     *,
     ssi_law_degraded: bool,
@@ -15025,6 +15195,18 @@ def _build_manifests(
             ),
             **(
                 {
+                    "us_aca_take_up": _artifact_entry(
+                        "us_aca_take_up.json",
+                        _sha256(release_dir / "us_aca_take_up.json"),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / "us_aca_take_up.json").exists()
+                else {}
+            ),
+            **(
+                {
                     "us_ssi_social_security_holdout": _artifact_entry(
                         "us_ssi_social_security_holdout.json",
                         _sha256(release_dir / "us_ssi_social_security_holdout.json"),
@@ -15858,6 +16040,9 @@ US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
         "build_metadata", "non_row_level", _AGGREGATE_ROWS
     ),
     US_STORED_INPUTS_EVIDENCE_KEY: _StagedResultFile("validation_summary"),
+    "us_aca_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
     "us_medicaid_take_up": _StagedResultFile(
         "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
     ),
@@ -17362,6 +17547,7 @@ def _us_build_record(
     staging_settings: Mapping[str, object],
     stage_resource_use: Sequence[Mapping[str, object]] = (),
     sample: Mapping[str, object] | None = None,
+    aca_take_up_diagnostics: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -17493,6 +17679,7 @@ def _us_build_record(
             "participation": take_up_participation,
             "medicaid": medicaid_take_up_diagnostics,
             "snap_state": snap_state_take_up_diagnostics,
+            **({"aca": aca_take_up_diagnostics} if aca_take_up_diagnostics else {}),
         },
         "timing": dict(timing),
         # The build run's resource plan: run metadata, which certification
@@ -17723,6 +17910,7 @@ US_CERTIFICATION_OUTPUT_FILES = (
     "us_population_structure_holdout.json",
     "us_source_coverage.json",
     "us_take_up_participation.json",
+    "us_aca_take_up.json",
     "us_medicaid_take_up.json",
     "us_snap_state_take_up.json",
     "build_manifest.json",
@@ -20133,7 +20321,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     if telemetry is not None:
         telemetry.stage(
             "relationship_inputs",
-            message=("Deriving household-head and marital-status inputs from ASEC."),
+            message=(
+                "Deriving household-head, marital-status and partner inputs from ASEC."
+            ),
         )
     if pool_frame is None:
         base_frame = with_us_relationship_inputs(
@@ -21003,11 +21193,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "source_inputs",
             message="Materializing ACA marketplace source outputs.",
         )
+    aca_take_up_diagnostics: dict[str, object] = {}
     base_frame = _with_aca_marketplace_source_outputs(
         base_frame,
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        diagnostics_out=aca_take_up_diagnostics,
     )
     health_input_gate = _shadow_frame_gate(
         "us_national_health_input",
@@ -21061,6 +21253,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         ),
     )
+    medicaid_stage_take_up_diagnostics = medicaid_take_up_diagnostics
     medicaid_pass_record = medicaid_pass_records[0] if medicaid_pass_records else None
     del medicaid_pass_records
     medicaid_take_up_gate = shadow_gate(
@@ -21971,6 +22164,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
     )
     del medicaid_pass_record
+    medicaid_take_up_diagnostics = _attach_medicaid_stage_time_diagnostics(
+        medicaid_take_up_diagnostics,
+        medicaid_stage_take_up_diagnostics,
+    )
     # The quarantine line follows the SSI law check, which a sample build
     # records as information; a crashed evaluation still fails it.
     early_terminal_gate_failures.extend(
@@ -22991,6 +23188,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             take_up_participation=us_take_up_participation_diagnostics(export_frame),
             medicaid_take_up_diagnostics=medicaid_take_up_diagnostics,
             snap_state_take_up_diagnostics=snap_state_take_up_diagnostics,
+            aca_take_up_diagnostics=aca_take_up_diagnostics or None,
             timing=timing,
             resource_plan=build_resource_plan,
             staging=_staging_manifest_block(telemetry),
@@ -23201,6 +23399,7 @@ def _certify_us_build(
     fsa_target_receipt = source_coverage["fsa_student_loan_target_receipt"]
     medicaid_take_up_diagnostics = record.take_up["medicaid"]
     snap_state_take_up_diagnostics = record.take_up["snap_state"]
+    aca_take_up_diagnostics = record.take_up.get("aca")
     # Route A remediation (microcosm#956): every post-export stage below (the
     # smoke, reform validation, demographics) scores THIS file through one
     # household-batched scorer instead of one whole-pool Microsimulation each.
@@ -23509,6 +23708,11 @@ def _certify_us_build(
         medicaid_take_up_diagnostics,
         release_dir / "us_medicaid_take_up.json",
     )
+    if aca_take_up_diagnostics:
+        write_us_aca_take_up_diagnostics(
+            aca_take_up_diagnostics,
+            release_dir / "us_aca_take_up.json",
+        )
     # us_ssi_take_up.json was already written the moment the final
     # measurement existed, ahead of the integrity and delivery gates
     # (microcosm#507/#508) — nothing mutates the dict in between.
@@ -23554,6 +23758,11 @@ def _certify_us_build(
             "us_medicaid_take_up",
             release_dir / "us_medicaid_take_up.json",
         )
+        if aca_take_up_diagnostics:
+            telemetry.attach_artifact(
+                "us_aca_take_up",
+                release_dir / "us_aca_take_up.json",
+            )
         telemetry.attach_artifact(
             "us_ssi_take_up",
             release_dir / "us_ssi_take_up.json",

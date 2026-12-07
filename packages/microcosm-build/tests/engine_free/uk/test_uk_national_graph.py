@@ -62,7 +62,6 @@ from microcosm.graph import ContentStore, KernelRegistry, compile_graph, run_gra
 from test_support.microcosm_build import uk_calibration_run as seam
 from test_support.microcosm_build.uk_calibration_run import (  # noqa: F401
     _cgt_projection,
-    _signing_key,
 )
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 from test_support.microcosm_build.uk_full_build_cli import (

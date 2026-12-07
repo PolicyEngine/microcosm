@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import hmac
 import importlib.util
 import json
 import shlex
@@ -12,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from microcosm.build.gate_battery import _canonical_json_bytes, _canonical_sha256
+from microcosm.build.gate_battery import _canonical_sha256
 from microcosm.build.uk_runtime.calibration_run import UK_LOCAL_GATE_SCOPE
 from microcosm.build.uk_runtime.graph_terminal import (
     _gate_rows,
@@ -30,8 +28,6 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 REPO_ROOT = _TEST_PATHS.repository
-KEY = base64.b64encode(b"\x09" * 32).decode()
-KEY_BYTES = base64.b64decode(KEY)
 ATTEMPT = "uk-local-candidate-f100-s42-20260903T105422Z-ca611e43"
 
 
@@ -51,8 +47,8 @@ def _sha(path: Path) -> str:
 
 #: The area the synthetic run's support gate excused, which the candidate
 #: manifest's solve.area_support_exclusions records too: the release manifest
-#: must list exactly the areas the signed report stood on (microcosm#1301).
-_SIGNED_REPORT_DETAILS = {
+#: must list exactly the areas the gate report stood on (microcosm#1301).
+_GATE_REPORT_DETAILS = {
     "uk_local_area_support": {
         "reviewed_exclusions": {
             "local_authority/E06000053": {
@@ -63,7 +59,7 @@ _SIGNED_REPORT_DETAILS = {
 }
 
 
-def _signed_report():
+def _gate_report():
     gates = {}
     for entry_id in sorted(UK_LOCAL_GATE_SCOPE):
         blocking = entry_id in dc._UK_DENSE_RELEASE_BLOCKING_IDS
@@ -73,7 +69,7 @@ def _signed_report():
             "criticality": "release_blocking" if blocking else "diagnostic",
             "status": "passed" if blocking else "failed",
             "failures": [] if blocking else ["a diagnostic miss"],
-            "details": dict(_SIGNED_REPORT_DETAILS.get(entry_id, {})),
+            "details": dict(_GATE_REPORT_DETAILS.get(entry_id, {})),
             "reason": None,
         }
     attestation = {
@@ -91,9 +87,6 @@ def _signed_report():
         "release_evidence": {},
         "evidence_sha256": {},
         "gate_outcomes_sha256": _canonical_sha256(gates),
-        "signature_algorithm": "hmac-sha256",
-        "signing_key_sha256": hashlib.sha256(KEY_BYTES).hexdigest(),
-        "signature": None,
     }
     report = {
         "schema_version": dc._UK_GATE_BATTERY_SCHEMA_VERSION,
@@ -115,9 +108,6 @@ def _signed_report():
         "scope_exclusions": {},
         "aggregate_admin_measurement": None,
     }
-    attestation["signature"] = hmac.new(
-        KEY_BYTES, _canonical_json_bytes(report), hashlib.sha256
-    ).hexdigest()
     return report
 
 
@@ -245,7 +235,7 @@ def _candidate_dir(
         ],
     }
     (candidate / "calibration_diagnostics.json").write_text(json.dumps(diagnostics))
-    report = _signed_report()
+    report = _gate_report()
     (candidate / "microcosm_uk_2024_25_local.local_gates.json").write_text(
         json.dumps(report)
     )
@@ -556,11 +546,10 @@ def _limitations(release_dir: Path) -> dict[str, dict]:
 
 
 def test_assembler_stages_a_contract_valid_dense_release(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, capsys
 ) -> None:
     """No holdout, no incumbent comparison: the release says what it does not
     claim (microcosm#1301)."""
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     assert incumbent is None
@@ -727,7 +716,6 @@ def test_an_assembled_dense_build_publishes_through_the_emitter(
     )
     from test_support.microcosm_build.emitter import FakeEmitterClient
 
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     # The command lists the repository's files to refuse one that still has
     # latest*.json pointer files; here the list is in memory, as after the
     # switch, so the test never queries the private UK repository.
@@ -783,12 +771,11 @@ def test_an_assembled_dense_build_publishes_through_the_emitter(
 
 
 def test_assembler_ships_a_per_area_support_figure_without_a_warning(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, capsys
 ) -> None:
     """María's ruling of 2026-10-26: a release ships per-area support figures
     (microcosm#1301), so one in a file the assembler ships byte for byte
     draws no warning."""
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, _ = _candidate_dir(tmp_path)
     manifest_path = candidate / "rowwise_candidate_manifest.json"
@@ -812,9 +799,8 @@ def test_assembler_ships_a_per_area_support_figure_without_a_warning(
 
 
 def test_assembler_override_assembles_a_pre_lane_run_with_a_recorded_opt_out(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, capsys
 ) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     manifest_path = candidate / "rowwise_candidate_manifest.json"
@@ -845,9 +831,8 @@ def test_assembler_override_assembles_a_pre_lane_run_with_a_recorded_opt_out(
     ],
 )
 def test_assembler_refuses_a_run_without_staging_evidence(
-    tmp_path: Path, monkeypatch, staging_delivery, message
+    tmp_path: Path, staging_delivery, message
 ) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     manifest_path = candidate / "rowwise_candidate_manifest.json"
@@ -867,8 +852,7 @@ def test_assembler_refuses_a_run_without_staging_evidence(
     assert not (tmp_path / "releases").exists()
 
 
-def test_assembler_refuses_a_dev_posture_run(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
+def test_assembler_refuses_a_dev_posture_run(tmp_path: Path) -> None:
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     manifest_path = candidate / "rowwise_candidate_manifest.json"
@@ -881,10 +865,7 @@ def test_assembler_refuses_a_dev_posture_run(tmp_path: Path, monkeypatch) -> Non
         )
 
 
-def test_assembler_refuses_tampered_candidate_bytes(
-    tmp_path: Path, monkeypatch
-) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
+def test_assembler_refuses_tampered_candidate_bytes(tmp_path: Path) -> None:
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     (candidate / "microcosm_uk_2024_25_local.h5").write_bytes(b"tampered")
@@ -895,9 +876,8 @@ def test_assembler_refuses_tampered_candidate_bytes(
 
 
 @pytest.mark.parametrize("tamper", ["missing", "bytes", "kind"])
-def test_assembler_requires_the_full_gate_report(tmp_path, monkeypatch, tamper):
+def test_assembler_requires_the_full_gate_report(tmp_path, tamper):
     """The full gate report names the reviewed exclusions the release stood on."""
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     path = candidate / "uk.full.gates.calibrated.gate_report.json"
     if tamper == "missing":
@@ -919,13 +899,10 @@ def test_assembler_requires_the_full_gate_report(tmp_path, monkeypatch, tamper):
         )
 
 
-def test_assembly_refuses_names_the_candidate_did_not_record(
-    tmp_path, monkeypatch
-) -> None:
+def test_assembly_refuses_names_the_candidate_did_not_record(tmp_path) -> None:
     """The coverage's national exclusion names come from the full gate report,
     which does not ship; the shipped candidate manifest's record of them is
     what the contract holds them to (microcosm#1301)."""
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     manifest_path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(manifest_path.read_text())
@@ -958,10 +935,9 @@ def _assemble_args(
 
 
 def test_assembler_attaches_the_incumbent_comparison_on_request(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, capsys
 ) -> None:
     """--incumbent-manifest attaches all three files as a recorded diagnostic."""
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     candidate, spine, incumbent = _candidate_dir(tmp_path, with_incumbent=True)
     out = tmp_path / "releases"
     assembler = _load("assemble_uk_dense_release_dir")
@@ -981,9 +957,8 @@ def test_assembler_attaches_the_incumbent_comparison_on_request(
 
 
 def test_assembler_ignores_comparison_files_without_the_flag(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, capsys
 ) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     candidate, spine, _ = _candidate_dir(tmp_path, with_incumbent=True)
     out = tmp_path / "releases"
     assembler = _load("assemble_uk_dense_release_dir")
@@ -997,10 +972,7 @@ def test_assembler_ignores_comparison_files_without_the_flag(
     dc.validate_release_dir(release_dir)
 
 
-def test_a_measured_holdout_is_reported_not_claimed(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
+def test_a_measured_holdout_is_reported_not_claimed(tmp_path: Path, capsys) -> None:
     candidate, spine, incumbent = _candidate_dir(tmp_path, holdout="measured")
     out = tmp_path / "releases"
     assembler = _load("assemble_uk_dense_release_dir")
@@ -1019,9 +991,8 @@ def test_a_measured_holdout_is_reported_not_claimed(
 
 
 def test_assembler_refuses_a_score_computed_on_other_diagnostics(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path, with_incumbent=True)
     score_path = candidate / "score_vs_incumbent.json"
@@ -1033,9 +1004,8 @@ def test_assembler_refuses_a_score_computed_on_other_diagnostics(
 
 
 def test_assembler_refuses_a_score_against_another_incumbent_extraction(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path, with_incumbent=True)
     manifest = json.loads(incumbent.read_text())
@@ -1046,8 +1016,7 @@ def test_assembler_refuses_a_score_against_another_incumbent_extraction(
 
 
 @pytest.mark.parametrize("dirty", [True, None, "false", 0, "missing"])
-def test_assembler_refuses_unmeasured_or_dirty_code(tmp_path, monkeypatch, dirty):
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
+def test_assembler_refuses_unmeasured_or_dirty_code(tmp_path, dirty):
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     manifest_path = candidate / "rowwise_candidate_manifest.json"
@@ -1125,10 +1094,9 @@ def _synthetic_surface_inventory(monkeypatch):
     ],
 )
 def test_assembler_requires_a_complete_authenticated_incumbent_surface(
-    tmp_path, monkeypatch, mutation, expected
+    tmp_path, mutation, expected
 ):
     """An attached comparison's identities refuse (microcosm#1301)."""
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     candidate, spine, incumbent = _candidate_dir(tmp_path, with_incumbent=True)
     path = candidate / "incumbent_surface_evaluation.json"
     if mutation == "missing":
@@ -1148,12 +1116,9 @@ def test_assembler_requires_a_complete_authenticated_incumbent_surface(
         )
 
 
-def test_an_attached_comparison_records_a_failed_assessment(
-    tmp_path, monkeypatch, capsys
-):
+def test_an_attached_comparison_records_a_failed_assessment(tmp_path, capsys):
     """The measured limits are recorded, not enforced: a deferred row that
     misses its target ships with the comparison marked failed."""
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     candidate, spine, incumbent = _candidate_dir(tmp_path, with_incumbent=True)
     path = candidate / "incumbent_surface_evaluation.json"
     payload = json.loads(path.read_text())
@@ -1177,10 +1142,7 @@ def test_an_attached_comparison_records_a_failed_assessment(
     dc.validate_release_dir(release_dir)
 
 
-def test_assembler_preserves_full_measure_approval_provenance(
-    tmp_path, monkeypatch, capsys
-):
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
+def test_assembler_preserves_full_measure_approval_provenance(tmp_path, capsys):
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     out = tmp_path / "release"
     assert (
@@ -1202,10 +1164,7 @@ def test_assembler_preserves_full_measure_approval_provenance(
 
 
 @pytest.mark.parametrize("expiry", [None, "2026-09-01", "not-a-date"])
-def test_assembler_rejects_expired_or_missing_measure_approval(
-    tmp_path, monkeypatch, expiry
-):
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
+def test_assembler_rejects_expired_or_missing_measure_approval(tmp_path, expiry):
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(path.read_text())
@@ -1238,12 +1197,9 @@ def test_area_support_limitations_name_each_exclusion_by_its_grain() -> None:
     assert tool._area_support_exclusion_limitations({}) == []
 
 
-def test_assembler_refuses_a_national_role_manifest(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_assembler_refuses_a_national_role_manifest(tmp_path: Path) -> None:
     """The dense assembler covers the dense line only (microcosm#823)."""
 
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     manifest_path = candidate / "rowwise_candidate_manifest.json"
@@ -1277,7 +1233,7 @@ def test_assembler_stages_a_graph_built_dense_candidate(
 
     ``main`` runs the synthetic graph with local-only staging, so the manifest
     carries the staging receipt, the staged-dataset sidecars and the Logbook
-    row the assembler hash-joins. The build signs its own local battery report,
+    row the assembler hash-joins. The build writes its own local battery report,
     bound to the Logbook attempt. By default the run requests neither the
     rotated holdout nor the incumbent comparison (microcosm#1301); the
     ``diagnostics`` case opts into both, supplying the incumbent-surface
@@ -1321,7 +1277,6 @@ def test_assembler_stages_a_graph_built_dense_candidate(
     )
     assert support_gate.passed
     monkeypatch.setattr(harness, "AREA_SUPPORT_DETAILS", dict(support_gate.details))
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     monkeypatch.setattr(cli, "git_commit", lambda: "b" * 40)
     monkeypatch.setattr(cli, "git_dirty", lambda: False)
     size = ("--dataset-households", str(UK_LOCAL_DATASET_HOUSEHOLDS)) if sized else ()
@@ -1455,12 +1410,12 @@ def test_assembler_stages_a_graph_built_dense_candidate(
         assert {"no_out_of_sample_claim", "no_incumbent_comparison"} <= set(limitations)
     # Every area is below the floors, and the release ships each area's
     # support figures (María's ruling of 2026-10-26 dropped their withholding,
-    # microcosm#1301): the signed report states each excused area's rows, ESS
+    # microcosm#1301): the gate report states each excused area's rows, ESS
     # and sources, and the manifest the minima; the contract warns on none.
     assert dc.validate_release_dir(release_dir) == []
     assert summary["warnings"] == []
-    signed = json.loads((release_dir / "uk_local_gates.json").read_text())
-    shipped_exclusions = signed["gates"]["uk_local_area_support"]["details"][
+    gate_report = json.loads((release_dir / "uk_local_gates.json").read_text())
+    shipped_exclusions = gate_report["gates"]["uk_local_area_support"]["details"][
         "reviewed_exclusions"
     ]
     assert set(shipped_exclusions) == set(excused)
