@@ -150,6 +150,27 @@ turnover, the hypothesis the coverage fix (DBT BPE, now step 3) re-tests the
 mix against. The export's supply
 columns are unchanged.
 
+Tier 2 step 3 (opt-in, `--bpe-section-tail` with `--bpe-coverage-dir`,
+`uk_runtime/firm_bpe_coverage.py`, status "assumed") replaces the paper's
+log-uniform £5m-£50m draw of the open turnover band with a truncated Pareto
+on [£5m, £50bn] for each eligible SIC section block. The shape is solved so
+that the block's base-weighted turnover equals DBT BPE 2025 Table 5
+registered turnover (all businesses less unregistered no-employee ones). It
+is a draw only, after thinning, with no new solve target; with step 1 on,
+its centring is rerun, shifting each section's ratios by a constant. A block
+is pinned if its turnover is published, non-private bodies hold at most 10%
+of its £5m+ enterprises, and the solved shape lies in [0.3, 3]. Ten blocks
+are pinned; K (unpublished), P, Q, R, S (over the 10% non-private limit) and
+A (default already above target) keep the default draw. In the
+pre-registered 2 x 2 with the step 2 VAT mix it **fails with the mix**.
+Turnover retention through the solve missed for I, M and N (and J on one
+seed). The held-out VAT-by-sector score fell, although the 19-section
+absolute error fell by about 30%, most of that from the tail. The weight
+spread rose above 3, as it did with the mix alone. The tail alone is not a
+working configuration either: the solve leaves pinned blocks at 44-77% of
+target turnover and step 1's ratios drift. Both stay opt-in and off, the mix
+stays as report columns, and step 4 starts from step 1 alone.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 

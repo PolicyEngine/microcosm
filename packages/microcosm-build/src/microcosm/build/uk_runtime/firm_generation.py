@@ -50,6 +50,7 @@ from scipy import sparse
 from torch import Tensor
 
 from microcosm.build.firms import draw_in_band
+from microcosm.build.uk_runtime.firm_bpe_coverage import apply_uk_firm_bpe_section_tail
 from microcosm.build.uk_runtime.firm_bpe_turnover import (
     OPEN_BAND_LOWER_K,
     draw_uk_firm_open_band_turnover,
@@ -608,6 +609,14 @@ class UKFirmGenerationConfig:
     (``firm_vat_mix.py``). It changes the rules' input only; the solve's
     targets are unchanged.
 
+    ``bpe_section_tail`` (a ``firm_bpe_coverage.UKFirmBPECoverageSource``;
+    ``None``, the default, keeps the paper's open band) gives the kept £5m+
+    rows of each pinned SIC section block a truncated Pareto tail sized to
+    DBT BPE 2025 registered turnover (``firm_bpe_coverage.py``). It runs
+    after thinning, so rows and base weights are unchanged, and draws
+    nothing from the generator's stream; it cannot be combined with
+    ``bpe_turnover``.
+
     ``vat_threshold`` defaults to the ``data_vintage``'s threshold, resolved
     once at construction. ``dataclasses.replace(config, data_vintage=...)``
     therefore keeps the old vintage's threshold (it is passed back in as an
@@ -644,6 +653,7 @@ class UKFirmGenerationConfig:
     bpe_turnover: Any = None
     sut_input_ratio: Any = None
     vat_mix: Any = None
+    bpe_section_tail: Any = None
 
     @classmethod
     def fast(cls, **overrides: Any) -> UKFirmGenerationConfig:
@@ -714,6 +724,8 @@ class UKFirmGenerationConfig:
                 "sample_cell_floor must be at least 1 when thinning, or a "
                 "stratum can keep no rows and its mass would vanish."
             )
+        if self.bpe_section_tail is not None and self.bpe_turnover is not None:
+            raise ValueError("bpe_section_tail cannot be combined with bpe_turnover.")
         if self.large_employment_mean is not None:
             smallest, largest = large_employment_mean_range()
             if not smallest <= float(self.large_employment_mean) <= largest:
@@ -880,6 +892,7 @@ class UKFirmGenerationResult:
     config: UKFirmGenerationConfig
     bpe_turnover: Mapping[str, Any] | None = None
     sut_input_ratio: Mapping[str, Any] | None = None
+    bpe_section_tail: Mapping[str, Any] | None = None
 
 
 def read_uk_firm_source_data(
@@ -1125,6 +1138,23 @@ def generate_uk_firm_population(
         frame_turnover = frame_turnover[keep]
         frame_input = frame_input[keep]
 
+    bpe_section_tail: dict[str, Any] | None = None
+    if cfg.bpe_section_tail is not None:
+        tail_turnover, tail_input, bpe_section_tail = apply_uk_firm_bpe_section_tail(
+            frame_turnover.detach().cpu().numpy().astype(np.float64),
+            frame_input.detach().cpu().numpy().astype(np.float64),
+            uk_firm_sic_sections(frame_sic.detach().cpu().numpy()),
+            frame_base_weights,
+            cfg.bpe_section_tail,
+            sut_input_ratio=cfg.sut_input_ratio,
+        )
+        frame_turnover = torch.tensor(
+            tail_turnover, dtype=frame_turnover.dtype, device=cfg.device
+        )
+        frame_input = torch.tensor(
+            tail_input, dtype=frame_input.dtype, device=cfg.device
+        )
+
     # HMRC negative/zero-turnover traders join BEFORE calibration (paper
     # issue #37): every target row sees the same rows, they sit outside the
     # ONS frame, and they count toward the HMRC registered-trader rows.
@@ -1257,6 +1287,7 @@ def generate_uk_firm_population(
         config=cfg,
         bpe_turnover=bpe_turnover,
         sut_input_ratio=sut_input_ratio,
+        bpe_section_tail=bpe_section_tail,
     )
 
 

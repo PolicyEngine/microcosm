@@ -20,18 +20,22 @@
       "bpe_size_bands.csv": [
         "Table 1",
         "Table 2"
+      ],
+      "bpe_section_bands.csv": [
+        "Table 5"
       ]
     },
     "tables": {
       "Table 1": "Number and percentage of businesses in the private sector and their associated employment and turnover, by number of employees, UK, start 2025",
       "Table 2": "Number and percentage of businesses and other organisations in the whole economy, private sector, central and local government, and non-profit organisations with associated employment and turnover, start 2025",
-      "Table 3": "Number and percentage of businesses in the private sector and associated employment and turnover, by legal status and number of employees, UK, start 2025"
+      "Table 3": "Number and percentage of businesses in the private sector and associated employment and turnover, by legal status and number of employees, UK, start 2025",
+      "Table 5": "Number of businesses in the private sector and their associated employment and turnover, by number of employees and industry section, UK, start 2025"
     },
     "designation": "Official statistics in development",
     "licence": "Open Government Licence v3.0"
   },
   "notes": "Employment is employees plus working proprietors (Table 1 note 3). Companies with one PAYE employee on the IDBR are counted with no employees, the employee being treated as a working proprietor (Table 3 notes 3 and 6). Businesses with no employees are registered (VAT and/or PAYE) or unregistered (Table 3 note 2). Companies include public corporations and nationalised bodies (Table 3 heading). Turnover excludes SIC 2007 Section K. Business counts are rounded, so totals may not equal the sum of their parts.",
-  "extraction_date": "2026-11-22",
+  "extraction_date": "2026-12-07",
   "tool": "tools/extract_uk_firm_bpe_tables.py",
   "command": "uv run --no-sync python tools/extract_uk_firm_bpe_tables.py --xlsx <download>/BPE_2025_detailed_tables.xlsx",
   "files": {
@@ -61,6 +65,20 @@
         "employees_thousand",
         "working_proprietors_thousand",
         "turnover_million"
+      ]
+    },
+    "bpe_section_bands.csv": {
+      "sha256": "bbd46545fea5dd66cac8e8a451002a71c2a9f29d48ba589fc04e739d3576dd82",
+      "bytes": 7956,
+      "rows": 238,
+      "columns": [
+        "block",
+        "sections",
+        "size_band",
+        "business_number",
+        "employment_thousand",
+        "turnover_million",
+        "flag"
       ]
     }
   }

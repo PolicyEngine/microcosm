@@ -59,6 +59,7 @@ DEFAULT_OUT = (
 )
 LEGAL_STATUS_CSV = "bpe_legal_status_bands.csv"
 SIZE_BANDS_CSV = "bpe_size_bands.csv"
+SECTION_BANDS_CSV = "bpe_section_bands.csv"
 PROVENANCE_NAME = "firm_bpe_2025.provenance.json"
 
 LANDING_PAGE = (
@@ -105,6 +106,19 @@ TABLE_1_TITLE = "Table 1 (UK private sector)"
 TABLE_2 = "Table 2"
 TABLE_2_TITLE = "Table 2 (UK whole economy)"
 TABLE_3 = "Table 3"
+TABLE_5 = "Table 5"
+TABLE_5_TITLE = "Table 5 (UK sections)"
+#: Table 5 block heading -> its SIC section letters, e.g. "B, D and E ...".
+_BLOCK = re.compile(r"^([A-S](?:, [A-S])*(?: and [A-S])?) [A-Z][a-z]")
+SECTION_BANDS_HEADER = (
+    "block",
+    "sections",
+    "size_band",
+    "business_number",
+    "employment_thousand",
+    "turnover_million",
+    "flag",
+)
 TABLE_3_TITLE = "Tables 3 (UK legal status)"
 
 #: Table 2 section heading -> sector key.
@@ -306,6 +320,75 @@ def extract_size_bands(
     return out
 
 
+def extract_section_bands(
+    table_5: list[tuple[Any, ...]], size: list[tuple[str, ...]]
+) -> list[tuple[str, ...]]:
+    """``bpe_section_bands.csv`` rows from sheet ``Table 5``'s cells.
+
+    One row per SIC section block and employee size band (Table 5 tops out
+    at "500 or more" and pools B, D and E). A cell published as [x] or [c]
+    is left empty and flagged. The "All Industries" block must equal Table
+    1's private sector, its "500 or more" being Table 1's 500-999 and 1000+
+    within rounding.
+    """
+
+    if not _text(table_5[0][0]).startswith(TABLE_5_TITLE):
+        raise ValueError(f"unexpected Table 5 title {_text(table_5[0][0])!r}")
+    out: list[tuple[str, ...]] = []
+    block = sections = None
+    for row in table_5[7:]:
+        head = _text(row[0])
+        if head and row[1] is None:
+            if head.startswith("All Industries"):
+                block, sections = "ALL", "A-S"
+                continue
+            match = _BLOCK.match(head)
+            if not match:
+                block = None
+                continue
+            letters = re.findall(r"[A-S]", match.group(1))
+            block, sections = "".join(letters), " ".join(letters)
+            continue
+        if block is None or not head:
+            continue
+        band = _band(row[0])
+        values = []
+        flags = []
+        for column in (1, 2, 3):
+            cell = row[column]
+            if isinstance(cell, str) and cell.strip() in ("[x]", "[c]"):
+                values.append("")
+                flags.append(cell.strip())
+            else:
+                values.append(_number(cell, f"Table 5 {block} {band}"))
+        out.append((block, sections, band, *values, " ".join(flags)))
+    table_1 = {
+        band: (int(business), float(employment), float(turnover))
+        for name, sector, band, business, employment, _, _, turnover in size
+        if name == TABLE_1
+    }
+    whole = {band: r for r in out if r[0] == "ALL" for band in [r[2]]}
+    for band, (business, employment, turnover) in table_1.items():
+        if band in ("500 to 999", "1000 or more"):
+            continue
+        row = whole.get(band)
+        if row is None or (int(row[3]), float(row[4]), float(row[5])) != (
+            business,
+            employment,
+            turnover,
+        ):
+            raise ValueError(f"Table 5 All Industries {band} differs from Table 1")
+    top = whole["500 or more"]
+    parts = [table_1["500 to 999"], table_1["1000 or more"]]
+    if (
+        abs(int(top[3]) - sum(p[0] for p in parts)) > 10
+        or abs(float(top[4]) - sum(p[1] for p in parts)) > 2
+        or abs(float(top[5]) - sum(p[2] for p in parts)) > 2
+    ):
+        raise ValueError("Table 5 All Industries 500 or more differs from Table 1")
+    return out
+
+
 def to_csv_bytes(header: tuple[str, ...], rows: list[tuple[Any, ...]]) -> bytes:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
@@ -321,7 +404,7 @@ def _read(xlsx: Path) -> tuple[dict[str, list[tuple[Any, ...]]], list[str]]:
     try:
         sheets = {
             name: list(book[name].iter_rows(values_only=True))
-            for name in (TABLE_1, TABLE_2, TABLE_3)
+            for name in (TABLE_1, TABLE_2, TABLE_3, TABLE_5)
         }
         contents = [
             _text(row[0])
@@ -334,7 +417,9 @@ def _read(xlsx: Path) -> tuple[dict[str, list[tuple[Any, ...]]], list[str]]:
 
 def extract(
     xlsx: Path,
-) -> tuple[list[tuple[str, ...]], list[tuple[str, ...]], list[str]]:
+) -> tuple[
+    list[tuple[str, ...]], list[tuple[str, ...]], list[tuple[str, ...]], list[str]
+]:
     sheets, contents = _read(xlsx)
     if contents[:2] != [EDITION_TITLE, PUBLISHED]:
         raise ValueError(
@@ -342,7 +427,8 @@ def extract(
         )
     legal = extract_legal_status(sheets[TABLE_3])
     size = extract_size_bands(sheets[TABLE_1], sheets[TABLE_2])
-    return legal, size, contents
+    section = extract_section_bands(sheets[TABLE_5], size)
+    return legal, size, section, contents
 
 
 def _sha256(data: bytes) -> str:
@@ -392,6 +478,7 @@ def provenance(
             "sheets": {
                 LEGAL_STATUS_CSV: [TABLE_3],
                 SIZE_BANDS_CSV: [TABLE_1, TABLE_2],
+                SECTION_BANDS_CSV: [TABLE_5],
             },
             "tables": {
                 TABLE_1: (
@@ -410,6 +497,11 @@ def provenance(
                     "Number and percentage of businesses in the private "
                     "sector and associated employment and turnover, by legal "
                     "status and number of employees, UK, start 2025"
+                ),
+                TABLE_5: (
+                    "Number of businesses in the private sector and their "
+                    "associated employment and turnover, by number of "
+                    "employees and industry section, UK, start 2025"
                 ),
             },
             "designation": "Official statistics in development",
@@ -464,7 +556,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     xlsx = args.xlsx.resolve()
-    legal, size, contents = extract(xlsx)
+    legal, size, section, contents = extract(xlsx)
     payloads = {
         LEGAL_STATUS_CSV: (
             to_csv_bytes(LEGAL_STATUS_HEADER, legal),
@@ -475,6 +567,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             to_csv_bytes(SIZE_BANDS_HEADER, size),
             len(size),
             SIZE_BANDS_HEADER,
+        ),
+        SECTION_BANDS_CSV: (
+            to_csv_bytes(SECTION_BANDS_HEADER, section),
+            len(section),
+            SECTION_BANDS_HEADER,
         ),
     }
     if args.check:

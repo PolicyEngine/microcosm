@@ -159,6 +159,23 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--bpe-coverage-dir",
+        type=Path,
+        help=(
+            "directory holding DBT BPE 2025 Table 5 (tests/fixtures/uk/"
+            "firm_bpe_2025); needs --bpe-section-tail"
+        ),
+    )
+    parser.add_argument(
+        "--bpe-section-tail",
+        action="store_true",
+        help=(
+            "give each pinned SIC section block's open turnover band a Pareto "
+            "tail sized to BPE 2025 registered turnover (needs "
+            "--bpe-coverage-dir; not with --bpe-turnover)"
+        ),
+    )
+    parser.add_argument(
         "--vat-mix-dir",
         type=Path,
         help=(
@@ -278,6 +295,8 @@ def main(argv: list[str] | None = None) -> int:
         sut_input_ratio=args.sut_input_ratio,
         vat_mix_dir=args.vat_mix_dir,
         vat_mix=args.vat_mix,
+        bpe_coverage_dir=args.bpe_coverage_dir,
+        bpe_section_tail=args.bpe_section_tail,
     )
     receipt = built["receipt"]
     print(

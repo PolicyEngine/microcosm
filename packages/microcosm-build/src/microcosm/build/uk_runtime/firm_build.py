@@ -56,6 +56,12 @@ from microcosm.build.uk_runtime.firm_attributes import (
     read_uk_firm_attribute_source_data,
     uk_firm_attribute_fallback_counts,
 )
+from microcosm.build.uk_runtime.firm_bpe_coverage import (
+    UK_FIRM_BPE_COVERAGE_STATUS,
+    UK_FIRM_BPE_TAIL_CAP_K,
+    UK_FIRM_BPE_TAIL_FLOOR_K,
+    read_uk_firm_bpe_coverage_source,
+)
 from microcosm.build.uk_runtime.firm_consumption import (
     UK_FIRM_CONSUMPTION_COLUMNS,
     UK_FIRM_CONSUMPTION_METHOD,
@@ -305,6 +311,8 @@ def build_uk_firm_dataset(
     sut_input_ratio: bool = False,
     vat_mix_dir: str | Path | None = None,
     vat_mix: bool = False,
+    bpe_coverage_dir: str | Path | None = None,
+    bpe_section_tail: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -369,7 +377,13 @@ def build_uk_firm_dataset(
     each SIC section's standard, reduced, zero-rated and exempt sales shares
     and effective input VAT rate from the Supply and Use Tables
     (``UKFirmGenerationConfig.vat_mix``, ``firm_vat_mix.py``); the export's
-    supply columns are unchanged. ``vat_mix`` reads no ABS file, but passing
+    supply columns are unchanged. ``bpe_section_tail`` (needs
+    ``bpe_coverage_dir``, ``tests/fixtures/uk/firm_bpe_2025``; not with
+    ``bpe_turnover``) gives each pinned SIC section block's open turnover band
+    a Pareto tail sized to DBT BPE 2025 registered turnover
+    (``UKFirmGenerationConfig.bpe_section_tail``, ``firm_bpe_coverage.py``);
+    the receipt records each block's target, alpha and pre- and post-solve
+    turnover. ``vat_mix`` reads no ABS file, but passing
     ``vat_composition_dir`` as well switches on #1786's report columns,
     which do.
     Returns ``table`` (the
@@ -406,6 +420,10 @@ def build_uk_firm_dataset(
             )
     if pay_distribution_dir is not None and paybill_dir is None:
         raise ValueError("pay_distribution_dir needs paybill_dir.")
+    if bpe_section_tail != (bpe_coverage_dir is not None):
+        raise ValueError("bpe_section_tail and bpe_coverage_dir go together.")
+    if bpe_section_tail and bpe_turnover:
+        raise ValueError("bpe_section_tail cannot be combined with bpe_turnover.")
     if vat_mix != (vat_mix_dir is not None):
         raise ValueError("vat_mix and vat_mix_dir go together.")
     if vat_mix and not (
@@ -444,6 +462,12 @@ def build_uk_firm_dataset(
 
     recorder = _RecordingRules(rules)
     run_config = dataclasses.replace(config, firm_rules=recorder)
+    coverage_source = None
+    if bpe_section_tail:
+        coverage_source = read_uk_firm_bpe_coverage_source(
+            bpe_coverage_dir, attributes_dir
+        )
+        run_config = dataclasses.replace(run_config, bpe_section_tail=coverage_source)
     vat_mix_source = None
     if vat_mix:
         vat_mix_source = read_uk_firm_vat_mix_source(
@@ -908,6 +932,27 @@ def build_uk_firm_dataset(
                 (weight * table["firm_rateable_value"]).sum()
             ),
         }
+    if coverage_source is not None:
+        receipt["inputs"]["bpe_coverage"] = dict(coverage_source.sha256)
+        solved = result.firms
+        sections = uk_firm_sic_sections(solved["sic_code"])
+        weight = solved["firm_weight"].to_numpy(np.float64)
+        turnover_k = solved["annual_turnover_k"].to_numpy(np.float64)
+        blocks = coverage_source.block_of(sections)
+        record = dict(result.bpe_section_tail or {})
+        for block, entry in record.items():
+            if block.startswith("_"):
+                continue
+            entry["post_solve_gbp_million"] = (
+                float(np.dot(weight[blocks == block], turnover_k[blocks == block]))
+                / 1000.0
+            )
+        receipt["uk_firm_bpe_coverage"] = {
+            "status": UK_FIRM_BPE_COVERAGE_STATUS,
+            "tail_gbp_k": [UK_FIRM_BPE_TAIL_FLOOR_K, UK_FIRM_BPE_TAIL_CAP_K],
+            "blocks": {k: v for k, v in record.items() if not k.startswith("_")},
+            "sut_recentring": record.get("_sut_recentring"),
+        }
     if vat_mix_source is not None:
         receipt["inputs"]["vat_mix"] = dict(vat_mix_source.sha256)
         solved = result.firms
@@ -1052,6 +1097,11 @@ def _config_record(config: UKFirmGenerationConfig) -> dict[str, Any]:
         if item.name in _RULE_CONFIG_FIELDS:
             continue
         value = getattr(config, item.name)
+        if item.name == "bpe_section_tail":
+            # Opt-in: absent from the default receipt.
+            if value is None:
+                continue
+            value = dict(value.sha256)
         if item.name == "vat_mix":
             # Opt-in: absent from the default receipt.
             if value is None:
