@@ -19,7 +19,9 @@ progress uploads that never arrived, and recorded that it did
 upload checks only, except a UK dense build's, which runs whole. Any other
 build (one made before builds recorded their own checks, or a US
 certification whose final checks refused it after scoring) is refused here
-for either, unless given the same override, and gets the data checks too; a
+for either, unless given the same override, and gets the data checks too. A
+US national or evidence calibration build without that record is refused for
+a missing reform validation too, as certification refuses it. A
 compatibility recertification, which carries its published parent's files,
 is not refused for them. Nothing here
 writes to the Hub. No command publishes a release that
@@ -407,10 +409,14 @@ def publication_refusal(
     (:func:`~microcosm.data.compatibility_recertification.require_parent_publication`).
     Upload checks either only for a build without that record: one made
     before builds recorded their own checks, or a US certification whose
-    final checks refused it after scoring, which keeps its manifests. Each
-    override lifts one of those refusals, so such a build publishes without
-    being certified or scored again; for a build whose checks upload does
-    not run, an override would lift nothing and is refused.
+    final checks refused it after scoring, which keeps its manifests. A US
+    national or evidence calibration build among them is refused for a
+    missing reform validation too, as certification refuses it; a source
+    enrichment published into the national release carries its parent's
+    calibration and is not. Each override lifts one of those refusals, so
+    such a build publishes without being certified or scored again; for a
+    build whose checks upload does not run, an override would lift nothing
+    and is refused.
 
     Raises:
         ValueError: If the record of the build's own checks is malformed.

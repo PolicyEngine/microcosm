@@ -21,8 +21,7 @@ build without the record was made before builds ran these checks, or is a US
 certification whose final checks refused it after scoring, which keeps both
 manifests. Upload refuses its reform validation (a missing one too, for a US
 national or evidence calibration build) and its progress uploads, each unless
-given the
-same override, and runs the data checks itself; a compatibility
+given the same override, and runs the data checks itself; a compatibility
 recertification, which carries its published parent's files, is not refused
 for them.
 """

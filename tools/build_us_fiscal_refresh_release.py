@@ -24040,13 +24040,23 @@ def _certify_us_build(
             # certification (review round 5 of #1882). Without the release
             # manifest the certification is unfinished: it certifies nothing,
             # and a rerun replaces both manifests.
-            (release_dir / "release_manifest.json").unlink(missing_ok=True)
+            try:
+                (release_dir / "release_manifest.json").unlink(missing_ok=True)
+                left = (
+                    "so release_manifest.json was removed: this certification "
+                    "is unfinished and may run again."
+                )
+            except OSError as unlink_error:
+                left = (
+                    "and release_manifest.json could not be removed either "
+                    f"({type(unlink_error).__name__}: {unlink_error}): remove "
+                    "it by hand, or the kept manifests read as a finished "
+                    "certification."
+                )
             print(
                 "warning: could not add the refused build checks to "
                 f"{US_CERTIFICATION_FAILURES_FILENAME} "
-                f"({type(record_error).__name__}: {record_error}), so "
-                "release_manifest.json was removed: this certification is "
-                "unfinished and may run again.",
+                f"({type(record_error).__name__}: {record_error}), {left}",
                 file=sys.stderr,
             )
             raise stopped from record_error
