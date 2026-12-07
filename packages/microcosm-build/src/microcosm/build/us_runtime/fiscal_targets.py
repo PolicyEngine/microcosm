@@ -2345,6 +2345,14 @@ class _SoiDistrictRow:
     sources: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class _SoiDistrictRowRead:
+    """A district row as the feed gives it: the row and the id of its fact."""
+
+    record_id: str
+    row: _SoiDistrictRow
+
+
 def _soi_capital_gains_share_denominators(
     facts: tuple[object, ...],
     *,
@@ -2507,7 +2515,7 @@ def _soi_capital_gains_district_rows(
             district give different values.
     """
 
-    read: dict[tuple[str, str, str, str, str], list[tuple[str, _SoiDistrictRow]]] = {}
+    read: dict[tuple[str, str, str, str, str], list[_SoiDistrictRowRead]] = {}
     for fact in facts:
         if _source_name(fact) != "irs_soi" or _geography_level(fact) != (
             "congressional_district"
@@ -2533,9 +2541,9 @@ def _soi_capital_gains_district_rows(
             str(_period_value(fact)),
         )
         read.setdefault(key, []).append(
-            (
-                _source_record_id(fact),
-                _SoiDistrictRow(
+            _SoiDistrictRowRead(
+                record_id=_source_record_id(fact),
+                row=_SoiDistrictRow(
                     district=_str_at(fact, "geography", "id"),
                     value=_numeric_value(fact),
                     sources=congressional_district_vintage_sources(fact),
@@ -2546,18 +2554,23 @@ def _soi_capital_gains_district_rows(
     for key, entries in read.items():
         rows[key] = [
             replace(
-                row,
+                kept.row,
                 sources=tuple(
-                    sorted({*row.sources, *(s for _, c in copies for s in c.sources)})
+                    sorted(
+                        {
+                            *kept.row.sources,
+                            *(s for copy in copies for s in copy.row.sources),
+                        }
+                    )
                 ),
             )
             if copies
-            else row
-            for (_, row), copies in one_row_per_cell(
+            else kept.row
+            for kept, copies in one_row_per_cell(
                 entries,
-                cell=lambda entry: entry[1].district,
-                row_id=lambda entry: entry[0],
-                value=lambda entry: entry[1].value,
+                cell=lambda entry: entry.row.district,
+                row_id=lambda entry: entry.record_id,
+                value=lambda entry: entry.row.value,
                 step=f"the district rows of {key[0]} ({', '.join(key[1:])})",
             )
         ]
