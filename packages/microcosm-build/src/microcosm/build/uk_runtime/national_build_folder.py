@@ -20,6 +20,7 @@ __all__ = [
     "BUILD_RECORD_FILENAME",
     "NATIONAL_ARTIFACTS_DIRECTORY",
     "NATIONAL_BUILD_FILES_DIRECTORY",
+    "UK_RELEASE_CUT_CERTIFICATION_PIPELINE",
     "national_artifacts_directory",
     "national_build_files_directory",
     "national_build_record_path",
@@ -31,6 +32,10 @@ BUILD_RECORD_FILENAME = "build_record.json"
 NATIONAL_ARTIFACTS_DIRECTORY = "artifacts"
 #: The folder that holds every other file the build and certification write.
 NATIONAL_BUILD_FILES_DIRECTORY = "build"
+#: The pipeline certification records its Logbook rows under, in the same
+#: ``build/logbook-spool/`` folder as the national build's own row, which a
+#: certification's row follows.
+UK_RELEASE_CUT_CERTIFICATION_PIPELINE = "uk-frs-release-certification"
 
 
 def national_artifacts_directory(build_folder: Path) -> Path:
