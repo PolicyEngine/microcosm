@@ -76,7 +76,8 @@ Nothing is overwritten:
   deletes a spine's sidecars when it starts, including a gate-blocked
   attempt's report, so a retry needs `--retry-spine`, which moves the
   whole attempt to `spine.failed-<time>` first.
-- An unfinished national run is moved aside only with `--retry-national`.
+- An unfinished national run (`artifacts/`, `build/` and `build_record.json`)
+  is moved aside, into `national.failed-<time>/`, only with `--retry-national`.
 - A score receipt, a certification or a stage-1 comparison that is redone
   keeps the earlier one as `<name>.superseded-<time>`.
 - An existing release directory is never re-assembled.
@@ -96,8 +97,10 @@ derive from licensed data:
 | `inputs/` | shared verified inputs |
 | `cuts/<label>-<sha9>/reference/` | the build the cut compares with: its dataset, its record (`reference.json`) and the evidence the gates read from it |
 | `cuts/<label>-<sha9>/spine/` | the spine |
-| `cuts/<label>-<sha9>/national/` | the calibration run |
-| `cuts/<label>-<sha9>/release/` | the assembled release |
+| `cuts/<label>-<sha9>/build_record.json` | the national calibration's build record |
+| `cuts/<label>-<sha9>/artifacts/` | the national dataset, and the calibration weights the assembly writes beside it |
+| `cuts/<label>-<sha9>/build/` | every other file the national calibration writes, and the certification's outputs |
+| `cuts/<label>-<sha9>/releases/microcosm-uk-2024-25-national/` | the assembled release |
 | `cuts/<label>-<sha9>/logs/` | one log per step |
 | `cuts/<label>-<sha9>/cut_receipt.json` | commit, engine, input pins, step timings, build |
 

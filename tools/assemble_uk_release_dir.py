@@ -287,6 +287,8 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             f"error: {destination} already exists; remove the previous "
             "assembly before re-assembling"
         )
+    # Beside the dataset: the national build folder's artifacts/, which is
+    # publication's artifact root.
     npz_destination = args.candidate_h5.parent / calibration_filename
     if npz_destination.exists() or npz_destination.is_symlink():
         raise SystemExit(

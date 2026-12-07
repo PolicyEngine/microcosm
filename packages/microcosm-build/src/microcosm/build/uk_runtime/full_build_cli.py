@@ -189,6 +189,10 @@ from .inspection_export import (
     use_inspection_export,
 )
 from .local_doctrine import UK_LOCAL_L0_SEARCH_FLOOR, UK_LOCAL_ROW_METADATA_RULES
+from .national_build_folder import (
+    national_artifacts_directory,
+    national_build_record_path,
+)
 from .national_doctrine import uk_doctrine_with_overrides
 from .national_frame import (
     load_uk_national_frame,
@@ -201,6 +205,7 @@ from .orrery_contract import persist_uk_run_evidence, save_uk_graph_schema
 from .rowwise_cli import (
     MANIFEST_FILENAME,
     REPOSITORY,
+    build_files_directory,
     candidate_clone_counts_argument,
     candidate_identity_digest,
     cli_size_l2,
@@ -786,7 +791,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--graph-store",
         type=Path,
         help=(
-            "Persistent shared graph store; default <out>/.graph-store. A "
+            "Persistent shared graph store; default <out>/.graph-store "
+            "(<out>/build/.graph-store for the national role). A "
             "build whose solve a second build will reuse should name it, and "
             "--require-solve-reuse requires it."
         ),
@@ -812,7 +818,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "exclusion the solve applied. Refused with --resume forbid."
         ),
     )
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help=(
+            "The output directory. The national role's is its build folder: "
+            "the dataset in artifacts/, build_record.json at the top and "
+            "every other file in build/."
+        ),
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -1795,13 +1810,14 @@ def _persist_checkpoint(manifest, store, args, phase: str, *, graph: Graph) -> N
     import resource
 
     payload = manifest.to_json_bytes()
-    materialize_bytes(payload, args.out / f"{phase}.graph.json")
+    files = _build_files(args)
+    materialize_bytes(payload, files / f"{phase}.graph.json")
     attempt = Path(args.attempt_evidence)
     materialize_bytes(payload, attempt / f"{phase}.graph.json")
     started = time.perf_counter()
     rss_before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    persist_uk_run_evidence(graph, manifest, store, args, phase=phase)
-    _record_capture_cost(args.out, phase, started, rss_before)
+    persist_uk_run_evidence(graph, manifest, store, args, phase=phase, directory=files)
+    _record_capture_cost(files, phase, started, rss_before)
     evidence = {}
     for node_id, receipt in manifest.nodes.items():
         for name, key in receipt.opaque_artifacts.items():
@@ -1825,9 +1841,43 @@ def _save_graph_presentation(graph: Graph, args, *, scope: str) -> None:
     input_h5 = getattr(args, "input_h5", None)
     if sidecar is None and input_h5 is not None:
         sidecar = input_h5.with_suffix(".build.json")
-    save_uk_graph_schema(graph, args.out, scope=scope, sidecar_path=sidecar)
+    save_uk_graph_schema(graph, _build_files(args), scope=scope, sidecar_path=sidecar)
     save_uk_graph_schema(
         graph, Path(args.attempt_evidence), scope=scope, sidecar_path=sidecar
+    )
+
+
+def _build_files(args: argparse.Namespace, *, published: bool = False) -> Path:
+    """Where a build writes every file but its dataset and build record.
+
+    The national role writes them into its build folder's ``build/``, the
+    dense role into ``--out`` itself (``rowwise_cli.build_files_directory``).
+    The directory is under the build's staging directory (``args.out``), or
+    with ``published`` under the one its files are published to
+    (``published_out``). Arguments that carry no release role (the graph
+    step's own tests) write into the directory itself.
+    """
+
+    out = Path(getattr(args, "published_out", args.out) if published else args.out)
+    posture = getattr(args, "_posture", None)
+    return out if posture is None else build_files_directory(out, posture=posture)
+
+
+def _written_locations(output: Path, args: argparse.Namespace) -> tuple[Path, ...]:
+    """The directories and files under ``output`` a build writes or replaces.
+
+    A national build writes only its dataset folder, its build-files folder
+    and its build record: its ``--out`` is the build folder, which also
+    holds the spine and the reference it reads (``tools/run_uk_cut.py``).
+    """
+
+    posture = getattr(args, "_posture", None)
+    if posture is None or posture.role != "national":
+        return (output,)
+    return (
+        national_artifacts_directory(output),
+        build_files_directory(output, posture=posture),
+        national_build_record_path(output),
     )
 
 
@@ -1857,7 +1907,8 @@ def _argument_sources(args: argparse.Namespace) -> dict[str, Path]:
 
 def _output_locations(prepared: PreparedUKFullBuild | None, args: argparse.Namespace):
     output = args.out.resolve()
-    graph_store = (args.graph_store or output / ".graph-store").resolve()
+    graph_store = (args.graph_store or _build_files(args) / ".graph-store").resolve()
+    written = _written_locations(output, args)
     sources = (
         _argument_sources(args)
         if prepared is None
@@ -1865,7 +1916,7 @@ def _output_locations(prepared: PreparedUKFullBuild | None, args: argparse.Names
     )
     for source in sources.values():
         source = source.resolve()
-        if source.is_relative_to(output):
+        if any(source.is_relative_to(location) for location in written):
             raise ValueError(
                 "Full-build output directory must not contain an input source."
             )
@@ -1936,7 +1987,12 @@ def _run_with_graph_inputs[Prepared](
                 file=sys.stderr,
             )
         raise
-    finalize_graph(args, manifest=record.get("manifest"))
+    finalize_graph(
+        args,
+        manifest=record.get("manifest"),
+        published_root=_build_files(args, published=True),
+        output=_build_files(args),
+    )
     return status
 
 
@@ -1970,14 +2026,16 @@ def _publish_failure_evidence(
     )
 
     output = Path(args.attempt_evidence) / FAILURE_BUNDLE_DIRECTORY
+    files = _build_files(args)
     graph = finalize_graph(
         args,
         manifest=record.get("manifest"),
         published_root=output,
+        output=files,
     )
     names = [*graph.files, EVIDENCE_MANIFEST_NAME]
-    staged = {name: args.out / name for name in names if (args.out / name).is_file()}
-    marker = args.out / FAILURE_MARKER_NAME
+    staged = {name: files / name for name in names if (files / name).is_file()}
+    marker = files / FAILURE_MARKER_NAME
     materialize_bytes(
         canonical_json(
             {
@@ -3107,11 +3165,18 @@ def execute_national_build(
     telemetry=None,
     attempt: dict | None = None,
 ) -> int:
-    """Stage complete files, then publish their completion marker last."""
+    """Stage complete files, then publish their completion marker last.
+
+    ``--out`` is the build folder (:mod:`national_build_folder`): the files
+    are staged in a temporary folder of the same layout, then published to
+    the same places under ``--out``, the completion marker ``build/build.json``
+    last.
+    """
     if args.dry_run:
         return _execute_national_build(prepared, args)
     from microcosm.build.artifact_files import publish_staged_bundle
 
+    posture = posture_of(args)
     stage_sample(telemetry, sample_fraction=args.sample_fraction)
     output, graph_store = _output_locations(None, args)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -3132,7 +3197,10 @@ def execute_national_build(
             attempt=attempt,
             record=record,
         )
-        if not (staged_args.out / "build.json").exists():
+        staged_root = staged_args.out
+        staged_files = build_files_directory(staged_root, posture=posture)
+        completion = staged_files / "build.json"
+        if not completion.exists():
             materialize_bytes(
                 canonical_json(
                     {
@@ -3143,19 +3211,33 @@ def execute_national_build(
                         "artifact_permitted": False,
                     }
                 ),
-                staged_args.out / "build.json",
+                completion,
             )
+        # The files directly in the staged artifacts/ and build/ folders and
+        # the build record, each published to its own place under --out.
+        candidates = [national_build_record_path(staged_root)]
+        for directory in (national_artifacts_directory(staged_root), staged_files):
+            if directory.is_dir():
+                candidates.extend(sorted(directory.iterdir()))
         staged = {
-            ("manifest" if path.name == "build.json" else path.name): path
-            for path in staged_args.out.iterdir()
+            (
+                "manifest"
+                if path == completion
+                else path.relative_to(staged_root).as_posix()
+            ): path
+            for path in candidates
             if path.is_file()
         }
-        destinations = {role: output / path.name for role, path in staged.items()}
+        destinations = {
+            role: output / path.relative_to(staged_root)
+            for role, path in staged.items()
+        }
         publish_staged_bundle(staged, destinations, completion_role="manifest")
     if status == 0:
+        dataset = national_artifacts_directory(output) / record["dataset_name"]
         print(
-            f"UK national build: {output / record['dataset_name']}; the "
-            "release verdict is tools/certify_uk_release_cut.py's.",
+            f"UK national build: {dataset}; the release verdict is "
+            "tools/certify_uk_release_cut.py's.",
             file=sys.stderr,
         )
     if attempt is not None:
@@ -3195,16 +3277,23 @@ def _execute_national_build(
     execution = record.setdefault("graph_execution", {})
     vintage = args._frs_vintage
     paths = output_paths(args.out, posture=posture, vintage=vintage)
-    published_root = Path(getattr(args, "published_out", args.out))
-    published = output_paths(published_root, posture=posture, vintage=vintage)
+    published = output_paths(
+        Path(getattr(args, "published_out", args.out)),
+        posture=posture,
+        vintage=vintage,
+    )
     record["dataset_name"] = paths["dataset"].name
-    args.out.mkdir(parents=True, exist_ok=True)
-    store = ContentStore(args.graph_store or args.out / ".graph-store")
+    # The build folder's layout: every file in build/ but the dataset, in
+    # artifacts/, and the build record, at the top.
+    files = _build_files(args)
+    for directory in (files, paths["dataset"].parent):
+        directory.mkdir(parents=True, exist_ok=True)
+    store = ContentStore(args.graph_store or files / ".graph-store")
     graph = national.graph
     _save_graph_presentation(graph, args, scope="national")
-    materialize_bytes(graph_to_json(graph).encode(), args.out / "graph.json")
+    materialize_bytes(graph_to_json(graph).encode(), files / "graph.json")
     materialize_bytes(
-        canonical_json(national.operation_inventory()), args.out / "operations.json"
+        canonical_json(national.operation_inventory()), files / "operations.json"
     )
     materialize_bytes(
         canonical_json(_attempt_request(prepared.bindings, state, telemetry)),
@@ -3320,7 +3409,7 @@ def _execute_national_build(
         "numerical",
         graph=_through(graph, "uk.full.gates.calibrated"),
     )
-    _materialize_evidence(manifest, store, args.out)
+    _materialize_evidence(manifest, store, files)
     _require_gate_kernel_completed(manifest, NATIONAL_GATES_NODE)
     if state is not None:
         append_phase(state, "national_calibration_solved")
@@ -3405,7 +3494,7 @@ def _execute_national_build(
     # 5. The solve's compiled system beside the diagnostics, before the
     # terminal battery, so a blocked attempt keeps its anatomy readable.
     stage(telemetry, "target_support_sidecars", "started")
-    sidecars = write_uk_target_support_sidecars(result, args.out)
+    sidecars = write_uk_target_support_sidecars(result, files)
     if state is not None:
         append_phase(state, "target_support_sidecars_written")
     stage(
@@ -3442,9 +3531,7 @@ def _execute_national_build(
             blocking_failure_count=len(blocked.failures),
         )
         if state is not None:
-            _apply_graph_gate_verdicts(
-                state, gate_rows, published_root / gate_report_path.name
-            )
+            _apply_graph_gate_verdicts(state, gate_rows, published["terminal_gates"])
             append_phase(state, "calibration_gates_evaluated")
             append_phase(state, "candidate_blocked")
         stage(
@@ -3464,9 +3551,7 @@ def _execute_national_build(
     gate_rows = gate_report["gates"]
     record["gate_report"] = gate_report
     if state is not None:
-        _apply_graph_gate_verdicts(
-            state, gate_rows, published_root / gate_report_path.name
-        )
+        _apply_graph_gate_verdicts(state, gate_rows, published["terminal_gates"])
         append_phase(state, "calibration_gates_evaluated")
     stage(
         telemetry,
@@ -3511,10 +3596,10 @@ def _execute_national_build(
     )
     _persist_checkpoint(final, store, args, "final", graph=continued)
     _save_graph_presentation(continued, args, scope="national")
-    materialize_bytes(graph_to_json(continued).encode(), args.out / "graph.json")
+    materialize_bytes(graph_to_json(continued).encode(), files / "graph.json")
     materialize_bytes(
         canonical_json(replace(national, graph=continued).operation_inventory()),
-        args.out / "operations.json",
+        files / "operations.json",
     )
     _require_gate_kernel_completed(final, NATIONAL_READBACK_NODE)
     readback = json.loads(
@@ -3524,8 +3609,8 @@ def _execute_national_build(
         raise RuntimeError(
             "UK national H5 readback failed: " + "; ".join(readback["failures"])
         )
-    final.save(args.out / "build.graph.json")
-    _materialize_evidence(final, store, args.out)
+    final.save(files / "build.graph.json")
+    _materialize_evidence(final, store, files)
     # 8. The build record the release-cut certifier reads.
     stage(telemetry, "build_record_creation", "started")
     artifacts = {
@@ -3559,6 +3644,9 @@ def _execute_national_build(
         artifacts=artifacts,
         staging_delivery=staging_delivery(telemetry),
         graph={"artifacts": graph_keys, "readback": readback},
+        # Certification writes its record beside the build's other files.
+        certification_path=_build_files(args, published=True)
+        / f"{paths['dataset'].stem}.release_certification.json",
     )
     _write_json(paths["build_record"], build_record)
     if state is not None:
@@ -3617,7 +3705,7 @@ def _execute_national_build(
         "graph": {"artifacts": graph_keys, "readback": readback},
         "release_authorized": False,
     }
-    materialize_bytes(canonical_json(completion), args.out / "build.json")
+    materialize_bytes(canonical_json(completion), files / "build.json")
     return 0
 
 
@@ -3649,6 +3737,8 @@ def _close_national_attempt(
     manifest = record.get("manifest")
     classified = classify_return(status, record.get("gate_block"))
     paths = output_paths(output, posture=posture, vintage=args._frs_vintage)
+    # Every file but the dataset and the build record is in build/.
+    files = build_files_directory(output, posture=posture)
     if manifest is not None:
         append_phase(state, "published")
         args._gate_report = record["gate_report"]
@@ -3669,7 +3759,7 @@ def _close_national_attempt(
             output_paths=paths,
             telemetry=telemetry,
             calibration_year=int(record["inputs"]["calibration_year"]),
-            out_dir=output,
+            out_dir=files,
         )
         try:
             _close_staging(args, telemetry, classified, record)
@@ -3700,24 +3790,30 @@ def _close_national_attempt(
                     rewritten["build_record"] = paths["build_record"]
                 replace_manifest(paths["manifest"], manifest)
                 rewritten["rowwise_candidate_manifest"] = paths["manifest"]
-            sums_path = output / SHA256SUMS_FILENAME
+            # The sums file lists the bundle by name, as it is staged; the
+            # build record is listed with the files in build/.
+            sums_path = files / SHA256SUMS_FILENAME
             if sums_path.is_file() and not _kept_for_emitter(staged, sums_path):
                 if "build_record" in rewritten:
-                    refresh_sha256sums_entry(output, paths["build_record"].name)
+                    refresh_sha256sums_entry(
+                        files,
+                        paths["build_record"].name,
+                        path=paths["build_record"],
+                    )
                 if evaluation.get("status") == "completed":
                     national_role.list_sha256sums_entry(
-                        output, paths["score_receipt"].name
+                        files, paths["score_receipt"].name
                     )
                 if "rowwise_candidate_manifest" in rewritten:
-                    refresh_sha256sums_entry(output, MANIFEST_FILENAME)
-            if rewritten and not _kept_for_emitter(staged, output / "build.json"):
-                _refresh_completion(output, rewritten)
+                    refresh_sha256sums_entry(files, MANIFEST_FILENAME)
+            if rewritten and not _kept_for_emitter(staged, files / "build.json"):
+                _refresh_completion(files, rewritten)
     else:
         from .orrery_inputs import stage_graph_evidence
 
         stage_graph_evidence(
             args,
-            output,
+            files,
             run_id=state.build_id if telemetry is None else telemetry.run_id,
             build_id=state.build_id,
         )
@@ -3730,7 +3826,7 @@ def _close_national_attempt(
         code_pin=str(attempt["code_pin"]),
         disposition=classified.disposition,
         predecessor=attempt["predecessor"],
-        spool_dir=output / "logbook-spool",
+        spool_dir=files / "logbook-spool",
         rung="f100",
         pipeline=posture.pipeline,
     )
@@ -3910,6 +4006,8 @@ def _record_failure(
         _output_locations(prepared, args)
     except ValueError:
         return
+    # The national role's failure files are in its build folder's build/.
+    files = _build_files(args)
     materialize_bytes(
         canonical_json(
             {
@@ -3922,7 +4020,7 @@ def _record_failure(
                 "release_authorized": False,
             }
         ),
-        args.out / "failure.json",
+        files / "failure.json",
     )
     if state.spool_path is None:
         record_candidate_error(
@@ -3933,8 +4031,8 @@ def _record_failure(
             seed=args.seed,
             code_pin=str(attempt["code_pin"]),
             predecessor=attempt["predecessor"],
-            base_dir=args.out.resolve(),
-            spool_dir=args.out.resolve() / "logbook-spool",
+            base_dir=files.resolve(),
+            spool_dir=files.resolve() / "logbook-spool",
             # The attempt's rung, its build id's: the spine's, read ahead of
             # preparation and held there to the bound spine's, so a refusal
             # before the spine is bound records it too (microcosm#931).

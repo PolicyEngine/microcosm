@@ -361,8 +361,10 @@ arrive, because the emitter keeps it queued; with any other code
 Microcosm does not recognize) the failure is final. The manifest also names
 the build's hand-over in `staged_dataset_handover`: `handover_id` (the
 emitter's hand-over ID), `repository`, `run_id`, `run_dir` (the directory
-whose paths the emitter's job names) and `files` (the outputs' digests and
-sizes as handed over), so a re-stage can ask the emitter for its outcome. It
+whose paths the emitter's job names), `paths` (only for outputs outside
+`run_dir`: a national build's `run_dir` is its `build/` folder, and its
+dataset in `artifacts/` and its `build_record.json` are named here) and
+`files` (the outputs' digests and sizes as handed over), so a re-stage can ask the emitter for its outcome. It
 keeps what the build recorded in its staging run and Logbook row in
 `staged_dataset_at_build` (`mode`, `status`, `error_code`), which re-stages
 never change.
@@ -406,6 +408,9 @@ queued, with:
 ```bash
 uv run python tools/stage_uk_rowwise_candidate.py --run-dir <run directory>
 ```
+
+For a national build, `<run directory>` is its build folder (the national
+step's `--out`, which holds `artifacts/`, `build/` and `build_record.json`).
 
 It starts a short-lived emitter of its own, with only its Hugging Face module,
 and checks write access as a build does. It then works out what to do from the
