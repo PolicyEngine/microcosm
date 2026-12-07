@@ -15,16 +15,16 @@ The run builds and stops (microcosm#1585 item 11, PR 4a): once the H5, the
 calibration weights, the diagnostics and the build's gate evidence are
 written, it writes ``<out>/build_record.json`` and prints the commands that
 certify the build, so the build can be evaluated first. Nothing it writes
-is publishable. ``tools/certify_us_national_build.py`` certifies it and
-chooses its tier: certified, into the national release
-``microcosm-us-2024-national``, or, with ``--evidence-release``, evidence,
-into the evidence release ``microcosm-us-2024-evidence``. It runs the
-release's post-export checks on the written H5, places the build's files in
-``<out>/releases/<release>/``, then writes both manifests, which name the
-release and the build (the ``populace-us-2024-…`` build ID) in the
-build-folder layout, and the ``microcosm-publish-release-build`` commands
-that publish the build into its own folder of the release and then make it
-the release's current build.
+is publishable. ``tools/certify_build.py`` certifies it and chooses its
+tier: certified, into the national release ``microcosm-us-2024-national``,
+or, with ``--evidence-release``, evidence, into the evidence release
+``microcosm-us-2024-evidence``. It runs the release's post-export checks on
+the written H5, places the build's files in ``<out>/releases/<release>/``,
+then writes its certification record (``release_certification.json``,
+tracker task 7b · 6) and both manifests, which name the release and the
+build (the ``populace-us-2024-…`` build ID) in the build-folder layout, and
+the ``microcosm-publish-release-build`` commands that publish the build into
+its own folder of the release and then make it the release's current build.
 """
 
 from __future__ import annotations
@@ -594,6 +594,12 @@ from microcosm.data.contract import (
     US_STORED_INPUTS_EVIDENCE_KEY,
     US_STORED_INPUTS_EVIDENCE_SCHEMA_VERSION,
     stored_input_evidence_manifest_block,
+)
+from microcosm.data.release_certification import (
+    RELEASE_CERTIFICATION_ARTIFACT_KEY,
+    RELEASE_CERTIFICATION_ARTIFACT_KIND,
+    RELEASE_CERTIFICATION_FILENAME,
+    compose_release_certification,
 )
 from microcosm.data.stored_inputs import (
     US_STORED_NON_VARIABLE_COLUMNS,
@@ -1509,7 +1515,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "every release line an owner pattern matches as AT-RISK (OWNED). "
             "A build has no tier (microcosm#1585 item 11): it records every "
             "release-gate failure and writes its H5, and certification "
-            "chooses the tier after it (tools/certify_us_national_build.py "
+            "chooses the tier after it (tools/certify_build.py "
             "--evidence-release), so a build refuses this flag."
         ),
     )
@@ -2115,7 +2121,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "--evidence-release previews an evidence-tier certification in a "
             "dry run (--dry-run-gates-report). A build has no tier "
             "(microcosm#1585 item 11): build without it, then choose the tier "
-            "at certification: tools/certify_us_national_build.py <out> "
+            "at certification: tools/certify_build.py <out> "
             "--evidence-release [--evidence-failure-owners FILE]."
         )
     if args.allow_gate_failed_base_pool and args.base_h5 is None:
@@ -14594,7 +14600,6 @@ def _build_manifests(
     git_commit: str | None = None,
     built_at: str | None = None,
     runtime_versions: Mapping[str, str] | None = None,
-    certification: Mapping[str, object] | None = None,
     resource_plan: Mapping[str, object] | None = None,
     stage_resource_use: Mapping[str, object] | None = None,
 ) -> None:
@@ -14737,10 +14742,6 @@ def _build_manifests(
             "git_commit": commit,
             "git_dirty": False,
         },
-        # The certification beside the build's code (microcosm#1585 item 11):
-        # the commit that certified it, which may follow the build's, and the
-        # tier it chose. Additive; the release contract reads ``code``.
-        **({"certification": dict(certification)} if certification is not None else {}),
         "runtime": runtime,
         "timing": timing_payload,
         # The build run's and certification's resource plans, run metadata
@@ -15000,11 +15001,6 @@ def _build_manifests(
         "build": {
             "build_id": release_id,
             "built_at": built_at,
-            **(
-                {"certification": dict(certification)}
-                if certification is not None
-                else {}
-            ),
             "built_with_core_package": {
                 "name": "policyengine-core",
                 "version": runtime["policyengine-core"],
@@ -15267,6 +15263,21 @@ def _build_manifests(
             ),
             **scf_education_debt_fit_artifacts,
             **gate_evidence_artifacts,
+            # Certification's record, written before the manifests
+            # (tracker task 7b · 6). It records the certifying commit and
+            # tier that the manifests' ``certification`` block used to.
+            **(
+                {
+                    RELEASE_CERTIFICATION_ARTIFACT_KEY: _artifact_entry(
+                        RELEASE_CERTIFICATION_FILENAME,
+                        _sha256(release_dir / RELEASE_CERTIFICATION_FILENAME),
+                        kind=RELEASE_CERTIFICATION_ARTIFACT_KIND,
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / RELEASE_CERTIFICATION_FILENAME).exists()
+                else {}
+            ),
         },
     }
     if evidence_known_failures is not None:
@@ -17343,10 +17354,10 @@ class _BuildFailedReleaseGatesError(RuntimeError):
 #: The build record a build leaves beside ``artifacts/`` and ``build/``
 #: (microcosm#1585 item 11, PR 4a). The build ends once its H5, calibration
 #: weights, diagnostics and gate evidence are written; certification is a
-#: separate step (``tools/certify_us_national_build.py``) that runs the
-#: release's post-export checks from this record, places the build in the
-#: release of the tier it chooses and writes the manifests the publisher
-#: requires.
+#: separate step (``tools/certify_build.py``) that runs the release's
+#: post-export checks from this record, places the build in the release of
+#: the tier it chooses and writes its certification record and the manifests
+#: the publisher requires.
 US_BUILD_RECORD_FILENAME = "build_record.json"
 US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: Schema 2 added the build's provenance (``built_at``, ``runtime``), its
@@ -17913,19 +17924,39 @@ US_CERTIFICATION_OUTPUT_FILES = (
     "us_aca_take_up.json",
     "us_medicaid_take_up.json",
     "us_snap_state_take_up.json",
+    RELEASE_CERTIFICATION_FILENAME,
     "build_manifest.json",
 )
+#: The check reports certification's record names, keyed by their
+#: release-manifest artifact key (tracker task 7b · 6): the reports
+#: certification writes, then the build's check evidence. Each is named only
+#: when present. Of the files above, the manifests, the record and reform
+#: validation (the record's own ``reform_validation`` field) are not check
+#: reports; and the take-up participation, Medicaid take-up and SNAP state
+#: take-up diagnostics are left out because the release manifest does not
+#: list them, so they have no artifact key and do not ship.
+US_CERTIFICATION_CHECK_FILES: dict[str, str] = {
+    "demographics": "demographics.json",
+    "us_ssi_social_security_holdout": "us_ssi_social_security_holdout.json",
+    "us_medicare_irmaa_holdout": "us_medicare_irmaa_holdout.json",
+    "us_population_structure_holdout": "us_population_structure_holdout.json",
+    "us_source_coverage": "us_source_coverage.json",
+    "us_aca_take_up": "us_aca_take_up.json",
+    **US_RELEASE_GATE_EVIDENCE_FILES,
+}
 
 
 def _certify_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="certify_us_national_build.py",
+        prog="certify_build.py",
         description=(
             "Certify a finished US national build: run the release's "
             "post-export checks (the reform-coverage smoke, reform validation, "
             "demographics and the holdouts) on its written H5, place the build "
-            "in the release of the tier chosen here and write the manifests "
-            "that microcosm-publish-release-build requires. The build is the "
+            "in the release of the tier chosen here and write its "
+            f"certification record ({RELEASE_CERTIFICATION_FILENAME}) and the "
+            "manifests that microcosm-publish-release-build requires. The "
+            "build is the "
             "--out directory of tools/build_us_fiscal_refresh_release.py, "
             f"which holds {US_BUILD_RECORD_FILENAME}. A build has no tier "
             "(microcosm#1585 item 11): the certified tier is the default, and "
@@ -18243,40 +18274,97 @@ class _Certification:
         self.commit = commit
         self.changed_since_build = tuple(changed_since_build)
 
-    def manifest_block(self, record: _USBuildRecord) -> dict[str, object]:
-        """Both manifests' ``certification`` block, beside the build's ``code``.
+    def evidence_failure_owners(self) -> dict[str, object] | None:
+        """Who owns each failure an evidence-tier build ships with.
 
-        The manifests' ``code`` is the build's commit, as the release
-        contract reads it; this records the commit that certified it, what
-        changed between the two, the tier, and the record certified.
+        The digests of the bytes that decided ownership, taken when they
+        were read: the standing register at import, the per-run file before
+        any scoring (review of #1681). None at the certified tier.
         """
 
-        block: dict[str, object] = {
-            "tier": "evidence" if self.evidence_release else "certified",
-            "code": {
+        if not self.evidence_release:
+            return None
+        return {
+            "standing_register": {
+                "path": US_EVIDENCE_FAILURE_OWNERS_REGISTER,
+                "sha256": US_EVIDENCE_FAILURE_OWNERS_SHA256,
+            },
+            "per_run_file_sha256": self.owners_file_sha256,
+        }
+
+    def release_certification(
+        self,
+        record: _USBuildRecord,
+        *,
+        dataset_path: Path,
+        dataset_sha256: str,
+    ) -> dict[str, object]:
+        """The certification record of this build (tracker task 7b · 6).
+
+        It names the release (the directory certification placed the build
+        in), the ID the build is published under and the tier; the dataset
+        both manifests pin; the commit that certified the build, the build's
+        commit and what changed between the two; the build record's digest;
+        and each check report in the release directory
+        (:data:`US_CERTIFICATION_CHECK_FILES`) and reform validation, when
+        written. The manifests' ``code`` stays the build's commit, as the
+        release contract reads it.
+        """
+
+        release_dir = self.release_dir
+
+        def file_reference(filename: str) -> dict[str, str]:
+            return {"filename": filename, "sha256": _sha256(release_dir / filename)}
+
+        return compose_release_certification(
+            country="us",
+            release=release_dir.name,
+            build=self.build,
+            tier="evidence" if self.evidence_release else "certified",
+            dataset={
+                "filename": dataset_path.name,
+                "sha256": dataset_sha256,
+                "size_bytes": dataset_path.stat().st_size,
+            },
+            code={
                 "repository": "PolicyEngine/microcosm",
                 "git_commit": self.commit,
                 "git_dirty": False,
             },
-            "build_commit": record.commit,
-            "changed_since_build": list(self.changed_since_build),
-            "build_record": {
-                "build": record.build,
-                "sha256": record.payload["record_sha256"],
+            build_commit=record.commit,
+            changed_since_build=self.changed_since_build,
+            build_record={"sha256": record.payload["record_sha256"]},
+            checks={
+                key: file_reference(filename)
+                for key, filename in US_CERTIFICATION_CHECK_FILES.items()
+                if (release_dir / filename).is_file()
             },
-        }
-        if self.evidence_release:
-            # The digests of the bytes that decided ownership, taken when they
-            # were read: the standing register at import, the per-run file
-            # before any scoring (review of #1681).
-            block["evidence_failure_owners"] = {
-                "standing_register": {
-                    "path": US_EVIDENCE_FAILURE_OWNERS_REGISTER,
-                    "sha256": US_EVIDENCE_FAILURE_OWNERS_SHA256,
-                },
-                "per_run_file_sha256": self.owners_file_sha256,
-            }
-        return block
+            reform_validation=(
+                file_reference("reform_validation.json")
+                if (release_dir / "reform_validation.json").is_file()
+                else None
+            ),
+            # Until US certification compares a build with the current one.
+            comparison=None,
+            us={"evidence_failure_owners": self.evidence_failure_owners()},
+        )
+
+    def write_release_certification(
+        self,
+        record: _USBuildRecord,
+        *,
+        dataset_path: Path,
+        dataset_sha256: str,
+    ) -> Path:
+        """Write :meth:`release_certification` beside the manifests, which
+        list it, and return its path."""
+
+        path = self.release_dir / RELEASE_CERTIFICATION_FILENAME
+        certification_record = self.release_certification(
+            record, dataset_path=dataset_path, dataset_sha256=dataset_sha256
+        )
+        path.write_text(json.dumps(certification_record, indent=2) + "\n")
+        return path
 
 
 def _place_build_for_certification(record: _USBuildRecord, release_dir: Path) -> None:
@@ -18542,7 +18630,7 @@ def _certify_command(release_root: Path, *, evidence_release: bool = False) -> s
             "run",
             "--no-sync",
             "python",
-            "tools/certify_us_national_build.py",
+            "tools/certify_build.py",
             str(release_root),
             *(["--evidence-release"] if evidence_release else []),
         ]
@@ -23319,15 +23407,17 @@ def _certify_us_build(
     gate evidence and :data:`US_BUILD_RECORD_FILENAME` are written. This
     scores the written H5 (the reform-coverage smoke, reform validation,
     demographics and the holdouts), writes the source-coverage and take-up
-    receipts and both manifests, and leaves the release directory in the
-    build-folder layout for ``microcosm-publish-release-build``
+    receipts, the certification record (``release_certification.json``,
+    tracker task 7b · 6) and both manifests, and leaves the release directory
+    in the build-folder layout for ``microcosm-publish-release-build``
     (microcosm#1585 item 11, PR 4a). Every input is the record, or a file
     whose digest the record pins: nothing is read from the build's process.
     The manifests' provenance (the commit, ``built_at`` and the built-with
     packages) is the build's, from the record. A build has no tier:
     ``certification`` is the tier certification chose, the release directory
     it placed the build's files in and the ID it publishes the build under,
-    and both manifests record it beside the build's provenance. With
+    and the certification record names it, with the certifying commit, beside
+    the manifests, which list the record. With
     ``post_export_pooling`` the post-export stages' baseline passes run in
     this process and their reform passes in the shared worker pool
     (``_PooledPostExportScorer``); without it, every pass runs in this
@@ -23785,6 +23875,19 @@ def _certify_us_build(
         evidence_known_failures = _evidence_known_failures(
             terminal_gate_failures, evidence_failure_owner_patterns
         )
+    # The record of this certification, beside the manifests, which list it
+    # (tracker task 7b · 6). The scorer's digest is the dataset's when a
+    # post-export stage ran; _build_manifests refuses a dataset whose bytes
+    # changed after that.
+    certification.write_release_certification(
+        record,
+        dataset_path=dataset_path,
+        dataset_sha256=(
+            scored_dataset_sha256
+            if scored_dataset_sha256 is not None
+            else _sha256(dataset_path)
+        ),
+    )
     _build_manifests(
         release_id=release_id,
         release_dir=release_dir,
@@ -23841,7 +23944,6 @@ def _certify_us_build(
         git_commit=record.commit,
         built_at=record.built_at,
         runtime_versions=record.runtime,
-        certification=certification.manifest_block(record),
         resource_plan=resource_plan,
         stage_resource_use=_certified_stage_resource_use(record, telemetry),
     )

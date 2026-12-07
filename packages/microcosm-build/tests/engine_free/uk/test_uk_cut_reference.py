@@ -24,6 +24,7 @@ from test_support.microcosm_build.uk_cut_reference import (
     dense_gate_summary,
     national_certification,
     sha256_of,
+    shared_national_certification,
 )
 
 NATIONAL_BUILD = "uk-frs-calibration-attempt-20261107T020434Z-eeb6093e"
@@ -117,6 +118,59 @@ def test_a_promotion_moves_what_the_next_fetch_resolves(hub) -> None:
     ],
 )
 def test_a_national_build_without_a_shippable_certification_is_refused(
+    tmp_path: Path, evidence, message
+) -> None:
+    hub = UKReferenceHub(tmp_path)
+    hub.publish(
+        UK_NATIONAL_RELEASE, NATIONAL_BUILD, dataset=NATIONAL_BYTES, evidence=evidence
+    )
+
+    with pytest.raises(ValueError, match=message):
+        resolve_uk_cut_reference(UK_NATIONAL_RELEASE, hub_download=hub)
+
+
+def test_a_national_build_certified_with_the_shared_record_is_compared_with(
+    tmp_path: Path,
+) -> None:
+    hub = UKReferenceHub(tmp_path)
+    hub.publish(
+        UK_NATIONAL_RELEASE,
+        NATIONAL_BUILD,
+        dataset=NATIONAL_BYTES,
+        evidence=shared_national_certification(NATIONAL_BYTES),
+    )
+
+    try:
+        _, reference = resolve_uk_cut_reference(UK_NATIONAL_RELEASE, hub_download=hub)
+    except ValueError as error:
+        pytest.fail(f"a build certified with the shared record was refused: {error}")
+    assert reference.build == NATIONAL_BUILD
+    assert reference.sha256 == sha256_of(NATIONAL_BYTES)
+
+
+@pytest.mark.parametrize(
+    ("evidence", "message"),
+    [
+        (
+            shared_national_certification(NATIONAL_BYTES, certified=False),
+            "not certified shippable",
+        ),
+        (
+            shared_national_certification(NATIONAL_BYTES, dataset={"sha256": "0" * 64}),
+            "certifies another file",
+        ),
+        (
+            shared_national_certification(NATIONAL_BYTES, release=UK_DENSE_RELEASE),
+            "certifies another release",
+        ),
+        (
+            shared_national_certification(NATIONAL_BYTES, country="us"),
+            "certifies a build of another country",
+        ),
+    ],
+    ids=["not_certified", "other_dataset", "other_release", "other_country"],
+)
+def test_a_shared_record_that_does_not_certify_the_build_is_refused(
     tmp_path: Path, evidence, message
 ) -> None:
     hub = UKReferenceHub(tmp_path)
