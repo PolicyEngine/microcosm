@@ -3,9 +3,9 @@
 Each HMRC ready-reckoner change must name parameters the pinned
 policyengine-uk has, change them by the configured amount in the scored year
 only, and read its budget effect from a yearly variable the engine defines.
-The parameters are read from a reformed policyengine-uk simulation, which
-applies the reform as the simulator's does: it rewrites each parameter's
-dated values and recomputes the yearly ones.
+The parameters are read from the copy of a current-law simulation that the
+simulator scores each reform on (:func:`uk_reformed_copy`), and the
+simulator's totals must equal those of a simulation built with the reform.
 """
 
 import pytest
@@ -25,20 +25,28 @@ def current_law():
 
 
 def _reformed_parameters(spec, current_law):
-    """The parameters of a one-person policyengine-uk simulation under the
-    reform: built as ``Microsimulation(reform=...)`` builds its own."""
+    """The parameters of the reformed copy of a one-person current-law
+    simulation, made as the simulator makes the copy it scores."""
 
     from policyengine_uk import Simulation
+
+    from microcosm.build.uk_runtime.reform_validation import uk_reformed_copy
 
     situation = {
         "people": {"adult": {"age": {str(UK_REFORM_VALIDATION_PERIOD): 40}}},
         "benunits": {"benunit": {"members": ["adult"]}},
         "households": {"household": {"members": ["adult"]}},
     }
-    simulation = Simulation(
-        situation=situation, reform=uk_reform(spec, current_law.parameters)
-    )
-    return simulation.tax_benefit_system.parameters
+    simulation = Simulation(situation=situation)
+    reformed = uk_reformed_copy(simulation, spec, current_law.parameters)
+    # The copy has its own parameters: current law's are unchanged.
+    for path, _ in spec.parameter_changes:
+        assert simulation.tax_benefit_system.parameters.get_child(path)(
+            f"{UK_REFORM_VALIDATION_PERIOD}-06-01"
+        ) == current_law.parameters.get_child(path)(
+            f"{UK_REFORM_VALIDATION_PERIOD}-06-01"
+        )
+    return reformed.tax_benefit_system.parameters
 
 
 @pytest.mark.parametrize("spec", load_uk_reform_specs(), ids=lambda spec: spec.id)
@@ -187,3 +195,54 @@ def test_the_simulator_scores_every_reform_on_a_written_national_file(tmp_path):
         )
         == []
     )
+
+
+def test_the_simulator_loads_the_file_once_and_matches_a_reformed_build(
+    tmp_path, monkeypatch, current_law
+):
+    """Each reform is scored on a copy of one current-law simulation of the
+    file, and its total equals, to the penny, that of a simulation of the
+    file built with the reform."""
+
+    import policyengine_uk
+
+    from microcosm.build.uk_runtime import measure_simulation
+    from microcosm.build.uk_runtime.reform_validation import (
+        uk_reform_validation_simulator,
+    )
+    from microcosm.frame.adapters.policyengine_uk import uk_whole_rebalancing_years
+
+    path = tmp_path / "microcosm_uk_2024_25.h5"
+    measure_simulation.write_uk_national_frame(_small_national_frame(), path)
+    built_with = []
+    engine_microsimulation = policyengine_uk.Microsimulation
+
+    class CountingMicrosimulation(engine_microsimulation):
+        def __init__(self, *args, **kwargs):
+            built_with.append(kwargs.get("reform"))
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(policyengine_uk, "Microsimulation", CountingMicrosimulation)
+    specs = load_uk_reform_specs()
+    simulate = uk_reform_validation_simulator(path, specs=specs)
+    current = simulate(None)
+    scored = {spec.id: simulate(spec)[spec.measure] for spec in specs}
+    assert built_with == [None]
+    monkeypatch.undo()
+
+    with uk_whole_rebalancing_years():
+        rebuilt_current_law = engine_microsimulation(dataset=str(path))
+    for measure, value in current.items():
+        expected = float(
+            rebuilt_current_law.calculate(measure, UK_REFORM_VALIDATION_PERIOD).sum()
+        )
+        assert value == pytest.approx(expected, abs=0.01), measure
+    for spec in specs:
+        with uk_whole_rebalancing_years():
+            rebuilt = engine_microsimulation(
+                dataset=str(path), reform=uk_reform(spec, current_law.parameters)
+            )
+        expected = float(
+            rebuilt.calculate(spec.measure, UK_REFORM_VALIDATION_PERIOD).sum()
+        )
+        assert scored[spec.id] == pytest.approx(expected, abs=0.01), spec.id
