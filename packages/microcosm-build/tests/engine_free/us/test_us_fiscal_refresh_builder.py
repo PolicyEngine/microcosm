@@ -7025,7 +7025,9 @@ def _certify_a_failed_build_as_evidence(
         builder.certify_main([str(out)])
     assert "scorer_opened_on" not in captured
     assert not (out / "releases").exists()
-    builder.certify_main([str(out), "--evidence-release"])
+    builder.certify_main(
+        [str(out), "--evidence-release", "--allow-incomplete-reform-validation"]
+    )
 
     release_dir = out / "releases" / builder.US_EVIDENCE_RELEASE_ID
     evidence_build = builder._evidence_build_id(release_id)
@@ -7213,6 +7215,118 @@ def _run_dry_run_release(
         assert degenerate.passed is True
 
 
+def _assert_a_refused_certification_keeps_its_manifests(
+    builder, monkeypatch, *, captured, out: Path, release_dir: Path
+) -> None:
+    """Certification's final checks refuse the build it scored: here its
+    release contract does. Both manifests stay, without the record that the
+    build's checks ran, so upload runs those checks again for it and takes
+    the overrides: a fix to a file or to the contract, or an override, then
+    publishes the build without certifying or scoring it again (review of
+    #1882). A second certification is refused, as for any certified build.
+    """
+    from microcosm.data import contract
+
+    def refusing_contract(directory, *, artifact_root=None):
+        raise contract.ReleaseContractError(
+            Path(directory), ["a critical target missed its tolerance"]
+        )
+
+    monkeypatch.setattr(contract, "validate_release_dir", refusing_contract)
+
+    with pytest.raises(SystemExit) as refused:
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+
+    message = str(refused.value)
+    assert "a critical target missed its tolerance" in message
+    assert "microcosm-publish-release-build" in message
+    assert "--allow-missing-staging" in message
+    assert "--allow-incomplete-reform-validation" in message
+    # The build was scored before its final checks ran.
+    assert captured["scorer_opened_on"] == captured["written_dataset"]
+    assert (release_dir / "release_manifest.json").is_file()
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert "build_checks" not in build_manifest
+    # The refusal joins the build's certification failures, so its files are
+    # no reference for a later build.
+    failures_path = out / builder.US_CERTIFICATION_FAILURES_FILENAME
+    assert failures_path.is_file()
+    last_attempt = json.loads(failures_path.read_text())["attempts"][-1]
+    assert last_attempt["step"] == "build_checks"
+    assert last_attempt["failures"] == ["a critical target missed its tolerance"]
+    assert builder._failed_build_holding(captured["written_dataset"]) is not None
+    # A second certification is refused, and says how the build goes on.
+    with pytest.raises(RuntimeError) as again:
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert "microcosm-publish-release-build" in str(again.value)
+
+    # Checks that stop before they finish are recorded the same way, once
+    # both manifests are removed by hand to certify the build again.
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (release_dir / name).unlink()
+
+    def stopping_contract(directory, *, artifact_root=None):
+        raise RuntimeError("the disk filled while the checks ran")
+
+    monkeypatch.setattr(contract, "validate_release_dir", stopping_contract)
+    with pytest.raises(RuntimeError, match="the disk filled"):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert (release_dir / "release_manifest.json").is_file()
+    last_attempt = json.loads(failures_path.read_text())["attempts"][-1]
+    assert last_attempt["step"] == "build_checks"
+    assert "the disk filled" in " ".join(last_attempt["failures"])
+
+    # A SIGTERM while they run is recorded too, and the command still exits
+    # 143, as for a SIGTERM anywhere else.
+    from microcosm.build.termination import BuildTerminatedError
+
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (release_dir / name).unlink()
+
+    def terminated_contract(directory, *, artifact_root=None):
+        raise BuildTerminatedError()
+
+    monkeypatch.setattr(contract, "validate_release_dir", terminated_contract)
+    with pytest.raises(SystemExit) as terminated:
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert terminated.value.code == BuildTerminatedError.exit_code
+    last_attempt = json.loads(failures_path.read_text())["attempts"][-1]
+    assert last_attempt["step"] == "build_checks"
+    assert "BuildTerminatedError" in " ".join(last_attempt["failures"])
+
+    # Kept manifests without that attempt would read as a finished
+    # certification, so when the attempt cannot be written the release
+    # manifest goes: the certification is unfinished, certifies nothing, and
+    # may run again (review round 5 of #1882).
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (release_dir / name).unlink()
+
+    def unwritable_register(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(contract, "validate_release_dir", refusing_contract)
+    monkeypatch.setattr(builder, "_record_certification_failures", unwritable_register)
+    with pytest.raises(contract.ReleaseContractError):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert not (release_dir / "release_manifest.json").exists()
+    assert builder._finished_release_manifest(release_dir) is None
+
+    # A filesystem remounted read-only refuses that removal too. The refusal
+    # still surfaces, rather than the removal's error, and the warning says
+    # to remove the release manifest by hand (review round 6 of #1882).
+    unlink = Path.unlink
+
+    def read_only_unlink(self, *args, **kwargs):
+        if self.name == "release_manifest.json" and self.exists():
+            raise OSError(30, "Read-only file system", str(self))
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", read_only_unlink)
+    with pytest.raises(contract.ReleaseContractError):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert (release_dir / "release_manifest.json").is_file()
+
+
 def _run_green_register_release(
     builder,
     monkeypatch,
@@ -7225,6 +7339,7 @@ def _run_green_register_release(
     skipped_smoke: bool,
     stored_input_mode: str | None = None,
     evidence_failure: str | None = None,
+    checks_refused: bool = False,
 ) -> None:
     """Drive the harness's green register run through main() and check that
     both manifests bind the run's gate evidence (route A remediation PR-3).
@@ -7233,7 +7348,9 @@ def _run_green_register_release(
     into that otherwise green run; see :func:`_assert_stored_input_abort`.
     ``evidence_failure`` is the run's one release-gate failure, which an
     evidence-tier certification ships; see
-    :func:`_certify_a_failed_build_as_evidence`.
+    :func:`_certify_a_failed_build_as_evidence`. ``checks_refused`` has
+    certification's final checks refuse the scored build; see
+    :func:`_assert_a_refused_certification_keeps_its_manifests`.
     """
     from microcosm.data.contract import (
         _check_build_manifest,
@@ -7419,10 +7536,11 @@ def _run_green_register_release(
         )
         return
 
-    # The run leaves the release contract to the publication command's
-    # preflight, as before the build-folder layout: a diagnostic run's output
-    # is written, not refused at its end. Any call would be recorded here.
+    # The build leaves the release contract to its certification, which runs
+    # its tier's contract once the manifests are written and records that it
+    # did; each call is recorded here.
     validated: list[tuple[Path, Path | None]] = []
+    evidence_validated: list[Path] = []
 
     def record_certified_contract(directory, *, artifact_root=None):
         validated.append((Path(directory), artifact_root))
@@ -7431,6 +7549,11 @@ def _run_green_register_release(
     from microcosm.data import contract
 
     monkeypatch.setattr(contract, "validate_release_dir", record_certified_contract)
+    monkeypatch.setattr(
+        contract,
+        "validate_evidence_release_dir",
+        lambda directory: evidence_validated.append(Path(directory)),
+    )
 
     if evidence_failure is not None:
         _certify_a_failed_build_as_evidence(
@@ -7441,6 +7564,16 @@ def _run_green_register_release(
             failure=evidence_failure,
         )
         assert validated == []
+        evidence_dir = out / "releases" / builder.US_EVIDENCE_RELEASE_ID
+        assert evidence_validated == [evidence_dir]
+        assert json.loads((evidence_dir / "build_manifest.json").read_text())[
+            "build_checks"
+        ] == {
+            "schema_version": 1,
+            "build": builder._evidence_build_id(release_id),
+            "command": "tools/certify_us_national_build.py",
+            "overrides": ["--allow-incomplete-reform-validation"],
+        }
         return
 
     builder.main()
@@ -7456,9 +7589,28 @@ def _run_green_register_release(
     assert not (out / "releases").exists()
     assert not list(build_dir.glob("*manifest*"))
     assert (build_dir / "stored_inputs.json").is_file()
-    builder.certify_main([str(out)])
+    # The harness build skipped its reform validation, which certification
+    # refuses before it scores anything unless told to go on.
+    with pytest.raises(SystemExit, match="--allow-incomplete-reform-validation"):
+        builder.certify_main([str(out)])
+    assert "scorer_opened_on" not in captured
+    if checks_refused:
+        _assert_a_refused_certification_keeps_its_manifests(
+            builder, monkeypatch, captured=captured, out=out, release_dir=release_dir
+        )
+        return
+    builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
 
-    assert validated == []
+    assert validated == [(release_dir, out / "artifacts")]
+    assert evidence_validated == []
+    assert json.loads((release_dir / "build_manifest.json").read_text())[
+        "build_checks"
+    ] == {
+        "schema_version": 1,
+        "build": release_id,
+        "command": "tools/certify_us_national_build.py",
+        "overrides": ["--allow-incomplete-reform-validation"],
+    }
     assert captured["terminal_gate_events"] == [
         "input_coverage",
         "input_mass_parity",
@@ -7787,6 +7939,7 @@ def _run_green_register_release(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         "stored_input_refused",
         "stored_input_premise",
         "dry_run",
@@ -7885,6 +8038,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         *stored_input_modes,
     }
     qrf_tail_register_modes = {
@@ -7893,6 +8047,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         *stored_input_modes,
     }
     clean_run = terminal_mode == "qrf_tail_register_clean" or green_run
@@ -8273,6 +8428,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         *stored_input_modes,
     }:
 
@@ -10025,6 +10181,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "qrf_tail_register_green",
             "qrf_tail_register_green_skipped_smoke",
             "evidence_certification",
+            "certification_checks_refused",
             *stored_input_modes,
         }
         return builder.GateResult(
@@ -10150,6 +10307,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 if terminal_mode == "evidence_certification"
                 else None
             ),
+            checks_refused=terminal_mode == "certification_checks_refused",
         )
         return
 
@@ -22925,6 +23083,110 @@ def test_certification_never_reopens_the_builds_staging_run(tmp_path: Path) -> N
     assert earlier.read_text() == '{"an earlier attempt": true}'
 
 
+class _ScoringStartedError(Exception):
+    """Raised where certification would open its scorer on the written H5."""
+
+
+def _certify_until_scoring(builder, monkeypatch) -> list[Path]:
+    """Let certify_main run at the build's commit, from a clean worktree, with
+    a recording progress handle, and stop it where it would start scoring.
+    Returns the H5 each attempt would have scored."""
+    monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
+    _stub_certify_telemetry(builder, monkeypatch)
+    opened: list[Path] = []
+
+    def open_scorer(plan, dataset_path, **_options):
+        opened.append(Path(dataset_path))
+        raise _ScoringStartedError(dataset_path)
+
+    monkeypatch.setattr(builder, "_open_post_export_scorer", open_scorer)
+    return opened
+
+
+@pytest.mark.parametrize(
+    ("settings", "refusal"),
+    [
+        ({"skip_reform_validation": True}, "--skip-reform-validation"),
+        (
+            {"skip_reform_validation": False, "skip_out_of_sample_reforms": True},
+            "out_of_sample_simulated=false",
+        ),
+    ],
+    ids=["reform-validation-skipped", "out-of-sample-reforms-skipped"],
+)
+def test_certification_refuses_an_incomplete_reform_validation_before_scoring(
+    tmp_path: Path, monkeypatch, settings, refusal
+) -> None:
+    """A build that skipped its reform validation, or its out-of-sample
+    reforms, would publish blank reform rows on the dashboard; certification
+    refuses it before it scores anything, unless told to go on."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    payload["settings"] = {**payload["settings"], **settings}
+    builder._write_us_build_record(path.parent, payload)
+    opened = _certify_until_scoring(builder, monkeypatch)
+
+    with pytest.raises(SystemExit) as refused:
+        builder.certify_main([str(path.parent)])
+
+    assert refusal in str(refused.value)
+    assert "--allow-incomplete-reform-validation" in str(refused.value)
+    assert opened == []
+
+
+def test_certification_goes_on_with_an_incomplete_reform_validation_when_told_to(
+    tmp_path: Path, monkeypatch
+) -> None:
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(builder, tmp_path)
+    opened = _certify_until_scoring(builder, monkeypatch)
+
+    with pytest.raises(_ScoringStartedError):
+        builder.certify_main([str(path.parent), "--allow-incomplete-reform-validation"])
+
+    assert [dataset.name for dataset in opened] == [builder.DATASET_FILENAME]
+
+
+def test_certification_refuses_a_build_whose_progress_uploads_never_arrived(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A build that staged but whose uploads never arrived was never on the
+    staging dashboard; certification refuses it before it places the build,
+    unless told to go on, and records that it was told."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder,
+        tmp_path,
+        staging={
+            "enabled": True,
+            "run_id": "build-run",
+            "repo_id": "policyengine/populace-us-staging",
+            "uploads_succeeded": 0,
+        },
+        staging_settings={
+            "no_staging": False,
+            "repo_id": "policyengine/populace-us-staging",
+            "prefix": "builds",
+            "upload_interval_seconds": 12.0,
+        },
+    )
+    opened = _certify_until_scoring(builder, monkeypatch)
+    certify = [str(path.parent), "--allow-incomplete-reform-validation"]
+
+    with pytest.raises(SystemExit) as refused:
+        builder.certify_main(certify)
+
+    assert "staging" in str(refused.value)
+    assert "--allow-missing-staging" in str(refused.value)
+    assert not (path.parent / "releases").exists()
+    assert opened == []
+
+    with pytest.raises(_ScoringStartedError):
+        builder.certify_main([*certify, "--allow-missing-staging"])
+    assert len(opened) == 1
+
+
 def test_the_build_record_digests_what_certification_reads_back(
     tmp_path: Path,
 ) -> None:
@@ -23037,6 +23299,71 @@ def test_a_failed_build_holds_every_file_under_its_out(tmp_path: Path) -> None:
         "holds the weight evidence a build writes when its release gates fail "
         f"({builder.FINAL_HOUSEHOLD_WEIGHTS_FILENAME}; microcosm#568)"
     )
+
+
+@pytest.mark.parametrize("evidence", [False, True], ids=["certified", "evidence"])
+def test_a_build_its_certification_checks_refused_is_no_reference(
+    tmp_path: Path, evidence: bool
+) -> None:
+    """A certification whose final checks refuse the build, or stop before
+    they finish, keeps both manifests without the record that the checks ran
+    and adds that attempt to the build's certification failures (review of
+    #1882). The build's files are then no reference at either tier until a
+    certification records its checks. A build certified before certification
+    recorded its checks has neither and counts as certified, as before."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(
+        builder,
+        tmp_path,
+        terminal_gate_failures=["Input coverage failed: x"] if evidence else (),
+    )
+    h5 = path.parent / payload["files"]["dataset"]["path"]
+    release_dir = (
+        path.parent
+        / "releases"
+        / (
+            builder.US_EVIDENCE_RELEASE_ID
+            if evidence
+            else builder.US_NATIONAL_RELEASE_ID
+        )
+    )
+    _finished_release_manifest(release_dir, evidence=evidence)
+    assert builder._failed_build_holding(h5) is None
+
+    (path.parent / builder.US_CERTIFICATION_FAILURES_FILENAME).write_text(
+        json.dumps(
+            {
+                "kind": builder.US_CERTIFICATION_FAILURES_KIND,
+                "schema_version": 1,
+                "build": payload["build"],
+                "attempts": [
+                    {
+                        "build": payload["build"],
+                        "record_sha256": json.loads(path.read_text())["record_sha256"],
+                        "tier": "evidence" if evidence else "certified",
+                        "step": "build_checks",
+                        "failures": ["a critical target missed its tolerance"],
+                    }
+                ],
+            }
+        )
+    )
+
+    held = builder._failed_build_holding(h5)
+    assert held is not None
+    assert payload["build"] in held
+
+    # A certification that records its checks certifies the build.
+    manifest_path = release_dir / "build_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["build_checks"] = {
+        "schema_version": 1,
+        "build": manifest["build"],
+        "command": "tools/certify_us_national_build.py",
+        "overrides": [],
+    }
+    manifest_path.write_text(json.dumps(manifest))
+    assert builder._failed_build_holding(h5) is None
 
 
 @pytest.mark.parametrize(

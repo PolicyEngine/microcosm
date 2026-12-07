@@ -297,6 +297,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
     rewrite_release_dir,
@@ -8891,6 +8892,18 @@ def do_package(
             "The packaged H5 no longer matches the hours_worked_signal artifact "
             "binding. Re-run --stage qa and --stage finalize against stable bytes."
         )
+    # The release contract runs here, its data checks included (the check
+    # results in gate_summary.json, the stored inputs and the SPM measurement),
+    # and the build manifest records that it did, so upload runs the upload
+    # checks only. A refusal leaves no package result and no publish commands;
+    # the release directory stays, without the record, so upload refuses it
+    # too, and it must be removed before the stage runs again into this --out.
+    for contract_warning in build_checks.complete_build_checks(
+        release_dir,
+        command="tools/build_us_acs_local_release.py",
+        artifact_root=artifact_root,
+    ):
+        log(f"warning: release contract: {contract_warning}")
 
     result = {
         "release_id": US_LOCAL_RELEASE_ID,

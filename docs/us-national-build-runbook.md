@@ -392,7 +392,11 @@ bash tools/route_a/route_a.sh --certify
   (`ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json`) with `published: false`.
 - A failed certification reruns alone with `--certify`; the build is never
   rerun. A gate failure it finds stops it before the manifests (S5), and goes
-  into the build's `certification_failures.json`.
+  into the build's `certification_failures.json`. Once both manifests are
+  written, a refusal from the build checks, or a stop while they run, also
+  goes there but keeps both manifests, so certification is not rerun:
+  `microcosm-publish-release-build` runs those checks again when it
+  publishes the build (see the US release build rule).
 - Success: the release manifest exists, the release-gate preflight verdict is 0
   or 2, and `publisher --preflight-only` prints `{"valid": true ...}`. Then
   send the evidence again (step 6). Do not upload or publish anything
