@@ -97,6 +97,8 @@ from microcosm.build.uk_runtime.property_localisation import (
     owner_mask,
 )
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
+    ReceiptCells,
     distinct_count,
     record_source_households,
     rounded_count,
@@ -214,18 +216,28 @@ class UKHighValueHomeSupportResult:
     ``reread_sources`` unset; the stage (:func:`support_uk_high_value_homes`)
     sets them once its copies are placed, their council tax rescaled and
     their homes read again. ``home_values`` stays unset on a frame whose WAS
-    stage localised no home. ``moved_sources`` and ``reread_sources`` are
-    exact, print only rounded and are never in the repr.
+    stage localised no home.
+
+    ``region_rows`` and ``totals`` are the receipt's cells as it prints them
+    (:class:`microcosm.build.uk_runtime.receipt_counts.ReceiptCells`): counts
+    of distinct source households among geographic clone 0's rows, rounded,
+    and weighted masses, withheld where one or two source households carry
+    them. The row counts beside them (``households_selected``,
+    ``copies_created``, ``households_before``, ``households_after``,
+    ``owner_households``, ``moved_sources``, ``reread_sources``) are exact,
+    for the code that reads the result; they are in no receipt and never in
+    the repr.
     """
 
     frame: Frame
     region_rows: tuple[dict[str, object], ...]
-    households_selected: int
-    copies_created: int
-    selected_mass: float
-    households_before: int
-    households_after: int
-    owner_households: int
+    totals: Mapping[str, object] = field(repr=False)
+    households_selected: int = field(repr=False)
+    copies_created: int = field(repr=False)
+    selected_mass: float = field(repr=False)
+    households_before: int = field(repr=False)
+    households_after: int = field(repr=False)
+    owner_households: int = field(repr=False)
     old_total: float
     new_total: float
     stratum_lower: float = HIGH_VALUE_SUPPORT_STRATUM_LOWER
@@ -239,15 +251,9 @@ class UKHighValueHomeSupportResult:
     def evidence(self) -> dict[str, object]:
         evidence: dict[str, object] = {
             "stage": HIGH_VALUE_SUPPORT_STAGE_NAME,
+            "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
             "regions": [dict(row) for row in self.region_rows],
-            "totals": {
-                "owner_households": int(self.owner_households),
-                "households_selected": int(self.households_selected),
-                "copies_created": int(self.copies_created),
-                "selected_mass": float(self.selected_mass),
-                "households_before": int(self.households_before),
-                "households_after": int(self.households_after),
-            },
+            "totals": dict(self.totals),
             "mass": {
                 "old_total": float(self.old_total),
                 "new_total": float(self.new_total),
@@ -272,7 +278,7 @@ class UKHighValueHomeSupportResult:
                         "source_fact_feed": dict(self.band_d.scotland_source_fact_feed),
                     },
                 },
-                "counted_among": "clone_0",
+                "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
                 "moved_copy_source_households": rounded_count(self.moved_sources),
                 "excluded_regions": list(UK_COUNCIL_TAX_LOCALISE_EXCLUDED_REGIONS),
             }
@@ -287,7 +293,7 @@ class UKHighValueHomeSupportResult:
                     "sha256": self.home_values.regional_reference_sha256,
                 },
                 "slice_point_column": SLICE_POINT_COLUMN,
-                "counted_among": "clone_0",
+                "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
                 "reread_copy_source_households": rounded_count(self.reread_sources),
             }
         if self.copy_areas is not None or self.band_d is not None:
@@ -423,6 +429,19 @@ def high_value_support_tie_break() -> tuple[int, str]:
     return int(operation["seed"]), str(operation["salt"])
 
 
+def _stratum_owners(
+    tenure_type: np.ndarray, value: np.ndarray, weights: np.ndarray
+) -> np.ndarray:
+    """The households a region's stratum ranks: owners with a positive home
+    value and a positive weight."""
+
+    return (
+        owner_mask(tenure_type)
+        & (np.asarray(value, dtype=float) > 0)
+        & (np.asarray(weights, dtype=float) > 0)
+    )
+
+
 def select_high_value_support_households(
     *,
     household_ids: np.ndarray,
@@ -470,7 +489,7 @@ def select_high_value_support_households(
         )
     if not np.isfinite(values).all():
         raise ValueError("High-value support selection values must be finite.")
-    owner = owner_mask(tenure_type) & (values > 0) & (weight > 0)
+    owner = _stratum_owners(tenure_type, values, weight)
     if clone is None:
         clones = np.zeros(len(ids), dtype=np.int64)
     else:
@@ -572,6 +591,36 @@ def split_high_value_support_households(
             else None
         ),
     )
+    # The receipt's cells, read on the incoming frame: every copy made below
+    # shares its root's source household, so the copies add no source.
+    cells = ReceiptCells.of(
+        {"person": person, "benunit": benunit, "household": household},
+        "household",
+        weights,
+        stage=HIGH_VALUE_SUPPORT_STAGE_NAME,
+    )
+    regions = household[_REGION_COLUMN].to_numpy().astype(str)
+    owner = _stratum_owners(
+        household[_TENURE_COLUMN].to_numpy(),
+        household[_VALUE_COLUMN].to_numpy(),
+        weights,
+    )
+    printed_rows: list[dict[str, object]] = []
+    for row in region_rows:
+        in_region = regions == str(row["region"])
+        printed_rows.append(
+            {
+                "region": str(row["region"]),
+                "owner_households": cells.count(owner & in_region),
+                "owner_mass": cells.weighted(
+                    float(row["owner_mass"]), owner & in_region
+                ),
+                "households_selected": cells.count(selected & in_region),
+                "selected_mass": cells.weighted(
+                    float(row["selected_mass"]), selected & in_region
+                ),
+            }
+        )
     copy_counts = np.ones(len(household), dtype="int64")
     copy_counts[selected] = int(copies)
     for table, columns in (
@@ -646,15 +695,25 @@ def split_high_value_support_households(
         mass_log=(*frame.mass_log, receipt),
     )
     validate_uk_national_frame(result)
+    selected_mass = float(weights[selected].sum())
     return UKHighValueHomeSupportResult(
         frame=result,
-        region_rows=tuple(
-            {**row, "copies_created": int(row["households_selected"]) * (copies - 1)}
-            for row in region_rows
-        ),
+        region_rows=tuple(printed_rows),
+        totals={
+            "owner_households": cells.count(owner),
+            "households_selected": cells.count(selected),
+            "selected_mass": cells.weighted(selected_mass, selected),
+            "copy_rows_off_declared": rounded_count(
+                _copy_rows_off_declared(
+                    final_household[HIGH_VALUE_SUPPORT_INDEX_COLUMN].to_numpy(),
+                    selected=int(selected.sum()),
+                    copies=int(copies),
+                )
+            ),
+        },
         households_selected=int(selected.sum()),
         copies_created=int((copy_counts - 1).sum()),
-        selected_mass=float(weights[selected].sum()),
+        selected_mass=selected_mass,
         households_before=int(len(household)),
         households_after=int(len(final_household)),
         owner_households=int(sum(int(row["owner_households"]) for row in region_rows)),
@@ -663,6 +722,25 @@ def split_high_value_support_households(
         stratum_lower=float(stratum_lower),
         copies=int(copies),
     )
+
+
+def _copy_rows_off_declared(
+    copy_index: np.ndarray, *, selected: int, copies: int
+) -> int:
+    """How many copy rows the split frame is off its declared rule by.
+
+    Every selected household carries one row at each copy index from 1 to
+    ``copies`` - 1 and no other household carries a copy, so each of those
+    indexes holds ``selected`` rows and no row holds a higher one. Returns
+    the rows missing or in excess over the indexes, zero on a frame that
+    kept the rule: the receipt prints it, and its gate holds it to zero.
+    """
+
+    index = np.asarray(copy_index, dtype=np.int64)
+    held = np.bincount(index[index > 0], minlength=copies)[1:]
+    expected = np.zeros(len(held), dtype=np.int64)
+    expected[: copies - 1] = selected
+    return int(np.abs(held - expected).sum())
 
 
 def _with_tables(frame: Frame, household: pd.DataFrame, person: pd.DataFrame) -> Frame:

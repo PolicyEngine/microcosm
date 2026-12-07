@@ -69,6 +69,7 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
 )
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
     distinct_count,
     record_clone_zero_rows,
     record_source_households,
@@ -539,7 +540,7 @@ def assign_uc_new_claimant_draw(
         "imputation_rule": UC_NEW_CLAIMANT_IMPUTATION_RULE,
         "rule": UC_NEW_CLAIMANT_DRAW_RULE,
         "entitlement_year": entitlement_year,
-        "counted_among": "clone_0",
+        "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
         "population": {
             "benefit_units": units(population),
             "support": support_band(population_support),

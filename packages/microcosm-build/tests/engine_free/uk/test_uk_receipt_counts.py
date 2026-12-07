@@ -7,9 +7,15 @@ import re
 from importlib.resources import files
 from pathlib import Path
 
+import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_DISCLOSURE_FLOOR,
+    UK_WITHHELD,
+    ReceiptCells,
     distinct_carriers,
     distinct_count,
     extreme_count,
@@ -735,9 +741,7 @@ def test_the_static_scan_passes_counts_of_other_keys(source) -> None:
 # --- a receipt after the clones never rounds a sum of frame rows ---------------------
 
 #: The printers of a count: each takes the count as its first argument.
-_COUNT_PRINTERS = frozenset(
-    {"rounded_count", "support_band", "extreme_count", "_floored"}
-)
+_COUNT_PRINTERS = frozenset({"rounded_count", "support_band", "extreme_count"})
 #: Per module of a stage that runs after the geographic clones, how many times
 #: it prints ``int(<mask>.sum())`` directly, and what those rows are. Donor
 #: records are a survey's own rows, which the clones do not multiply.
@@ -748,9 +752,6 @@ _KEPT_ROW_SUMS: dict[str, tuple[int, str]] = {
     "isa_subscriptions.py": (2, "WAS donor households"),
     "lcfs_consumption.py": (5, "LCFS and NTS donor records"),
     "spi_income.py": (2, "SPI donor frame records"),
-    # The SPI copies' report receipt counts family units. It moves to distinct
-    # source households with the stage's own change (microcosm#1815).
-    "child_benefit_take_up.py": (12, "family units of the SPI copies"),
 }
 
 
@@ -833,6 +834,76 @@ def test_no_stage_after_the_clones_prints_a_sum_of_frame_rows() -> None:
         if count:
             found[path.name] = count
     assert found == {name: count for name, (count, _) in _KEPT_ROW_SUMS.items()}
+
+
+@settings(max_examples=200, deadline=None)
+@given(data=st.data())
+def test_a_receipts_cells_count_sources_once_whatever_the_clone_count(data) -> None:
+    """Invented rows only. The receipts' cells (``ReceiptCells``) over one
+    clone and over K clones of the same rows at 1/K of the weight:
+
+    - a cell's count is the same, the rounded count of its distinct source
+      households, however many rows a source has and whatever each later
+      clone's own rows are;
+    - a weighted figure is withheld exactly where one or two source
+      households carry it on rows of positive weight, at every K.
+    """
+
+    rows = data.draw(st.integers(min_value=1, max_value=40))
+    sources = np.asarray(
+        data.draw(
+            st.lists(
+                st.integers(min_value=1, max_value=12), min_size=rows, max_size=rows
+            )
+        ),
+        dtype=np.int64,
+    )
+    weights = np.asarray(
+        data.draw(
+            st.lists(st.sampled_from((0.0, 1.0, 2.5)), min_size=rows, max_size=rows)
+        )
+    )
+    mask = np.asarray(
+        data.draw(st.lists(st.booleans(), min_size=rows, max_size=rows)), dtype=bool
+    )
+    clone_count = data.draw(st.integers(min_value=1, max_value=6))
+    # Each later clone draws its own flags, so its rows of the cell differ.
+    later = [
+        np.asarray(
+            data.draw(st.lists(st.booleans(), min_size=rows, max_size=rows)), dtype=bool
+        )
+        for _ in range(clone_count - 1)
+    ]
+
+    once = ReceiptCells(
+        sources=sources, counted=np.ones(rows, dtype=bool), weights=weights
+    )
+    cloned = ReceiptCells(
+        sources=np.tile(sources, clone_count),
+        counted=np.repeat(np.arange(clone_count) == 0, rows),
+        weights=np.tile(weights / clone_count, clone_count),
+    )
+    cell = np.concatenate([mask, *later])
+
+    distinct = len(set(sources[mask].tolist()))
+    assert once.count(mask) == rounded_count(distinct)
+    assert cloned.count(cell) == once.count(mask)
+
+    for cells, rows_of_cell in ((once, mask), (cloned, cell)):
+        carriers = len(set(cells.sources[rows_of_cell & (cells.weights > 0)].tolist()))
+        assert cells.support(rows_of_cell) == carriers
+        printed = cells.weighted(0.25, rows_of_cell)
+        if 0 < carriers < UK_DISCLOSURE_FLOOR:
+            assert printed == UK_WITHHELD
+        else:
+            assert printed == 0.25
+
+
+def test_a_receipts_cells_refuse_arrays_that_do_not_align() -> None:
+    with pytest.raises(ValueError, match="must align"):
+        ReceiptCells(
+            sources=np.arange(3), counted=np.ones(2, dtype=bool), weights=np.ones(3)
+        )
 
 
 def test_the_row_sum_scan_sees_the_form_it_names() -> None:

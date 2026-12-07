@@ -32,8 +32,10 @@ from microcosm.build.uk_runtime import (
     frs_person_draws,
     frs_take_up,
     high_value_home_support,
+    pension_credit_take_up,
     private_rent_localisation,
     property_localisation,
+    receipt_counts,
     salary_sacrifice,
     spi_band_donors,
     spi_benefit_coherence,
@@ -161,7 +163,6 @@ _BAND_DONOR_MINIMUM = (
 _FLOORS_OF_ONE = (
     ("uk_stage_spi_support_channel_mass", "minimum_spi_households"),
     ("uk_stage_hmrc_spi_income_spine_identity", "minimum_identity_rows"),
-    ("uk_stage_pension_credit_take_up", "minimum_entitled_units"),
     ("uk_stage_child_benefit_take_up", "minimum_eligible_family_units"),
     ("uk_stage_cgt_incidence_anchor_composition", "minimum_pair_count"),
 )
@@ -511,9 +512,8 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
         where=(
             "the stage gates' floors of one: the SPI support channel's "
             "minimum_spi_households, the SPI income spine's minimum_identity_rows, "
-            "Pension Credit's minimum_entitled_units, Child Benefit's "
-            "minimum_eligible_family_units and the CGT incidence anchor's "
-            "minimum_pair_count (stage_health)"
+            "Child Benefit's minimum_eligible_family_units and the CGT incidence "
+            "anchor's minimum_pair_count (stage_health)"
         ),
         read=lambda: _declared_values(_FLOORS_OF_ONE),
         value=frozenset((gate, key, 1) for gate, key in _FLOORS_OF_ONE),
@@ -525,6 +525,32 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "clones can only meet a floor of one more easily"
         ),
         gate_parameters=frozenset(_FLOORS_OF_ONE),
+    ),
+    KSensitiveConstant(
+        name="Pension Credit entitled units",
+        where=(
+            "the Pension Credit take-up gate's minimum_entitled_units "
+            "(uk_stage_pension_credit_take_up, stage_health), against each "
+            "band's entitled_units of pension_credit_take_up's receipt"
+        ),
+        read=lambda: _declared_values(
+            (("uk_stage_pension_credit_take_up", "minimum_entitled_units"),)
+        ),
+        value=frozenset(
+            {("uk_stage_pension_credit_take_up", "minimum_entitled_units", 1)}
+        ),
+        counts="source count",
+        treatment="clone 0",
+        reason=(
+            "asks only that each band's entitled population is not empty; the "
+            "receipt prints the band's distinct source households among "
+            "geographic clone 0's rows, the count a one-clone spine gives, and "
+            "the check holds the lowest count the printed one stands for to "
+            "the floor (microcosm#1815)"
+        ),
+        gate_parameters=frozenset(
+            {("uk_stage_pension_credit_take_up", "minimum_entitled_units")}
+        ),
     ),
     KSensitiveConstant(
         name="published cell floors",
@@ -1002,6 +1028,21 @@ def test_the_scaled_and_clone_zero_treatments_are_the_codes() -> None:
         '"eligible_child_rows": int((of_age & counted).sum())',
     )
     assert not _source_names(stage_health._child_benefit_take_up_gate, "clone_count")
+    # The Pension Credit receipt prints each band's entitled units through
+    # the receipts' cells, distinct source households among geographic clone
+    # 0's rows (microcosm#1815), and its check reads the printed count's
+    # lowest bound against its declared floor as it stands.
+    assert _source_names(
+        pension_credit_take_up.assign_component_take_up,
+        '"entitled_units": cells.count(solve)',
+    )
+    assert _source_names(receipt_counts.ReceiptCells.count, "& self.counted")
+    assert _source_names(
+        stage_health._pension_credit_take_up_gate,
+        "_count_bounds(units)",
+        "UK_COUNTED_AMONG_CLONE_ZERO",
+    )
+    assert not _source_names(stage_health._pension_credit_take_up_gate, "clone_count")
     # The SPI transport's uniformity receipt reads geographic clone 0's
     # recipients, and its groups the statistical floor of those rows beside
     # the disclosure floor of their source households (microcosm#931).

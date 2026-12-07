@@ -19,6 +19,7 @@ from microcosm.build.uk_runtime.float_tolerance import UK_FLOAT_RELATIVE_TOLERAN
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.receipt_counts import (
     UK_BELOW_TEN_BAND,
+    UK_COUNTED_AMONG_CLONE_ZERO,
     UK_DISCLOSURE_FLOOR,
     UK_WITHHELD,
 )
@@ -1328,11 +1329,24 @@ def _child_benefit_copy_report_failures(
     if minimum < 1 or not isinstance(cells, list) or not cells:
         failures.append(f"{stage}: the copy report receipt carries no cells.")
         cells = []
+    if receipt.get("counted_among") != UK_COUNTED_AMONG_CLONE_ZERO:
+        failures.append(
+            f"{stage}: the copy report does not count its units among geographic "
+            "clone 0's."
+        )
     short = 0
     for row in cells:
         row = _mapping(row, label=f"{stage}.copy_reports.cells[]")
+        # The receipt prints a cell's support as a band (microcosm#1815): the
+        # cell is short unless the lowest count its band stands for meets the
+        # minimum.
         support = row.get("frs_source_households")
-        if not isinstance(support, int) or support < minimum:
+        if (
+            support is None
+            or isinstance(support, bool)
+            or (isinstance(support, str) and support not in _SUPPORT_BAND_BOUNDS)
+            or _count_bounds(support)[0] < minimum
+        ):
             short += 1
     if short:
         failures.append(
@@ -1571,6 +1585,12 @@ def _pension_credit_take_up_gate(
     least the rate there. DWP's rates cover Great Britain, so each band is
     measured there, and a receipt measured over any other scope fails
     (uk-data#510).
+
+    The receipt counts each band's entitled units in distinct source
+    households among geographic clone 0's units and prints the count rounded
+    or as a band (microcosm#1815), so the floor is held on the lowest count
+    the printed one stands for. A receipt that counts another way fails, and
+    so does a band whose realized take-up the receipt withholds.
     """
 
     check = "pension_credit_take_up"
@@ -1585,11 +1605,16 @@ def _pension_credit_take_up_gate(
     if not isinstance(bands, list) or not bands:
         failures.append(f"{stage}: the receipt carries no take-up bands.")
         bands = []
+    if evidence.get("counted_among") != UK_COUNTED_AMONG_CLONE_ZERO:
+        failures.append(
+            f"{stage}: the receipt does not count its units among geographic clone 0's."
+        )
     for band in bands:
         band = _mapping(band, label=f"{stage}.bands[]")
         name = str(band.get("band"))
         rate = _finite_number(band.get("rate"), label=f"{stage}.{name}.rate")
-        units = int(band.get("entitled_units", 0))
+        units = band.get("entitled_units", 0)
+        lowest_units, _ = _count_bounds(units)
         realized = band.get("realized_take_up")
         scope = band.get("scope")
         details[name] = {
@@ -1603,7 +1628,7 @@ def _pension_credit_take_up_gate(
                 f"{stage}: band {name} is measured over {scope!r}, not Great Britain."
             )
             continue
-        if units < minimum_units or realized is None:
+        if lowest_units < minimum_units or realized in (None, UK_WITHHELD):
             failures.append(f"{stage}: band {name} has {units} entitled units.")
             continue
         realized = _finite_number(realized, label=f"{stage}.{name}.realized_take_up")
@@ -5082,6 +5107,14 @@ def _high_value_home_support_gate(
     split moves no value, so nothing distributional is held here; a copy
     placed in another constituency reads its home there
     (microcosm#1815), which the copies' area gate holds.
+
+    The receipt prints its counts as every receipt after the clones does:
+    distinct source households among geographic clone 0's rows, rounded
+    (``receipt_counts.ReceiptCells``). A printed count still says whether a
+    cell is empty, so the gate holds that every region with owner
+    households selected some. The copies' count is held by the stage's own
+    measure of the split frame, the copy rows off the declared rule, which
+    must be zero.
     """
 
     check = "high_value_home_support"
@@ -5113,16 +5146,20 @@ def _high_value_home_support_gate(
             f"{stage}: household mass deviation {deviation} exceeds the effective "
             f"tolerance {effective_tolerance}."
         )
+    if evidence.get("counted_among") != UK_COUNTED_AMONG_CLONE_ZERO:
+        failures.append(
+            f"{stage}: the receipt does not say that it counts distinct source "
+            f"households among {UK_COUNTED_AMONG_CLONE_ZERO}."
+        )
     totals = _mapping(evidence.get("totals"), label=f"{stage}.totals")
     selected = totals.get("households_selected")
-    created = totals.get("copies_created")
-    for key, value in (("households_selected", selected), ("copies_created", created)):
-        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            raise ValueError(f"{stage}.totals.{key} must be a non-negative integer.")
-    if created != selected * (int(copies) - 1):
+    _printed_count_bounds(selected, label=f"{stage}.totals.households_selected")
+    off = totals.get("copy_rows_off_declared")
+    _printed_count_bounds(off, label=f"{stage}.totals.copy_rows_off_declared")
+    if off != 0:
         failures.append(
-            f"{stage}: {created} copies created for {selected} selected households "
-            f"at {int(copies)} copies each."
+            f"{stage}: the split frame's copy rows are off the declared "
+            f"{int(copies)} copies of each selected household."
         )
     rows = evidence.get("regions")
     if not isinstance(rows, list | tuple):
@@ -5132,25 +5169,26 @@ def _high_value_home_support_gate(
         if not isinstance(row, Mapping):
             failures.append(f"{stage}: region row is not an object.")
             continue
-        owners = row.get("owner_households")
-        chosen = row.get("households_selected")
-        if not isinstance(owners, int) or not isinstance(chosen, int):
-            raise ValueError(f"{stage}: region counts must be integers.")
-        if owners > 0:
+        lowest_owners, _ = _printed_count_bounds(
+            row.get("owner_households"), label=f"{stage}: region owner_households"
+        )
+        _, highest_chosen = _printed_count_bounds(
+            row.get("households_selected"),
+            label=f"{stage}: region households_selected",
+        )
+        if lowest_owners > 0:
             regions_with_owners += 1
-            if chosen < 1:
+            if highest_chosen < 1:
                 failures.append(
                     f"{stage}: region {row.get('region')!r} has owner households but "
                     "selected none into the stratum."
                 )
     if regions_with_owners == 0:
         failures.append(f"{stage}: no region carries owner households.")
-    # The shipped details round the survey counts to the nearest ten (the
-    # receipts rule of microcosm#1095); the exact counts stay in the stage
-    # receipt the checkpoint holds.
+    # The shipped details repeat the receipt's printed count, which is
+    # already rounded by the receipts' one rule.
     details = {
-        "households_selected_nearest_10": int(round(selected / 10.0)) * 10,
-        "copies_created_nearest_10": int(round(created / 10.0)) * 10,
+        "households_selected": selected,
         "mass_deviation": deviation,
         "regions_with_owners": regions_with_owners,
     }
@@ -5907,7 +5945,7 @@ def _area_home_values_gate(
     basis = ranking.get("rank_basis") if isinstance(ranking, Mapping) else None
     if basis != parameters["rank_basis"]:
         failures.append(f"{stage}: {check}: the ranking basis is not the declared one.")
-    if block.get("counted_among") != "clone_0":
+    if block.get("counted_among") != UK_COUNTED_AMONG_CLONE_ZERO:
         failures.append(
             f"{stage}: {check}: the receipt does not count its sources among "
             "geographic clone 0's rows."
@@ -6477,6 +6515,24 @@ _SUPPORT_BAND_BOUNDS = {
     "10-29": (10, 29),
     "30+": (30, math.inf),
 }
+
+
+def _printed_count_bounds(count: object, *, label: str) -> tuple[float, float]:
+    """The bounds of a count a receipt printed, refused if it printed none.
+
+    A printed count is a non-negative integer or one of the receipts' bands
+    (:func:`_count_bounds`); a missing value, a boolean, a float or another
+    text is refused by ``label``.
+    """
+
+    if (
+        isinstance(count, bool)
+        or not isinstance(count, int | str)
+        or (isinstance(count, str) and count not in _SUPPORT_BAND_BOUNDS)
+        or (isinstance(count, int) and count < 0)
+    ):
+        raise ValueError(f"{label} must be a printed count, not {count!r}.")
+    return _count_bounds(count)
 
 
 def _count_bounds(count: object) -> tuple[float, float]:

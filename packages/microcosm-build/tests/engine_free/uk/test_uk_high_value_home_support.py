@@ -27,6 +27,7 @@ from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
 from microcosm.frame import WeightKind
 from test_support.microcosm_build.uk_clone_first_frames import (
     assert_copy_ids_follow_lineage,
+    clone_first_frame,
 )
 from test_support.microcosm_build.uk_conditioned_support_fixtures import (
     toy_conditioned_support_payloads,
@@ -766,13 +767,98 @@ def test_evidence_matches_the_gate_and_the_committed_declaration() -> None:
         parameters=entry.parameters,
     )
     assert verdict.passed, verdict.failures
-    broken = {**evidence, "totals": {**evidence["totals"], "copies_created": 1}}
-    assert not uk_stage_health_gate(
-        evidence=broken,
-        stage=entry.parameters["stage"],
-        check=entry.parameters["check"],
-        parameters=entry.parameters,
+    assert verdict.details["households_selected"] == "<3"
+
+    def gate(changed):
+        return uk_stage_health_gate(
+            evidence=changed,
+            stage=entry.parameters["stage"],
+            check=entry.parameters["check"],
+            parameters=entry.parameters,
+        )
+
+    totals = evidence["totals"]
+    # Copy rows off the declared rule, a receipt that does not say where it
+    # counts, and a region with owners that selected none: each fails.
+    assert not gate(
+        {**evidence, "totals": {**totals, "copy_rows_off_declared": "<3"}}
     ).passed
+    assert not gate({**evidence, "counted_among": "all_clones"}).passed
+    (region,) = evidence["regions"]
+    assert not gate(
+        {**evidence, "regions": [{**region, "households_selected": 0}]}
+    ).passed
+    # A count the receipts' rule cannot print is refused, not read.
+    for unprintable in (None, True, 2.0, "2", -1):
+        with pytest.raises(ValueError, match="printed count"):
+            gate({**evidence, "totals": {**totals, "households_selected": unprintable}})
+
+
+def test_the_evidence_prints_its_cells_by_the_receipts_rule() -> None:
+    """38 owners at equal weight, the top two selected: the owner count is
+    rounded, and the two selected households print "<3", as does the mass
+    they alone carry. No exact row count is in the receipt or the repr."""
+
+    result = hv.split_high_value_support_households(_frame())
+    assert result.households_selected == 2 and result.copies_created == 2 * (
+        hv.HIGH_VALUE_SUPPORT_COPIES - 1
+    )
+    evidence = result.evidence()
+    assert evidence["counted_among"] == "clone_0"
+    assert evidence["totals"] == {
+        "owner_households": 40,
+        "households_selected": "<3",
+        "selected_mass": "<3",
+        "copy_rows_off_declared": 0,
+    }
+    assert evidence["regions"] == [
+        {
+            "region": "LONDON",
+            "owner_households": 40,
+            "owner_mass": 380.0,
+            "households_selected": "<3",
+            "selected_mass": "<3",
+        }
+    ]
+    for name in ("households_selected", "copies_created", "households_after"):
+        assert name not in repr(result).replace("'households_selected': '<3'", "")
+
+
+@pytest.mark.parametrize("clone_count", [2, 3, 5])
+def test_the_evidence_counts_the_same_at_every_clone_count(clone_count: int) -> None:
+    """The receipt counts distinct source households among clone 0's rows,
+    so K clones print the one-clone receipt: the counts are equal, and the
+    masses, summed over every clone at 1/K, are the one-clone masses."""
+
+    frame = _frame(400)
+    once = hv.split_high_value_support_households(frame).evidence()
+    cloned = hv.split_high_value_support_households(
+        clone_first_frame(frame, clone_count)
+    )
+    assert cloned.households_selected == clone_count * 20
+    evidence = cloned.evidence()
+    assert once["totals"]["households_selected"] == 20
+    for key in ("owner_households", "households_selected", "copy_rows_off_declared"):
+        assert evidence["totals"][key] == once["totals"][key]
+    assert evidence["totals"]["selected_mass"] == pytest.approx(
+        once["totals"]["selected_mass"]
+    )
+    (row,), (once_row,) = evidence["regions"], once["regions"]
+    assert {key: row[key] for key in ("owner_households", "households_selected")} == {
+        key: once_row[key] for key in ("owner_households", "households_selected")
+    }
+    assert row["owner_mass"] == pytest.approx(once_row["owner_mass"])
+    assert row["selected_mass"] == pytest.approx(once_row["selected_mass"])
+
+
+def test_copy_rows_off_the_declared_rule_are_counted() -> None:
+    off = hv._copy_rows_off_declared
+    kept = np.asarray([0, 0, 0, 1, 2, 1, 2])
+    assert off(kept, selected=2, copies=3) == 0
+    assert off(kept[:-1], selected=2, copies=3) == 1  # a copy is missing
+    assert off(np.append(kept, 1), selected=2, copies=3) == 1  # one too many
+    assert off(np.append(kept, 3), selected=2, copies=3) == 1  # past the last
+    assert off(np.zeros(4, dtype=np.int64), selected=0, copies=3) == 0
 
 
 def test_stage_manifest_restates_the_code_dictionary() -> None:

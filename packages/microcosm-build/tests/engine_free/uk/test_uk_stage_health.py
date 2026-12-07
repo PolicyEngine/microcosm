@@ -3065,9 +3065,13 @@ def test_pension_credit_take_up_checks_each_band_against_its_rate() -> None:
         "minimum_entitled_units": 1,
     }
 
-    def gate(*bands):
+    def gate(*bands, counted_among="clone_0"):
         return uk_stage_health_gate(
-            evidence={"stage": "pension_credit_take_up", "bands": list(bands)},
+            evidence={
+                "stage": "pension_credit_take_up",
+                "counted_among": counted_among,
+                "bands": list(bands),
+            },
             stage="pension_credit_take_up",
             check="pension_credit_take_up",
             parameters=parameters,
@@ -3084,6 +3088,14 @@ def test_pension_credit_take_up_checks_each_band_against_its_rate() -> None:
     assert not gate(band("guarantee_credit", 0.69, 0.50, exceed=True)).passed
     assert not gate(band("guarantee_credit", 0.69, None, units=0)).passed
     assert not gate().passed
+    # The receipt prints its counts rounded or as a band (microcosm#1815): the
+    # floor of one is held on the lowest count the printed one stands for.
+    for printed in ("<3", "3-9", 10, 1200):
+        assert _passed(gate(band("guarantee_credit", 0.69, 0.70, units=printed)))
+    # A band of one or two source households withholds its realized take-up.
+    assert not gate(band("guarantee_credit", 0.69, "<3", units="<3")).passed
+    # A receipt that counts rows over every clone is not this gate's receipt.
+    assert not gate(band("guarantee_credit", 0.69, 0.70), counted_among=None).passed
     # DWP's rates cover Great Britain: a band measured UK-wide fails even at
     # its rate (uk-data#510).
     assert not gate(band("guarantee_credit", 0.69, 0.69, scope="united_kingdom")).passed
@@ -3280,16 +3292,17 @@ def _child_benefit_age(value, published, realized, *, rows=1_000, clipped=False)
 def _child_benefit_copies(**changes):
     receipt = {
         "minimum_source_households": 30,
+        "counted_among": "clone_0",
         "cells": [
             {
                 "children": ["1"],
                 "income_bands": ["taper"],
-                "frs_source_households": 40,
+                "frs_source_households": "30+",
             },
             {
                 "children": ["2", "3+"],
                 "income_bands": ["taper"],
-                "frs_source_households": 31,
+                "frs_source_households": "30+",
             },
         ],
         "copy_rate_expected": 0.67,
@@ -3375,9 +3388,17 @@ def test_child_benefit_take_up_holds_claims_by_age_and_the_opt_out_share() -> No
     assert "did not keep FRS rows" in " ".join(
         gate(copy_reports=copies(frs_rows_unchanged=False)).failures
     )
-    short = copies()
-    short["cells"][1]["frs_source_households"] = None
-    assert "1 copy report cell(s)" in " ".join(gate(copy_reports=short).failures)
+    # A cell's support prints as a band (microcosm#1815): the cell is short
+    # unless the lowest count its band stands for meets the minimum.
+    for support in (None, "10-29", "3-9", "<3", 0, 29, "many", True):
+        short = copies()
+        short["cells"][1]["frs_source_households"] = support
+        assert "1 copy report cell(s)" in " ".join(gate(copy_reports=short).failures), (
+            support
+        )
+    assert "geographic clone 0" in " ".join(
+        gate(copy_reports=copies(counted_among=None)).failures
+    )
     assert "SPI copy families report" in " ".join(
         gate(copy_reports=copies(copy_rate_after=0.75)).failures
     )

@@ -206,6 +206,7 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
 )
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
     UK_DISCLOSURE_FLOOR,
     UK_WITHHELD,
     distinct_carriers,
@@ -1339,7 +1340,7 @@ class UKRFDRResult:
         return {
             "stage": RFDR_STAGE_NAME,
             "clone_count": int(self.clone_count),
-            "counted_among": "clone_0",
+            "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
             "flagged_source_households": {
                 system: rounded_count(count)
                 for system, count in self.flagged_by_system.items()
@@ -1806,7 +1807,7 @@ class UKSPICopyAreasResult:
         return {
             "stage": SPI_COPY_AREAS_STAGE_NAME,
             "clone_count": int(self.clone_count),
-            "counted_among": "clone_0",
+            "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
             "copy_source_households": {
                 kind: _copy_sources_by_system(counts)
                 for kind, counts in self.by_kind.items()
@@ -2289,7 +2290,7 @@ class UKHighValueCopyAreasResult:
         draw = _brma_draw_parameters()
         return {
             "clone_count": int(self.clone_count),
-            "counted_among": "clone_0",
+            "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
             "copy_source_households": _copy_sources_by_system(self.by_system),
             "levels": list(_HIGH_VALUE_COPY_LEVELS),
             "seed": int(self.seed),

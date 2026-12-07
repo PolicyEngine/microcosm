@@ -49,6 +49,7 @@ from microcosm.build.uk_runtime.property_localisation import (
     owner_slice_uniforms,
 )
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
     distinct_count,
     rounded_count,
     source_household_ids,
@@ -357,7 +358,7 @@ class UKAreaHomeValues:
 
         return {
             "clone_count": int(self.clone_count),
-            "counted_among": "clone_0",
+            "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
             "sources_rewritten_by_region": {
                 region: rounded_count(count)
                 for region, count in sorted(self.sources_rewritten_by_region.items())

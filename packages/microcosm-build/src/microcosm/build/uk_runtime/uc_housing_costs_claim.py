@@ -73,6 +73,7 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
 )
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
     UK_DISCLOSURE_FLOOR,
     distinct_count,
     record_clone_zero_rows,
@@ -304,7 +305,7 @@ def assign_uc_housing_costs_claim(
     receipt: dict[str, object] = {
         "rule": UC_HOUSING_COSTS_CLAIM_RULE,
         "scope": UC_HOUSING_COSTS_CLAIM_SCOPE,
-        "counted_among": "clone_0",
+        "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
         "linked_claims": units(linked),
         "linked_claims_support": support_band(distinct_count(sources, linked, weights)),
         "linked": {
