@@ -169,6 +169,7 @@ from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
     BatchSize,
+    HouseholdLimit,
     InvocationPlans,
     SampleSize,
     invocation_plans,
@@ -9435,19 +9436,45 @@ def _checkpoint_sample(checkpoint_dir: Path) -> tuple[bool, SampleSize | None]:
         return False, None
 
 
+def _staging_household_cap(args: argparse.Namespace) -> int | None:
+    """The household cap the staging file was built with
+    (``tools/build_us_acs_multispine_base.py --max-households``), as its
+    summary's ``orchestration.max_households`` records it.
+
+    ``None`` for an uncapped staging file, and for a summary that is missing,
+    unreadable or records no cap: package refuses those
+    (:func:`_require_uncapped_staging`), but materialize, calibrate, qa and
+    finalize run on them, and what they read is not known here.
+    """
+    try:
+        summary = _load_json(_staging_summary_path(args))
+    except (OSError, ValueError):
+        return None
+    orchestration = summary.get("orchestration") if isinstance(summary, dict) else None
+    cap = (
+        orchestration.get("max_households") if isinstance(orchestration, dict) else None
+    )
+    if isinstance(cap, bool) or not isinstance(cap, int):
+        return None
+    return cap
+
+
 def _local_resource_plan(
     args: argparse.Namespace, budget: host_resources.ResourceBudget
 ) -> dict[str, object]:
     """This invocation's resource plan (tracker task 1.8 · 4). A run at a
-    reduced size records its fraction, so the per-stage cost model keeps its
-    figures apart from full-size runs' (tracker task 2.6 · 1):
+    reduced size records it, so the per-stage cost model keeps its figures
+    apart from full-size runs' (tracker task 2.6 · 1):
 
     - a run that materializes draws at its own ``--sample-fraction``, and how
       many households that is is not known until materialize draws them;
     - a run of later stages only (calibrate, qa, finalize, package) works on
       the households an earlier materialize drew, so it records the fraction
       and households its checkpoint's run identity records, whatever its own
-      ``--sample-fraction`` says.
+      ``--sample-fraction`` says;
+    - a run on a staging file built with ``--max-households`` records that
+      cap, which its staging summary holds, whatever its stages: every stage
+      works on households drawn from that file.
     """
     sample: SampleSize | None
     known = False
@@ -9458,11 +9485,15 @@ def _local_resource_plan(
         sample = (
             None if fraction is None or fraction >= 1 else SampleSize(fraction=fraction)
         )
+    cap = _staging_household_cap(args)
     return resource_plan(
         budget,
         options=args,
         batch_size=BatchSize("--hh-chunk", args.hh_chunk),
         sample=sample,
+        household_limit=(
+            None if cap is None else HouseholdLimit("staging --max-households", cap)
+        ),
     )
 
 

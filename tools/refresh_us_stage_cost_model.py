@@ -31,10 +31,12 @@ only while no run the model holds started after it, or when it is named with
 ``--run-id``.
 
 Exit codes: 0 when the model was refreshed (or a dry run printed what would
-change), 1 when the collector refused a request, answered with a redirect,
-could not be reached or closed the connection, or a run file could not be
-read, 2 for a usage error (no collector address, no read token, or a model
-file that is not a model).
+change); 1 when the collector refused a request, answered with a redirect,
+could not be reached or closed the connection, a request could not be sent,
+or a run file could not be read; 2 for a usage error, before any request: no
+collector address, or one that is not an http:// or https:// address naming
+a host; no read token, or one holding a character other than visible ASCII;
+or a model file that is not a model.
 """
 
 from __future__ import annotations
@@ -85,7 +87,7 @@ class _RefreshError(Exception):
 
 
 class _UsageError(Exception):
-    """The collector's address or read token is missing."""
+    """The collector's address or read token is missing or malformed."""
 
 
 class _NoRedirects(HTTPRedirectHandler):
@@ -234,6 +236,25 @@ class _Collector:
         return self.get(f"/v2/runs/{quote(run_id, safe='')}")
 
 
+def _names_a_host(url: str) -> bool:
+    """Whether ``url`` is an http:// or https:// address that names a host,
+    and a port number if it gives a port.
+
+    Python's HTTP client connects to an empty host name, which resolves to
+    this machine, so an address without one would send the read token there.
+    """
+    try:
+        parts = urlsplit(url)
+        # Reading the port raises ValueError for one that is not a number.
+        return (
+            parts.scheme in ("http", "https")
+            and bool(parts.hostname)
+            and parts.port != 0
+        )
+    except ValueError:
+        return False
+
+
 def _collector(args: argparse.Namespace) -> _Collector:
     url = args.collector_url or os.environ.get(URL_VARIABLE, "")
     if not url:
@@ -241,24 +262,26 @@ def _collector(args: argparse.Namespace) -> _Collector:
             f"give --collector-url or set {URL_VARIABLE} to read the collector, "
             "or pass --run-file"
         )
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+    if not _names_a_host(url):
         raise _UsageError(
             f"the collector's address (--collector-url or {URL_VARIABLE}) starts "
-            "with http:// or https:// and names a host"
+            "with http:// or https:// and names a host, with a port number if "
+            "it gives a port"
         )
     token = os.environ.get(TOKEN_VARIABLE, "")
     if not token:
         raise _UsageError(
             f"set {TOKEN_VARIABLE} to the collector's read token to read the collector"
         )
-    if any(character.isspace() or not character.isprintable() for character in token):
-        # Python's HTTP client refuses such a header in a message that holds
-        # its value; the token is never printed.
+    if not all("!" <= character <= "~" for character in token):
+        # A token is visible ASCII. Python's HTTP client refuses white space
+        # or a control character in a header with a message that holds the
+        # value, and cannot send a character outside Latin-1; the token is
+        # never printed.
         raise _UsageError(
-            f"{TOKEN_VARIABLE} holds white space or a control character, often "
-            "a line break copied with the token; set it to the token alone "
-            "(its value is not printed)"
+            f"{TOKEN_VARIABLE} holds white space, a control character or a "
+            "character outside ASCII, often a line break copied with the "
+            "token; set it to the token alone (its value is not printed)"
         )
     return _Collector(url, token)
 

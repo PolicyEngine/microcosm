@@ -157,7 +157,9 @@ class HouseholdLimit:
     smaller it is.
 
     Attributes:
-        option: The option that set the cap, such as ``--max-households``.
+        option: The option that set the cap, such as
+            ``--asec-max-households``. A cap an input file was built with
+            names that input first, as in ``staging --max-households``.
         households: The value it was given. The plan records the value as
             given, so it never stops a build; the command checks it.
     """

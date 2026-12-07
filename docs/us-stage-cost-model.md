@@ -148,11 +148,24 @@ targets only, in smaller batches).
 
 A smoke run capped at a number of households records the cap in its plan
 (`household_limit`): the base's `--asec-max-households` and the ACS staging
-command's `--max-households`. Such a run is skipped: its figures are not a
-full build's, and no fraction says how much smaller it is. A capped run from
-before this change records no cap and cannot be told apart. None of the
-seed's runs looks capped: both base runs peaked at 22.3 GiB, as the base the
-release was built from did, and the two ACS staging runs at 48 and 57 GiB.
+command's `--max-households`. The local-area release records the cap its
+staging file was built with, which the staging summary holds
+(`orchestration.max_households`), as `staging --max-households`: every one of
+its stages works on households drawn from that file, and only package
+refuses a capped one. Such a run is skipped: its figures are not a full
+build's, and no fraction says how much smaller it is.
+
+Two capped runs are not detected, and count as full-size:
+
+- a capped run from before this change, which records no cap;
+- a national release on a base built with `--asec-max-households`. The base
+  H5 does not record the cap; only the base command's run configuration
+  does, and the release reads only the H5. Recording it in the H5 would
+  change the base's bytes.
+
+None of the seed's runs looks capped: both base runs peaked at 22.3 GiB, as
+the base the release was built from did, and the two ACS staging runs at 48
+and 57 GiB.
 
 ## What the packaged model holds
 
@@ -220,13 +233,15 @@ Exit codes:
 
 - 0: refreshed, or a dry run printed what would change.
 - 1: the collector refused a request or answered with a redirect (its HTTP
-  status is printed), could not be reached, or closed the connection; or a
-  run file could not be read. The model is unchanged. The tool never follows
-  a redirect, so the read token goes only to the collector's address.
-- 2: no collector address or one that is not `http://` or `https://`, no read
-  token or one holding white space (such as a line break copied with it), or
-  a model file that is not a model. Nothing is requested, and the token is
-  not printed.
+  status is printed), could not be reached, or closed the connection; a
+  request could not be sent; or a run file could not be read. The model is
+  unchanged. The tool never follows a redirect, so the read token goes only
+  to the collector's address.
+- 2: no collector address, or one that is not an `http://` or `https://`
+  address naming a host (with a port number, if it gives a port); no read
+  token, or one holding a character other than visible ASCII (such as a line
+  break copied with it); or a model file that is not a model. Nothing is
+  requested, and the token is not printed.
 
 ## Reading it from code
 
