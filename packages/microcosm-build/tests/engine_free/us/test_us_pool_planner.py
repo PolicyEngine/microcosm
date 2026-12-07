@@ -396,7 +396,10 @@ def test_a_stage_whose_parent_and_one_worker_do_not_fit_is_refused() -> None:
         assert "GiB, measured" not in message
         assert "20.00 GiB" in message and "18.00 GiB" in message
         assert SETTING in message and SERIAL in message
-        assert "--memory-budget" in message
+        # Neither command that plans takes --memory-budget; every command
+        # reads the variable (review round 3).
+        assert "MICROCOSM_MEMORY_BUDGET" in message
+        assert "--memory-budget" not in message
     assert _plan(27 * GIB, 8, model=model).workers == 1
     # A count or serial runs anyway (tracker decision 1.4 · 6, part 3); the
     # plan says its peak is above the budget.
@@ -611,9 +614,23 @@ def test_a_stage_the_model_has_no_entry_for_plans_with_its_interim_figures() -> 
             INTERIM,
             INTERIM,
         )
-        assert "no entry" in plan.worker_peak.reason
+        # Each reason names the batch band the model was searched for
+        # (review round 3).
+        for peak in (plan.parent_peak, plan.worker_peak):
+            assert "no entry" in peak.reason
+            assert f"batches {batch_band(size)}" in peak.reason
         # 96 GiB less this process's 2 GiB: two workers of 40 or 44 GiB.
         assert plan.workers == 2
+    sample = plan_pooled_stage(
+        OTHER_STAGE,
+        budget=budget,
+        model=model,
+        environment={},
+        maximum_batch_size=2_000,
+        sample_fraction=0.05,
+    )
+    assert "sample 0.05 batches up_to_2000" in sample.worker_peak.reason
+    assert "nor at full size" in sample.worker_peak.reason
     for value in ("1", SERIAL):
         try:
             named = plan_pooled_stage(
