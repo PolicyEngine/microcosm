@@ -5,9 +5,10 @@ at one rate per state, so a unit with $40,000 in the bank is picked as readily a
 one with $100. Survey receipt says otherwise. In the 2023 SIPP, among
 households in the states whose broad-based categorical eligibility has no asset
 test (where the gradient is take-up, not the resource limit), receipt falls
-steeply with liquid assets within every income band: below 100% of poverty, 70%
-of households under $250 report SNAP against 21% at $3,000 to $10,000 and 10%
-at $50,000 or more.
+steeply with liquid assets within every income band: below 100% of poverty, 68%
+of households under $250 report SNAP against 19% at $3,000 to $10,000 and 9%
+at $50,000 or more (weighted, with this module's household and state
+definitions).
 
 This module measures that gradient from the build's own SIPP December rows and
 turns it into a relative propensity for each liquid-asset band. The take-up
@@ -36,7 +37,12 @@ Measurement:
 
 Receiver: an SPM unit takes its household's liquid assets, the sum of the
 members' ``bank_account_assets + stock_assets + bond_assets`` that the
-``scf_wealth`` stage imputed, matching the SIPP household measure.
+``scf_wealth`` stage imputed. That household grain matches the SCF half of the
+draw and the fix microcosm#1215 proposes. In households that take the SIPP
+draw it doesn't match the SIPP measure yet: ``scf_wealth`` draws one SIPP
+person's own ``TVAL_*`` and puts it on one member (#1215), so those households
+carry one person's assets, which can sit in a lower band than the SIPP
+household's, and get that band's factor. That holds until #1215 lands.
 """
 
 from __future__ import annotations
