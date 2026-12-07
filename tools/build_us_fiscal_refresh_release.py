@@ -3405,6 +3405,14 @@ def _sample_supported_targets(
             "column, so a sample build cannot count the source households that "
             "support each state target."
         )
+    if not np.array_equal(
+        target_rows.household_ids, household["household_id"].to_numpy()
+    ):
+        raise ValueError(
+            "The stored target rows list the households in another household "
+            "order than the materialized household table, so a sample build "
+            "cannot count the source households that support each state target."
+        )
     source_ids = household[source_id_column].to_numpy()
     kept: list[TargetSpec] = []
     dropped: list[dict[str, object]] = []
@@ -3415,7 +3423,12 @@ def _sample_supported_targets(
             continue
         state_targets += 1
         held = np.ones(len(household), dtype=bool)
-        if spec.measure is not None:
+        if isinstance(spec.measure, str) and spec.measure in target_rows:
+            positions, values = target_rows.row(spec.measure)
+            in_row = np.zeros(len(household), dtype=bool)
+            in_row[positions[np.isfinite(values) & (values != 0.0)]] = True
+            held &= in_row
+        elif spec.measure is not None:
             measure = household[spec.measure].to_numpy(dtype=np.float64)
             held &= np.isfinite(measure) & (measure != 0.0)
         if spec.filter is not None:
@@ -9738,7 +9751,12 @@ def _target_rows_for_registry(
     :func:`~microcosm.build.us_runtime.target_rows.target_rows_from_household_columns`.
     """
 
-    return target_rows_from_household_columns(target_frame.table("household"), ())
+    measures = tuple(
+        dict.fromkeys(
+            spec.measure for spec in registry.specs if isinstance(spec.measure, str)
+        )
+    )
+    return target_rows_from_household_columns(target_frame.table("household"), measures)
 
 
 def _stored_target_rows(target_rows: TargetRows) -> StoredTargetRows:
@@ -21758,6 +21776,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         ladder_outcome = calibrate_exact_k_ladder(
             target_frame,
             registry.to_target_set(),
+            target_rows=_stored_target_rows(target_rows),
             k=args.exact_k,
             pi_hi=args.exact_k_pi_hi,
             seed=args.seed,
@@ -21835,6 +21854,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate(
             target_frame,
             registry.to_target_set(),
+            target_rows=_stored_target_rows(target_rows),
             epochs=args.epochs,
             learning_rate=args.learning_rate,
             max_weight_ratio=args.max_weight_ratio,
@@ -21861,6 +21881,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate_l0_refit(
             target_frame,
             registry.to_target_set(),
+            target_rows=_stored_target_rows(target_rows),
             epochs=args.epochs,
             refit_epochs=args.epochs,
             learning_rate=args.learning_rate,
@@ -21903,8 +21924,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # dense result, an L0 selection) shares the target tables' memory with it,
     # so the tables are freed only once both references are gone: drop the
     # input now, and replace those result frames after building the clean
-    # export from base_frame and the calibrated weights below.
-    del target_frame
+    # export from base_frame and the calibrated weights below. The stored
+    # target rows go too; when a constraint matrix is the stored matrix itself
+    # (a dense calibration that reads every stored row in order),
+    # without_constraint_matrix below drops the last reference.
+    del target_frame, target_rows
     if telemetry is not None:
         telemetry.stage(
             "take_up_final_diagnostics",
