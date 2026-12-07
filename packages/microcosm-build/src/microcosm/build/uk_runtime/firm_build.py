@@ -149,6 +149,10 @@ from microcosm.build.uk_runtime.firm_rules import (
     data_years_for_vintage,
     rule_period_for_vintage,
 )
+from microcosm.build.uk_runtime.firm_sut_ratio import (
+    read_uk_firm_sut_source,
+    uk_firm_sut_input_ratio_fit,
+)
 from microcosm.build.uk_runtime.firm_table import (
     UK_FIRM_EA_RULE_CLAIMS_COLUMN,
     UK_FIRM_ENGLISH_REGION_CODES,
@@ -292,6 +296,8 @@ def build_uk_firm_dataset(
     bpe_turnover: bool = False,
     bpe_large_headcount: bool = False,
     rd_tax_credits_dir: str | Path | None = None,
+    sut_industry_dir: str | Path | None = None,
+    sut_input_ratio: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -342,7 +348,13 @@ def build_uk_firm_dataset(
     BPE 2025 Table 1's large rows. ``rd_tax_credits_dir``
     (``tests/fixtures/uk/firm_rd_tax_credits_2024_25``) adds the assumed
     ``firm_qualifying_rd_expenditure`` and ``firm_is_sme`` from HMRC R&D tax
-    credit statistics (``firm_rd_tax_credits.py``).
+    credit statistics (``firm_rd_tax_credits.py``). ``sut_input_ratio``
+    (needs ``sut_industry_dir``, ``tests/fixtures/uk/firm_sut_industry_2024``)
+    runs the generator with input ratios re-centred per SIC section on the
+    ONS Supply and Use Tables 2024 (``UKFirmGenerationConfig.sut_input_ratio``,
+    ``firm_sut_ratio.py``); the receipt records each section's shift, its
+    input ratio on the kept rows at base weights (before the solve) and at
+    solved weights, and the solved ratio's signed drift from its target.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -377,6 +389,8 @@ def build_uk_firm_dataset(
             )
     if pay_distribution_dir is not None and paybill_dir is None:
         raise ValueError("pay_distribution_dir needs paybill_dir.")
+    if sut_input_ratio != (sut_industry_dir is not None):
+        raise ValueError("sut_input_ratio and sut_industry_dir go together.")
     if vat_composition_dir is not None and consumption_dir is None:
         raise ValueError("vat_composition_dir needs consumption_dir.")
     if paybill_anchor_dir is not None and paybill_dir is None:
@@ -405,6 +419,10 @@ def build_uk_firm_dataset(
 
     recorder = _RecordingRules(rules)
     run_config = dataclasses.replace(config, firm_rules=recorder)
+    sut_source = None
+    if sut_input_ratio:
+        sut_source = read_uk_firm_sut_source(sut_industry_dir)
+        run_config = dataclasses.replace(run_config, sut_input_ratio=sut_source)
     if bpe_turnover:
         run_config = dataclasses.replace(
             run_config, bpe_turnover=read_uk_firm_bpe_source(bpe_dir)
@@ -859,6 +877,29 @@ def build_uk_firm_dataset(
                 (weight * table["firm_rateable_value"]).sum()
             ),
         }
+    if sut_source is not None:
+        receipt["inputs"]["sut_industry"] = dict(sut_source.sha256)
+        solved = result.firms
+        fit = uk_firm_sut_input_ratio_fit(
+            solved["annual_turnover_k"].to_numpy(np.float64),
+            solved["annual_input_k"].to_numpy(np.float64),
+            solved["firm_weight"].to_numpy(np.float64),
+            uk_firm_sic_sections(solved["sic_code"]),
+            sut_source,
+        )
+        base_fit = uk_firm_sut_input_ratio_fit(
+            solved["annual_turnover_k"].to_numpy(np.float64),
+            solved["annual_input_k"].to_numpy(np.float64),
+            solved["base_weight"].to_numpy(np.float64),
+            uk_firm_sic_sections(solved["sic_code"]),
+            sut_source,
+        ).set_index("section")["model_input_ratio"]
+        fit["base_weight_input_ratio"] = fit["section"].map(base_fit)
+        fit["signed_drift"] = fit["model_input_ratio"] - fit["target_input_ratio"]
+        receipt["uk_firm_sut_input_ratio"] = {
+            **dict(result.sut_input_ratio or {}),
+            "solved_fit": _records(fit),
+        }
     if consumption_source is not None:
         uk_firm_division_coicop_shares(consumption_source).to_csv(
             output / UK_FIRM_DIVISION_COICOP_SHARES_FILE, float_format="%.12g"
@@ -946,6 +987,12 @@ def _config_record(config: UKFirmGenerationConfig) -> dict[str, Any]:
         if item.name in _RULE_CONFIG_FIELDS:
             continue
         value = getattr(config, item.name)
+        if item.name == "sut_input_ratio":
+            # Opt-in: absent from the default receipt; the source's hashes
+            # stand for it.
+            if value is None:
+                continue
+            value = dict(value.sha256)
         if item.name == "bpe_turnover":
             # Opt-in: absent from the default receipt; the source's hashes
             # stand for it.

@@ -142,6 +142,23 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="remap 250+ headcount to BPE 2025 Table 1 large rows (needs --bpe-dir)",
     )
     parser.add_argument(
+        "--sut-industry-dir",
+        type=Path,
+        help=(
+            "directory holding the ONS Supply and Use Tables 2024 industry "
+            "accounts (tests/fixtures/uk/firm_sut_industry_2024); needs "
+            "--sut-input-ratio"
+        ),
+    )
+    parser.add_argument(
+        "--sut-input-ratio",
+        action="store_true",
+        help=(
+            "re-centre each SIC section's input ratio on the Supply and Use "
+            "Tables (needs --sut-industry-dir)"
+        ),
+    )
+    parser.add_argument(
         "--rd-tax-credits-dir",
         type=Path,
         help=(
@@ -239,6 +256,8 @@ def main(argv: list[str] | None = None) -> int:
         bpe_turnover=args.bpe_turnover,
         bpe_large_headcount=args.bpe_large_headcount,
         rd_tax_credits_dir=args.rd_tax_credits_dir,
+        sut_industry_dir=args.sut_industry_dir,
+        sut_input_ratio=args.sut_input_ratio,
     )
     receipt = built["receipt"]
     print(

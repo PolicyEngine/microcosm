@@ -64,7 +64,11 @@ from microcosm.build.uk_runtime.firm_rules import (
     align_rule_outputs,
     rule_period_for_vintage,
 )
-from microcosm.build.uk_runtime.firm_table import build_candidate_rules_table
+from microcosm.build.uk_runtime.firm_sut_ratio import sut_centred_input_ratios
+from microcosm.build.uk_runtime.firm_table import (
+    build_candidate_rules_table,
+    uk_firm_sic_sections,
+)
 from microcosm.build.uk_runtime.firm_universe import (
     HMRC_BAND_NAMES,
     assign_vat_scope_and_registration,
@@ -587,6 +591,14 @@ class UKFirmGenerationConfig:
     stream; on an unthinned build its draws are unchanged, while a thinned
     build stratifies on the new turnover and so keeps different rows.
 
+    ``sut_input_ratio`` (a ``firm_sut_ratio.UKFirmSUTSource``; ``None``, the
+    default, keeps the paper's ratio) re-centres each SIC section's input
+    ratio on the ONS Supply and Use Tables (``firm_sut_ratio.py``): the same
+    random draws, shifted per section so the section's turnover-weighted
+    input ratio equals its SUT target, with gross sales in trade. Thinning
+    and employment are unchanged; input costs, VAT liability and the solved
+    weights move.
+
     ``vat_threshold`` defaults to the ``data_vintage``'s threshold, resolved
     once at construction. ``dataclasses.replace(config, data_vintage=...)``
     therefore keeps the old vintage's threshold (it is passed back in as an
@@ -621,6 +633,7 @@ class UKFirmGenerationConfig:
     firm_rules: UKFirmRules | None = None
     large_employment_mean: float | None = None
     bpe_turnover: Any = None
+    sut_input_ratio: Any = None
 
     @classmethod
     def fast(cls, **overrides: Any) -> UKFirmGenerationConfig:
@@ -856,6 +869,7 @@ class UKFirmGenerationResult:
     target_diagnostics: pd.DataFrame
     config: UKFirmGenerationConfig
     bpe_turnover: Mapping[str, Any] | None = None
+    sut_input_ratio: Mapping[str, Any] | None = None
 
 
 def read_uk_firm_source_data(
@@ -1073,7 +1087,16 @@ def generate_uk_firm_population(
         frame_turnover, bpe_turnover = _bpe_open_band_tail(
             frame_sic, frame_turnover, data, hmrc_bands, cfg
         )
-    frame_input = generate_input_values(frame_turnover, frame_sic, cfg.device)
+    sut_input_ratio: dict[str, Any] | None = (
+        {} if cfg.sut_input_ratio is not None else None
+    )
+    frame_input = generate_input_values(
+        frame_turnover,
+        frame_sic,
+        cfg.device,
+        sut_input_ratio=cfg.sut_input_ratio,
+        record=sut_input_ratio,
+    )
     frame_base_weights = np.ones(len(frame_sic), dtype=np.float64)
     if cfg.thinned:
         keep_idx, frame_base_weights = stratified_thin(
@@ -1222,6 +1245,7 @@ def generate_uk_firm_population(
         target_diagnostics=diagnostics,
         config=cfg,
         bpe_turnover=bpe_turnover,
+        sut_input_ratio=sut_input_ratio,
     )
 
 
@@ -1324,12 +1348,20 @@ def generate_input_values(
     turnover_values: Tensor,
     sic_codes: Tensor,
     device: str = "cpu",
+    *,
+    sut_input_ratio: Any = None,
+    record: dict[str, Any] | None = None,
 ) -> Tensor:
     """Draw annual input expenditure in thousands of pounds.
 
     The input/output ratio is ``0.2 + Beta(4, 2) * 0.6`` (mean about 0.6)
     with sector shifts and noise, clamped to ``[0.1, 0.95]`` so value added is
     always strictly positive (microcosm#258, ported from the paper's #21).
+
+    With ``sut_input_ratio`` (a ``firm_sut_ratio.UKFirmSUTSource``) the same
+    draws are re-centred per SIC section on the Supply and Use Tables
+    (``firm_sut_ratio.sut_centred_input_ratios``), and ``record``, when
+    given, is filled with each section's shift and fit.
     """
 
     n_firms = len(turnover_values)
@@ -1350,11 +1382,26 @@ def generate_input_values(
     high_t = torch.tensor(high_mask, device=device)
     scaled = scaled + neg_t.float() * (torch.rand(n_firms, device=device) * 0.3)
     scaled = scaled - high_t.float() * (torch.rand(n_firms, device=device) * 0.2)
-    final_ratios = torch.clamp(
-        scaled + sector_noise,
-        INPUT_RATIO_LOWER,
-        INPUT_RATIO_UPPER,
-    )
+    if sut_input_ratio is None:
+        final_ratios = torch.clamp(
+            scaled + sector_noise,
+            INPUT_RATIO_LOWER,
+            INPUT_RATIO_UPPER,
+        )
+    else:
+        raw = (scaled + sector_noise).detach().cpu().numpy().astype(np.float64)
+        ratios, fit = sut_centred_input_ratios(
+            raw,
+            turnover_values.detach().cpu().numpy().astype(np.float64),
+            uk_firm_sic_sections(sic_np),
+            sut_input_ratio,
+        )
+        final_ratios = torch.tensor(
+            ratios, dtype=turnover_values.dtype, device=turnover_values.device
+        )
+        if record is not None:
+            record.update(sut_input_ratio.record())
+            record["sections"] = fit
     return torch.where(
         turnover_values > 0,
         turnover_values * final_ratios,
