@@ -418,8 +418,15 @@ SALT and real estate taxes deductions. They are two declared known gaps. The
 state rows of the charitable deduction came with the feed re-pin, and they
 are held out of the production national mode, so that this work adds no
 target that conflicts with another. The repair goes in the follow-up PR
-(ruled 1 Dec 2026). [US target nesting](us-target-nesting.md) ("Known gaps at
-the national level") has the numbers.
+(ruled 1 Dec 2026). [US target nesting](us-target-nesting.md) ("Three
+Schedule A items under Table 2.1") has the numbers.
+
+**Status, 7 Dec 2026, in the follow-up PR.** chronicle#461 brings the
+Historic Table 2 US row of the charitable deduction, and the feed is
+re-pinned to Chronicle `e24e290e`. The three quantities are six pairs of the
+pass under Table 2.1, after a concept check: Table 2.1 counts itemized
+returns, and a return universe now counts through the mask it implies. The
+two known gaps and the hold-out are retired.
 
 Two points to settle when the code is written:
 

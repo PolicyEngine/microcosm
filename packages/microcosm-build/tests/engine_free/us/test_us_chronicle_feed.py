@@ -34,8 +34,8 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
-_CHRONICLE_COMMIT = "13294b93baf9f18d347312827de2f95e8c14a62d"
-_FACTS_SHA256 = "2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c"
+_CHRONICLE_COMMIT = "e24e290e131a067b82c04b591c5d1378b341dcad"
+_FACTS_SHA256 = "266558149f6e36fb81b741a9fd0caa1b18808bc340c4b2831fefda517650bf82"
 _SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
@@ -58,7 +58,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 62268
+    assert pin.fact_row_count == 62290
     assert pin.facts_sha256 == _FACTS_SHA256
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256

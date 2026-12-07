@@ -1,6 +1,6 @@
 {
- "feed": "consumer_facts_us_13294b9.jsonl",
- "feed_sha256": "2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c",
+ "feed": "consumer_facts_us_e24e290.jsonl",
+ "feed_sha256": "266558149f6e36fb81b741a9fd0caa1b18808bc340c4b2831fefda517650bf82",
  "families": {
   "bea_nipa.business_current_transfer_receipts": 1,
   "bea_nipa.defined_contribution_actual_contributions": 1,
@@ -72,7 +72,7 @@
   "irs_soi.form_w2_401k_elective_deferrals": 1,
   "irs_soi.form_w2_designated_roth_401k_contributions": 1,
   "irs_soi.form_w2_social_security_tips": 3,
-  "irs_soi.historic_table_2": 8102,
+  "irs_soi.historic_table_2": 8124,
   "irs_soi.roth_ira_contributions": 2,
   "irs_soi.state_2022": 4,
   "irs_soi.table_1_1": 160,

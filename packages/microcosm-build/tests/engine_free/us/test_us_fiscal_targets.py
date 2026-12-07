@@ -1196,16 +1196,23 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     microcosm#1791) took it to 28,099 (full e630858e12b1) and 6,197
     (0bf9adfacd17): Table 1.2 gives the TY2023 national return count and
     adjusted gross income with the values of Table 1.1, so those two cells
-    keep one target each."""
+    keep one target each.
+
+    The re-pin to Chronicle e24e290e (microcosm#1760) took it to 28,095
+    (full c5fab741c9b2) and 6,295 (c4f3666efca6): three Schedule A items are
+    pairs of the national-to-state pass under Table 2.1, so the Historic Table
+    2 US rows of SALT and real estate taxes stop binding (four rows), and the
+    102 charitable state rows that a known gap held out bind again, at the
+    national level."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 28_099
+    assert len(registry.specs) == 28_095
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "e630858e12b1"
-    assert len(surface.specs) == 6_197
-    assert surface.version == "0bf9adfacd17"
+    assert TargetRegistry(full, country="us").version == "c5fab741c9b2"
+    assert len(surface.specs) == 6_295
+    assert surface.version == "c4f3666efca6"
     chip = [
         spec
         for spec in surface.specs
@@ -1408,9 +1415,12 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
     Before microcosm#1035 the capital_gains_gross return counts, one of the 63
     compared families, summed to 2.39x theirs. The re-pin to Chronicle
     13294b93 adds the QBI deduction's two families (Historic Table 2 US and
-    state rows), so 65 are compared. Some quantities still carry
-    both a stale HT2 US row and a newer Table 1.x row, a few percent apart, so
-    the bound is the larger of them."""
+    state rows), so 65 are compared. Since the re-pin to Chronicle e24e290e
+    (microcosm#1760) a universe counts only through its mask, so the state
+    families of the charitable deduction, SALT and real estate taxes are
+    compared with Table 2.1, their national control: 67. Some quantities
+    still carry two national rows a few percent apart, so the bound is the
+    larger of them."""
     _, surface, _ = pinned_feed_national_state_surface
     quantity = _soi_quantity
 
@@ -1424,7 +1434,7 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
         else:
             national.setdefault(quantity(spec), []).append(spec.value)
     compared = {key: total for key, total in states.items() if key in national}
-    assert len(compared) == 65
+    assert len(compared) == 67
     assert {
         key[:2]: total / max(national[key])
         for key, total in compared.items()
@@ -1441,7 +1451,9 @@ def _soi_quantity(spec) -> tuple[object, ...]:
         metadata.get("agi_lower_bound"),
         metadata.get("agi_upper_bound"),
         metadata.get("filing_status"),
-        metadata.get("soi_return_universe", "all_returns"),
+        # The return universe counts only through the mask it implies
+        # (microcosm#1760): Table 2.1's itemized returns and a Schedule A item
+        # over all returns both carry itemized_only, so they are compared.
         metadata.get("itemized_only"),
         tuple(
             sorted(
@@ -1539,11 +1551,13 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
     every compared family above 0.85 of its national target on this feed
     (lowest: the taxable Social Security amount, 0.881), so a family below
     that has lost rows or reads another concept; each compared family must
-    also keep its district rows. 37 of the 50 families have a national
+    also keep its district rows. 39 of the 50 families have a national
     comparator on this surface; the rest are compared under other keys or not
     at all. Since the re-pin to Chronicle 13294b93 the file has no state or US
     rows of its own (chronicle#451), and its newly read measures are deferred
-    (microcosm#1760)."""
+    (microcosm#1760). Since the re-pin to e24e290e a universe counts through
+    the mask it implies, so the charitable deduction compares with its Table
+    2.1 row (itemized returns), as the state-sum test below does."""
     registry, _, _ = pinned_feed_national_state_surface
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
@@ -1560,7 +1574,7 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
         elif level == "country":
             national.setdefault(_soi_quantity(spec), []).append(spec.value)
     compared = {key: sums for key, sums in district_file.items() if key in national}
-    assert (len(district_file), len(compared)) == (50, 37)
+    assert (len(district_file), len(compared)) == (50, 39)
     assert {level for sums in district_file.values() for level in sums} == {
         "congressional_district"
     }

@@ -21289,79 +21289,13 @@ def test_national_state_surface_drops_every_cd_classified_target() -> None:
     }
 
 
-def test_national_state_surface_holds_out_the_rows_of_a_known_gap() -> None:
-    """A row that a known gap of us/cross_grain_declarations.json holds out of
-    the national solve leaves ``national_state``, and the receipt counts it
-    apart from the district rows. ``full`` keeps it."""
-
-    builder = _load_builder_module()
-
-    def soi_total(name: str, record_set: str, measure: str, **metadata):
-        spec = _surface_spec(
-            name,
-            ledger_layout_record_set_id=record_set,
-            source_measure_id=measure,
-            filing_status="All",
-            agi_lower_bound="-inf",
-            agi_upper_bound="inf",
-            **metadata,
-        )
-        return replace(spec, family="irs_soi")
-
-    state_broad = "irs_soi.ty2022.historic_table_2.state_broad.ca"
-    held = soi_total(
-        "ca_charitable",
-        state_broad,
-        "charitable_amount",
-        ledger_geography_level="state",
-        state_fips="06",
-    )
-    specs = (
-        _surface_spec("us_income_tax", ledger_geography_level="us"),
-        held,
-        # Another measure of the same file, and the national row of the same
-        # measure in another table: both bind.
-        soi_total(
-            "ca_agi",
-            state_broad,
-            "adjusted_gross_income",
-            ledger_geography_level="state",
-            state_fips="06",
-        ),
-        soi_total(
-            "us_charitable",
-            "irs_soi.ty2023.table_2_1.itemized_all_returns",
-            "charitable_amount",
-            ledger_geography_level="country",
-        ),
-        _surface_spec(
-            "cd_0601_agi",
-            ledger_geography_level="congressional_district",
-            congressional_district_geoid="0601",
-        ),
-    )
-
-    kept, receipt = builder._select_target_surface(specs, "national_state")
-
-    assert [spec.name for spec in kept] == ["us_income_tax", "ca_agi", "us_charitable"]
-    assert receipt == {
-        "mode": "national_state",
-        "compiled_targets": 5,
-        "calibrated_targets": 3,
-        "dropped_congressional_district_targets": 1,
-        "held_out_known_gap_targets": 1,
-    }
-    full, full_receipt = builder._select_target_surface(specs, "full")
-    assert full == specs and "held_out_known_gap_targets" not in full_receipt
-
-
 def test_national_state_surface_refuses_a_drop_that_no_exclusion_names(
     monkeypatch,
 ) -> None:
     """The receipt counts each dropped row under the exclusion that names it.
-    A selection that drops a row that neither exclusion names, as a clause
+    A selection that drops a row that the exclusion does not name, as a clause
     added to the mode later could, is refused instead of being counted as a
-    held-out row."""
+    district row."""
 
     from types import SimpleNamespace
 
@@ -21386,7 +21320,7 @@ def test_national_state_surface_refuses_a_drop_that_no_exclusion_names(
         )
 
     monkeypatch.setattr(target_sets, "select_target_set", drops_the_state_row_too)
-    with pytest.raises(ValueError, match="dropped 1 target.s. that neither"):
+    with pytest.raises(ValueError, match="dropped 1 target.s. that its exclusion"):
         builder._select_target_surface(specs, "national_state")
 
 

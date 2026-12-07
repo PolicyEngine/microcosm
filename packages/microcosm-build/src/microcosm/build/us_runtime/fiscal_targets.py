@@ -44,7 +44,6 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
 from microcosm.build.us_runtime.cross_grain_declarations import (
     NationalSoiNesting,
     NationalSoiPair,
-    us_national_hold_outs,
     us_national_soi_nesting,
 )
 from microcosm.build.us_runtime.fiscal_target_registers import (
@@ -108,7 +107,6 @@ __all__ = [
     "SimpleTaxExpenditureReform",
     "compile_us_fiscal_target_registry",
     "us_fiscal_target_exclusion_receipt",
-    "us_target_is_held_out_known_gap",
 ]
 
 TaxExpenditureReformKind = Literal["neutralize_variable"]
@@ -218,6 +216,18 @@ _SOI_ITEMIZED_ONLY_VARIABLES = frozenset(
         "salt_deduction",
     }
 )
+#: The mask that each SOI table universe implies on the ``irs_soi`` slice. A
+#: universe is read only through its mask: where the mask is set on a row
+#: (:func:`_soi_reference_from_fact`) and where a row is a total of its
+#: quantity (:func:`_soi_all_returns_total_key`). A Table 2.1 row over
+#: itemized returns and a Historic Table 2 row over all returns of a
+#: Schedule A item both carry ``itemized_only``, so they bind one quantity.
+#: A universe that is not here (returns excluding dependents) implies a mask
+#: the slice cannot apply, so its rows total nothing (microcosm#1760).
+_SOI_UNIVERSE_MASKS: Mapping[str, Mapping[str, str]] = {
+    "all_returns": {},
+    "itemized_returns": {"itemized_only": "true"},
+}
 
 
 #: Declared in ``us/fiscal_target_registers.json`` (``direct_targets``), with the notes on its entries.
@@ -536,24 +546,20 @@ def compile_us_fiscal_target_registry(
     )
 
 
-def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool, bool]:
+def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool]:
     """Which solve filters of the declared US target sets drop a target.
 
     ``national_state`` (``spec/target_sets.yaml``) drops a congressional-
     district target, a row of the district file whatever its level
-    (``is_congressional_district_target``), and a row that a known gap holds
-    out (:func:`us_target_is_held_out_known_gap`). Where targets of one cell
-    give one value, the compile keeps one that these filters keep, so a
-    surface that drops the other sources still has the cell (review of
+    (``is_congressional_district_target``). Where targets of one cell give
+    one value, the compile keeps one that this filter keeps, so a surface
+    that drops the other sources still has the cell (review of
     microcosm#1791).
     """
 
     from microcosm.data.us_critical_targets import is_congressional_district_target
 
-    return (
-        is_congressional_district_target(spec.name, spec.metadata),
-        us_target_is_held_out_known_gap(spec),
-    )
+    return (is_congressional_district_target(spec.name, spec.metadata),)
 
 
 def us_fiscal_target_exclusion_receipt(
@@ -1584,7 +1590,9 @@ def _soi_capital_gains_uprating_index(kind: str) -> str:
 #: the all-returns truth and retires automatically when a Table 1.4
 #: interest fact reaches the feed. The reverse bridge is never admitted,
 #: and the itemized-only universe (Table 2.1) is a genuinely different
-#: population — never a stand-in in either direction.
+#: population — never a stand-in in either direction. (That is so for
+#: interest. A Schedule A item is claimed by itemizers only, so there Table
+#: 2.1 and the all-returns tables bind one quantity: _SOI_UNIVERSE_MASKS.)
 _SOI_TAXABLE_INTEREST_CONTROL_UNIVERSES: tuple[str, ...] = (
     "all_returns",
     "returns_excluding_dependents",
@@ -1921,10 +1929,13 @@ def _soi_all_returns_total_key(spec: TargetSpec) -> tuple[str, str, str] | None:
     return, with no other filter (a count of the returns with three or more
     EITC children is not one). Any other row gives ``None``.
 
-    The key says nothing about the table's own universe: a table over a part
-    of the returns that does not say so in these fields also gets a key. So
-    a caller reads the keys of the record set families that it names, and no
-    other.
+    A table's universe counts through the mask it implies
+    (:data:`_SOI_UNIVERSE_MASKS`): a row is a total when it carries that mask,
+    so a Table 2.1 row over itemized returns totals a Schedule A item, which
+    only itemizers claim, and a row over returns excluding dependents totals
+    nothing. Whether two totals measure one quantity is the caller's check
+    (:func:`_soi_pair_quantity`). A caller reads the keys of the record set
+    families that it names, and no other.
     """
 
     if spec.family != "irs_soi":
@@ -1934,7 +1945,12 @@ def _soi_all_returns_total_key(spec: TargetSpec) -> tuple[str, str, str] | None:
         return None
     if metadata.get("filing_status") != "All":
         return None
-    if metadata.get("soi_return_universe", "all_returns") != "all_returns":
+    implied = _SOI_UNIVERSE_MASKS.get(
+        metadata.get("soi_return_universe", "all_returns")
+    )
+    if implied is None or any(
+        metadata.get(key) != value for key, value in implied.items()
+    ):
         return None
     if any(
         key.startswith("ledger_filter_") and str(value) != "all"
@@ -1953,30 +1969,6 @@ def _soi_all_returns_total_key(spec: TargetSpec) -> tuple[str, str, str] | None:
         str(level),
         _soi_record_set_family(metadata.get("ledger_layout_record_set_id", "")),
         str(metadata.get("source_measure_id", "")),
-    )
-
-
-def us_target_is_held_out_known_gap(spec: TargetSpec) -> bool:
-    """Whether a declared known gap holds this row out of the national solve.
-
-    A known gap of ``us/cross_grain_declarations.json`` can name rows that
-    cannot be met together with another row and that no rule reconciles yet.
-    The production national mode leaves them out by this test
-    (``spec/target_sets.yaml``, mode ``national_state``). They stay in the
-    compiled registry: the gates of a release run on all of it, and a local
-    surface can need them (a state row is the parent of its district rows).
-    """
-
-    key = _soi_all_returns_total_key(spec)
-    if key is None:
-        return False
-    level, record_set_family, measure = key
-    return any(
-        hold.family == spec.family
-        and hold.level == level
-        and hold.record_set_family == record_set_family
-        and measure in hold.measures
-        for hold in us_national_hold_outs()
     )
 
 
@@ -3879,11 +3871,9 @@ def _soi_reference_from_fact(
         metadata["base_variable"] = base_variables[0]
     elif len(base_variables) > 1:
         metadata["base_variables"] = ",".join(base_variables)
-    if (
-        variable in _SOI_ITEMIZED_ONLY_VARIABLES
-        or soi_return_universe == "itemized_returns"
-    ):
+    if variable in _SOI_ITEMIZED_ONLY_VARIABLES:
         metadata["itemized_only"] = "true"
+    metadata.update(_SOI_UNIVERSE_MASKS.get(soi_return_universe, {}))
     state_fips = _state_fips(fact)
     if congressional_district_geoid is not None:
         state_fips = congressional_district_geoid[:2]

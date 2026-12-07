@@ -19,7 +19,7 @@ Chronicle 13294b93 (30 Nov 2026) the ruled changes of the targets apply.
   format. Since the feed re-pin, the ruled target changes too: the Historic
   Table 2 state row is the parent of every district row, on `state_cd` and on
   `full`; the operator's own rule divides every control; row 4 is retired.
-  Decision 2 is in the code too: the state rows of fourteen SOI quantities
+  Decision 2 is in the code too: the state rows of twenty SOI quantities
   take the level of the newer national row (see "National to state" below).
 - **Not in the code yet.** The passes on one joint surface (a follow-up PR,
   ruled 1 December 2026), and decisions 4 and 7 (their own PRs). See "Not
@@ -57,7 +57,7 @@ receipt); no build acts on it.
 |---|---|---|
 | Measurement | Two targets with the same measurement at two levels are one quantity. Nothing else is declared | `same_measurement`: the ladder population of a state and of its counties |
 | Bridge | Two targets with different measurements that measure one quantity. A bridge names its sides by id, or by a selector that makes one bridge for each pair of targets | `bridge_selectors`: Historic Table 2 state rows over district-file rows; state SOI rows over county-file rows |
-| Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of fourteen SOI quantities (`scaled`) |
+| Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of twenty SOI quantities (`scaled`) |
 | Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | Both selectors: +0.25 and -0.20 around the median, `unbind` |
 | Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ladder, with one combined cell |
 | Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (eight `subset` pairs) and `local_routes` (three families with no higher control) |
@@ -160,8 +160,8 @@ target:
   members needs each member one time, and a cell bound twice weighs one
   quantity twice in the loss. The target that stays is one that the solve
   filters of the declared target sets keep: `national_state` drops a row of
-  the district file and a row that a known gap holds out, so a Historic Table
-  2 row stays before an equal row of the district file. Among the rest, the
+  the district file, so a Historic Table 2 row stays before an equal row of
+  the district file. Among the rest, the
   target of the smallest fact id stays, so feed order does not choose. Its
   metadata `ledger_cell_also_given_by` names the other facts; the
   concept-budget key of the target-loss weights leaves that key out, since it
@@ -265,12 +265,10 @@ every concept that the district file's bound rows measure.
 - **What stays in the compile** is declared under `compile_rules`: rows 1 and 2
   (capital gains, taxable interest: each row multiplied by one factor,
   `control / published national total`) and row 3 (state AGI bands, a
-  partition inside one area). The known gaps (`known_gaps`) are the state age
-  rows against state totals (microcosm#1528, #1526, #1531), and SOI
-  quantities whose rows cannot be met together at the national level (see
-  "Known gaps at the national level" below).
+  partition inside one area). The known gap (`known_gaps`) is the state age
+  rows against state totals (microcosm#1528, #1526, #1531).
 
-## National to state: the fourteen quantities of microcosm#1243
+## National to state: twenty SOI quantities (microcosm#1243)
 
 Decision 2 of the design page, ruled 27 Nov 2026 and built on 1 Dec 2026.
 
@@ -279,7 +277,8 @@ national rows of two tax years: the Historic Table 2 US row (tax year 2022),
 which is the total of the state rows' own file, and a newer row of
 Publication 1304 (Table 1.1, 1.2 or 1.4, tax year 2023). No weight vector
 meets both. For two of them the state rows summed to more than the smaller
-national row.
+national row. Six more, of three Schedule A items, joined at the re-pin of 7
+December 2026 (see "Three Schedule A items under Table 2.1" below).
 
 **The rule.** The newer row is the national control. Each state row takes
 one factor, the newer national value over the Historic Table 2 US total. So a
@@ -383,68 +382,93 @@ keeps no nesting receipts, so a national build has the metadata only.
 | `unemployment_compensation_returns` | Table 1.4 | 1.0107 | 0.9829 | 0.9979 |
 | `itemized_deductions_amount` | Table 1.2 | 1.0620 | 0.9738 | 0.9967 |
 | `taxable_income_amount` | Table 1.2 | 1.0227 | 0.9970 | 0.9919 |
+| `charitable_amount` | Table 2.1 | 0.9592 | 0.9937 | 0.9950 |
+| `charitable_returns` | Table 2.1 | 0.9712 | 0.9931 | 0.9987 |
+| `limited_state_local_taxes_amount` | Table 2.1 | 0.9872 | 1.0079 | 0.9990 |
+| `limited_state_local_taxes_returns` | Table 2.1 | 0.9973 | 0.9957 | 0.9988 |
+| `real_estate_taxes_amount` | Table 2.1 | 1.0227 | 0.9936 | 0.9988 |
+| `real_estate_taxes_claims` | Table 2.1 | 0.9928 | 0.9986 | 0.9991 |
 
 The factor is on the published values (tax year 2023 over tax year 2022). At
-the build year an amount moves by less, because the old rows were aged one
-year more: the state rows of an amount move by 0.978 to 1.122, and a count
+the build year an amount moves by its factor over one year of aging, because
+the old rows were aged one year more: the state rows of an amount of the
+first fourteen move by 0.978 to 1.122, and those of the three Schedule A items
+by 0.931 (charitable), 0.958 (SALT) and 0.993 (real estate taxes). A count
 moves by its factor.
 
 **The concept check of each pair** (the fourth column is its second half):
 
 - on the pinned feed, the Historic Table 2 US row and the newer row of each
   pair carry the same publisher concept and the same return universe, with
-  no other filter;
+  no other filter. The three Schedule A items are the exception: Table 2.1
+  counts itemized returns, and both rows carry the itemizer mask (see "Three
+  Schedule A items under Table 2.1" below);
 - in the same tax year (2022) the two tables agree within 2.7% for every
   pair. Twelve come from the feed (Table 1.1 and Table 1.4 of tax year 2022).
   The two Table 1.2 pairs come from the IRS file `22in12ms.xls` as Chronicle
   pins it at `13294b93` (sha256 `ffc483e1…`), which the feed's scope does not
-  hold. This is the range that microcosm#1243 gives (0.974 to 1.009).
+  hold. This is the range that microcosm#1243 gives (0.974 to 1.009). The
+  six Table 2.1 pairs come from the IRS file `22in21id.xls` as Chronicle pins
+  it at `e24e290e` (sha256 `0ebe5254…`): they agree within 0.8%, and within
+  1.6% in tax year 2023, which Chronicle reads too.
 
-**On the pinned feed:** 714 state rows take a factor (14 quantities, 51
-states), 15 national rows stop binding, 408 state AGI band rows follow, and
-4,796 district-file rows (11 measures, 436 districts) take the factor of
-their quantity. The compile goes from 28,116 to 28,101 targets and
+**On the pinned feed** (Chronicle `e24e290e`): 1,020 state rows take a
+factor (20 quantities, 51 states); the 20 Historic Table 2 US rows of the
+pairs and the second copy of the US return count stop binding; 408 state AGI
+band rows follow; and 5,668 district-file rows (13 measures, 436 districts)
+take the factor of their quantity. The compile holds 28,095 targets and
+`national_state` 6,295. With the first fourteen pairs on the earlier feed
+(`13294b93`), the compile went from 28,116 to 28,101 targets and
 `national_state` from 6,316 to 6,301.
 
-## Known gaps at the national level
+## Three Schedule A items under Table 2.1
 
-The defect of microcosm#1243 is also in three quantities outside its list of
-fourteen. A second review of this work found them (1 December 2026). They are
-two declared known gaps, and the first holds its rows out of the national
-solve. The numbers are on the pinned feed at the build year 2024.
+The defect of microcosm#1243 was also in three quantities outside its list of
+fourteen: the charitable deduction, and the SALT and real estate taxes
+deductions. A second review of this work found them (1 December 2026). Until
+the re-pin of 7 December 2026 they were two declared known gaps, and
+`national_state` held the 102 charitable state rows out. Since that re-pin
+they are six pairs of the pass, under the Publication 1304 Table 2.1 rows of
+tax year 2023 (returns with itemized deductions):
 
-| Quantity | What the compile holds | The gap | In the national solve |
-|---|---|---|---|
-| Charitable deduction | 102 Historic Table 2 state rows (tax year 2022, new with the feed re-pin) and the Table 2.1 national row (tax year 2023) | The states sum to 1.069 of the national row (amount) and to 1.028 (returns). As published, the 2022 state sum is 3.7% above the 2023 national value, and the state rows are aged one year more | **The 102 state rows are held out** |
-| SALT deduction, real estate taxes deduction | The Historic Table 2 US row (2022), the Table 2.1 row (2023) and the state rows | The two national rows differ by 4.4% and 0.8%. The states sum to 1.043 and 1.006 of the Table 2.1 row | Every row binds, as on main before this work |
+- **The charitable deduction has its US row.** Chronicle's package of the
+  Historic Table 2 US row did not read the column. chronicle#461 (merged as
+  `e24e290e`) reads it, and the re-pin brings the 22 rows of tax year 2022
+  (two measures, 11 AGI classes).
+- **The return universe counts through its mask.** Table 2.1 counts returns
+  with itemized deductions, and Historic Table 2 all returns. Only itemizers
+  claim these Schedule A items (lines 5b, 5e and 14), so a row of either
+  table measures one quantity: the item on itemized returns. The compile
+  reads a universe through the mask it implies (`_SOI_UNIVERSE_MASKS` in
+  `us_runtime/fiscal_targets.py`): `all_returns` implies no mask, and
+  `itemized_returns` the itemizer mask. A Historic Table 2 row of a Schedule A
+  item carries the itemizer mask by its variable, so the two rows carry one
+  mask and pair. A row of a universe that implies no mask the model can apply
+  (returns excluding dependents), or that lacks the mask its universe implies,
+  is no total of the pass.
+- **The concept check.** Chronicle gives both rows of each pair one concept.
+  In one tax year the two tables agree within 0.8% (2022) and 1.6% (2023).
+  The reason of each pair in the declaration gives its two ratios and the
+  sha256 of the IRS file.
 
-**Why the pass does not take them yet.**
+On the earlier feed the state rows of the charitable deduction summed to
+1.069 of the national row (amount) and to 1.028 (returns): the 2022 state sum
+was 3.7% above the 2023 national value, and the state rows were aged one
+year more. The SALT and real estate taxes rows bound two national rows that
+differ by 4.4% and 0.8%. Now the states of each of the six sum to 0.995 to
+0.999 of the Table 2.1 row (the table above). The hold-out went with the
+gaps: the known gap's rows (`held_out_of_national_solve`), the predicate
+`held_out_known_gap` and the receipt's `held_out_known_gap_targets`. The
+selection still refuses a dropped row that its exclusion does not name.
 
-- The charitable deduction has no Historic Table 2 US row in the feed:
-  Chronicle's package of the US row does not read the column. The pass gives
-  a state row its share of the US total of its own file, so it cannot run.
-- The SALT and real estate taxes deductions are pairs for the pass. The two
-  tables name the return universe in two ways (all returns with an itemizer
-  filter, and itemized returns), and their concept match is not checked yet.
+The district file binds the charitable deduction, so its 872 district rows
+take the factor of their quantity in the compile, as the other paired
+measures do. The district rows of SALT and real estate taxes are deferred
+(`deferred_district_measures`), so those two have none.
 
-**How a row is held out.** A known gap names the rows
-(`held_out_of_national_solve`: a level, a record set family and measures).
-The production national mode, `national_state`, excludes them by the
-predicate `held_out_known_gap` of [the target sets](us-target-sets.md), which
-`us_runtime.fiscal_targets.us_target_is_held_out_known_gap` implements. The
-receipt of the selection counts them apart (`held_out_known_gap_targets`,
-102 rows). The compiled registry keeps them: the gates of a release run on
-all of it, `full` binds them, and the local surfaces bind the state rows,
-which are the parents of the district rows there. No national row binds on a
-local surface, so nothing conflicts there.
+## Not a gap: partnership and S corporation income
 
-A feed re-pin that brings the Historic Table 2 US row of the charitable
-deduction moves a pinned test
-(`test_pinned_feed_holds_out_the_rows_of_a_known_gap`), so the gap is
-looked at again.
-
-**Not a gap: partnership and S corporation income.** The feed re-pin also
-brought the 8 Table 1.4 rows of partnership and S corporation net income and
+The re-pin of 30 November 2026 also brought the 8 Table 1.4 rows of partnership and S corporation net income and
 net loss (tax year 2023), beside the Historic Table 2 combined row (tax year
 2022). The combined row is 7.4% above the income rows less the loss rows.
 That is no conflict: a row binds the positive part of its variable on each
@@ -566,7 +590,7 @@ name the pinned files, and they skip in CI:
   bits, and their pins (`test_us_target_nesting_county.py`);
 - the coverage of the pinned feed's compiled registry
   (`test_us_cross_grain_coverage.py`);
-- the fourteen pairs of the national-to-state pass on the pinned feed, with
+- the twenty pairs of the national-to-state pass on the pinned feed, with
   their factors (`test_us_national_soi_nesting.py`);
 - the counts and the versions of the compiled registry and of each target set
   (`test_us_fiscal_targets.py`, `test_us_fiscal_target_registers.py`,
@@ -679,11 +703,6 @@ the four.
   the district pass into the compile too. That changes the registry on which
   the national release runs its gates (its district rows would be nested, and
   about 900 would leave). It goes in a follow-up PR (ruled 1 December 2026);
-- the known gaps at the national level (above). Each needs its own step:
-  the Historic Table 2 US row of the charitable deduction from Chronicle and
-  a feed re-pin, and the concept check of the SALT and real estate taxes
-  pairs. They go in the follow-up PR with the joint surface (ruled 1 December
-  2026); the held-out rows stay out until then;
 - the district mortgage interest rows: which variable column A19300 binds;
 - the ACS district rows (decision 7) and the ladder under the state estimate
   (decision 4), each in its own PR.

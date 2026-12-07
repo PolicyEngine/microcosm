@@ -543,6 +543,119 @@ def _second_pair(states: dict[str, float]) -> list[TargetSpec]:
     ]
 
 
+def test_a_control_counts_through_the_mask_its_universe_implies() -> None:
+    """Property of the universe rule (microcosm#1760): a table's return
+    universe counts only through the mask it implies on the SOI slice.
+
+    A Table 2.1 row over itemized returns carries the itemizer mask, and so
+    does a Historic Table 2 row of a Schedule A item, which only itemizers
+    claim: one quantity, so the pair scales. A control without the mask its
+    universe implies, or over returns excluding dependents (a mask the slice
+    cannot apply), is no total, so nothing changes. A control that is a total
+    beside rows of another mask binds another quantity, and the compile
+    refuses. The expected outcome follows this rule, not the code's
+    branches."""
+
+    pytest.importorskip("hypothesis")
+    from hypothesis import example, given, settings
+    from hypothesis import strategies as st
+
+    measure, concept = "real_estate_taxes_amount", "irs_soi.real_estate_taxes"
+    control_set = "irs_soi.ty2023.table_2_1.itemized_all_returns"
+
+    def row(name, value, *, itemized, **options):
+        mask = {"itemized_only": "true"} if itemized else {}
+        return _spec(
+            name,
+            value,
+            measure=measure,
+            ledger_source_concept=concept,
+            variable="real_estate_taxes",
+            **mask,
+            **options,
+        )
+
+    def expected(universe, control_itemized, own_itemized, state_itemized):
+        total = universe == "all_returns" or (
+            universe == "itemized_returns" and control_itemized
+        )
+        if not total:
+            return "unchanged"
+        if not control_itemized == own_itemized == state_itemized:
+            return "refuse"
+        return "scale"
+
+    @settings(max_examples=100, deadline=None)
+    @given(
+        universe=st.sampled_from(
+            ["all_returns", "itemized_returns", "returns_excluding_dependents"]
+        ),
+        control_itemized=st.booleans(),
+        own_itemized=st.booleans(),
+        state_itemized=st.booleans(),
+    )
+    # The six Schedule A pairs: Table 2.1 and Historic Table 2 both carry the mask.
+    @example(
+        universe="itemized_returns",
+        control_itemized=True,
+        own_itemized=True,
+        state_itemized=True,
+    )
+    # Taxable interest is not a Schedule A item: Table 2.1's itemized rows
+    # measure another population, so such a pair is refused.
+    @example(
+        universe="itemized_returns",
+        control_itemized=True,
+        own_itemized=False,
+        state_itemized=False,
+    )
+    # Table 4.3, over returns excluding dependents, is no total.
+    @example(
+        universe="returns_excluding_dependents",
+        control_itemized=False,
+        own_itemized=False,
+        state_itemized=False,
+    )
+    def check(universe, control_itemized, own_itemized, state_itemized):
+        specs = [
+            row(
+                "control",
+                120.0,
+                itemized=control_itemized,
+                record_set=control_set,
+                level="country",
+                period=2023,
+                soi_return_universe=universe,
+            ),
+            row(
+                "own", 100.0, itemized=own_itemized, record_set=OWN_US, level="country"
+            ),
+            *(
+                row(
+                    f"state_{code}",
+                    value,
+                    itemized=state_itemized,
+                    record_set=STATES,
+                    level="state",
+                    state_fips=code,
+                )
+                for code, value in STATE_VALUES.items()
+            ),
+        ]
+        outcome = expected(universe, control_itemized, own_itemized, state_itemized)
+        if outcome == "refuse":
+            with pytest.raises(ValueError, match="quantity"):
+                _nest(specs)
+            return
+        nested = _nest(specs)
+        factor = 1.2 if outcome == "scale" else 1.0
+        for code, value in STATE_VALUES.items():
+            assert nested[f"state_{code}"].value == pytest.approx(value * factor)
+        assert ("own" in nested) == (outcome == "unchanged")
+
+    check()
+
+
 def test_a_state_with_no_row_of_one_pair_takes_no_share_there() -> None:
     """Each pair is a pass of its own: a state that one pair lacks does not
     stop the other pair, and the states of the first pair keep their shares."""
@@ -733,54 +846,6 @@ def test_a_pair_that_is_not_one_quantity_from_one_file_is_refused(
         _nest(specs)
 
 
-def test_a_known_gap_holds_out_the_totals_it_names_and_no_other_row() -> None:
-    """The production national mode leaves out the rows that a known gap
-    holds out: the all-returns totals of its measures, in its record set
-    family, at its level."""
-
-    held = fiscal_targets.us_target_is_held_out_known_gap
-    state = _state("06", 5.0, measure="charitable_amount", variable="charitable")
-    assert held(state)
-    # Not held out: the national row of the same measure in another table, a
-    # district row, a row over a part of the AGI line, another measure of the
-    # same file, and a row of another family.
-    assert not held(
-        _spec(
-            "national",
-            9.0,
-            record_set="irs_soi.ty2023.table_2_1.itemized_all_returns",
-            level="country",
-            period=2023,
-            measure="charitable_amount",
-        )
-    )
-    assert not held(_district(measure="charitable_amount"))
-    assert not held(
-        _state(
-            "06",
-            2.0,
-            measure="charitable_amount",
-            agi_lower_bound="100000",
-            agi_upper_bound="200000",
-        )
-    )
-    assert not held(_state("06", 5.0))
-    assert not held(TargetSpec(**{**state.__dict__, "family": "ssa"}))
-    # The Table 1.4 parts of partnership and S corporation income bind beside
-    # the Historic Table 2 combined row: the combined row binds the positive
-    # part of each return's sum, which the four parts do not fix.
-    assert not held(
-        _spec(
-            "part",
-            7.0,
-            record_set=CONTROL,
-            level="country",
-            period=2023,
-            measure="s_corporation_net_loss_amount",
-        )
-    )
-
-
 def test_the_band_rule_reads_the_period_that_a_state_total_is_at() -> None:
     """A state AGI band is a share of the state total that binds, and it
     lands at that total's period. A total that took the level of a newer
@@ -830,16 +895,25 @@ PINNED_PAIRS = {
     "unemployment_compensation_returns": (1.010681, 0.9979),
     "itemized_deductions_amount": (1.061997, 0.9967),
     "taxable_income_amount": (1.022693, 0.9919),
+    # The three Schedule A items under Table 2.1 (re-pin to Chronicle
+    # e24e290e, microcosm#1760).
+    "charitable_amount": (0.959231, 0.9950),
+    "charitable_returns": (0.971228, 0.9987),
+    "limited_state_local_taxes_amount": (0.987186, 0.9990),
+    "limited_state_local_taxes_returns": (0.997299, 0.9988),
+    "real_estate_taxes_amount": (1.022698, 0.9988),
+    "real_estate_taxes_claims": (0.992795, 0.9991),
 }
-#: The eleven paired measures that the district file binds (wages and taxable
-#: income are deferred there).
-PINNED_FOLLOWER_MEASURES = 11
+#: The thirteen paired measures that the district file binds: eleven of the
+#: fourteen of microcosm#1243 (wages and taxable income are deferred there)
+#: and the charitable deduction (SALT and real estate taxes are deferred).
+PINNED_FOLLOWER_MEASURES = 13
 
 
-def test_the_pinned_feed_nests_the_fourteen_pairs() -> None:
+def test_the_pinned_feed_nests_the_twenty_pairs() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 13294b9 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
     from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
     from microcosm.build.us_runtime import (
         default_congressional_district_vintage_crosswalk_path,

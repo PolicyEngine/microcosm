@@ -302,40 +302,31 @@ def _tampered(change) -> dict:
     return payload
 
 
-def _held_out(payload: dict) -> dict:
-    """The first hold-out of the national solve, in a known gap."""
+def test_every_soi_quantity_at_two_levels_is_a_pair_of_the_national_pass() -> None:
+    """No known gap is left for the SOI state rows (microcosm#1760, #1243).
 
-    return next(
-        gap[declarations.HELD_OUT_KEY]
-        for gap in payload["known_gaps"]
-        if declarations.HELD_OUT_KEY in gap
-    )
-
-
-def test_a_known_gap_can_hold_its_rows_out_of_the_national_solve() -> None:
-    """One gap does: rows that cannot be met together with another row of
-    their quantity, and that no rule reconciles yet. The gap after it binds
-    every row."""
+    The charitable deduction, the limited state and local taxes deduction and
+    the real estate taxes deduction were known gaps: two national rows of two
+    tax years, or state rows with no US total of their own file. They are
+    pairs of the national-to-state pass now, and the hold-out of the national
+    solve went with the last of them. The one gap left is the state population.
+    """
 
     declared = declarations.load_us_cross_grain_declarations()
-    holds = {hold.gap_id: hold for hold in declarations.us_national_hold_outs()}
     assert [gap["id"] for gap in declared["known_gaps"]] == [
-        "state_age_rows_and_state_totals",
-        *holds,
-        "soi_itemized_state_rows_under_two_national_rows",
+        "state_age_rows_and_state_totals"
     ]
-    (charitable,) = holds.values()
-    assert (charitable.family, charitable.level, charitable.record_set_family) == (
-        "irs_soi",
-        "state",
-        "historic_table_2",
-    )
-    assert charitable.measures == {"charitable_amount", "charitable_returns"}
-    # No pair of the national-to-state pass is held out: a pair is reconciled.
     paired = {
         pair.lower_measure for pair in declarations.us_national_soi_nesting().pairs
     }
-    assert not paired & charitable.measures
+    assert {
+        "charitable_amount",
+        "charitable_returns",
+        "limited_state_local_taxes_amount",
+        "limited_state_local_taxes_returns",
+        "real_estate_taxes_amount",
+        "real_estate_taxes_claims",
+    } <= paired
 
 
 def _scaled(payload: dict) -> dict:
@@ -350,20 +341,22 @@ def _scaled(payload: dict) -> dict:
 
 
 def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> None:
-    """The fourteen quantities of microcosm#1243: each names the Historic Table
-    2 measure of its state rows, the table and the measure of its newer
-    national control, and the publisher's concept that the two share."""
+    """The fourteen quantities of microcosm#1243 and the three Schedule A items
+    under Table 2.1 (microcosm#1760): each names the Historic Table 2 measure
+    of its state rows, the table and the measure of its newer national
+    control, and the publisher's concept that the two share."""
 
     nesting = declarations.us_national_soi_nesting()
     assert nesting.pass_id == declarations.NATIONAL_SOI
     assert nesting.lower_record_set_family == "historic_table_2"
     assert set(nesting.follower_record_set_families) == {"congressional_district"}
     lowers = [pair.lower_measure for pair in nesting.pairs]
-    assert len(lowers) == len(set(lowers)) == 14
+    assert len(lowers) == len(set(lowers)) == 20
     assert {pair.control_record_set_family for pair in nesting.pairs} == {
         "table_1_1",
         "table_1_2",
         "table_1_4",
+        "table_2_1",
     }
     assert all(pair.source_concept.startswith("irs_soi.") for pair in nesting.pairs)
     # One measure has another id in its control table.
@@ -470,22 +463,6 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         (
             lambda d: d["known_gaps"][0].update(levels=["tract"]),
             "a reason and an issue",
-        ),
-        (
-            lambda d: _held_out(d).update(level="county"),
-            "holds rows out of the national solve",
-        ),
-        (
-            lambda d: _held_out(d)["measures"].append("charitable_amount"),
-            "holds rows out of the national solve",
-        ),
-        (
-            lambda d: _held_out(d).pop("record_set_family"),
-            "holds rows out of the national solve",
-        ),
-        (
-            lambda d: _held_out(d).update(note="one more key"),
-            "holds rows out of the national solve",
         ),
         (
             lambda d: d["compile_rules"][0].pop("marker"),

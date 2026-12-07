@@ -203,9 +203,51 @@
           "control_measure": "taxable_income_amount",
           "source_concept": "irs_soi.taxable_income",
           "reason": "Chronicle gives both rows the concept irs_soi.taxable_income, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9970 of the Publication 1304 Table 1.2 row."
+        },
+        {
+          "lower_measure": "charitable_amount",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "charitable_amount",
+          "source_concept": "irs_soi.contributions_deduction",
+          "reason": "Chronicle gives both rows the concept irs_soi.contributions_deduction. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 14, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9937 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9950 in tax year 2023."
+        },
+        {
+          "lower_measure": "charitable_returns",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "charitable_returns",
+          "source_concept": "irs_soi.returns_with_contributions_deduction",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_contributions_deduction. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 14, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9931 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9842 in tax year 2023."
+        },
+        {
+          "lower_measure": "limited_state_local_taxes_amount",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "limited_state_local_taxes_amount",
+          "source_concept": "irs_soi.limited_state_local_taxes",
+          "reason": "Chronicle gives both rows the concept irs_soi.limited_state_local_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5e, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 1.0079 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9966 in tax year 2023."
+        },
+        {
+          "lower_measure": "limited_state_local_taxes_returns",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "limited_state_local_taxes_returns",
+          "source_concept": "irs_soi.returns_with_limited_state_local_taxes",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_limited_state_local_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5e, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9957 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9869 in tax year 2023."
+        },
+        {
+          "lower_measure": "real_estate_taxes_amount",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "real_estate_taxes_amount",
+          "source_concept": "irs_soi.real_estate_taxes",
+          "reason": "Chronicle gives both rows the concept irs_soi.real_estate_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5b, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9936 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9917 in tax year 2023."
+        },
+        {
+          "lower_measure": "real_estate_taxes_claims",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "real_estate_taxes_claims",
+          "source_concept": "irs_soi.returns_with_real_estate_taxes",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_real_estate_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5b, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9986 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9845 in tax year 2023."
         }
       ],
-      "reason": "Historic Table 2 gives the state rows of a quantity and a US total of the same tax year. Publication 1304 gives a national total of the same concept for a newer tax year, and that row is the national control (decision 2 of microcosm#1760, ruled 27 Nov 2026). The control of the state rows is derived: the newer national value times the state rows' share of the US total of their own file. So each state row takes one factor, the newer national value over the Historic Table 2 US total, and keeps its share of its own file's total. The state rows are not scaled to sum to the national row: the Historic Table 2 US total also counts returns of other areas. The Historic Table 2 US row then stops binding, because two national rows of one quantity cannot both be met. The pass has no bound on its factor: the factor is the change of the quantity between the two tax years, which is large in some years (unemployment compensation fell by 48% from tax year 2020 to 2021), so a bound would refuse real data. Its guard is the list of pairs: a pair is on it only after its concept match is checked (the same Chronicle concept and return universe, and the two tables within 3% of each other in the same tax year). It declares no members: a state with no row takes no share, and the other states keep theirs. A state row of this role that is outside the pairs sits under the US row of its own file, where the same rule gives a factor of one, with the exceptions that the known gaps of this file name.",
+      "reason": "Historic Table 2 gives the state rows of a quantity and a US total of the same tax year. Publication 1304 gives a national total of the same concept for a newer tax year, and that row is the national control (decision 2 of microcosm#1760, ruled 27 Nov 2026). The control of the state rows is derived: the newer national value times the state rows' share of the US total of their own file. So each state row takes one factor, the newer national value over the Historic Table 2 US total, and keeps its share of its own file's total. The state rows are not scaled to sum to the national row: the Historic Table 2 US total also counts returns of other areas. The Historic Table 2 US row then stops binding, because two national rows of one quantity cannot both be met. The pass has no bound on its factor: the factor is the change of the quantity between the two tax years, which is large in some years (unemployment compensation fell by 48% from tax year 2020 to 2021), so a bound would refuse real data. Its guard is the list of pairs: a pair is on it only after its concept match is checked (the same Chronicle concept, the same quantity in the model, and the two tables within 3% of each other in the same tax year). A table's return universe counts through the mask it implies: a Table 2.1 row over itemized returns and a Historic Table 2 row of a Schedule A item, which only itemizers claim, both carry the itemizer mask, so they measure one quantity. It declares no members: a state with no row takes no share, and the other states keep theirs. A state row of this role that is outside the pairs sits under the US row of its own file, where the same rule gives a factor of one, with the exceptions that the known gaps of this file name.",
       "issues": [
         "microcosm#1243"
       ]
@@ -425,40 +467,6 @@
         "microcosm#1528",
         "microcosm#1526",
         "microcosm#1531"
-      ]
-    },
-    {
-      "id": "soi_state_charitable_rows_with_no_us_total_of_their_file",
-      "family": "irs_soi",
-      "levels": [
-        "state"
-      ],
-      "higher_level": "country",
-      "held_out_of_national_solve": {
-        "level": "state",
-        "record_set_family": "historic_table_2",
-        "measures": [
-          "charitable_amount",
-          "charitable_returns"
-        ]
-      },
-      "reason": "Historic Table 2 gives the state rows of the charitable deduction for tax year 2022. The only national row of that quantity is Publication 1304 Table 2.1, for tax year 2023, and the feed holds no Historic Table 2 US row for it (Chronicle's package of the US row does not read the column). So the rule of the national-to-state pass cannot run: a state row has no US total of its own file to be a share of. At the build year 2024 the 51 state rows sum to 1.069 of the national row for the amount and to 1.028 for the returns, so no weight vector meets them together. The state rows are held out of the national solve until the pass can give them the level of the national row. They stay on the local surfaces, where they are the parents of the district rows and no national row binds.",
-      "issues": [
-        "microcosm#1243",
-        "microcosm#1760"
-      ]
-    },
-    {
-      "id": "soi_itemized_state_rows_under_two_national_rows",
-      "family": "irs_soi",
-      "levels": [
-        "state"
-      ],
-      "higher_level": "country",
-      "reason": "The limited state and local taxes deduction and the real estate taxes deduction each bind two national rows of two tax years, the Historic Table 2 US row (2022) and the Publication 1304 Table 2.1 row (2023), and the Historic Table 2 state rows. At the build year 2024 the two national rows differ by 4.4% and by 0.8%, and the state rows sum to 1.043 and to 1.006 of the Table 2.1 row. These are pairs for the national-to-state pass. They are not on its list, because the two tables name the return universe in two ways (all returns with an itemizer filter, and itemized returns) and their concept match is not checked yet. Every row binds, as before.",
-      "issues": [
-        "microcosm#1243",
-        "microcosm#1760"
       ]
     }
   ]

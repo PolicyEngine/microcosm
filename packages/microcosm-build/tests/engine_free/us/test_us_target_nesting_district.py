@@ -538,7 +538,7 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
 
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 13294b9 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
     from microcosm.build.us_runtime import (
         default_congressional_district_vintage_crosswalk_path,
         load_congressional_district_vintage_crosswalk,
@@ -586,16 +586,16 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         for spec in surface.specs
         if spec.metadata["ledger_geography_level"] == "congressional_district"
     )
-    # A state row of the fourteen quantities of microcosm#1243 names a parent
-    # too: its national control, which the compile gave it and which is not a
-    # row of a local surface.
+    # A state row of the twenty quantities of the national-to-state pass names
+    # a parent too: its national control, which the compile gave it and which
+    # is not a row of a local surface.
     national = {
         spec.metadata[PARENT_KEY]
         for spec in surface.specs
         if spec.metadata["ledger_geography_level"] == "state"
         and PARENT_KEY in spec.metadata
     }
-    assert len(national) == 14 and not national & set(by_name)
+    assert len(national) == 20 and not national & set(by_name)
     # The QBI deduction pairs across the two files' ids; every other district
     # measure pairs with its own id.
     assert {pair for pair in measures if pair[0] != pair[1]} == {

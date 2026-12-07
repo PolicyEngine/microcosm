@@ -90,26 +90,30 @@ PINNED_REGISTERS = {
 #: Measured again for the shared rule of one target for each calibration cell
 #: (review of microcosm#1791): Table 1.2's TY2023 national return count and
 #: adjusted gross income equal Table 1.1's, so each cell keeps one target.
+#: Measured again for the re-pin to Chronicle e24e290e (microcosm#1760): the
+#: Historic Table 2 US rows of SALT and real estate taxes stop binding beside
+#: Table 2.1 (four rows), and those of the charitable deduction, new in the
+#: feed, stop binding at once; 306 state values and 872 district values move.
 PINNED_COMPILES = {
     "unaged": (
-        28_098,
-        "42651659140f",
-        "a1c496babac72e48e9661f8006b88b3fcd489f171de06568ed158c23cc6a407a",
+        28_094,
+        "552811d6a77f",
+        "8b4f72dc1fb4a8df949ea0234479fbf9c978067ff365cafa7531d29fa12631a9",
     ),
     "aged": (
-        28_098,
-        "fb7867a482c1",
-        "e2b6df67741d9e87e05235b674b9bb223a91c27c0452d519cb895554290de01c",
+        28_094,
+        "ef332344179c",
+        "d8ead80910268fcae6acf7932b9843ee666b0cc1ddbef9b79e6ee52c07e1b369",
     ),
     "unaged_student_loans": (
-        28_228,
-        "262f47360ec2",
-        "18c95a9a741808d0a44e1f9e93fde17f3fda7eb687cfcc2d8f43797a67e90b5e",
+        28_224,
+        "5d5b525c515a",
+        "74482af4852a51f62675691d7da50b3d4044c0ee5efe3a682b1d240c0675dbc6",
     ),
     "aged_student_loans": (
-        28_228,
-        "c61341d47590",
-        "2deac10fe4afd02b1f345f8b7071535f0d79354eb0368031adb20d72f657a75f",
+        28_224,
+        "ed5e1ceb6f70",
+        "d2e620af64bf7dfca60889ae4c09cfd7593e965ed1af91d68de5c959e83f33d8",
     ),
 }
 COMPILE_FLAGS = {
@@ -208,7 +212,7 @@ def test_the_file_declares_exactly_the_registers_the_code_reads() -> None:
 def _pinned_feed() -> str:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 13294b9 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
     return feed
 
 

@@ -3,8 +3,8 @@
   "country": "us",
   "scope": "us_county_facts",
   "source_repo": "PolicyEngine/chronicle",
-  "source_commit": "13294b93baf9f18d347312827de2f95e8c14a62d",
-  "build": "tools/build_us_chronicle_feed.py --skip-artifact --scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_county_facts_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key, at Chronicle main 13294b93, the commit of the main pin (it gives the same bytes as the build at 3e9d3a069). County rows only (IRS SOI county TY2022, Census PEP county vintage 2024, seven ACS 2020-2024 5-year county tables), read only by the ACS-local county rung through --county-facts (microcosm#922); no fiscal compile reads them. Bare facts file; see docs/us-chronicle-feed-repin.md.",
+  "source_commit": "e24e290e131a067b82c04b591c5d1378b341dcad",
+  "build": "tools/build_us_chronicle_feed.py --skip-artifact --scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_county_facts_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key, at Chronicle main e24e290e, the commit of the main pin (it gives the same bytes as the builds at 3e9d3a069 and 13294b93). County rows only (IRS SOI county TY2022, Census PEP county vintage 2024, seven ACS 2020-2024 5-year county tables), read only by the ACS-local county rung through --county-facts (microcosm#922); no fiscal compile reads them. Bare facts file; see docs/us-chronicle-feed-repin.md.",
   "artifact_schema_version": null,
   "consumer_fact_schema_versions": [
     "chronicle.consumer_fact.v5"
@@ -13,5 +13,5 @@
   "fact_row_count": 180326,
   "facts_sha256": "67b0998aa2ee1aeed6637dab6a846f405246706508074b1c1b5bab7bd98c8bea",
   "manifest_sha256": null,
-  "scope_sha256": "4f7a9168fadbacbef5e7ce565ad682c48cce6f2594ddbc5440bc31ee61dcc15d"
+  "scope_sha256": "ee2b074da1508b43fadcc9d00c136182d5539d9568bff4295919769981db4eeb"
 }

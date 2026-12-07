@@ -107,9 +107,10 @@ the county pin in the same change.
 
 The two pins move together: a change that re-pins the main feed at a
 Chronicle commit also rebuilds the county facts at that commit and re-pins
-them, so a US build reads one Chronicle base. Both are at `13294b93` since the
-re-pin of 30 November 2026 (below); the county facts built there have the
-bytes of the `3e9d3a0` build, so only their commit and scope digest moved.
+them, so a US build reads one Chronicle base. Both are at `e24e290e` since the
+re-pin of 7 December 2026, and were at `13294b93` from 30 November 2026
+(below); the county facts built at each have the bytes of the `3e9d3a0`
+build, so only their commit and scope digest moved.
 
 ## A re-pin onto a newer row contract
 
@@ -137,6 +138,58 @@ derived district row keeps any package wording keyed by the source row's value
 ids (the 118th-Congress district, or the state row's value), not the derived
 row's. No code reads the field, so no label, value or refusal changes; v4's
 `geography.publisher_name` is copied the same way.
+
+## The 2026-12-07 re-pin: Chronicle e24e290e (microcosm#1760)
+
+PolicyEngine/chronicle#461 merged as `e24e290e` (4 December 2026). The
+Historic Table 2 US packages read the contributions deduction (`N19700` and
+`A19700`, Schedule A line 14) at the US row of every AGI class, for tax years
+2022 and 2023, with the ids, concepts and labels that Table 2.1 and the state
+packages use. Between `13294b93` and `e24e290e` Chronicle main has only
+chronicle#461 and two timestamp-anchor commits; the district packages change
+in comments only. The US feed and the county facts moved there together.
+
+- **Scope.** The same 705 pairs; only the commit moves. The scope holds
+  `irs_soi.ty2022.historic_table_2.us` and no tax-year-2023 US record set, so
+  the feed gains the 22 tax-year-2022 rows (two measures, 11 AGI classes) and
+  none of tax year 2023.
+- **Build.** `tools/build_us_chronicle_feed.py --skip-artifact` from a clean
+  checkout at `e24e290e`, with no network: 62,290 rows (62,268 before), all
+  on `chronicle.consumer_fact.v5`, `facts_sha256` `26655814…`. Home:
+  `~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_e24e290.jsonl`.
+  The other 605 rows of that US record set differ only in
+  `layout.record_set_spec_hash`, which hashes the whole record set and enters
+  no key; no pin reads it. The county facts built at `e24e290e` are byte for
+  byte the earlier builds (`67b0998a…`, 180,326 rows).
+- **Parity resources.** Regenerated on the new feed: 32 compiled families and
+  64 reviewed exclusions, as before; `irs_soi.historic_table_2` holds 8,124
+  facts (8,102 before).
+- **ESI anchor.** The three BEA B4923C rows are the same in both feeds
+  (`experiments/us-feed-e24e290e/anchor_rows.json`, the second row-changing
+  report that `test_us_esi_premiums.py` follows).
+- **The compile change**, from `tools/compare_us_target_registries.py`: the
+  code before this change on the `13294b93` feed against the code after it on
+  this feed, at the build year 2024
+  (`experiments/us-feed-e24e290e/registry_comparison.json`):
+
+  | Source | Level | Before | After | Changed (ratio) | Gone |
+  |---|---|---:|---:|---|---:|
+  | Historic Table 2, US rows | country | 53 | 49 | 0 | 4 |
+  | Historic Table 2, state rows | state | 2,601 | 2,601 | 306 (0.931 to 0.997) | 0 |
+  | District file | district | 21,800 | 21,800 | 872 (0.931 to 0.971) | 0 |
+  | 45 other groups | | 3,645 | 3,645 | 0 | 0 |
+  | **Total** | | **28,099** | **28,095** | **1,178** | **4** |
+
+  The national-to-state pass takes six more pairs under Table 2.1 (the
+  charitable deduction, the limited state and local taxes deduction and the
+  real estate taxes deduction; returns and amount; see [US target
+  nesting](us-target-nesting.md)). Their Historic Table 2 US rows stop
+  binding: the four of SALT and real estate taxes, and the two charitable
+  rows that this feed brings, at once. The state rows of the three
+  quantities take the factor, and the district rows of the charitable
+  deduction follow it (SALT and real estate taxes have no district target).
+  `national_state` goes from 6,197 to 6,295 targets: four US rows fewer, and
+  the 102 charitable state rows, which a known gap held out, bind again.
 
 ## The 2026-11-30 re-pin: Chronicle 13294b93 (microcosm#1760)
 
@@ -205,7 +258,8 @@ The US feed and the county facts moved there together, on 30 November 2026.
   only national row of its quantity, and `national_state` holds it out: the
   102 Historic Table 2 state rows of the charitable deduction.
   `national_state` then has 6,199 targets ([US target
-  nesting](us-target-nesting.md), "Known gaps at the national level").
+  nesting](us-target-nesting.md), "Three Schedule A items under Table
+  2.1"). The re-pin of 7 December 2026 retired the hold-out.
 
 ### The compile change, by source
 
@@ -510,14 +564,17 @@ the first labelled US export.
 
 | Field | Value |
 |---|---|
-| Chronicle commit | `13294b93baf9f18d347312827de2f95e8c14a62d` (Chronicle main, the merge of chronicle#451) |
-| Feed file | `consumer_facts_us_13294b9.jsonl`, 62,268 rows, 255,695,534 bytes |
-| `facts_sha256` | `2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c` |
+| Chronicle commit | `e24e290e131a067b82c04b591c5d1378b341dcad` (Chronicle main, the merge of chronicle#461) |
+| Feed file | `consumer_facts_us_e24e290.jsonl`, 62,290 rows, 255,780,715 bytes |
+| `facts_sha256` | `266558149f6e36fb81b741a9fd0caa1b18808bc340c4b2831fefda517650bf82` |
 | Consumer fact schema | `chronicle.consumer_fact.v5`, schema file sha256 `acd33a09…` |
 | Scope | 705 (record set, period) pairs; 72 package runs over build years 2020 to 2029 |
 | Consumer artifact | none: refused at this commit, see below |
 
-The previous pins were `41b2fb2b864a28c0eda03322b77a97ef147dfa3c`
+The previous pins were `13294b93baf9f18d347312827de2f95e8c14a62d`
+(`consumer_facts_us_13294b9.jsonl`, 62,268 rows, 255,695,534 bytes,
+`facts_sha256` `2e880fd3…`, v5, 705 pairs, 72 runs),
+`41b2fb2b864a28c0eda03322b77a97ef147dfa3c`
 (`consumer_facts_us_41b2fb2.jsonl`, 40,642 rows, 171,661,396 bytes,
 `facts_sha256` `1d45a89c…`, v3, 706 pairs, 72 runs; tag
 `microcosm-us-feed-1074-v1`), `a9026cc8f80307af0c4527fdb3779fab32ffad9f`
@@ -535,7 +592,7 @@ The previous pins were `41b2fb2b864a28c0eda03322b77a97ef147dfa3c`
 this document describes the 2026-09-18 rebuild unless it says otherwise.
 
 The feed is too large for the repository. Its home on the build machine is
-`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_13294b9.jsonl`,
+`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_e24e290.jsonl`,
 beside the previous pins; `tools/build_us_target_parity_manifest.py` reads it
 there by default. A holder of the Chronicle commit regenerates it byte for
 byte with the commands below.

@@ -227,8 +227,9 @@ Why Historic Table 2:
 - **Two vintages of one concept are contradictory constraints**; the solve can
   only split the difference.
 
-Since 1 December 2026 the Historic Table 2 state rows of fourteen quantities
-are at the level of a newer national row (decision 2 of microcosm#1760: one
+Since 1 December 2026 the Historic Table 2 state rows of fourteen quantities,
+and since 7 December 2026 those of six more (the charitable, SALT and real
+estate taxes deductions), are at the level of a newer national row (decision 2 of microcosm#1760: one
 factor for each quantity, [US target nesting](us-target-nesting.md),
 "National to state"). The district rows are shares of those state rows, so
 they move with them. The district-file rows take the same factor in the

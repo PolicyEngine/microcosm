@@ -1222,6 +1222,10 @@ _LATER_ROW_CHANGING_REPIN_REPORTS: tuple[str, ...] = (
     # microcosm#1760: the re-pin to Chronicle 13294b93 (chronicle#451 and the
     # vintage review of chronicle#449) drops, restates and adds rows.
     "experiments/us-feed-13294b93/anchor_rows.json",
+    # microcosm#1760: the re-pin to Chronicle e24e290e (chronicle#461) adds the
+    # Historic Table 2 US charitable rows and moves the record-set hash of the
+    # other US rows of that file.
+    "experiments/us-feed-e24e290e/anchor_rows.json",
 )
 #: The fields of a B4923C row that such a re-pin must keep.
 _ANCHOR_ROW_FIELDS = ("period", "value", "source_sha256")

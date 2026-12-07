@@ -386,8 +386,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # district record set and seat 98 in congressional_district_geography
             # (through the seed protocol), and the set order of exclude and
             # left_out_levels in the target sets.
-            # microcosm#1883's two exact-k target-set inputs move it again.
-            "spec_sha256": "2c5553d42cf790297751b5ecd7e55a94c5c77626217f59376f5938357211d6de",
+            # microcosm#1883's two exact-k target-set inputs move it again,
+            # and so does the national_state exclusion that loses its
+            # known-gap hold-out (microcosm#1760).
+            "spec_sha256": "b8982f416c979901de88992eb14388ba3060c242959f1e4f5c06e2ac4a56263d",
         },
     }
 

@@ -29,6 +29,11 @@ Every pin was measured again for the feed re-pin to Chronicle 13294b93
 the Historic Table 2 state row as ``state_cd`` does (so the two modes write the
 same registry), and the operator's own rule divides every control.
 ``test_us_target_nesting_district.py`` holds the rule on the same feed.
+The registry, role and receipt digests of ``full``, ``state`` and
+``state_cd`` were measured again for the re-pin to Chronicle e24e290e: the
+state rows of the charitable, SALT and real estate taxes deductions, and the
+charitable district rows, take the level of their Table 2.1 row (six pairs of
+the national-to-state pass). No count moves.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -72,13 +77,13 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 25_950,
         "target_registry_sha256": (
-            "d1599ed9d3a13abdb65f0afd504b055657b1efa8ae924b1d2a33624bfb0a9d48"
+            "45342ac0a98aad2aefdc2a0bbb54e1065c7f7ac7710c25d3182267d3485cac31"
         ),
         "target_roles_sha256": (
-            "e2a1b0c029dfc58c186386bffda83c71b75ce2e56573742f5934d77336a24349"
+            "07b21018aaab7de2353c7f5194249959e6be2565121378ea751f7dd0a59b7c5b"
         ),
         "receipts_sha256": (
-            "8a07d535f1fa631618146a4e08eaf336c3a9e8e9aa7acbce16eaac5a269a9fa8"
+            "520413750dbb6094b4b092b75822c68d999bcd6338ffe9b1573623e255e26c4a"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -87,10 +92,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_071,
         "target_registry_sha256": (
-            "471dc3a4e79042a10903a41acad6e380f9a02f9d26d4ea48f96ebcd067d97180"
+            "4669fb86dcfb6daa72d11aae408576e252a18fff3376def7f8a07baba9f876a4"
         ),
         "target_roles_sha256": (
-            "e3ad29ad8d2866a35a9c44f18564aef43579186ef9aac4b63c1cf1d36ceea341"
+            "3d1252431c1bb93dcd4a614d4f54695670d37b34a3cc9a69464b8f7dec638067"
         ),
         "receipts_sha256": (
             "2e866bacac32394783be75ece0d5f05b9c385625e5403c69ce4cddb1c3e55ce0"
@@ -102,13 +107,13 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 25_950,
         "target_registry_sha256": (
-            "d1599ed9d3a13abdb65f0afd504b055657b1efa8ae924b1d2a33624bfb0a9d48"
+            "45342ac0a98aad2aefdc2a0bbb54e1065c7f7ac7710c25d3182267d3485cac31"
         ),
         "target_roles_sha256": (
-            "3afae328e9db63bc8059424cee2d4c81cfbdd8a419a7145edd2090f6a43b059f"
+            "6a425f8c581ad1c6acf8f1051b7af1ac7421b7ba001c246457a776c55ebb562b"
         ),
         "receipts_sha256": (
-            "add12325d1dbeaa573be8970d4340ac3ad0c8388e29ac004bd6e35ecb435aa61"
+            "fd241f4749cecf0a64899b063e3c0102f0f4dedb8c29ef0b150a737d4b9be665"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -144,7 +149,7 @@ def _load_tool(name: str):
 def _pinned_inputs() -> tuple[str, Path]:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 13294b9 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
     ladder = os.environ.get("MICROCOSM_US_PUMA_LADDER_ARTIFACT", "")
     if not ladder or not Path(ladder).exists():
         pytest.skip("set MICROCOSM_US_PUMA_LADDER_ARTIFACT to the PUMA ladder")

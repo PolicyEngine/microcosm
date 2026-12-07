@@ -3,15 +3,15 @@
   "country": "us",
   "scope": "us_fiscal_targets",
   "source_repo": "PolicyEngine/chronicle",
-  "source_commit": "13294b93baf9f18d347312827de2f95e8c14a62d",
-  "build": "tools/build_us_chronicle_feed.py --skip-artifact: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_feed_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key. The commit is Chronicle main 13294b93 (the merge of PolicyEngine/chronicle#451, 28 Nov 2026), so it needs no branch or tag. The scope is the 41b2fb2b scope with ten pairs renamed to the record sets that carry their true tax year (chronicle#117) or, for the JCT tax expenditures, their fiscal year, and the TY2023 copy of the W-2 tips table left out (microcosm#1760). The rows are on the chronicle.consumer_fact.v5 contract. Bare feed; see docs/us-chronicle-feed-repin.md.",
+  "source_commit": "e24e290e131a067b82c04b591c5d1378b341dcad",
+  "build": "tools/build_us_chronicle_feed.py --skip-artifact: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_feed_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key. The commit is Chronicle main e24e290e (the merge of PolicyEngine/chronicle#461, 4 Dec 2026: the Historic Table 2 US rows read the charitable deduction), so it needs no branch or tag. The scope is the 41b2fb2b scope with ten pairs renamed to the record sets that carry their true tax year (chronicle#117) or, for the JCT tax expenditures, their fiscal year, and the TY2023 copy of the W-2 tips table left out (microcosm#1760). The rows are on the chronicle.consumer_fact.v5 contract. Bare feed; see docs/us-chronicle-feed-repin.md.",
   "artifact_schema_version": null,
   "consumer_fact_schema_versions": [
     "chronicle.consumer_fact.v5"
   ],
   "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-  "fact_row_count": 62268,
-  "facts_sha256": "2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c",
+  "fact_row_count": 62290,
+  "facts_sha256": "266558149f6e36fb81b741a9fd0caa1b18808bc340c4b2831fefda517650bf82",
   "manifest_sha256": null,
-  "scope_sha256": "1dd7759c7b44afc3d9bee9803b33893dfa7e13d622c50dafb65ad72db40727eb"
+  "scope_sha256": "d1d32bc903b455defcae3055dbf2f0f7221194c0f579630b9179d0ca9515554c"
 }
