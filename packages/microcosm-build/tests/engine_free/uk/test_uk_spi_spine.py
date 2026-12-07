@@ -929,6 +929,12 @@ def test_income_stage_parameters_refuse_a_base_channel_redraw() -> None:
             365.25 / 7,
             "floor_spi_employment_pay_at_minimum_wage declaration drifted",
         ),
+        (
+            "redraw_dominant_spi_identity_draws",
+            "maximum_copy_share",
+            0.6,
+            "redraw_dominant_spi_identity_draws declaration drifted",
+        ),
     ],
 )
 def test_income_stage_parameters_refuse_a_recipient_domain_drift(

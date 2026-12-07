@@ -42,7 +42,8 @@ monotone in the twin's value within the cell.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import math
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -660,6 +661,249 @@ def transport_uniforms(
     )
 
 
+#: The dominant-draw redraw (microcosm#1765) keys an identity leaf's quantile
+#: uniform on try ``n`` as ``<SPI_TRANSPORT_SALT>:<target>:quantile:redraw<n>``.
+SPI_DOMINANT_REDRAW_SALT_SUFFIX = "redraw"
+#: The stage operation that declares the dominant-draw redraw rule.
+SPI_DOMINANT_REDRAW_OPERATION = "redraw_dominant_spi_identity_draws"
+
+
+def identity_targets(
+    outputs: Sequence[str] = SPI_INCOME_QRF_OUTPUT_COLUMNS,
+) -> tuple[str, ...]:
+    """The stage-1 outputs without an FRS analogue, in stage-1 chain order."""
+
+    assert_analogue_map_covers(outputs)
+    return tuple(
+        target for target in outputs if SPI_STAGE1_ANALOGUE_COLUMNS[target] is None
+    )
+
+
+@dataclass(frozen=True)
+class SPIDominantDrawRule:
+    """The declared rule for dominant identity draws (microcosm#1765).
+
+    In one geographic clone, the copies of one source household dominate a
+    leaf drawn at identity-keyed uniforms when their drawn mass (the absolute
+    draw times the prior weight, over the copies' recipients) is more than
+    ``maximum_copy_share`` of the clone's drawn mass of that leaf. A clone
+    where fewer than ``minimum_carrying_copies`` source households carry the
+    leaf is not judged on it, since one carrier holds all of a leaf. A copy
+    is drawn again at most ``tries`` times.
+    """
+
+    maximum_copy_share: float
+    minimum_carrying_copies: int
+    tries: int
+
+    def __post_init__(self) -> None:
+        share = self.maximum_copy_share
+        if (
+            isinstance(share, bool)
+            or not isinstance(share, int | float)
+            or not math.isfinite(share)
+            or not 0.0 < share < 1.0
+        ):
+            raise ValueError(
+                "The dominant-draw rule's maximum_copy_share must lie in (0, 1)."
+            )
+        for name in ("minimum_carrying_copies", "tries"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(
+                    f"The dominant-draw rule's {name} must be a positive integer."
+                )
+
+
+def redraw_dominant_identity_draws(
+    draws: pd.DataFrame,
+    *,
+    redraw: Callable[
+        [np.ndarray, Mapping[str, np.ndarray], Mapping[str, np.ndarray]],
+        pd.DataFrame,
+    ],
+    quantiles: Mapping[str, np.ndarray],
+    sign_uniforms: Mapping[str, np.ndarray],
+    identities: np.ndarray,
+    weights: np.ndarray,
+    sources: np.ndarray,
+    clones: np.ndarray,
+    eligible: np.ndarray,
+    seed: int,
+    rule: SPIDominantDrawRule,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Draw again the identity leaves of copies that dominate their clone.
+
+    ``draws`` holds the stage-1 draws, one row per recipient, and every other
+    argument is aligned with its rows: ``quantiles`` and ``sign_uniforms``
+    the uniforms the draws were made at, ``identities`` the keys of the
+    identity uniforms, ``weights`` the prior weights, ``sources`` the true
+    source households, ``clones`` the geographic clones and ``eligible`` the
+    recipients the rule may draw again. The reserved band carriers are not
+    eligible, since the band pool draws their leaves again, and they add
+    nothing to a clone's drawn mass. ``redraw(rows, quantiles,
+    sign_uniforms)`` draws the rows ``rows`` selects at the uniforms given
+    for them, in their order.
+
+    The leaves judged are those drawn at identity-keyed uniforms
+    (:func:`identity_targets`): they carry nothing of the twin, so an
+    extreme draw there is chance alone. A dominant copy's eligible
+    recipients take, on try ``n``, a new quantile uniform for every identity
+    leaf, keyed ``spi_stage1:<target>:quantile:redraw<n>`` on their own
+    identities. Their sign uniforms and the located leaves' uniforms stay,
+    and the forest draws their joint vectors again, so each vector stays
+    whole. The shares are read again after every try, so a copy that a try
+    left dominant, or that a smaller clone total made dominant, is drawn
+    again on the next. After the last try, a copy still dominant keeps the
+    draw at which its largest share, read after that draw, was smallest, and
+    the shares are read once more, since a kept draw moves its clone's
+    total. The rule never refuses. Each clone is judged on its own rows and keys, so
+    clone 0 of a K-clone frame draws as a one-clone frame does
+    (microcosm#931).
+
+    The receipt counts the copies drawn again, and the copies that still
+    dominate their clone after the rule, in distinct source households,
+    rounded as every receipt count is,
+    and names the leaves that made a copy dominant: no share, value or id.
+    """
+
+    columns = list(draws.columns)
+    targets = identity_targets(tuple(columns))
+    n = len(draws)
+    arrays = {
+        "identities": np.asarray(identities),
+        "weights": np.asarray(weights, dtype=np.float64),
+        "sources": np.asarray(sources),
+        "clones": np.asarray(clones),
+        "eligible": np.asarray(eligible, dtype=bool),
+    }
+    for name, values in arrays.items():
+        if values.shape != (n,):
+            raise ValueError(
+                f"The dominant-draw redraw's {name} must have one entry per recipient."
+            )
+    for label, uniforms in (("quantiles", quantiles), ("sign_uniforms", sign_uniforms)):
+        if set(uniforms) != set(columns) or any(
+            np.asarray(uniforms[target]).shape != (n,) for target in columns
+        ):
+            raise ValueError(
+                f"The dominant-draw redraw's {label} must hold one uniform per "
+                "recipient for every stage-1 output."
+            )
+    weights = arrays["weights"]
+    eligible = arrays["eligible"]
+    group, keys = pd.MultiIndex.from_arrays(
+        [arrays["clones"], arrays["sources"]]
+    ).factorize()
+    group_clone, _ = pd.factorize(np.asarray(keys.get_level_values(0)))
+    group_source = np.asarray(keys.get_level_values(1))
+    n_groups = len(keys)
+    n_clones = int(group_clone.max()) + 1 if n_groups else 0
+
+    def largest_shares(values: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        """Each copy's largest share over the identity leaves, and its leaf."""
+
+        largest = np.zeros(n_groups, dtype=np.float64)
+        leaf = np.full(n_groups, -1, dtype=np.int64)
+        for index, target in enumerate(targets):
+            mass = np.where(
+                eligible,
+                np.abs(values[target].to_numpy(dtype=np.float64)) * weights,
+                0.0,
+            )
+            copy_mass = np.bincount(group, weights=mass, minlength=n_groups)
+            clone_mass = np.bincount(group_clone, weights=copy_mass, minlength=n_clones)
+            carriers = np.bincount(group_clone[copy_mass > 0.0], minlength=n_clones)
+            judged = (carriers[group_clone] >= rule.minimum_carrying_copies) & (
+                clone_mass[group_clone] > 0.0
+            )
+            share = np.divide(
+                copy_mass,
+                clone_mass[group_clone],
+                out=np.zeros(n_groups, dtype=np.float64),
+                where=judged,
+            )
+            higher = share > largest
+            largest = np.where(higher, share, largest)
+            leaf = np.where(higher, index, leaf)
+        return largest, leaf
+
+    values = draws.copy()
+    shares, leaves = largest_shares(values)
+    best_share = np.full(n_groups, np.inf)
+    best = values.to_numpy(dtype=np.float64, copy=True)
+    drawn_again = np.zeros(n_groups, dtype=bool)
+    dominant_leaves: set[str] = set()
+
+    def keep_if_best(candidates: np.ndarray) -> None:
+        better = candidates & (shares < best_share)
+        rows = better[group]
+        best[rows] = values.to_numpy(dtype=np.float64)[rows]
+        best_share[better] = shares[better]
+
+    tries_used = 0
+    for attempt in range(1, rule.tries + 1):
+        dominant = shares > rule.maximum_copy_share
+        if not dominant.any():
+            break
+        keep_if_best(dominant)
+        dominant_leaves.update(targets[index] for index in np.unique(leaves[dominant]))
+        drawn_again |= dominant
+        rows = dominant[group] & eligible
+        new_quantiles = {
+            target: np.asarray(quantiles[target], dtype=np.float64)[rows]
+            for target in columns
+        }
+        for target in targets:
+            new_quantiles[target] = stable_identity_uniforms(
+                arrays["identities"][rows],
+                seed=seed,
+                salt=(
+                    f"{SPI_TRANSPORT_SALT}:{target}:quantile:"
+                    f"{SPI_DOMINANT_REDRAW_SALT_SUFFIX}{attempt}"
+                ),
+            )
+        new_signs = {
+            target: np.asarray(sign_uniforms[target], dtype=np.float64)[rows]
+            for target in columns
+        }
+        redrawn = redraw(rows, new_quantiles, new_signs)
+        if list(redrawn.columns) != columns or len(redrawn) != int(rows.sum()):
+            raise ValueError(
+                "The dominant-draw redraw must return every stage-1 output for "
+                "each row it draws again."
+            )
+        values.iloc[np.flatnonzero(rows)] = redrawn.to_numpy(dtype=np.float64)
+        tries_used = attempt
+        shares, leaves = largest_shares(values)
+        keep_if_best(dominant)
+    still_dominant = shares > rule.maximum_copy_share
+    restore = still_dominant[group] & np.isfinite(best_share)[group]
+    if restore.any():
+        values.iloc[np.flatnonzero(restore)] = best[restore]
+        shares, _ = largest_shares(values)
+    receipt = {
+        "operation": SPI_DOMINANT_REDRAW_OPERATION,
+        "maximum_copy_share": rule.maximum_copy_share,
+        "minimum_carrying_copies": rule.minimum_carrying_copies,
+        "tries": rule.tries,
+        "tries_used": tries_used,
+        "salt": (
+            f"{SPI_TRANSPORT_SALT}:<target>:quantile:"
+            f"{SPI_DOMINANT_REDRAW_SALT_SUFFIX}<n>"
+        ),
+        "leaves": list(targets),
+        "dominant_leaves": [target for target in targets if target in dominant_leaves],
+        "source_households_drawn_again": rounded_count(
+            pd.unique(group_source[drawn_again]).size
+        ),
+        "source_households_still_dominant": rounded_count(
+            pd.unique(group_source[shares > rule.maximum_copy_share]).size
+        ),
+    }
+    return values, receipt
+
+
 def _kolmogorov(values: np.ndarray) -> float | None:
     """The Kolmogorov distance of ``values`` from U[0, 1)."""
 
@@ -762,11 +1006,16 @@ __all__ = [
     "SPI_TRANSPORT_SALT",
     "SPI_TRANSPORT_SEED_OFFSET",
     "SPITransportResult",
+    "SPIDominantDrawRule",
+    "SPI_DOMINANT_REDRAW_OPERATION",
+    "SPI_DOMINANT_REDRAW_SALT_SUFFIX",
     "TAXABLE_SAVINGS_INTEREST_ANALOGUE",
     "analogue_source_columns",
     "analogue_targets",
     "assert_analogue_map_covers",
+    "identity_targets",
     "identity_uniforms",
     "observed_analogues",
+    "redraw_dominant_identity_draws",
     "transport_uniforms",
 ]

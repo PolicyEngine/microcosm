@@ -230,6 +230,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "read_tables",
         "read_acs_rent_donor",
         "redraw_columns_from_fitted_qrf",
+        "redraw_dominant_spi_identity_draws",
         "resample_band_donor_leaves",
         "restore_spi_channel_reports_from_source",
         "restore_spi_channel_reports_from_source_within_earnings_limit",

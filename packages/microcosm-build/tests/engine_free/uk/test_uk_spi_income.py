@@ -6,6 +6,7 @@ from dataclasses import replace as _replace
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.national_frame import uk_national_frame as _uk_frame
 from microcosm.build.uk_runtime.spi_rank_transport import (
+    SPIDominantDrawRule,
     cell_fold_ids,
     cross_fit_transport,
     identity_uniforms,
@@ -1791,7 +1792,9 @@ def test_geographic_clones_train_the_frs_forests_as_their_survey_records(
         np.testing.assert_array_equal(cloned_weights, weights)
 
 
-def _impute_recording_transport(monkeypatch, frame, donor_path, *, translate=True):
+def _impute_recording_transport(
+    monkeypatch, frame, donor_path, *, translate=True, **stage_options
+):
     """Run the stage on ``frame``, recording what it hands the transport.
 
     Returns the stage's result, the transport call's keyword arguments and
@@ -1836,6 +1839,7 @@ def _impute_recording_transport(monkeypatch, frame, donor_path, *, translate=Tru
         state_pension_age=66,
         allow_in_sample_reference=True,
         stage1_gate_calibration="cross_fitted",
+        **stage_options,
     )
     ((kwargs, transport),) = calls
     return result, kwargs, transport
@@ -2043,3 +2047,86 @@ def test_differing_clones_that_share_a_key_are_refused_before_the_transport(
             stage1_gate_calibration="cross_fitted",
         )
     assert not calls
+
+
+def test_the_dominant_draw_rule_reads_each_recipients_clone_and_true_source(
+    monkeypatch, tmp_path
+) -> None:
+    """With the redraw rule on, the stage hands it the stage-1 draws with each
+    recipient's clone, true source household, prior weight and eligibility,
+    and its redraw draws the rows it selects through the fitted forest at the
+    uniforms given, in their order. Where no clone carries enough copies to
+    be judged, the stage's output is the output without the rule
+    (microcosm#1765)."""
+
+    support = _dead_support()
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    monkeypatch.setattr(spi_income, "QRF", _FakeQRF)
+    _bypass_reviewed_donor_identity(monkeypatch)
+    seen = []
+    original = _FakeFittedQRF.predict_from_uniforms
+
+    def predict_from_uniforms(self, predictors, *, quantiles, sign_uniforms):
+        seen.append((list(predictors.index), quantiles, sign_uniforms))
+        return original(
+            self, predictors, quantiles=quantiles, sign_uniforms=sign_uniforms
+        )
+
+    monkeypatch.setattr(_FakeFittedQRF, "predict_from_uniforms", predict_from_uniforms)
+    real = spi_income.redraw_dominant_identity_draws
+    calls = []
+
+    def recording(draws, **kwargs):
+        # Probe the redraw while the stage's forest is alive: every other
+        # recipient, at uniforms of its own.
+        rows = np.zeros(len(draws), dtype=bool)
+        rows[::2] = True
+        quantiles = {
+            target: np.full(int(rows.sum()), 0.25) for target in kwargs["quantiles"]
+        }
+        signs = {
+            target: np.full(int(rows.sum()), 0.75) for target in kwargs["sign_uniforms"]
+        }
+        before = len(seen)
+        redrawn = kwargs["redraw"](rows, quantiles, signs)
+        values, receipt = real(draws, **kwargs)
+        calls.append((draws, kwargs, receipt, rows, redrawn, seen[before:]))
+        return values, receipt
+
+    monkeypatch.setattr(spi_income, "redraw_dominant_identity_draws", recording)
+    frame = _clone_first_support(support, 3)
+    without, _, _ = _impute_recording_transport(monkeypatch, frame, donor_path)
+    assert calls == []
+    rule = SPIDominantDrawRule(
+        maximum_copy_share=0.5, minimum_carrying_copies=20, tries=8
+    )
+    with_rule, _, _ = _impute_recording_transport(
+        monkeypatch, frame, donor_path, dominant_draw_rule=rule
+    )
+
+    ((draws, kwargs, receipt, rows, redrawn, probe),) = calls
+    assert kwargs["rule"] is rule
+    assert with_rule.dominant_draw_redraw == receipt
+    assert receipt["source_households_drawn_again"] == 0
+    pd.testing.assert_frame_equal(with_rule.person, without.person)
+    # Every clone's recipients copy the same true source households, and no
+    # reserved band carrier is on this frame.
+    for name in ("identities", "weights", "sources", "clones", "eligible"):
+        assert len(kwargs[name]) == len(draws)
+    clones = np.asarray(kwargs["clones"])
+    sources = np.asarray(kwargs["sources"])
+    assert sorted(set(clones.tolist())) == [0, 1, 2]
+    for k in (1, 2):
+        np.testing.assert_array_equal(
+            np.sort(sources[clones == k]), np.sort(sources[clones == 0])
+        )
+    assert np.asarray(kwargs["eligible"], dtype=bool).all()
+    # The probe drew the rows it selected, in their order, at its uniforms.
+    ((index, quantiles, signs),) = probe
+    assert index == list(draws.index[rows])
+    assert list(redrawn.index) == index
+    assert list(redrawn.columns) == list(draws.columns)
+    for target in draws.columns:
+        np.testing.assert_array_equal(quantiles[target], 0.25)
+        np.testing.assert_array_equal(signs[target], 0.75)

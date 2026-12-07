@@ -103,12 +103,15 @@ from microcosm.build.uk_runtime.spi_income import (
     verify_spi_donor_identity,
 )
 from microcosm.build.uk_runtime.spi_rank_transport import (
+    SPI_DOMINANT_REDRAW_OPERATION,
+    SPI_DOMINANT_REDRAW_SALT_SUFFIX,
     SPI_STAGE1_ANALOGUE_COLUMNS,
     SPI_TRANSPORT_DRAW,
     SPI_TRANSPORT_FOLDS,
     SPI_TRANSPORT_KEY_COLUMN,
     SPI_TRANSPORT_SALT,
     SPI_TRANSPORT_SEED_OFFSET,
+    SPIDominantDrawRule,
 )
 from microcosm.build.uk_runtime.spi_support import (
     DEFAULT_SPI_PRIOR_MASS_SHARE,
@@ -232,6 +235,46 @@ SPI_SPINE_EMPLOYMENT_PAY_FLOOR: Mapping[str, object] = {
         "employees' share, each withheld beside a side on one or two, and the "
         "source households of the eligible rows still below their floor, over "
         "every clone (banded, zero exact)"
+    ),
+}
+#: Reviewed declaration of the dominant identity-draw redraw
+#: (spi_rank_transport.redraw_dominant_identity_draws, microcosm#1765).
+SPI_SPINE_DOMINANT_DRAW_REDRAW: Mapping[str, object] = {
+    "leaves": (
+        "the stage-1 leaves drawn at identity-keyed uniforms, those without an "
+        "FRS analogue"
+    ),
+    "unit": "one source household's copies in one geographic clone",
+    "share": (
+        "the copies' drawn mass of a leaf (the absolute draw times the prior "
+        "weight) over the clone's drawn mass of that leaf, without the reserved "
+        "band carriers"
+    ),
+    "maximum_copy_share": 0.5,
+    "minimum_carrying_copies": 20,
+    "tries": 8,
+    "salt": (
+        f"{SPI_TRANSPORT_SALT}:<target>:quantile:{SPI_DOMINANT_REDRAW_SALT_SUFFIX}<n>"
+    ),
+    "rows": (
+        "the eligible recipients of a dominant copy: drawn recipients other than "
+        "reserved band carriers, whose leaves the band pool draws again; their "
+        "sign uniforms and the located leaves' uniforms stay, and the forest "
+        "draws each joint vector again whole"
+    ),
+    "fallback": (
+        "after the last try a copy still dominant keeps the draw at which its "
+        "largest share was smallest; the rule never refuses"
+    ),
+    "reason": (
+        "an identity-drawn leaf carries nothing of the twin, so one copy's "
+        "extreme draw there is chance alone, and it can carry a column's input "
+        "mass on its own"
+    ),
+    "receipt": (
+        "the copies drawn again and the copies still dominant after the rule, "
+        "in distinct source households (rounded), and the leaves that made a "
+        "copy dominant; no share, value or id"
     ),
 }
 
@@ -497,6 +540,7 @@ class UKSPIIncomeSpineResult:
             "gift_anchor": self.imputation.gift_anchor,
             "state_pension_age_guard": list(self.imputation.state_pension_age_guard),
             "employment_pay_floor": self.imputation.employment_pay_floor,
+            "dominant_draw_redraw": self.imputation.dominant_draw_redraw,
             "employed_income_floor": self.imputation.employed_income_floor,
             "targets": {
                 "count": len(self.source_targets.targets),
@@ -991,6 +1035,16 @@ class UKSPIIncomeSpineStageTransform:
             if floor_op is None
             else load_spi_employment_pay_floor(uk_time_period(frame))
         )
+        redraw_op = _optional_operation(self.stage, SPI_DOMINANT_REDRAW_OPERATION)
+        dominant_draw_rule = (
+            None
+            if redraw_op is None
+            else SPIDominantDrawRule(
+                maximum_copy_share=redraw_op.parameters["maximum_copy_share"],
+                minimum_carrying_copies=redraw_op.parameters["minimum_carrying_copies"],
+                tries=redraw_op.parameters["tries"],
+            )
+        )
         state_pension_age_guard = (
             None
             if guard_op is None or donor_age_model is None
@@ -1041,6 +1095,7 @@ class UKSPIIncomeSpineStageTransform:
             stage1_gate_level_columns=declared_gate_level_columns(
                 self.stage, "fit_weighted_qrf_stage1"
             ),
+            dominant_draw_rule=dominant_draw_rule,
         )
         result_frame = uk_national_frame(
             person=imputation.person,
@@ -1638,6 +1693,7 @@ def _assert_income_stage_parameters(
             "floor_spi_employment_pay_at_minimum_wage",
             SPI_SPINE_EMPLOYMENT_PAY_FLOOR,
         ),
+        (SPI_DOMINANT_REDRAW_OPERATION, SPI_SPINE_DOMINANT_DRAW_REDRAW),
     ):
         operation = _optional_operation(stage, kind)
         if operation is None:

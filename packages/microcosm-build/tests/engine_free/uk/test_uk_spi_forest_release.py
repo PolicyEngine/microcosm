@@ -115,18 +115,21 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 # ---------------------------------------------------------------------------
 
 #: Recorded from the geography-first spine's SPI stage (microcosm#931); the
-#: receipts' digests again with the employed-income floor's receipt. Linux
+#: receipts' digests again with the employed-income floor's receipt, and again
+#: with the dominant-draw redraw's receipt (microcosm#1765), which is None
+#: without the rule: without it the earlier receipts' digests come back and
+#: the person table does not move. Linux
 #: x86_64 is not recorded yet for its keyed draws: that needs Docker's x86_64
 #: emulation, which the machine that recorded these lacks.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
             "person": "313f72f7b916b599549f2f6c6df60badac007ac58c67b03269b81146c19ef7f2",
-            "receipts": "669ce54678fc00d1bd6150df1dd3fcbd9d523438494653c7642bc29ddb0c63eb",
+            "receipts": "9806398fdd27d35d36bc82b81daf229eacfa7f1ffa4d71a2eaf79f02fb9eeb7b",
         },
         "cross_fitted_levels": {
             "person": "7d606fd83ea8ec045c61f7400ac0f944940d57e38cfd4812358eef6403f56741",
-            "receipts": "e1784a6082f070a9c01ccaea067412e9c76d29c0619c9cfb0dbb35dd3893c948",
+            "receipts": "3e0140ad520e646fce8808f45bb3ed54b36efd5d29bb7f076d8d59609d76dee6",
         },
     },
 }

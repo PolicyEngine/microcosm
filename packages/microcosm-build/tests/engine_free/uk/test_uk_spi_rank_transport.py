@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime import spi_rank_transport as transport
 from microcosm.build.uk_runtime.receipt_counts import rounded_count
@@ -717,3 +718,326 @@ def test_twin_identities_reach_every_clones_copies_and_key_no_uniform() -> None:
         cross_fit_transport(fit_reference, **mutated, twin_identities=twin_identities)
     with pytest.raises(ValueError, match="twin identities must have one entry"):
         cross_fit_transport(fit_reference, **call, twin_identities=twin_identities[:-1])
+
+
+# The dominant identity-draw redraw (microcosm#1765). Every frame below is
+# synthetic: the draws are functions of their uniforms, so a stub forest can
+# draw them again from the uniforms it is given.
+
+_LOSSES = "spi_losses_brought_forward_draw"
+_RULE = transport.SPIDominantDrawRule(
+    maximum_copy_share=0.5, minimum_carrying_copies=20, tries=8
+)
+
+
+def _heavy(uniforms: np.ndarray) -> np.ndarray:
+    """A heavy-tailed draw at ``uniforms``: Pareto with shape 0.8."""
+
+    return (1.0 - np.asarray(uniforms, dtype=np.float64)) ** (-1.0 / 0.8)
+
+
+def _draw(quantiles: dict[str, np.ndarray]) -> pd.DataFrame:
+    """The stub forest: identity leaves heavy-tailed, located ones the
+    uniform itself, every stage-1 output in stage-1 order."""
+
+    identity = set(transport.identity_targets())
+    return pd.DataFrame(
+        {
+            target: (
+                _heavy(quantiles[target])
+                if target in identity
+                else np.asarray(quantiles[target], dtype=np.float64)
+            )
+            for target in SPI_INCOME_QRF_OUTPUT_COLUMNS
+        }
+    )
+
+
+def _dominance_frame(
+    *,
+    n_sources: int = 40,
+    n_clones: int = 2,
+    adults: int = 1,
+    seed: int = 0,
+):
+    """``adults`` recipients for each of ``n_sources`` source households in
+    each of ``n_clones`` clones, keyed on ids of their own clone, each clone
+    at ``1 / n_clones`` of the weight."""
+
+    rng = np.random.default_rng(seed)
+    sources = np.tile(np.repeat(np.arange(n_sources), adults), n_clones)
+    clones = np.repeat(np.arange(n_clones), n_sources * adults)
+    n = len(sources)
+    identities = clones * 1_000_000 + np.arange(n) + 1
+    quantiles = {
+        target: rng.uniform(0.0, 0.9, n) for target in SPI_INCOME_QRF_OUTPUT_COLUMNS
+    }
+    signs = {
+        target: rng.uniform(0.0, 1.0, n) for target in SPI_INCOME_QRF_OUTPUT_COLUMNS
+    }
+    draws = _draw(quantiles)
+    draws.index = np.arange(500, 500 + n)
+    weights = rng.uniform(0.5, 1.5, n) / n_clones
+    return draws, quantiles, signs, identities, weights, sources, clones
+
+
+def _run(draws, quantiles, signs, identities, weights, sources, clones, **overrides):
+    calls: list[tuple[np.ndarray, dict, dict]] = []
+
+    def redraw(rows, new_quantiles, new_signs):
+        calls.append((rows.copy(), dict(new_quantiles), dict(new_signs)))
+        return _draw(new_quantiles)
+
+    arguments = {
+        "redraw": redraw,
+        "quantiles": quantiles,
+        "sign_uniforms": signs,
+        "identities": identities,
+        "weights": weights,
+        "sources": sources,
+        "clones": clones,
+        "eligible": np.ones(len(draws), dtype=bool),
+        "seed": 42,
+        "rule": _RULE,
+        **overrides,
+    }
+    out, receipt = transport.redraw_dominant_identity_draws(draws, **arguments)
+    return out, receipt, calls
+
+
+def _dominant_copies(out, weights, sources, clones, eligible, rule=_RULE):
+    """The (clone, source, leaf) triples a judged copy dominates."""
+
+    found = []
+    for target in transport.identity_targets():
+        mass = pd.Series(
+            np.where(eligible, np.abs(out[target].to_numpy()) * weights, 0.0)
+        )
+        frame = pd.DataFrame({"clone": clones, "source": sources, "mass": mass})
+        copies = frame.groupby(["clone", "source"])["mass"].sum()
+        for clone, group in copies.groupby(level="clone"):
+            if int((group > 0).sum()) < rule.minimum_carrying_copies:
+                continue
+            share = group / group.sum()
+            found += [
+                (clone, source, target)
+                for (_, source), value in share.items()
+                if value > rule.maximum_copy_share
+            ]
+    return found
+
+
+def _plant(draws, quantiles, rows, target=_LOSSES, uniform=0.999999):
+    """Give ``rows`` an extreme identity draw at an extreme uniform."""
+
+    quantiles[target] = quantiles[target].copy()
+    quantiles[target][rows] = uniform
+    draws.loc[draws.index[rows], target] = _heavy(np.full(int(rows.sum()), uniform))
+
+
+def test_identity_targets_are_the_leaves_without_an_analogue() -> None:
+    assert transport.identity_targets() == tuple(
+        target
+        for target in SPI_INCOME_QRF_OUTPUT_COLUMNS
+        if SPI_STAGE1_ANALOGUE_COLUMNS[target] is None
+    )
+    assert _LOSSES in transport.identity_targets()
+
+
+def test_a_dominant_identity_draw_is_drawn_again_at_new_identity_uniforms() -> None:
+    frame = _dominance_frame()
+    draws, quantiles, signs, identities, weights, sources, clones = frame
+    extreme = (clones == 1) & (sources == 7)
+    _plant(draws, quantiles, extreme)
+
+    out, receipt, calls = _run(*frame)
+
+    # One try draws clone 1's copy of source 7 again, and only it: its
+    # identity leaves at new quantile uniforms keyed on its own identity, its
+    # sign uniforms and its located leaves' uniforms as they were.
+    assert len(calls) == 1
+    rows, new_quantiles, new_signs = calls[0]
+    np.testing.assert_array_equal(rows, extreme)
+    for target in SPI_INCOME_QRF_OUTPUT_COLUMNS:
+        np.testing.assert_array_equal(new_signs[target], signs[target][extreme])
+        if target in transport.identity_targets():
+            np.testing.assert_array_equal(
+                new_quantiles[target],
+                stable_identity_uniforms(
+                    identities[extreme],
+                    seed=42,
+                    salt=f"spi_stage1:{target}:quantile:redraw1",
+                ),
+            )
+        else:
+            np.testing.assert_array_equal(
+                new_quantiles[target], quantiles[target][extreme]
+            )
+    # The copy takes the new joint vector whole; every other row keeps its own.
+    np.testing.assert_array_equal(
+        out.loc[extreme].to_numpy(), _draw(new_quantiles).to_numpy()
+    )
+    pd.testing.assert_frame_equal(out.loc[~extreme], draws.loc[~extreme])
+    assert not _dominant_copies(out, weights, sources, clones, np.ones(len(out), bool))
+    assert receipt["dominant_leaves"] == [_LOSSES]
+    assert receipt["tries_used"] == 1
+    assert receipt["source_households_drawn_again"] == rounded_count(1)
+    assert receipt["source_households_still_dominant"] == 0
+    assert receipt["salt"] == "spi_stage1:<target>:quantile:redraw<n>"
+    assert receipt["leaves"] == list(transport.identity_targets())
+
+
+def test_draws_without_a_dominant_copy_are_returned_as_they_are() -> None:
+    frame = _dominance_frame(seed=3)
+    draws, quantiles, signs, identities, weights, sources, clones = frame
+    # Every identity leaf drawn below its tail: no copy holds half a clone.
+    for target in transport.identity_targets():
+        quantiles[target] = quantiles[target] * 0.5
+        draws[target] = _heavy(quantiles[target])
+    assert not _dominant_copies(
+        draws, weights, sources, clones, np.ones(len(draws), bool)
+    )
+
+    out, receipt, calls = _run(*frame)
+
+    assert calls == []
+    pd.testing.assert_frame_equal(out, draws)
+    assert receipt["tries_used"] == 0
+    assert receipt["dominant_leaves"] == []
+    assert receipt["source_households_drawn_again"] == 0
+
+
+def test_a_thin_clone_is_not_judged_and_band_carriers_are_left_out() -> None:
+    frame = _dominance_frame()
+    draws, quantiles, signs, identities, weights, sources, clones = frame
+    # In clone 0 only three copies carry the losses leaf, one of them most of
+    # it: below the minimum of carrying copies, so the clone is not judged.
+    clone_zero = clones == 0
+    draws.loc[clone_zero & (sources >= 3), _LOSSES] = 0.0
+    _plant(draws, quantiles, clone_zero & (sources == 0))
+    # In clone 1 a band carrier draws an extreme loss: it is not eligible, so
+    # it adds nothing to the clone's mass and is never drawn again.
+    carrier = (clones == 1) & (sources == 11)
+    _plant(draws, quantiles, carrier)
+    eligible = ~carrier
+
+    out, receipt, calls = _run(*frame, eligible=eligible)
+
+    assert calls == []
+    pd.testing.assert_frame_equal(out, draws)
+    assert receipt["source_households_drawn_again"] == 0
+
+
+def test_clone_zero_draws_again_as_a_one_clone_frame_does() -> None:
+    n_clones = 3
+    frame = _dominance_frame(n_clones=n_clones, adults=2, seed=5)
+    draws, quantiles, signs, identities, weights, sources, clones = frame
+    _plant(draws, quantiles, (clones == 0) & (sources == 3))
+    _plant(draws, quantiles, (clones == 2) & (sources == 9))
+
+    full, _, _ = _run(*frame)
+    zero = clones == 0
+    one, _, _ = _run(
+        draws.loc[zero],
+        {target: values[zero] for target, values in quantiles.items()},
+        {target: values[zero] for target, values in signs.items()},
+        identities[zero],
+        weights[zero] * n_clones,
+        sources[zero],
+        clones[zero],
+        eligible=np.ones(int(zero.sum()), dtype=bool),
+    )
+
+    pd.testing.assert_frame_equal(full.loc[zero], one)
+    assert not full.loc[zero].equals(draws.loc[zero])
+
+
+def test_a_copy_still_dominant_after_the_last_try_keeps_its_best_draw() -> None:
+    frame = _dominance_frame()
+    draws, quantiles, signs, identities, weights, sources, clones = frame
+    extreme = (clones == 1) & (sources == 7)
+    _plant(draws, quantiles, extreme, uniform=0.9999999)
+    # Every try draws the copy's loss leaf at a tail uniform again: the second
+    # try's is the least extreme, and every one still holds most of the clone.
+    tail = iter((0.999999, 0.99999, 0.9999995))
+    calls = []
+
+    def redraw(rows, new_quantiles, new_signs):
+        calls.append(rows)
+        forced = dict(new_quantiles)
+        forced[_LOSSES] = np.full(int(rows.sum()), next(tail))
+        return _draw(forced)
+
+    rule = transport.SPIDominantDrawRule(
+        maximum_copy_share=0.5, minimum_carrying_copies=20, tries=3
+    )
+    out, receipt, _ = _run(*frame, redraw=redraw, rule=rule)
+
+    assert len(calls) == 3
+    assert out.loc[extreme, _LOSSES].tolist() == [_heavy(np.asarray([0.99999]))[0]]
+    assert receipt["tries_used"] == 3
+    assert receipt["source_households_still_dominant"] == rounded_count(1)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_no_judged_copy_dominates_its_clone_after_the_rule(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    n_clones = int(rng.integers(1, 4))
+    frame = _dominance_frame(
+        n_sources=int(rng.integers(25, 60)),
+        n_clones=n_clones,
+        adults=int(rng.integers(1, 3)),
+        seed=seed,
+    )
+    draws, quantiles, signs, identities, weights, sources, clones = frame
+    # Heavy tails at every uniform: some copies dominate by chance.
+    for target in transport.identity_targets():
+        quantiles[target] = rng.uniform(0.0, 1.0, len(draws))
+        draws[target] = _heavy(quantiles[target])
+    eligible = rng.uniform(size=len(draws)) > 0.1
+    before = _dominant_copies(draws, weights, sources, clones, eligible)
+
+    out, receipt, calls = _run(*frame, eligible=eligible)
+
+    after = _dominant_copies(out, weights, sources, clones, eligible)
+    # The rule runs only when a judged copy dominates, and the receipt counts
+    # the copies that still dominate in the frame it returns.
+    assert bool(calls) == bool(before)
+    assert len(calls) <= _RULE.tries
+    assert receipt["source_households_still_dominant"] == rounded_count(
+        len({source for _, source, _ in after})
+    )
+    # Only eligible rows of a clone that held a dominant copy move, and the
+    # stub forest's located leaves keep their uniforms' draws.
+    moved = ~np.isclose(out.to_numpy(), draws.to_numpy()).all(axis=1)
+    assert not (moved & ~eligible).any()
+    assert not (moved & ~np.isin(clones, [clone for clone, _, _ in before])).any()
+    located = [
+        target
+        for target in SPI_INCOME_QRF_OUTPUT_COLUMNS
+        if target not in transport.identity_targets()
+    ]
+    pd.testing.assert_frame_equal(out[located], draws[located])
+
+
+def test_the_rule_and_its_inputs_are_checked() -> None:
+    for share in (0.0, 1.0, -0.1, float("nan"), True):
+        with pytest.raises(ValueError, match="maximum_copy_share"):
+            transport.SPIDominantDrawRule(
+                maximum_copy_share=share, minimum_carrying_copies=20, tries=8
+            )
+    for value in (0, -1, 2.0, True):
+        with pytest.raises(ValueError, match="tries"):
+            transport.SPIDominantDrawRule(
+                maximum_copy_share=0.5, minimum_carrying_copies=20, tries=value
+            )
+        with pytest.raises(ValueError, match="minimum_carrying_copies"):
+            transport.SPIDominantDrawRule(
+                maximum_copy_share=0.5, minimum_carrying_copies=value, tries=8
+            )
+    frame = _dominance_frame()
+    draws, quantiles, signs, identities, weights, sources, clones = frame
+    with pytest.raises(ValueError, match="weights must have one entry"):
+        _run(*frame[:4], weights[:-1], *frame[5:])
+    with pytest.raises(ValueError, match="quantiles must hold one uniform"):
+        _run(draws, {**quantiles, _LOSSES: quantiles[_LOSSES][:-1]}, *frame[2:])

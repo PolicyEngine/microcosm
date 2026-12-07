@@ -12818,6 +12818,66 @@
      "additionalProperties": false,
      "required": [
       "kind",
+      "leaves",
+      "unit",
+      "share",
+      "maximum_copy_share",
+      "minimum_carrying_copies",
+      "tries",
+      "salt",
+      "rows",
+      "fallback",
+      "reason",
+      "receipt"
+     ],
+     "properties": {
+      "kind": {
+       "const": "redraw_dominant_spi_identity_draws"
+      },
+      "leaves": {
+       "type": "string"
+      },
+      "unit": {
+       "type": "string"
+      },
+      "share": {
+       "type": "string"
+      },
+      "maximum_copy_share": {
+       "type": "number",
+       "exclusiveMinimum": 0,
+       "exclusiveMaximum": 1
+      },
+      "minimum_carrying_copies": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "tries": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "salt": {
+       "type": "string"
+      },
+      "rows": {
+       "type": "string"
+      },
+      "fallback": {
+       "type": "string"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "receipt": {
+       "type": "string"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "kind",
       "resource",
       "target",
       "donor_pool",
