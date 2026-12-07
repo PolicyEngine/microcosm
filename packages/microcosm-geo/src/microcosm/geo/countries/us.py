@@ -100,8 +100,37 @@ OUTLYING_TERRITORY_ZIP_RANGES: dict[int, tuple[tuple[int, int], ...]] = {
     60: ((96799, 96799),),  # American Samoa (AS)
     66: ((96910, 96932),),  # Guam (GU)
     69: ((96950, 96952),),  # Northern Mariana Islands (MP)
-    78: ((801, 851),),  # U.S. Virgin Islands (VI)
+    78: (
+        (801, 805),
+        (820, 824),
+        (830, 831),
+        (840, 841),
+        (850, 851),
+    ),  # U.S. Virgin Islands (VI)
 }
+
+#: USPS island/district ZIP ranges -> valid 5-digit territory county-equivalent FIPS.
+OUTLYING_TERRITORY_ZIP_COUNTIES: tuple[tuple[int, int, int, frozenset[str]], ...] = (
+    # American Samoa (AS): 96799 serves all districts
+    (
+        60,
+        96799,
+        96799,
+        frozenset({"60010", "60020", "60030", "60040", "60050"}),
+    ),
+    # Guam (GU): single county-equivalent 66010
+    (66, 96910, 96932, frozenset({"66010"})),
+    # Northern Mariana Islands (MP): Saipan 69110, Rota 69100, Tinian 69120
+    (69, 96950, 96950, frozenset({"69110"})),
+    (69, 96951, 96951, frozenset({"69100"})),
+    (69, 96952, 96952, frozenset({"69120"})),
+    # U.S. Virgin Islands (VI): St. Thomas 78030, St. Croix 78010, St. John 78020
+    (78, 801, 805, frozenset({"78030"})),
+    (78, 820, 824, frozenset({"78010"})),
+    (78, 830, 831, frozenset({"78020"})),
+    (78, 840, 841, frozenset({"78010"})),
+    (78, 850, 851, frozenset({"78010"})),
+)
 
 #: Valid 3-digit USPS ZIP prefixes per outlying territory.
 OUTLYING_TERRITORY_ZIP3: dict[int, frozenset[int]] = {
@@ -112,10 +141,17 @@ OUTLYING_TERRITORY_ZIP3: dict[int, frozenset[int]] = {
 
 def _territory_state_for_zip(zip_int: int) -> int | None:
     """Return the outlying territory state FIPS if ``zip_int`` is a valid USPS territory ZIP."""
-    for sf, ranges in OUTLYING_TERRITORY_ZIP_RANGES.items():
-        for lo, hi in ranges:
-            if lo <= zip_int <= hi:
-                return sf
+    for sf, lo, hi, _ in OUTLYING_TERRITORY_ZIP_COUNTIES:
+        if lo <= zip_int <= hi:
+            return sf
+    return None
+
+
+def _territory_counties_for_zip(zip_int: int) -> frozenset[str] | None:
+    """Return the allowed county-equivalent FIPS codes for an outlying territory ZIP."""
+    for _, lo, hi, counties in OUTLYING_TERRITORY_ZIP_COUNTIES:
+        if lo <= zip_int <= hi:
+            return counties
     return None
 
 
@@ -821,6 +857,14 @@ def _resolve_outlying_territory(
                 f"zip_code={zip_int:05d} does not belong to outlying territory "
                 f"{STATE_FIPS_TO_CODE[state_fips]} in {dict(raw_constraints)}."
             )
+        allowed_counties = _territory_counties_for_zip(zip_int) or frozenset()
+        if county_fips and allowed_counties and county_fips not in allowed_counties:
+            raise GeographyConflictError(
+                f"zip_code={zip_int:05d} conflicts with county_fips={county_fips!r} "
+                f"in {dict(raw_constraints)}."
+            )
+        if not county_fips and len(allowed_counties) == 1:
+            county_fips = next(iter(allowed_counties))
         zip_str = f"{zip_int:05d}"
         zip3_str = zip_str[:3]
     if zip3_values:
@@ -901,6 +945,83 @@ def _known_zcta_set(spine_path: str | None) -> frozenset[int]:
     return frozenset(int(v) for v in vals.tolist() if int(v) > 0)
 
 
+@lru_cache(maxsize=8)
+def _unpopulated_zcta_jurisdictions(
+    spine_path: str | None,
+) -> dict[int, tuple[tuple[int, ...], tuple[int, ...]]]:
+    """Map unpopulated-only 2020 Census ZCTAs to their exact (county_fips, state_fips) tuples."""
+    spine = load_us_spine(spine_path)
+    pop_zctas = _known_zcta_set(spine_path)
+    zcta_col = spine.int_columns["zcta"]
+    cf_col = spine.int_columns["county_fips"]
+    sf_col = spine.int_columns["state_fips"]
+    unpop_mask = (~spine.populated_mask) & (zcta_col > 0)
+    if not unpop_mask.any():
+        return {}
+    unpop_z = zcta_col[unpop_mask]
+    unpop_cf = cf_col[unpop_mask]
+    unpop_sf = sf_col[unpop_mask]
+    by_zcta: dict[int, tuple[set[int], set[int]]] = {}
+    for z, cf, sf in zip(
+        unpop_z.tolist(), unpop_cf.tolist(), unpop_sf.tolist(), strict=True
+    ):
+        zi = int(z)
+        if zi in pop_zctas:
+            continue
+        entry = by_zcta.get(zi)
+        if entry is None:
+            entry = (set(), set())
+            by_zcta[zi] = entry
+        entry[0].add(int(cf))
+        entry[1].add(int(sf))
+    return {
+        zi: (tuple(sorted(cfs)), tuple(sorted(sfs)))
+        for zi, (cfs, sfs) in by_zcta.items()
+    }
+
+
+@lru_cache(maxsize=8)
+def _scf_state_map(spine_path: str | None) -> dict[int, frozenset[int]]:
+    """Map each 3-digit SCF prefix to the set of populated state FIPS codes it spans."""
+    spine = load_us_spine(spine_path)
+    scf_col = spine.int_columns["three_digit_zip_code"][spine.populated_mask]
+    sf_col = spine.int_columns["state_fips"][spine.populated_mask]
+    pairs = np.unique(
+        np.stack([scf_col, sf_col], axis=1),
+        axis=0,
+    )
+    out: dict[int, set[int]] = {}
+    for scf, sf in pairs.tolist():
+        if int(scf) > 0:
+            out.setdefault(int(scf), set()).add(int(sf))
+    return {k: frozenset(v) for k, v in out.items()}
+
+
+_US_JURISDICTION_CONSTRAINT_KEYS = frozenset(
+    {
+        "block_geoid",
+        "tract_geoid",
+        "state_fips",
+        "county_fips",
+        "ct_planning_region",
+        "congressional_district_geoid",
+        "puma",
+        "school_district",
+    }
+)
+
+
+def _has_us_jurisdiction_constraint(
+    canonical: tuple[tuple[str, Any], ...],
+) -> bool:
+    for key, val in canonical:
+        if key in _US_JURISDICTION_CONSTRAINT_KEYS:
+            return True
+        if key.startswith(("place_flag:", "county_flag:", "state_flag:")) and bool(val):
+            return True
+    return False
+
+
 def _single_row_matches_us(
     spine: GeographySpine,
     idx: int,
@@ -908,12 +1029,22 @@ def _single_row_matches_us(
     val: Any,
     *,
     known_zctas: frozenset[int] | None = None,
+    unpop_zcta_jurisdictions: Mapping[int, tuple[tuple[int, ...], tuple[int, ...]]]
+    | None = None,
 ) -> bool:
     if key == "zip_code":
-        if known_zctas is not None and val in known_zctas:
-            return spine.row_matches(idx, "zcta", val)
-        if 1 <= int(val) <= _MAX_USPS_ZIP_INT:
-            return spine.row_matches(idx, "three_digit_zip_code", int(val) // 100)
+        zip_int = int(val)
+        if known_zctas is not None and zip_int in known_zctas:
+            return spine.row_matches(idx, "zcta", zip_int)
+        if unpop_zcta_jurisdictions is not None and zip_int in unpop_zcta_jurisdictions:
+            exact_cfs, exact_sfs = unpop_zcta_jurisdictions[zip_int]
+            row_cf = int(spine.int_columns["county_fips"][idx])
+            row_sf = int(spine.int_columns["state_fips"][idx])
+            return spine.row_matches(idx, "three_digit_zip_code", zip_int // 100) and (
+                row_cf in exact_cfs or row_sf in exact_sfs
+            )
+        if 1 <= zip_int <= _MAX_USPS_ZIP_INT:
+            return spine.row_matches(idx, "three_digit_zip_code", zip_int // 100)
         return False
     if key == "county_fips":
         return spine.row_matches(idx, "county_fips", int(val))
@@ -940,11 +1071,25 @@ def _predicate_for_us(
     val: Any,
     *,
     known_zctas: frozenset[int] | None = None,
+    unpop_zcta_jurisdictions: Mapping[int, tuple[tuple[int, ...], tuple[int, ...]]]
+    | None = None,
 ) -> Callable[[GeographySpine], np.ndarray]:
     if key == "zip_code":
         zip_int = int(val)
         if known_zctas is not None and zip_int in known_zctas:
             return lambda s: s.column_mask("zcta", zip_int)
+        if unpop_zcta_jurisdictions is not None and zip_int in unpop_zcta_jurisdictions:
+            exact_cfs, exact_sfs = unpop_zcta_jurisdictions[zip_int]
+            scf = zip_int // 100
+
+            def _unpop_pred(s: GeographySpine) -> np.ndarray:
+                scf_m = s.column_mask("three_digit_zip_code", scf)
+                cf_m = scf_m & np.isin(s.int_columns["county_fips"], exact_cfs)
+                if (cf_m & s.populated_mask).any():
+                    return cf_m
+                return scf_m & np.isin(s.int_columns["state_fips"], exact_sfs)
+
+            return _unpop_pred
         if 1 <= zip_int <= _MAX_USPS_ZIP_INT:
             scf = zip_int // 100
             return lambda s: s.column_mask("three_digit_zip_code", scf)
@@ -990,10 +1135,10 @@ def _resolve_us_canonical_cached(
     spine_path: str | None,
 ) -> tuple[int, str]:
     spine = load_us_spine(spine_path)
-    known_zctas = (
-        _known_zcta_set(spine_path)
-        if any(k == "zip_code" for k, _ in canonical)
-        else None
+    has_zip_code = any(k == "zip_code" for k, _ in canonical)
+    known_zctas = _known_zcta_set(spine_path) if has_zip_code else None
+    unpop_zcta_jurisdictions = (
+        _unpopulated_zcta_jurisdictions(spine_path) if has_zip_code else None
     )
 
     block_vals = [v for k, v in canonical if k == "block_geoid"]
@@ -1012,15 +1157,46 @@ def _resolve_us_canonical_cached(
             if key == "block_geoid":
                 continue
             if not _single_row_matches_us(
-                spine, idx, key, val, known_zctas=known_zctas
+                spine,
+                idx,
+                key,
+                val,
+                known_zctas=known_zctas,
+                unpop_zcta_jurisdictions=unpop_zcta_jurisdictions,
             ):
                 raise GeographyConflictError(
                     f"block_geoid={block_str} conflicts with {key}={val!r}."
                 )
         return idx, block_str
 
+    if has_zip_code and not _has_us_jurisdiction_constraint(canonical):
+        scf_states = _scf_state_map(spine_path)
+        for key, val in canonical:
+            if key != "zip_code":
+                continue
+            zip_int = int(val)
+            if (known_zctas is not None and zip_int in known_zctas) or (
+                unpop_zcta_jurisdictions is not None
+                and zip_int in unpop_zcta_jurisdictions
+            ):
+                continue
+            if 1 <= zip_int <= _MAX_USPS_ZIP_INT:
+                states_for_scf = scf_states.get(zip_int // 100, frozenset())
+                if len(states_for_scf) > 1:
+                    raise GeographyConflictError(
+                        f"Ambiguous non-ZCTA zip_code={zip_int:05d}: 3-digit prefix "
+                        f"{zip_int // 100:03d} spans multiple states; supply state_code "
+                        f"or county_fips."
+                    )
+
     predicates = [
-        _predicate_for_us(k, v, known_zctas=known_zctas) for k, v in canonical
+        _predicate_for_us(
+            k,
+            v,
+            known_zctas=known_zctas,
+            unpop_zcta_jurisdictions=unpop_zcta_jurisdictions,
+        )
+        for k, v in canonical
     ]
     formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
     return spine.resolve_mask(predicates, error_context=f"[{formatted}]")

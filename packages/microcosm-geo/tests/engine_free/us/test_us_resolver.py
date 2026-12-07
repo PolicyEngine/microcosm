@@ -155,15 +155,23 @@ def test_post_2020_usps_zip_falls_back_to_scf_while_rejecting_conflicts_and_sent
     assert ks.attributes["zcta"] != "66036"
     assert "zcta" in ks.inferred_fields
 
-    # Unpopulated-only 2020 ZCTA (89437) resolves via SCF 894 (matching App v2 populated ZCTA table).
-    ca_894 = resolve("us", {"state_code": "CA", "zip_code": "89437"})
-    assert ca_894.attributes["state_code"] == "CA"
-    assert ca_894.attributes["zip_code"] == "89437"
+    # Unpopulated-only 2020 ZCTA (89437) anchors in Storey County, NV (not CA)
+    nv_89437 = resolve("us", {"zip_code": "89437"})
+    assert nv_89437.attributes["state_code"] == "NV"
+    assert nv_89437.attributes["county_fips"] == "32029"
+    assert nv_89437.attributes["zip_code"] == "89437"
 
-    # Wrong state for 971xx SCF still conflicts, strict zcta rejects non-2020 ZCTA,
-    # and unassigned 99999 / sentinel 00000 still raise.
+    # Multi-state SCF 840 (NV + UT): post-2020 Lehi UT ZIP 84048 requires jurisdiction evidence
+    ut_84048 = resolve("us", {"state_code": "UT", "zip_code": "84048"})
+    assert ut_84048.attributes["state_code"] == "UT"
+    assert ut_84048.attributes["zip_code"] == "84048"
+
+    # Wrong state for 971xx SCF or unpopulated 89437 still conflicts, ambiguous multi-state
+    # non-ZCTA 84048 alone raises, strict zcta rejects non-2020 ZCTA, and unassigned 99999 raises.
     for bad in (
         {"state_name": "CA", "zip_code": "97129"},
+        {"state_code": "CA", "zip_code": "89437"},
+        {"zip_code": "84048"},
         {"state_name": "OR", "county_fips": "41067", "zcta": "97129"},
         {"zip_code": "99999"},
     ):
@@ -177,18 +185,21 @@ def test_outlying_territory_zip_validation_and_passthrough():
     assert gu.anchor == ""
     assert gu.attributes["state_code"] == "GU"
     assert gu.attributes["state_fips"] == 66
+    assert gu.attributes["county_fips"] == "66010"
     assert gu.attributes["zip_code"] == "96910"
     assert gu.attributes["three_digit_zip_code"] == "969"
 
-    vi = resolve("us", {"state_code": "VI", "zip_code": "00801"})
+    vi = resolve("us", {"state_code": "VI", "zip_code": "00802"})
     assert vi.is_passthrough
     assert vi.attributes["state_code"] == "VI"
-    assert vi.attributes["zip_code"] == "00801"
+    assert vi.attributes["county_fips"] == "78030"
+    assert vi.attributes["zip_code"] == "00802"
     assert vi.attributes["three_digit_zip_code"] == "008"
 
     mp = resolve("us", {"zip_code": "96950"})
     assert mp.is_passthrough
     assert mp.attributes["state_code"] == "MP"
+    assert mp.attributes["county_fips"] == "69110"
     assert mp.attributes["zip_code"] == "96950"
 
     for bad in (
@@ -196,6 +207,8 @@ def test_outlying_territory_zip_validation_and_passthrough():
         {"state_code": "GU", "zip_code": "96950"},
         {"state_code": "CA", "zip_code": "96910"},
         {"state_code": "GU", "three_digit_zip_code": "008"},
+        {"county_fips": "78010", "zip_code": "00802"},  # St. Croix vs St. Thomas
+        {"county_fips": "69100", "zip_code": "96950"},  # Rota vs Saipan
     ):
         with pytest.raises(GeographyConflictError):
             resolve("us", bad)
