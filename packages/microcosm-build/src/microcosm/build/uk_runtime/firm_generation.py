@@ -70,6 +70,10 @@ from microcosm.build.uk_runtime.firm_table import (
     build_candidate_rules_table,
     uk_firm_sic_sections,
 )
+from microcosm.build.uk_runtime.firm_turnover_first import (
+    check_uk_firm_turnover_first,
+    uk_firm_turnover_first_record,
+)
 from microcosm.build.uk_runtime.firm_universe import (
     HMRC_BAND_NAMES,
     assign_vat_scope_and_registration,
@@ -632,6 +636,13 @@ class UKFirmGenerationConfig:
     Table 5 registered turnover, at ``bpe_block_turnover_importance``. Both
     are tier 2 step 3b and change targets only.
 
+    ``turnover_first`` (tier 2 step 3c, ``firm_turnover_first.py``; needs
+    ``bpe_section_tail`` and ``bpe_block_turnover_targets``, not with
+    ``calibrate_vat_liability_sector`` or ``vat_bands_exclude_o``) keeps the
+    six net-VAT band rows in the system at loss weight 0, as checks, so BPE
+    block turnover is the solve's only value anchor and the weights do not
+    depend on the VAT rule.
+
     ``vat_threshold`` defaults to the ``data_vintage``'s threshold, resolved
     once at construction. ``dataclasses.replace(config, data_vintage=...)``
     therefore keeps the old vintage's threshold (it is passed back in as an
@@ -672,6 +683,7 @@ class UKFirmGenerationConfig:
     vat_bands_exclude_o: Any = None
     bpe_block_turnover_targets: bool = False
     bpe_block_turnover_importance: float = 2.0
+    turnover_first: bool = False
 
     @classmethod
     def fast(cls, **overrides: Any) -> UKFirmGenerationConfig:
@@ -746,6 +758,13 @@ class UKFirmGenerationConfig:
             raise ValueError("bpe_section_tail cannot be combined with bpe_turnover.")
         if self.bpe_block_turnover_targets and self.bpe_section_tail is None:
             raise ValueError("bpe_block_turnover_targets needs bpe_section_tail.")
+        if self.turnover_first:
+            check_uk_firm_turnover_first(
+                bpe_section_tail=self.bpe_section_tail,
+                bpe_block_turnover_targets=self.bpe_block_turnover_targets,
+                calibrate_vat_liability_sector=self.calibrate_vat_liability_sector,
+                vat_bands_exclude_o=self.vat_bands_exclude_o,
+            )
         if self.large_employment_mean is not None:
             smallest, largest = large_employment_mean_range()
             if not smallest <= float(self.large_employment_mean) <= largest:
@@ -920,6 +939,7 @@ class UKFirmGenerationResult:
     sut_input_ratio: Mapping[str, Any] | None = None
     bpe_section_tail: Mapping[str, Any] | None = None
     vat_target_spec: Mapping[str, Any] | None = None
+    turnover_first: Mapping[str, Any] | None = None
 
 
 def read_uk_firm_source_data(
@@ -1341,6 +1361,15 @@ def generate_uk_firm_population(
         target_names,
         initial_weights=base_weights,
     )
+    turnover_first = None
+    if cfg.turnover_first:
+        turnover_first = uk_firm_turnover_first_record(
+            diagnostics,
+            np.asarray(calibration.target_loss_weights, dtype=np.float64),
+            firms,
+            uk_firm_sic_sections(sic_np),
+            _o_liability_m(data, cfg.data_vintage),
+        )
     return UKFirmGenerationResult(
         firms=firms,
         validation=validation,
@@ -1351,6 +1380,7 @@ def generate_uk_firm_population(
         sut_input_ratio=sut_input_ratio,
         bpe_section_tail=bpe_section_tail,
         vat_target_spec=vat_target_spec,
+        turnover_first=turnover_first,
     )
 
 
@@ -2430,8 +2460,9 @@ def _target_loss_weights(
     weights[
         layout.vat_sector_start : layout.vat_sector_start + layout.n_vat_sectors
     ] = config.vat_liability_sector_importance
+    # Under turnover_first the band rows are checks: in the system, no pull.
     weights[layout.vat_band_start : layout.vat_band_start + layout.n_vat_bands] = (
-        config.vat_liability_band_importance
+        0.0 if config.turnover_first else config.vat_liability_band_importance
     )
     weights[
         layout.turnover_block_start : layout.turnover_block_start

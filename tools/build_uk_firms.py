@@ -192,6 +192,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--turnover-first",
+        action="store_true",
+        help=(
+            "turnover-first targets: BPE block turnover targets on and the "
+            "net-VAT band rows kept as checks at loss weight 0 (tier 2 step "
+            "3c; needs --bpe-section-tail)"
+        ),
+    )
+    parser.add_argument(
         "--vat-mix-dir",
         type=Path,
         help=(
@@ -315,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
         bpe_section_tail=args.bpe_section_tail,
         vat_bands_exclude_o=args.vat_bands_exclude_o,
         bpe_block_turnover_targets=args.bpe_block_turnover_targets,
+        turnover_first=args.turnover_first,
     )
     receipt = built["receipt"]
     print(

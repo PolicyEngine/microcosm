@@ -318,6 +318,7 @@ def build_uk_firm_dataset(
     bpe_section_tail: bool = False,
     vat_bands_exclude_o: str | Mapping[str, float] | None = None,
     bpe_block_turnover_targets: bool = False,
+    turnover_first: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -393,6 +394,11 @@ def build_uk_firm_dataset(
     (``firm_vat_target_spec.py``): section O out of the net-VAT band targets,
     and each pinned block's BPE turnover as a solve target; the receipt
     records the targets used and each block's post-solve turnover.
+    ``turnover_first`` (needs ``bpe_section_tail``; tier 2 step 3c,
+    ``firm_turnover_first.py``) turns the block turnover targets on and keeps
+    the net-VAT band rows as checks at loss weight 0; the receipt's
+    ``uk_firm_turnover_first`` records the loss weights, the VAT check rows
+    on both O bases, block turnover and the unpinned sections' turnover.
     ``vat_mix`` reads no ABS file, but passing
     ``vat_composition_dir`` as well switches on #1786's report columns,
     which do.
@@ -436,6 +442,8 @@ def build_uk_firm_dataset(
         raise ValueError("bpe_section_tail cannot be combined with bpe_turnover.")
     if bpe_block_turnover_targets and not bpe_section_tail:
         raise ValueError("bpe_block_turnover_targets needs bpe_section_tail.")
+    if turnover_first and not bpe_section_tail:
+        raise ValueError("turnover_first needs bpe_section_tail.")
     if vat_mix != (vat_mix_dir is not None):
         raise ValueError("vat_mix and vat_mix_dir go together.")
     if vat_mix and not (
@@ -485,6 +493,10 @@ def build_uk_firm_dataset(
             run_config,
             vat_bands_exclude_o=vat_bands_exclude_o,
             bpe_block_turnover_targets=bpe_block_turnover_targets,
+        )
+    if turnover_first:
+        run_config = dataclasses.replace(
+            run_config, bpe_block_turnover_targets=True, turnover_first=True
         )
     vat_mix_source = None
     if vat_mix:
@@ -984,6 +996,8 @@ def build_uk_firm_dataset(
             "status": UK_FIRM_VAT_TARGET_SPEC_STATUS,
             **spec,
         }
+    if result.turnover_first is not None:
+        receipt["uk_firm_turnover_first"] = dict(result.turnover_first)
     if vat_mix_source is not None:
         receipt["inputs"]["vat_mix"] = dict(vat_mix_source.sha256)
         solved = result.firms
@@ -1133,9 +1147,11 @@ def _config_record(config: UKFirmGenerationConfig) -> dict[str, Any]:
             if value is None:
                 continue
             value = dict(value.sha256)
-        if item.name in ("vat_bands_exclude_o", "bpe_block_turnover_targets") and (
-            value is None or value is False
-        ):
+        if item.name in (
+            "vat_bands_exclude_o",
+            "bpe_block_turnover_targets",
+            "turnover_first",
+        ) and (value is None or value is False):
             # Opt-in (step 3b): absent from the default receipt.
             continue
         if item.name == "bpe_block_turnover_importance" and (
