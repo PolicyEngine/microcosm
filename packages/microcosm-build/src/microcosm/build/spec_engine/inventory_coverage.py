@@ -359,15 +359,15 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": '416e9e8902418aeeea94918430fd97a018a3e703152e189bdc264f023f869da8',
+    "authority": 'e24c2c11720debe1b6089728e9954e1dba0d81a019c7c26dd35a3db55f4a7a55',
     "early_families": 'acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed',
-    "full_checkpoint": 'e3488898ac22cd6cf1c9d41d8c16cab608c669a7654b5527be9a2508a3f07a3d',
+    "full_checkpoint": '323732c6742c76232f8c46be8060e8782ad36b16c80400c759f533a16d6037c5',
     "gap_fill_schedule": '153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358',
-    "graph_nodes": '86ae1dfc93e50e382ce350817635dbee4089071bd589f3c4ca2a9e134ca9ae48',
+    "graph_nodes": '4e742c296cd4ebf43f4f40e17ea13f491927c64a0821824326edde65987a640a',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'cd986ec935eb3016ecbc05981d8f64b360a9e23fc92f91dedf8e9fb4a6a0d831',
-    "late_schedule": '9345bc6b212e864a50f2800a877c19576e0c3f0629d068b9193d5842ed714fe4',
+    "late_resource_semantics": '7974087fef1eaacdaa09e0b60f97addcd4dca9dfd0dfea8ee10d4b3df55a8c8c',
+    "late_schedule": '6f390fdda44eeb529d7b7069fbc7aa000649e435cbf28752c0acb7521b6c8f1d',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": '453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a',
     # #1258: puf_support's source bytes carry the S-corp leaf from the
@@ -437,12 +437,9 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
-    # Splitting US defined-benefit pensions into public and private leaves
-    # (#1068) moves both again: puf_support's attested bytes change; no draw
-    # changes.
-    "seed_map": '3e52cfd69821d779eacc9116a7c760205bdcb52027c769f0201f56949574104d',
-    "seed_protocol": '7aa1cd40c9d223fc0d716a9202471af86b746ccb703cefdf4d410e99049ea22e',
-    "source_manifest": '19f7ef029cadace8c538f2cb01e01c3015852d8b17bac25a30453abbe37926c9',
+    "seed_map": '51b1384ac5c7b6d356bc7bc037ef52db7d487e5f603e2142d3ee5737a00c70d9',
+    "seed_protocol": '7658921824879ad23f9fd1d59b26e5ce79e2a8e00d2d51a698fc85a7a92f48fb',
+    "source_manifest": '7f1355c8bc00d1b574df9e398083b41b4a169c51f1c32c5c8293e05d0d16dac9',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
 }
@@ -510,7 +507,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "primary_targets": 65,
     "producer_authored_outputs": 92,
     "producer_compiled_outputs": 228,
-    "producer_inputs": 2764,
+    "producer_inputs": 2766,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
@@ -1094,7 +1091,7 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2764,
+            "input row count differs": input_count == 2766,
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1102,7 +1099,7 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2764, "relation": "source rows preserved exactly"},
+        expected={"rows": 2766, "relation": "source rows preserved exactly"},
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(

@@ -677,6 +677,24 @@ _PUF_EARNINGS_UNIVERSE_PERSON_OUTPUTS = frozenset(
         "sstb_self_employment_income_before_lsr",
     }
 )
+_PUF_HOMEOWNER_UNIVERSE_PERSON_OUTPUTS = frozenset({"real_estate_taxes"})
+_PUF_MORTGAGED_HOMEOWNER_UNIVERSE_PERSON_OUTPUTS = frozenset({"home_mortgage_interest"})
+_PUF_MORTGAGED_HOMEOWNER_UNIVERSE_TAX_UNIT_OUTPUTS = frozenset(
+    {
+        "first_home_mortgage_balance",
+        "first_home_mortgage_origination_year",
+    }
+)
+_SPM_HOMEOWNER_TENURES = frozenset({"OWNER_WITH_MORTGAGE", "OWNER_WITHOUT_MORTGAGE"})
+_SPM_MORTGAGED_TENURES = frozenset({"OWNER_WITH_MORTGAGE"})
+_SPM_VALID_TENURES = frozenset(
+    {"OWNER_WITH_MORTGAGE", "OWNER_WITHOUT_MORTGAGE", "RENTER"}
+)
+_HOUSEHOLD_HOMEOWNER_TENURES = frozenset({"OWNED_WITH_MORTGAGE", "OWNED_OUTRIGHT"})
+_HOUSEHOLD_MORTGAGED_TENURES = frozenset({"OWNED_WITH_MORTGAGE"})
+_HOUSEHOLD_VALID_TENURES = frozenset(
+    {"NONE", "OWNED_WITH_MORTGAGE", "OWNED_OUTRIGHT", "RENTED"}
+)
 _PREDICTOR_LEAF_ALIASES: Mapping[str, tuple[str, ...]] = {
     "employment_income": ("employment_income_before_lsr",),
     "self_employment_income": ("self_employment_income_before_lsr",),
@@ -2339,13 +2357,51 @@ def finalize_us_puf_tax_detail_predictions(
         requested_components=person_outputs,
         person_weights=frame.resolve_weights("person").values,
     )
+    person_puf_mask = puf_tax_detail_clone_mask(
+        tables["person"],
+        entity="person",
+    )
+    homeowner_eligible_mask: pd.Series | None = None
+    mortgaged_eligible_mask: pd.Series | None = None
+    if set(person_outputs) & _PUF_HOMEOWNER_UNIVERSE_PERSON_OUTPUTS:
+        homeowner_eligible_mask = _puf_tenure_allocation_mask(
+            tables,
+            person_puf_mask=person_puf_mask,
+            mortgaged_only=False,
+        )
+    if (
+        set(person_outputs) & _PUF_MORTGAGED_HOMEOWNER_UNIVERSE_PERSON_OUTPUTS
+        or set(tax_unit_outputs) & _PUF_MORTGAGED_HOMEOWNER_UNIVERSE_TAX_UNIT_OUTPUTS
+    ):
+        mortgaged_eligible_mask = _puf_tenure_allocation_mask(
+            tables,
+            person_puf_mask=person_puf_mask,
+            mortgaged_only=True,
+        )
+    mortgaged_tax_unit_mask: pd.Series | None = None
+    if (
+        mortgaged_eligible_mask is not None
+        and set(tax_unit_outputs) & _PUF_MORTGAGED_HOMEOWNER_UNIVERSE_TAX_UNIT_OUTPUTS
+    ):
+        mortgaged_tax_unit_mask = _puf_tax_unit_mask_from_person_mask(
+            tables,
+            puf_mask=puf_mask,
+            person_mask=mortgaged_eligible_mask,
+        )
     for column in tax_unit_outputs:
         _ensure_float_output_column(
             tables["tax_unit"],
             column,
             preserve_nulls=preserve_nulls,
         )
-        tables["tax_unit"].loc[puf_mask, column] = predictions[column].to_numpy()
+        values = predictions[column].to_numpy(copy=True)
+        if (
+            column in _PUF_MORTGAGED_HOMEOWNER_UNIVERSE_TAX_UNIT_OUTPUTS
+            and mortgaged_tax_unit_mask is not None
+        ):
+            eligible_in_puf = mortgaged_tax_unit_mask.loc[puf_mask].to_numpy(dtype=bool)
+            values = np.where(eligible_in_puf, values, 0.0)
+        tables["tax_unit"].loc[puf_mask, column] = values
     for column in tax_unit_outputs:
         if column in _PUF_TAX_DETAIL_SPARSE_TAX_UNIT_OUTPUTS:
             _sparsify_tax_unit_output_to_donor_positive_rate(
@@ -2361,10 +2417,6 @@ def finalize_us_puf_tax_detail_predictions(
             )
 
     _require_signed_subset_outputs_after_their_basis(person_outputs)
-    person_puf_mask = puf_tax_detail_clone_mask(
-        tables["person"],
-        entity="person",
-    )
     earnings_eligible_mask: pd.Series | None = None
     if set(person_outputs) & _PUF_EARNINGS_UNIVERSE_PERSON_OUTPUTS:
         earnings_eligible_mask = _puf_earnings_allocation_mask(
@@ -2384,12 +2436,23 @@ def finalize_us_puf_tax_detail_predictions(
         if column in _PUF_EARNINGS_UNIVERSE_PERSON_OUTPUTS:
             if earnings_eligible_mask is None:  # pragma: no cover - loop invariant
                 raise AssertionError("PUF earnings allocation mask was not resolved.")
-            allocation_mask = earnings_eligible_mask
-            # This is the explicit produced-frame universe zero. It applies
-            # only outside the age-15-plus allocation universe; no fillna or
-            # first-person fallback can reach these rows.
+            allocation_mask = allocation_mask & earnings_eligible_mask
+        if (
+            column in _PUF_HOMEOWNER_UNIVERSE_PERSON_OUTPUTS
+            and homeowner_eligible_mask is not None
+        ):
+            allocation_mask = allocation_mask & homeowner_eligible_mask
+        if (
+            column in _PUF_MORTGAGED_HOMEOWNER_UNIVERSE_PERSON_OUTPUTS
+            and mortgaged_eligible_mask is not None
+        ):
+            allocation_mask = allocation_mask & mortgaged_eligible_mask
+        if allocation_mask is not person_puf_mask:
+            # Explicit produced-frame universe zero outside the eligible
+            # population; no fillna or first-person fallback can reach these
+            # rows.
             tables["person"].loc[
-                person_puf_mask & ~earnings_eligible_mask,
+                person_puf_mask & ~allocation_mask,
                 column,
             ] = 0.0
         totals = pd.Series(predictions[column].to_numpy(), index=tax_unit_ids)
@@ -4084,6 +4147,169 @@ def _snap_to_observed_values(
     return snapped
 
 
+def _decode_puf_tenure_values(values: pd.Series) -> pd.Series:
+    return values.map(
+        lambda value: (
+            None
+            if pd.isna(value)
+            else value.decode("utf-8")
+            if isinstance(value, (bytes, np.bytes_))
+            else str(value)
+        )
+    )
+
+
+def _puf_tenure_allocation_mask(
+    tables: Mapping[str, pd.DataFrame],
+    *,
+    person_puf_mask: pd.Series,
+    mortgaged_only: bool,
+) -> pd.Series | None:
+    """Return the PUF person mask eligible by housing tenure, or ``None`` if absent.
+
+    Prefers ``spm_unit.spm_unit_tenure_type`` because CPS ``SPM_TENMORTSTATUS``
+    distinguishes mortgaged from outright homeowners, falling back to
+    ``household.tenure_type`` when SPM tenure is unavailable. Returns ``None``
+    only when neither tenure column is present on the frame.
+    """
+
+    person = tables["person"]
+    spm_unit = tables.get("spm_unit")
+    household = tables.get("household")
+
+    has_spm = (
+        spm_unit is not None
+        and "spm_unit_tenure_type" in spm_unit.columns
+        and "spm_unit_id" in spm_unit.columns
+        and "person_spm_unit_id" in person.columns
+    )
+    has_household = (
+        household is not None
+        and "tenure_type" in household.columns
+        and "household_id" in household.columns
+        and "person_household_id" in person.columns
+    )
+    if not has_spm and not has_household:
+        return None
+
+    # ACS intentionally leaves both tenure columns null on group-quarters
+    # records (TYPEHUGQ 2 and 3). Verified group-quarters PUF clones are
+    # outside the housing-deduction universe (0.0); housing units retain strict
+    # fail-closed tenure validation.
+    group_quarters_mask = pd.Series(False, index=person.index, dtype=bool)
+    if (
+        household is not None
+        and "TYPEHUGQ" in household.columns
+        and "household_id" in household.columns
+        and "person_household_id" in person.columns
+    ):
+        hh_kind = pd.to_numeric(household["TYPEHUGQ"], errors="coerce")
+        kind_lookup = pd.Series(
+            hh_kind.to_numpy(), index=household["household_id"].to_numpy()
+        )
+        person_kind = person["person_household_id"].map(kind_lookup)
+        group_quarters_mask = person_puf_mask & person_kind.isin({2.0, 3.0})
+
+    housing_puf_mask = person_puf_mask & ~group_quarters_mask
+    person_spm_tenure: pd.Series | None = None
+    if has_spm:
+        assert spm_unit is not None
+        spm_tenure = _decode_puf_tenure_values(spm_unit["spm_unit_tenure_type"])
+        spm_lookup = pd.Series(
+            spm_tenure.to_numpy(), index=spm_unit["spm_unit_id"].to_numpy()
+        )
+        person_spm_tenure = person["person_spm_unit_id"].map(spm_lookup)
+        observed_spm = person_spm_tenure.loc[housing_puf_mask].dropna()
+        unknown_spm = sorted(set(observed_spm.astype(str)) - _SPM_VALID_TENURES)
+        if unknown_spm:
+            raise ValueError(
+                "PUF housing-tenure allocation has unsupported "
+                f"spm_unit.spm_unit_tenure_type value(s): {unknown_spm}."
+            )
+
+    person_hh_tenure: pd.Series | None = None
+    if has_household:
+        assert household is not None
+        hh_tenure = _decode_puf_tenure_values(household["tenure_type"])
+        hh_lookup = pd.Series(
+            hh_tenure.to_numpy(), index=household["household_id"].to_numpy()
+        )
+        person_hh_tenure = person["person_household_id"].map(hh_lookup)
+        missing_hh = housing_puf_mask & person_hh_tenure.isna()
+        if missing_hh.any():
+            raise ValueError(
+                f"PUF housing-tenure allocation has {int(missing_hh.sum())} missing "
+                "household.tenure_type value(s)."
+            )
+        observed_hh = person_hh_tenure.loc[housing_puf_mask].dropna()
+        unknown_hh = sorted(set(observed_hh.astype(str)) - _HOUSEHOLD_VALID_TENURES)
+        if unknown_hh:
+            raise ValueError(
+                "PUF housing-tenure allocation has unsupported "
+                f"household.tenure_type value(s): {unknown_hh}."
+            )
+
+    # Every non-group-quarters PUF person must carry at least one valid tenure
+    # (preferring spm_unit_tenure_type per row, falling back to
+    # household.tenure_type when SPM tenure is absent on that row).
+    has_row_spm = (
+        person_spm_tenure.notna()
+        if person_spm_tenure is not None
+        else pd.Series(False, index=person.index, dtype=bool)
+    )
+    has_row_hh = (
+        person_hh_tenure.notna()
+        if person_hh_tenure is not None
+        else pd.Series(False, index=person.index, dtype=bool)
+    )
+    missing_both = housing_puf_mask & ~has_row_spm & ~has_row_hh
+    if missing_both.any():
+        source_name = (
+            "spm_unit.spm_unit_tenure_type" if has_spm else "household.tenure_type"
+        )
+        raise ValueError(
+            f"PUF housing-tenure allocation has {int(missing_both.sum())} missing "
+            f"{source_name} value(s)."
+        )
+
+    spm_eligible_values = (
+        _SPM_MORTGAGED_TENURES if mortgaged_only else _SPM_HOMEOWNER_TENURES
+    )
+    hh_eligible_values = (
+        _HOUSEHOLD_MORTGAGED_TENURES if mortgaged_only else _HOUSEHOLD_HOMEOWNER_TENURES
+    )
+    spm_eligible = (
+        has_row_spm & person_spm_tenure.isin(spm_eligible_values)
+        if person_spm_tenure is not None
+        else pd.Series(False, index=person.index, dtype=bool)
+    )
+    hh_eligible = (
+        ~has_row_spm & has_row_hh & person_hh_tenure.isin(hh_eligible_values)
+        if person_hh_tenure is not None
+        else pd.Series(False, index=person.index, dtype=bool)
+    )
+    eligible = housing_puf_mask & (spm_eligible | hh_eligible)
+    if person_hh_tenure is not None:
+        # In CPS ASEC, ~93% of H_TENURE == 3 (no-cash-rent -> household NONE)
+        # carry SPM_TENMORTSTATUS == 2 (OWNER_WITHOUT_MORTGAGE) for SPM poverty
+        # threshold purposes, while ACS confirms 0.00% property tax and 0.00%
+        # mortgage payments for no-cash-rent units.
+        eligible = eligible & ~person_hh_tenure.isin({"RENTED", "NONE"})
+    return eligible
+
+
+def _puf_tax_unit_mask_from_person_mask(
+    tables: Mapping[str, pd.DataFrame],
+    *,
+    puf_mask: pd.Series,
+    person_mask: pd.Series,
+) -> pd.Series:
+    person = tables["person"]
+    tax_unit = tables["tax_unit"]
+    eligible_units = set(person.loc[person_mask, "person_tax_unit_id"].to_numpy())
+    return puf_mask & tax_unit["tax_unit_id"].isin(eligible_units)
+
+
 def _puf_earnings_allocation_mask(
     person: pd.DataFrame,
     *,
@@ -4867,6 +5093,11 @@ def _reconcile_puf_pension_components(
     )
     if not components:
         return
+    if components == ("taxable_public_pension_income",):
+        raise ValueError(
+            "PUF pension reconciliation requires taxable_private_pension_income "
+            "whenever taxable_public_pension_income is requested."
+        )
     if set(components) != set(PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS):
         return
     missing = [component for component in components if component not in predictions]

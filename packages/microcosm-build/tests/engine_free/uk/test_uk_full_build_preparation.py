@@ -498,12 +498,8 @@ def test_a_release_candidate_on_a_sampled_spine_is_refused(
     refused at preparation, where the spine's sampling is read (its sidecar's,
     or the request's own --sample-fraction), and a candidate build on it
     records the spine's rung and seed, its identity digest among them."""
-    from microcosm.build.gate_battery import gate_signing_key_env
     from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
 
-    monkeypatch.setenv(
-        gate_signing_key_env("uk"), "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU="
-    )
     # A seed other than the role's default (578), so a seed the run did not
     # take from its spine shows.
     sampling = {"fraction": 0.1, "seed": 7, "rung_token": "f010"}
@@ -556,15 +552,6 @@ _BINDING_FAILURES = [
 ]
 
 
-@pytest.fixture
-def signing_key(monkeypatch):
-    from microcosm.build.gate_battery import gate_signing_key_env
-
-    monkeypatch.setenv(
-        gate_signing_key_env("uk"), "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU="
-    )
-
-
 def _as_release_spine(sidecar_path, block) -> None:
     """Make a stand-in checkpoint's sidecar a release spine of this package:
     its geography block the one the release supports compose, and its
@@ -577,7 +564,7 @@ def _as_release_spine(sidecar_path, block) -> None:
 
 
 def test_a_release_candidate_prepares_on_a_release_spine_at_the_doctrines_k(
-    tmp_path, toy_ladder, stand_in_engine, signing_key, monkeypatch
+    tmp_path, toy_ladder, stand_in_engine, monkeypatch
 ):
     """A release candidate builds on a bound spine of the doctrine's 15
     geographic clones that the spine build made as a release candidate, whose
@@ -698,7 +685,6 @@ def test_a_release_candidate_on_a_spine_a_release_cannot_build_on_is_refused(
     tmp_path,
     toy_ladder,
     stand_in_engine,
-    signing_key,
     monkeypatch,
     clones,
     posture,
@@ -739,7 +725,7 @@ def test_a_release_candidate_on_a_spine_a_release_cannot_build_on_is_refused(
 
 
 def test_a_release_candidates_supports_are_held_before_any_input_is_read(
-    tmp_path, toy_ladder, stand_in_engine, signing_key, monkeypatch
+    tmp_path, toy_ladder, stand_in_engine, monkeypatch
 ):
     """A release candidate on a bound spine recomputes its area definition
     from the three conditioned supports (microcosm#931), so it is refused
@@ -804,7 +790,7 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
 
 @pytest.mark.parametrize("clones", [15, 7])
 def test_a_release_candidate_on_a_spine_request_is_refused(
-    spine_request, signing_key, monkeypatch, clones
+    spine_request, monkeypatch, clones
 ):
     """A spine request's binding carries the geography block its preparation
     composes, through the sidecar writer's helper, and a synthetic request is

@@ -3166,6 +3166,16 @@ producer_graph:
       required_scope: whole_pool
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: tenure_type
+          entity: household
+          value_kind: column_present
+      column: '@effective:housing_tenure_household'
+      entity: household
+      producing_stage: post_clone_input_surface
+      required_scope: whole_pool
+      tolerated_absence_receipts:
+      - optional_input:primary_puf_qrf:housing_tenure_household
+    - alternatives:
       - - column: TYPEHUGQ
           entity: household
           value_kind: finite_numeric
@@ -4091,6 +4101,16 @@ producer_graph:
       producing_stage: acs_pums_earnings_universe
       required_scope: acs_source
       tolerated_absence_receipts: []
+    - alternatives:
+      - - column: spm_unit_tenure_type
+          entity: spm_unit
+          value_kind: column_present
+      column: '@effective:housing_tenure_spm_unit'
+      entity: spm_unit
+      producing_stage: post_clone_input_surface
+      required_scope: whole_pool
+      tolerated_absence_receipts:
+      - optional_input:primary_puf_qrf:housing_tenure_spm_unit
     - alternatives:
       - - column: spm_unit_id
           entity: spm_unit

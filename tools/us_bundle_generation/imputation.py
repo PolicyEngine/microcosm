@@ -2156,12 +2156,14 @@ def _assert_invariants(
         late_authored_output_count,
         len(tolerated_receipts),
     )
-    # (2747, 92, 230, 35, 0, 214) before policyengine-us#9605 retired the two
-    # first/second_home_mortgage_interest outputs and their passthroughs;
-    # (2764, 92, 228, 35, 0, 213) adds taxable_public_pension_income and
+    # (2744, 92, 227, 35, 0, 212) before primary_puf_qrf bound optional
+    # household.tenure_type and spm_unit.spm_unit_tenure_type for housing-tenure
+    # conditioning (+2 inputs, +2 optional-absence receipts, #1910), and before
+    # microcosm#1068 added taxable_public_pension_income and
     # tax_exempt_public_pension_income to the late optional retirement inputs
-    # and taxable_public_pension_income to primary_puf_qrf (microcosm#1068).
-    expected_graph_counts = (2764, 92, 228, 35, 0, 213)
+    # and taxable_public_pension_income to primary_puf_qrf (+20 inputs,
+    # +1 compiled output, +1 optional-absence receipt).
+    expected_graph_counts = (2766, 92, 228, 35, 0, 215)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "
