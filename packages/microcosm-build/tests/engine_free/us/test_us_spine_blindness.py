@@ -217,6 +217,7 @@ _GATE_SOURCE_CHANNEL_ACCESSOR = "support_gate_source_channel_series"
 _GATE_SOURCE_CHANNEL_CALLERS = {
     "alimony.py": frozenset({"us_alimony_signal_gate"}),
     "medicare_take_up.py": frozenset({"_asec_source_mask"}),
+    "relationship_inputs.py": frozenset({"_verified_acs_group_quarters_households"}),
     "retirement_contributions.py": frozenset({"_asec_source_mask"}),
     "retirement_distributions.py": frozenset({"_asec_source_mask"}),
     "ssi_take_up.py": frozenset({"us_ssi_take_up_reporter_source_ids"}),
@@ -226,6 +227,9 @@ _GATE_SOURCE_CHANNEL_CALLERS = {
 _GATE_SOURCE_SCOPE_HELPER_CALLERS = {
     ("medicare_take_up.py", "_asec_source_mask"): frozenset(
         {"us_medicare_take_up_summary"}
+    ),
+    ("relationship_inputs.py", "_verified_acs_group_quarters_households"): frozenset(
+        {"us_relationship_inputs_summary"}
     ),
     ("retirement_contributions.py", "_asec_source_mask"): frozenset(
         {"_source_reconciliation_mask", "us_retirement_contributions_summary"}
@@ -250,6 +254,9 @@ _GATE_SOURCE_SCOPE_HELPER_CALLERS = {
 _OTHER_US_RUNTIME_MODULES = frozenset(
     {
         "__init__.py",
+        # CMS 2024 OEP FPL-band propensity & subsidy-depth diagnostics
+        # (#168/#232); outside the population-treatment registry.
+        "aca_take_up.py",
         # Exact source-universe validator/receipt owner; no population treatment.
         "acs_income_universe.py",
         "acs_inputs.py",

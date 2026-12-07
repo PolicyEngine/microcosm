@@ -80,64 +80,6 @@
         "hermetic_build_contract": "experiments/build_j_recert/buildj_base.sh passes only the three prebuilt 2022-2024 artifacts via its --asec-h5 2024=, 2023=, and 2022= arguments; experiments/build_j_recert/base_j.summary.json base_source.sources[].sha256 records their SHA-256 digests; tools/build_us_puf_support_base.py _parse_args (--asec-h5) and _pooled_asec_sources_from_args consume those mappings, and _asec_sources_from_args binds each year to its pinned Census person file; microcosm.build.us_runtime.asec_pool.load_asec_h5_tables reads the prebuilt person/household tables, and microcosm.build.us_runtime.asec_pool._prepare_year_input restores only microcosm.build.us_runtime.asec_census_person_columns.ASEC_CENSUS_PERSON_COLUMNS, which excludes FIN_VAL, FIN_YN, and I_FINVAL."
       }
     },
-    "is_unmarried_partner_of_household_head": {
-      "reason": "SOURCE UNAVAILABILITY WITH EVIDENCE: archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1214-1221 derives is_unmarried_partner_of_household_head exclusively from person PERRP; datasets/cps/census_cps.py lines 306-318 declares that person source. All three SHA-recorded 2022-2024 ASEC HDF inputs consumed by the hermetic Build J base (experiments/build_j_recert) omit PERRP, and the 2022 and 2023 inputs also omit PECOHAB, A_EXPRRP, and A_FAMREL. Build J predates microcosm #720 and derived its 2022 and 2023 relationship codes from line, spouse, sex, parent, and household-size inputs, a fallback that never emits code 13. Since #720 (PR #991), tools/build_us_puf_support_base.py and tools/build_us_asec_pooled_source_base.py bind each pooled year to its pinned Census person file, and microcosm.build.us_runtime.asec_pool._prepare_year_input restores the microcosm.build.us_runtime.asec_census_person_columns.ASEC_CENSUS_PERSON_COLUMNS an input lacks before the relationship recode, so every vintage those tools pool carries Census A_EXPRRP and none reaches the fallback; a raw-stage checkpoint built before #720, such as the asec_raw_stage the US spec sources.yaml has pinned since 2026-08-17, keeps the fallback codes. Those reviewed columns exclude PERRP, PECOHAB, and A_FAMREL, although the pinned 2022-2024 Census person files carry all three. A_EXPRRP code 13 conflates partner with roommate, and partners who have their own relatives in the household fall in code 12 with other such nonrelatives. Using the 2024 pointer for one-third of Build J's pool while treating the other two-thirds as false, or assigning partner status from the combined partner/roommate code, would synthesize statuses that neither Build J's HDF inputs nor A_EXPRRP codes 12 and 13 report.",
-      "issue": "PolicyEngine/microcosm#38",
-      "evidence": {
-        "classification": "source_unavailability",
-        "retired_derivation": {
-          "repository_owner": "PolicyEngine",
-          "repository_name_parts": ["policyengine-", "us-data"],
-          "commit": "42ed5d45c56df80d754fbe24cce21cfeb8d05cbe",
-          "path_parts": ["policyengine_", "us_data", "datasets", "cps", "cps.py"],
-          "lines": "1214-1221"
-        },
-        "required_person_source_declaration": {
-          "commit": "42ed5d45c56df80d754fbe24cce21cfeb8d05cbe",
-          "path_parts": ["policyengine_", "us_data", "datasets", "cps", "census_cps.py"],
-          "lines": "306-318"
-        },
-        "required_person_columns": ["PERRP"],
-        "official_variable_dictionary": {
-          "url": "https://api.census.gov/data/2024/cps/asec/mar/variables.html",
-          "PERRP": "Expanded relationship categories",
-          "PECOHAB": "Demographics Line Number of Cohabiting Partner",
-          "A_EXPRRP": "Demographics, Relationship expanded code"
-        },
-        "hermetic_inputs": [
-          {
-            "filename": "census_cps_2022.h5",
-            "sha256": "7ccca976284bb47815d84460cc4f75a0a65d26d7754ab0a0f417de351b3d474e",
-            "missing_person_columns": ["PERRP", "PECOHAB", "A_EXPRRP", "A_FAMREL"]
-          },
-          {
-            "filename": "census_cps_2023.h5",
-            "sha256": "cb57817327799f42b741caed5f9be94d04021c2e6809c1ad7bd0686da5428d88",
-            "missing_person_columns": ["PERRP", "PECOHAB", "A_EXPRRP", "A_FAMREL"]
-          },
-          {
-            "filename": "census_cps_2024.h5",
-            "sha256": "ec36604cb735a660b51b0b2f90be27d803b5878f3464fb30d0eacead59c1260d",
-            "missing_person_columns": ["PERRP"],
-            "present_person_columns": ["PECOHAB", "A_EXPRRP", "A_FAMREL"],
-            "positive_pecohab_rows": 8114,
-            "a_exprrp_partner_or_roommate_rows": 4257
-          }
-        ],
-        "pooled_source_year_shares": {
-          "2022": 0.3333333333333333,
-          "2023": 0.3333333333333333,
-          "2024": 0.3333333333333333
-        },
-        "semantic_non_substitutes": {
-          "A_EXPRRP": "Of Build J's three HDF inputs only 2024 carries it (the pinned income-year 2025 input does too), but since microcosm #720 microcosm.build.us_runtime.asec_pool._prepare_year_input restores it for 2022 and 2023 from their pinned Census person files, so every vintage the two pooling tools pool carries the Census recode: code 13 on 4,312, 4,387, 4,257, and 3,816 unweighted person records in 2022, 2023, 2024, and 2025. Code 13 is the combined CPSRelationshipCode.PARTNER_OR_ROOMMATE category, not the PERRP unmarried-partner codes the retired derivation reads: in the pinned 2022-2024 Census person files it holds PERRP 44 and 47 (unmarried partners without relatives) and 55 (housemates or roommates without relatives: 1,500, 1,601, and 1,614 records in 2022, 2023, and 2024), while PERRP 43 and 46 (unmarried partners with relatives) fall in code 12 (nonrelatives with their own relatives in the household).",
-          "PECOHAB": "Only the 2024 locked input carries the cohabiting-partner line pointer; it cannot recover partner status for the equally weighted 2022 and 2023 source years.",
-          "derived_A_EXPRRP": "microcosm.build.us_runtime.asec_pool._with_relationship_recode derives relationship codes from line, spouse, sex, and parent pointers only for a person table without A_EXPRRP, such as the raw 2022 and 2023 H5 inputs, and that fallback never emits code 13; since microcosm #720 the pooling tools bind each year's pinned Census person file and microcosm.build.us_runtime.asec_pool._prepare_year_input restores Census A_EXPRRP, whose reviewed domain includes code 13, before the recode, so pooled 2022 and 2023 persons no longer take the fallback.",
-          "rejection": "Using only the 2024 alternatives and filling the equally weighted 2022-2023 source years as false, or splitting the combined partner/roommate category, would synthesize person statuses absent from the locked inputs."
-        },
-        "hermetic_build_contract": "experiments/build_j_recert/buildj_base.sh passes only the three prebuilt 2022-2024 artifacts via its --asec-h5 2024=, 2023=, and 2022= arguments; experiments/build_j_recert/base_j.summary.json base_source.sources[].sha256 and base_source.metadata.sources[].share record their SHA-256 digests and equal source-year shares; microcosm.build.us_runtime.asec_pool.load_asec_h5_tables reads those tables, and since microcosm #720 microcosm.build.us_runtime.asec_pool._prepare_year_input restores the 2022 and 2023 inputs' missing A_EXPRRP from pinned Census person files but not PERRP, PECOHAB, or A_FAMREL. Build J predates #720: base_j.summary.json base_source.metadata.sources[].relationship_recode_source records derived:line_spouse_parent for 2022 and 2023 and source:A_EXPRRP for 2024."
-      }
-    },
     "is_wic_at_nutritional_risk": {
       "reason": "SOURCE UNAVAILABILITY WITH EVIDENCE: archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 684-701 does not map a measured nutritional-risk assessment; it loads category priors, makes a seeded Bernoulli draw, and ORs that synthetic draw with reported WIC receipt. parameters/take_up/wic_nutritional_risk.yaml lines 1-13 gives every fixed category prior a 1980 effective key (the infant factor was historically adopted in 1991), while parameters/__init__.py lines 38-50 merely carries the latest value forward. datasets/cps/census_cps.py lines 293-365 loads only WIC receipt/value fields, and cps.py line 1558 maps WICYN solely to receives_wic. All three SHA-recorded 2022-2024 ASEC H5 inputs consumed by the hermetic build contain only SPM_WICVAL/WICYN on person and HRNUMWIC/HRWICYN on household; none contains an individual nutritional-risk assessment. The Census questionnaire gives WICYN an adult-female universe and allows receipt reporting for the respondent or on behalf of a child, so a yes does not identify the assessed person and code 0 is not-in-universe rather than a negative assessment. USDA requires a competent professional to assess and document risk in separate WIC certification records; FNS adopted an all-category 1.0 risk adjustment while producing its CY2020 estimates and applied it to the revised CY2016-2021 series. Assigning risk to a WICYN row, assigning False to nonrecipients, or recreating the retired random False outcomes would synthesize person-level assessments absent from the locked sources, while assigning True to all unknowns is the PolicyEngine-US default and carries no non-default signal.",
       "issue": "PolicyEngine/microcosm#312",

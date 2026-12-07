@@ -603,9 +603,13 @@ def test_documents_are_value_free_uniquely_named_and_registered():
             for row in rows:
                 if row["metadata"]["activation_status"] != "active":
                     assert row["metadata"]["parking_reason"].strip(), row["name"]
-                assert row["metadata"]["method_card_status"] == (
-                    "proposed_pending_d1902"
+                # Max ruled BE-MC12 under d1902; every other row waits.
+                expected = (
+                    "adopted_d1902"
+                    if row["metadata"]["method_card_row"] == "BE-MC12"
+                    else "proposed_pending_d1902"
                 )
+                assert row["metadata"]["method_card_status"] == expected, row["name"]
 
 
 def test_counts_by_family_and_reference_set():
@@ -640,6 +644,67 @@ def test_counts_by_family_and_reference_set():
         for reference_set in SETS
     }
     assert active == {"calibration": 18, "precal": 565 + 5, "holdout": 0}
+
+
+def test_commune_support_rows_cite_adopted_card_row():
+    # The 565 commune rows cite BE-MC12, which Max adopted under d1902; no
+    # row may fall back to the old "geography_spine" label or the pending
+    # status, and no other row may claim BE-MC12.
+    by_card = {}
+    for reference_set in SETS:
+        for row in _rows(reference_set):
+            metadata = row["metadata"]
+            by_card.setdefault(metadata["method_card_row"], []).append(metadata)
+    assert "geography_spine" not in by_card
+    commune = by_card["BE-MC12"]
+    assert len(commune) == 565
+    assert {m["precal_use"] for m in commune} == {"atomic_geography_support"}
+    assert {m["method_card_status"] for m in commune} == {"adopted_d1902"}
+    assert sorted(by_card) == ["BE-MC12", "BE-MC3", "BE-MC4", "BE-MC5", "BE-MC6"]
+
+
+def test_the_generator_rebuilds_a_commune_row_with_its_adopted_card_row():
+    # The checks above read committed JSON, and the full replay needs the
+    # Chronicle artifact. Rebuilding one commune row from the fact its
+    # selector pins covers the generator's own card-row tagging.
+    committed = next(
+        row
+        for row in _rows("precal")
+        if row["metadata"].get("precal_use") == "atomic_geography_support"
+    )
+    selector = committed["ledger_selector"]
+    assert selector["dimensions"] == []
+    fact = {
+        "aggregate_fact_key": selector["aggregate_fact_key"],
+        "observed_measure": {
+            key: selector[key]
+            for key in ("source_name", "source_measure_id", "source_concept")
+        },
+        "entity": {"name": selector["entity_name"]},
+        "period": {"type": selector["period_type"], "value": selector["period_value"]},
+        "geography": {
+            "level": selector["geography_level"],
+            "id": selector["geography_id"],
+            "vintage": selector["geography_vintage"],
+        },
+        "layout": {"record_set_id": selector["record_set_id"]},
+        "dimensions": {},
+    }
+    rows, _labels = generator.precal_references({selector["geography_id"]: fact})
+    assert rows == [committed]
+    assert rows[0]["metadata"]["method_card_row"] == "BE-MC12"
+    assert rows[0]["metadata"]["method_card_status"] == "adopted_d1902"
+
+
+def test_ageing_receipts_adopt_the_method_but_not_each_series():
+    # d1902 adopted BE-MC0's roll-forward by FPB ratio pairs; which FPB
+    # series each pair uses is still a B3 proposal.
+    receipts = _document("reference_inventory.json")["ageing_pairs"]
+    assert {receipt["id"] for receipt in receipts} == set(generator.AGEING_PAIRS)
+    assert {receipt["status"] for receipt in receipts} == {
+        "method adopted (BE-MC0, d1902); this pair's series choice is a B3 "
+        "proposal, proposed_pending_d1902"
+    }
 
 
 def test_reference_sets_are_separated():

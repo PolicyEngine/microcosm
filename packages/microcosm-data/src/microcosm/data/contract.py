@@ -32,13 +32,9 @@ whose verdicts failed.)
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
-import hmac
 import json
 import math
-import os
 import re
 from collections.abc import Mapping
 from datetime import date
@@ -50,7 +46,6 @@ from packaging.version import InvalidVersion, Version
 from pydantic import ValidationError
 
 from microcosm.data.denied_pools import denied_pool_publication_for
-from microcosm.data.gate_signing_keys import unregistered_gate_signing_key_problem
 from microcosm.data.registry import REGISTRY
 from microcosm.data.stored_inputs import is_model_named
 from microcosm.data.us_critical_targets import (
@@ -527,42 +522,6 @@ _UK_JUNE_RELEASE_ID = "populace-uk-2023-dd68c73-4aa4b14-20260619T023711Z"
 _UK_LEGACY_RELEASE_IDS = frozenset({_UK_JUNE_RELEASE_ID})
 _UK_RELEASE_TIERS = frozenset({"frs", "cps-transfer"})
 _UK_TERMINAL_GATE_REPORT_FILE = "terminal_gates.json"
-_UK_TERMINAL_GATE_SCHEMA_VERSION = 3
-_UK_TERMINAL_GATE_ATTESTATION_SCHEMA_VERSION = 5
-_UK_TERMINAL_GATE_PRODUCER = (
-    "microcosm.build.uk_runtime.terminal_gates.uk_terminal_gate_report"
-)
-_UK_TERMINAL_GATE_SIGNATURE_ALGORITHM = "hmac-sha256"
-_UK_TERMINAL_GATE_SIGNING_KEY_ENV = "POPULACE_UK_TERMINAL_GATE_SIGNING_KEY"
-# Lockstep with
-# microcosm.build.uk_runtime.terminal_gates.UK_TERMINAL_GATE_POLICY_SHA256.  The
-# data shard deliberately does not depend on the build shard: publication must
-# independently pin the reviewed gate policy rather than trust a producer's
-# self-description.  The pinned digest is the certified *default* policy; the
-# increment-4 weighted-integrity slots (#609) are unarmed in it, so a release
-# that arms them with measured thresholds requires a reviewed move of this pin
-# alongside the committed threshold constants — a threshold outside this hash
-# is not attested.
-_UK_TERMINAL_GATE_POLICY_SHA256 = (
-    "ae93bd10a02362a523eb077bcbd32b362cef31f0447acbc40537df696e30c757"
-)
-# The published June release attests the pre-#630 policy (no degenerate
-# reviewed exclusions). Its report is immutable, so the superseded digest
-# stays pinned for exactly the grandfathered release ids — a vintage-aware
-# pin, never a loosening: every release still matches exactly one reviewed
-# policy digest. Today the terminal-report checker only runs for exact-k
-# release ids, so this branch is defensive; it becomes load-bearing the day
-# grandfathered reports are checked.
-_UK_TERMINAL_GATE_POLICY_SHA256_LEGACY = (
-    "74c9cd474d76e2b8d4ca5b298c19fc6348ac1a90746594afc8a81283a0398b68"
-)
-_UK_ALWAYS_APPLICABLE_GATE_NAMES = (
-    "uk_release_input_coverage",
-    "degenerate_release_surface",
-    "zero_weight_strata",
-    "weight_ess",
-    "weight_ratio",
-)
 _UK_TERMINAL_EVIDENCE_GATE_NAMES = {
     "hmrc_spi_income": ("weights_audit",),
     "release_parity": ("export_surface", "target_surface", "target_fit"),
@@ -588,7 +547,7 @@ _UK_MAX_TO_MEDIAN_WEIGHT_RATIO = 1_151.2542195939373
 _UK_MAX_TARGET_ABS_RELATIVE_ERROR = 0.25
 # Spec-armed weighted-integrity thresholds (uk/gates.json parameters; the
 # input-mass pair from microcosm#630): passing reports must carry exactly the
-# committed values, so a re-signed report cannot loosen a fence the spec
+# committed values, so an edited report cannot loosen a fence the spec
 # armed. Held in lockstep with the committed spec by the build-shard sync
 # tests. The QRF tail-concentration gate and its pins were removed in
 # microcosm#1276.
@@ -722,11 +681,11 @@ _UK_TERMINAL_GATE_DETAIL_FIELDS = {
 # build-shard sync tests hold each mirror in lockstep.
 # ---------------------------------------------------------------------------
 _UK_GATE_BATTERY_SCHEMA_VERSION = 4
-_UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 6
+# Attestation 7 carries no HMAC-SHA256 signature fields (6 did): a report is
+# bound to its release by the SHA-256 digests the release manifest and, on
+# the national line, the certification record.
+_UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 _UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
-# gate_signing_key_env("uk") in the build shard; the legacy POPULACE variable
-# stays with the schema-3 path above.
-_UK_GATE_BATTERY_SIGNING_KEY_ENV = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
 _UK_GATE_BATTERY_PHASES = ("preflight", "assembled", "transferred", "terminal")
 _UK_GATE_BATTERY_STATUSES = frozenset(
     {"passed", "failed", "not_applicable", "evidence_absent", "unreached"}
@@ -1115,10 +1074,11 @@ _UK_DENSE_SIGNED_EXCLUSION_GATES = (
     "uk_local_target_fit",
     "uk_input_mass_parity",
 )
-# The canonical release-dir filenames of the evidence the certification signs
-# (tools/assemble_uk_release_dir.py copies each byte-for-byte). Validation
-# binds every local file to its signed digest: a certification whose evidence
-# was removed or rewritten must refuse, not validate around the gap.
+# The canonical release-dir filenames of the evidence the certification
+# records (tools/assemble_uk_release_dir.py copies each byte-for-byte).
+# Validation binds every local file to its recorded digest, and the release
+# manifest must list each with its own: a certification whose evidence was
+# removed or rewritten must refuse, not validate around the gap.
 _UK_CERTIFICATION_PART_EVIDENCE_FILES: Mapping[str, str] = {
     "spine": "spine_gates.json",
     "calibration_seam": "terminal_gates.json",
@@ -1130,7 +1090,9 @@ _UK_CERTIFICATION_PART_EVIDENCE_FILES: Mapping[str, str] = {
 #: Only new builds are validated (the assemblers call this contract), at the
 #: spec they are assembled under, so schema 1 has no path here.
 _UK_CERTIFICATION_SCORE_RECEIPT_FILE = "score_vs_reference.json"
-_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 2
+#: Schema 3 drops schema 2's HMAC-SHA256 ``attestation`` block; only new
+#: builds are validated, so schema 2 has no path here.
+_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 3
 _UK_CERTIFICATION_REFERENCE_FIELDS = frozenset(
     {"release", "build", "filename", "sha256", "built_with_model_package", "selection"}
 )
@@ -1411,7 +1373,6 @@ _UK_CERTIFICATION_REQUIRED_FIELDS = frozenset(
         "score_receipt",
         "exclusions_evaluated_on",
         "shippable",
-        "attestation",
     }
 )
 
@@ -1488,68 +1449,6 @@ def _canonical_json_bytes(value: object) -> bytes:
         separators=(",", ":"),
         allow_nan=False,
     ).encode("utf-8")
-
-
-def _uk_release_key_from_env(env_var: str, failures: list[str]) -> bytes | None:
-    """Load an out-of-band trust root used to authenticate UK reports."""
-
-    encoded = os.environ.get(env_var)
-    if not encoded:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} verification requires "
-            f"{env_var} to contain the release key."
-        )
-        return None
-    try:
-        key = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError):
-        failures.append(
-            f"{env_var} must be valid base64 to verify {_UK_TERMINAL_GATE_REPORT_FILE}."
-        )
-        return None
-    if len(key) != 32:
-        failures.append(
-            f"{env_var} must decode to exactly 32 bytes "
-            f"to verify {_UK_TERMINAL_GATE_REPORT_FILE}."
-        )
-        return None
-    return key
-
-
-def _uk_terminal_verification_key(failures: list[str]) -> bytes | None:
-    """The legacy aggregator's trust root (schema-3 reports).
-
-    Bound to the same committed registry as schema 4: no schema-3 report is
-    published (every UK terminal report on the Hub is schema 4), so a
-    legacy report verifies only under a registered key.
-    """
-
-    key = _uk_release_key_from_env(_UK_TERMINAL_GATE_SIGNING_KEY_ENV, failures)
-    if key is None:
-        return None
-    problem = unregistered_gate_signing_key_problem("uk", key, purpose="verify")
-    if problem is not None:
-        failures.append(f"{_UK_TERMINAL_GATE_SIGNING_KEY_ENV}: {problem}")
-        return None
-    return key
-
-
-def _uk_gate_battery_verification_key(failures: list[str]) -> bytes | None:
-    """The shared executor's trust root (schema-4 reports).
-
-    The key in the environment must also be registered (active or retired)
-    in ``microcosm.data.gate_signing_keys``: without that, any key that
-    signed a report would verify it.
-    """
-
-    key = _uk_release_key_from_env(_UK_GATE_BATTERY_SIGNING_KEY_ENV, failures)
-    if key is None:
-        return None
-    problem = unregistered_gate_signing_key_problem("uk", key, purpose="verify")
-    if problem is not None:
-        failures.append(f"{_UK_GATE_BATTERY_SIGNING_KEY_ENV}: {problem}")
-        return None
-    return key
 
 
 def _reject_json_constant(token: str) -> None:
@@ -3327,268 +3226,6 @@ def _check_uk_terminal_gate_observables(
             )
 
 
-def _check_uk_terminal_gate_report(
-    report: Mapping,
-    *,
-    release_id: str,
-    calibration_diagnostics_sha256: str | None,
-    build_manifest: Mapping | None,
-    calibration_diagnostics: Mapping | None,
-    failures: list[str],
-) -> None:
-    """Independently verify the exact-k UK terminal-gate attestation.
-
-    The gate producer is not imported into microcosm-data.  This verifier pins
-    its producer and policy identities, derives the only permissible gate set
-    from build-manifest evidence stages, recomputes the evidence/result
-    bindings, and verifies the complete report with the out-of-band release
-    key. A caller therefore cannot promote a hand-composed collection of
-    passing ``GateResult`` objects as the canonical terminal verdict.
-    """
-
-    required_report_fields = {
-        "schema_version",
-        "enforced",
-        "passed",
-        "gates",
-        "attestation",
-    }
-    if set(report) != required_report_fields:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} must contain exactly "
-            f"{sorted(required_report_fields)}, got {sorted(map(str, report))}."
-        )
-    if report.get("schema_version") != _UK_TERMINAL_GATE_SCHEMA_VERSION:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} schema_version must be "
-            f"{_UK_TERMINAL_GATE_SCHEMA_VERSION}."
-        )
-    if report.get("enforced") is not True:
-        failures.append(f"{_UK_TERMINAL_GATE_REPORT_FILE} enforced must be true.")
-    if report.get("passed") is not True:
-        failures.append(f"{_UK_TERMINAL_GATE_REPORT_FILE} passed must be true.")
-
-    build_evidence: Mapping = {}
-    if build_manifest is not None and isinstance(
-        build_manifest.get("terminal_gate_evidence"), Mapping
-    ):
-        build_evidence = build_manifest["terminal_gate_evidence"]
-    expected_gate_names = list(_UK_ALWAYS_APPLICABLE_GATE_NAMES)
-    for stage, stage_gate_names in _UK_TERMINAL_EVIDENCE_GATE_NAMES.items():
-        if stage in build_evidence:
-            expected_gate_names.extend(stage_gate_names)
-    expected_gate_set = set(expected_gate_names)
-
-    gates = report.get("gates")
-    valid_gates: Mapping = {}
-    if not isinstance(gates, Mapping):
-        failures.append(f"{_UK_TERMINAL_GATE_REPORT_FILE} gates must be an object.")
-    else:
-        valid_gates = gates
-        actual_gate_set = set(gates)
-        if actual_gate_set != expected_gate_set:
-            failures.append(
-                f"{_UK_TERMINAL_GATE_REPORT_FILE} evaluated gate membership "
-                "must be derived from build_manifest.json evidence stages; "
-                f"expected {expected_gate_names}, got {sorted(map(str, gates))}."
-            )
-        for name, gate in gates.items():
-            owner = f"{_UK_TERMINAL_GATE_REPORT_FILE} gate {name!r}"
-            if not isinstance(gate, Mapping):
-                failures.append(f"{owner} must be an object.")
-                continue
-            if set(gate) != {"passed", "failures", "details"}:
-                failures.append(
-                    f"{owner} must contain exactly passed, failures, and details."
-                )
-            if gate.get("passed") is not True:
-                failures.append(f"{owner}.passed must be true.")
-            if gate.get("failures") != []:
-                failures.append(f"{owner}.failures must be an empty list.")
-            if not isinstance(gate.get("details"), Mapping):
-                failures.append(f"{owner}.details must be an object.")
-
-    _check_uk_terminal_gate_observables(
-        valid_gates,
-        calibration_diagnostics=calibration_diagnostics,
-        failures=failures,
-    )
-
-    attestation = report.get("attestation")
-    if not isinstance(attestation, Mapping):
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation must be an object."
-        )
-        return
-    unsigned_fields = {
-        "schema_version",
-        "producer",
-        "release_id",
-        "calibration_diagnostics_sha256",
-        "policy_sha256",
-        "evaluated_gates",
-        "evidence_sha256",
-        "gate_results_sha256",
-        "signature_algorithm",
-        "signing_key_sha256",
-    }
-    required_attestation_fields = {*unsigned_fields, "signature"}
-    if set(attestation) != required_attestation_fields:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation must contain exactly "
-            f"{sorted(required_attestation_fields)}."
-        )
-    if (
-        attestation.get("schema_version")
-        != _UK_TERMINAL_GATE_ATTESTATION_SCHEMA_VERSION
-    ):
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.schema_version must be "
-            f"{_UK_TERMINAL_GATE_ATTESTATION_SCHEMA_VERSION}."
-        )
-    if attestation.get("producer") != _UK_TERMINAL_GATE_PRODUCER:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.producer must name the "
-            "honest UK terminal gate aggregator."
-        )
-    if attestation.get("release_id") != release_id:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.release_id must match "
-            f"the release being validated; expected {release_id!r}, got "
-            f"{attestation.get('release_id')!r}."
-        )
-    _check_sha256_field(
-        filename=_UK_TERMINAL_GATE_REPORT_FILE,
-        owner="attestation.calibration_diagnostics_sha256",
-        value=attestation.get("calibration_diagnostics_sha256"),
-        failures=failures,
-    )
-    if (
-        calibration_diagnostics_sha256 is not None
-        and attestation.get("calibration_diagnostics_sha256")
-        != calibration_diagnostics_sha256
-    ):
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation."
-            "calibration_diagnostics_sha256 must match the local "
-            "calibration_diagnostics.json bytes."
-        )
-    expected_policy_sha256 = (
-        _UK_TERMINAL_GATE_POLICY_SHA256_LEGACY
-        if release_id in _UK_LEGACY_RELEASE_IDS
-        else _UK_TERMINAL_GATE_POLICY_SHA256
-    )
-    if attestation.get("policy_sha256") != expected_policy_sha256:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.policy_sha256 does "
-            "not match the certified UK gate policy for this release vintage."
-        )
-    if attestation.get("signature_algorithm") != _UK_TERMINAL_GATE_SIGNATURE_ALGORITHM:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.signature_algorithm "
-            f"must be {_UK_TERMINAL_GATE_SIGNATURE_ALGORITHM!r}."
-        )
-    _check_sha256_field(
-        filename=_UK_TERMINAL_GATE_REPORT_FILE,
-        owner="attestation.signing_key_sha256",
-        value=attestation.get("signing_key_sha256"),
-        failures=failures,
-    )
-    _check_sha256_field(
-        filename=_UK_TERMINAL_GATE_REPORT_FILE,
-        owner="attestation.signature",
-        value=attestation.get("signature"),
-        failures=failures,
-    )
-
-    evaluated_gates = attestation.get("evaluated_gates")
-    if evaluated_gates != expected_gate_names:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.evaluated_gates must "
-            "exactly follow build-manifest evidence membership; "
-            f"expected {expected_gate_names}, got {evaluated_gates!r}."
-        )
-
-    evidence = attestation.get("evidence_sha256")
-    if not isinstance(evidence, Mapping):
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.evidence_sha256 must "
-            "be an object."
-        )
-    else:
-        for stage, digest in evidence.items():
-            _check_sha256_field(
-                filename=_UK_TERMINAL_GATE_REPORT_FILE,
-                owner=f"attestation.evidence_sha256[{stage!r}]",
-                value=digest,
-                failures=failures,
-            )
-        if dict(evidence) != dict(build_evidence):
-            failures.append(
-                f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.evidence_sha256 "
-                "must exactly match build_manifest.json terminal_gate_evidence."
-            )
-        diagnostic_weights: Mapping | None = None
-        if calibration_diagnostics is not None:
-            uk = calibration_diagnostics.get("uk_diagnostics")
-            if isinstance(uk, Mapping) and isinstance(uk.get("weights"), Mapping):
-                diagnostic_weights = uk["weights"]
-        if diagnostic_weights is not None:
-            expected_release_dataset_sha = _canonical_sha256(
-                {
-                    "weights": {
-                        field: diagnostic_weights.get(field)
-                        for field in _UK_WEIGHT_SUMMARY_FIELDS
-                    }
-                }
-            )
-            if evidence.get("release_dataset") != expected_release_dataset_sha:
-                failures.append(
-                    f"{_UK_TERMINAL_GATE_REPORT_FILE} release_dataset evidence "
-                    "digest must bind calibration_diagnostics.json shipped-weight "
-                    "observables."
-                )
-
-    expected_gate_results_sha = _canonical_sha256(valid_gates)
-    if attestation.get("gate_results_sha256") != expected_gate_results_sha:
-        failures.append(
-            f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.gate_results_sha256 "
-            "does not match gates."
-        )
-
-    verification_key = _uk_terminal_verification_key(failures)
-    if verification_key is not None:
-        expected_key_sha256 = hashlib.sha256(verification_key).hexdigest()
-        if attestation.get("signing_key_sha256") != expected_key_sha256:
-            failures.append(
-                f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.signing_key_sha256 "
-                "does not identify the trusted release key."
-            )
-        unsigned_attestation = {
-            field: attestation.get(field) for field in unsigned_fields
-        }
-        unsigned_report = {
-            "schema_version": report.get("schema_version"),
-            "enforced": report.get("enforced"),
-            "passed": report.get("passed"),
-            "gates": valid_gates,
-            "attestation": unsigned_attestation,
-        }
-        expected_signature = hmac.new(
-            verification_key,
-            _canonical_json_bytes(unsigned_report),
-            hashlib.sha256,
-        ).hexdigest()
-        signature = attestation.get("signature")
-        if not isinstance(signature, str) or not hmac.compare_digest(
-            signature, expected_signature
-        ):
-            failures.append(
-                f"{_UK_TERMINAL_GATE_REPORT_FILE} attestation.signature does "
-                "not authenticate the complete report with the trusted release key."
-            )
-
-
 def _check_uk_gate_battery_report(
     report: Mapping,
     *,
@@ -3605,8 +3242,10 @@ def _check_uk_gate_battery_report(
     manifest digest, fingerprint, entry membership), recomputes shippability
     from the recorded outcomes instead of trusting the ``shippable`` flag,
     re-applies the legacy observable detail checks through a projection onto
-    the shared gate implementations' names, and authenticates the complete
-    report with the executor's out-of-band release key.
+    the shared gate implementations' names, and recomputes the attestation's
+    outcome digest. The report carries no signature: the release manifest
+    records its SHA-256, and for a national release the certification does
+    too.
     """
 
     file = _UK_TERMINAL_GATE_REPORT_FILE
@@ -3782,7 +3421,7 @@ def _check_uk_gate_battery_report(
             continue
 
         # Mirror the producer-side GateResult/GateOutcome envelope here: the
-        # data shard cannot import those build-side classes, but a signed
+        # data shard cannot import those build-side classes, but a
         # release report must still preserve their projected invariants.
         reason = outcome.get("reason")
         if status == "passed":
@@ -3945,13 +3584,8 @@ def _check_uk_gate_battery_report(
         "release_evidence",
         "evidence_sha256",
         "gate_outcomes_sha256",
-        "signature_algorithm",
-        "signing_key_sha256",
-        "signature",
     }
     if set(attestation) != required_attestation_fields:
-        # signing_error is deliberately outside the set: an unsigned report
-        # records the hole there and can never verify as a release.
         failures.append(
             f"{file} attestation must contain exactly "
             f"{sorted(required_attestation_fields)}, got "
@@ -3988,11 +3622,6 @@ def _check_uk_gate_battery_report(
             failures.append(
                 f"{file} attestation.{field} must equal the report body's {field}."
             )
-    if attestation.get("signature_algorithm") != _UK_TERMINAL_GATE_SIGNATURE_ALGORITHM:
-        failures.append(
-            f"{file} attestation.signature_algorithm must be "
-            f"{_UK_TERMINAL_GATE_SIGNATURE_ALGORITHM!r}."
-        )
     expected_gate_outcomes_sha = _canonical_sha256(
         {str(entry_id): outcome for entry_id, outcome in gates.items()}
     )
@@ -4000,33 +3629,6 @@ def _check_uk_gate_battery_report(
         failures.append(
             f"{file} attestation.gate_outcomes_sha256 does not match gates."
         )
-
-    verification_key = _uk_gate_battery_verification_key(failures)
-    if verification_key is not None:
-        expected_key_sha256 = hashlib.sha256(verification_key).hexdigest()
-        if attestation.get("signing_key_sha256") != expected_key_sha256:
-            failures.append(
-                f"{file} attestation.signing_key_sha256 does not identify "
-                "the trusted release key."
-            )
-        unsigned_report = dict(report)
-        unsigned_report["attestation"] = {
-            **{str(key): value for key, value in attestation.items()},
-            "signature": None,
-        }
-        expected_signature = hmac.new(
-            verification_key,
-            _canonical_json_bytes(unsigned_report),
-            hashlib.sha256,
-        ).hexdigest()
-        signature = attestation.get("signature")
-        if not isinstance(signature, str) or not hmac.compare_digest(
-            signature, expected_signature
-        ):
-            failures.append(
-                f"{file} attestation.signature does not authenticate the "
-                "complete report with the trusted release key."
-            )
 
 
 def _check_uk_release_certification(
@@ -4041,12 +3643,18 @@ def _check_uk_release_certification(
     The certification is the only artifact that may carry a UK shippability
     verdict: its parts must union to the full declared gate-entry set with
     no gap and no overlap beyond the declared shared id, each part pinned to
-    the committed spec's scoped digests, with every release-blocking entry
-    passed and the whole document signed by the release key. Shippability is
-    recomputed from the parts, never read off the flag.
+    the committed spec's scoped digests, and every release-blocking entry
+    passed. Shippability is recomputed from the parts, never read off the
+    flag. The certification carries no signature: the release manifest
+    records its SHA-256 (:func:`_check_uk_certification_manifest_binding`).
     """
 
     file = _UK_RELEASE_CERTIFICATION_FILE
+    schema = certification.get("schema_version")
+    schema_failure = (
+        f"{file} schema_version must be the integer "
+        f"{_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION}, got {schema!r}."
+    )
     actual_fields = set(certification)
     if actual_fields != _UK_CERTIFICATION_REQUIRED_FIELDS:
         missing = sorted(_UK_CERTIFICATION_REQUIRED_FIELDS - actual_fields)
@@ -4055,13 +3663,15 @@ def _check_uk_release_certification(
             f"{file} must carry exactly the certification fields; "
             f"missing {missing}, unexpected {unexpected}."
         )
+        # A certification of an older schema (schema 2 carried an
+        # attestation block) also names the schema it needs.
+        if "schema_version" in certification and (
+            schema != _UK_RELEASE_CERTIFICATION_SCHEMA_VERSION
+        ):
+            failures.append(schema_failure)
         return
-    schema = certification.get("schema_version")
     if type(schema) is not int or schema != _UK_RELEASE_CERTIFICATION_SCHEMA_VERSION:
-        failures.append(
-            f"{file} schema_version must be the integer "
-            f"{_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION}, got {schema!r}."
-        )
+        failures.append(schema_failure)
         return
     if certification.get("kind") != _UK_RELEASE_CERTIFICATION_KIND:
         failures.append(
@@ -4247,47 +3857,15 @@ def _check_uk_release_certification(
             "be true and every part fully passed."
         )
 
-    attestation = certification.get("attestation")
-    if not isinstance(attestation, Mapping):
-        failures.append(f"{file} attestation must be an object.")
-        return
-    verification_key = _uk_gate_battery_verification_key(failures)
-    if verification_key is None:
-        return
-    expected_key_sha256 = hashlib.sha256(verification_key).hexdigest()
-    if attestation.get("signing_key_sha256") != expected_key_sha256:
-        failures.append(
-            f"{file} attestation.signing_key_sha256 does not identify the "
-            "trusted release key."
-        )
-    unsigned = dict(certification)
-    unsigned["attestation"] = {
-        **{str(key): value for key, value in attestation.items()},
-        "signature": None,
-    }
-    expected_signature = hmac.new(
-        verification_key,
-        _canonical_json_bytes(unsigned),
-        hashlib.sha256,
-    ).hexdigest()
-    signature = attestation.get("signature")
-    if not isinstance(signature, str) or not hmac.compare_digest(
-        signature, expected_signature
-    ):
-        failures.append(
-            f"{file} attestation.signature does not authenticate the "
-            "complete certification with the trusted release key."
-        )
-
 
 def _check_uk_certification_evidence_binding(
     certification: Mapping,
     release_dir: Path,
     failures: list[str],
 ) -> None:
-    """Bind every signed evidence digest to the local file's actual bytes.
+    """Bind every recorded evidence digest to the local file's actual bytes.
 
-    The certification signs the part-report and score-receipt digests; a
+    The certification records the part-report and score-receipt digests; a
     release directory whose copies were removed or rewritten must refuse
     here, not validate on the digest fields alone.
     """
@@ -4297,10 +3875,10 @@ def _check_uk_certification_evidence_binding(
     bindings: list[tuple[str, str, object]] = []
     for part, filename in _UK_CERTIFICATION_PART_EVIDENCE_FILES.items():
         part_payload = parts.get(part)
-        signed_sha = (
+        recorded_sha = (
             part_payload.get("sha256") if isinstance(part_payload, Mapping) else None
         )
-        bindings.append((f"parts.{part}", filename, signed_sha))
+        bindings.append((f"parts.{part}", filename, recorded_sha))
     score_receipt = certification.get("score_receipt")
     bindings.append(
         (
@@ -4309,15 +3887,15 @@ def _check_uk_certification_evidence_binding(
             score_receipt.get("sha256") if isinstance(score_receipt, Mapping) else None,
         )
     )
-    for owner, filename, signed_sha in bindings:
+    for owner, filename, recorded_sha in bindings:
         path = release_dir / filename
         if not path.is_file():
             failures.append(
-                f"{_UK_RELEASE_CERTIFICATION_FILE} signs {owner} but the "
+                f"{_UK_RELEASE_CERTIFICATION_FILE} records {owner} but the "
                 f"release directory is missing {filename!r}."
             )
             continue
-        if not isinstance(signed_sha, str) or not _SHA256_RE.fullmatch(signed_sha):
+        if not isinstance(recorded_sha, str) or not _SHA256_RE.fullmatch(recorded_sha):
             # Refuse, never skip: the parts block is shape-checked elsewhere
             # but score_receipt.sha256 is not, and a malformed digest must
             # not leave its evidence file unbound.
@@ -4326,10 +3904,60 @@ def _check_uk_certification_evidence_binding(
                 f"sha256 digest; {filename!r} cannot be bound."
             )
             continue
-        if _sha256(path) != signed_sha:
+        if _sha256(path) != recorded_sha:
             failures.append(
-                f"{filename} does not match the certification's signed {owner}.sha256."
+                f"{filename} does not match the certification's {owner}.sha256."
             )
+
+
+def _check_uk_certification_manifest_binding(
+    certification: Mapping,
+    release_manifest: Mapping | None,
+    failures: list[str],
+) -> None:
+    """Tie the certification and its evidence to the release manifest.
+
+    Nothing is signed, so the SHA-256 digests are the whole binding: the
+    manifest must list the certification and each file it certifies (the
+    local-artifact hash check then holds every listed file to its digest),
+    and the certified dataset must be the manifest's national dataset.
+    """
+
+    file = _UK_RELEASE_CERTIFICATION_FILE
+    if release_manifest is None:
+        failures.append(
+            f"{file} cannot be bound to the release: release_manifest.json "
+            "did not load."
+        )
+        return
+    artifacts = release_manifest.get("artifacts")
+    artifacts = artifacts if isinstance(artifacts, Mapping) else {}
+    for filename in (
+        _UK_RELEASE_CERTIFICATION_FILE,
+        *_UK_CERTIFICATION_PART_EVIDENCE_FILES.values(),
+        _UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+    ):
+        listed = _artifact_by_path(release_manifest, filename)
+        if listed is None or not (
+            isinstance(listed.get("sha256"), str)
+            and _SHA256_RE.fullmatch(listed["sha256"])
+        ):
+            failures.append(
+                f"release_manifest.json must list {filename!r} with its sha256 "
+                "digest; the certification is bound to the release by those "
+                "digests."
+            )
+    defaults = release_manifest.get("default_datasets")
+    dataset_key = defaults.get("national") if isinstance(defaults, Mapping) else None
+    dataset = artifacts.get(dataset_key) if isinstance(dataset_key, str) else None
+    candidate = certification.get("candidate")
+    certified_sha = candidate.get("sha256") if isinstance(candidate, Mapping) else None
+    if not isinstance(dataset, Mapping) or certified_sha != dataset.get("sha256"):
+        failures.append(
+            f"{file} candidate.sha256 must equal the release manifest's national "
+            f"dataset ({dataset_key!r}) sha256: the certification certifies the "
+            "file the release ships."
+        )
 
 
 def _check_calibration_diagnostics(
@@ -5388,7 +5016,9 @@ def _check_local_area_donor_reference(donor: Mapping, failures: list[str]) -> No
         )
 
 
-def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None:
+def _validate_local_area_release_dir(
+    release_dir: Path, release_id: str, *, data_checks: bool = True
+) -> None:
     """The non-default local-area release contract (microcosm#398).
 
     The artifact is calibrated to a local surface (population marginals +
@@ -5405,6 +5035,9 @@ def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None
     no revision. A US release must also record the package stage's
     stored-input check (its ``stored_inputs`` entry in ``gate_summary.json``),
     bound to its built-with engine and its microdata bytes (microcosm#1034).
+    Without ``data_checks`` the check results in ``gate_summary.json`` (that
+    each passed, and the US stored-input and SPM measurement checks) are left
+    to the build, which ran them when it finished.
     """
 
     failures: list[str] = []
@@ -5452,7 +5085,7 @@ def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None
     gate_path = release_dir / "gate_summary.json"
     if gate_path.is_file():
         gate_summary = _load_json(gate_path, failures)
-        if gate_summary is not None:
+        if gate_summary is not None and data_checks:
             _check_local_area_gates(gate_summary, failures)
             # The shared gate check above reads only the gates a summary
             # lists; the US lane must list these two (microcosm#1034, #1263).
@@ -5537,9 +5170,9 @@ def _validate_uk_dense_release_dir(release_dir: Path, release_id: str) -> list[s
     """The dense joint UK line's contract (microcosm#762 A18).
 
     The non-default local-area role with UK evidence in place of the US
-    coverage file: the signed local gate-battery report verified with the
-    executor's key (release posture attested, every release-blocking entry
-    passed, the scoped spec digests pinned), and a source-coverage receipt
+    coverage file: the local gate-battery report (release posture attested,
+    every release-blocking entry passed, the scoped spec digests pinned),
+    and a source-coverage receipt
     naming the spine, the Ledger artifact, the geography ladder, the doctrine,
     the reviewed exclusions and signed deferrals, the holdout, the incumbent
     comparison, the size record and the vintage uprating. The candidate's
@@ -5575,7 +5208,7 @@ def _validate_uk_dense_release_dir(release_dir: Path, release_id: str) -> list[s
                 f"{_UK_DENSE_NAMESPACE!r}, got {namespace!r}."
             )
     build_manifest_path = release_dir / "build_manifest.json"
-    # The build is the calibration attempt the signed report is bound to.
+    # The build is the calibration attempt the report is bound to.
     attempt_id: str | None = None
     if build_manifest_path.is_file():
         build_manifest = _load_json(build_manifest_path, failures)
@@ -5620,7 +5253,7 @@ def _validate_uk_dense_release_dir(release_dir: Path, release_id: str) -> list[s
                 is None
             ):
                 failures.append(
-                    "release_manifest.json must declare the signed gate report "
+                    "release_manifest.json must declare the gate report "
                     f"{_UK_DENSE_GATE_REPORT_FILE!r} as an artifact."
                 )
     coverage: Mapping | None = None
@@ -5670,13 +5303,13 @@ def _validate_uk_dense_release_dir(release_dir: Path, release_id: str) -> list[s
 def _check_uk_dense_gate_report(
     report: Mapping, *, failures: list[str], attempt_id: str | None = None
 ) -> None:
-    """Verify the signed local gate-battery report the dense line ships.
+    """Verify the local gate-battery report the dense line ships.
 
-    Same producer and signing dance as the exact-k terminal report, scoped to
-    the local battery: the six local entries, one terminal phase, the local
-    scoped digests, release posture attested, every release-blocking entry
-    passed, ``gate_outcomes_sha256`` recomputed, and the HMAC over the
-    canonical report re-nulled at the signature slot.
+    Same producer as the exact-k terminal report, scoped to the local
+    battery: the six local entries, one terminal phase, the local scoped
+    digests, release posture attested, every release-blocking entry passed,
+    and ``gate_outcomes_sha256`` recomputed. The report carries no signature:
+    the release manifest and the candidate manifest record its SHA-256.
     """
 
     file = _UK_DENSE_GATE_REPORT_FILE
@@ -5702,13 +5335,12 @@ def _check_uk_dense_gate_report(
         failures.append(f"{file} is missing report field(s) {missing}.")
         return
     if attempt_id is not None and report.get("release_id") != attempt_id:
-        # Bind the signed report to the run this directory was cut from: a
-        # stale but validly signed shippable report dropped into a
-        # hand-assembled directory must not pass on its own signature.
+        # Bind the report to the run this directory was assembled from: a
+        # stale shippable report dropped into a hand-assembled directory must
+        # not pass.
         failures.append(
             f"{file} release_id {report.get('release_id')!r} is not the build's "
-            f"attempt id {attempt_id!r}; the signed report does not belong to "
-            "this run."
+            f"attempt id {attempt_id!r}; the report does not belong to this run."
         )
     if report.get("schema_version") != _UK_GATE_BATTERY_SCHEMA_VERSION:
         failures.append(
@@ -5782,11 +5414,6 @@ def _check_uk_dense_gate_report(
         failures.append(
             f"{file} attestation.producer must name the gate-battery executor."
         )
-    if attestation.get("signature_algorithm") != _UK_TERMINAL_GATE_SIGNATURE_ALGORITHM:
-        failures.append(
-            f"{file} attestation.signature_algorithm must be "
-            f"{_UK_TERMINAL_GATE_SIGNATURE_ALGORITHM!r}."
-        )
     for field in (
         "release_id",
         "release_candidate",
@@ -5799,33 +5426,6 @@ def _check_uk_dense_gate_report(
     if attestation.get("gate_outcomes_sha256") != _canonical_sha256(gates):
         failures.append(
             f"{file} attestation.gate_outcomes_sha256 does not match gates."
-        )
-    if "signing_error" in attestation:
-        failures.append(
-            f"{file} attestation records a signing error; the report is unsigned."
-        )
-    verification_key = _uk_gate_battery_verification_key(failures)
-    if verification_key is None:
-        return
-    if (
-        attestation.get("signing_key_sha256")
-        != hashlib.sha256(verification_key).hexdigest()
-    ):
-        failures.append(
-            f"{file} attestation.signing_key_sha256 does not identify the trusted key."
-        )
-    unsigned_report = dict(report)
-    unsigned_report["attestation"] = {**attestation, "signature": None}
-    expected_signature = hmac.new(
-        verification_key, _canonical_json_bytes(unsigned_report), hashlib.sha256
-    ).hexdigest()
-    signature = attestation.get("signature")
-    if not isinstance(signature, str) or not hmac.compare_digest(
-        signature, expected_signature
-    ):
-        failures.append(
-            f"{file} attestation.signature does not authenticate the report "
-            "with the trusted key."
         )
 
 
@@ -7661,6 +7261,7 @@ def validate_release_dir(
     parent_h5: Path | str | None = None,
     artifact_root: Path | str | None = None,
     compatibility_wheels: tuple[Path | str, ...] = (),
+    data_checks: bool = True,
 ) -> list[str]:
     """Check a local release directory against its dataset-role contract.
 
@@ -7693,6 +7294,19 @@ def validate_release_dir(
     loader checks. It requires ``parent_h5``, ``artifact_root``, and the tested
     ``compatibility_wheels``. Pending local candidates have a separate validator
     and cannot pass this publication gate. Ordinary calibration stays on schema 6.
+
+    ``data_checks`` false leaves the checks of what the data shows to the
+    build, which ran them when it finished and recorded that it did
+    (:mod:`microcosm.data.build_checks`): the US critical-target set, the US
+    source-coverage diagnostics, the US stored-input check
+    (:func:`_check_us_stored_input_evidence`, which also holds the two
+    manifests' ``gate_evidence`` and ``stored_inputs`` blocks equal and the
+    build manifest's policyengine-us runtime to the built-with engine), and
+    a local-area release's check results in ``gate_summary.json``. The
+    upload checks run either way: the required files, both manifests and
+    the agreement the rest of the contract checks, and each file's SHA-256
+    value. A source enrichment, a compatibility recertification and a UK
+    dense release run their own contracts in full either way.
 
     TODO(#578 H5 household-count reconciliation): when the first modern UK
     exact-k release is actually cut, bind these manifest/diagnostic counts to
@@ -7817,7 +7431,9 @@ def validate_release_dir(
     if role == NON_DEFAULT_LOCAL_AREA_DATASET_ROLE:
         if release_id == _UK_DENSE_RELEASE_ID:
             return _validate_uk_dense_release_dir(release_dir, release_id)
-        _validate_local_area_release_dir(release_dir, release_id)
+        _validate_local_area_release_dir(
+            release_dir, release_id, data_checks=data_checks
+        )
         return []
 
     build_manifest: Mapping | None = None
@@ -7881,7 +7497,7 @@ def validate_release_dir(
                 _check_uk_exact_k_diagnostics_identity(
                     diagnostics, release_id, failures
                 )
-            if is_us_release(release_id):
+            if data_checks and is_us_release(release_id):
                 _check_us_critical_target_fit(diagnostics, failures)
 
     terminal_gate_path = release_dir / _UK_TERMINAL_GATE_REPORT_FILE
@@ -7895,9 +7511,9 @@ def validate_release_dir(
         )
         terminal_gate_report = _load_json(terminal_gate_path, failures)
         if terminal_gate_report is not None:
-            # Vintage dispatch on the report's own schema: 3 is the legacy
-            # aggregator, 4 the shared gate battery. Anything else is not a
-            # UK terminal report.
+            # Only the shared gate battery's schema 4 is a UK terminal report;
+            # the legacy aggregator's schema 3 has no path (nothing published
+            # carries it).
             report_schema = terminal_gate_report.get("schema_version")
             if type(report_schema) is not int:
                 # A float 4.0 or string "4" must not route as a vintage.
@@ -7911,20 +7527,10 @@ def validate_release_dir(
                     calibration_diagnostics=calibration_diagnostics,
                     failures=failures,
                 )
-            elif report_schema == _UK_TERMINAL_GATE_SCHEMA_VERSION:
-                _check_uk_terminal_gate_report(
-                    terminal_gate_report,
-                    release_id=release_id,
-                    calibration_diagnostics_sha256=calibration_diagnostics_sha256,
-                    build_manifest=build_manifest,
-                    calibration_diagnostics=calibration_diagnostics,
-                    failures=failures,
-                )
             else:
                 failures.append(
                     f"{_UK_TERMINAL_GATE_REPORT_FILE} schema_version must be "
-                    f"{_UK_TERMINAL_GATE_SCHEMA_VERSION} (legacy aggregator) "
-                    f"or {_UK_GATE_BATTERY_SCHEMA_VERSION} (gate battery), "
+                    f"{_UK_GATE_BATTERY_SCHEMA_VERSION} (gate battery), "
                     f"got {report_schema!r}."
                 )
 
@@ -7970,6 +7576,11 @@ def validate_release_dir(
                 release_dir,
                 failures,
             )
+            _check_uk_certification_manifest_binding(
+                certification,
+                release_manifest,
+                failures,
+            )
 
     if publishes_to_build_folder(release_id):
         _check_build_folder_builds_agree(build_manifest, release_manifest, failures)
@@ -7980,7 +7591,7 @@ def validate_release_dir(
         failures,
     )
     _check_local_artifact_hashes(release_dir, release_manifest, failures)
-    if is_us_release(release_id):
+    if data_checks and is_us_release(release_id):
         _check_us_stored_input_evidence(
             release_dir,
             build_manifest=build_manifest,
@@ -7990,7 +7601,7 @@ def validate_release_dir(
         )
 
     source_coverage_path = release_dir / US_SOURCE_COVERAGE_DIAGNOSTICS_FILE
-    if is_us_release(release_id) and source_coverage_path.is_file():
+    if data_checks and is_us_release(release_id) and source_coverage_path.is_file():
         diagnostics = _load_json(source_coverage_path, failures)
         if diagnostics is not None:
             source_coverage_diagnostics = diagnostics
@@ -8221,7 +7832,9 @@ def _check_evidence_release_manifest(manifest: Mapping, failures: list[str]) -> 
             )
 
 
-def validate_evidence_release_dir(release_dir: Path | str) -> None:
+def validate_evidence_release_dir(
+    release_dir: Path | str, *, data_checks: bool = True
+) -> None:
     """Check a local EVIDENCE-tier release directory against its contract.
 
     The sibling of :func:`validate_release_dir` for the best-available
@@ -8243,6 +7856,13 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
       everything that makes the artifact *auditable* (required files, build
       provenance with a clean git commit, artifact hashes, cross-manifest
       agreement) is enforced unchanged.
+
+    ``data_checks`` false leaves to the build, which ran them when it
+    finished (:mod:`microcosm.data.build_checks`), the critical-target fit
+    recomputed for the ``known_failures`` binding, the stored-input check
+    (with the manifests' agreement on the blocks it reads) and the
+    source-coverage diagnostics. ``known_failures`` must still carry
+    every failure the build manifest and the calibration diagnostics record.
 
     Scope (microcosm#506, "dense first"): the tier exists for the US
     national artifact. Non-default local-area releases and UK exact-k
@@ -8412,7 +8032,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
             # never silently. Recompute the certified verdicts into a scratch
             # list and require each breach to be acknowledged in
             # known_failures (binding check below).
-            if us_checks:
+            if data_checks and us_checks:
                 _check_us_critical_target_fit(diagnostics, recomputed_critical_failures)
 
     if build_folder:
@@ -8424,7 +8044,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
         failures,
     )
     _check_local_artifact_hashes(release_dir, release_manifest, failures)
-    if us_checks:
+    if data_checks and us_checks:
         _check_us_stored_input_evidence(
             release_dir,
             build_manifest=build_manifest,
@@ -8434,7 +8054,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
         )
 
     source_coverage_path = release_dir / US_SOURCE_COVERAGE_DIAGNOSTICS_FILE
-    if us_checks and source_coverage_path.is_file():
+    if data_checks and us_checks and source_coverage_path.is_file():
         diagnostics = _load_json(source_coverage_path, failures)
         if diagnostics is not None:
             source_coverage_diagnostics = diagnostics
@@ -9069,9 +8689,7 @@ def _check_uk_dense_surface_files(
                         "diagnostic values."
                     )
         if build and report and report.get("release_id") != build.get("build"):
-            failures.append(
-                "the signed gate report is not bound to the released attempt."
-            )
+            failures.append("the gate report is not bound to the released attempt.")
     except (KeyError, TypeError) as error:
         failures.append(f"candidate source identities are incomplete: {error}.")
         return None
@@ -9090,8 +8708,9 @@ def _check_uk_dense_claims_against_candidate(
 ) -> None:
     """The holdout and size claims restate the evaluated candidate (microcosm#1301).
 
-    The coverage and the manifest are unsigned packaging, so they are joined
-    to the candidate as its measure exclusions and Ledger pins are: an edit
+    The coverage and the manifest are packaging no gate evaluated, so they
+    are joined to the candidate as its measure exclusions and Ledger pins
+    are: an edit
     cannot switch the release between ``no_out_of_sample_claim`` and
     ``rotated_holdout``, report a holdout loss the candidate did not measure,
     or change the size record, and the ``engine_measurement`` and
@@ -9383,7 +9002,7 @@ def _check_uk_dense_reviewed_limitations(
 def _uk_dense_signed_gate_exclusions(
     report: Mapping | None, gate_id: str
 ) -> set[str] | None:
-    """The reviewed exclusions a gate of the signed local report stood on.
+    """The reviewed exclusions a gate of the local report stood on.
 
     ``None`` when the report does not carry the gate; the report's own check
     records that failure.
@@ -9432,7 +9051,7 @@ def _check_uk_dense_signed_exclusions(
             failures.append(
                 f"{_UK_DENSE_SOURCE_COVERAGE_FILE} signed_deferrals."
                 "reviewed_exclusions.uk_local_target_fit does not match the "
-                f"reviewed exclusions the signed {_UK_DENSE_GATE_REPORT_FILE} "
+                f"reviewed exclusions the {_UK_DENSE_GATE_REPORT_FILE} "
                 "stood on."
             )
         expected = {
@@ -9463,7 +9082,7 @@ def _check_uk_dense_signed_exclusions(
     if block is None:
         failures.append(
             f"{file} must carry the 'area_support' block for a dense release: "
-            "the areas below the support floor that the signed gate excused."
+            "the areas below the support floor that the gate excused."
         )
         return
     below = _as_mapping(block).get("below_floor")
@@ -9476,7 +9095,7 @@ def _check_uk_dense_signed_exclusions(
     if stood_on is not None and listed != stood_on:
         failures.append(
             f"{file} 'area_support.below_floor' must list exactly the areas "
-            f"whose reviewed exclusions the signed {_UK_DENSE_GATE_REPORT_FILE} "
+            f"whose reviewed exclusions the {_UK_DENSE_GATE_REPORT_FILE} "
             f"stood on; missing {sorted(stood_on - listed)[:5]}, unexpected "
             f"{sorted(listed - stood_on)[:5]}."
         )

@@ -227,6 +227,7 @@ from microcosm.build.us_runtime.qbi_inputs import (
     us_qbi_reconciliation_contract_identity,
     validate_us_qbi_reconciliation_live_output,
 )
+from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.stacked_battery_contract import (
     build_live_stacked_battery_contract,
 )
@@ -4160,21 +4161,25 @@ def _frame_schema_payload(frame: Frame) -> dict[str, object]:
 #: Checkpoint stages written after the pre-clone source operators ran, whose
 #: person table must therefore carry every eligibility output.
 _POST_SOURCE_OPERATOR_CHECKPOINT_STAGES = frozenset({"transferred", "simulated"})
+_RELATIONSHIP_OPERATOR_CHECKPOINT_STAGES = frozenset(
+    {"assembled", "transferred", "simulated"}
+)
 
 
 def _checkpoint_missing_person_outputs(
     manifest: Mapping[str, object], *, stage: str
 ) -> list[str]:
-    """Parent-id columns a pre-#884 post-operator checkpoint lacks.
+    """Outputs a pre-#884 or pre-#38 checkpoint lacks.
 
     A checkpoint written before microcosm#884 carries the other eligibility
     outputs but not the parent ids; resuming from it would build without
-    them where a fresh run would build with them. Only that shape is stale:
-    a checkpoint with no eligibility outputs at all is left to the existing
-    identity and schema checks.
+    them where a fresh run would build with them. Similarly, microcosm#38
+    added ``is_unmarried_partner_of_household_head`` to ``relationship_inputs``
+    at assembly time, so any assembled/transferred/simulated checkpoint that
+    already carries ``is_household_head`` without the partner flag is stale.
     """
 
-    if stage not in _POST_SOURCE_OPERATOR_CHECKPOINT_STAGES:
+    if stage not in _RELATIONSHIP_OPERATOR_CHECKPOINT_STAGES:
         return []
     schema = manifest.get("frame_schema")
     entities = schema.get("entities") if isinstance(schema, Mapping) else None
@@ -4184,18 +4189,25 @@ def _checkpoint_missing_person_outputs(
     present = {
         str(column.get("name")) for column in person if isinstance(column, Mapping)
     }
-    legacy = [
-        column
-        for column in US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS
-        if column not in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS
-    ]
-    if not all(column in present for column in legacy):
-        return []
-    return [
-        column
-        for column in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS
-        if column not in present
-    ]
+    missing: list[str] = []
+    if (
+        "is_household_head" in present
+        and US_UNMARRIED_PARTNER_FLAG not in present
+    ):
+        missing.append(US_UNMARRIED_PARTNER_FLAG)
+    if stage in _POST_SOURCE_OPERATOR_CHECKPOINT_STAGES:
+        legacy = [
+            column
+            for column in US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS
+            if column not in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS
+        ]
+        if all(column in present for column in legacy):
+            missing.extend(
+                column
+                for column in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS
+                if column not in present
+            )
+    return missing
 
 
 def _validate_checkpoint_frame(
