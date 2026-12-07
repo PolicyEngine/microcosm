@@ -26,6 +26,17 @@ country built it:
   ``releases/microcosm-uk-2024-25-national/``, and prints the assembly's JSON
   summary last. The US options are refused for a UK build.
 
+Two options let certification go on where the build's checks would refuse
+the build; the certification record lists each one it was given, in
+``overrides``, as the build manifest's ``build_checks`` record does:
+
+- ``--allow-missing-staging``, for either country: a build whose progress
+  uploads never reached the staging repository. A UK build's assembly is
+  given it too; without it, such a UK build is refused before certification
+  runs, since the assembly's checks would refuse it.
+- ``--allow-incomplete-reform-validation``, for a US build only: a reform
+  validation that skipped its out-of-sample reforms, or none.
+
 Either way the release folder holds ``release_certification.json``, the
 record of kind ``microcosm_release_certification`` that names the release,
 the build, the dataset, the commit that certified it, the commit that built
@@ -61,14 +72,20 @@ US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: (``UK_CALIBRATION_PIPELINE`` in ``microcosm.build.uk_runtime.calibration_run``).
 UK_NATIONAL_PIPELINE = "uk-frs-calibration"
 #: The US certification's options (``_certify_parser`` in
-#: ``build_us_fiscal_refresh_release.py``): ``dest`` and option string.
+#: ``build_us_fiscal_refresh_release.py``) that a UK build refuses: ``dest``
+#: and option string.
 US_OPTIONS = {
     "evidence_release": "--evidence-release",
     "evidence_failure_owners": "--evidence-failure-owners",
     "no_staging": "--no-staging",
     "staging_run_id": "--staging-run-id",
     "staging_dir": "--staging-dir",
+    "allow_incomplete_reform_validation": "--allow-incomplete-reform-validation",
 }
+#: The US certification's options a UK build takes too (``ALLOW_MISSING_STAGING``
+#: in ``microcosm.data.build_checks``).
+BOTH_COUNTRIES_OPTIONS = {"allow_missing_staging": "--allow-missing-staging"}
+ALLOW_MISSING_STAGING = BOTH_COUNTRIES_OPTIONS["allow_missing_staging"]
 #: A UK build folder: ``<work dir>/cuts/<label>-<first 9 characters of the
 #: commit>``.
 _UK_BUILD_FOLDER = re.compile(r"(?P<label>.+)-(?P<commit>[0-9a-f]{9})")
@@ -83,13 +100,22 @@ def _parser() -> argparse.ArgumentParser:
             "goes to the US certification with these options unchanged; a UK "
             "build takes its inputs from its folder, refuses the US options, "
             "and is assembled into releases/microcosm-uk-2024-25-national/ "
-            "once certified."
+            "once certified, with --allow-missing-staging if given."
         ),
     )
     parser.add_argument(
         "build_folder",
         type=Path,
         help=f"The build's folder, holding {BUILD_RECORD_FILENAME} at its top.",
+    )
+    parser.add_argument(
+        ALLOW_MISSING_STAGING,
+        action="store_true",
+        help=(
+            "Certify a build whose progress uploads never reached the staging "
+            "repository, which is otherwise refused; the certification record "
+            "and the build manifest list the override."
+        ),
     )
     us = parser.add_argument_group(
         "US builds only",
@@ -121,6 +147,15 @@ def _parser() -> argparse.ArgumentParser:
         "--staging-dir",
         type=Path,
         help="Local root for the certification's staging run files.",
+    )
+    us.add_argument(
+        "--allow-incomplete-reform-validation",
+        action="store_true",
+        help=(
+            "Certify a build whose reform validation skipped its out-of-sample "
+            "reforms, or that has none, which is otherwise refused; the "
+            "certification record and the build manifest list the override."
+        ),
     )
     return parser
 
@@ -206,10 +241,10 @@ def uk_cut_paths(folder: Path):
     )
 
 
-def uk_certification_inputs(paths):
+def uk_certification_inputs(paths, *, overrides: Sequence[str] = ()):
     """Everything the UK certification reads, from the build folder ``paths``
     describes and the work dir's inputs, as ``tools/run_uk_cut.py`` lays them
-    out.
+    out, and the overrides of the build checks it is given, ``overrides``.
 
     Raises:
         SystemExit: The build folder lacks a file certification derives an
@@ -272,14 +307,17 @@ def uk_certification_inputs(paths):
         },
         # The certification's Logbook row follows the build's own.
         logbook_prev_row_digest=logbook_row,
+        overrides=tuple(overrides),
     )
 
 
-def uk_assembly_argv(paths) -> list[str]:
+def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]:
     """``tools/assemble_uk_release_dir.py``'s arguments: the certified build,
-    assembled into ``<build folder>/releases/<release>/``."""
+    assembled into ``<build folder>/releases/<release>/``, with
+    ``--allow-missing-staging`` if ``allow_missing_staging``."""
 
     cut = _cut_tool()
+    overrides = [ALLOW_MISSING_STAGING] if allow_missing_staging else []
     return [
         "--candidate-h5", str(paths.candidate_h5),
         "--spine-h5", str(paths.spine_h5),
@@ -291,6 +329,7 @@ def uk_assembly_argv(paths) -> list[str]:
         "--release-cut-gate-json", str(paths.release_cut_gates),
         "--score-receipt", str(paths.score_receipt),
         "--out-dir", str(paths.release_dir.parent),
+        *overrides,
     ]  # fmt: skip
 
 
@@ -309,22 +348,49 @@ def _assemble_uk_release(argv: list[str]) -> int:
     return assemble_uk_release_dir.main(argv)
 
 
+def _refuse_undelivered_staging(paths) -> None:
+    """Refuse a UK build whose record shows its progress uploads never
+    reached the staging repository: the assembly's build checks refuse it
+    without ``--allow-missing-staging``, so certification would be wasted."""
+
+    from microcosm.data.build_checks import staging_block_undelivered
+
+    record = _read_build_record(paths.cut)
+    staging = record.get("staging_delivery") if isinstance(record, Mapping) else None
+    if staging_block_undelivered(staging):
+        raise SystemExit(
+            f"error: {paths.build_record} records no delivered staging telemetry "
+            "(staging_delivery): the build's progress uploads never reached the "
+            "staging repository, so it was never on the staging dashboard and "
+            "the assembly's build checks refuse it. Build it again with staging "
+            "reaching its repository, or certify it with "
+            f"{ALLOW_MISSING_STAGING}, which the certification record and the "
+            "build manifest list."
+        )
+
+
 def certify_uk_build(
     folder: Path,
     *,
+    allow_missing_staging: bool = False,
     certify: Callable[[Any], Mapping[str, Any]] = _certify_uk_release_cut,
     assemble: Callable[[list[str]], int] = _assemble_uk_release,
 ) -> None:
     """Certify the UK build in ``folder``, then assemble its release folder.
 
-    The certification's summary is printed first and the assembly's last;
-    ``tools/run_uk_cut.py`` reads the last.
+    ``allow_missing_staging`` goes to both: the certification record lists
+    it and the assembly's build checks take it, so the build manifest's
+    ``build_checks`` record lists it too. The certification's summary is
+    printed first and the assembly's last; ``tools/run_uk_cut.py`` reads the
+    last.
 
     Raises:
         SystemExit: Naming what refused the build. An existing release
-            folder is refused before certification runs, since assembly
-            refuses it. A build whose checks did not all pass is not
-            assembled, and neither is one the assembly refuses.
+            folder, and without ``allow_missing_staging`` a build whose
+            progress uploads never arrived, are refused before certification
+            runs, since assembly refuses them. A build certification refuses
+            is not assembled, and the command fails if the assembly refuses
+            the build.
     """
 
     paths = uk_cut_paths(folder)
@@ -333,18 +399,26 @@ def certify_uk_build(
             f"error: {paths.release_dir} already exists; certification assembles "
             "the release folder and refuses to write over one."
         )
-    inputs = uk_certification_inputs(paths)
+    if not allow_missing_staging:
+        _refuse_undelivered_staging(paths)
+    inputs = uk_certification_inputs(
+        paths, overrides=[ALLOW_MISSING_STAGING] if allow_missing_staging else []
+    )
     certified = certify(inputs)
     print(json.dumps(certified, indent=2, sort_keys=True), flush=True)
+    # The UK certification refuses a build whose checks did not all pass, and
+    # writes no record for it; a summary that does not say certified stops
+    # the command all the same.
     if certified.get("certified") is not True:
         raise SystemExit(
             f"error: the build is not certified (each part's check results: "
-            f"{json.dumps(certified.get('parts'), sort_keys=True)}); "
-            f"{inputs.certification_json} records them, and no release folder "
-            "is assembled."
+            f"{json.dumps(certified.get('parts'), sort_keys=True)}), so no "
+            "release folder is assembled."
         )
     paths.release_dir.parent.mkdir(parents=True, exist_ok=True)
-    exit_code = assemble(uk_assembly_argv(paths))
+    exit_code = assemble(
+        uk_assembly_argv(paths, allow_missing_staging=allow_missing_staging)
+    )
     if exit_code:
         raise SystemExit(exit_code)
 
@@ -366,7 +440,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"error: {', '.join(given)} apply to a US build only; {folder} holds "
             "a UK build."
         )
-    certify_uk_build(folder)
+    certify_uk_build(folder, allow_missing_staging=options.allow_missing_staging)
     return 0
 
 

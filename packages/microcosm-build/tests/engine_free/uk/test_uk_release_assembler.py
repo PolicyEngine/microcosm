@@ -630,6 +630,8 @@ def test_assemble_refuses_a_build_whose_progress_uploads_never_arrived(
     assert not release_dir.exists()
     assert not list(assembler_inputs["candidate"].parent.glob("*_calibration.npz"))
 
+    # Certification was given the override too, and its record lists it.
+    _rewrite_certification(assembler_inputs, overrides=["--allow-missing-staging"])
     assert driver.main([*assembler_inputs["argv"], "--allow-missing-staging"]) == 0
     capsys.readouterr()
     manifest = json.loads((release_dir / "build_manifest.json").read_text())

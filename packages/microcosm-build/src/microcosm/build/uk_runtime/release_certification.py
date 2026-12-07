@@ -506,6 +506,7 @@ def compose_uk_release_certification(
     exclusions_evaluated_on: date,
     certification_path: Path,
     reviewed_unresolvable_measures: Mapping[str, Any] | None = None,
+    overrides: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Verify the three scoped parts, then write and return the record.
 
@@ -533,7 +534,9 @@ def compose_uk_release_certification(
     release folder holds it (:data:`UK_CERTIFICATION_CHECK_FILES`,
     :data:`UK_CERTIFICATION_COMPARISON_REPORT_FILE`). The part summaries
     name no file path: the record ships in the release, and its checks name
-    each report.
+    each report. ``overrides`` are the overrides of the build checks
+    certification was given: ``--allow-missing-staging`` at most, which
+    ``tools/certify_build.py`` gives the assembly too.
     """
 
     from microcosm.build.uk_runtime.cut_reference import UKCutReference
@@ -638,6 +641,7 @@ def compose_uk_release_certification(
                 for part_name, summary in part_summaries.items()
             },
             reform_validation=None,
+            overrides=overrides,
             # What the cut was compared with: the current national build when
             # the cut fetched its inputs (microcosm#1095), and the score
             # receipt that compared the two.

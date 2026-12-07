@@ -7,8 +7,10 @@ finished release directory before printing its publication and promotion
 commands: a run whose progress uploads never reached the staging repository
 is refused unless ``--allow-missing-staging`` says to go on, the release
 contract runs, and the build manifest records that they did, with the
-override if given. Upload still runs the whole contract: the checks it leaves
-to a build that recorded its own are all US or local-area checks.
+override if given. The assembly must be given the overrides the certification
+record lists, so the two records list the same. Upload still runs the whole
+contract: the checks it leaves to a build that recorded its own are all US or
+local-area checks.
 
 ``tools/certify_build.py`` runs it on a UK build folder once certification
 has written the folder's ``release_certification.json``, the shared record of
@@ -294,6 +296,16 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         raise SystemExit(
             "error: release_certification.certified must be true before release "
             "assembly"
+        )
+    # Certification was given the overrides its record lists; the build
+    # checks here record theirs in the build manifest, and the two agree.
+    given_overrides = [ALLOW_MISSING_STAGING] if args.allow_missing_staging else []
+    if certification.get("overrides") != given_overrides:
+        raise SystemExit(
+            "error: release_certification.overrides lists "
+            f"{certification.get('overrides')!r}, but the assembly was given "
+            f"{given_overrides!r}; give the assembly the overrides certification "
+            "was given, as tools/certify_build.py does."
         )
 
     # Release identity comes only from the certified diagnostics build block

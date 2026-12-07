@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from microcosm.build.staging_v2 import disabled_staging_delivery
 from test_support.paths import REPOSITORY_ROOT
 from tools import certify_build
 from tools import run_uk_cut as cut
@@ -281,15 +282,20 @@ def test_the_help_names_both_countries_and_the_us_options(capsys) -> None:
 
 def _uk_cut(tmp_path: Path) -> cut.CutPaths:
     """A UK build folder as ``tools/run_uk_cut.py`` leaves it before
-    certification: the build record, the spine's digest, the build's
-    Logbook row and an earlier certification attempt's row."""
+    certification: the build record, of a build that did not stage, the
+    spine's digest, the build's Logbook row and an earlier certification
+    attempt's row."""
 
     work = tmp_path / "work"
     work.mkdir()
     paths = cut.CutPaths(work.resolve(), "sat24", "0123456789abcdef" * 2 + "01234567")
     _folder_with(
         paths.cut,
-        {**_UK_RECORD, "artifacts": {"staging_h5": {"sha256": "a" * 64}}},
+        {
+            **_UK_RECORD,
+            "artifacts": {"staging_h5": {"sha256": "a" * 64}},
+            "staging_delivery": disabled_staging_delivery("the build did not stage"),
+        },
     )
     paths.spine_dir.mkdir()
     paths.spine_h5.with_name(paths.spine_h5.name + ".sha256").write_text(
@@ -512,8 +518,9 @@ def test_an_existing_release_folder_is_refused_before_certification(
 
 
 def test_an_uncertified_build_gets_no_release_folder(tmp_path: Path) -> None:
-    """A build whose checks did not all pass keeps the certification record
-    that names them, and the command stops before the assembly."""
+    """A certification whose summary does not say certified stops the
+    command before the assembly. (The UK certification refuses a build whose
+    checks did not all pass, and writes no record for it.)"""
     paths = _uk_cut(tmp_path)
 
     out = io.StringIO()

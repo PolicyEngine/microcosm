@@ -23375,7 +23375,7 @@ def test_a_build_its_certification_checks_refused_is_no_reference(
     manifest["build_checks"] = {
         "schema_version": 1,
         "build": manifest["build"],
-        "command": "tools/certify_us_national_build.py",
+        "command": "tools/certify_build.py",
         "overrides": [],
     }
     manifest_path.write_text(json.dumps(manifest))

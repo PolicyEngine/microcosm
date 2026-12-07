@@ -177,10 +177,12 @@ def test_an_evidence_tier_us_record_names_the_failure_owners() -> None:
 
 
 def test_the_record_is_written_as_plain_json() -> None:
-    record = compose_release_certification(**_us_inputs(overrides=("--allow-x",)))
+    record = compose_release_certification(
+        **_us_inputs(overrides=(ALLOW_MISSING_STAGING,))
+    )
 
     assert json.loads(json.dumps(record)) == record
-    assert record["overrides"] == ["--allow-x"]
+    assert record["overrides"] == [ALLOW_MISSING_STAGING]
 
 
 def test_each_country_s_overrides_are_options_of_the_build_checks() -> None:

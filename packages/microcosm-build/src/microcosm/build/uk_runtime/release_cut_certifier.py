@@ -148,7 +148,8 @@ class UKReleaseCutCertificationInputs:
     recomputes the spine's area definition from them (microcosm#931).
     ``logbook_prev_row_digest`` is the Logbook row the certification's row
     follows: the national build's own. ``repository`` is the checkout whose
-    commit certifies the build.
+    commit certifies the build. ``overrides`` are the overrides of the build
+    checks the certification was given, which its record lists.
     """
 
     candidate_h5: Path
@@ -172,6 +173,7 @@ class UKReleaseCutCertificationInputs:
     spine_supports: Mapping[str, Path]
     logbook_prev_row_digest: str | None = None
     repository: Path = REPOSITORY
+    overrides: tuple[str, ...] = ()
 
 
 def _ledger_facts_size(path: Path) -> int:
@@ -740,6 +742,7 @@ def _run(
         reference_record=json.loads(inputs.reference_record.read_text()),
         exclusions_evaluated_on=evaluated_on,
         certification_path=inputs.certification_json,
+        overrides=inputs.overrides,
     )
     append_phase(state, "certification_written")
     return {

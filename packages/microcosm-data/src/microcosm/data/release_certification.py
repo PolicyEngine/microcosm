@@ -4,10 +4,13 @@ Certification writes one record of this kind into the release folder of each
 US national, US evidence and UK national build (tracker task 7b · 6). It
 names the release and the build, the dataset it certifies, the commit that
 certified it and the commit that built it, the build record, and each check
-report certification wrote, by file name and SHA-256. It ends with the
-country's own part, ``us`` or ``uk``: exactly one, matching ``country``. The
-record never names the manifests; the release manifest lists the record as
-the artifact :data:`RELEASE_CERTIFICATION_ARTIFACT_KEY`.
+report certification wrote, by file name and SHA-256, and the overrides
+of the build's checks certification was given, ``overrides``: options of
+:mod:`microcosm.data.build_checks`, in the order the build manifest's
+``build_checks`` record lists them (:data:`RELEASE_CERTIFICATION_OVERRIDES`).
+It ends with the country's own part, ``us`` or ``uk``: exactly one, matching
+``country``. The record never names the manifests; the release manifest
+lists the record as the artifact :data:`RELEASE_CERTIFICATION_ARTIFACT_KEY`.
 
 :func:`compose_release_certification` builds a record and refuses a
 malformed one. :func:`release_certification_shape_failures` is the check it
@@ -32,6 +35,7 @@ __all__ = [
     "RELEASE_CERTIFICATION_FIELDS",
     "RELEASE_CERTIFICATION_FILENAME",
     "RELEASE_CERTIFICATION_KIND",
+    "RELEASE_CERTIFICATION_OVERRIDES",
     "RELEASE_CERTIFICATION_SCHEMA_VERSION",
     "RELEASE_CERTIFICATION_TIERS",
     "ReleaseCertificationError",
@@ -69,6 +73,20 @@ RELEASE_CERTIFICATION_FIELDS = (
     "comparison",
     "overrides",
 )
+#: The overrides of a build's checks, in the order the build manifest's
+#: ``build_checks`` record lists them: ``ALLOW_INCOMPLETE_REFORM_VALIDATION``
+#: and ``ALLOW_MISSING_STAGING`` in :mod:`microcosm.data.build_checks`, which
+#: imports the release contract, which imports this module.
+_BUILD_CHECKS_OVERRIDES = (
+    "--allow-incomplete-reform-validation",
+    "--allow-missing-staging",
+)
+#: The overrides each country's certification takes. A UK build's checks run
+#: no reform validation, so a UK certification takes only the staging one.
+RELEASE_CERTIFICATION_OVERRIDES: Mapping[str, tuple[str, ...]] = {
+    "us": _BUILD_CHECKS_OVERRIDES,
+    "uk": ("--allow-missing-staging",),
+}
 #: Each country's part, the record's last field, and that part's fields.
 RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS: Mapping[str, tuple[str, ...]] = {
     # The owners of each recorded failure at the evidence tier; null at the
@@ -360,12 +378,18 @@ def release_certification_shape_failures(record: object) -> list[str]:
                 comparison["report"], "comparison.report"
             )
     overrides = record["overrides"]
-    if (
-        not isinstance(overrides, list)
-        or not all(_is_text(flag) for flag in overrides)
-        or len(set(overrides)) != len(overrides)
-    ):
-        failures.append(f"{_FILE} overrides must be a list of distinct override flags.")
+    allowed = (
+        RELEASE_CERTIFICATION_OVERRIDES.get(country, ())
+        if isinstance(country, str)
+        else ()
+    )
+    if not isinstance(overrides, list) or overrides != [
+        option for option in allowed if option in overrides
+    ]:
+        failures.append(
+            f"{_FILE} overrides must be a list of the overrides certification "
+            f"was given, each once, from {list(allowed)} in that order."
+        )
     if country == "us":
         failures += _us_part_failures(record["us"], tier=tier)
     elif country == "uk":
@@ -389,6 +413,20 @@ def _listed(value: object) -> object:
     return list(value) if isinstance(value, list | tuple) else value
 
 
+def _in_build_checks_order(overrides: object) -> object:
+    """``overrides`` as a list in the build checks' order, when it is a list
+    or a tuple; an option they do not take goes last, for the shape check to
+    name."""
+
+    if not isinstance(overrides, list | tuple):
+        return overrides
+    order = _BUILD_CHECKS_OVERRIDES
+    return sorted(
+        overrides,
+        key=lambda option: order.index(option) if option in order else len(order),
+    )
+
+
 def compose_release_certification(
     *,
     country: str,
@@ -409,8 +447,11 @@ def compose_release_certification(
 ) -> dict[str, Any]:
     """The record of one certified build, its fields in the record's order.
 
-    Pass exactly one of ``us`` and ``uk``, the part of ``country``. The
-    record is converted to plain JSON values (tuples become lists).
+    Pass exactly one of ``us`` and ``uk``, the part of ``country``.
+    ``overrides`` are the overrides of the build's checks certification was
+    given (:data:`RELEASE_CERTIFICATION_OVERRIDES`), in any order; the record
+    lists them in the build checks' order. The record is converted to plain
+    JSON values (tuples become lists).
 
     Raises:
         ReleaseCertificationError: Naming every malformed field, as
@@ -438,7 +479,7 @@ def compose_release_certification(
         ),
         "reform_validation": _ordered(reform_validation, _FILE_FIELDS),
         "comparison": _ordered(comparison, _COMPARISON_FIELDS),
-        "overrides": _listed(overrides),
+        "overrides": _in_build_checks_order(overrides),
     }
     for part_name, part in (("us", us), ("uk", uk)):
         if part is not None:
