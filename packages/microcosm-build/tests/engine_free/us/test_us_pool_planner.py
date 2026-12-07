@@ -37,6 +37,7 @@ from microcosm.build.pool_planner import (
 from microcosm.build.stage_cost_model import (
     BATCH_BANDS,
     LARGE_BATCHES,
+    SMALL_BATCH_HOUSEHOLDS,
     SMALL_BATCHES,
     batch_band,
     load_stage_cost_model,
@@ -143,11 +144,14 @@ def _plan(
     maximum_batch_size: int | None = 2_000,
     sample_fraction: float = 1.0,
 ):
+    """Plan post-export scoring; ``model`` defaults to one that has measured
+    nothing, so the interim figures apply whatever the packaged model holds
+    once a refresh records a pooled certification."""
     environment = environment or {}
     return plan_pooled_stage(
         POST_EXPORT_SCORING,
         budget=_budget(memory, cores, environment),
-        model=load_stage_cost_model() if model is None else model,
+        model=_model() if model is None else model,
         environment=environment,
         maximum_batch_size=maximum_batch_size,
         sample_fraction=sample_fraction,
@@ -271,14 +275,7 @@ def test_figures_no_run_measured_are_the_stage_s_interim_figures(
         assert (settings.workers, settings.memory_cap_bytes) == (workers, cap)
         assert settings.max_units_per_worker == 2
         assert (settings.max_attempts, settings.max_units_ahead) == (2, None)
-    entry = load_stage_cost_model().find(
-        "us_fiscal_refresh",
-        "post_export_scoring",
-        run_kind="certification",
-        maximum_batch_size=maximum_batch_size,
-    )
-    assert plan.worker_peak.reason == entry.unmeasured
-    assert plan.parent_peak.reason == entry.unmeasured
+    assert plan.worker_peak.reason == plan.parent_peak.reason == UNMEASURED
     assert plan.worker_peak.measured_bytes is None
 
 
@@ -637,11 +634,30 @@ def test_the_environment_supplies_the_budget_the_setting_and_the_model() -> None
         total_memory_bytes=128 * GIB,
         usable_cores=18,
         maximum_batch_size=2_000,
+        model=_model(),
     )
     plan = plans["post_export_scoring"]
     # 24 GiB less this process's 6 GiB: three 6 GiB workers.
     assert (plan.workers, plan.budget_bytes) == (3, 24 * GIB)
     assert "24.00 GiB set by --memory-budget" in plan.describe()
+    # Without a model, the packaged one is read.
+    packaged = plan_pooled_stages_from_environment(
+        (POST_EXPORT_SCORING,),
+        {},
+        total_memory_bytes=128 * GIB,
+        usable_cores=18,
+        maximum_batch_size=2_000,
+    )["post_export_scoring"]
+    assert (
+        packaged.record()
+        == plan_pooled_stage(
+            POST_EXPORT_SCORING,
+            budget=_budget(128 * GIB, 18),
+            model=load_stage_cost_model(),
+            environment={},
+            maximum_batch_size=2_000,
+        ).record()
+    )
     given = plan_pooled_stages_from_environment(
         (POST_EXPORT_SCORING,),
         {},
@@ -721,6 +737,7 @@ def test_the_planner_s_copies_of_other_modules_names_match_them() -> None:
     """The planner imports only the standard library, so it holds its own
     copies of a few names; each must match the module it copies."""
     assert pool_planner._BATCH_BANDS == BATCH_BANDS
+    assert pool_planner._SMALL_BATCH_HOUSEHOLDS == SMALL_BATCH_HOUSEHOLDS
     assert pool_planner._MEMORY_BUDGET_OPTION == host_resources.MEMORY_BUDGET_OPTION
     assert pool_planner._MEMORY_BUDGET_VARIABLE == host_resources.MEMORY_BUDGET_VARIABLE
     assert pool_planner._MAX_CORES_OPTION == host_resources.MAX_CORES_OPTION
@@ -729,8 +746,16 @@ def test_the_planner_s_copies_of_other_modules_names_match_them() -> None:
 def test_the_planner_loaded_from_its_file_plans_without_the_build_package() -> None:
     """Route A's driver and supervisor (tracker task 2.6 · 4) can load the
     planner, the budget and the cost model from their files and plan a stage
-    without loading numpy or the microcosm packages."""
+    without loading numpy or the microcosm packages, and plan as the package
+    does."""
     build = Path(pool_planner.__file__).resolve().parent
+    expected = plan_pooled_stage(
+        POST_EXPORT_SCORING,
+        budget=_budget(128 * GIB, 18),
+        model=load_stage_cost_model(),
+        environment={},
+        maximum_batch_size=2_000,
+    )
     script = f"""
 import importlib.util, json, sys
 
@@ -752,7 +777,7 @@ plan = planner.plan_pooled_stage(
     environment={{}},
     maximum_batch_size=2000,
 )
-print(json.dumps([plan.workers, plan.memory_cap_bytes,
+print(json.dumps([plan.record(),
                   any(name == "numpy" or name.startswith("microcosm") for name in sys.modules)]))
 """
     completed = subprocess.run(
@@ -762,4 +787,4 @@ print(json.dumps([plan.workers, plan.memory_cap_bytes,
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    assert json.loads(completed.stdout) == [15, 6 * GIB, False]
+    assert json.loads(completed.stdout) == [expected.record(), False]

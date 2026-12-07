@@ -43,9 +43,11 @@ The module imports only the standard library, and its planning functions take
 the budget and the model as arguments, so Route A's driver and supervisor can
 load this file, :mod:`~microcosm.build.host_resources` and
 :mod:`~microcosm.build.stage_cost_model` from their files, without numpy, as
-``tools/load_host_resources.py`` loads ``host_resources``.
-:func:`plan_pooled_stages_from_environment` reads the machine and the packaged
-model itself; it imports them through the ``microcosm.build`` package.
+``tools/load_host_resources.py`` loads ``host_resources``; the types named
+in its signatures are for type checkers only.
+:func:`plan_pooled_stages_from_environment`, which reads the machine and the
+packaged model itself, and :meth:`PooledStagePlan.pool_settings` import
+through the ``microcosm.build`` package.
 """
 
 from __future__ import annotations
@@ -55,9 +57,11 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
+    from microcosm.build.host_resources import ResourceBudget
+    from microcosm.build.stage_cost_model import StageCost, StageCostModel
     from microcosm.build.worker_pool import WorkerPoolSettings
 
 __all__ = [
@@ -97,9 +101,11 @@ PLANNER: Final = "planner"
 MEASURED: Final = "measured"
 INTERIM: Final = "interim"
 
-#: The cost model's batch bands (``stage_cost_model.BATCH_BANDS``, which a
-#: test holds these to): batches of up to 2,000 households, and larger
-#: batches, a whole-file batch or a size not known.
+#: The cost model's batch bands (``stage_cost_model.BATCH_BANDS`` and
+#: ``SMALL_BATCH_HOUSEHOLDS``, which a test holds these to): batches of up to
+#: 2,000 households, and larger batches, a whole-file batch or a size not
+#: known.
+_SMALL_BATCH_HOUSEHOLDS: Final = 2_000
 _SMALL_BATCHES: Final = "up_to_2000"
 _LARGE_BATCHES: Final = "over_2000"
 _BATCH_BANDS: Final = (_SMALL_BATCHES, _LARGE_BATCHES)
@@ -122,6 +128,21 @@ class PoolPlanError(ValueError):
 
 def _gib(count: int | float) -> str:
     return f"{count / _GIB:.2f} GiB"
+
+
+def _margin() -> str:
+    return f"{float(MARGIN) * 100:g}%"
+
+
+def _batch_band(maximum_batch_size: int | None) -> str:
+    """The cost model's batch band of batches of up to ``maximum_batch_size``
+    households, as ``stage_cost_model.batch_band`` reads it."""
+    if (
+        maximum_batch_size is not None
+        and 0 < int(maximum_batch_size) <= _SMALL_BATCH_HOUSEHOLDS
+    ):
+        return _SMALL_BATCHES
+    return _LARGE_BATCHES
 
 
 # --------------------------------------------------------------------------- #
@@ -281,17 +302,16 @@ def _with_margin(measured: int) -> int:
 
 
 def _entries(
-    model: Any,
+    model: StageCostModel,
     stage: PooledStage,
     *,
     sample_fraction: float,
     maximum_batch_size: int | None,
-) -> list[Any]:
+) -> list[StageCost]:
     """The model's entries the stage's figures are read from, in order: the
-    run's sample fraction's, then the full-size entry for a sample run. A
-    stage the model has no full-size entry for is refused: each pooled stage
-    keeps one, measured or not, so its figures go to the planner when a
-    refresh measures it."""
+    run's sample fraction's, then the full-size entry for a sample run. Either
+    may be missing; a stage the model has no entry for is planned with its
+    interim figures. An entry that is not a pooled stage's is refused."""
     entries = []
     for fraction in dict.fromkeys((float(sample_fraction), 1.0)):
         entry = model.find(
@@ -308,19 +328,16 @@ def _entries(
                     f"({entry.key.describe()}) is not a pooled stage's."
                 )
             entries.append(entry)
-        elif fraction == 1.0:
-            raise PoolPlanError(
-                f"The cost model has no entry for {stage.description} "
-                f"({stage.pipeline} {stage.run_kind} {stage.name}) at full size: "
-                "add one, unmeasured with its reason, so the planner reads its "
-                "figures once a refresh measures them."
-            )
     return entries
 
 
-def _planned_peak(entries: list[Any], figure: str, interim_bytes: int) -> PlannedPeak:
+def _planned_peak(
+    stage: PooledStage, entries: list[StageCost], figure: str, interim_bytes: int
+) -> PlannedPeak:
     """The first of ``entries`` that measured ``figure``, plus :data:`MARGIN`;
-    otherwise the interim figure, with the reason."""
+    otherwise the interim figure, with the reason: the last entry's reason it
+    is unmeasured, that no reading measured the figure, or that the model has
+    no entry for the stage."""
     for entry in entries:
         measured = entry.figure(figure)
         if measured is not None:
@@ -333,10 +350,16 @@ def _planned_peak(entries: list[Any], figure: str, interim_bytes: int) -> Planne
                 measure=measured.measure,
                 sample_fraction=entry.key.sample_fraction,
             )
-    full_size = entries[-1]
-    reason = full_size.unmeasured or (
-        f"no reading of {full_size.key.describe()} measured its {figure}"
-    )
+    if not entries:
+        reason = (
+            f"the cost model has no entry for {stage.description} "
+            f"({stage.pipeline} {stage.run_kind} {stage.name})"
+        )
+    else:
+        last = entries[-1]
+        reason = last.unmeasured or (
+            f"no reading of {last.key.describe()} measured its {figure}"
+        )
     return PlannedPeak(bytes=interim_bytes, source=INTERIM, reason=reason)
 
 
@@ -401,7 +424,7 @@ class PooledStagePlan:
     serial: bool
     workers: int | None
     chosen_by: str
-    budget: Any
+    budget: ResourceBudget
     maximum_batch_size: int | None
     sample_fraction: float
     parent_peak: PlannedPeak
@@ -473,10 +496,10 @@ class PooledStagePlan:
         if sources == {INTERIM}:
             return f"interim figures, {self.stage.interim_source}"
         if sources == {MEASURED}:
-            return f"measured figures plus {float(MARGIN) * 100:g}%"
+            return f"measured figures plus {_margin()}"
         measured = "parent" if self.parent_peak.source == MEASURED else "worker"
         return (
-            f"the {measured}'s measured figure plus {float(MARGIN) * 100:g}%, "
+            f"the {measured}'s measured figure plus {_margin()}, "
             f"the other interim, {self.stage.interim_source}"
         )
 
@@ -516,13 +539,23 @@ class PooledStagePlan:
         )
 
 
+def _peak_text(peak: PlannedPeak) -> str:
+    """A planned peak in a refusal: what the run measured and the margin it is
+    planned with, or the interim figure."""
+    if peak.source == MEASURED and peak.measured_bytes is not None:
+        return (
+            f"{_gib(peak.bytes)}: {_gib(peak.measured_bytes)} measured plus {_margin()}"
+        )
+    return f"{_gib(peak.bytes)}, {peak.source}"
+
+
 def _refusal(
-    stage: PooledStage, budget: Any, parent: PlannedPeak, worker: PlannedPeak
+    stage: PooledStage, budget: ResourceBudget, parent: PlannedPeak, worker: PlannedPeak
 ) -> str:
     return (
         f"There is no room for {stage.description} on this machine: this "
-        f"process ({_gib(parent.bytes)}, {parent.source}) and one pool worker "
-        f"({_gib(worker.bytes)}, {worker.source}) need "
+        f"process ({_peak_text(parent)}) and one pool worker "
+        f"({_peak_text(worker)}) need "
         f"{_gib(parent.bytes + worker.bytes)} within the memory budget of "
         f"{_gib(budget.memory_budget_bytes)} "
         f"({budget.memory_budget.describe()}, of "
@@ -536,8 +569,8 @@ def _refusal(
 def plan_pooled_stage(
     stage: PooledStage,
     *,
-    budget: Any,
-    model: Any,
+    budget: ResourceBudget,
+    model: StageCostModel,
     environment: Mapping[str, str] = os.environ,
     maximum_batch_size: int | None = None,
     sample_fraction: float = 1.0,
@@ -552,10 +585,10 @@ def plan_pooled_stage(
     ``environment`` gives the stage's setting.
 
     Raises:
-        PoolPlanError: For a setting that is not one, a stage the model has
-            no full-size entry for, or a parent and one worker that do not
-            fit within the budget when the setting names no count and not
-            ``serial``.
+        PoolPlanError: For a setting that is not one, a model entry for the
+            stage that is not a pooled stage's, or a parent and one worker
+            that do not fit within the budget when the setting names no count
+            and not ``serial``.
     """
     requested = requested_workers(stage, environment.get(stage.workers_setting, ""))
     entries = _entries(
@@ -564,12 +597,12 @@ def plan_pooled_stage(
         sample_fraction=sample_fraction,
         maximum_batch_size=maximum_batch_size,
     )
-    band = entries[-1].key.batch_band
+    band = _batch_band(maximum_batch_size)
     parent = _planned_peak(
-        entries, "main_process_peak", stage.interim_parent_peak_bytes
+        stage, entries, "main_process_peak", stage.interim_parent_peak_bytes
     )
     worker = _planned_peak(
-        entries, "worker_peak", stage.interim_worker_peak_bytes[band]
+        stage, entries, "worker_peak", stage.interim_worker_peak_bytes[band]
     )
     common = {
         "stage": stage,
@@ -612,8 +645,8 @@ def plan_pooled_stage(
 def plan_pooled_stages(
     stages: Iterable[PooledStage],
     *,
-    budget: Any,
-    model: Any,
+    budget: ResourceBudget,
+    model: StageCostModel,
     environment: Mapping[str, str] = os.environ,
     maximum_batch_size: int | None = None,
     sample_fraction: float = 1.0,
@@ -651,7 +684,7 @@ def plan_pooled_stages_from_environment(
     usable_cores: int | None = None,
     maximum_batch_size: int | None = None,
     sample_fraction: float = 1.0,
-    model: Any = None,
+    model: StageCostModel | None = None,
 ) -> dict[str, PooledStagePlan]:
     """:func:`plan_pooled_stages` with this machine's budget
     (``MICROCOSM_MEMORY_BUDGET`` and ``MICROCOSM_MAX_CORES`` from

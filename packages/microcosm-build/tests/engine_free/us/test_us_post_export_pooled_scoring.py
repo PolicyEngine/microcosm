@@ -46,6 +46,8 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build import stage_cost_model
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.termination import BuildTerminatedError
 from microcosm.build.us_runtime.post_export_requests import (
     RECORDS_REQUESTS_ONLY,
@@ -853,8 +855,38 @@ GIB = 2**30
 WORKERS_VARIABLE = "MICROCOSM_POST_EXPORT_WORKERS"
 
 
+def _unmeasured_cost_model():
+    """A per-stage cost model in which no run has measured post-export
+    scoring, so the planner uses its interim figures (tracker decision
+    1.4 · 6) whatever the packaged model holds after a refresh."""
+    return read_stage_cost_model_document(
+        {
+            "kind": stage_cost_model.MODEL_KIND,
+            "schema_version": stage_cost_model.SCHEMA_VERSION,
+            "runs_kept": stage_cost_model.RUNS_KEPT,
+            "entries": [
+                {
+                    "pipeline": "us_fiscal_refresh",
+                    "run_kind": "certification",
+                    "stage": "post_export_scoring",
+                    "sample_fraction": 1.0,
+                    "batch_band": band,
+                    "pooled": True,
+                    "unmeasured": "No run in this test measured it.",
+                    "readings": [],
+                }
+                for band in stage_cost_model.BATCH_BANDS
+            ],
+        }
+    )
+
+
 def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> None:
-    resources = {"total_memory_bytes": 32 * GIB, "usable_cores": 10}
+    resources = {
+        "total_memory_bytes": 32 * GIB,
+        "usable_cores": 10,
+        "cost_model": _unmeasured_cost_model(),
+    }
     plan = builder._post_export_worker_plan_from_environment({}, **resources)
     assert plan.planned_peak_bytes == 22 * GIB
     pooling = builder._post_export_pooling(plan)
@@ -880,7 +912,7 @@ def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> No
     assert "in this process" in capsys.readouterr().out
     for environment, machine in (
         ({WORKERS_VARIABLE: "lots"}, resources),
-        ({}, {"total_memory_bytes": 8 * GIB, "usable_cores": 10}),
+        ({}, {**resources, "total_memory_bytes": 8 * GIB}),
     ):
         with pytest.raises(SystemExit, match=WORKERS_VARIABLE):
             builder._post_export_worker_plan_from_environment(environment, **machine)
@@ -936,7 +968,11 @@ def test_certification_plans_each_worker_for_the_build_s_batch_size(
     for payload in ({"post_export_scoring_plan": failed}, {}):
         assert builder._recorded_maximum_batch_size(record(payload)) is None
     plan = builder._post_export_worker_plan_from_environment(
-        {}, total_memory_bytes=128 * GIB, usable_cores=18, maximum_batch_size=2000
+        {},
+        total_memory_bytes=128 * GIB,
+        usable_cores=18,
+        maximum_batch_size=2000,
+        cost_model=_unmeasured_cost_model(),
     )
     pooling = builder._post_export_pooling(plan)
     assert pooling.settings.workers == 15
