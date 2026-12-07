@@ -275,3 +275,48 @@ def test_round29_unpopulated_zcta_and_multistate_prefix_guards():
     assert ri_ma_02861_both.attributes["three_digit_zip_code"] == "028"
     with pytest.raises(GeographyConflictError):
         resolve("us", {"zip_code": "02861", "three_digit_zip_code": "029"})
+
+
+def test_us_palau_and_armed_forces_passthrough():
+    # Palau (PW, official FIPS 70)
+    pw = resolve("us", {"state_code": "PW"})
+    assert pw.is_passthrough is True
+    assert pw.anchor == ""
+    assert pw.attributes["state_fips"] == 70
+    assert pw.attributes["state_code"] == "PW"
+    pw_name = resolve("us", {"state_name": "Palau", "zip_code": "96940"})
+    assert pw_name.is_passthrough is True
+    assert pw_name.attributes["state_fips"] == 70
+    assert pw_name.attributes["zip_code"] == "96940"
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"state_code": "PW", "zip_code": "10001"})
+
+    # Armed Forces postal codes (AA, AE, AP)
+    for code, full_name, sample_zip in (
+        ("AA", "Armed Forces Americas (Except Canada)", "34002"),
+        ("AE", "Armed Forces Africa/Canada/Europe/Middle East", "09001"),
+        ("AP", "Armed Forces Pacific", "96205"),
+    ):
+        res = resolve("us", {"state_code": code})
+        assert res.is_passthrough is True
+        assert res.anchor == ""
+        assert res.attributes["state_fips"] == 0
+        assert res.attributes["state_code"] == code
+        res_name = resolve("us", {"state_name": full_name, "zip_code": sample_zip})
+        assert res_name.is_passthrough is True
+        assert res_name.attributes["state_code"] == code
+        assert res_name.attributes["zip_code"] == sample_zip
+        assert res_name.attributes["three_digit_zip_code"] == sample_zip[:3]
+        res_zip = resolve("us", {"zip_code": sample_zip})
+        assert res_zip.is_passthrough is True
+        assert res_zip.attributes["state_code"] == code
+
+    for bad in (
+        {"state_code": "AE", "state_fips": 36},
+        {"state_code": "AE", "zip_code": "10001"},
+        {"state_code": "AE", "zip_code": "96205"},
+        {"state_code": "AE", "in_nyc": True},
+        {"state_code": "AA", "state_code_str": "AP"},
+    ):
+        with pytest.raises(GeographyConflictError):
+            resolve("us", bad)

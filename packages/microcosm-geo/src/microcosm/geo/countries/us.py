@@ -73,8 +73,44 @@ CT_PLANNING_REGION_NAMES: dict[str, str] = {
     "WESTERN CONNECTICUT PLANNING REGION, CT": "09190",
 }
 
-#: Outlying US territories outside the 50-state + DC + PR Census block spine.
-OUTLYING_TERRITORY_STATE_FIPS = frozenset({60, 66, 69, 78})
+#: Outlying US territories and Freely Associated States outside the 50+DC+PR spine.
+OUTLYING_TERRITORY_STATE_FIPS = frozenset({60, 66, 69, 70, 78})
+
+#: USPS Armed Forces postal state codes (outside the 50+DC+PR Census block spine).
+MILITARY_POSTAL_STATE_CODES = frozenset({"AA", "AE", "AP"})
+
+MILITARY_POSTAL_STATE_NAMES: dict[str, str] = {
+    "AA": "AA",
+    "ARMED FORCES AMERICAS": "AA",
+    "ARMED FORCES AMERICAS (EXCEPT CANADA)": "AA",
+    "AE": "AE",
+    "ARMED FORCES EUROPE": "AE",
+    "ARMED FORCES AFRICA/CANADA/EUROPE/MIDDLE EAST": "AE",
+    "AP": "AP",
+    "ARMED FORCES PACIFIC": "AP",
+}
+
+#: Inclusive USPS 5-digit APO/FPO/DPO military ZIP ranges per Armed Forces code.
+MILITARY_POSTAL_ZIP_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
+    "AA": ((34000, 34099),),
+    "AE": ((9000, 9999),),
+    "AP": ((96200, 96699),),
+}
+
+MILITARY_POSTAL_ZIP3: dict[str, frozenset[int]] = {
+    code: frozenset(z // 100 for lo, hi in ranges for z in range(lo, hi + 1))
+    for code, ranges in MILITARY_POSTAL_ZIP_RANGES.items()
+}
+
+
+def _military_state_for_zip(zip_int: int) -> str | None:
+    """Return Armed Forces postal code (AA/AE/AP) if ``zip_int`` is a military ZIP."""
+    for code, ranges in MILITARY_POSTAL_ZIP_RANGES.items():
+        for lo, hi in ranges:
+            if lo <= zip_int <= hi:
+                return code
+    return None
+
 
 #: Valid territory county/pseudo-county FIPS codes outside the 50+DC+PR spine.
 OUTLYING_TERRITORY_COUNTY_FIPS = frozenset(
@@ -100,6 +136,7 @@ OUTLYING_TERRITORY_ZIP_RANGES: dict[int, tuple[tuple[int, int], ...]] = {
     60: ((96799, 96799),),  # American Samoa (AS)
     66: ((96910, 96932),),  # Guam (GU)
     69: ((96950, 96952),),  # Northern Mariana Islands (MP)
+    70: ((96939, 96940),),  # Palau (PW)
     78: (
         (801, 805),
         (820, 824),
@@ -124,6 +161,8 @@ OUTLYING_TERRITORY_ZIP_COUNTIES: tuple[tuple[int, int, int, frozenset[str]], ...
     (69, 96950, 96950, frozenset({"69110"})),
     (69, 96951, 96951, frozenset({"69100"})),
     (69, 96952, 96952, frozenset({"69120"})),
+    # Palau (PW): 96939-96940
+    (70, 96939, 96940, frozenset()),
     # U.S. Virgin Islands (VI): St. Thomas 78030, St. Croix 78010, St. John 78020
     (78, 801, 805, frozenset({"78030"})),
     (78, 820, 824, frozenset({"78010"})),
@@ -210,6 +249,7 @@ STATE_FIPS_TO_CODE: dict[int, str] = {
     60: "AS",
     66: "GU",
     69: "MP",
+    70: "PW",
     72: "PR",
     78: "VI",
 }
@@ -272,6 +312,7 @@ STATE_FULL_NAME_TO_FIPS: dict[str, int] = {
     "AMERICAN SAMOA": 60,
     "GUAM": 66,
     "NORTHERN MARIANA ISLANDS": 69,
+    "PALAU": 70,
     "PUERTO RICO": 72,
     "VIRGIN ISLANDS": 78,
 }
@@ -550,6 +591,21 @@ def _format_int_array_str(
     return out
 
 
+def _normalize_military_state_code(raw: Any) -> str | None:
+    if raw is None or isinstance(raw, (int, np.integer, bool)):
+        return None
+    text = _as_text(raw)
+    if text:
+        upper = text.upper()
+        if upper in MILITARY_POSTAL_STATE_NAMES:
+            return MILITARY_POSTAL_STATE_NAMES[upper]
+    if hasattr(raw, "value"):
+        val_upper = str(raw.value).strip().upper()
+        if val_upper in MILITARY_POSTAL_STATE_NAMES:
+            return MILITARY_POSTAL_STATE_NAMES[val_upper]
+    return None
+
+
 def _normalize_state_fips(var_name: str, raw: Any) -> int | None:
     if raw is None:
         return None
@@ -660,6 +716,11 @@ def _normalize_us_constraints(
                 )
             items.append(("tract_geoid", int(text)))
         elif key in ("state_fips", "state_name", "state_code", "state_code_str"):
+            if key != "state_fips":
+                mil_code = _normalize_military_state_code(raw)
+                if mil_code is not None:
+                    items.append(("military_state_code", mil_code))
+                    continue
             sf = _normalize_state_fips(key, raw)
             if sf is not None:
                 items.append(("state_fips", sf))
@@ -781,6 +842,92 @@ def _normalize_us_constraints(
         else:
             raise GeographyConflictError(f"Unknown US geography constraint {key!r}.")
     return tuple(items)
+
+
+def _resolve_military_postal(
+    canonical: tuple[tuple[str, Any], ...],
+    raw_constraints: Mapping[str, Any],
+) -> ResolvedGeography | None:
+    mil_codes = {str(v) for k, v in canonical if k == "military_state_code"}
+    zip_values = {int(v) for k, v in canonical if k == "zip_code"}
+    zip3_values = {int(v) for k, v in canonical if k == "three_digit_zip_code"}
+    mil_zip_codes = {
+        mc for z in zip_values if (mc := _military_state_for_zip(z)) is not None
+    }
+    if not mil_codes and not mil_zip_codes:
+        return None
+
+    for key, val in canonical:
+        if key in ("military_state_code", "zip_code", "three_digit_zip_code"):
+            continue
+        if key.startswith(("place_flag:", "county_flag:", "state_flag:")):
+            if val is True:
+                raise GeographyConflictError(
+                    f"Conflicting Armed Forces postal constraints: {dict(raw_constraints)}."
+                )
+            continue
+        raise GeographyConflictError(
+            f"Unsupported or conflicting constraint {key}={val!r} for Armed Forces "
+            f"postal geography in {dict(raw_constraints)}."
+        )
+
+    all_codes = mil_codes | mil_zip_codes
+    if len(all_codes) > 1:
+        raise GeographyConflictError(
+            f"Conflicting geographic constraints: {dict(raw_constraints)}."
+        )
+    if len(zip_values) > 1:
+        raise GeographyConflictError(
+            f"Conflicting zip_code constraints: {dict(raw_constraints)}."
+        )
+    if len(zip3_values) > 1:
+        raise GeographyConflictError(
+            f"Conflicting three_digit_zip_code constraints: {dict(raw_constraints)}."
+        )
+
+    code = next(iter(all_codes))
+    zip_str = ""
+    zip3_str = ""
+    if zip_values:
+        zip_int = next(iter(zip_values))
+        if _military_state_for_zip(zip_int) != code:
+            raise GeographyConflictError(
+                f"zip_code={zip_int:05d} does not belong to Armed Forces code "
+                f"{code} in {dict(raw_constraints)}."
+            )
+        zip_str = f"{zip_int:05d}"
+        zip3_str = zip_str[:3]
+    if zip3_values:
+        zip3_int = next(iter(zip3_values))
+        if zip3_int not in MILITARY_POSTAL_ZIP3.get(code, frozenset()):
+            raise GeographyConflictError(
+                f"three_digit_zip_code={zip3_int:03d} does not belong to Armed Forces "
+                f"code {code} in {dict(raw_constraints)}."
+            )
+        if zip_str and int(zip3_str) != zip3_int:
+            raise GeographyConflictError(
+                f"Conflicting zip_code={zip_str!r} and three_digit_zip_code={zip3_int:03d} "
+                f"in {dict(raw_constraints)}."
+            )
+        zip3_str = f"{zip3_int:03d}"
+
+    attrs: dict[str, Any] = {
+        "block_geoid": "",
+        "state_fips": 0,
+        "state_code": code,
+        "county_fips": "",
+    }
+    if zip_str:
+        attrs["zip_code"] = zip_str
+    if zip3_str:
+        attrs["three_digit_zip_code"] = zip3_str
+    return ResolvedGeography(
+        country="us",
+        anchor_name="block_geoid",
+        anchor="",
+        attributes=attrs,
+        is_passthrough=True,
+    )
 
 
 def _resolve_outlying_territory(
@@ -1267,6 +1414,8 @@ class USGeographyResolver:
                 cleaned.add(k.split(":", 1)[1])
             elif k == "ct_planning_region":
                 cleaned.add("county_fips")
+            elif k == "military_state_code":
+                cleaned.add("state_code")
             else:
                 cleaned.add(k)
         return tuple(sorted(cleaned))
@@ -1304,17 +1453,19 @@ class USGeographyResolver:
                 aliases_applied=aliases_applied,
             )
 
-        territory = _resolve_outlying_territory(canonical, constraints)
-        if territory is not None:
+        passthrough = _resolve_military_postal(
+            canonical, constraints
+        ) or _resolve_outlying_territory(canonical, constraints)
+        if passthrough is not None:
             spine = self.load_spine()
             inferred = tuple(
-                sorted(k for k in territory.attributes if k not in set(supplied_keys))
+                sorted(k for k in passthrough.attributes if k not in set(supplied_keys))
             )
             return ResolvedGeography(
-                country=territory.country,
-                anchor_name=territory.anchor_name,
-                anchor=territory.anchor,
-                attributes=territory.attributes,
+                country=passthrough.country,
+                anchor_name=passthrough.anchor_name,
+                anchor=passthrough.anchor,
+                attributes=passthrough.attributes,
                 is_passthrough=True,
                 supplied_fields=supplied_keys,
                 inferred_fields=inferred,
