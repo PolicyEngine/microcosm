@@ -49,6 +49,8 @@ The three mapping gates do more than check that each stored ladder column is the
 
 `uk_copy_area_agreement` also holds the high-value support copies, which are placed again: each copy's council tax and rebate must be its parent's carried to the copy's local authority (the Band D ratio), and every England and Wales owner's home value must be its constituency's knots at its kept slice point. The gates do not hold Northern Ireland's BRMAs, which are drawn from census counts on an engine read.
 
+A dense build on a bound spine checks the spine's support early (microcosm#1815). For each active local cell whose support is a plain fact of the stored household table (council tax bands and tenures by local authority, household counts by local authority and by constituency), the preparation counts the households that support it, before any graph is composed or any engine runs. A cell with a nonzero target and no household is refused with the same text as the problem node's refusal, which comes hours later. Cells whose metric the engine computes stay with the problem node. `tools/check_uk_spine_local_support.py --input-h5 <spine>` gives the same verdict on a spine as soon as it is built. The check applies at the full sample only, and it changes no deferral.
+
 To include raw spine construction in the same execution, pass `--spine-request /data/uk/spine-request.json` instead of `--input-h5`. This file is a JSON array of the raw-source arguments accepted by `uk_runtime.spine_build` (the arguments of `tools/build_uk_frs_spine.py`):
 
 ```json
