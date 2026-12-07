@@ -22,11 +22,12 @@ reproduces them.
    Uncompilable targets (missing columns or invalid lengths) are **skipped and
    reported**, never dropped silently.
    A build that has computed its measure columns already can store them as
-   `StoredTargetRows` (a float64 CSR matrix with one row per column, each
+   `StoredTargetRows` (a float64 `scipy.sparse.csr_array` with one row per column, each
    row's column name, and the record id of each matrix column) and pass them
    as `target_rows` to `calibrate`, `calibrate_l0_refit` and
    `refit_l0_selection`. `build_constraint_matrix_from_rows` then compiles the
-   same problem: a target whose measure names a stored row reads it, for the
+   problem the column compile gives, its values, column indices, offsets and
+   skipped targets alike (its index arrays keep the stored index width): a target whose measure names a stored row reads it, for the
    records the frame holds, found by id, so the rows also serve the subsets an
    L0 or exact-k refit calibrates on, and the frame's copy of that column is
    not read. Any other target is compiled from the frame as usual.

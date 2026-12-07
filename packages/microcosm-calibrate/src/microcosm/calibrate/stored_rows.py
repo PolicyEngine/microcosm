@@ -56,15 +56,16 @@ __all__ = ["StoredTargetRows", "build_constraint_matrix_from_rows"]
 _MONETARY_METADATA_KEYS = _RECEIPT_KEYS | _BINDING_MARKER_KEYS
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class StoredTargetRows:
     """Measure columns stored as sparse rows before calibration.
 
     Attributes:
-        matrix: A float64 CSR matrix of shape ``(n_rows, n_records)``. Row
-            ``i`` holds the column named ``row_names[i]``, one value per record
-            of ``weight_entity``. Column indices are sorted and unique within
-            each row; int32 or int64 indices are kept as given.
+        matrix: A float64 :class:`scipy.sparse.csr_array` of shape
+            ``(n_rows, n_records)``. Row ``i`` holds the column named
+            ``row_names[i]``, one value per record of ``weight_entity``.
+            Column indices lie in ``[0, n_records)`` and are sorted and unique
+            within each row; int32 or int64 indices are kept as given.
         record_ids: The id of the ``weight_entity`` record each column belongs
             to, unique, in any order.
         row_names: The name of the measure column each row holds, unique. A
@@ -72,12 +73,15 @@ class StoredTargetRows:
         weight_entity: The entity whose records the columns are.
 
     Raises:
-        TypeError: If ``matrix`` is not a CSR sparse matrix or a row name is
-            not a string.
+        TypeError: If ``matrix`` is not a :class:`scipy.sparse.csr_array`
+            or a row name is not a string.
         ValueError: If the values are not float64, column indices are unsorted
-            or repeated within a row, ``record_ids`` or ``row_names`` do not
-            have one unique entry per column or row, or ``weight_entity`` is
-            empty.
+            or repeated within a row or lie outside the records,
+            ``record_ids`` or ``row_names`` do not have one unique entry per
+            column or row, or ``weight_entity`` is empty.
+
+    Rows are compared by identity: two objects are equal only when they are
+    the same object.
     """
 
     matrix: sparse.csr_array
@@ -86,10 +90,12 @@ class StoredTargetRows:
     weight_entity: str = "household"
 
     def __post_init__(self) -> None:
-        if not sparse.issparse(self.matrix) or self.matrix.format != "csr":
+        # A csr_matrix would become a problem's matrix as it is, and the
+        # kernel's matrices are csr_arrays (CalibrationProblem.matrix).
+        if not isinstance(self.matrix, sparse.csr_array):
             raise TypeError(
-                "StoredTargetRows.matrix must be a CSR sparse matrix, got "
-                f"{type(self.matrix).__name__}."
+                "StoredTargetRows.matrix must be a scipy.sparse.csr_array (CSR), "
+                f"got {type(self.matrix).__name__}."
             )
         if self.matrix.dtype != np.float64:
             raise ValueError(
@@ -102,6 +108,16 @@ class StoredTargetRows:
                 "unique within each row."
             )
         n_rows, n_records = self.matrix.shape
+        # scipy builds a CSR array with an index outside its columns without
+        # complaint, and a negative index would select a record from the end.
+        stored_indices = self.matrix.indices[: self.matrix.indptr[-1]]
+        if len(stored_indices) and (
+            int(stored_indices.min()) < 0 or int(stored_indices.max()) >= n_records
+        ):
+            raise ValueError(
+                "StoredTargetRows.matrix column indices must lie in "
+                f"[0, {n_records}), one column per record."
+            )
         record_ids = np.asarray(self.record_ids)
         if record_ids.shape != (n_records,):
             raise ValueError(
@@ -168,8 +184,8 @@ class StoredTargetRows:
         order = self._id_order
         sorted_ids = self.record_ids[order]
         found = np.searchsorted(sorted_ids, ids)
-        clipped = np.minimum(found, len(sorted_ids) - 1)
-        held = (found < len(sorted_ids)) & (sorted_ids[clipped] == ids)
+        held = found < len(sorted_ids)
+        held[held] = sorted_ids[found[held]] == ids[held]
         if not bool(held.all()):
             missing = ids[~held][:5].tolist()
             raise ValueError(
@@ -177,7 +193,7 @@ class StoredTargetRows:
                 f"({int((~held).sum())} in all), which the stored rows hold "
                 "no column for."
             )
-        return order[clipped]
+        return order[found]
 
 
 def _columns_for_frame(

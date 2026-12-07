@@ -21926,8 +21926,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # input now, and replace those result frames after building the clean
     # export from base_frame and the calibrated weights below. The stored
     # target rows go too; when a constraint matrix is the stored matrix itself
-    # (a dense calibration that reads every stored row in order),
-    # without_constraint_matrix below drops the last reference.
+    # (a solve on the whole pool that reads every stored row in order, as the
+    # dense calibration or an L0 or exact-k selection stage can on a
+    # target-frame checkpoint hit), without_constraint_matrix below drops the
+    # last reference.
     del target_frame, target_rows
     if telemetry is not None:
         telemetry.stage(
