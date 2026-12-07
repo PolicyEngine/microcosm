@@ -872,6 +872,33 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     assert len(by_id) == len(limitations)
 
 
+def test_finalize_reviewed_limitations_discloses_withheld_partner_flag() -> None:
+    module = _load_tool_module()
+    summary = {
+        "base": {"donor_release": {}},
+        "orchestration": {
+            "provenance": {
+                "withheld_native_inputs": {
+                    "is_unmarried_partner_of_household_head": (
+                        "the base carries no such column"
+                    )
+                }
+            }
+        },
+        "reviewed_limitations": [],
+    }
+    limitations = module.finalize_reviewed_limitations(summary, {}, {})
+    by_id = {entry["id"]: entry for entry in limitations}
+    entry = by_id["acs_unmarried_partner_flag_withheld"]
+    assert entry["column"] == "is_unmarried_partner_of_household_head"
+    assert entry["affected_spines"] == ["asec_puf", "acs_2024_1yr"]
+    assert entry["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+    assert "spm_unit_head_spouse_earned_cap" in entry["reason"]
+    assert "engine default False" in entry["reason"]
+
+
 def test_a_donor_verified_free_of_the_social_security_erasure_drops_the_disclosure(
     monkeypatch,
 ) -> None:
@@ -3459,6 +3486,46 @@ def test_package_binds_the_hours_gate_to_the_packaged_bytes(
     # The cap check that runs before the hours gates records what it passed.
     build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
     assert build_manifest["staging_orchestration"]["max_households"] is None
+
+
+def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Tracker task 1.8 · 4: the package stage writes the plans each
+    invocation of the build kept in the checkpoint directory, so a release
+    says on what machines, and under what budget and threads, its heavy
+    stages ran."""
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    entries = [
+        {
+            "stages": ["materialize", "calibrate"],
+            "started_at": "2026-12-03T10:00:00+00:00",
+            "telemetry_run_id": "route-a.local.materialize",
+            "plan": {"schema_version": 1, "cores": 4},
+        },
+        {
+            "stages": ["qa", "finalize", "package"],
+            "started_at": "2026-12-03T12:00:00+00:00",
+            "telemetry_run_id": "route-a.local.package",
+            "plan": {"schema_version": 1, "cores": 2},
+        },
+    ]
+    expected = {"schema_version": 1, "invocations": entries}
+    (args.checkpoint_dir / "resource_plans.json").write_text(json.dumps(expected))
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("resource_plan") == expected
+    # In the build-folder layout the release manifest's build details,
+    # the plan among them, sit at its top level.
+    assert release_manifest.get("resource_plan") == expected
 
 
 def test_package_refuses_when_the_packaged_bytes_fail_the_hours_gate(
@@ -8233,6 +8300,35 @@ def test_package_of_a_legacy_staging_run_records_no_location_rule(
     )
 
 
+def test_package_copies_withheld_native_inputs_into_us_source_coverage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    summary_path = module._staging_summary_path(args)
+    summary = json.loads(summary_path.read_text())
+    summary.setdefault("orchestration", {})["provenance"] = {
+        "withheld_native_inputs": {
+            "is_unmarried_partner_of_household_head": (
+                "the base carries no such column"
+            )
+        }
+    }
+    summary_path.write_text(json.dumps(summary))
+    result = module.do_package(args)
+    coverage = json.loads(
+        (Path(result["release_dir"]) / "us_source_coverage.json").read_text()
+    )
+    assert coverage["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+
+
 @requires_pytables
 def test_block_location_gate_passes_on_the_written_calibrated_bytes(
     tmp_path, monkeypatch
@@ -8743,7 +8839,11 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
     """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
     import contextlib
 
-    args = SimpleNamespace(stages=list(stages), checkpoint_dir=checkpoint)
+    # hh_chunk, which the parser always gives, sizes the run's resource plan
+    # (tracker task 1.8 · 4).
+    args = SimpleNamespace(
+        stages=list(stages), checkpoint_dir=checkpoint, hh_chunk=40_000
+    )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for name in (
         "do_materialize",
@@ -8752,7 +8852,9 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
         "do_finalize",
         "do_package",
     ):
-        monkeypatch.setattr(module, name, lambda stage_args: None)
+        # The package stage is also handed the resource plans its manifests
+        # record.
+        monkeypatch.setattr(module, name, lambda stage_args, **options: None)
     monkeypatch.setattr(
         module,
         "_local_gate_shadow_stage",

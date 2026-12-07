@@ -77,24 +77,24 @@ PINNED_REGISTERS = {
 #: (targets, TargetRegistry.version, sha256 of the registry JSON).
 PINNED_COMPILES = {
     "unaged": (
-        31_747,
-        "8cb6469905f8",
-        "efded864baf7c0b18d4326c7dd9515556f03c495df6c92963972b9fbab5a61fc",
+        31_696,
+        "697b359cba9f",
+        "cd3761e233672d0e5fb0c0d8dce5288058adfd22d69a971ba8e4869276d2732d",
     ),
     "aged": (
-        31_747,
-        "6fe934db05ea",
-        "c756b266e2e7f074c906817248f9cb99c0c5c930be80bde3639abe195a0b8fa9",
+        31_696,
+        "812d641ae333",
+        "bf0388d1113a306555e96d423976c7c10c0b7793a6ae7384c27952d9fabcc566",
     ),
     "unaged_student_loans": (
-        31_877,
-        "d8c4e2f13bee",
-        "0e733bfd69d4e6c67b2e5a8b0372a2d2aa9f7f7fd4efff31b261914bf8c310ea",
+        31_826,
+        "b09659b376cd",
+        "253faca0464c5788a5ea34022e78fd3517bcc571ebc4a1271d9e6796db11c0be",
     ),
     "aged_student_loans": (
-        31_877,
-        "fe558dd37fb4",
-        "6767f33ac5fad73ffc56333ca0634b77b041e21a3106d424a3751ae56b98b756",
+        31_826,
+        "85e960c4c10d",
+        "af4a563ccaca4f92347f87a6430476ed662a4958c6d2199668439756685ea30a",
     ),
 }
 COMPILE_FLAGS = {
