@@ -307,3 +307,146 @@ def test_reconcile_puf_pension_components_preserves_asec_shares_and_total() -> N
     np.testing.assert_allclose(
         predictions["taxable_public_pension_income"], [30_000.0, 60_000.0, 16_000.0]
     )
+
+
+def test_reconcile_puf_pension_components_uses_weighted_fallback_share() -> None:
+    predictions = pd.DataFrame(
+        {
+            "taxable_private_pension_income": [20_000.0, 20_000.0, 100_000.0],
+            "taxable_public_pension_income": [0.0, 0.0, 0.0],
+        }
+    )
+    person = pd.DataFrame(
+        {
+            "person_tax_unit_id": [101, 102, 103],
+            "person_support_clone_index": [
+                PUF_TAX_DETAIL_CLONE_INDEX,
+                PUF_TAX_DETAIL_CLONE_INDEX,
+                PUF_TAX_DETAIL_CLONE_INDEX,
+            ],
+            # Unweighted: 50% private / 50% public.
+            # Weighted (weights 1 and 3): 10k / (10k + 30k) = 25% private, 75% public.
+            "taxable_private_pension_income": [10_000.0, 0.0, 0.0],
+            "taxable_public_pension_income": [0.0, 10_000.0, 0.0],
+        }
+    )
+    _reconcile_puf_pension_components(
+        predictions,
+        person,
+        person_clone_index="person_support_clone_index",
+        tax_unit_ids=np.array([101, 102, 103]),
+        requested_components=PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS,
+        person_weights=np.array([1.0, 3.0, 2.0]),
+    )
+    np.testing.assert_allclose(
+        predictions["taxable_private_pension_income"], [20_000.0, 0.0, 25_000.0]
+    )
+    np.testing.assert_allclose(
+        predictions["taxable_public_pension_income"], [0.0, 20_000.0, 75_000.0]
+    )
+
+
+def test_us_input_mass_gate_aggregates_public_and_private_pensions_against_pre_split_reference() -> (
+    None
+):
+    from microcosm.build.us_runtime.input_mass import (
+        US_TAX_EXEMPT_PENSION_COLUMNS,
+        US_TAXABLE_PENSION_COLUMNS,
+        us_input_mass_parity_gate,
+        us_input_mass_totals,
+        us_line_32_carriers,
+    )
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    def _pension_frame(
+        *,
+        taxable_priv: list[float],
+        taxable_pub: list[float] | None,
+        exempt_priv: list[float],
+        exempt_pub: list[float] | None,
+    ) -> Frame:
+        ids = np.arange(1, len(taxable_priv) + 1, dtype=np.int64)
+        person: dict[str, object] = {"person_id": ids}
+        for entity in US_SCHEMA.group_entities:
+            person[US_SCHEMA.membership_column(entity)] = ids
+        person["taxable_private_pension_income"] = np.asarray(
+            taxable_priv, dtype=np.float64
+        )
+        if taxable_pub is not None:
+            person["taxable_public_pension_income"] = np.asarray(
+                taxable_pub, dtype=np.float64
+            )
+        person["tax_exempt_private_pension_income"] = np.asarray(
+            exempt_priv, dtype=np.float64
+        )
+        if exempt_pub is not None:
+            person["tax_exempt_public_pension_income"] = np.asarray(
+                exempt_pub, dtype=np.float64
+            )
+        tables = {"person": pd.DataFrame(person)}
+        for entity in US_SCHEMA.group_entities:
+            tables[entity] = pd.DataFrame({US_SCHEMA.id_column(entity): ids})
+        weights = Weights(np.ones(len(ids), dtype=np.float64), WeightKind.DESIGN)
+        return Frame(tables, US_SCHEMA, {"household": weights})
+
+    # Pre-#1068 reference holds all $100B taxable / $10B tax-exempt in private leaves.
+    pre_split_ref = _pension_frame(
+        taxable_priv=[100e9],
+        taxable_pub=None,
+        exempt_priv=[10e9],
+        exempt_pub=None,
+    )
+    # Post-#1068 candidate splits 42% private / 58% public (private alone drops -58%).
+    post_split = _pension_frame(
+        taxable_priv=[42e9],
+        taxable_pub=[58e9],
+        exempt_priv=[4.2e9],
+        exempt_pub=[5.8e9],
+    )
+    gate = us_input_mass_parity_gate(
+        us_input_mass_totals(post_split),
+        us_input_mass_totals(pre_split_ref),
+        carriers=us_line_32_carriers(post_split, pre_split_ref),
+        relative_tolerance=0.5,
+        minimum_reference_total=1e9,
+    )
+    assert gate.passed, gate.failures
+    assert gate.details["taxable_private_pension_income_counts"] == list(
+        US_TAXABLE_PENSION_COLUMNS
+    )
+    assert gate.details["tax_exempt_private_pension_income_counts"] == list(
+        US_TAX_EXEMPT_PENSION_COLUMNS
+    )
+
+    # Once the reference carries public pensions, each leaf is compared individually.
+    split_ref = _pension_frame(
+        taxable_priv=[80e9],
+        taxable_pub=[20e9],
+        exempt_priv=[8e9],
+        exempt_pub=[2e9],
+    )
+    split_gate = us_input_mass_parity_gate(
+        us_input_mass_totals(post_split),
+        us_input_mass_totals(split_ref),
+        carriers=us_line_32_carriers(post_split, split_ref),
+        relative_tolerance=0.5,
+        minimum_reference_total=1e9,
+    )
+    assert not split_gate.passed
+    assert "taxable_private_pension_income_counts" not in split_gate.details
+
+    # Losing private pensions entirely is refused even if public pensions match total mass.
+    lost_private = _pension_frame(
+        taxable_priv=[0.0],
+        taxable_pub=[100e9],
+        exempt_priv=[0.0],
+        exempt_pub=[10e9],
+    )
+    lost_gate = us_input_mass_parity_gate(
+        us_input_mass_totals(lost_private),
+        us_input_mass_totals(pre_split_ref),
+        carriers=us_line_32_carriers(lost_private, pre_split_ref),
+        relative_tolerance=0.5,
+        minimum_reference_total=1e9,
+    )
+    assert not lost_gate.passed

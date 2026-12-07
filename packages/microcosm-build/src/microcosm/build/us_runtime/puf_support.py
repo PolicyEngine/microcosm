@@ -2337,6 +2337,7 @@ def finalize_us_puf_tax_detail_predictions(
         person_clone_index=person_clone_index,
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
+        person_weights=frame.resolve_weights("person").values,
     )
     for column in tax_unit_outputs:
         _ensure_float_output_column(
@@ -4845,15 +4846,17 @@ def _reconcile_puf_pension_components(
     person_clone_index: str,
     tax_unit_ids: np.ndarray,
     requested_components: Sequence[str],
+    person_weights: np.ndarray | None = None,
 ) -> None:
     """Split predicted PUF total taxable pensions across private/public leaves.
 
     The PUF reports only total taxable pensions (``E01700``). When both
     ``taxable_private_pension_income`` and ``taxable_public_pension_income``
     are requested, preserve each tax unit's measured ASEC private/public share
-    (and fall back to the frame's aggregate ASEC private/public share — or
-    50/50 when no positive ASEC pensions exist — for tax units with zero ASEC
-    pension basis), mirroring :func:`_reconcile_puf_social_security_components`
+    (and fall back to the frame's weighted aggregate ASEC private/public share
+    — or unweighted when ``person_weights`` is omitted, or 50/50 when no
+    positive ASEC pensions exist — for tax units with zero ASEC pension basis),
+    mirroring :func:`_reconcile_puf_social_security_components`
     (``PolicyEngine/microcosm#1068``).
     """
 
@@ -4873,18 +4876,25 @@ def _reconcile_puf_pension_components(
             f"{missing}."
         )
 
-    puf_person = person.loc[
-        person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX,
-        ["person_tax_unit_id"],
-    ].copy()
+    puf_clone_mask = (
+        person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX
+    ).to_numpy(dtype=bool)
+    puf_person = person.loc[puf_clone_mask, ["person_tax_unit_id"]].copy()
+    if person_weights is not None:
+        weights_array = np.asarray(person_weights, dtype=np.float64)
+        if len(weights_array) != len(person):
+            raise ValueError(
+                "person_weights length must match person table length "
+                f"({len(weights_array)} != {len(person)})."
+            )
+        clone_weights = np.clip(weights_array[puf_clone_mask], 0.0, None)
+    else:
+        clone_weights = np.ones(len(puf_person), dtype=np.float64)
     for component in components:
         if component in person.columns:
             puf_person[component] = (
                 pd.to_numeric(
-                    person.loc[
-                        person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX,
-                        component,
-                    ],
+                    person.loc[puf_clone_mask, component],
                     errors="coerce",
                 )
                 .fillna(0.0)
@@ -4904,12 +4914,20 @@ def _reconcile_puf_pension_components(
     shares = np.zeros_like(basis_values)
     has_basis = basis_sums > 0
     shares[has_basis] = basis_values[has_basis] / basis_sums[has_basis, np.newaxis]
-    aggregate_basis = basis_values.sum(axis=0)
+    weighted_components = np.column_stack(
+        [
+            puf_person[component].to_numpy(dtype=np.float64) * clone_weights
+            for component in components
+        ]
+    )
+    aggregate_basis = weighted_components.sum(axis=0)
     aggregate_sum = float(aggregate_basis.sum())
     if aggregate_sum > 0.0:
         fallback_shares = aggregate_basis / aggregate_sum
     else:
-        fallback_shares = np.full(len(components), 1.0 / len(components), dtype=np.float64)
+        fallback_shares = np.full(
+            len(components), 1.0 / len(components), dtype=np.float64
+        )
     shares[~has_basis] = fallback_shares
 
     total = (

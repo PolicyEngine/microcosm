@@ -873,10 +873,12 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert "LKWEEKS" not in source.table("person")
     assert "ED_VAL" not in source.table("person")
     assert "PAW_TYP" not in source.table("person")
+    assert "PEN_VAL1" not in source.table("person")
+    assert "PEN_VAL2" not in source.table("person")
     assert raw.table("person")["LKWEEKS"].tolist() == [7.0, -1.0, 12.0]
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
-    assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP"}
+    assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
     assert all(
         mapping["operation"] == "exact_source_join"
         and mapping["join_keys"] == ["source_year", "PERIDNUM"]

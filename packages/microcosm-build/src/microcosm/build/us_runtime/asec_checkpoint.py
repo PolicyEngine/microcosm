@@ -60,7 +60,10 @@ ASEC_RAW_STAGE_OPERATOR_STATUS = "operator_untouched"
 # Version 3 added the PAW_TYP restoration that gates TANF enrollment; older
 # artifacts lack the gate column and must fail loudly rather than let
 # PAW_VAL-only conflation back in (microcosm#591).
-ASEC_RAW_STAGE_SCHEMA_VERSION = 3
+# Version 4 added PEN_VAL1 and PEN_VAL2 for the public/private pension split
+# (microcosm#1068) so mixed public+private pension rows never fall back to
+# guessing on stale checkpoints.
+ASEC_RAW_STAGE_SCHEMA_VERSION = 4
 ASEC_RAW_STAGE_STAGE = "raw_source_mapping"
 _RAW_STAGE_BINDING_KEYS = frozenset(
     {
@@ -75,9 +78,11 @@ _RAW_STAGE_BINDING_KEYS = frozenset(
         "stage",
     }
 )
-_RAW_SOURCE_MAPPING_COLUMNS = frozenset({"ED_VAL", "LKWEEKS", "PAW_TYP"})
+_RAW_SOURCE_MAPPING_COLUMNS = frozenset(
+    {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
+)
 _RAW_STAGE_REQUIRED_PERSON_COLUMNS = frozenset(
-    {"ED_VAL", "LKWEEKS", "PAW_TYP", "PERIDNUM", "source_year"}
+    {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2", "PERIDNUM", "source_year"}
 )
 _RAW_SOURCE_MAPPING_KEYS = frozenset(
     {
@@ -457,6 +462,16 @@ def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:
             f"ASEC raw-stage checkpoint {path} PAW_TYP must be complete integers "
             "in {0, 1, 2, 3}."
         )
+
+    for pen_col in ("PEN_VAL1", "PEN_VAL2"):
+        pen_val = pd.to_numeric(person[pen_col], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        if not np.isfinite(pen_val).all() or not (pen_val >= 0.0).all():
+            raise ValueError(
+                f"ASEC raw-stage checkpoint {path} {pen_col} must be complete "
+                "non-negative finite values."
+            )
 
 
 def _validate_asec_frame(

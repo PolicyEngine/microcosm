@@ -110,6 +110,10 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     "detailed_industry_recode",
     "major_industry_recode",
     "worked_last_year",
+    # PolicyEngine/microcosm#1068: public DB pension leaves split from private
+    # pensions using ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2.
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
 )
 
 # Shared tail of the three #978 reported-receipt notes: why each is a hard
@@ -254,6 +258,26 @@ POST_REFERENCE_COLUMN_NOTES = {
                 "WEMIND",
             ),
             ("worked_last_year", "Worked at any time last year", "WKSWORK > 0"),
+        )
+    },
+    **{
+        column: (
+            f"{description} (PolicyEngine/microcosm#1068): split from private "
+            "pensions using Census ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2 "
+            "in cps_carried.derive_us_cps_carried_inputs, reconciled on PUF "
+            "clones, and transferred onto ACS rows. Required with NO reviewed "
+            "exclusion so no national default can silently drop public DB "
+            "pensions back to zero."
+        )
+        for column, description in (
+            (
+                "taxable_public_pension_income",
+                "Taxable income from public (government) defined-benefit pensions",
+            ),
+            (
+                "tax_exempt_public_pension_income",
+                "Tax-exempt income from public (government) defined-benefit pensions",
+            ),
         )
     },
 }
@@ -1668,7 +1692,10 @@ def build_manifest() -> dict:
             "local-area transfer requires in its donor "
             "(PolicyEngine/microcosm#978 option 1), the work-experience inputs "
             "detailed_industry_recode, major_industry_recode, worked_last_year "
-            "(PolicyEngine/microcosm#719), and the engine's declared "
+            "(PolicyEngine/microcosm#719), the public defined-benefit pension "
+            "leaves taxable_public_pension_income and "
+            "tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), "
+            "and the engine's declared "
             "dataset source input is_spm_independent_minor_role (the "
             "spm_independence_role base-builder stage; "
             "PolicyEngine/microcosm#893). "
