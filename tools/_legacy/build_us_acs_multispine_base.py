@@ -221,10 +221,12 @@ _STAGING_EXPORT_FIXED_OVERHEAD_BYTES = 512 * 1024**2
 #: tools/build_us_acs_local_release.py uses the same size.
 _STAGING_EXPORT_RANGE_BYTES = 128 * 1024 * 1024
 #: How many copies of the largest column written whole (one string column, or
-#: a table's object columns, which pandas pickles as one array) the staging
-#: write holds at once: the stored form and its pickled bytes while writing,
-#: then the column read back and the frame's column, both converted to the
-#: canonical string dtype, while the file is checked.
+#: a table's object columns, which pandas pickles as one array) the estimate
+#: counts the staging write as holding at once. Writing holds two (the stored
+#: form and its pickled bytes). Checking the file holds at most three: the
+#: column read back (strings in pandas' Arrow form), its conversion to the
+#: canonical string dtype and the frame's column converted the same way; each
+#: column's copies are released before the next is read. Four leaves room.
 _STAGING_EXPORT_WHOLE_COLUMN_COPIES = 4
 _PACKAGED_MANIFEST_REFERENCE = (
     "package:microcosm.build.us_runtime/acs_2024_1yr_sources.json"
@@ -2748,12 +2750,13 @@ def _preflight_staging_export(
 
     The estimate is the frame's resident bytes plus what ``_write_dataset``
     holds on top of it (tracker task 2.5 · 3): two row ranges of the widest
-    number or Boolean array (the range being written, and a stored range with
-    its comparison while the file is checked),
+    number or Boolean array (writing holds one; checking the file holds a
+    stored range and the frame's range it is compared with),
     ``_STAGING_EXPORT_WHOLE_COLUMN_COPIES`` copies of the largest column
     written whole (one string column, or a table's object columns together),
-    and a fixed allowance. A column type the write does not store is refused
-    here, before the write starts.
+    and a fixed allowance, which also covers a third range that a table whose
+    widest array is one column holds briefly. A column type the write does
+    not store is refused here, before the write starts.
     """
 
     if type(max_peak_bytes) is not int or max_peak_bytes <= 0:

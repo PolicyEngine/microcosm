@@ -285,7 +285,9 @@ def _assert_same_stored_columns(written: Path, expected: Path) -> None:
 
 @pytest.mark.parametrize(
     "range_bytes",
-    [1, 7 * 64, 128 * 1024 * 1024],
+    # The widest array is the person table's six int64 id columns, 48 bytes a
+    # row, so 7 * 48 bytes write seven rows at a time.
+    [1, 7 * 48, 128 * 1024 * 1024],
     ids=["one-row-ranges", "seven-row-ranges", "production-ranges"],
 )
 @pytest.mark.parametrize(
@@ -300,9 +302,7 @@ def test_row_range_write_decodes_like_the_whole_table_write(
     root_attributes: dict[str, str] | None,
 ) -> None:
     builder = _load_builder_module()
-    monkeypatch.setattr(
-        builder, "_STAGING_EXPORT_RANGE_BYTES", range_bytes, raising=False
-    )
+    monkeypatch.setattr(builder, "_STAGING_EXPORT_RANGE_BYTES", range_bytes)
     frame = _staging_frame()
     written = tmp_path / "staging.h5"
     expected = tmp_path / "whole-table-staging.h5"
@@ -409,9 +409,7 @@ def test_number_and_boolean_arrays_are_written_in_row_ranges_of_the_range_size(
     builder = _load_builder_module()
     frame = _staging_frame(households=200, wide_person_columns=8)
     range_bytes = 4 * 1024
-    monkeypatch.setattr(
-        builder, "_STAGING_EXPORT_RANGE_BYTES", range_bytes, raising=False
-    )
+    monkeypatch.setattr(builder, "_STAGING_EXPORT_RANGE_BYTES", range_bytes)
     requests = _row_range_requests(monkeypatch)
 
     builder._write_dataset(frame, tmp_path / "staging.h5", period=2024)
@@ -459,9 +457,7 @@ def test_widening_the_person_table_barely_raises_the_write_peak(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     builder = _load_builder_module()
-    monkeypatch.setattr(
-        builder, "_STAGING_EXPORT_RANGE_BYTES", 1024 * 1024, raising=False
-    )
+    monkeypatch.setattr(builder, "_STAGING_EXPORT_RANGE_BYTES", 1024 * 1024)
     narrow = _staging_frame(households=25_000, wide_person_columns=20)
     wide = _staging_frame(households=25_000, wide_person_columns=60)
     added_bytes = 40 * 8 * wide.n("person")
@@ -506,6 +502,63 @@ def test_a_stored_value_that_differs_from_the_frame_is_refused_and_no_file_is_le
     monkeypatch.setattr(h5_io, "write_fixed_frame_table", writer_storing_other_incomes)
 
     with pytest.raises(RuntimeError, match="employment_income"):
+        builder._write_dataset(frame, output, period=2024)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def _with_first_present_value_changed(values):
+    """A copy of ``values`` whose first non-missing value is another of its
+    kind: a Boolean negated, a string extended."""
+
+    changed = values.copy()
+    present = np.flatnonzero(~pd.isna(np.asarray(changed, dtype=object)))
+    position = int(present[0])
+    current = (
+        changed.iloc[position] if isinstance(changed, pd.Series) else changed[position]
+    )
+    replacement = (
+        not current if isinstance(current, (bool, np.bool_)) else f"{current}-changed"
+    )
+    if isinstance(changed, pd.Series):
+        changed.iloc[position] = replacement
+    else:
+        changed[position] = replacement
+    return changed
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        "spine",
+        "county_fips",
+        "occupation_label",
+        "is_snap_abawd_discretionary_exempt",
+        "would_claim_wic",
+    ],
+)
+def test_a_stored_string_or_object_value_that_differs_from_the_frame_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, column: str
+) -> None:
+    builder = _load_builder_module()
+    frame = _staging_frame()
+    output = tmp_path / "staging.h5"
+    real_writer = h5_io.write_fixed_frame_table
+
+    def writer_storing_another_value(store, key, columns, *, whole_columns, **options):
+        def changed_whole_columns(names):
+            values = dict(whole_columns(names))
+            if column in values:
+                values[column] = _with_first_present_value_changed(values[column])
+            return values
+
+        return real_writer(
+            store, key, columns, whole_columns=changed_whole_columns, **options
+        )
+
+    monkeypatch.setattr(h5_io, "write_fixed_frame_table", writer_storing_another_value)
+
+    with pytest.raises(RuntimeError, match=column):
         builder._write_dataset(frame, output, period=2024)
 
     assert list(tmp_path.iterdir()) == []
@@ -564,9 +617,7 @@ def test_export_estimate_counts_row_ranges_instead_of_whole_table_copies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     builder = _load_builder_module()
-    monkeypatch.setattr(
-        builder, "_STAGING_EXPORT_RANGE_BYTES", 1024 * 1024, raising=False
-    )
+    monkeypatch.setattr(builder, "_STAGING_EXPORT_RANGE_BYTES", 1024 * 1024)
     frame = _staging_frame(households=25_000, wide_person_columns=60)
     person_bytes = int(frame.table("person").memory_usage(index=True, deep=True).sum())
 
@@ -595,9 +646,7 @@ def test_export_estimate_covers_the_traced_write_peak(
     frame_options: dict[str, int],
 ) -> None:
     builder = _load_builder_module()
-    monkeypatch.setattr(
-        builder, "_STAGING_EXPORT_RANGE_BYTES", 1024 * 1024, raising=False
-    )
+    monkeypatch.setattr(builder, "_STAGING_EXPORT_RANGE_BYTES", 1024 * 1024)
     frame = _staging_frame(**frame_options)
 
     estimate = builder._preflight_staging_export(frame)

@@ -3960,6 +3960,8 @@ def _verify_streamed_table(
                 )
             except AssertionError as exc:
                 raise refuse(f"column {column!r}: {exc}") from exc
+            # Release this column's converted copies before the next is read.
+            del stored_column, source_column, expected_column
         del stored, expected
 
 
