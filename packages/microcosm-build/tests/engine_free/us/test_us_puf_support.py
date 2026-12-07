@@ -2426,12 +2426,15 @@ def _tenure_puf_frame(
 
 
 def test_puf_housing_deductions_respect_spm_and_household_tenure() -> None:
+    # Row 4 mirrors real CPS ASEC no-cash-rent households (H_TENURE == 3 ->
+    # household NONE) that Census maps to SPM_TENMORTSTATUS == 2
+    # (OWNER_WITHOUT_MORTGAGE) for SPM thresholds; they must still get $0.
     expanded = _tenure_puf_frame(
         spm_tenures=[
             "OWNER_WITH_MORTGAGE",
             "OWNER_WITHOUT_MORTGAGE",
             "RENTER",
-            "RENTER",
+            "OWNER_WITHOUT_MORTGAGE",
         ],
         household_tenures=[
             "OWNED_WITH_MORTGAGE",

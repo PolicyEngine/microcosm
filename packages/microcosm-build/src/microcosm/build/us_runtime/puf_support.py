@@ -4226,6 +4226,23 @@ def _puf_tenure_allocation_mask(
             hh_tenure.to_numpy(), index=household["household_id"].to_numpy()
         )
         person_hh_tenure = person["person_household_id"].map(hh_lookup)
+        puf_hh = person_hh_tenure.loc[person_puf_mask]
+        hh_missing = puf_hh.isna()
+        if hh_missing.any():
+            raise ValueError(
+                f"PUF housing-tenure allocation has {int(hh_missing.sum())} "
+                "missing household.tenure_type value(s)."
+            )
+        hh_unknown = sorted(set(puf_hh.astype(str)) - _HOUSEHOLD_VALID_TENURES)
+        if hh_unknown:
+            raise ValueError(
+                "PUF housing-tenure allocation has unsupported "
+                f"household.tenure_type value(s): {hh_unknown}."
+            )
+        # In CPS ASEC, ~93% of H_TENURE == 3 (no-cash-rent -> household NONE)
+        # carry SPM_TENMORTSTATUS == 2 (OWNER_WITHOUT_MORTGAGE) for SPM poverty
+        # threshold purposes, while ACS confirms 0.00% property tax and 0.00%
+        # mortgage payments for no-cash-rent units.
         eligible = eligible & ~person_hh_tenure.isin({"RENTED", "NONE"})
     return eligible
 
