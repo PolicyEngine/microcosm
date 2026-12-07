@@ -15478,8 +15478,8 @@
         {
           "name": "hmrc.spi_scotland_property.taxpayers",
           "status": "active",
-          "matched_fact_count_overall": 2,
-          "matched_fact_count_at_or_before_period": 2,
+          "matched_fact_count_overall": 394,
+          "matched_fact_count_at_or_before_period": 394,
           "resolved_period": 2025,
           "resolved_value": 144331.06267029973,
           "resolved_fact_period": "2023",
@@ -15498,8 +15498,8 @@
         {
           "name": "hmrc.spi_scotland_property.amount",
           "status": "active",
-          "matched_fact_count_overall": 2,
-          "matched_fact_count_at_or_before_period": 2,
+          "matched_fact_count_overall": 394,
+          "matched_fact_count_at_or_before_period": 394,
           "resolved_period": 2025,
           "resolved_value": 1524078431.372549,
           "resolved_fact_period": "2023",
