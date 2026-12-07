@@ -56,6 +56,7 @@ __all__ = [
     "uk_reform_validation_failures",
     "uk_reform_validation_payload",
     "uk_reform_validation_simulator",
+    "uk_reformed_copy",
     "write_uk_reform_validation",
 ]
 
@@ -437,24 +438,39 @@ def uk_reform(spec: UKReformSpec, parameters: Any) -> Any:
     )
 
 
+def uk_reformed_copy(simulation: Any, spec: UKReformSpec, parameters: Any) -> Any:
+    """A copy of the built current-law ``simulation`` under ``spec``'s reform.
+
+    The copy has its own tax-benefit system, so ``simulation`` keeps current
+    law; the reform is applied to the copy's parameters, and every value the
+    copy carried over from ``simulation``'s calculations is dropped, so it
+    calculates afresh under the reform. ``parameters`` are current law's.
+    """
+
+    reformed = simulation.clone()
+    reformed.apply_reform(uk_reform(spec, parameters))
+    reformed.drop_computed_arrays()
+    return reformed
+
+
 def uk_reform_validation_simulator(
     dataset: Path, *, specs: Sequence[UKReformSpec] | None = None
 ) -> UKReformSimulate:
     """Simulate ``dataset`` in the pinned policyengine-uk, as users load it.
 
-    Each call builds a simulation of the file, under the reform or under
-    current law, reads the weighted totals for the scored year (every
-    configured measure under current law, the reform's own measure under a
-    reform) and releases the simulation before returning. Each is built
-    where policyengine-uk runs its whole rebalancing loop, as a release is
-    scored.
+    The first call builds one current-law simulation of the file, where
+    policyengine-uk runs its whole rebalancing loop, as a release is scored.
+    Under current law a call reads the weighted totals of every configured
+    measure for the scored year; under a reform it reads the reform's own
+    measure from a copy of that simulation under the reform
+    (:func:`uk_reformed_copy`), and releases the copy before returning.
 
-    Memory and time: policyengine-uk 2.180.0 keeps a full copy of the
-    file's arrays in every current-law simulation, and a reformed
-    simulation also builds its own current-law simulation of the file. So
-    the seven reforms and current law take fifteen loads of the file, and
-    while a reformed simulation is alive about three copies of its arrays
-    are held, one more than release scoring holds.
+    Memory and time: the file is loaded once. policyengine-uk 2.180.0 keeps
+    a full copy of the file's arrays in a current-law simulation, so while a
+    reform is scored the current-law simulation, that copy and the reformed
+    copy are held. A simulation built with the reform would load the file
+    twice more for each reform; the engine tests hold the copy's totals
+    equal to that simulation's.
     """
 
     from policyengine_uk import CountryTaxBenefitSystem, Microsimulation
@@ -468,21 +484,26 @@ def uk_reform_validation_simulator(
     configured = load_uk_reform_specs() if specs is None else tuple(specs)
     measures = sorted({spec.measure for spec in configured})
     current_law = CountryTaxBenefitSystem().parameters
+    built: list[Any] = []
+
+    def current_law_simulation() -> Any:
+        if not built:
+            with uk_whole_rebalancing_years():
+                built.append(Microsimulation(dataset=str(dataset)))
+        return built[0]
+
+    def total(simulation: Any, measure: str) -> float:
+        return float(simulation.calculate(measure, UK_REFORM_VALIDATION_PERIOD).sum())
 
     def simulate(spec: UKReformSpec | None) -> dict[str, float]:
-        reform = None if spec is None else uk_reform(spec, current_law)
-        read = measures if spec is None else (spec.measure,)
-        with uk_whole_rebalancing_years():
-            simulation = Microsimulation(dataset=str(dataset), reform=reform)
+        simulation = current_law_simulation()
+        if spec is None:
+            return {measure: total(simulation, measure) for measure in measures}
+        reformed = uk_reformed_copy(simulation, spec, current_law)
         try:
-            return {
-                measure: float(
-                    simulation.calculate(measure, UK_REFORM_VALIDATION_PERIOD).sum()
-                )
-                for measure in read
-            }
+            return {spec.measure: total(reformed, spec.measure)}
         finally:
-            del simulation
+            del reformed
             gc.collect()
 
     return simulate

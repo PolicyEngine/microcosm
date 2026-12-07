@@ -64,11 +64,12 @@ with `agent-secret get microcosm/uk-gate-signing-key-team maxghenis`, and
    each simulated on the candidate in the pinned policyengine-uk, written to
    `national/reform_validation.json` beside HMRC's figures for 2026-27; run
    again only when that file is missing, incomplete, scored on another
-   candidate or for another release. It simulates current law and then each
-   reform, one after another; policyengine-uk builds its own current-law
-   simulation inside each reformed one, so the step loads the national file
-   fifteen times and holds up to three copies of its arrays at once, one
-   more than scoring
+   candidate or for another release. It loads the national file once, into
+   one current-law simulation, and scores each reform, one after another, on
+   a copy of that simulation with the reform applied and the copied values
+   dropped. policyengine-uk keeps a copy of the file's arrays in a
+   current-law simulation, so while a reform is scored the step holds three
+   copies of them, one more than scoring
 8. certify (before any check runs, the certifier checks the spine's geography
    binding, recomputes its area definition from the three conditioned
    supports the spine read, holds its recorded resource and stage artifact

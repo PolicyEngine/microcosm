@@ -126,8 +126,9 @@ policyengine-uk under current law and under each of HMRC's ready-reckoner
 changes in `uk/hmrc_ready_reckoner_reforms.json`, with each simulated budget
 effect written beside HMRC's figure for 2026-27. The command writes nothing
 unless every configured change has a finite effect, and no difference from
-HMRC's figure refuses the build. It loads the national file fifteen times,
-and holds up to three copies of its arrays at once:
+HMRC's figure refuses the build. It loads the national file once and scores
+each reform on a copy of the current-law simulation, holding up to three
+copies of the file's arrays at once:
 
 ```bash
 uv run --no-sync python tools/validate_uk_reforms.py \
