@@ -544,12 +544,134 @@ _REFORMS = (
 
 def _materialize(builder, monkeypatch, frame, batch_size):
     ledger = _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
-    target_frame, registry, compilation = builder._materialize_target_frame(
-        frame,
-        _TARGETS,
-        maximum_microsim_batch_size=batch_size,
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(
+            frame,
+            _TARGETS,
+            maximum_microsim_batch_size=batch_size,
+        )
     )
-    return target_frame, registry, compilation, ledger
+    return target_frame, target_rows, registry, compilation, ledger
+
+
+def _household_with_target_rows(target_frame, target_rows) -> pd.DataFrame:
+    """The target frame's household table with each target row as a column.
+
+    Each row is laid out over the households, 0.0 where it stores nothing, and
+    replaces any column of its name. Tests read households' computed values
+    from this table; it uses only the rows' own positions and values.
+    """
+
+    household = target_frame.table("household").copy()
+    for name in target_rows.names:
+        positions, values = target_rows.row(name)
+        column = np.zeros(len(household), dtype=np.float64)
+        column[positions] = values
+        household[name] = column
+    return household
+
+
+class _ComputedColumns:
+    """The household columns target compilation computes, as it computes them.
+
+    Target compilation used to write each value it computes into the target
+    frame as a full-length household column, then stored them as target rows
+    only. This records what the base simulation returns for each household
+    batch and what each JCT reform's household income tax is, and puts those
+    columns back together as target compilation built them, so a test can
+    compare the target rows, and what each reader computes from them, with the
+    columns.
+    """
+
+    def __init__(self) -> None:
+        self.batches: list[tuple[np.ndarray, dict[str, np.ndarray]]] = []
+        self.reform_income_tax: dict[str, np.ndarray] = {}
+
+    def columns(self, household_ids) -> dict[str, np.ndarray]:
+        """Each computed column over ``household_ids``, float64, in write order.
+
+        The base simulation's columns come first, each batch's values at its
+        households' positions; then each JCT reform's column, its household
+        income tax less the base simulation's ``income_tax``.
+        """
+
+        household_ids = np.asarray(household_ids)
+        position_of = {
+            household_id: position
+            for position, household_id in enumerate(household_ids.tolist())
+        }
+        columns: dict[str, np.ndarray] = {}
+        for batch_household_ids, batch_columns in self.batches:
+            positions = np.asarray(
+                [position_of[household_id] for household_id in batch_household_ids]
+            )
+            for name, values in batch_columns.items():
+                column = columns.setdefault(
+                    name, np.zeros(len(household_ids), dtype=np.float64)
+                )
+                column[positions] = np.asarray(values, dtype=np.float64)
+        for measure, reform_income_tax in self.reform_income_tax.items():
+            columns[measure] = reform_income_tax - columns["income_tax"]
+        return columns
+
+    def column_target_frame(self, target_frame) -> Frame:
+        """``target_frame`` with the computed columns written into its households.
+
+        This is the target frame target compilation returned when it wrote
+        columns: each column replaces one of its name and the others follow
+        the household inputs in write order.
+        """
+
+        household = target_frame.table("household").copy()
+        for name, values in self.columns(household["household_id"]).items():
+            household[name] = values
+        return Frame(
+            {
+                entity: (
+                    household if entity == "household" else target_frame.table(entity)
+                )
+                for entity in target_frame.entities
+            },
+            target_frame.schema,
+            {
+                entity: target_frame.weights_for(entity)
+                for entity in target_frame.weighted_entities
+            },
+            target_frame.strata,
+        )
+
+
+def _record_computed_columns(builder, monkeypatch) -> _ComputedColumns:
+    """Record every column target compilation computes from here on."""
+
+    recorded = _ComputedColumns()
+    base_columns = builder._base_simulation_household_columns
+    reform_household_income_tax = builder._reform_household_income_tax
+
+    def recording_base_columns(frame, target_specs, **kwargs):
+        columns = base_columns(frame, target_specs, **kwargs)
+        recorded.batches.append(
+            (
+                frame.table("household")["household_id"].to_numpy().tolist(),
+                {name: np.array(values, copy=True) for name, values in columns.items()},
+            )
+        )
+        return columns
+
+    def recording_reform_income_tax(*, reform_spec, **kwargs):
+        values = reform_household_income_tax(reform_spec=reform_spec, **kwargs)
+        recorded.reform_income_tax[reform_spec.measure] = np.array(
+            values, dtype=np.float64, copy=True
+        )
+        return values
+
+    monkeypatch.setattr(
+        builder, "_base_simulation_household_columns", recording_base_columns
+    )
+    monkeypatch.setattr(
+        builder, "_reform_household_income_tax", recording_reform_income_tax
+    )
+    return recorded
 
 
 _AGGREGATE_PROBE_TARGETS = (

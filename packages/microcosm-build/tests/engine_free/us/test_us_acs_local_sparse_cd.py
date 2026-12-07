@@ -210,14 +210,19 @@ def _materialize(module, fixtures, release, monkeypatch, tmp_path, specs, hh_chu
     )
 
 
-def _dense_reference(fixtures, release, specs):
-    """The pre-sparse construction: one float32 household column per target."""
+def _dense_reference(fixtures, release, specs, monkeypatch):
+    """The pre-sparse construction: one float32 household column per target.
+
+    The columns are the ones target compilation computes, recorded as it
+    computes them, not read from its target rows.
+    """
 
     frame = fixtures._nested_frame()
-    target_frame, registry, _ = release._materialize_target_frame(
+    computed = fixtures._record_computed_columns(release, monkeypatch)
+    target_frame, _, registry, _ = release._materialize_target_frame_and_rows(
         frame, tuple(specs), maximum_microsim_batch_size=2
     )
-    households = target_frame.table("household")
+    households = computed.column_target_frame(target_frame).table("household")
     columns = {
         f"m{index:04d}": households[spec.measure].to_numpy(dtype=np.float32)
         for index, spec in enumerate(registry.specs)
@@ -287,7 +292,9 @@ def test_sparse_materialization_equals_the_dense_columns_row_for_row(
     materialized = _materialize(
         module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk
     )
-    dense_frame, dense_targets, dense_specs = _dense_reference(fixtures, release, specs)
+    dense_frame, dense_targets, dense_specs = _dense_reference(
+        fixtures, release, specs, monkeypatch
+    )
     assert [spec.name for spec in materialized.compiled_specs] == [
         spec.name for spec in dense_specs
     ]
@@ -305,6 +312,38 @@ def test_sparse_materialization_equals_the_dense_columns_row_for_row(
     assert check["district_rows"] == 32
     assert check["all_equal"] is True
     assert check["checked_district_rows"] == check["carriers"] >= 6
+
+
+@pytest.mark.parametrize("hh_chunk", [2, 5])
+def test_each_chunk_runs_target_compilation_for_its_target_rows(
+    monkeypatch, tmp_path, hh_chunk
+) -> None:
+    """``materialize_chunked`` runs target compilation once per household
+    chunk, on that chunk's households, and takes the chunk's values from the
+    target rows it returns."""
+
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    fixtures = _load_fixtures()
+    specs = _cd_surface_specs(fixtures)
+    materialize = release._materialize_target_frame_and_rows
+    chunk_household_ids = []
+
+    def recording_materialize(frame, target_specs, **kwargs):
+        chunk_household_ids.append(frame.table("household")["household_id"].tolist())
+        return materialize(frame, target_specs, **kwargs)
+
+    monkeypatch.setattr(
+        release, "_materialize_target_frame_and_rows", recording_materialize
+    )
+    _materialize(module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk)
+
+    household_ids = [1, 2, 3, 4, 5]
+    assert chunk_household_ids == [
+        household_ids[low : low + hh_chunk]
+        for low in range(0, len(household_ids), hh_chunk)
+    ]
 
 
 @requires_pytables
@@ -339,7 +378,9 @@ def test_dense_and_sparse_paths_give_identical_problems_and_weights(
     lean_frame, design, registry, loaded_records, loaded_matrix = (
         module.load_checkpoint_surface(checkpoint, identity)
     )
-    dense_frame, dense_targets, _ = _dense_reference(fixtures, release, specs)
+    dense_frame, dense_targets, _ = _dense_reference(
+        fixtures, release, specs, monkeypatch
+    )
     np.testing.assert_array_equal(design, dense_frame.weights_for("household").values)
 
     sparse_targets = module.cd_surface.calibration_target_set(

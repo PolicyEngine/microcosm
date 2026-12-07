@@ -1285,6 +1285,40 @@ def test_sequential_slice_errors_match_origin_main(
     assert errors[0] == errors[1]
 
 
+@pytest.mark.parametrize("batch_size", [1, None])
+def test_each_household_slice_scores_its_target_rows(monkeypatch, batch_size) -> None:
+    """Every household slice passes the target rows target compilation
+    returned for it to ``score_targets``, one row per scored measure.
+    ``test_sequential_cli_matches_origin_main_household_scoring`` compares the
+    bytes with main's loop, which scores the same values as columns."""
+
+    module = _load_head_to_head_module()
+    _patch_release_seams(module, monkeypatch)
+    frame = _tiny_frame(measure_values=(1.0, 2.0))
+    registry = _tiny_registry()
+    score = module.score_targets
+    stored_rows = []
+
+    def recording_score(target_frame, targets, **kwargs):
+        stored_rows.append(kwargs.get("target_rows"))
+        return score(target_frame, targets, **kwargs)
+
+    monkeypatch.setattr(module, "score_targets", recording_score)
+    module._score_chunk_household_sliced(
+        frame,
+        registry.specs,
+        chunk_loss_weights=np.ones(len(registry.specs)),
+        artifact_name="fixture",
+        chunk_label="chunk 1/1",
+        maximum_microsim_batch_size=batch_size,
+    )
+
+    assert len(stored_rows) == (2 if batch_size == 1 else 1)
+    for rows in stored_rows:
+        assert rows is not None
+        assert set(rows.row_names) == {"m_income", "n_flagged"}
+
+
 def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
     """The shared comparison (microcosm.build.head_to_head) leaves this
     payload, and so the written scorecard, exactly as it was."""

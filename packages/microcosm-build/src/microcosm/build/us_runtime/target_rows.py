@@ -48,6 +48,7 @@ import pandas as pd
 from scipy import sparse
 
 __all__ = [
+    "household_values",
     "ROW_INDEX_DTYPE",
     "ROW_VALUE_DTYPE",
     "TargetRowAssembler",
@@ -578,3 +579,11 @@ def read_target_rows(group) -> TargetRows:
             (data, indices, indptr), shape=(len(names), len(household_ids))
         ),
     )
+
+
+def household_values(
+    rows: TargetRows, measure: str, *, household: pd.DataFrame | None = None
+) -> np.ndarray:
+    """Placeholder until the next commit."""
+
+    return np.zeros(len(rows.household_ids), dtype=np.float64)

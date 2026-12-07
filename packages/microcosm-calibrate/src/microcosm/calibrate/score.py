@@ -61,6 +61,7 @@ def score_targets(
     target_loss_scales: np.ndarray | None = None,
     target_loss_cap: float = 10.0,
     options: Mapping[str, object] | None = None,
+    target_rows: object | None = None,
 ) -> CalibrationResult:
     """Evaluate a target surface under an existing dataset's weights.
 
