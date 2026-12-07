@@ -53,8 +53,10 @@ seconds summed, in the batch band of the run's largest batch.
 A run's sample fraction is its resource plan's ``sample.fraction``; a run
 that records none is full-size (Anthony, 5 December 2026). A sample build
 whose plan does not record its fraction (its run ID carries ``-sample-``) is
-skipped: its figures are not a full build's, and its size is not known. So
-is a smoke run whose plan records a ``household_limit``.
+skipped: a build from before plans recorded samples, whose size is not
+known, or one on a sample receipt of the whole base, which records none but
+is still not a full build. So is a smoke run whose plan records a
+``household_limit``.
 """
 
 from __future__ import annotations
@@ -211,9 +213,15 @@ def _sample_fraction(run_id: str, plan: Mapping[str, Any]) -> tuple[float, str |
     sample = plan.get("sample")
     if sample is None:
         if SAMPLE_RUN_ID_SEGMENT in run_id:
+            # A sample build from before plans recorded samples, or one on a
+            # receipt of the whole base, which records none: neither is a
+            # full build (a sample build calibrates to national and state
+            # targets only, in smaller batches).
             return 1.0, (
                 f"its run ID carries {SAMPLE_RUN_ID_SEGMENT!r}, a sample build's, "
-                "and its resource plan records no sample fraction"
+                "and its resource plan records no sample fraction below 1 (a "
+                "build from before plans recorded samples, or one on a sample "
+                "receipt of the whole base)"
             )
         return 1.0, None
     fraction = _mapping(sample).get("fraction")

@@ -48,7 +48,7 @@ from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from microcosm.build.stage_cost_model import (
@@ -167,35 +167,42 @@ class _Collector:
         self._token = token
 
     def get(self, path: str) -> object:
-        request = Request(
-            f"{self._url}{path}",
-            headers={TOKEN_HEADER: self._token, "Accept": "application/json"},
-        )
+        target = path.split("?")[0]
         opener = build_opener(_NoRedirects)
         try:
+            request = Request(
+                f"{self._url}{path}",
+                headers={TOKEN_HEADER: self._token, "Accept": "application/json"},
+            )
             with opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-                return json.loads(response.read().decode("utf-8"))
+                body = response.read()
         except HTTPError as error:
             raise _RefreshError(
-                f"the collector answered {error.code} ({error.reason}) to GET "
-                f"{path.split('?')[0]}"
+                f"the collector answered {error.code} ({error.reason}) to GET {target}"
             ) from None
         except URLError as error:
             raise _RefreshError(
-                f"the collector could not be reached for GET {path.split('?')[0]}: "
-                f"{error.reason}"
+                f"the collector could not be reached for GET {target}: {error.reason}"
             ) from None
         except (OSError, HTTPException) as error:
             # A connection reset, closed without an answer, or timed out
             # while the answer was read.
             raise _RefreshError(
-                f"the collector's connection failed during GET "
-                f"{path.split('?')[0]}: {type(error).__name__}: {error}"
+                f"the collector's connection failed during GET {target}: "
+                f"{type(error).__name__}: {error}"
             ) from None
         except ValueError as error:
+            # The request could not be built or sent. The error's text can
+            # hold a header's value, the read token's among them, so it is
+            # left out.
             raise _RefreshError(
-                f"the collector's answer to GET {path.split('?')[0]} is not JSON: "
-                f"{error}"
+                f"the request GET {target} could not be sent ({type(error).__name__})"
+            ) from None
+        try:
+            return json.loads(body.decode("utf-8"))
+        except ValueError as error:
+            raise _RefreshError(
+                f"the collector's answer to GET {target} is not JSON: {error}"
             ) from None
 
     def run_ids_since(self, since: datetime | None) -> Iterator[str]:
@@ -234,10 +241,24 @@ def _collector(args: argparse.Namespace) -> _Collector:
             f"give --collector-url or set {URL_VARIABLE} to read the collector, "
             "or pass --run-file"
         )
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise _UsageError(
+            f"the collector's address (--collector-url or {URL_VARIABLE}) starts "
+            "with http:// or https:// and names a host"
+        )
     token = os.environ.get(TOKEN_VARIABLE, "")
     if not token:
         raise _UsageError(
             f"set {TOKEN_VARIABLE} to the collector's read token to read the collector"
+        )
+    if any(character.isspace() or not character.isprintable() for character in token):
+        # Python's HTTP client refuses such a header in a message that holds
+        # its value; the token is never printed.
+        raise _UsageError(
+            f"{TOKEN_VARIABLE} holds white space or a control character, often "
+            "a line break copied with the token; set it to the token alone "
+            "(its value is not printed)"
         )
     return _Collector(url, token)
 

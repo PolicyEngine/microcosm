@@ -1700,6 +1700,8 @@ def test_main_checkpointed_all_dispatches_fresh_process_supervisor(
         checkpoint_dir=tmp_path,
         target_year=2024,
         out=tmp_path / "out",
+        # The parser's default: no household limit.
+        asec_max_households=None,
     )
     calls: list[object] = []
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
@@ -2243,6 +2245,8 @@ def test_direct_named_stage_requires_fixed_python_hash_seed(
             stage="source_construction",
             checkpoint_dir=Path("checkpoints"),
             out=tmp_path / "out",
+            # The parser's default: no household limit.
+            asec_max_households=None,
         ),
     )
     monkeypatch.setattr(
@@ -2666,6 +2670,8 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
                 "puf_h5": tmp_path / "puf.h5",
                 "acs_h5": tmp_path / "acs.h5",
                 "asec_2023_weeks_unemployed_source": (tmp_path / "asecpub23csv.zip"),
+                # The parser's default: no household limit.
+                "asec_max_households": None,
             },
         )(),
     )

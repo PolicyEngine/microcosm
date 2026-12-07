@@ -139,9 +139,12 @@ resource plan:
   finalize and package work on the households materialize drew.
 
 Its readings go into entries of that sample fraction, apart from full-size
-runs. A run whose plan records no sample counts as full-size. A sample build
-from before this change is skipped: its run ID carries `-sample-`, but its plan
-records no fraction.
+runs. A run whose plan records no sample counts as full-size, except a
+sample build, whose run ID carries `-sample-`: one whose plan records no
+fraction below 1 is skipped. That is a sample build from before this change,
+whose size is not known, or one on a receipt of the whole base, which is
+still not a full build (a sample build calibrates to national and state
+targets only, in smaller batches).
 
 A smoke run capped at a number of households records the cap in its plan
 (`household_limit`): the base's `--asec-max-households` and the ACS staging
@@ -220,8 +223,10 @@ Exit codes:
   status is printed), could not be reached, or closed the connection; or a
   run file could not be read. The model is unchanged. The tool never follows
   a redirect, so the read token goes only to the collector's address.
-- 2: no collector address, no read token, or a model file that is not a model.
-  Nothing is requested.
+- 2: no collector address or one that is not `http://` or `https://`, no read
+  token or one holding white space (such as a line break copied with it), or
+  a model file that is not a model. Nothing is requested, and the token is
+  not printed.
 
 ## Reading it from code
 
