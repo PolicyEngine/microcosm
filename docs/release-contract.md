@@ -31,6 +31,14 @@ command, `microcosm-publish-release-build`, refuses a build that fails today's
 C1 (`validate_release_dir`, or its evidence sibling) or that recorded staging
 it never delivered (today's C3, `publication_refusal`). On 2026-11-12 the
 tagged publisher `microcosm-publish-release`, since removed, refused them too.
+Since then the step that finishes a build runs C1's data checks and the C3
+refusals itself and records in the build manifest that it did
+(`microcosm.data.build_checks`); for such a build publication runs C1's upload
+checks only. A build without that record (an older build, or a US
+certification whose final checks refused it after scoring, which keeps its
+manifests) gets all of C1 and the C3 refusals at publication, each C3
+refusal with its override flag (a compatibility recertification, which
+carries its published parent's files, excepted).
 Max decides when the version-1 refusals of C1 to C4 start.
 
 This document replaces `docs/us-uk-release-path.md`, a planning snapshot that
@@ -124,9 +132,9 @@ repository.
 
 | | Contract | Freezes | Enforced today by | Golden fixture |
 | --- | --- | --- | --- | --- |
-| C1 | Release manifest and certification | The release directory's files, both manifests, and a certification that the certifier composes from gate-battery reports | `validate_release_dir` (`microcosm/data/contract.py`), which `prepare_build_folder_release` runs before every build-folder publication; a build of `microcosm-us-2024-evidence` answers to `validate_evidence_release_dir` instead | `v1/c1/` |
+| C1 | Release manifest and certification | The release directory's files, both manifests, and a certification that the certifier composes from gate-battery reports | `validate_release_dir` (`microcosm/data/contract.py`), which `complete_build_checks` (`microcosm/data/build_checks.py`) runs where a build finishes and `prepare_build_folder_release` runs before every build-folder publication, with its upload checks only for a build that recorded its own; a build of `microcosm-us-2024-evidence` answers to `validate_evidence_release_dir` instead | `v1/c1/` |
 | C2 | Loader compatibility | One rule admitting a model and Core version against a release | `microcosm.data.loader` and policyengine.py, separately | none |
-| C3 | Staging telemetry and run outcome | How a build records and delivers its end | `publication_refusal` (`microcosm/data/release.py`), through `_staging_undelivered`, in `microcosm-publish-release-build` | the staging fixtures |
+| C3 | Staging telemetry and run outcome | How a build records and delivers its end | `complete_build_checks` (`microcosm/data/build_checks.py`), through `staging_undelivered`, where a build finishes; `publication_refusal` (`microcosm/data/release.py`) in `microcosm-publish-release-build` for a build that recorded no checks of its own | the staging fixtures |
 | C4 | Logbook | One durable row per terminal build attempt | nothing at publication | none |
 | C5 | Publish and registry | The build-folder layout, `releases.json`, release names and the registry | `microcosm-publish-release-build` (`publish_release_build` and `promote_release_build` in `microcosm.build.release_publication`), `prepare_build_folder_release`, `publishes_to_build_folder`, the emitter's release writer, `parse_releases_record` and `microcosm.data.registry` | `v1/c5/` |
 
@@ -144,6 +152,28 @@ No other command publishes a build. Promotion
 (`microcosm-publish-release-build --promote`, through `promote_release_build`)
 uploads no file and runs no contract: it reads the release and the build that
 the local release manifest names.
+
+The step that finishes a build runs the contract first, data checks included,
+and records in `build_manifest.json` that it did: `complete_build_checks`
+(`microcosm/data/build_checks.py`) writes a `build_checks` object naming the
+build, the command and the override flags it was given. US certification
+(`tools/certify_us_national_build.py`), the US local-area builder's `package`
+stage, the US annual assembler, the UK national and dense assemblers and the
+spec-driven assembler call it. For a build that carries the record,
+`prepare_build_folder_release` passes `data_checks=False`: the contract skips
+the US critical-target fit, the US stored-input evidence check (with the
+two manifests' agreement on the `gate_evidence` and `stored_inputs` blocks it
+reads, and the build manifest's policyengine-us runtime against the built-with
+engine), the US source-coverage checks, and a local-area release's check
+results in `gate_summary.json`. It still checks the required files, both
+manifests and the rest of their agreement, and each file's SHA-256. Every one
+of those data checks is a US or local-area check, so a UK national or BE
+build gets its whole contract at publication either way. A build without the
+record, made before builds recorded their checks or a US certification whose
+final checks refused it after scoring, gets the whole contract at
+publication. A source enrichment, a
+compatibility recertification and a UK dense release run their own contracts
+in full either way.
 
 The validator reads the release's name from the directory. For a release that
 publishes each build into its own folder, the directory carries the release's
@@ -757,20 +787,39 @@ unchanged.
   (`start_bundle_emitter`): `tools/stage_uk_rowwise_candidate.py`,
   `tools/run_uk_cut.py` and `microcosm-publish-release-build`, which hands a
   release build to it.
-- **The publication checks.** `publication_refusal` (`microcosm.data.release`)
-  holds the checks that run before a build's release contract: non-release
-  smoke output, a reform validation that skipped its out-of-sample reforms,
-  and undelivered staging (`_staging_undelivered`).
+- **The build's checks and the publication checks.** `complete_build_checks`
+  (`microcosm.data.build_checks`) runs where a build finishes: it refuses a
+  reform validation that skipped its out-of-sample reforms (and, in US
+  certification, a missing one) and undelivered staging (`staging_undelivered`),
+  each unless the finishing command was given its override flag
+  (`--allow-incomplete-reform-validation`, `--allow-missing-staging`), then runs
+  the release contract and records the overrides in the build manifest's
+  `build_checks` object. A US annual build carries its base build's reform
+  validation and staging record, which the base's checks judged, so its
+  assembler skips those two refusals. `publication_refusal`
+  (`microcosm.data.release`) runs before a build's release contract at
+  publication: it refuses non-release smoke output, and, for a build that
+  records no checks of its own, the same two refusals (a missing reform
+  validation too, for a US national or evidence calibration build, as
+  certification refuses it), each unless `microcosm-publish-release-build`
+  was given its override flag. That covers
+  an older build and a US certification whose final checks refused it after
+  scoring, which keeps its manifests, so neither is scored again. For a build
+  that records its checks, either flag is refused: its overrides are in its
+  `build_checks` record. A compatibility recertification records none but
+  carries its parent's release files, which passed those refusals when the
+  parent was published, so it is not refused for them, and an override is
+  refused for it too.
   `microcosm-publish-release-build` runs it once it has confirmed that the
-  release publishes into build folders. `_staging_undelivered`
+  release publishes into build folders. `staging_undelivered`
   refuses a build whose manifest records staging the build intended but never
   delivered: an empty block, a version-2 record in `local_only` mode or with a
   failed read-back, or an enabled run with no successful upload. It passes a
   disabled record with a non-empty reason as an opt-out. It also passes a
   manifest with no `staging` key, and a US ACS-local build publishes that way.
-  `--allow-missing-staging` overrides the staging check. Neither
-  `prepare_build_folder_release` nor the function `publish_release_build` runs
-  these checks, and promotion (`--promote`) runs none. The Route A candidate in the
+  Neither `prepare_build_folder_release` nor the function
+  `publish_release_build` runs these checks, and promotion (`--promote`) runs
+  none. The Route A candidate in the
   2026-10-15 table carried the version-1 opt-out.
 
 #### Version 1 (planned)
@@ -812,8 +861,9 @@ unchanged.
   `microcosm-publish-release-build` has no C3 or C4 refusal for a derived
   build. Each lane's own validator checks its parent reference. The staging
   gate has no rule for a derived build: it passes the disabled block that a
-  source enrichment or a recertification declares, and it judges an annual
-  build by the `staging` block the assembler copied from its base. Version 1
+  source enrichment or a recertification declares, and no step judges an
+  annual build's `staging` block, which the assembler copied from its base
+  and the base's own checks judged. Version 1
   adds the refusal: a derived build must carry the pinned parent reference and
   its own step's outcome record, and may carry no staging or Logbook record
   that another run wrote.
@@ -849,7 +899,7 @@ unchanged.
   block a release.
 - microcosm#1135 deleted staging version 1 and its re-export from
   `microcosm.build` once the US wrote version 3. The version-1 branch of
-  `_staging_undelivered` stays, so a US build certified before that change
+  `staging_undelivered` stays, so a US build certified before that change
   can still be published. Under the plan the staging dashboard keeps a
   version-1 reader for history; this document has not read the dashboard's
   code.
@@ -957,9 +1007,11 @@ reads nor writes one (microcosm#1794).
   and the US tools print. Before it hands anything to an emitter, the command
   refuses, in this order:
   1. a release directory whose name `publishes_to_build_folder` rejects;
-  2. what `publication_refusal` refuses: non-release smoke output, a reform
-     validation that skipped its out-of-sample reforms, and staging that
-     never arrived (each of the last two with its override flag);
+  2. what `publication_refusal` refuses: non-release smoke output and, for
+     a build that records no checks of its own, a reform validation that
+     skipped its out-of-sample reforms and staging that never arrived, each
+     unless its override flag is given, and either flag for a build whose
+     checks upload does not run;
   3. `HF_HUB_OFFLINE` or `TRANSFORMERS_OFFLINE`, which the emitter would
      inherit (`_refuse_offline`);
   4. `--make-current` on a compatibility recertification

@@ -361,12 +361,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "fcb0cd21ab97af6db8bfa41dbbcbfc72f5d0ceddc7a11d7e686c0cb927d8bf06",
     "early_families": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd",
-    "full_checkpoint": "0ab93ad40288c46d4c60ceba690bd7d55824f29109ad3510bb5638d87567886c",
+    "full_checkpoint": '04034f95c9cece63360867e99fa96c84dcf574e5d0960cb20c18c8d55e20df10',
     "gap_fill_schedule": "1c31f9868f7884347cc19cf1ff65da43f950b9114941a715bab168246db414a7",
     "graph_nodes": "ad903571851542982fe4be283b5cce3260b15467c7b689f56247467df4a061ae",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": "d689ea9009566989699cab222bc1f7cdc5d7f62150f23b92ee36c31c7495321d",
+    "late_resource_semantics": '44c085679790a38ecd9fbd8eba6aec51d8a71631f4c9b73b9b27313434dedeeb',
     "late_schedule": "9f06e7710b13fa858aa73f5ac1af4424bc6bc5bd579e6a9e22933c4281207bbb",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "dbb5314f85727d4734a37b5e2de9d775a3044e362a18d831521460e1d261ac98",
@@ -439,7 +439,7 @@ EXPECTED_HASHES = {
     # does.
     "seed_map": "71d4ec7507e1a97a7b2c57385ca6703dac52d3e256c71b9f3e3cff8245da75fb",
     "seed_protocol": "da0d9065a333caf3aad6a190cd663770d738925fe882c1540521845da18d2643",
-    "source_manifest": "7e308706e9ce6c92432813becbe267731a6bc59b6ccc345c6ca9eb4db7b750d1",
+    "source_manifest": '5b8541202bced6f5860c3c7f9c1526aabb378266ade40e1120fbb0232cadcc56',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936",
 }

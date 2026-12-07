@@ -2,8 +2,13 @@
 
 This derivative packaging step closes the certification/build-record identity
 join, mints the calibration weight bundle, writes the two release manifests,
-copies the certified evidence byte-for-byte, and validates the finished release
-directory before printing its publication and promotion commands.
+copies the certified evidence byte-for-byte, and runs the build checks on the
+finished release directory before printing its publication and promotion
+commands: a run whose progress uploads never reached the staging repository
+is refused unless ``--allow-missing-staging`` says to go on, the release
+contract runs, and the build manifest records that they did, with the
+override if given. Upload still runs the whole contract: the checks it leaves
+to a build that recorded its own are all US or local-area checks.
 
 ``tools/certify_build.py`` runs it on a UK build folder once certification
 has written the folder's ``release_certification.json``, the shared record of
@@ -51,7 +56,8 @@ from microcosm.build.uk_runtime.spi_dependency import (
     uk_spi_public_use_tape_marker_for_stage_names,
 )
 from microcosm.build.uk_runtime.weight_year import uk_weights_are_at_dataset_year
-from microcosm.data.contract import release_artifact_role, validate_release_dir
+from microcosm.data.build_checks import ALLOW_MISSING_STAGING, complete_build_checks
+from microcosm.data.contract import release_artifact_role
 from microcosm.data.release_certification import (
     RELEASE_CERTIFICATION_ARTIFACT_KEY,
     RELEASE_CERTIFICATION_ARTIFACT_KIND,
@@ -656,7 +662,11 @@ def _stage_and_finalize(
             "sha256": _sha256(copy_path),
         }
 
-    validate_release_dir(release_dir)
+    complete_build_checks(
+        release_dir,
+        command="tools/assemble_uk_release_dir.py",
+        allow_missing_staging=args.allow_missing_staging,
+    )
 
     # Only a directory that already validated moves into place, and only into
     # the destinations proven empty before staging began. Both renames stay
@@ -741,6 +751,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=[],
         type=_runtime_version,
         metavar="PACKAGE=VERSION",
+    )
+    parser.add_argument(
+        ALLOW_MISSING_STAGING,
+        action="store_true",
+        help=(
+            "assemble a run whose progress uploads never reached the staging "
+            "repository, which is otherwise refused; build_manifest.json "
+            "records the override"
+        ),
     )
     args = parser.parse_args(argv)
     args.certification_json = args.certification_json or args.candidate_h5.with_suffix(

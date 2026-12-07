@@ -235,8 +235,11 @@ differs from the SHA-256 the manifest records for the national dataset
 candidate certified before signatures were removed (certification schema 2)
 fails this validation and must be built again.
 
-Assembly stages into a private directory, validates there, and atomically
-renames into empty destinations: re-assembling a cut requires removing the
+Assembly stages into a private directory, runs the build checks there
+(`microcosm.data.build_checks`: a run whose progress uploads never reached the
+staging repository is refused unless `--allow-missing-staging` is given, then
+the release contract runs, and the build manifest records that they did, with
+the override if given), and atomically renames into empty destinations: re-assembling a cut requires removing the
 previous `<candidate-dir>/releases/microcosm-uk-2024-25-national/`
 directory and the previously minted calibration NPZ first.
 `tools/certify_build.py` refuses a build whose release directory exists
@@ -258,9 +261,11 @@ uv run microcosm-publish-release-build \
 
 It refuses at once, before it starts an emitter, when `HF_HUB_OFFLINE` or
 `TRANSFORMERS_OFFLINE` is set, since the emitter inherits them and could not
-reach the Hub. It checks the build against the release contract again,
-starts the emitter, and hands nothing over unless the emitter's write-access
-check finds a credential that can write the repository. It then hands every
+reach the Hub. It checks the build against the release contract again
+(the data checks it leaves to a build that recorded its own are all US or
+local-area checks, so a UK national build gets its whole contract), starts
+the emitter, and hands nothing over unless the emitter's write-access check
+finds a credential that can write the repository. It then hands every
 file to the emitter with its role and SHA-256. The emitter writes the build's
 folder and `releases.json` in one commit, listing the build without making
 it current. The command waits for the emitter's answer and prints its

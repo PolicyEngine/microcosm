@@ -502,3 +502,26 @@ def test_an_annual_build_declares_its_dataset_files(
     assert file_name in failures
     expected = "populace_us_2024.h5" if artifact == "microcosm_us_2024" else current
     assert expected in failures
+
+
+def test_an_annual_build_s_record_of_its_own_checks_is_not_an_inherited_claim():
+    """The annual assembler runs the build checks and records them under the
+    annual build (microcosm.data.build_checks), so the record differs from
+    its base build's, or the base has none; it is the annual build's own
+    field, not a claim it carries from its base."""
+    from microcosm.data.annual_projections import inherited_build_claims
+
+    base = {"release": "base", "build": "b1", "dataset": {"sha256": "a" * 64}}
+    annual_record = {
+        "schema_version": 1,
+        "build": "a1",
+        "command": "tools/assemble_us_annual_release_dir.py",
+        "overrides": [],
+    }
+    annual = {**base, "release": "annual", "build": "a1", "build_checks": annual_record}
+    base_record = {**annual_record, "build": "b1", "command": "tools/x.py"}
+
+    assert inherited_build_claims(annual) == inherited_build_claims(base)
+    assert inherited_build_claims(annual) == inherited_build_claims(
+        {**base, "build_checks": base_record}
+    )

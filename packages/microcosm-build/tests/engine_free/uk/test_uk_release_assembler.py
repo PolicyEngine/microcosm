@@ -26,7 +26,7 @@ from microcosm.build.uk_runtime.weight_year import (
     uk_dataset_year_frame,
     uk_weight_projection_factor,
 )
-from microcosm.data.contract import validate_release_dir
+from microcosm.data.contract import ReleaseContractError, validate_release_dir
 from microcosm.data.registry import DEFAULT_VARIANT, REGISTRY
 from microcosm.frame import WeightKind
 from test_support.paths import paths_for
@@ -409,6 +409,14 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
             _ATTEMPT_ID,
         )
         assert not {"build_id", "attempt_id", "cut_tag"} & set(manifest)
+    # The assembler ran the release contract's data checks and recorded that
+    # it did, so upload checks only the files, their digests and the manifests.
+    assert build_manifest["build_checks"] == {
+        "schema_version": 1,
+        "build": _ATTEMPT_ID,
+        "command": "tools/assemble_uk_release_dir.py",
+        "overrides": [],
+    }
     assert release_manifest["built_at"] == build_manifest["created_at"]
     assert release_manifest["built_with_core_package"]["name"] == "policyengine-core"
     assert release_manifest["built_with_model_package"]["name"] == "policyengine-uk"
@@ -593,6 +601,41 @@ def test_assemble_preserves_successful_version_2_delivery(
     assert manifest["staging"] == delivery
 
 
+def test_assemble_refuses_a_build_whose_progress_uploads_never_arrived(
+    assembler_inputs, capsys
+) -> None:
+    """A run whose staging uploads never arrived was never on the staging
+    dashboard: the assembler refuses it, leaving no release, unless told to go
+    on, and records that it was told."""
+    record_path = assembler_inputs["diagnostics"].parent / "build_record.json"
+    record = json.loads(record_path.read_text())
+    record["staging_delivery"] = {
+        "contract_version": 2,
+        "enabled": True,
+        "mode": "local_and_remote",
+        "run_id": "uk-calibration-run",
+        "configured_repository": "policyengine/populace-uk-staging",
+        "upload_attempts": 3,
+        "upload_successes": 0,
+        "read_back": "not_requested",
+        "last_error_code": "UPLOAD_FAILED",
+        "opt_out_reason": None,
+    }
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    driver = _load_driver_module()
+    release_dir = assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID
+
+    with pytest.raises(ReleaseContractError, match="--allow-missing-staging"):
+        driver.main(assembler_inputs["argv"])
+    assert not release_dir.exists()
+    assert not list(assembler_inputs["candidate"].parent.glob("*_calibration.npz"))
+
+    assert driver.main([*assembler_inputs["argv"], "--allow-missing-staging"]) == 0
+    capsys.readouterr()
+    manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert manifest["build_checks"]["overrides"] == ["--allow-missing-staging"]
+
+
 _RELEASE_CONTRACT_C1 = (
     paths_for("microcosm-data").tests / "fixtures" / "release_contract" / "v1" / "c1"
 )
@@ -645,6 +688,12 @@ def test_assembled_release_has_the_release_contract_golden_shape(
 
     for name in ("build_manifest.json", "release_manifest.json"):
         assembled = json.loads((release_dir / name).read_text())
+        if name == "build_manifest.json":
+            # The golden is the manifest writer's output; the record of the
+            # build's own checks is added after the release contract passes.
+            assert assembled.pop("build_checks")["command"] == (
+                "tools/assemble_uk_release_dir.py"
+            )
         golden = json.loads(
             (_RELEASE_CONTRACT_C1 / UK_NATIONAL_RELEASE_ID / name).read_text()
         )
@@ -976,10 +1025,10 @@ def test_assemble_late_failure_leaves_no_partial_release(
 ) -> None:
     driver = _load_driver_module()
 
-    def _explode(_release_dir):
+    def _explode(_release_dir, **_options):
         raise RuntimeError("late validation failure")
 
-    monkeypatch.setattr(driver, "validate_release_dir", _explode)
+    monkeypatch.setattr(driver, "complete_build_checks", _explode)
     with pytest.raises(RuntimeError, match="late validation failure"):
         driver.main(assembler_inputs["argv"])
     out_dir = assembler_inputs["out_dir"]
