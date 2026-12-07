@@ -112,11 +112,15 @@ def _staging_frame(
     persons_per_household: int = 2,
     wide_person_columns: int = 0,
     string_person_columns: int = 0,
+    object_string_tables: bool = False,
 ) -> Frame:
     """A small pooled frame with every column kind the staging frame holds.
 
     Person columns are added one at a time, so pandas keeps them in separate
-    arrays until it writes, as in the real frame.
+    arrays until it writes, as in the real frame. ``object_string_tables`` adds
+    object columns holding only strings and missing values to the SPM unit
+    table, one of them all missing, and an all-missing object column as the
+    tax unit table's only object column.
     """
 
     generator = np.random.default_rng(2_5_3)
@@ -181,6 +185,16 @@ def _staging_frame(
     tables["spm_unit"]["spm_unit_tenure_type"] = np.where(
         np.arange(households) % 5 == 0, None, "RENTER"
     )
+    if object_string_tables:
+        tables["spm_unit"]["spm_unit_tenure_label"] = pd.Series(
+            np.where(np.arange(households) % 3 == 0, None, "OWNER"), dtype=object
+        )
+        tables["spm_unit"]["spm_unit_note"] = pd.Series(
+            [None] * households, dtype=object
+        )
+        tables["tax_unit"]["tax_unit_note"] = pd.Series(
+            [np.nan] * households, dtype=object
+        )
     return Frame(
         tables,
         US_SCHEMA,
@@ -334,6 +348,40 @@ def test_row_range_write_keeps_arrow_and_python_strings_as_pandas_stores_them(
             pd.testing.assert_series_equal(
                 written_column, expected_column, check_exact=True
             )
+
+
+def test_an_all_missing_object_column_is_compared_as_pandas_reads_it_back(
+    tmp_path: Path,
+) -> None:
+    """pandas reads a table's object columns back as strings when every value
+    in them is a string or missing, an all-missing column included, so the
+    value check must read the frame's columns the same way."""
+
+    builder = _load_builder_module()
+    frame = _staging_frame(object_string_tables=True)
+    assert frame.table("spm_unit")["spm_unit_note"].dtype == np.dtype(object)
+    assert frame.table("tax_unit")["tax_unit_note"].dtype == np.dtype(object)
+    written = tmp_path / "staging.h5"
+    expected = tmp_path / "whole-table-staging.h5"
+    _whole_table_write(frame, expected, period=2024)
+    with pd.HDFStore(expected, mode="r") as expected_store:
+        for entity, column in (
+            ("spm_unit", "spm_unit_note"),
+            ("tax_unit", "tax_unit_note"),
+        ):
+            decoded = read_frame_table(expected_store, entity)[column]
+            assert isinstance(decoded.dtype, pd.StringDtype), (entity, column)
+
+    try:
+        builder._write_dataset(frame, written, period=2024)
+    except RuntimeError as refusal:
+        pytest.fail(
+            "The row-range write refused a table that pandas writes and reads "
+            f"back: {refusal}"
+        )
+
+    _assert_same_decoded_file(written, expected)
+    _assert_same_stored_columns(written, expected)
 
 
 def _row_range_requests(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
