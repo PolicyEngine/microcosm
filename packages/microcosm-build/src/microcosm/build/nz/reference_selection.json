@@ -686,17 +686,17 @@
         {
           "name": "stats_nz_census_families_by_type_region__r99__t1",
           "activation_status": "requires_region_99_release_evidence",
-          "reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-r3b supplies Census-family multiplicities, and G8-m2 supplies joint geography but no regional ERP series."
+          "reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series."
         },
         {
           "name": "stats_nz_census_families_by_type_region__r99__t2",
           "activation_status": "requires_region_99_release_evidence",
-          "reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-r3b supplies Census-family multiplicities, and G8-m2 supplies joint geography but no regional ERP series."
+          "reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series."
         },
         {
           "name": "stats_nz_census_families_by_type_region__r99__t3",
           "activation_status": "requires_region_99_release_evidence",
-          "reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-r3b supplies Census-family multiplicities, and G8-m2 supplies joint geography but no regional ERP series."
+          "reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series."
         },
         {
           "name": "stats_nz_census_households_by_tenure_region__r99__owned",

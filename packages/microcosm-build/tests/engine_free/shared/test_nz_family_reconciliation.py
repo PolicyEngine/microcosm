@@ -430,6 +430,7 @@ def test_all_51_family_bindings_use_matching_regions_and_prepared_type_measures(
     household = pd.DataFrame(
         {
             "household_id": range(17),
+            "reference_person_id": range(17),
             "household_region_code": _REGIONS,
             "tenure": [TENURE_DOMAIN[0]] * 17,
         }
@@ -613,5 +614,5 @@ def test_family_receipts_are_byte_deterministic_and_digest_pinned():
     assert len(receipts) == 34
     assert (
         hashlib.sha256(canonical_json(receipts)).hexdigest()
-        == "8a83c526da697a1e47f6c273579792f3cb03c11678c2cb74158d035f7669d43b"
+        == "f39c1f47a3077cb5c7863da8682b5b1737d50a6357564e72cd5e3ccd8ffae77b"
     )

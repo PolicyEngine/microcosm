@@ -1309,14 +1309,29 @@ def prepare_roster_counts(
     return derived
 
 
-def _nullable_roster_identity(value: object) -> tuple[type, object] | None:
+def _float_safe_int_limit(dtype: object) -> int:
+    """Return the exclusive upper bound on exact integer values for a float dtype."""
+    if dtype is not None:
+        itemsize = getattr(dtype, "itemsize", None)
+        if itemsize == 2:
+            return 1 << 11
+        if itemsize == 4:
+            return 1 << 24
+    return 1 << 53
+
+
+def _nullable_roster_identity(
+    value: object, *, float_limit: int = 1 << 53
+) -> tuple[type, object] | None:
     if value is None or pd.isna(value):
         return None
-    if isinstance(value, float) and not isinstance(value, bool):
-        if math.isfinite(value) and value == int(value):
-            return (int, int(value))
+    if isinstance(value, (float, np.floating)) and not isinstance(value, bool):
+        fval = float(value)
+        if math.isfinite(fval) and fval == int(fval) and abs(fval) < float_limit:
+            return (int, int(fval))
         raise ValueError(
-            "Calibration membership identities must be strings or integers."
+            "Calibration membership identities must be strings or exact integers "
+            "within float precision limits."
         )
     return _roster_identity(value)
 
@@ -1325,12 +1340,14 @@ def _resolve_census_pointer_col(
     member_table: pd.DataFrame,
     members: str,
     col_name: str,
-    person_index: Mapping[tuple[str, int | str], int],
+    person_index: Mapping[tuple[type, object], int],
     hh_of: np.ndarray,
 ) -> np.ndarray:
+    series = member_table[col_name]
+    float_limit = _float_safe_int_limit(series.dtype)
     arr = np.full(len(hh_of), -1, dtype=np.int64)
-    for i, raw_ptr in enumerate(member_table[col_name].tolist()):
-        key = _nullable_roster_identity(raw_ptr)
+    for i, raw_ptr in enumerate(series.tolist()):
+        key = _nullable_roster_identity(raw_ptr, float_limit=float_limit)
         if key is None:
             continue
         if key not in person_index:
@@ -1350,6 +1367,33 @@ def _resolve_census_pointer_col(
     return arr
 
 
+def _resolve_reference_person_col(
+    group_table: pd.DataFrame,
+    entity: str,
+    col_name: str,
+    person_index: Mapping[tuple[type, object], int],
+    hh_of: np.ndarray,
+) -> np.ndarray:
+    series = group_table[col_name]
+    float_limit = _float_safe_int_limit(series.dtype)
+    arr = np.full(len(group_table), -1, dtype=np.int64)
+    for g_idx, raw_ptr in enumerate(series.tolist()):
+        key = _nullable_roster_identity(raw_ptr, float_limit=float_limit)
+        if key is None:
+            continue
+        if key not in person_index:
+            raise ValueError(
+                f"Calibration census family pointer {entity}.{col_name} dangles."
+            )
+        target = person_index[key]
+        if hh_of[target] != g_idx:
+            raise ValueError(
+                f"Calibration census family pointer {entity}.{col_name} crosses households."
+            )
+        arr[g_idx] = target
+    return arr
+
+
 def prepare_census_family_counts(
     tables: dict[str, pd.DataFrame], entries: object, required: Mapping[str, object]
 ) -> dict[str, set[str]]:
@@ -1364,6 +1408,14 @@ def prepare_census_family_counts(
     - Type 3 (One Parent With Child(ren)): an unpartnered person with one or
       more qualifying co-resident children who have neither a co-resident
       partner nor a co-resident child of their own.
+
+    When ``assigned_parent_max_age``, ``age``, and ``reference_person_id`` are
+    declared, applies Stats NZ Census 2023 Step 2e (Modified Matrix) parent-role
+    assignment for children below ``assigned_parent_max_age`` (15 in Census
+    2023) who have no co-resident parent, partner, or child of their own: each
+    such child is assigned to the household reference person's nucleus (or the
+    oldest member at or above ``assigned_parent_max_age`` when the reference
+    person is below that age).
 
     A household may contain zero, one, or multiple family nuclei; outputs are
     non-negative integer multiplicities aligned to the group entity table.
@@ -1383,8 +1435,27 @@ def prepare_census_family_counts(
         parent_1_col = entry.get("parent_1_id")
         parent_2_col = entry.get("parent_2_id")
         split_parents = entry.get("split_parents", "refuse")
+        age_col = entry.get("age")
+        ref_person_col = entry.get("reference_person_id")
+        assigned_parent_max_age = entry.get("assigned_parent_max_age")
         outputs = entry.get("outputs")
         representation = entry.get("representation")
+
+        has_assigned_parent = any(
+            x is not None for x in (age_col, ref_person_col, assigned_parent_max_age)
+        )
+        if has_assigned_parent and (
+            age_col not in required.get(members, ())
+            or ref_person_col not in required.get(entity, ())
+            or isinstance(assigned_parent_max_age, bool)
+            or not isinstance(assigned_parent_max_age, int)
+            or assigned_parent_max_age <= 0
+        ):
+            raise ValueError(
+                "Calibration census_family_counts assigned-parent configuration needs "
+                "declared person age, household reference_person_id, and positive integer "
+                "assigned_parent_max_age."
+            )
 
         if (
             entity not in required
@@ -1462,12 +1533,21 @@ def prepare_census_family_counts(
             tables[members], members, parent_2_col, person_index, hh_of
         )
 
-        # Verify strict partner reciprocity and distinct parent pointers.
+        # Verify canonical relationship invariants: partner reciprocity,
+        # partner-cannot-be-parent, parent order, and distinct parent pointers.
         for i in range(n_people):
             p = partner_row[i]
             if p >= 0 and partner_row[p] != i:
                 raise ValueError(
                     f"Calibration census family pointer {members}.{partner_col} is not reciprocal."
+                )
+            if p >= 0 and (parent_1_row[i] == p or parent_2_row[i] == p):
+                raise ValueError(
+                    "Calibration census family partner cannot also be a person's parent."
+                )
+            if parent_2_row[i] >= 0 and parent_1_row[i] < 0:
+                raise ValueError(
+                    "Calibration census family parent_2 is set while parent_1 is null."
                 )
             if parent_1_row[i] >= 0 and parent_1_row[i] == parent_2_row[i]:
                 raise ValueError(
@@ -1520,6 +1600,7 @@ def prepare_census_family_counts(
         # Attach every qualifying child (co-resident parent, no co-resident partner,
         # no co-resident child of their own) to their parent's family nucleus.
         nucleus_children = np.zeros(n_people, dtype=np.int64)
+        child_nucleus_of = np.full(n_people, -1, dtype=np.int64)
         for i in range(n_people):
             p1, p2 = int(parent_1_row[i]), int(parent_2_row[i])
             if p1 < 0 and p2 < 0:
@@ -1528,19 +1609,61 @@ def prepare_census_family_counts(
                 continue
             if p1 >= 0 and p2 >= 0:
                 h1, h2 = int(nucleus_head[p1]), int(nucleus_head[p2])
-                if h1 != h2:
-                    if split_parents == "refuse":
-                        raise ValueError(
-                            "Calibration census family classifier found a child with "
-                            "co-resident parents in different family nuclei."
-                        )
-                    nucleus_children[h1] += 1
-                else:
-                    nucleus_children[h1] += 1
+                if h1 != h2 and split_parents == "refuse":
+                    raise ValueError(
+                        "Calibration census family classifier found a child with "
+                        "co-resident parents in different family nuclei."
+                    )
+                target_head = h1
             elif p1 >= 0:
-                nucleus_children[int(nucleus_head[p1])] += 1
+                target_head = int(nucleus_head[p1])
             else:
-                nucleus_children[int(nucleus_head[p2])] += 1
+                target_head = int(nucleus_head[p2])
+            nucleus_children[target_head] += 1
+            child_nucleus_of[i] = target_head
+
+        # Stats NZ Census 2023 Step 2e (Modified Matrix): assign parentless
+        # unpartnered children below `assigned_parent_max_age` to the household
+        # reference person's nucleus (or oldest member >= threshold if the
+        # reference person is younger than the threshold).
+        if has_assigned_parent:
+            ref_person_row = _resolve_reference_person_col(
+                tables[entity], entity, ref_person_col, person_index, hh_of
+            )
+            ages_arr = np.asarray(tables[members][age_col], dtype=np.float64)
+            if not np.all(np.isfinite(ages_arr)) or np.any(ages_arr < 0):
+                raise ValueError(
+                    f"Calibration census family column {members}.{age_col} must be finite and non-negative."
+                )
+            oldest_eligible_by_hh = np.full(n_groups, -1, dtype=np.int64)
+            oldest_age_by_hh = np.full(n_groups, -1.0, dtype=np.float64)
+            for i in range(n_people):
+                if ages_arr[i] >= assigned_parent_max_age:
+                    g_idx = int(hh_of[i])
+                    if ages_arr[i] > oldest_age_by_hh[g_idx]:
+                        oldest_age_by_hh[g_idx] = ages_arr[i]
+                        oldest_eligible_by_hh[g_idx] = i
+
+            for i in range(n_people):
+                if (
+                    parent_1_row[i] >= 0
+                    or parent_2_row[i] >= 0
+                    or partner_row[i] >= 0
+                    or is_parent[i]
+                    or ages_arr[i] >= assigned_parent_max_age
+                ):
+                    continue
+                g_idx = int(hh_of[i])
+                caregiver = int(ref_person_row[g_idx])
+                if caregiver < 0 or ages_arr[caregiver] < assigned_parent_max_age:
+                    caregiver = int(oldest_eligible_by_hh[g_idx])
+                if caregiver < 0:
+                    continue
+                if child_nucleus_of[caregiver] >= 0:
+                    target_head = int(child_nucleus_of[caregiver])
+                else:
+                    target_head = int(nucleus_head[caregiver])
+                nucleus_children[target_head] += 1
 
         # Count family nuclei per household by Stats NZ type 1 / 2 / 3.
         t1 = np.zeros(n_groups, dtype=np.int64)

@@ -663,6 +663,8 @@ def test_prepare_census_family_counts_covers_all_stats_nz_nucleus_topologies():
         ("orphan_member", "orphan"),
         ("duplicate_person", "duplicate"),
         ("bad_split_policy", "split_parents"),
+        ("partner_is_parent", "partner cannot also be"),
+        ("parent_2_without_parent_1", "parent_2 is set while parent_1 is null"),
     ],
 )
 def test_prepare_census_family_counts_refuses_invalid_rosters_and_declarations(
@@ -702,9 +704,117 @@ def test_prepare_census_family_counts_refuses_invalid_rosters_and_declarations(
         person.loc[1, "person_id"] = 1
     elif defect == "bad_split_policy":
         entry["split_parents"] = "guess"
+    elif defect == "partner_is_parent":
+        person.loc[0, "partner_person_id"] = 2
+        person.loc[1, "partner_person_id"] = 1
+        person.loc[1, "parent_1_person_id"] = 1
+    elif defect == "parent_2_without_parent_1":
+        person.loc[1, "parent_2_person_id"] = 1
     with pytest.raises(ValueError, match=message):
         prepare_census_family_counts(
             {"household": household, "person": person},
             [entry],
+            _census_family_required(),
+        )
+
+
+def test_prepare_census_family_counts_step_2e_assigned_parent_role():
+    # hh 1: 60yo lone grandparent (ref) + 10yo parentless grandchild -> (0, 0, 1)
+    # hh 2: partnered grandparents (60, 58, ref=3) + 10yo parentless grandchild -> (0, 1, 0)
+    # hh 3: 40yo parent + 16yo child (ref=7) + 10yo parentless child -> joins 40yo's nucleus -> (0, 0, 1)
+    # hh 4: two 10yo children with no person >= 15 -> (0, 0, 0)
+    # hh 5: 30yo adult (ref) + 15yo unrelated teen (at threshold, not < 15) -> (0, 0, 0)
+    household = pd.DataFrame(
+        {
+            "household_id": [1, 2, 3, 4, 5],
+            "reference_person_id": [1, 3, 7, 9, 11],
+        }
+    )
+    person = pd.DataFrame(
+        {
+            "person_id": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            "person_household_id": [1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5],
+            "age": [60, 10, 60, 58, 10, 40, 16, 10, 10, 8, 30, 15],
+            "partner_person_id": pd.array(
+                [
+                    pd.NA,
+                    pd.NA,
+                    4,
+                    3,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                ],
+                dtype="Int64",
+            ),
+            "parent_1_person_id": pd.array(
+                [
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    6,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                    pd.NA,
+                ],
+                dtype="Int64",
+            ),
+            "parent_2_person_id": pd.array([pd.NA] * 12, dtype="Int64"),
+        }
+    )
+    entry = _census_family_entry("parent_1")
+    entry["age"] = "age"
+    entry["reference_person_id"] = "reference_person_id"
+    entry["assigned_parent_max_age"] = 15
+    req = _census_family_required()
+    req["person"] = {*req["person"], "age"}
+    req["household"] = {*req["household"], "reference_person_id"}
+    tables = {"household": household, "person": person}
+    prepare_census_family_counts(tables, [entry], req)
+    assert tables["household"]["census_families_type_1"].tolist() == [0, 0, 0, 0, 0]
+    assert tables["household"]["census_families_type_2"].tolist() == [0, 1, 0, 0, 0]
+    assert tables["household"]["census_families_type_3"].tolist() == [1, 0, 1, 0, 0]
+
+
+def test_prepare_census_family_counts_rejects_imprecise_float_pointers_above_2_53():
+    m = 1 << 53
+    household = pd.DataFrame({"household_id": [1]})
+    # Exact Int64 storage preserves m vs m+1 -> couple (m, 3) + one-parent (m+1, 4) = (1, 0, 1).
+    person_exact = pd.DataFrame(
+        {
+            "person_id": pd.array([m, m + 1, 3, 4], dtype="int64"),
+            "person_household_id": [1, 1, 1, 1],
+            "partner_person_id": pd.array([3, pd.NA, m, pd.NA], dtype="Int64"),
+            "parent_1_person_id": pd.array([pd.NA, pd.NA, pd.NA, m + 1], dtype="Int64"),
+            "parent_2_person_id": pd.array([pd.NA, pd.NA, pd.NA, pd.NA], dtype="Int64"),
+        }
+    )
+    tables_exact = {"household": household.copy(), "person": person_exact}
+    prepare_census_family_counts(
+        tables_exact, [_census_family_entry("parent_1")], _census_family_required()
+    )
+    assert (
+        tables_exact["household"]["census_families_type_1"].iloc[0],
+        tables_exact["household"]["census_families_type_2"].iloc[0],
+        tables_exact["household"]["census_families_type_3"].iloc[0],
+    ) == (1, 0, 1)
+
+    # Float64 pointer storage rounds m+1 to m and must be refused rather than misattaching.
+    person_float = person_exact.copy()
+    person_float["parent_1_person_id"] = [np.nan, np.nan, np.nan, float(m + 1)]
+    with pytest.raises(ValueError, match="precision"):
+        prepare_census_family_counts(
+            {"household": household.copy(), "person": person_float},
+            [_census_family_entry("parent_1")],
             _census_family_required(),
         )

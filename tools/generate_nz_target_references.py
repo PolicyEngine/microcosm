@@ -470,7 +470,12 @@ def calibration_bindings():
                 "parent_1_person_id",
                 "parent_2_person_id",
             ],
-            "household": ["household_region_code", "tenure", "household_id"],
+            "household": [
+                "household_region_code",
+                "tenure",
+                "household_id",
+                "reference_person_id",
+            ],
         },
         "roster_counts": [
             {
@@ -493,6 +498,9 @@ def calibration_bindings():
                 "partner_id": "partner_person_id",
                 "parent_1_id": "parent_1_person_id",
                 "parent_2_id": "parent_2_person_id",
+                "age": "age",
+                "reference_person_id": "reference_person_id",
+                "assigned_parent_max_age": 15,
                 "split_parents": "parent_1",
                 "outputs": {
                     "1": "census_families_type_1",
@@ -502,7 +510,10 @@ def calibration_bindings():
                 "representation": (
                     "Stats NZ Statistical Standard for Families (Census 2023): "
                     "type 1 couple without children, type 2 couple with child(ren), "
-                    "type 3 one parent with child(ren); youngest-generation rule."
+                    "type 3 one parent with child(ren); youngest-generation rule; "
+                    "Step 2e parent-role assignment for parentless children under 15 "
+                    "approximated via household.reference_person_id (oldest member >= 15 "
+                    "fallback when reference person is under 15)."
                 ),
             }
         ],
@@ -518,6 +529,7 @@ def calibration_bindings():
             },
             "household": {
                 "household_id": {"kind": "identity"},
+                "reference_person_id": {"kind": "nullable_identity"},
                 "household_region_code": {"values": regions},
                 "tenure": {"values": list(TENURE_DOMAIN)},
             },
@@ -2004,7 +2016,11 @@ def _family_receipts(inventory, erp, declaration):
                     else "regional ERP growth",
                     "T": {code: _rational(final[key]) for code, key in keys.items()},
                     "final_closure": _rational(published_total * ratio),
-                    "activation": "parked and exempt: G8-r3b",
+                    "activation": (
+                        "exempt: requires_region_99_release_evidence (G8-w4)"
+                        if region == "99"
+                        else "active: G8-r3b"
+                    ),
                 }
             )
     check = declaration["numerical_check"]

@@ -13116,7 +13116,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -13346,7 +13346,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -13576,7 +13576,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -13806,7 +13806,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -14036,7 +14036,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 5, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region Census household size 5, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -14266,7 +14266,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 6, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region Census household size 6, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -14496,7 +14496,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 7, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region Census household size 7, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -14726,7 +14726,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 8, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region Census household size 8, ERP-density bridge to June 2025; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -33236,7 +33236,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region households: Owned including family trust, June 2025 ERP-density bridge; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region households: Owned including family trust, June 2025 ERP-density bridge; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -33366,7 +33366,7 @@
                 "census_residual_allocation": "mar"
               },
               "notes": "d1886 modelling convention: missing at random proportional size and tenure allocation. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region households: Not owned, June 2025 ERP-density bridge; d1886 profile-resolved allocation (mar)"
+              "target_label": "Manawatū-Whanganui Region households: Not owned, June 2025 ERP-density bridge; d1886 profile-resolved allocation (mar)"
             },
             {
               "reference_names": [
@@ -48478,7 +48478,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -48702,7 +48702,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -48926,7 +48926,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -49150,7 +49150,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -49374,7 +49374,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 5, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region Census household size 5, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -49598,7 +49598,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 6, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region Census household size 6, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -49822,7 +49822,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 7, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region Census household size 7, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -50046,7 +50046,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region Census household size 8, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region Census household size 8, ERP-density bridge to June 2025; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -68124,7 +68124,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region households: Owned including family trust, June 2025 ERP-density bridge; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region households: Owned including family trust, June 2025 ERP-density bridge; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -68254,7 +68254,7 @@
                 "census_residual_allocation": "small_households"
               },
               "notes": "d1886 modelling convention: size residual only to one- and two-person households; tenure remains proportional. Computed regional residuals and fractional targets; allocation precedes one B2 ERP bridge.",
-              "target_label": "Manawat\u016b-Whanganui Region households: Not owned, June 2025 ERP-density bridge; d1886 profile-resolved allocation (small_households)"
+              "target_label": "Manawatū-Whanganui Region households: Not owned, June 2025 ERP-density bridge; d1886 profile-resolved allocation (small_households)"
             },
             {
               "reference_names": [
@@ -73639,7 +73639,7 @@
                 "family_discrepancy": "central"
               },
               "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
-              "target_label": "Manawat\u016b-Whanganui Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation (central)"
+              "target_label": "Manawatū-Whanganui Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation (central)"
             },
             {
               "reference_names": [
@@ -73777,7 +73777,7 @@
                 "family_discrepancy": "central"
               },
               "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
-              "target_label": "Manawat\u016b-Whanganui Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation (central)"
+              "target_label": "Manawatū-Whanganui Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation (central)"
             },
             {
               "reference_names": [
@@ -73915,7 +73915,7 @@
                 "family_discrepancy": "central"
               },
               "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
-              "target_label": "Manawat\u016b-Whanganui Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation (central)"
+              "target_label": "Manawatū-Whanganui Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation (central)"
             },
             {
               "reference_names": [
@@ -77364,7 +77364,7 @@
                 "allocation_ruling": "d1932",
                 "family_discrepancy": "central"
               },
-              "notes": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
+              "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
               "target_label": "Area Outside Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation (national-growth proxy) (central)"
             },
             {
@@ -77502,7 +77502,7 @@
                 "allocation_ruling": "d1932",
                 "family_discrepancy": "central"
               },
-              "notes": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
+              "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
               "target_label": "Area Outside Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation (national-growth proxy) (central)"
             },
             {
@@ -77640,7 +77640,7 @@
                 "allocation_ruling": "d1932",
                 "family_discrepancy": "central"
               },
-              "notes": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
+              "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
               "target_label": "Area Outside Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation (national-growth proxy) (central)"
             }
           ]
@@ -80747,7 +80747,7 @@
                 "family_discrepancy": "family_discrepancy_positive_to_type3"
               },
               "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
-              "target_label": "Manawat\u016b-Whanganui Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation (family_discrepancy_positive_to_type3)"
+              "target_label": "Manawatū-Whanganui Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation (family_discrepancy_positive_to_type3)"
             },
             {
               "reference_names": [
@@ -80888,7 +80888,7 @@
                 "family_discrepancy": "family_discrepancy_positive_to_type3"
               },
               "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
-              "target_label": "Manawat\u016b-Whanganui Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation (family_discrepancy_positive_to_type3)"
+              "target_label": "Manawatū-Whanganui Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation (family_discrepancy_positive_to_type3)"
             },
             {
               "reference_names": [
@@ -81029,7 +81029,7 @@
                 "family_discrepancy": "family_discrepancy_positive_to_type3"
               },
               "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
-              "target_label": "Manawat\u016b-Whanganui Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation (family_discrepancy_positive_to_type3)"
+              "target_label": "Manawatū-Whanganui Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation (family_discrepancy_positive_to_type3)"
             },
             {
               "reference_names": [
@@ -84553,7 +84553,7 @@
                 "allocation_ruling": "d1932",
                 "family_discrepancy": "family_discrepancy_positive_to_type3"
               },
-              "notes": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
+              "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
               "target_label": "Area Outside Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation (national-growth proxy) (family_discrepancy_positive_to_type3)"
             },
             {
@@ -84694,7 +84694,7 @@
                 "allocation_ruling": "d1932",
                 "family_discrepancy": "family_discrepancy_positive_to_type3"
               },
-              "notes": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
+              "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
               "target_label": "Area Outside Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation (national-growth proxy) (family_discrepancy_positive_to_type3)"
             },
             {
@@ -84835,7 +84835,7 @@
                 "allocation_ruling": "d1932",
                 "family_discrepancy": "family_discrepancy_positive_to_type3"
               },
-              "notes": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
+              "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation. Census family-type counts in each region are scaled to that region's published family total. The published type counts and family totals are independently rounded to base 3, so their sums need not agree; the observed regional gaps are at most 3 families, and the scaling is a modelling adjustment for that rounding noise, not an observed category (Max ruling d1932). Region 99 has +3 families (2.0% of its published family total; 2.04% of its stated type leaves), admitted through the absolute bound.",
               "target_label": "Area Outside Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation (national-growth proxy) (family_discrepancy_positive_to_type3)"
             }
           ]

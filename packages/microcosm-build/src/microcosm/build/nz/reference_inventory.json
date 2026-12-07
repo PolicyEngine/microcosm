@@ -1057,7 +1057,7 @@
       "published_national_leaf_sum": 1294503.0,
       "deficit": 0.0,
       "handling": "Preserve published leaves and totals as diagnostics. Apply the declared d1932 signed reconciliation to each regional family total before one ERP bridge; this is a disclosed modelling adjustment, not an observed category.",
-      "activation": "parked: G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "activation": "parked: G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "regional_type_sums": {
         "1": 537489,
         "2": 543477,
@@ -13557,7 +13557,7 @@
     "geography_vintage": "unstated",
     "basis": "2023-03-07 Census family counts, reconciled before one 2025-06-30 / 2023-06-30 ERP bridge; no further projection to TY2026-27",
     "region_99_proxy": "Region 99 remains separate; no regional ERP series exists, so its bridge uses the national ERP pair 5,324,700 / 5,200,000 exactly once.",
-    "activation": "Parked and exempt until the Census family multiplicity classifier exists (G8-r3b). Reconciliation and sensitivity do not activate references.",
+    "activation": "G8-r3b activates the 48 mainland regional family-type targets via family_discrepancy profile resolution (census_families_type_1/2/3); region 99 remains exempt under requires_region_99_release_evidence pending G8-w4.",
     "numerical_check": {
       "absolute_tolerance": "0.000001",
       "type_order": [
@@ -13779,7 +13779,7 @@
         "numerator": 97294191,
         "denominator": 1985
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "01",
@@ -13981,7 +13981,7 @@
         "numerator": 97294191,
         "denominator": 1985
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "02",
@@ -14183,7 +14183,7 @@
         "numerator": 484286340,
         "denominator": 1097
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "02",
@@ -14383,7 +14383,7 @@
         "numerator": 484286340,
         "denominator": 1097
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "03",
@@ -14585,7 +14585,7 @@
         "numerator": 2512764,
         "denominator": 19
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "03",
@@ -14787,7 +14787,7 @@
         "numerator": 2512764,
         "denominator": 19
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "04",
@@ -14989,7 +14989,7 @@
         "numerator": 961001,
         "denominator": 11
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "04",
@@ -15191,7 +15191,7 @@
         "numerator": 961001,
         "denominator": 11
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "05",
@@ -15393,7 +15393,7 @@
         "numerator": 6459966,
         "denominator": 523
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "05",
@@ -15593,7 +15593,7 @@
         "numerator": 6459966,
         "denominator": 523
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "06",
@@ -15795,7 +15795,7 @@
         "numerator": 78120981,
         "denominator": 1790
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "06",
@@ -15997,7 +15997,7 @@
         "numerator": 78120981,
         "denominator": 1790
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "07",
@@ -16199,7 +16199,7 @@
         "numerator": 43706529,
         "denominator": 1294
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "07",
@@ -16401,7 +16401,7 @@
         "numerator": 43706529,
         "denominator": 1294
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "08",
@@ -16603,7 +16603,7 @@
         "numerator": 84075750,
         "denominator": 1289
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "08",
@@ -16803,7 +16803,7 @@
         "numerator": 84075750,
         "denominator": 1289
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "09",
@@ -17005,7 +17005,7 @@
         "numerator": 370894953,
         "denominator": 2690
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "09",
@@ -17207,7 +17207,7 @@
         "numerator": 370894953,
         "denominator": 2690
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "12",
@@ -17409,7 +17409,7 @@
         "numerator": 985133,
         "denominator": 113
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "12",
@@ -17611,7 +17611,7 @@
         "numerator": 985133,
         "denominator": 113
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "13",
@@ -17813,7 +17813,7 @@
         "numerator": 35807187,
         "denominator": 199
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "13",
@@ -18013,7 +18013,7 @@
         "numerator": 35807187,
         "denominator": 199
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "14",
@@ -18215,7 +18215,7 @@
         "numerator": 22211172,
         "denominator": 355
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "14",
@@ -18417,7 +18417,7 @@
         "numerator": 22211172,
         "denominator": 355
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "15",
@@ -18619,7 +18619,7 @@
         "numerator": 27943872,
         "denominator": 1027
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "15",
@@ -18821,7 +18821,7 @@
         "numerator": 27943872,
         "denominator": 1027
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "16",
@@ -19023,7 +19023,7 @@
         "numerator": 3172304,
         "denominator": 197
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "16",
@@ -19225,7 +19225,7 @@
         "numerator": 3172304,
         "denominator": 197
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "17",
@@ -19427,7 +19427,7 @@
         "numerator": 14097,
         "denominator": 1
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "17",
@@ -19629,7 +19629,7 @@
         "numerator": 14097,
         "denominator": 1
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "18",
@@ -19831,7 +19831,7 @@
         "numerator": 13665,
         "denominator": 1
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "18",
@@ -20033,7 +20033,7 @@
         "numerator": 13665,
         "denominator": 1
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "99",
@@ -20234,7 +20234,7 @@
         "numerator": 159741,
         "denominator": 1040
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "exempt: requires_region_99_release_evidence (G8-w4)"
     },
     {
       "geography_id": "99",
@@ -20433,7 +20433,7 @@
         "numerator": 159741,
         "denominator": 1040
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "exempt: requires_region_99_release_evidence (G8-w4)"
     }
   ],
   "family_reconciliation_totals": {

@@ -14,7 +14,8 @@
     "household": [
       "household_region_code",
       "tenure",
-      "household_id"
+      "household_id",
+      "reference_person_id"
     ]
   },
   "roster_counts": [
@@ -28,6 +29,28 @@
       "representation": "Model roster represents usual-resident household membership."
     }
   ],
+  "census_family_counts": [
+    {
+      "entity": "household",
+      "member_entity": "person",
+      "entity_id": "household_id",
+      "member_id": "person_id",
+      "membership": "person_household_id",
+      "partner_id": "partner_person_id",
+      "parent_1_id": "parent_1_person_id",
+      "parent_2_id": "parent_2_person_id",
+      "age": "age",
+      "reference_person_id": "reference_person_id",
+      "assigned_parent_max_age": 15,
+      "split_parents": "parent_1",
+      "outputs": {
+        "1": "census_families_type_1",
+        "2": "census_families_type_2",
+        "3": "census_families_type_3"
+      },
+      "representation": "Stats NZ Statistical Standard for Families (Census 2023): type 1 couple without children, type 2 couple with child(ren), type 3 one parent with child(ren); youngest-generation rule; Step 2e parent-role assignment for parentless children under 15 approximated via household.reference_person_id (oldest member >= 15 fallback when reference person is under 15)."
+    }
+  ],
   "input_domains": {
     "person": {
       "person_id": {
@@ -35,6 +58,15 @@
       },
       "person_household_id": {
         "kind": "identity"
+      },
+      "partner_person_id": {
+        "kind": "nullable_identity"
+      },
+      "parent_1_person_id": {
+        "kind": "nullable_identity"
+      },
+      "parent_2_person_id": {
+        "kind": "nullable_identity"
       },
       "age": {
         "kind": "nonnegative_integer"
@@ -59,20 +91,14 @@
           "18",
           "99"
         ]
-      },
-      "partner_person_id": {
-        "kind": "nullable_identity"
-      },
-      "parent_1_person_id": {
-        "kind": "nullable_identity"
-      },
-      "parent_2_person_id": {
-        "kind": "nullable_identity"
       }
     },
     "household": {
       "household_id": {
         "kind": "identity"
+      },
+      "reference_person_id": {
+        "kind": "nullable_identity"
       },
       "household_region_code": {
         "values": [
@@ -4603,25 +4629,6 @@
   "region_99_support": {
     "calibration": "national-growth proxy",
     "geography": "99 remains separate from every region and from TA 999",
-    "support": "G8-m2 supplies region-99 geography support (#1393, main 4e31e42e). No ERP series exists for region 99 or TA 999. G8-r3b supplies Census-family multiplicities; region 99 family rows remain exempt under requires_region_99_release_evidence pending G8-w4."
-  },
-  "census_family_counts": [
-    {
-      "entity": "household",
-      "member_entity": "person",
-      "entity_id": "household_id",
-      "member_id": "person_id",
-      "membership": "person_household_id",
-      "partner_id": "partner_person_id",
-      "parent_1_id": "parent_1_person_id",
-      "parent_2_id": "parent_2_person_id",
-      "split_parents": "parent_1",
-      "outputs": {
-        "1": "census_families_type_1",
-        "2": "census_families_type_2",
-        "3": "census_families_type_3"
-      },
-      "representation": "Stats NZ Statistical Standard for Families (Census 2023): household multiplicities of type 1 (couple without children), type 2 (couple with child(ren)), and type 3 (one parent with child(ren)) nuclei built from co-resident partner and parent concept pointers."
-    }
-  ]
+    "support": "G8-m2 supplies region-99 geography support (#1393, main 4e31e42e). No ERP series exists for region 99 or TA 999. G8-r3b supplies Census-family multiplicities (mainland active; region 99 exempt under G8-w4)."
+  }
 }

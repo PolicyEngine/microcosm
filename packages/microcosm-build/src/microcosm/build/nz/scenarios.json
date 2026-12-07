@@ -5919,7 +5919,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -6098,7 +6099,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -10595,7 +10597,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -10774,7 +10777,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -15271,7 +15275,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -15450,7 +15455,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -19947,7 +19953,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -20126,7 +20133,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -24623,7 +24631,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -24802,7 +24811,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -29299,7 +29309,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -29474,7 +29485,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -33971,7 +33983,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -34150,7 +34163,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -38647,7 +38661,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],
@@ -38826,7 +38841,8 @@
               "entity": "household",
               "columns": [
                 "household_region_code",
-                "tenure"
+                "tenure",
+                "reference_person_id"
               ]
             }
           ],

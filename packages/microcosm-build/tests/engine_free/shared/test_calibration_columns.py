@@ -66,6 +66,9 @@ def _legacy_bindings():
         if col in bindings["required_inputs"]["person"]:
             bindings["required_inputs"]["person"].remove(col)
         bindings["input_domains"]["person"].pop(col, None)
+    if "reference_person_id" in bindings["required_inputs"]["household"]:
+        bindings["required_inputs"]["household"].remove("reference_person_id")
+    bindings["input_domains"]["household"].pop("reference_person_id", None)
     return bindings
 
 
@@ -85,6 +88,7 @@ def _tables():
         "household": pd.DataFrame(
             {
                 "household_id": range(6),
+                "reference_person_id": [0, 1, 2, 3, 4, 5],
                 "household_region_code": ["01"] * 6,
                 "tenure": list(TENURE_DOMAIN),
             }
@@ -294,10 +298,14 @@ def test_household_size_indicators_partition_all_regions_and_include_nine_people
     sizes = list(range(1, 10)) * len(regions)
     household_regions = [region for region in regions for _ in range(9)]
     memberships = [index for index, size in enumerate(sizes) for _ in range(size)]
+    first_member = {}
+    for person_idx, hh_idx in enumerate(memberships):
+        first_member.setdefault(hh_idx, person_idx)
     tables = {
         "household": pd.DataFrame(
             {
                 "household_id": range(len(sizes)),
+                "reference_person_id": [first_member[i] for i in range(len(sizes))],
                 "household_region_code": household_regions,
                 "tenure": [TENURE_DOMAIN[0]] * len(sizes),
             }
@@ -515,6 +523,7 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
         "household": pd.DataFrame(
             {
                 "household_id": range(6),
+                "reference_person_id": [1, 5, 9, 11, 16, 19],
                 "household_region_code": ["01"] * 6,
                 "tenure": list(TENURE_DOMAIN),
             }
@@ -533,6 +542,57 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
         filter="region_01_indicator",
     )
     assert target.constraint_row(frame).tolist() == [2, 0, 0, 1, 0, 0]
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "int64[pyarrow]"])
+def test_nullable_identity_predicate_treats_missing_as_false(dtype: str):
+    from microcosm.build.calibration_predicates import (
+        calibration_predicate_mask,
+        validate_calibration_inputs,
+    )
+
+    tables = {
+        "person": pd.DataFrame({"ptr": pd.Series([1, pd.NA, 0, -1], dtype=dtype)})
+    }
+    bindings = {
+        "schema_version": 1,
+        "required_inputs": {"person": ["ptr"]},
+        "input_domains": {"person": {"ptr": {"kind": "nullable_identity"}}},
+        "columns": [
+            {
+                "entity": "person",
+                "name": "is_one",
+                "predicates": [{"column": "ptr", "operator": "eq", "value": 1}],
+            }
+        ],
+    }
+    validate_calibration_inputs(tables, bindings)
+    mask = calibration_predicate_mask(tables, bindings, entity="person", name="is_one")
+    assert mask.tolist() == [True, False, False, False]
+
+
+def test_nullable_identity_validator_rejects_imprecise_float_above_2_53():
+    from microcosm.build.calibration_predicates import validate_calibration_inputs
+
+    tables = {
+        "person": pd.DataFrame(
+            {"ptr": pd.Series([float(1 << 53), np.nan], dtype="float64")}
+        )
+    }
+    bindings = {
+        "schema_version": 1,
+        "required_inputs": {"person": ["ptr"]},
+        "input_domains": {"person": {"ptr": {"kind": "nullable_identity"}}},
+        "columns": [
+            {
+                "entity": "person",
+                "name": "is_one",
+                "predicates": [{"column": "ptr", "operator": "eq", "value": 1}],
+            }
+        ],
+    }
+    with pytest.raises(ValueError, match="declared domain"):
+        validate_calibration_inputs(tables, bindings)
 
 
 @pytest.mark.parametrize(
