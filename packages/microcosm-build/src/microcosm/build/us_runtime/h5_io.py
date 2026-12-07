@@ -3926,13 +3926,21 @@ def _verify_streamed_table(
                 column=column,
             )
             expected_values = expected[column]
-            expected_column = pd.Series(
-                expected_values.array
-                if isinstance(expected_values, pd.Series)
-                else expected_values,
-                index=table.index,
-                name=column,
-                copy=False,
+            # Both sides as decoded and canonicalized: pandas reads an object
+            # column holding only strings back as a string column, so the
+            # values it was written from are converted the same way.
+            expected_column = canonical_string_series(
+                pd.Series(
+                    expected_values.array
+                    if isinstance(expected_values, pd.Series)
+                    else expected_values,
+                    index=table.index,
+                    name=column,
+                    copy=False,
+                ),
+                boundary="nullable US H5 verification source",
+                table_name=entity,
+                column=column,
             )
             try:
                 pd.testing.assert_series_equal(
