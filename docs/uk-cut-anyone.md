@@ -84,6 +84,12 @@ Nothing is overwritten:
   `--re-resolve-reference` moves the reference after the release directory
   was assembled, the certify step stops: move the release directory,
   `assemble_summary.json` and the calibration weights aside, then run again.
+  `tools/certify_build.py` also refuses calibration weights left in
+  `artifacts/` before it certifies anything.
+- The certify step certifies and assembles in one command. If the assembly
+  refuses a build that certification passed, the next run repeats the whole
+  UK certification, which adds another certification row to the Logbook and
+  keeps the earlier record as `<name>.superseded-<time>`.
 
 Other subcommands:
 

@@ -247,8 +247,8 @@ with their SHA-256 digests. Validation refuses a manifest that omits one, a
 file whose bytes differ from the digest the manifest lists or the
 certification records for it (`checks.<name>.sha256`,
 `comparison.report.sha256`), and a certification whose `dataset.sha256`
-differs from the SHA-256 the manifest records for the national dataset
-(`default_datasets.national`). A
+or `dataset.filename` differs from the SHA-256 or the path the manifest
+records for the national dataset (`default_datasets.national`). A
 candidate certified before signatures were removed (certification schema 2)
 fails this validation and must be built again.
 
@@ -259,8 +259,11 @@ the release contract runs, and the build manifest records that they did, with
 the override if given), and atomically renames into empty destinations: re-assembling a cut requires removing the
 previous `<candidate-dir>/releases/microcosm-uk-2024-25-national/`
 directory and the previously minted calibration NPZ first.
-`tools/certify_build.py` refuses a build whose release directory exists
-before it certifies anything. Release identity — the attempt id,
+`tools/certify_build.py` refuses a build whose release directory or
+calibration NPZ exists before it certifies anything. Because one command
+certifies and assembles, an assembly refusal makes the next run repeat the
+whole UK certification, which adds another certification row to the
+Logbook. Release identity — the attempt id,
 spine digest, and every runtime pin — comes only from the diagnostics
 build block; `--runtime-version PACKAGE=VERSION` may re-assert a recorded value
 as an operator cross-check but refuses to replace one.

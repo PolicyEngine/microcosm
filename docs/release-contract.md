@@ -358,8 +358,16 @@ hashes); the release's country; the release; the build both manifests name;
 and the release's tier. The release manifest must list the record and every
 file it names, each with the SHA-256 the record records, and each such file
 must be in the release directory with those bytes. The record's
-`dataset.sha256` must equal the SHA-256 the release manifest records for the
-national dataset (`default_datasets.national`).
+`dataset.sha256` and `dataset.filename` must equal the SHA-256 and the path
+the release manifest records for the national dataset
+(`default_datasets.national`). The record's `dataset.size_bytes` and
+`build_record.sha256` get only the shape check: no release manifest records
+the dataset's size, and no release ships the build record.
+A US record must also name, under its artifact key, every check report of the
+US check set (`RELEASE_CERTIFICATION_US_CHECK_FILES`) that the release
+manifest lists, and name `reform_validation.json` in `reform_validation`
+whenever the manifest lists it; the listing check holds each to the
+manifest's SHA-256.
 The record's `overrides` lists the override flags of the build's checks that
 certification was given, in the order the build manifest's `build_checks`
 record lists them (`RELEASE_CERTIFICATION_OVERRIDES`):
