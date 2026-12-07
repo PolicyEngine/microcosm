@@ -188,7 +188,8 @@ release pins measured on the `41b2fb2` feed hold on it (31,697 targets,
 compiles and the exclusion receipt of `test_us_fiscal_target_registers.py`.
 `state_age_band_targets=True` still adds the 765 age groups and changes no
 other target (31,801 to 32,566 with the district crosswalk), and the parity
-generator writes the same two resources.
+generator writes the two committed resources. The `census_pep.v2025` entry
+there quotes these counts, in place of the 33,250 of 5 November.
 
 The schema stamp stays v3: every row, old and new, carries
 `chronicle.consumer_fact.v3`, and Chronicle's

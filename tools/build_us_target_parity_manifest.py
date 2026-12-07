@@ -642,9 +642,10 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
         "manifest describes, turns none of them into a target.",
         "compile_us_fiscal_target_registry(age_targets=True) + "
         "apply_us_medicaid_enrollment_substitutions on the e86a83bb feed: "
-        "33,250 targets, none from the feed's 816 census_pep.v2025 facts; "
-        "with state_age_band_targets=True the same compile adds 765 targets, "
-        "one per age-group fact, and changes no other; sample fact "
+        "31,697 targets, none from the feed's 816 census_pep.v2025 facts; "
+        "with state_age_band_targets=True the ACS local-area release's "
+        "compile adds 765 targets, one per age-group fact, and changes no "
+        "other (31,801 to 32,566); sample fact "
         "census_pep.v2025.cy2024.state_resident_population_age_bands.18."
         "age_0.population",
         _fence(
@@ -657,7 +658,7 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
             purpose=(
                 "the opt-in leaves the default registry every other US release "
-                "compiles exactly as it was (the same 33,250 targets) while "
+                "compiles exactly as it was (the same 31,697 targets) while "
                 "the ACS local-area release binds the new groups."
             ),
             verdict_basis=(
