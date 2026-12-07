@@ -696,6 +696,17 @@ def test_the_generator_rebuilds_a_commune_row_with_its_adopted_card_row():
     assert rows[0]["metadata"]["method_card_status"] == "adopted_d1902"
 
 
+def test_ageing_receipts_adopt_the_method_but_not_each_series():
+    # d1902 adopted BE-MC0's roll-forward by FPB ratio pairs; which FPB
+    # series each pair uses is still a B3 proposal.
+    receipts = _document("reference_inventory.json")["ageing_pairs"]
+    assert {receipt["id"] for receipt in receipts} == set(generator.AGEING_PAIRS)
+    for receipt in receipts:
+        status = receipt["status"]
+        assert status.startswith("method adopted (BE-MC0, d1902)"), status
+        assert status.endswith("proposed_pending_d1902"), status
+
+
 def test_reference_sets_are_separated():
     assert _separation_violations(_documents()) == []
     holdout = _rows("holdout")

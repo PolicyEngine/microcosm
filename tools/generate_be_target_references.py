@@ -2761,7 +2761,7 @@ def _ageing_receipts(pairs, documents):
             "numerator_assertion": numerator["assertion"],
             "denominator_assertion": denominator["assertion"],
             "reason": AGEING_PAIRS[pair_id]["reason"],
-            "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
+            "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
             "used_by": sorted(used.get(pair_id, [])),
         }
         if pair_id in FPB_OBSERVED_2025:
