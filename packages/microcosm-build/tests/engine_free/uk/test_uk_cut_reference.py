@@ -366,6 +366,60 @@ def test_a_listed_build_can_be_pinned_and_is_recorded_as_pinned(hub, tmp_path) -
         )
 
 
+def test_the_chain_continues_from_a_reference_certified_with_the_shared_record(
+    tmp_path: Path,
+) -> None:
+    """A build certified with the shared record (tracker task 7b · 6) keeps
+    its change since the baseline in the record's UK part, ``uk.since_baseline``;
+    the next build continues that chain instead of starting a new one."""
+
+    from microcosm.build.uk_runtime.cut_reference import (
+        fetch_uk_cut_reference,
+        uk_cut_reference_chain,
+    )
+
+    left_column = {
+        "reason": "thin",
+        "last_ratio": 0.4,
+        "last_build": f"{UK_NATIONAL_RELEASE}@{EARLIER_NATIONAL_BUILD}",
+    }
+    recorded_chain = {
+        "baseline": f"{UK_NATIONAL_RELEASE}@baseline",
+        "restarted_from": None,
+        "input_mass_ratios": {"employment_income": 0.8},
+        "input_mass_left": {"gift_aid_amount": left_column},
+        "baseline_inputs": ["employment_income", "gift_aid"],
+        "inputs_dropped": ["gift_aid"],
+    }
+    hub = UKReferenceHub(tmp_path)
+    hub.publish(
+        UK_NATIONAL_RELEASE,
+        NATIONAL_BUILD,
+        dataset=NATIONAL_BYTES,
+        evidence=shared_national_certification(
+            NATIONAL_BYTES, uk={"since_baseline": recorded_chain}
+        ),
+    )
+    reference = fetch_uk_cut_reference(
+        UK_NATIONAL_RELEASE, tmp_path / "ref", hub_download=hub
+    )
+
+    continued = uk_cut_reference_chain(
+        reference,
+        tmp_path / "ref",
+        totals={"employment_income": 10.0},
+        carriers={"employment_income": 900},
+        carried_inputs={"employment_income"},
+    )
+
+    assert continued == {
+        "baseline": f"{UK_NATIONAL_RELEASE}@baseline",
+        "input_mass_ratios": {"employment_income": 0.8},
+        "input_mass_left": {"gift_aid_amount": left_column},
+        "baseline_inputs": ["employment_income", "gift_aid"],
+    }
+
+
 def test_the_chain_starts_at_a_reference_with_none_and_continues_one(
     hub, tmp_path
 ) -> None:
