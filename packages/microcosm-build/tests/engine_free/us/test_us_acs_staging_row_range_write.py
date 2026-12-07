@@ -516,8 +516,9 @@ def test_a_stored_value_that_differs_from_the_frame_is_refused_and_no_file_is_le
     [
         pd.array(["a", None] * 23, dtype="string"),
         pd.to_datetime(["2024-01-01"] * 46),
+        np.full(46, 1 + 2j),
     ],
-    ids=["string-with-pd-na", "datetime"],
+    ids=["string-with-pd-na", "datetime", "complex-number"],
 )
 def test_a_column_type_the_row_range_write_does_not_store_is_refused(
     tmp_path: Path, values
@@ -527,6 +528,8 @@ def test_a_column_type_the_row_range_write_does_not_store_is_refused(
     frame.table("person")["odd_column"] = values
     output = tmp_path / "staging.h5"
 
+    with pytest.raises(TypeError, match="person.odd_column"):
+        builder._preflight_staging_export(frame)
     with pytest.raises(TypeError, match="person.odd_column"):
         builder._write_dataset(frame, output, period=2024)
 

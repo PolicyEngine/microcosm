@@ -2552,9 +2552,10 @@ def _staging_stored_dtype(
     """The dtype ``put_frame_table`` stores one staging column as.
 
     Raises ``TypeError`` for a column the row-range write does not store:
-    dates and times (which the staging readers refuse as well), a string column
-    whose missing values are ``pd.NA``, and other extension dtypes. pandas
-    refuses masked integers, floats and categoricals itself.
+    dates and times (which the staging readers refuse as well), complex
+    numbers (which no staging column holds), a string column whose missing
+    values are ``pd.NA``, and other extension dtypes. pandas refuses masked
+    integers, floats and categoricals itself.
     """
 
     dtype = values.dtype
@@ -2573,9 +2574,9 @@ def _staging_stored_dtype(
         return dtype
     raise TypeError(
         f"Staging column {entity}.{column} has dtype {dtype}, which the "
-        "row-range staging write does not store: it stores NumPy number, "
-        "Boolean and object columns, nullable Booleans and strings with NaN "
-        "for missing values."
+        "row-range staging write does not store: it stores NumPy integer, "
+        "float, Boolean and object columns, nullable Booleans and strings with "
+        "NaN for missing values."
     )
 
 

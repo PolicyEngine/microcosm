@@ -459,11 +459,12 @@ class FixedFrameTableReader:
 def pandas_reads_object_block_as_strings(block_values: Iterable[Any]) -> bool:
     """Whether pandas reads a fixed-format object block back as strings.
 
-    ``block_values`` holds the block's values: its two-dimensional array, or
-    its columns one by one. As ``BlockManagerFixed.read`` decodes a block,
-    under pandas' string default a block whose every value is a string or
-    missing is converted whole to the string dtype, an all-missing column
-    included; otherwise each column's type is inferred on its own.
+    ``block_values`` holds the block's object values: its two-dimensional
+    object array, or its columns one by one. As ``BlockManagerFixed.read``
+    decodes a block, under pandas' string default a block whose every value
+    is a string or missing is converted whole to the string dtype, an
+    all-missing column included; otherwise each column's type is inferred on
+    its own.
     """
 
     from pandas._config import using_string_dtype
