@@ -91,6 +91,34 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
         assert derry_pair.attributes["local_authority"] == "DERRY_CITY_AND_STRABANE"
         assert derry_pair.attributes["brma"] == brma
 
+    for brma in (
+        "LOUGH_NEAGH_LOWER",
+        "LOUGH_NEAGH_UPPER",
+        "SOUTH_NI",
+        "SOUTH_WEST_NI",
+    ):
+        mid_ulster = resolve("uk", {"local_authority": "MID_ULSTER", "brma": brma})
+        assert mid_ulster.anchor.startswith("N")
+        assert mid_ulster.attributes["local_authority"] == "MID_ULSTER"
+        assert mid_ulster.attributes["brma"] == brma
+
+    for brma in ("NORTH_NI", "NORTH_WEST_NI", "LOUGH_NEAGH_UPPER"):
+        causeway = resolve(
+            "uk", {"local_authority": "CAUSEWAY_COAST_AND_GLENS", "brma": brma}
+        )
+        assert causeway.anchor.startswith("N")
+        assert causeway.attributes["local_authority"] == "CAUSEWAY_COAST_AND_GLENS"
+        assert causeway.attributes["brma"] == brma
+
+    # Pre-April-2021 Northamptonshire authorities (Corby E07000150)
+    corby = resolve("uk", {"local_authority": "CORBY"})
+    corby_code = resolve("uk", {"local_authority_code": "E07000150"})
+    assert corby.anchor == corby_code.anchor
+    assert corby.attributes["local_authority"] == "NORTH_NORTHAMPTONSHIRE"
+    corby_attrs = lookup("uk", [corby.anchor])
+    assert corby_attrs.legacy_local_authority.tolist() == ["CORBY"]
+    assert corby_attrs.legacy_local_authority_code.tolist() == ["E07000150"]
+
     # Lowercase OA codes match cleanly in lookup()
     lower_attrs = lookup("uk", ["s00135307"])
     assert lower_attrs.matched.tolist() == [True]

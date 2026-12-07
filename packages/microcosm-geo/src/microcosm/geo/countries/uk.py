@@ -64,8 +64,38 @@ COUNTRY_ALIASES: dict[str, str] = {
     "NORTHERN_IRELAND": "NORTHERN_IRELAND",
 }
 
+#: Year each abolished English local authority ceased to exist (April 1 of that year).
+UK_LEGACY_LOCAL_AUTHORITY_ABOLITION_YEAR: dict[str, int] = {
+    # Northamptonshire reorganization (1 April 2021)
+    "CORBY": 2021,
+    "EAST_NORTHAMPTONSHIRE": 2021,
+    "KETTERING": 2021,
+    "WELLINGBOROUGH": 2021,
+    "DAVENTRY": 2021,
+    "NORTHAMPTON": 2021,
+    "SOUTH_NORTHAMPTONSHIRE": 2021,
+    # Cumbria, North Yorkshire, and Somerset reorganizations (1 April 2023)
+    "ALLERDALE": 2023,
+    "CARLISLE": 2023,
+    "COPELAND": 2023,
+    "BARROW_IN_FURNESS": 2023,
+    "EDEN": 2023,
+    "SOUTH_LAKELAND": 2023,
+    "CRAVEN": 2023,
+    "HAMBLETON": 2023,
+    "HARROGATE": 2023,
+    "RICHMONDSHIRE": 2023,
+    "RYEDALE": 2023,
+    "SCARBOROUGH": 2023,
+    "SELBY": 2023,
+    "MENDIP": 2023,
+    "SEDGEMOOR": 2023,
+    "SOMERSET_WEST_AND_TAUNTON": 2023,
+    "SOUTH_SOMERSET": 2023,
+}
+
 #: Pre-2023 abolished English local authority districts mapped to their April
-#: 2023 unitary successor authorities (recorded in ``aliases_applied``).
+#: 2021 / April 2023 unitary successor authorities (recorded in ``aliases_applied``).
 UK_LEGACY_LOCAL_AUTHORITY_ALIASES: dict[str, str] = {
     # Cumbria reorganization (April 2023)
     "ALLERDALE": "CUMBERLAND",

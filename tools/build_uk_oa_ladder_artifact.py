@@ -632,9 +632,24 @@ _NI_SDZ_TO_BRMA = {
     "N21000514": "LOUGH_NEAGH_LOWER",  # Downshire_West_D (Moira East)
     "N21000523": "LOUGH_NEAGH_LOWER",  # Killultagh_F (Aghalee)
     "N21000525": "LOUGH_NEAGH_LOWER",  # Killultagh_H (Maghaberry)
+    # Causeway Coast and Glens (N09000004): western Benbradagh in North West NI;
+    # southern Bann (Garvagh/Kilrea) in Lough Neagh Upper
+    "N21000338": "NORTH_WEST_NI",  # Benbradagh_C (Feeny/Ballykelly)
+    "N21000339": "NORTH_WEST_NI",  # Benbradagh_D (Claudy/Feeny border)
+    "N21000356": "LOUGH_NEAGH_UPPER",  # Bann_G (Garvagh)
+    "N21000357": "LOUGH_NEAGH_UPPER",  # Bann_H (Kilrea)
+    # Mid Ulster (N09000009): Clogher/Fivemiletown in South West NI;
+    # Aughnacloy/Benburb/Moy border in South NI
+    "N21000691": "SOUTH_WEST_NI",  # Clogher_Valley_F (Clogher)
+    "N21000693": "SOUTH_WEST_NI",  # Clogher_Valley_H (Fivemiletown)
+    "N21000692": "SOUTH_NI",  # Clogher_Valley_G (Aughnacloy/Caledon)
+    "N21000684": "SOUTH_NI",  # Dungannon_J (Moy/Benburb)
+    "N21000685": "SOUTH_NI",  # Dungannon_K (Eglish/Benburb)
 }
 
 _NI_DEA_TO_BRMA = {
+    # Causeway Coast and Glens (N09000004): Limavady DEA in North West NI BRMA
+    "N10000406": "NORTH_WEST_NI",  # Limavady
     # Lisburn and Castlereagh (N09000007): Castlereagh DEAs lie in Belfast BRMA
     "N10000701": "BELFAST",  # Castlereagh East
     "N10000702": "BELFAST",  # Castlereagh South
@@ -671,12 +686,82 @@ _NI_LGD_TO_BRMA = {
 }
 
 
+#: Pre-April-2021 Northamptonshire districts partitioned by 2022 electoral ward
+#: name (North & West Northamptonshire Structural Changes Order, SI 2020/156).
+_NORTHANTS_WD22_TO_LAD20: dict[str, tuple[str, str]] = {
+    # Corby (E07000150)
+    "Corby Rural": ("CORBY", "E07000150"),
+    "Corby West": ("CORBY", "E07000150"),
+    "Kingswood (North Northamptonshire)": ("CORBY", "E07000150"),
+    "Lloyds": ("CORBY", "E07000150"),
+    "Oakley (North Northamptonshire)": ("CORBY", "E07000150"),
+    # East Northamptonshire (E07000152)
+    "Higham Ferrers": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Irthlingborough": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Oundle": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Raunds": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Rushden Pemberton West": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Rushden South": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    "Thrapston": ("EAST_NORTHAMPTONSHIRE", "E07000152"),
+    # Kettering (E07000153)
+    "Burton and Broughton": ("KETTERING", "E07000153"),
+    "Clover Hill": ("KETTERING", "E07000153"),
+    "Desborough": ("KETTERING", "E07000153"),
+    "Ise": ("KETTERING", "E07000153"),
+    "Northall": ("KETTERING", "E07000153"),
+    "Rothwell and Mawsley": ("KETTERING", "E07000153"),
+    "Wicksteed": ("KETTERING", "E07000153"),
+    "Windmill": ("KETTERING", "E07000153"),
+    # Wellingborough (E07000156)
+    "Brickhill and Queensway": ("WELLINGBOROUGH", "E07000156"),
+    "Croyland and Swanspool": ("WELLINGBOROUGH", "E07000156"),
+    "Earls Barton": ("WELLINGBOROUGH", "E07000156"),
+    "Finedon": ("WELLINGBOROUGH", "E07000156"),
+    "Hatton Park": ("WELLINGBOROUGH", "E07000156"),
+    "Irchester": ("WELLINGBOROUGH", "E07000156"),
+    # Daventry (E07000151)
+    "Braunston and Crick": ("DAVENTRY", "E07000151"),
+    "Brixworth": ("DAVENTRY", "E07000151"),
+    "Daventry East": ("DAVENTRY", "E07000151"),
+    "Daventry West": ("DAVENTRY", "E07000151"),
+    "Long Buckby": ("DAVENTRY", "E07000151"),
+    "Moulton": ("DAVENTRY", "E07000151"),
+    "Woodford and Weedon": ("DAVENTRY", "E07000151"),
+    # South Northamptonshire (E07000155)
+    "Brackley": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Bugbrooke": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Deanshanger": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Hackleton and Grange Park": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Middleton Cheney": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Silverstone": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    "Towcester and Roade": ("SOUTH_NORTHAMPTONSHIRE", "E07000155"),
+    # Northampton (E07000154)
+    "Abington and Phippsville": ("NORTHAMPTON", "E07000154"),
+    "Billing and Rectory Farm": ("NORTHAMPTON", "E07000154"),
+    "Boothville and Parklands": ("NORTHAMPTON", "E07000154"),
+    "Castle (West Northamptonshire)": ("NORTHAMPTON", "E07000154"),
+    "Dallington Spencer": ("NORTHAMPTON", "E07000154"),
+    "Delapre and Rushmere": ("NORTHAMPTON", "E07000154"),
+    "Duston East": ("NORTHAMPTON", "E07000154"),
+    "Duston West and St. Crispin": ("NORTHAMPTON", "E07000154"),
+    "East Hunsbury and Shelfleys": ("NORTHAMPTON", "E07000154"),
+    "Headlands": ("NORTHAMPTON", "E07000154"),
+    "Kingsthorpe North": ("NORTHAMPTON", "E07000154"),
+    "Kingsthorpe South": ("NORTHAMPTON", "E07000154"),
+    "Nene Valley": ("NORTHAMPTON", "E07000154"),
+    "Riverside Park": ("NORTHAMPTON", "E07000154"),
+    "Sixfields": ("NORTHAMPTON", "E07000154"),
+    "St. George (West Northamptonshire)": ("NORTHAMPTON", "E07000154"),
+    "Talavera": ("NORTHAMPTON", "E07000154"),
+}
+
+
 def _load_legacy_lad22_overrides(
     cache_dir: Path | None,
     oa_codes: list[str],
     lad23_keys: list[str],
 ) -> tuple[list[str], list[str]]:
-    """Return 2022 LAD enum keys and codes for English OAs whose LAD merged in April 2023."""
+    """Return pre-reorganization LAD enum keys and codes (2021 Northants + 2023 Cumbria/NY/Somerset)."""
     if cache_dir is None:
         return [""] * len(oa_codes), [""] * len(oa_codes)
     hier_path = cache_dir / "ew_oa21_lsoa_msoa_lad22_hierarchy.csv"
@@ -686,7 +771,8 @@ def _load_legacy_lad22_overrides(
     import re
 
     non_alnum = re.compile(r"[^A-Z0-9]+")
-    oa_to_lad22: dict[str, tuple[str, str]] = {}
+    oa_to_legacy: dict[str, tuple[str, str]] = {}
+    northants_oas: set[str] = set()
     with hier_path.open(encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         for row in reader:
@@ -694,11 +780,25 @@ def _load_legacy_lad22_overrides(
             lad22_cd = row["LAD22CD"].strip()
             lad22_nm = row["LAD22NM"].strip()
             key = non_alnum.sub("_", lad22_nm.replace("'", "").upper()).strip("_")
-            oa_to_lad22[oa] = (key, lad22_cd)
+            if key in ("NORTH_NORTHAMPTONSHIRE", "WEST_NORTHAMPTONSHIRE"):
+                northants_oas.add(oa)
+            else:
+                oa_to_legacy[oa] = (key, lad22_cd)
+    ward_path = cache_dir / "ew_oa21_ward22_bestfit.csv"
+    if northants_oas and ward_path.exists():
+        with ward_path.open(encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                oa = row["OA21CD"].strip()
+                if oa in northants_oas:
+                    wd_nm = row["WD22NM"].strip()
+                    mapped = _NORTHANTS_WD22_TO_LAD20.get(wd_nm)
+                    if mapped is not None:
+                        oa_to_legacy[oa] = mapped
     legacy_names: list[str] = []
     legacy_codes: list[str] = []
     for oa, lad23 in zip(oa_codes, lad23_keys, strict=True):
-        entry = oa_to_lad22.get(oa)
+        entry = oa_to_legacy.get(oa)
         if entry is not None and entry[0] != lad23:
             legacy_names.append(entry[0])
             legacy_codes.append(entry[1])

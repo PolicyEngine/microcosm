@@ -120,3 +120,14 @@ def test_us_vectorized_lookup():
     assert attrs.matched.tolist() == [True, True, True, False]
     assert attrs.zcta.tolist() == ["20852", "11004", "75201", ""]
     assert attrs.school_district.tolist() == ["2400480", "3620580", "4816230", ""]
+
+
+def test_unicode_digits_rejected_and_ct_town_fmr_areas():
+    from microcosm.geo.countries.us import ct_hud_fmr_area_for_block
+
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"zip_code": "¹0001"})
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"block_geoid": "¹60014001001009"})
+    assert ct_hud_fmr_area_for_block("090093461011001") == "0914058300"
+    assert ct_hud_fmr_area_for_block("090138501001000") == "0911017800"

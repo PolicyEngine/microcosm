@@ -33,6 +33,7 @@ US_SPINE_ENV_VARS = (
 US_SPINE_FILENAME = "us_block_spine_2020.npz"
 US_COUNTY_NAMES_FILENAME = "us_county_names.json"
 US_CT_PLANNING_REGION_TRACTS_FILENAME = "ct_planning_region_tracts.json"
+US_CT_TOWN_FMR_AREAS_FILENAME = "ct_town_fmr_areas.json"
 US_SPINE_PACKAGE = "microcosm.geo.data"
 
 #: Connecticut 2022 planning-region FIPS -> overlapping 2020 Census county FIPS.
@@ -409,6 +410,34 @@ def ct_tract_to_planning_region_map() -> dict[str, str]:
     }
 
 
+@lru_cache(maxsize=1)
+def _load_ct_town_fmr_areas() -> tuple[dict[str, str], dict[str, str]]:
+    """Load exact CT 2020 tract/block -> 10-digit HUD town FMR area code (PR + COUSUB)."""
+    table_path = Path(
+        str(resources.files(US_SPINE_PACKAGE) / US_CT_TOWN_FMR_AREAS_FILENAME)
+    )
+    if not table_path.exists():
+        return {}, {}
+    raw = json.loads(table_path.read_text(encoding="utf-8"))
+    return dict(raw.get("tract_default", {})), dict(raw.get("block_overrides", {}))
+
+
+def ct_hud_fmr_area_for_block(block_geoid: str) -> str | None:
+    """Return 10-digit HUD town FMR area code (e.g. ``'0914058300'`` for Oxford) for a CT block."""
+    text = block_geoid.strip()
+    if len(text) < 11 or not text.startswith("09"):
+        return None
+    tract_default, block_overrides = _load_ct_town_fmr_areas()
+    if len(text) == 15 and text in block_overrides:
+        return block_overrides[text]
+    return tract_default.get(text[:11])
+
+
+def _is_ascii_digits(text: str) -> bool:
+    """Return True only for non-empty ASCII decimal strings (rejects superscripts like '¹')."""
+    return bool(text) and text.isascii() and text.isdigit()
+
+
 def _parse_bool_flag(var_name: str, raw: Any) -> bool:
     if isinstance(raw, (bool, np.bool_)):
         return bool(raw)
@@ -473,7 +502,7 @@ def _normalize_state_fips(var_name: str, raw: Any) -> int | None:
     if not text:
         return None
     upper = text.upper()
-    if upper.isdigit():
+    if _is_ascii_digits(upper):
         val = int(upper)
         if val in STATE_FIPS_TO_CODE:
             return val
@@ -510,7 +539,7 @@ def _normalize_county_fips(
             text = _as_text(raw)
             if not text:
                 return None
-            if text.isdigit() and len(text) <= 5:
+            if _is_ascii_digits(text) and len(text) <= 5:
                 fips = text.zfill(5)
             else:
                 raise GeographyConflictError(
@@ -524,7 +553,7 @@ def _normalize_county_fips(
             if not text or text.upper() == "UNKNOWN":
                 return None
             upper = text.upper()
-            if upper.isdigit() and len(upper) <= 5:
+            if _is_ascii_digits(upper) and len(upper) <= 5:
                 fips = upper.zfill(5)
             else:
                 table = _load_us_county_name_table()
@@ -556,7 +585,7 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text:
                 continue
-            if not (len(text) == 15 and text.isdigit()):
+            if not (len(text) == 15 and _is_ascii_digits(text)):
                 raise GeographyConflictError(
                     f"Invalid block_geoid={raw!r}: expected 15-digit 2020 Census block GEOID."
                 )
@@ -565,7 +594,7 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text:
                 continue
-            if not (len(text) == 11 and text.isdigit()):
+            if not (len(text) == 11 and _is_ascii_digits(text)):
                 raise GeographyConflictError(
                     f"Invalid tract_geoid={raw!r}: expected 11-digit Census tract GEOID."
                 )
@@ -590,10 +619,10 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text or text == "00000":
                 continue
-            if len(text) == 7 and text.isdigit():
+            if len(text) == 7 and _is_ascii_digits(text):
                 items.append(("state_fips", int(text[:2])))
                 items.append(("place_fips", int(text[2:])))
-            elif len(text) <= 5 and text.isdigit():
+            elif len(text) <= 5 and _is_ascii_digits(text):
                 items.append(("place_fips", int(text)))
             else:
                 raise GeographyConflictError(f"Invalid place_fips={raw!r}.")
@@ -601,7 +630,7 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text or text == "00000":
                 continue
-            if len(text) <= 5 and text.isdigit():
+            if len(text) <= 5 and _is_ascii_digits(text):
                 items.append(("cbsa_code", int(text)))
             else:
                 raise GeographyConflictError(f"Invalid cbsa_code={raw!r}.")
@@ -613,12 +642,12 @@ def _normalize_us_constraints(
                 lead, _, tail = text.partition("-")
                 if (
                     len(lead) == 5
-                    and lead.isdigit()
+                    and _is_ascii_digits(lead)
                     and len(tail) == 4
-                    and tail.isdigit()
+                    and _is_ascii_digits(tail)
                 ):
                     text = lead
-            if len(text) <= 5 and text.isdigit():
+            if len(text) <= 5 and _is_ascii_digits(text):
                 items.append(("zcta", int(text)))
             else:
                 raise GeographyConflictError(f"Invalid {key}={raw!r}.")
@@ -626,7 +655,7 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text or text.upper() == "UNKNOWN":
                 continue
-            if len(text) <= 3 and text.isdigit():
+            if len(text) <= 3 and _is_ascii_digits(text):
                 items.append(("three_digit_zip_code", int(text)))
             else:
                 raise GeographyConflictError(f"Invalid three_digit_zip_code={raw!r}.")
@@ -638,7 +667,7 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text:
                 continue
-            if not text.isdigit():
+            if not _is_ascii_digits(text):
                 raise GeographyConflictError(
                     f"Invalid congressional_district_geoid={raw!r}."
                 )
@@ -659,9 +688,9 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text or text == "00000":
                 continue
-            if len(text) == 7 and text.isdigit():
+            if len(text) == 7 and _is_ascii_digits(text):
                 items.append(("puma", int(text)))
-            elif len(text) <= 5 and text.isdigit():
+            elif len(text) <= 5 and _is_ascii_digits(text):
                 items.append(("puma5", int(text)))
             else:
                 raise GeographyConflictError(f"Invalid puma={raw!r}.")
@@ -669,7 +698,7 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text or text == "0000000":
                 continue
-            if len(text) == 7 and text.isdigit():
+            if len(text) == 7 and _is_ascii_digits(text):
                 items.append(("school_district", int(text)))
             else:
                 raise GeographyConflictError(

@@ -101,7 +101,9 @@ class GeographySpine:
     def find_anchor_index(self, anchor_str: str) -> int | None:
         """Return row index matching an exact anchor string, or None if unknown."""
         if self.mode == "rle_int":
-            if len(anchor_str) != self.anchor_width or not anchor_str.isdigit():
+            if len(anchor_str) != self.anchor_width or not (
+                anchor_str.isascii() and anchor_str.isdigit()
+            ):
                 return None
             assert self.start_anchor is not None and self.end_anchor is not None
             val = int(anchor_str)
@@ -137,7 +139,7 @@ class GeographySpine:
                     continue
                 text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
                 text = text.strip()
-                if len(text) == width and text.isdigit():
+                if len(text) == width and text.isascii() and text.isdigit():
                     parsed[i] = int(text)
                     valid[i] = True
             if valid.any():
