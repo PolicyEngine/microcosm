@@ -2032,7 +2032,44 @@ def _reviewed_limitations(
     dropped = result.provenance.get("acs_group_quarters_children")
     if isinstance(dropped, dict):
         limitations.append(_group_quarters_children_limitation(dropped))
+    withheld = result.provenance.get("withheld_native_inputs")
+    if isinstance(withheld, dict) and withheld:
+        limitation = _withheld_native_inputs_limitation(withheld)
+        if limitation is not None:
+            limitations.append(limitation)
     return limitations
+
+
+def _withheld_native_inputs_limitation(
+    withheld: Mapping[str, object],
+) -> dict[str, object] | None:
+    """Disclose withheld native inputs when the donor base lacks them."""
+
+    if "is_unmarried_partner_of_household_head" not in withheld:
+        return None
+    return {
+        "id": "acs_unmarried_partner_flag_withheld",
+        "status": "reviewed_inherited_absence",
+        "issue": "microcosm#38",
+        "column": "is_unmarried_partner_of_household_head",
+        "affected_spines": ["asec_puf", ACS_2024_1YR_SPINE],
+        "withheld_native_inputs": dict(withheld),
+        "reason": (
+            "The donor base carries no is_unmarried_partner_of_household_head "
+            "column (built before microcosm#38), so ACS staging withholds its "
+            "native RELSHIPP 22/24 unmarried-partner flag and leaves the "
+            "column off both spines. Consumer simulations therefore take the "
+            "engine default False across both spines, affecting "
+            "spm_unit_head_spouse_earned_cap and unmarried-partner head/spouse "
+            "checks."
+        ),
+        "treatment": (
+            "Recorded in orchestration.provenance.withheld_native_inputs and "
+            "withheld_native_inputs when present. Re-staging against a "
+            "post-#38 donor base restores Census PERRP / ACS RELSHIPP."
+        ),
+        "calibration_blocker": False,
+    }
 
 
 def _group_quarters_children_limitation(

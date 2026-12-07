@@ -175,6 +175,25 @@ def _spm_measurement_gate_passes(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _release_contract_calls(monkeypatch) -> list[tuple[Path, Path | None]]:
+    """The package stage ends with the build's own checks, which run the
+    release contract on the packaged directory and record that they ran. Most
+    package tests here package placeholder bytes the contract would refuse, so
+    the contract passes by default and each call is recorded here."""
+
+    from microcosm.data import contract
+
+    calls: list[tuple[Path, Path | None]] = []
+
+    def recording_contract(release_dir, *, artifact_root=None):
+        calls.append((Path(release_dir), artifact_root))
+        return []
+
+    monkeypatch.setattr(contract, "validate_release_dir", recording_contract)
+    return calls
+
+
 def _writer_code(module) -> dict:
     """This checkout's code identity, as the calibrate stage records it."""
 
@@ -870,6 +889,33 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     assert "microcosm#1186" in social_security["fixed_by"]
     # Ids are unique after dedupe.
     assert len(by_id) == len(limitations)
+
+
+def test_finalize_reviewed_limitations_discloses_withheld_partner_flag() -> None:
+    module = _load_tool_module()
+    summary = {
+        "base": {"donor_release": {}},
+        "orchestration": {
+            "provenance": {
+                "withheld_native_inputs": {
+                    "is_unmarried_partner_of_household_head": (
+                        "the base carries no such column"
+                    )
+                }
+            }
+        },
+        "reviewed_limitations": [],
+    }
+    limitations = module.finalize_reviewed_limitations(summary, {}, {})
+    by_id = {entry["id"]: entry for entry in limitations}
+    entry = by_id["acs_unmarried_partner_flag_withheld"]
+    assert entry["column"] == "is_unmarried_partner_of_household_head"
+    assert entry["affected_spines"] == ["asec_puf", "acs_2024_1yr"]
+    assert entry["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+    assert "spm_unit_head_spouse_earned_cap" in entry["reason"]
+    assert "engine default False" in entry["reason"]
 
 
 def test_a_donor_verified_free_of_the_social_security_erasure_drops_the_disclosure(
@@ -3621,6 +3667,37 @@ def test_a_run_on_a_household_capped_staging_file_records_the_cap(
     )
     plan = module._local_resource_plan(args, budget)
     assert plan.get("household_limit") == recorded
+
+
+def test_the_package_stage_runs_the_release_contract_and_records_that_it_did(
+    tmp_path: Path, monkeypatch, _release_contract_calls
+) -> None:
+    """The release contract's data checks (the local-area check results and
+    stored inputs among them) run when the build is packaged, so upload checks
+    only the files, their digests and the manifests of a build that records
+    them."""
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    assert _release_contract_calls == [(release_dir, Path(result["artifact_root"]))]
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert build_manifest["build_checks"] == {
+        "schema_version": 1,
+        "build": result["build"],
+        "command": "tools/build_us_acs_local_release.py",
+        "overrides": [],
+    }
+    ledger = (release_dir / "sha256sums.txt").read_text().splitlines()
+    digest = module._sha256(release_dir / "build_manifest.json")
+    assert f"{digest}  build_manifest.json" in ledger
 
 
 def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
@@ -8433,6 +8510,35 @@ def test_package_of_a_legacy_staging_run_records_no_location_rule(
         build_manifest["refresh_recipe"]["staging"]
         == module.LEGACY_STAGING_REFRESH_RECIPE
     )
+
+
+def test_package_copies_withheld_native_inputs_into_us_source_coverage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    summary_path = module._staging_summary_path(args)
+    summary = json.loads(summary_path.read_text())
+    summary.setdefault("orchestration", {})["provenance"] = {
+        "withheld_native_inputs": {
+            "is_unmarried_partner_of_household_head": (
+                "the base carries no such column"
+            )
+        }
+    }
+    summary_path.write_text(json.dumps(summary))
+    result = module.do_package(args)
+    coverage = json.loads(
+        (Path(result["release_dir"]) / "us_source_coverage.json").read_text()
+    )
+    assert coverage["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
 
 
 @requires_pytables
