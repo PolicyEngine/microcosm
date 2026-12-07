@@ -20321,7 +20321,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     if telemetry is not None:
         telemetry.stage(
             "relationship_inputs",
-            message=("Deriving household-head and marital-status inputs from ASEC."),
+            message=(
+                "Deriving household-head, marital-status and partner inputs from ASEC."
+            ),
         )
     if pool_frame is None:
         base_frame = with_us_relationship_inputs(
