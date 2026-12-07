@@ -416,7 +416,12 @@ def test_create_param_sets_are_pinned():
         "concept_schema_sha256",
         "seed_stream",
     }
-    optional = {"facts_sha256", "chronicle_feed_pin", "donor_profile"}
+    optional = {
+        "facts_sha256",
+        "chronicle_feed_pin",
+        "donor_profile",
+        "weight_initialization",
+    }
     for kernel in (TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED):
         assert kernel._required == required
         assert kernel._optional == optional
@@ -512,3 +517,117 @@ def test_create_names_no_country_node_id_or_donor_digest():
     country name or code, node id, or donor digest or digest prefix."""
     source = Path(population_kernels_module.__file__).read_text()
     assert country_or_digest_literals(source) == []
+
+
+# --- Weight initialization ---------------------------------------------------
+
+
+def _params_for_kernel(kernel, sources):
+    params = create_params(sources)
+    if kernel is TRANSPORT_CREATE_DECLARED:
+        declaration = MultiUnitRule.from_benefit_unit(UNIT_RULE).to_dict()
+        params = {
+            **params,
+            "unit_rule": canonical_text(declaration),
+            "unit_rule_sha256": digest(declaration),
+        }
+    return params
+
+
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+def test_uniform_source_household_weight_initialization_equalizes_source_households(
+    tmp_path, kernel
+):
+    """Uniform source-household initialization gives every original source
+    household identical total design weight regardless of donor L0 weights or
+    cloning, while conserving destination person mass exactly."""
+
+    def _skew_and_clone(tables):
+        hh = tables["household"].copy()
+        p = tables["person"].copy()
+        # Skew donor weights by 1e6x and clone household 0 with a second row
+        # sharing its source_household_id (simulating cloned Build P rows).
+        hh["household_weight"] = np.array([1e-6, 1000.0] + [1.0] * (len(hh) - 2))[
+            : len(hh)
+        ]
+        clone_hh = hh.iloc[[0]].copy()
+        new_hh_id = int(hh["household_id"].max()) + 1
+        clone_hh["household_id"] = new_hh_id
+        clone_hh["household_weight"] = 1e-6
+        clone_p = p[p["person_household_id"] == int(hh.iloc[0]["household_id"])].copy()
+        next_pid = int(p["person_id"].max()) + 1
+        clone_p["person_id"] = np.arange(next_pid, next_pid + len(clone_p))
+        clone_p["person_household_id"] = new_hh_id
+        clone_p["parent_1_person_id"] = -1
+        clone_p["parent_2_person_id"] = -1
+        clone_p["partner_person_id"] = -1
+        if "reference_person_id" in clone_hh:
+            clone_hh["reference_person_id"] = int(clone_p["person_id"].iloc[0])
+        hh = pd.concat([hh, clone_hh], ignore_index=True)
+        p = pd.concat([p, clone_p], ignore_index=True)
+        tables["household"] = hh
+        tables["person"] = p
+
+    sources = write_population_sources(tmp_path, edit_tables=_skew_and_clone)
+    base_params = _params_for_kernel(kernel, sources)
+    default_result = run_create(kernel.ref, base_params, _paths(sources))
+    assert "weight_initialization" not in default_result.receipt
+
+    donor_explicit = run_create(
+        kernel.ref,
+        {**base_params, "weight_initialization": "donor"},
+        _paths(sources),
+    )
+    assert donor_explicit.receipt["weight_initialization"] == "donor"
+    np.testing.assert_array_equal(
+        donor_explicit.frame.weights_for("household").values,
+        default_result.frame.weights_for("household").values,
+    )
+
+    uniform_result = run_create(
+        kernel.ref,
+        {**base_params, "weight_initialization": "uniform_source_household"},
+        _paths(sources),
+    )
+    assert uniform_result.receipt["weight_initialization"] == "uniform_source_household"
+
+    household = uniform_result.frame.table("household")
+    person = uniform_result.frame.table("person")
+    weights = pd.Series(
+        uniform_result.frame.weights_for("household").values,
+        index=household["household_id"],
+    )
+    source_ids = household["source_household_id"].to_numpy()
+    by_source = weights.groupby(source_ids).sum()
+    assert len(by_source) >= 2
+    # Every original source household gets identical total design weight.
+    np.testing.assert_allclose(
+        by_source.to_numpy(dtype=np.float64),
+        by_source.iloc[0],
+        rtol=1e-12,
+        atol=0.0,
+    )
+    # Cloned rows split their source household's weight evenly (half of an uncloned row).
+    cloned_src = source_ids[0]
+    cloned_rows = weights[source_ids == cloned_src].to_numpy(dtype=np.float64)
+    assert len(cloned_rows) == 2
+    np.testing.assert_allclose(cloned_rows, by_source.loc[cloned_src] / 2.0, rtol=1e-12)
+
+    person_mass = float(person["person_household_id"].map(weights).sum())
+    assert person_mass == pytest.approx(
+        uniform_result.receipt["destination_mass"], rel=1e-12
+    )
+
+
+@pytest.mark.parametrize("bad_value", ["", "uniform", "equal", 1])
+def test_invalid_weight_initialization_refuses_before_reading_sources(
+    tmp_path, bad_value
+):
+    sources = write_population_sources(tmp_path / "sources")
+    params = {**create_params(sources), "weight_initialization": bad_value}
+    absent = {"donor": tmp_path / "absent-donor", "facts": tmp_path / "absent-facts"}
+    expected_error = (
+        TypeError if not isinstance(bad_value, str) or not bad_value else ValueError
+    )
+    with pytest.raises(expected_error):
+        run_create(TRANSPORT_CREATE.ref, params, absent)
