@@ -1,8 +1,8 @@
 sources:
 - id: be_populace_us_support_contract
   role: be_populace_us_support_pool
-  sha256: 3d0a362345894dc6ea230ebed7fec7ff99a972879dc60c06001635c1b4a1ec47
-  byte_size: 3774
+  sha256: 450ffb64850d75f27664e7d09fd5dc5546a231d4b91877498905bf724a127d2c
+  byte_size: 3893
   loader: kernel:load_populace_us_support_pool
   vintages:
   - vintage:be_support_pool_2024_buildp
@@ -12,8 +12,8 @@ sources:
     value: '2024'
 - id: be_commune_spine_contract
   role: be_commune_spine_contract
-  sha256: 090b83a4fa511e691b8f1486bc4188e4170cf9d4a1239e7418d33d5020ceca50
-  byte_size: 2092
+  sha256: 69c54ac879add460b37a3c9ad4698daea7b64903f1ee7325bf2af3d12068d025
+  byte_size: 2106
   loader: kernel:clone_assign_communes
   vintages:
   - vintage:be_nis_2025
@@ -41,8 +41,10 @@ stage_manifest:
     their support-stratum provenance; Belgian geography is assigned, never source-observed.
     Destination calibration uses Belgian administrative and national-accounts targets from
     sums of Chronicle facts; surveys are validation-only. chronicle_feed.json pins the
-    Chronicle consumer artifact (B3); the rulespec-be tree remains a declared unpinned
-    placeholder, so this package remains inactive. Executable Python belongs in shared
+    Chronicle consumer artifact (B3), and axiom_rules_bindings.json pins the rulespec-be
+    commit and the engine (the artifact keeps its earlier role name,
+    rulespec_be_tree_unpinned); this package stays inactive until Belgium's transport
+    graph activates. Executable Python belongs in shared
     runtimes; publication remains private pending Max's decision in release_contract.json.
 stages:
 - stage: load_populace_us_support_pool

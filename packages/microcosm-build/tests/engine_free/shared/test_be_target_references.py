@@ -603,9 +603,13 @@ def test_documents_are_value_free_uniquely_named_and_registered():
             for row in rows:
                 if row["metadata"]["activation_status"] != "active":
                     assert row["metadata"]["parking_reason"].strip(), row["name"]
-                assert row["metadata"]["method_card_status"] == (
-                    "proposed_pending_d1902"
+                # Max ruled BE-MC12 under d1902; every other row waits.
+                expected = (
+                    "adopted_d1902"
+                    if row["metadata"]["method_card_row"] == "BE-MC12"
+                    else "proposed_pending_d1902"
                 )
+                assert row["metadata"]["method_card_status"] == expected, row["name"]
 
 
 def test_counts_by_family_and_reference_set():
@@ -640,6 +644,23 @@ def test_counts_by_family_and_reference_set():
         for reference_set in SETS
     }
     assert active == {"calibration": 18, "precal": 565 + 5, "holdout": 0}
+
+
+def test_commune_support_rows_cite_adopted_card_row():
+    # The 565 commune rows cite BE-MC12, which Max adopted under d1902; no
+    # row may fall back to the old "geography_spine" label or the pending
+    # status, and no other row may claim BE-MC12.
+    by_card = {}
+    for reference_set in SETS:
+        for row in _rows(reference_set):
+            metadata = row["metadata"]
+            by_card.setdefault(metadata["method_card_row"], []).append(metadata)
+    assert "geography_spine" not in by_card
+    commune = by_card["BE-MC12"]
+    assert len(commune) == 565
+    assert {m["precal_use"] for m in commune} == {"atomic_geography_support"}
+    assert {m["method_card_status"] for m in commune} == {"adopted_d1902"}
+    assert sorted(by_card) == ["BE-MC12", "BE-MC3", "BE-MC4", "BE-MC5", "BE-MC6"]
 
 
 def test_reference_sets_are_separated():
