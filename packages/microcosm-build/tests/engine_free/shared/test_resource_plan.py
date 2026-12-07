@@ -9,8 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from microcosm.build import host_resources, pool_planner, resource_plan
-from microcosm.build.stage_cost_model import load_stage_cost_model
+from microcosm.build import (
+    host_resources,
+    pool_planner,
+    resource_plan,
+    stage_cost_model,
+)
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from test_support.paths import paths_for
 
 GIB = 2**30
@@ -203,11 +208,38 @@ def test_the_thread_variables_are_the_ones_the_build_commands_fill(
     )
 
 
+def _unmeasured_model():
+    """A cost model in which no run has measured post-export scoring, with a
+    600-character reason for each batch band."""
+    return read_stage_cost_model_document(
+        {
+            "kind": stage_cost_model.MODEL_KIND,
+            "schema_version": stage_cost_model.SCHEMA_VERSION,
+            "runs_kept": stage_cost_model.RUNS_KEPT,
+            "entries": [
+                {
+                    "pipeline": "us_fiscal_refresh",
+                    "run_kind": "certification",
+                    "stage": "post_export_scoring",
+                    "sample_fraction": 1.0,
+                    "batch_band": band,
+                    "pooled": True,
+                    "unmeasured": "x" * 600,
+                    "readings": [],
+                }
+                for band in stage_cost_model.BATCH_BANDS
+            ],
+        }
+    )
+
+
 def test_a_full_plan_fits_in_the_first_telemetry_event(monkeypatch) -> None:
     """The emitter keeps a first event's details within 8,192 bytes and drops
     nested objects first, so the plan, with the pooled-stage planner's own
-    record of post-export scoring (each interim figure carrying the packaged
-    model's reason), stays within half of that."""
+    record of post-export scoring, stays within half of that. Each interim
+    figure carries the model's reason it is unmeasured; the packaged model's
+    are about 400 characters, and this model's are 600, so the bound holds
+    whatever the packaged model holds."""
     for name in THREAD_NAMES:
         monkeypatch.setenv(name, "128")
     monkeypatch.setenv("POPULACE_FIT_N_JOBS", "128")
@@ -221,7 +253,7 @@ def test_a_full_plan_fits_in_the_first_telemetry_event(monkeypatch) -> None:
         workers = pool_planner.plan_pooled_stage(
             pool_planner.POST_EXPORT_SCORING,
             budget=budget,
-            model=load_stage_cost_model(),
+            model=_unmeasured_model(),
             environment={"MICROCOSM_POST_EXPORT_WORKERS": setting},
             maximum_batch_size=2_000_000,
         )

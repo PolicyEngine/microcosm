@@ -8592,9 +8592,11 @@ def _post_export_worker_plan_from_environment(
     this process (:func:`_post_export_pooling` starts no pool for it). Prints
     the plan: the workers, the planned peak beside the memory budget and
     where its figures came from, each worker's cap. A value that
-    is not a setting, or a machine too small for this process and one
-    worker, stops the command, which certification and the export probe do
-    when they start, before they load the H5. ``total_memory_bytes``,
+    is not a setting, a cost model entry the planner cannot use (not a
+    pooled stage's, or a peak of 0 bytes), or a machine too small for this
+    process and one worker under ``auto`` stops the command, which
+    certification and the export probe do when they start, before they load
+    the H5. ``total_memory_bytes``,
     ``usable_cores`` and ``cost_model`` replace the machine's readings and
     the packaged model, for tests.
     """

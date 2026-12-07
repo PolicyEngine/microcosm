@@ -799,7 +799,6 @@ def test_the_planner_s_copies_of_other_modules_names_match_them() -> None:
     copies of a few names; each must match the module it copies."""
     assert pool_planner._BATCH_BANDS == BATCH_BANDS
     assert pool_planner._SMALL_BATCH_HOUSEHOLDS == SMALL_BATCH_HOUSEHOLDS
-    assert pool_planner._MEMORY_BUDGET_OPTION == host_resources.MEMORY_BUDGET_OPTION
     assert pool_planner._MEMORY_BUDGET_VARIABLE == host_resources.MEMORY_BUDGET_VARIABLE
     assert pool_planner._MAX_CORES_OPTION == host_resources.MAX_CORES_OPTION
 

@@ -114,10 +114,9 @@ _SMALL_BATCHES: Final = "up_to_2000"
 _LARGE_BATCHES: Final = "over_2000"
 _BATCH_BANDS: Final = (_SMALL_BATCHES, _LARGE_BATCHES)
 
-#: The budget's option and variable, named in a refusal
-#: (``host_resources.MEMORY_BUDGET_OPTION`` and ``MEMORY_BUDGET_VARIABLE``,
-#: which a test holds these to).
-_MEMORY_BUDGET_OPTION: Final = "--memory-budget"
+#: The budget's variable, named in a refusal; every command reads it, while
+#: not every command takes ``--memory-budget``
+#: (``host_resources.MEMORY_BUDGET_VARIABLE``, which a test holds this to).
 _MEMORY_BUDGET_VARIABLE: Final = "MICROCOSM_MEMORY_BUDGET"
 #: The core limit's option, named in the plan's line
 #: (``host_resources.MAX_CORES_OPTION``, which a test holds this to).
@@ -125,9 +124,10 @@ _MAX_CORES_OPTION: Final = "--max-cores"
 
 
 class PoolPlanError(ValueError):
-    """A stage's setting is not one, the budget or the cost model cannot be
-    read, or a stage's parent and one worker do not fit within the budget and
-    its setting does not say to run anyway."""
+    """A stage's setting is not one; the budget or the cost model cannot be
+    read; the model's entry for a stage is not a pooled stage's or records a
+    peak of 0 bytes; or a stage's parent and one worker do not fit within the
+    budget and its setting does not say to run anyway."""
 
 
 def _gib(count: int | float) -> str:
@@ -335,14 +335,31 @@ def _entries(
     return entries
 
 
+def _searched(stage: PooledStage, sample_fraction: float, band: str) -> str:
+    """The model's key for ``stage`` at ``sample_fraction`` and ``band``, as
+    :meth:`microcosm.build.stage_cost_model.StageKey.describe` writes it."""
+    words = [stage.pipeline, stage.run_kind, stage.name]
+    if sample_fraction != 1.0:
+        words.append(f"sample {sample_fraction:g}")
+    words.append(f"batches {band}")
+    return " ".join(words)
+
+
 def _planned_peak(
-    stage: PooledStage, entries: list[StageCost], figure: str, interim_bytes: int
+    stage: PooledStage,
+    entries: list[StageCost],
+    figure: str,
+    interim_bytes: int,
+    *,
+    sample_fraction: float,
+    band: str,
 ) -> PlannedPeak:
     """The first of ``entries`` that measured ``figure``, plus :data:`MARGIN`;
     otherwise the interim figure, with the reason: the last entry's reason it
     is unmeasured, that no reading measured the figure, or that the model has
-    no entry for the stage. A measured figure of 0 bytes, which no process
-    has, is refused."""
+    no entry for the stage at ``sample_fraction`` (nor at full size) and
+    ``band``. A measured figure of 0 bytes, which no process has, is
+    refused."""
     for entry in entries:
         measured = entry.figure(figure)
         if measured is not None:
@@ -364,7 +381,8 @@ def _planned_peak(
     if not entries:
         reason = (
             f"the cost model has no entry for {stage.description} "
-            f"({stage.pipeline} {stage.run_kind} {stage.name})"
+            f"({_searched(stage, sample_fraction, band)}"
+            f"{'' if sample_fraction == 1.0 else ', nor at full size'})"
         )
     else:
         last = entries[-1]
@@ -572,8 +590,7 @@ def _refusal(
         f"({budget.memory_budget.describe()}, of "
         f"{_gib(budget.total_memory_bytes)}). Set {stage.workers_setting} to a "
         f"number of workers, or to {SERIAL} to run it in this process alone, to "
-        f"run it anyway, or give a larger {_MEMORY_BUDGET_OPTION} "
-        f"({_MEMORY_BUDGET_VARIABLE})."
+        f"run it anyway, or set a larger {_MEMORY_BUDGET_VARIABLE}."
     )
 
 
@@ -609,11 +626,20 @@ def plan_pooled_stage(
         maximum_batch_size=maximum_batch_size,
     )
     band = _batch_band(maximum_batch_size)
+    searched_key = {"sample_fraction": float(sample_fraction), "band": band}
     parent = _planned_peak(
-        stage, entries, "main_process_peak", stage.interim_parent_peak_bytes
+        stage,
+        entries,
+        "main_process_peak",
+        stage.interim_parent_peak_bytes,
+        **searched_key,
     )
     worker = _planned_peak(
-        stage, entries, "worker_peak", stage.interim_worker_peak_bytes[band]
+        stage,
+        entries,
+        "worker_peak",
+        stage.interim_worker_peak_bytes[band],
+        **searched_key,
     )
     common = {
         "stage": stage,
