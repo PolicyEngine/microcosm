@@ -1699,3 +1699,292 @@ def test_a_clone_indexed_table_without_its_source_columns_is_refused(
         assert plain.loc[base, "source_household_id"].tolist() == (
             plain.loc[base, "household_id"].tolist()
         )
+
+
+# Pooled survey years (microcosm#1765). A household table that pools several
+# FRS years carries more than one source_year: the share copies every year at
+# the one-year share of the pool's mean year size, and each year's copies
+# carry the SPI share of their own year's base mass.
+
+_POOLED_YEARS = (2022, 2023, 2024)
+_POOLED_YEAR_WEIGHT_FACTORS = (1.0, 1.7, 2.3)
+
+
+def _pooled_tables(
+    sizes: tuple[int, ...], *, n_clones: int | None = None, seed: int = 0
+):
+    """The share tables with ``sizes[i]`` source households from survey year
+    ``_POOLED_YEARS[i]``, each year's weights scaled by its own factor, so the
+    years carry different mass a household; as ``n_clones`` geographic clones
+    when given."""
+
+    n_households = sum(sizes)
+    if n_clones is None:
+        person, benunit, household = _share_frames(n_households, seed=seed)
+        sources = household["household_id"].to_numpy()
+    else:
+        person, benunit, household = _cloned_share_tables(
+            n_households, n_clones=n_clones
+        )
+        sources = household["source_household_id"].to_numpy()
+    assert ((sources >= 1) & (sources <= n_households)).all()
+    years = np.repeat(np.asarray(_POOLED_YEARS[: len(sizes)], dtype=np.int64), sizes)
+    factors = np.repeat(_POOLED_YEAR_WEIGHT_FACTORS[: len(sizes)], sizes)
+    household["source_year"] = years[sources - 1]
+    household["household_weight"] = (
+        household["household_weight"].to_numpy() * factors[sources - 1]
+    )
+    return person, benunit, household
+
+
+def test_a_pooled_table_draws_the_one_year_share_of_its_mean_year() -> None:
+    sizes = (900, 600, 500)
+    person, benunit, household = _pooled_tables(sizes)
+    result = create_uk_spi_support_tables(
+        person=person,
+        benunit=benunit,
+        household=household,
+        expected_spi_households=200,
+    )
+
+    # 200 copies a year over 2,000 sources in three years: a share of 0.3,
+    # the one-year share of a year of 2,000 / 3 households.
+    assert result.spi_source_years == 3
+    assert result.expected_spi_households == 600.0
+    assert result.spi_source_households == 2_000
+    assert result.spi_inclusion_probability == 0.3
+    # One share for every year, so each year's copies follow its own sample.
+    year_of = household.set_index("household_id")["source_year"]
+    copied = year_of.loc[list(result.spi_household_ids)]
+    for year, size in zip(_POOLED_YEARS, sizes, strict=True):
+        count = int(copied.eq(year).sum())
+        assert abs(count - 0.3 * size) <= size * binomial_share_tolerance(
+            target=0.3, rows=size, sigma=4.0
+        )
+
+    # Without the column, or with one year in it, the table is one year.
+    for one_year in (
+        household.drop(columns=["source_year"]),
+        household.assign(source_year=2024),
+    ):
+        single = create_uk_spi_support_tables(
+            person=person,
+            benunit=benunit,
+            household=one_year,
+            expected_spi_households=200,
+        )
+        assert single.spi_source_years == 1
+        assert single.expected_spi_households == 200.0
+        assert single.spi_inclusion_probability == 0.1
+
+    # The rule at any year count, size and declared count:
+    # min(1, declared x Y / N).
+    rng = np.random.default_rng(5)
+    for _ in range(25):
+        n_years = int(rng.integers(1, 4))
+        drawn_sizes = tuple(int(size) for size in rng.integers(4, 40, n_years))
+        declared = float(rng.uniform(0.5, 60.0))
+        person, benunit, household = _pooled_tables(drawn_sizes)
+        drawn = create_uk_spi_support_tables(
+            person=person,
+            benunit=benunit,
+            household=household,
+            expected_spi_households=declared,
+        )
+        assert drawn.spi_source_years == n_years
+        assert drawn.expected_spi_households == declared * n_years
+        assert drawn.spi_inclusion_probability == min(
+            1.0, declared * n_years / sum(drawn_sizes)
+        )
+
+
+@pytest.mark.parametrize("n_clones", [None, 2])
+@pytest.mark.parametrize("seed", range(4))
+def test_each_pooled_year_keeps_the_spi_share_of_its_own_base_mass(
+    seed: int, n_clones: int | None
+) -> None:
+    rng = np.random.default_rng(seed)
+    # Two full years and a small one, whose year cells hold a household or
+    # two: at a share of 0.4 to 0.6 the share leaves some of them without a
+    # copy, and every stratum with one.
+    sizes = (
+        int(rng.integers(100, 250)),
+        int(rng.integers(100, 250)),
+        int(rng.integers(8, 30)),
+    )
+    person, benunit, household = _pooled_tables(sizes, n_clones=n_clones, seed=seed)
+    share, pension_share = 0.5, 0.2
+    result = build_uk_spi_support_channel(
+        person,
+        benunit,
+        household,
+        expected_spi_households=float(rng.uniform(0.4, 0.6)) * sum(sizes) / 3,
+        seed=seed,
+        spi_prior_mass_share=share,
+        pension_age_share=pension_share,
+        state_pension_age=66,
+    )
+    out = result.household
+    spi = out[support_channel_column("household")].eq(SPI_SYNTHETIC_SUPPORT_CHANNEL)
+    spi = spi.to_numpy()
+    pension_age = spi_support._households_with_member_at_or_over(
+        result.person, out, age=66
+    )
+    prior = household.set_index("household_id")["household_weight"]
+    base_prior = np.where(spi, 0.0, out["household_id"].map(prior).to_numpy())
+    weights = out["household_weight"].to_numpy()
+    stratum_columns = ["region"] + (
+        [] if n_clones is None else ["household_clone_index"]
+    )
+    cells = out[stratum_columns].assign(
+        _pension_age=pension_age,
+        _year=out["source_year"].to_numpy(),
+        _base=base_prior,
+        _copies=spi.astype(int),
+        _spi_mass=np.where(spi, weights, 0.0),
+        _base_out=np.where(spi, 0.0, weights),
+    )
+    strata = [*stratum_columns, "_pension_age"]
+    by_cell = cells.groupby([*strata, "_year"])[
+        ["_base", "_copies", "_spi_mass", "_base_out"]
+    ].sum()
+    by_cell["_share"] = np.where(
+        by_cell.index.get_level_values("_pension_age"), pension_share, share
+    )
+
+    # The rule, cell by cell: a year's copies carry the share of their own
+    # year's base mass, and the copies of a stratum share, evenly, the share
+    # of the base mass of its years without a copy.
+    uncopied = by_cell["_base"].where(by_cell["_copies"].eq(0), 0.0)
+    stratum_uncopied = uncopied.groupby(level=strata).transform("sum")
+    stratum_copies = by_cell["_copies"].groupby(level=strata).transform("sum")
+    expected = by_cell["_share"] * (
+        by_cell["_base"].where(by_cell["_copies"].gt(0), 0.0)
+        + stratum_uncopied * by_cell["_copies"] / stratum_copies
+    )
+    np.testing.assert_allclose(by_cell["_spi_mass"], expected, rtol=1e-9, atol=0.0)
+    np.testing.assert_allclose(
+        by_cell["_base_out"], by_cell["_base"] * (1.0 - by_cell["_share"]), rtol=1e-9
+    )
+    # Each stratum's SPI mass is its share of its base mass, as on one year,
+    # and the total is the incoming total.
+    by_stratum = by_cell.groupby(level=strata)[["_base", "_spi_mass", "_share"]].agg(
+        {"_base": "sum", "_spi_mass": "sum", "_share": "first"}
+    )
+    np.testing.assert_allclose(
+        by_stratum["_spi_mass"], by_stratum["_share"] * by_stratum["_base"], rtol=1e-9
+    )
+    assert float(weights.sum()) == pytest.approx(
+        float(household["household_weight"].sum()), rel=1e-12
+    )
+    # The result counts the positive-mass year cells left without a copy.
+    assert result.spi_source_year_cells_without_copy == int(
+        (by_cell["_copies"].eq(0) & by_cell["_base"].gt(0.0)).sum()
+    )
+
+
+def test_a_year_left_without_a_copy_shares_its_spi_mass_with_its_stratum() -> None:
+    person, benunit, household = _pooled_tables((12, 12, 12))
+    london = household["region"].eq("LONDON")
+    year = household["source_year"]
+    # Every household is copied but LONDON's 2024 ones.
+    named = tuple(household.loc[~(london & year.eq(2024)), "household_id"])
+    stacked = create_uk_spi_support_tables(
+        person=person,
+        benunit=benunit,
+        household=household,
+        selected_household_ids=named,
+    )
+    arguments = {
+        "spi_prior_mass_share": 0.5,
+        "input_weight_kind": WeightKind.DESIGN,
+        "mass_log": (),
+        "strata_columns": ("region",),
+    }
+    result = spi_support._allocate_spi_prior_mass(stacked, **arguments)
+    out = result.household
+    spi = out[support_channel_column("household")].eq(SPI_SYNTHETIC_SUPPORT_CHANNEL)
+
+    def base_mass(mask: pd.Series) -> float:
+        return float(household.loc[mask, "household_weight"].sum())
+
+    def spi_mass(mask: pd.Series) -> float:
+        return float(out.loc[spi & mask, "household_weight"].sum())
+
+    in_london = out["region"].eq("LONDON")
+    london_copies = int((spi & in_london).sum())
+    uncopied = base_mass(london & year.eq(2024))
+    assert result.spi_source_year_cells_without_copy == 1
+    # LONDON keeps its SPI share, all of it on its 2022 and 2023 copies.
+    assert spi_mass(in_london) == pytest.approx(0.5 * base_mass(london), rel=1e-12)
+    for cell_year in (2022, 2023):
+        copies = in_london & out["source_year"].eq(cell_year)
+        assert spi_mass(copies) == pytest.approx(
+            0.5 * base_mass(london & year.eq(cell_year))
+            + 0.5 * uncopied * int((spi & copies).sum()) / london_copies,
+            rel=1e-12,
+        )
+    # Every other region's years each carry their own share.
+    for region in ("WALES", "SCOTLAND", "NORTH_EAST"):
+        for cell_year in _POOLED_YEARS:
+            assert spi_mass(
+                out["region"].eq(region) & out["source_year"].eq(cell_year)
+            ) == pytest.approx(
+                0.5 * base_mass(household["region"].eq(region) & year.eq(cell_year)),
+                rel=1e-12,
+            )
+
+    # A stratum left without a copy in every year is still refused.
+    stacked = create_uk_spi_support_tables(
+        person=person,
+        benunit=benunit,
+        household=household,
+        selected_household_ids=tuple(household.loc[~london, "household_id"]),
+    )
+    with pytest.raises(ValueError) as caught:
+        spi_support._allocate_spi_prior_mass(stacked, **arguments)
+    assert str(caught.value) == (
+        "Every positive-mass UK base stratum must have rebuilt SPI support; 1 of "
+        "the 4 positive-mass strata have no SPI copy."
+    )
+
+
+def test_a_one_year_column_allocates_bit_for_bit_as_no_column() -> None:
+    person, benunit, household = _share_frames(400)
+    arguments = {
+        "expected_spi_households": 100,
+        "pension_age_share": 0.2,
+        "state_pension_age": 66,
+    }
+    plain = build_uk_spi_support_channel(person, benunit, household, **arguments)
+    dated = build_uk_spi_support_channel(
+        person, benunit, household.assign(source_year=2024), **arguments
+    )
+
+    assert dated.spi_household_ids == plain.spi_household_ids
+    assert dated.spi_inclusion_probability == plain.spi_inclusion_probability
+    assert dated.spi_source_years == plain.spi_source_years == 1
+    np.testing.assert_array_equal(
+        dated.household["household_weight"].to_numpy(),
+        plain.household["household_weight"].to_numpy(),
+    )
+    assert dated.mass_log == plain.mass_log
+    assert dated.spi_source_year_cells_without_copy == 0
+    assert plain.spi_source_year_cells_without_copy == 0
+
+
+def test_a_partly_dated_table_is_refused_by_its_column() -> None:
+    person, benunit, household = _pooled_tables((4, 4))
+    household["source_year"] = household["source_year"].astype("Int64")
+    household.loc[2, "source_year"] = pd.NA
+    with pytest.raises(ValueError) as caught:
+        create_uk_spi_support_tables(
+            person=person,
+            benunit=benunit,
+            household=household,
+            expected_spi_households=2,
+        )
+    assert str(caught.value) == (
+        "Household rows carry no source_year; the SPI share counts the survey "
+        "years the households pool."
+    )

@@ -711,8 +711,9 @@ class UKSPISupportChannelStageTransform:
     stage: SourceStageSpec
     seed: int = 42
     # A #627 scale-ladder receipt build: the declared count times the
-    # survey-side sample fraction is the share's expected copy count, so the
-    # prior-mass pairing holds at every rung in expectation (microcosm#931).
+    # survey-side sample fraction (and the survey years the households pool,
+    # microcosm#1765) is the share's expected copy count, so the prior-mass
+    # pairing holds at every rung in expectation (microcosm#931).
     sample_fraction: float = 1.0
     # The engine's State Pension age at the build instant; None reads it from
     # policyengine-uk (tests without the engine pass it).
@@ -727,8 +728,9 @@ class UKSPISupportChannelStageTransform:
             _support_stage_parameters(self.stage, seed=self.seed)
         )
         # The declared count is the share's numerator: each household is
-        # copied with probability min(1, count x sample fraction / distinct
-        # source households), computed by the builder (microcosm#931).
+        # copied with probability min(1, count x sample fraction x the survey
+        # years the households pool / distinct source households), computed
+        # by the builder (microcosm#931, microcosm#1765).
         expected = float(count) * float(self.sample_fraction)
         state_pension_age = None
         if pension_age_share is not None:
@@ -801,16 +803,24 @@ class UKSPISupportChannelStageTransform:
                 # counts a draw over every household, not an attribute cell.
                 "spi_households": result.n_spi_households,
                 # The share (microcosm#931): its expected count is the declared
-                # count times the sample fraction; the probability and the
+                # count times the sample fraction and the survey years the
+                # households pool (microcosm#1765); the probability and the
                 # source households it divides by follow the receipts'
                 # disclosure rules, since an exact probability gives the
                 # source count back; and the gate's bound is recorded as its
                 # rule, not the maximum it resolved to.
                 "expected_spi_households": result.expected_spi_households,
+                "source_years": result.spi_source_years,
                 "inclusion_probability": floored_share(
                     result.spi_inclusion_probability
                 ),
                 "source_households": rounded_count(result.spi_source_households),
+                # The allocation's year cells the share left without a copy,
+                # whose SPI share the stratum's other copies carry: a count of
+                # strata, not of households (microcosm#1765).
+                "source_year_cells_without_copy": (
+                    result.spi_source_year_cells_without_copy
+                ),
                 "zero_weight_gate": {
                     "name": SPI_SPINE_SHARE_GATE_NAME,
                     **SPI_SPINE_SHARE_GATE_RULE,

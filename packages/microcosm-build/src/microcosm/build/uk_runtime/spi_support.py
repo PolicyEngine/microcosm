@@ -24,6 +24,7 @@ from microcosm.build.stochastic_assignment import (
 )
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.geographic_clones import (
+    SOURCE_YEAR_COLUMN,
     UK_GEOGRAPHIC_SOURCE_COLUMNS,
     ladder_clone_index_column,
 )
@@ -52,9 +53,12 @@ SPI_SUPPORT_ID_REMAPPING = (
     "id + 1 x the field's radix (10**11)"
 )
 #: The SPI share's numerator: the channel copies each household with
-#: probability min(1, this x the rung's sample fraction / the distinct source
-#: households entering the stage), so it holds about this many copies at full
-#: scale (microcosm#931).
+#: probability min(1, this x the rung's sample fraction x the survey years the
+#: households pool / the distinct source households entering the stage), so it
+#: holds about this many copies a survey year at full scale (microcosm#931).
+#: A one-year table pools one year; a table that pools several FRS years
+#: copies its households at the share a one-year table of the pool's mean
+#: size would (microcosm#1765).
 DEFAULT_SPI_SUPPORT_HOUSEHOLDS = 10_000
 #: The salt the share's inclusion uniforms are keyed under, with the stage's
 #: declared seed, on each household's own id (microcosm#931).
@@ -282,14 +286,21 @@ class UKSPISupportResult:
     #: The share's draw (microcosm#931): the expected copy count it was given,
     #: the distinct source households it counted and the probability it drew
     #: at. Copying every household draws at one and counts nothing; named
-    #: copies (the tests-only replace path) record none of the three.
+    #: copies (the tests-only replace path) record none of the three. The
+    #: expected count is the declared count times the survey years the
+    #: households pool, which ``spi_source_years`` records (microcosm#1765).
     expected_spi_households: float | None = None
     spi_source_households: int | None = None
     spi_inclusion_probability: float | None = None
+    spi_source_years: int | None = None
     #: The frame's geographic clone count ``K``, which the prior allocation
     #: reads from ``household_clone_index``: one more than the largest index,
     #: one on a household table without the column (microcosm#931).
     clone_count: int = 1
+    #: The allocation's positive-mass source-year cells that the share left
+    #: without a copy; their stratum's other copies carry their SPI share. Zero
+    #: on a one-year table, which has no year cells (microcosm#1765).
+    spi_source_year_cells_without_copy: int = 0
 
     @property
     def n_spi_households(self) -> int:
@@ -316,13 +327,17 @@ def create_uk_spi_support_tables(
     counting the SPI copy as additional independent FRS support.
 
     The copies are a keyed Bernoulli share (microcosm#931): with ``pi = min(1,
-    expected_spi_households / N)``, where ``N`` counts the distinct
+    expected_spi_households x Y / N)``, where ``N`` counts the distinct
     ``source_household_id`` values of the incoming households (their true
-    sources, so geographic clones count once), each household is copied when
-    ``pi`` is one or its uniform, keyed on its own ``household_id`` under
+    sources, so geographic clones count once) and ``Y`` the distinct
+    ``source_year`` values (one without the column), each household is copied
+    when ``pi`` is one or its uniform, keyed on its own ``household_id`` under
     ``seed`` and :data:`SPI_SUPPORT_INCLUSION_SALT`, falls below ``pi``
     (:func:`spi_share_inclusion`). The copy count is binomial around
-    ``expected_spi_households`` per clone, and the copies keep frame order.
+    ``expected_spi_households x Y`` per clone, and the copies keep frame
+    order. A table that pools several FRS years is copied at the share a
+    one-year table of the pool's mean year size would be, one share for every
+    year, so each year's copies follow its own sample (microcosm#1765).
     ``None`` copies every household; ``selected_household_ids`` names them
     instead (the tests-only replace path).
 
@@ -351,7 +366,7 @@ def create_uk_spi_support_tables(
             values, SPI_SUPPORT_COPY_ID_FIELD, what=f"incoming {column} values"
         )
 
-    expected = source_households = inclusion_probability = None
+    expected = source_households = inclusion_probability = source_years = None
     if selected_household_ids is not None:
         selected_household_ids = _validate_selected_household_ids(
             household_frame,
@@ -361,7 +376,8 @@ def create_uk_spi_support_tables(
         selected_household_ids = tuple(household_frame["household_id"].tolist())
         inclusion_probability = 1.0
     else:
-        expected = _expected_spi_households(expected_spi_households)
+        source_years = _source_year_count(household_frame)
+        expected = _expected_spi_households(expected_spi_households) * source_years
         source_households = _distinct_source_households(household_frame)
         inclusion_probability = min(1.0, expected / source_households)
         selected_household_ids = _sample_spi_household_ids(
@@ -436,6 +452,7 @@ def create_uk_spi_support_tables(
         expected_spi_households=expected,
         spi_source_households=source_households,
         spi_inclusion_probability=inclusion_probability,
+        spi_source_years=source_years,
     )
     _validate_uk_support_outputs(result.person, result.benunit, result.household)
     return result
@@ -566,6 +583,9 @@ def replace_uk_spi_support_tables(
         replaced_spi_households=int(synthetic.sum()),
         spi_prior_mass_share=share,
         clone_count=allocated.clone_count,
+        spi_source_year_cells_without_copy=(
+            allocated.spi_source_year_cells_without_copy
+        ),
     )
 
 
@@ -1005,6 +1025,31 @@ def _distinct_source_households(household: pd.DataFrame) -> int:
     return count
 
 
+def _source_years(household: pd.DataFrame) -> pd.Series | None:
+    """Each household's survey year, or None on a table without the column.
+
+    A table that carries the column on some rows only is refused by its
+    column name, never by a count or a year (microcosm#1765).
+    """
+
+    if SOURCE_YEAR_COLUMN not in household.columns:
+        return None
+    years = household[SOURCE_YEAR_COLUMN]
+    if years.isna().any():
+        raise ValueError(
+            f"Household rows carry no {SOURCE_YEAR_COLUMN}; the SPI share counts "
+            "the survey years the households pool."
+        )
+    return years
+
+
+def _source_year_count(household: pd.DataFrame) -> int:
+    """The survey years the households pool: one without the column."""
+
+    years = _source_years(household)
+    return 1 if years is None else max(1, int(years.nunique()))
+
+
 def _sample_spi_household_ids(
     household: pd.DataFrame,
     *,
@@ -1135,6 +1180,15 @@ def _allocate_spi_prior_mass(
     of its SPI share (microcosm#931). The f010, K = 15 arm drew a copy in
     every clone stratum, and a fuller rung draws more in each, since the share
     copies each household with about the same probability at every rung.
+
+    Where the household table pools several survey years (more than one
+    ``source_year``), each stratum's SPI share splits by year: a year's copies
+    carry the share of their own year's base mass in the stratum, so each
+    year keeps the SPI share of its own households (microcosm#1765). A year
+    the share left without a copy in a stratum is not refused: its base mass
+    is shared by the stratum's copies of every year, and the result counts
+    such cells. A stratum's SPI mass is the same as without the split, and a
+    one-year table, or one without the column, allocates exactly as before.
     """
 
     household = result.household.copy()
@@ -1208,11 +1262,45 @@ def _allocate_spi_prior_mass(
     final_weights[base_mask] = pre_weights[base_mask] * (
         1.0 - household_share[base_mask]
     )
-    final_weights[spi_mask] = (
-        stratum_base_mass[spi_mask]
-        * household_share[spi_mask]
-        / stratum_spi_count[spi_mask]
-    )
+    years = _source_years(household)
+    cells_without_copy = 0
+    if years is None or years.nunique() <= 1:
+        final_weights[spi_mask] = (
+            stratum_base_mass[spi_mask]
+            * household_share[spi_mask]
+            / stratum_spi_count[spi_mask]
+        )
+    else:
+        # A table that pools survey years splits each stratum's SPI share by
+        # year: a year's copies carry the share of their own year's base mass,
+        # and the base mass of a year the share left without a copy is shared
+        # by the stratum's copies of every year (microcosm#1765). The share is
+        # one value in a stratum, so each stratum's SPI mass is its share of
+        # the stratum's base mass, as on a one-year table.
+        cells = allocation.groupby([*group_columns, years], sort=False, dropna=False)
+        cell_base_mass = cells["_base_mass"].transform("sum").to_numpy(dtype=float)
+        cell_spi_count = cells["_spi_count"].transform("sum").to_numpy(dtype=np.int64)
+        uncopied = base_mask & (cell_spi_count == 0)
+        allocation["_uncopied_base_mass"] = np.where(uncopied, pre_weights, 0.0)
+        stratum_uncopied_mass = (
+            allocation.groupby(group_columns, sort=False, dropna=False)[
+                "_uncopied_base_mass"
+            ]
+            .transform("sum")
+            .to_numpy(dtype=float)
+        )
+        final_weights[spi_mask] = (
+            cell_base_mass[spi_mask]
+            * household_share[spi_mask]
+            / cell_spi_count[spi_mask]
+            + stratum_uncopied_mass[spi_mask]
+            * household_share[spi_mask]
+            / stratum_spi_count[spi_mask]
+        )
+        cell_index = cells.ngroup().to_numpy()
+        cells_without_copy = int(
+            np.unique(cell_index[uncopied & (cell_base_mass > 0.0)]).size
+        )
 
     # This is a newly assembled two-channel population, not an in-place
     # replacement of the incoming weight vector. Like the US ACS multispine
@@ -1281,11 +1369,13 @@ def _allocate_spi_prior_mass(
         expected_spi_households=result.expected_spi_households,
         spi_source_households=result.spi_source_households,
         spi_inclusion_probability=result.spi_inclusion_probability,
+        spi_source_years=result.spi_source_years,
         clone_count=(
             1
             if clone_strata is None or not clone_strata.size
             else int(clone_strata.max()) + 1
         ),
+        spi_source_year_cells_without_copy=cells_without_copy,
     )
 
 
