@@ -192,41 +192,54 @@ def _lookup_vocab_value(
     raw: Any,
     *,
     aliases_applied: dict[str, str] | None = None,
-) -> str:
+) -> tuple[str, str]:
+    """Return ``(target_column, canonical_value)`` for ``local_authority`` or ``brma``."""
     _, _vocab, vocab_to_id = spine.cat_columns[column]
+    legacy_vocab = (
+        spine.cat_columns["legacy_local_authority"][2]
+        if column == "local_authority" and "legacy_local_authority" in spine.cat_columns
+        else {}
+    )
     text = _as_text(raw)
     upper = text.upper()
     if upper in vocab_to_id:
-        return upper
+        return column, upper
     # Try enum key normalization (handles display names like "Central London",
     # "Bradford & South Dales", "King's Lynn and West Norfolk").
     key = _canonical_enum_key(text)
     if key in vocab_to_id:
-        return key
-    if column == "local_authority" and key in UK_LEGACY_LOCAL_AUTHORITY_ALIASES:
-        successor = UK_LEGACY_LOCAL_AUTHORITY_ALIASES[key]
-        if successor in vocab_to_id:
-            if aliases_applied is not None:
-                aliases_applied["local_authority"] = f"{key}->{successor}"
-            return successor
-    # Handle "&" -> "AND" / dropped "&" differences in BRMA names (e.g. "Bradford & South Dales" -> "BRADFORD_SOUTH_DALES")
+        return column, key
+    if column == "local_authority":
+        # Exact 2022 abolished English district OAs (Carlisle, Allerdale, Harrogate, etc.)
+        if key in legacy_vocab:
+            return "legacy_local_authority", key
+        if key in UK_LEGACY_LOCAL_AUTHORITY_ALIASES:
+            successor = UK_LEGACY_LOCAL_AUTHORITY_ALIASES[key]
+            if successor in vocab_to_id:
+                if aliases_applied is not None:
+                    aliases_applied["local_authority"] = f"{key}->{successor}"
+                return column, successor
+    # Handle "&" -> "AND" / dropped "&" differences in BRMA names
     if "&" in text:
         no_amp = _canonical_enum_key(text.replace("&", " "))
         if no_amp in vocab_to_id:
-            return no_amp
+            return column, no_amp
         with_and = _canonical_enum_key(text.replace("&", " AND "))
         if with_and in vocab_to_id:
-            return with_and
+            return column, with_and
     if hasattr(raw, "value"):
         val_key = _canonical_enum_key(str(raw.value))
         if val_key in vocab_to_id:
-            return val_key
-        if column == "local_authority" and val_key in UK_LEGACY_LOCAL_AUTHORITY_ALIASES:
-            successor = UK_LEGACY_LOCAL_AUTHORITY_ALIASES[val_key]
-            if successor in vocab_to_id:
-                if aliases_applied is not None:
-                    aliases_applied["local_authority"] = f"{val_key}->{successor}"
-                return successor
+            return column, val_key
+        if column == "local_authority":
+            if val_key in legacy_vocab:
+                return "legacy_local_authority", val_key
+            if val_key in UK_LEGACY_LOCAL_AUTHORITY_ALIASES:
+                successor = UK_LEGACY_LOCAL_AUTHORITY_ALIASES[val_key]
+                if successor in vocab_to_id:
+                    if aliases_applied is not None:
+                        aliases_applied["local_authority"] = f"{val_key}->{successor}"
+                    return column, successor
     raise GeographyConflictError(f"Unknown {column}={raw!r}.")
 
 
@@ -267,14 +280,10 @@ def _normalize_uk_constraints(
             text = _as_text(raw)
             if not text or text.upper() == "UNKNOWN":
                 continue
-            items.append(
-                (
-                    col,
-                    _lookup_vocab_value(
-                        spine, col, raw, aliases_applied=aliases_applied
-                    ),
-                )
+            target_col, canonical_val = _lookup_vocab_value(
+                spine, col, raw, aliases_applied=aliases_applied
             )
+            items.append((target_col, canonical_val))
         elif col in (
             "lsoa_code",
             "msoa_code",
@@ -290,6 +299,8 @@ def _normalize_uk_constraints(
             if not text or text == "UNKNOWN":
                 continue
             items.append((col, text))
+        else:
+            raise GeographyConflictError(f"Unknown UK geography constraint {key!r}.")
     return tuple(items)
 
 
@@ -372,7 +383,14 @@ class UKGeographyResolver:
         canonical = _normalize_uk_constraints(
             spine, constraints, aliases_applied=aliases_applied
         )
-        supplied_keys = tuple(sorted({k for k, _ in canonical}))
+        supplied_keys = tuple(
+            sorted(
+                {
+                    "local_authority" if k == "legacy_local_authority" else k
+                    for k, _ in canonical
+                }
+            )
+        )
         if not canonical:
             idx, oa_str = _resolve_uk_canonical_cached(
                 (("region", "LONDON"),), self._spine_path
@@ -398,6 +416,9 @@ class UKGeographyResolver:
             ) from exc
 
         attrs = _materialize_uk_row(spine, idx, oa_str)
+        for k, v in canonical:
+            if k == "legacy_local_authority":
+                aliases_applied["local_authority"] = f"{v}->{attrs['local_authority']}"
         supplied_set = set(supplied_keys)
         inferred = tuple(sorted(k for k in attrs if k not in supplied_set))
         return ResolvedGeography(

@@ -43,11 +43,16 @@ def test_us_coarse_and_exact_resolution():
     assert ala_enum.anchor == ala_disp.anchor
     assert ala_enum.attributes["county_fips"] == "06001"
 
-    # Connecticut 2022 planning region FIPS -> legacy 2020 county with alias provenance
+    # Connecticut 2022 planning region FIPS uses exact tract membership (09110 Capitol)
     ct = resolve("us", {"county_fips": "09110"})
     assert ct.attributes["state_code"] == "CT"
-    assert ct.attributes["county_fips"] == "09003"
-    assert ct.aliases_applied == {"county_fips": "09110->09003"}
+    assert ct.aliases_applied == {"county_fips": f"09110->{ct.attributes['county_fips']}"}
+    # Coventry (ZIP 06238, Tolland County) belongs to Capitol planning region (09110)
+    ct_cov = resolve("us", {"county_fips": "09110", "zip_code": "06238"})
+    assert ct_cov.attributes["zcta"] == "06238"
+    assert ct_cov.attributes["county_fips"] == "09013"
+    assert ct_cov.vintages["block"] == "2020_tabulation_blocks"
+    assert "zcta" in ct_cov.vintages
 
     # Dallas ZIP 75201 -> Dallas County TX (48113)
     tx = resolve("us", {"zip_code": "75201"})
@@ -56,12 +61,18 @@ def test_us_coarse_and_exact_resolution():
     assert tx.attributes["zcta"] == "75201"
     assert len(tx.attributes["school_district"]) == 7
 
-    # NYC place condition == in_nyc flag
+    # NYC place condition == in_nyc flag; supplied_fields cleans flag prefix
     nyc_flag = resolve("us", {"in_nyc": True})
     nyc_place = resolve("us", {"state_code": "NY", "place_fips": "51000"})
     assert nyc_flag.anchor == nyc_place.anchor
     assert nyc_flag.attributes["in_nyc"] is True
     assert nyc_flag.attributes["place_fips"] == "51000"
+    assert "in_nyc" in nyc_flag.supplied_fields
+    assert "in_nyc" not in nyc_flag.inferred_fields
+
+    # String "false" boolean flag must NOT evaluate to True
+    not_nyc = resolve("us", {"state_code": "NY", "in_nyc": "false"})
+    assert not_nyc.attributes["in_nyc"] is False
 
     # ZIP+4 normalization
     zip4 = resolve("us", {"zip_code": "90019-1234"})
@@ -91,6 +102,10 @@ def test_us_coarse_and_exact_resolution():
         {"county_fips": "99999"},
         {"block_geoid": "361190001001000"},
         {"block_geoid": "100010401003015"},
+        {"state_code": "GU", "block_geoid": "100010401003015"},
+        {"state_code": "GU", "zip_code": "10001"},
+        {"state_code": "GU", "in_nyc": True},
+        {"unknown_geo_field": "foo"},
     ],
 )
 def test_us_conflicts_raise(bad):

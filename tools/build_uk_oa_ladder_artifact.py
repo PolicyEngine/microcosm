@@ -578,7 +578,9 @@ def main(argv: list[str] | None = None) -> None:
         _log(
             f"  exporting compact microcosm-geo UK OA spine to {args.export_spine_npz}"
         )
-        spine_info = _export_uk_geo_spine(ladder, args.export_spine_npz)
+        spine_info = _export_uk_geo_spine(
+            ladder, args.export_spine_npz, cache_dir=args.cache_dir
+        )
         summary["spine_npz"] = spine_info
 
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
@@ -616,8 +618,29 @@ _UK_REGION_TO_COUNTRY = {
     "NORTHERN_IRELAND": "NORTHERN_IRELAND",
 }
 
-#: NIHE Broad Rental Market Area assignment by 2014 LGD (covers all 8 official
-#: NI BRMAs using 100% OGL v3.0 / NISRA geography without Royal Mail postcodes).
+#: NIHE Broad Rental Market Area assignment by 2014 District Electoral Area
+#: (DEA2014_cd, stored as ``ward_code`` in the UK OA ladder) with 2014 LGD
+#: fallback. 100% OGL v3.0 NISRA geography (excludes Royal Mail PAF).
+_NI_DEA_TO_BRMA = {
+    # Lisburn and Castlereagh (N09000007): Castlereagh DEAs lie in Belfast BRMA
+    "N10000701": "BELFAST",  # Castlereagh East
+    "N10000702": "BELFAST",  # Castlereagh South
+    # Antrim and Newtownabbey (N09000001): Newtownabbey urban DEAs in Belfast BRMA
+    "N10000105": "BELFAST",  # Glengormley Urban
+    "N10000106": "BELFAST",  # Macedon
+    # Newry, Mourne and Down (N09000010): former Down DEAs in South East NI BRMA
+    "N10001002": "SOUTH_EAST_NI",  # Downpatrick
+    "N10001004": "SOUTH_EAST_NI",  # Rowallane
+    "N10001005": "SOUTH_EAST_NI",  # Slieve Croob
+    # Mid Ulster (N09000009): former Magherafelt DEAs in Lough Neagh Upper BRMA
+    "N10000901": "LOUGH_NEAGH_UPPER",  # Carntogher
+    "N10000905": "LOUGH_NEAGH_UPPER",  # Magherafelt
+    "N10000906": "LOUGH_NEAGH_UPPER",  # Moyola
+    # Armagh City, Banbridge and Craigavon (N09000002): Armagh DEAs in South NI BRMA
+    "N10000201": "SOUTH_NI",  # Armagh
+    "N10000204": "SOUTH_NI",  # Cusher
+}
+
 _NI_LGD_TO_BRMA = {
     "N09000001": "LOUGH_NEAGH_UPPER",  # Antrim and Newtownabbey
     "N09000002": "LOUGH_NEAGH_LOWER",  # Armagh City, Banbridge and Craigavon
@@ -633,9 +656,40 @@ _NI_LGD_TO_BRMA = {
 }
 
 
+def _load_legacy_lad22_overrides(
+    cache_dir: Path | None,
+    oa_codes: list[str],
+    lad23_keys: list[str],
+) -> list[str]:
+    """Return 2022 LAD enum keys for English OAs whose LAD merged in April 2023."""
+    if cache_dir is None:
+        return [""] * len(oa_codes)
+    hier_path = cache_dir / "ew_oa21_lsoa_msoa_lad22_hierarchy.csv"
+    if not hier_path.exists():
+        return [""] * len(oa_codes)
+    import csv
+    import re
+
+    non_alnum = re.compile(r"[^A-Z0-9]+")
+    oa_to_lad22: dict[str, str] = {}
+    with hier_path.open(encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            oa = row["OA21CD"].strip()
+            lad22_nm = row["LAD22NM"].strip()
+            key = non_alnum.sub("_", lad22_nm.replace("'", "").upper()).strip("_")
+            oa_to_lad22[oa] = key
+    return [
+        oa_to_lad22[oa] if oa in oa_to_lad22 and oa_to_lad22[oa] != lad23 else ""
+        for oa, lad23 in zip(oa_codes, lad23_keys, strict=True)
+    ]
+
+
 def _export_uk_geo_spine(
     ladder,
     out_path: Path,
+    *,
+    cache_dir: Path | None = None,
 ) -> dict[str, object]:
     from importlib import resources as importlib_resources
 
@@ -666,17 +720,21 @@ def _export_uk_geo_spine(
     region_code_list = ladder.region_code.tolist()
 
     local_authorities = resolve_local_authority_engine_keys(lad_list).tolist()
+    legacy_local_authorities = _load_legacy_lad22_overrides(
+        cache_dir, oa_list, local_authorities
+    )
     regions = [_UK_REGION_CODE_TO_NAME[rc] for rc in region_code_list]
     countries = [_UK_REGION_TO_COUNTRY[r] for r in regions]
+    ward_list = ladder.ward_code.tolist()
 
     brmas: list[str] = []
-    for oa, lsoa, lad, rc in zip(
-        oa_list, lsoa_list, lad_list, region_code_list, strict=True
+    for oa, lsoa, lad, rc, ward in zip(
+        oa_list, lsoa_list, lad_list, region_code_list, ward_list, strict=True
     ):
         if rc == "S99999999":
             brma = scot_oa_to_brma.get(oa, "")
         elif rc == "N99999999":
-            brma = _NI_LGD_TO_BRMA[lad]
+            brma = _NI_DEA_TO_BRMA.get(ward) or _NI_LGD_TO_BRMA[lad]
         else:
             brma = ew_lsoa_to_brma.get(lsoa, "")
         if not brma:
@@ -697,7 +755,8 @@ def _export_uk_geo_spine(
             "msoa_code": ladder.msoa_code.tolist(),
             "local_authority_code": lad_list,
             "local_authority": local_authorities,
-            "ward_code": ladder.ward_code.tolist(),
+            "legacy_local_authority": legacy_local_authorities,
+            "ward_code": ward_list,
             "constituency_code": ladder.constituency_code.tolist(),
             "region_code": region_code_list,
             "region": regions,
@@ -713,7 +772,7 @@ def _export_uk_geo_spine(
             "kind": "uk_oa_spine",
             "licence": "OGL-3.0 (ONS / Nomis / NRS / NISRA; excludes Royal Mail PAF)",
             "layer_vintages": dict(ladder.layer_vintages),
-            "brma_source": "microcosm.build.uk/brma_area_layer.json + NIHE LGD mapping",
+            "brma_source": "microcosm.build.uk/brma_area_layer.json + NIHE DEA2014/LGD mapping",
         },
     )
     return {

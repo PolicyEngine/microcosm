@@ -47,15 +47,25 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
     assert "local_authority" in westminster.supplied_fields
     assert "brma" in westminster.inferred_fields
 
-    # Abolished pre-2023 English local authorities map cleanly to unitary successors
+    # Abolished pre-2023 English local authorities match ONLY their exact 2022 OAs
     carlisle = resolve("uk", {"local_authority": "CARLISLE"})
     assert carlisle.attributes["local_authority"] == "CUMBERLAND"
     assert carlisle.attributes["region"] == "NORTH_WEST"
     assert carlisle.aliases_applied == {"local_authority": "CARLISLE->CUMBERLAND"}
+    allerdale = resolve("uk", {"local_authority": "ALLERDALE"})
+    assert allerdale.anchor != carlisle.anchor
 
     harrogate = resolve("uk", {"local_authority": "HARROGATE"})
     assert harrogate.attributes["local_authority"] == "NORTH_YORKSHIRE"
     assert harrogate.aliases_applied == {"local_authority": "HARROGATE->NORTH_YORKSHIRE"}
+
+    # NI multi-BRMA LGD overlap via 100% OGL v3.0 DEA2014 mapping
+    lisburn_belfast = resolve(
+        "uk", {"local_authority": "LISBURN_AND_CASTLEREAGH", "brma": "BELFAST"}
+    )
+    assert lisburn_belfast.anchor.startswith("N")
+    assert lisburn_belfast.attributes["local_authority"] == "LISBURN_AND_CASTLEREAGH"
+    assert lisburn_belfast.attributes["brma"] == "BELFAST"
 
     # Scotland
     edinburgh = resolve("uk", {"local_authority": "CITY_OF_EDINBURGH"})
@@ -119,6 +129,7 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
         {"oa_code": "E99999999"},
         {"oa_code": "E00000001typo"},
         {"region": "ATLANTIS"},
+        {"postcode": "AL2 1BB"},
     ],
 )
 def test_uk_conflicts_raise(bad):

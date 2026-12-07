@@ -32,6 +32,7 @@ US_SPINE_ENV_VARS = (
 )
 US_SPINE_FILENAME = "us_block_spine_2020.npz"
 US_COUNTY_NAMES_FILENAME = "us_county_names.json"
+US_CT_PLANNING_REGION_TRACTS_FILENAME = "ct_planning_region_tracts.json"
 US_SPINE_PACKAGE = "microcosm.geo.data"
 
 #: Connecticut 2022 planning-region FIPS -> overlapping 2020 Census county FIPS.
@@ -380,6 +381,34 @@ def _load_us_county_name_table() -> dict[str, str]:
     return json.loads(table_path.read_text(encoding="utf-8"))
 
 
+@lru_cache(maxsize=1)
+def _load_ct_planning_region_tracts() -> dict[str, tuple[int, ...]]:
+    """Load exact CT 2022 planning-region FIPS -> 2020 Census tract GEOID int tuple."""
+    table_path = Path(
+        str(resources.files(US_SPINE_PACKAGE) / US_CT_PLANNING_REGION_TRACTS_FILENAME)
+    )
+    if not table_path.exists():
+        return {}
+    raw = json.loads(table_path.read_text(encoding="utf-8"))
+    return {k: tuple(int(t) for t in v) for k, v in raw.items()}
+
+
+def _parse_bool_flag(var_name: str, raw: Any) -> bool:
+    if isinstance(raw, (bool, np.bool_)):
+        return bool(raw)
+    if isinstance(raw, (int, np.integer)):
+        if int(raw) in (0, 1):
+            return bool(int(raw))
+        raise GeographyConflictError(f"Invalid boolean {var_name}={raw!r}.")
+    if isinstance(raw, (str, bytes)):
+        text = (raw.decode("utf-8") if isinstance(raw, bytes) else raw).strip().lower()
+        if text in ("true", "1", "yes", "t"):
+            return True
+        if text in ("false", "0", "no", "f"):
+            return False
+    raise GeographyConflictError(f"Invalid boolean {var_name}={raw!r}.")
+
+
 @lru_cache(maxsize=4)
 def load_us_spine(path: str | Path | None = None) -> GeographySpine:
     """Load and cache the US 2020 Census block spine."""
@@ -493,11 +522,6 @@ def _normalize_county_fips(
                     raise GeographyConflictError(f"Unknown {var_name}={raw!r}.")
     if fips is None:
         return None
-    if fips in CT_PLANNING_REGION_TO_LEGACY_COUNTY_FIPS:
-        mapped = CT_PLANNING_REGION_TO_LEGACY_COUNTY_FIPS[fips]
-        if aliases_applied is not None:
-            aliases_applied[var_name] = f"{fips}->{mapped}"
-        return mapped
     return fips
 
 
@@ -542,7 +566,10 @@ def _normalize_us_constraints(
                 aliases_applied=aliases_applied,
             )
             if cf is not None:
-                items.append(("county_fips", cf))
+                if cf in CT_PLANNING_REGION_TO_LEGACY_COUNTY_FIPS:
+                    items.append(("ct_planning_region", cf))
+                else:
+                    items.append(("county_fips", cf))
         elif key == "place_fips":
             text = _as_text(raw)
             if not text or text == "00000":
@@ -633,11 +660,13 @@ def _normalize_us_constraints(
                     f"Invalid school_district={raw!r}: expected 7-digit NCES LEAID."
                 )
         elif key in PLACE_FLAG_CONDITIONS:
-            items.append((f"place_flag:{key}", bool(raw)))
+            items.append((f"place_flag:{key}", _parse_bool_flag(key, raw)))
         elif key in COUNTY_FLAG_CONDITIONS:
-            items.append((f"county_flag:{key}", bool(raw)))
+            items.append((f"county_flag:{key}", _parse_bool_flag(key, raw)))
         elif key in STATE_FLAG_CONDITIONS:
-            items.append((f"state_flag:{key}", bool(raw)))
+            items.append((f"state_flag:{key}", _parse_bool_flag(key, raw)))
+        else:
+            raise GeographyConflictError(f"Unknown US geography constraint {key!r}.")
     return tuple(items)
 
 
@@ -653,6 +682,22 @@ def _resolve_outlying_territory(
     }
     if not territory_states and not territory_county_states:
         return None
+
+    # Outlying territories (AS, GU, MP, VI) are outside the 50+DC+PR 2020 block
+    # spine; reject any incompatible spine-only constraint (block, ZIP, NYC flag, etc.).
+    for key, val in canonical:
+        if key in ("state_fips", "county_fips"):
+            continue
+        if key.startswith(("place_flag:", "county_flag:", "state_flag:")):
+            if val is True:
+                raise GeographyConflictError(
+                    f"Conflicting outlying territory constraints: {dict(raw_constraints)}."
+                )
+            continue
+        raise GeographyConflictError(
+            f"Unsupported or conflicting constraint {key}={val!r} for outlying "
+            f"territory in {dict(raw_constraints)}."
+        )
 
     all_states = state_values | {int(c[:2]) for c in county_values}
     if len(all_states) > 1:
@@ -722,6 +767,9 @@ def _materialize_us_row(
 def _single_row_matches_us(spine: GeographySpine, idx: int, key: str, val: Any) -> bool:
     if key == "county_fips":
         return spine.row_matches(idx, "county_fips", int(val))
+    if key == "ct_planning_region":
+        tracts = _load_ct_planning_region_tracts().get(str(val), ())
+        return int(spine.int_columns["tract_geoid"][idx]) in set(tracts)
     if key.startswith("place_flag:"):
         sf, pf = PLACE_FLAG_CONDITIONS[key.split(":", 1)[1]]
         actual = spine.row_matches(idx, "state_fips", sf) and spine.row_matches(
@@ -741,6 +789,11 @@ def _predicate_for_us(key: str, val: Any) -> Callable[[GeographySpine], np.ndarr
     if key == "county_fips":
         cf_int = int(val)
         return lambda s: s.column_mask("county_fips", cf_int)
+    if key == "ct_planning_region":
+        tracts = np.asarray(
+            _load_ct_planning_region_tracts().get(str(val), ()), dtype=np.int64
+        )
+        return lambda s: np.isin(s.int_columns["tract_geoid"], tracts)
     if key.startswith("place_flag:"):
         sf, pf = PLACE_FLAG_CONDITIONS[key.split(":", 1)[1]]
         flag_val = bool(val)
@@ -831,6 +884,34 @@ class USGeographyResolver:
             return ""
         return self.resolve({"state_fips": state_fips}).attributes["county_fips"]
 
+    @staticmethod
+    def _extract_vintages(spine: GeographySpine) -> dict[str, Any]:
+        if "layer_vintages" in spine.metadata:
+            return dict(spine.metadata["layer_vintages"])
+        out: dict[str, Any] = {}
+        if "block_vintage" in spine.metadata:
+            out["block"] = spine.metadata["block_vintage"]
+        layers = spine.metadata.get("layers")
+        if isinstance(layers, Mapping):
+            for layer_name, info in layers.items():
+                if isinstance(info, Mapping) and "vintage" in info:
+                    out[str(layer_name)] = info["vintage"]
+        return out
+
+    @staticmethod
+    def _clean_supplied_fields(
+        canonical: tuple[tuple[str, Any], ...],
+    ) -> tuple[str, ...]:
+        cleaned: set[str] = set()
+        for k, _ in canonical:
+            if ":" in k:
+                cleaned.add(k.split(":", 1)[1])
+            elif k == "ct_planning_region":
+                cleaned.add("county_fips")
+            else:
+                cleaned.add(k)
+        return tuple(sorted(cleaned))
+
     def resolve(
         self,
         constraints: Mapping[str, Any],
@@ -845,7 +926,7 @@ class USGeographyResolver:
             county_resolver=effective_county_resolver,
             aliases_applied=aliases_applied,
         )
-        supplied_keys = tuple(sorted({k for k, _ in canonical}))
+        supplied_keys = self._clean_supplied_fields(canonical)
         if not canonical:
             idx, block_str = _resolve_us_canonical_cached(
                 (("state_fips", 6),), self._spine_path
@@ -860,7 +941,7 @@ class USGeographyResolver:
                 supplied_fields=(),
                 inferred_fields=tuple(sorted(attrs.keys())),
                 spine_sha256=spine.sha256,
-                vintages=dict(spine.metadata.get("layer_vintages", {})),
+                vintages=self._extract_vintages(spine),
                 aliases_applied=aliases_applied,
             )
 
@@ -881,7 +962,7 @@ class USGeographyResolver:
                 supplied_fields=supplied_keys,
                 inferred_fields=inferred,
                 spine_sha256=spine.sha256,
-                vintages=dict(spine.metadata.get("layer_vintages", {})),
+                vintages=self._extract_vintages(spine),
                 aliases_applied=aliases_applied,
             )
 
@@ -894,6 +975,9 @@ class USGeographyResolver:
 
         spine = self.load_spine()
         attrs = _materialize_us_row(spine, idx, block_str)
+        for k, v in canonical:
+            if k == "ct_planning_region":
+                aliases_applied["county_fips"] = f"{v}->{attrs['county_fips']}"
         supplied_set = set(supplied_keys)
         if "state_fips" in supplied_set:
             supplied_set.add("state_code")
@@ -908,7 +992,7 @@ class USGeographyResolver:
             supplied_fields=supplied_keys,
             inferred_fields=inferred,
             spine_sha256=spine.sha256,
-            vintages=dict(spine.metadata.get("layer_vintages", {})),
+            vintages=self._extract_vintages(spine),
             aliases_applied=aliases_applied,
         )
 
