@@ -4703,6 +4703,20 @@
           "training_artifact_role": "qrf_donor"
         },
         {
+          "fallback": "after the last try a copy still dominant keeps the draw at which its largest share was smallest; the rule never refuses",
+          "kind": "redraw_dominant_spi_identity_draws",
+          "leaves": "the stage-1 leaves drawn at identity-keyed uniforms, those without an FRS analogue",
+          "maximum_copy_share": 0.5,
+          "minimum_carrying_copies": 20,
+          "reason": "an identity-drawn leaf carries nothing of the twin, so one copy's extreme draw there is chance alone, and it can carry a column's input mass on its own",
+          "receipt": "the copies drawn again and the copies still dominant after the rule, in distinct source households (rounded), and the leaves that made a copy dominant; no share, value or id",
+          "rows": "the eligible recipients of a dominant copy: drawn recipients other than reserved band carriers, whose leaves the band pool draws again; their sign uniforms and the located leaves' uniforms stay, and the forest draws each joint vector again whole",
+          "salt": "spi_stage1:<target>:quantile:redraw<n>",
+          "share": "the copies' drawn mass of a leaf (the absolute draw times the prior weight) over the clone's drawn mass of that leaf, without the reserved band carriers",
+          "tries": 8,
+          "unit": "one source household's copies in one geographic clone"
+        },
+        {
           "age_pool_minimum": 20,
           "band_column": "spi_income_band_donor_lower_bound",
           "band_lower_bounds": [
