@@ -347,7 +347,8 @@ the reform validation (`reform_validation.json`) with the SHA-256 the
 certification records for it (`parts.<name>.sha256`, `score_receipt.sha256`,
 `reform_validation.sha256`). `_check_uk_certification_manifest_binding`
 requires the release manifest to list `release_certification.json`, the three
-part reports and the score receipt with their SHA-256 digests, which the
+part reports, the score receipt and the reform validation with their SHA-256
+digests, which the
 local-artifact check compares with each file's bytes, and requires the
 certification's `candidate.sha256` to equal the SHA-256 the release manifest
 records for its national dataset (`default_datasets.national`). Schema 4 adds

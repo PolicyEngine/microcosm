@@ -250,8 +250,8 @@ pins a revision. The JSON summary records every digest, the release and the
 build, and the exact publication and promotion commands.
 
 The release manifest lists `release_certification.json`, `spine_gates.json`,
-`terminal_gates.json`, `release_cut_gates.json` and `score_vs_reference.json`
-with their SHA-256 digests. Validation refuses a manifest that omits one, a
+`terminal_gates.json`, `release_cut_gates.json`, `score_vs_reference.json` and
+`reform_validation.json` with their SHA-256 digests. Validation refuses a manifest that omits one, a
 file whose bytes differ from the digest the manifest lists or the
 certification records for it (`parts.<name>.sha256`, `score_receipt.sha256`,
 `reform_validation.sha256`), and a certification whose `candidate.sha256` differs from the SHA-256 the

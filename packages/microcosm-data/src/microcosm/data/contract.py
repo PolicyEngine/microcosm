@@ -3978,6 +3978,7 @@ def _check_uk_certification_manifest_binding(
         _UK_RELEASE_CERTIFICATION_FILE,
         *_UK_CERTIFICATION_PART_EVIDENCE_FILES.values(),
         _UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+        _UK_CERTIFICATION_REFORM_VALIDATION_FILE,
     ):
         listed = _artifact_by_path(release_manifest, filename)
         if listed is None or not (

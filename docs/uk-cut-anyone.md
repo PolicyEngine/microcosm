@@ -361,7 +361,8 @@ No step signs anything or needs a key. The check reports
   (`parts.<name>.sha256`), the score receipt's (`score_receipt.sha256`) and
   the reform validation's (`reform_validation.sha256`);
 - the release manifest lists `release_certification.json`, the three part
-  reports and `score_vs_reference.json` with their SHA-256 digests, and the
+  reports, `score_vs_reference.json` and `reform_validation.json` with their
+  SHA-256 digests, and the
   release contract refuses a national release whose manifest omits one;
 - at upload the release contract compares each listed local file's bytes
   with its digest, and the certification's `candidate.sha256` with the
