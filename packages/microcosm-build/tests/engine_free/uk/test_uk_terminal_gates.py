@@ -1334,7 +1334,7 @@ def test_a_reviewed_exclusion_covers_a_drop_and_stays_live() -> None:
 def test_a_thin_column_drop_fails_by_name_only() -> None:
     reference = _input_mass_reference(
         totals={"employment_income": 10.0, "rare_flag": 4.0},
-        carriers={"employment_income": 900, "rare_flag": 2},
+        carriers={"employment_income": 900, "rare_flag": 40},
     )
     gate = _input_mass_gate(
         {"employment_income": 10.0, "rare_flag": 0.2},
@@ -1356,17 +1356,17 @@ def test_the_drop_limit_is_a_share(drop) -> None:
 
 
 def test_a_thin_column_is_checked_but_its_figures_are_withheld() -> None:
-    """One or two source households on a side: the verdict stands, the
-    figures never reach the report (microcosm#1095)."""
+    """One or two source households on the candidate side: the verdict
+    stands, the figures never reach the report (microcosm#1095)."""
 
     reference = _input_mass_reference(
         totals={"employment_income": 10.0, "rare_flag": 4.0},
-        carriers={"employment_income": 900, "rare_flag": 2},
+        carriers={"employment_income": 900, "rare_flag": 40},
     )
     gate = _input_mass_gate(
-        {"employment_income": 30.0, "rare_flag": 0.0},
+        {"employment_income": 30.0, "rare_flag": 40.0},
         reference,
-        candidate_carriers={"employment_income": 950, "rare_flag": 0},
+        candidate_carriers={"employment_income": 950, "rare_flag": 1},
     )
 
     assert not gate.passed
@@ -1380,6 +1380,89 @@ def test_a_thin_column_is_checked_but_its_figures_are_withheld() -> None:
     assert "rare_flag" not in gate.details["worst_drifts"]
     assert "employment_income" in gate.details["worst_drifts"]
     assert gate.details["withheld_thin_columns"] == ["rare_flag"]
+    assert gate.details["unjudged_thin_reference_columns"] == []
+
+
+@pytest.mark.parametrize("candidate_carriers", [None, {"rare_flag": 40}])
+def test_a_column_thin_on_the_reference_side_is_not_judged(
+    candidate_carriers,
+) -> None:
+    """A reference total that one or two source households carry is no
+    population mass to hold a candidate to: whatever the candidate's total,
+    the column is not judged, its figures are withheld and an exclusion on
+    it is dormant. The reference's carriers alone decide (microcosm#1765)."""
+
+    reference = _input_mass_reference(
+        totals={"employment_income": 10.0, "rare_flag": 4.0},
+        carriers={"employment_income": 900, "rare_flag": 2},
+    )
+    policy = _input_mass_policy(
+        reviewed_exclusions={"rare_flag": _entry("A reviewed rare column.")}
+    )
+    for total in (0.0, 0.4, 400.0):
+        gate = _input_mass_gate(
+            {"employment_income": 10.0, "rare_flag": total},
+            reference,
+            policy=policy,
+            candidate_carriers=candidate_carriers,
+        )
+        assert gate.passed, gate.failures
+        assert "rare_flag" not in gate.details["worst_drifts"]
+        assert gate.details["withheld_thin_columns"] == ["rare_flag"]
+        assert gate.details["unjudged_thin_reference_columns"] == ["rare_flag"]
+        assert gate.details["dormant_exclusions"] == ["rare_flag"]
+        assert gate.details["stale_exclusions"] == []
+        assert gate.details["columns_checked"] == 1
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_the_gate_judges_as_if_reference_thin_columns_were_absent(seed) -> None:
+    """Over random totals and carriers, the gate's verdict, failures and
+    drifts are those of the same comparison without the columns one or two
+    source households carry in the reference (microcosm#1765)."""
+
+    rng = np.random.default_rng(seed)
+    columns = [f"column_{index}" for index in range(12)]
+    reference_totals = {c: float(rng.uniform(1.0, 100.0)) for c in columns}
+    reference_carriers = {c: int(rng.choice([1, 2, 3, 9, 400])) for c in columns}
+    candidate_totals = {
+        c: float(reference_totals[c] * rng.choice([0.0, 0.05, 0.9, 1.1, 3.0]))
+        for c in columns
+    }
+    candidate_carriers = {c: int(rng.choice([0, 1, 2, 5, 400])) for c in columns}
+    excluded = [c for c in columns if rng.uniform() < 0.25]
+    policy = _input_mass_policy(
+        maximum_relative_drop=0.5,
+        reviewed_exclusions={c: _entry("A reviewed column.") for c in excluded},
+    )
+    thin = {c for c in columns if 0 < reference_carriers[c] < 3}
+
+    def keep(mapping):
+        return {c: value for c, value in mapping.items() if c not in thin}
+
+    full = _input_mass_gate(
+        candidate_totals,
+        _input_mass_reference(reference_totals, reference_carriers),
+        policy=policy,
+        candidate_carriers=candidate_carriers,
+    )
+    without = _input_mass_gate(
+        keep(candidate_totals),
+        _input_mass_reference(keep(reference_totals), keep(reference_carriers)),
+        policy=policy,
+        candidate_carriers=keep(candidate_carriers),
+    )
+
+    assert full.passed == without.passed
+    assert full.failures == without.failures
+    for key in ("worst_drifts", "excess_drops", "stale_exclusions", "columns_checked"):
+        assert full.details[key] == without.details[key]
+    assert set(full.details["dormant_exclusions"]) == set(
+        without.details["dormant_exclusions"]
+    )
+    assert full.details["unjudged_thin_reference_columns"] == sorted(thin)
+    assert without.details["unjudged_thin_reference_columns"] == []
+    assert not any(failure.split(":", 1)[0] in thin for failure in full.failures)
 
 
 def test_without_carriers_nothing_is_withheld() -> None:

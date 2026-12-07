@@ -864,6 +864,7 @@ def test_uk_input_mass_gate_is_the_shared_gate_plus_recorded_identity() -> None:
         "reference_identity",
         "reference_label",
         "withheld_thin_columns",
+        "unjudged_thin_reference_columns",
         "maximum_relative_drop",
         "excess_drops",
     }
