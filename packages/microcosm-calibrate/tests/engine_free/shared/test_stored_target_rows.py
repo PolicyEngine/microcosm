@@ -426,6 +426,72 @@ def test_rows_stored_for_exactly_the_targets_in_order_are_the_problems_matrix() 
     _assert_same_problem(problem, build_constraint_matrix(column_frame, finite_targets))
 
 
+def test_rows_holding_explicit_zeros_compile_without_them() -> None:
+    column_frame, other_frame, targets, _ = _pool()
+    finite_targets = TargetSet(
+        tuple(
+            target
+            for target in targets
+            if target.name in ("count", "income", "signed", "rare")
+        )
+    )
+    household = column_frame.table("household")
+    columns = {
+        target.measure: household[target.measure].to_numpy(dtype=np.float64)
+        for target in finite_targets
+    }
+    n_households = len(household)
+    # Every household's entry is stored, its 0.0 and -0.0 values included.
+    every_entry = sparse.csr_array(
+        (
+            np.concatenate(list(columns.values())),
+            np.tile(np.arange(n_households, dtype=np.int32), len(columns)),
+            np.arange(len(columns) + 1, dtype=np.int32) * n_households,
+        ),
+        shape=(len(columns), n_households),
+    )
+    rows = StoredTargetRows(
+        matrix=every_entry,
+        record_ids=household["household_id"].to_numpy(),
+        row_names=tuple(columns),
+    )
+    assert bool((rows.matrix.data == 0.0).any())
+
+    problem = build_constraint_matrix_from_rows(other_frame, finite_targets, rows)
+
+    # The rows are the targets' rows in order, but the problem leaves their
+    # zeros out, as the column compile does, so it gets a matrix of its own.
+    assert problem.matrix is not rows.matrix
+    _assert_same_problem(problem, build_constraint_matrix(column_frame, finite_targets))
+
+
+def test_rows_with_int64_indices_compile_to_the_same_problem() -> None:
+    column_frame, other_frame, targets, rows = _pool()
+    wide = sparse.csr_array(
+        (rows.matrix.data, rows.matrix.indices, rows.matrix.indptr),
+        shape=rows.matrix.shape,
+    )
+    wide.indices = rows.matrix.indices.astype(np.int64)
+    wide.indptr = rows.matrix.indptr.astype(np.int64)
+    wide_rows = StoredTargetRows(
+        matrix=wide, record_ids=rows.record_ids, row_names=rows.row_names
+    )
+    mask = _subset_mask(column_frame)
+
+    whole_pool = build_constraint_matrix_from_rows(other_frame, targets, wide_rows)
+    subset = build_constraint_matrix_from_rows(
+        other_frame.select(mask), targets, wide_rows
+    )
+
+    _assert_same_problem(whole_pool, build_constraint_matrix(column_frame, targets))
+    _assert_same_problem(
+        subset, build_constraint_matrix(column_frame.select(mask), targets)
+    )
+    # The stored index width is kept.
+    assert whole_pool.matrix.indices.dtype == np.int64
+    assert subset.matrix.indices.dtype == np.int64
+
+
 def test_rows_refuse_a_frame_household_they_do_not_hold() -> None:
     _, other_frame, targets, rows = _pool()
     household_ids = other_frame.table("household")["household_id"].to_numpy().copy()
@@ -439,6 +505,22 @@ def test_rows_refuse_a_frame_household_they_do_not_hold() -> None:
 
     with pytest.raises(ValueError, match="999999999"):
         build_constraint_matrix_from_rows(unknown, targets, rows)
+
+
+def test_rows_with_no_records_refuse_every_frame_household() -> None:
+    _, other_frame, targets, _ = _pool()
+    no_records = StoredTargetRows(
+        matrix=sparse.csr_array((1, 0)),
+        record_ids=np.asarray([], dtype=np.int64),
+        row_names=("count",),
+    )
+
+    # The documented refusal, not an IndexError from looking an id up among
+    # no records.
+    with pytest.raises((ValueError, IndexError)) as refusal:
+        build_constraint_matrix_from_rows(other_frame, targets, no_records)
+    assert refusal.type is ValueError
+    assert "hold no column for" in str(refusal.value)
 
 
 @pytest.mark.parametrize(
@@ -507,6 +589,19 @@ def _valid_parts() -> dict:
     }
 
 
+def _valid_matrix_with_indices(indices: list[int]) -> sparse.csr_array:
+    """``_valid_parts``'s matrix with other column indices, kept as given."""
+
+    return sparse.csr_array(
+        (
+            np.asarray([1.0, 2.0, 3.0]),
+            np.asarray(indices, dtype=np.int32),
+            np.asarray([0, 2, 3], dtype=np.int32),
+        ),
+        shape=(2, 3),
+    )
+
+
 def test_stored_rows_accept_well_formed_rows() -> None:
     rows = StoredTargetRows(**_valid_parts())
 
@@ -532,6 +627,22 @@ def test_stored_rows_accept_well_formed_rows() -> None:
         ({"row_names": ("first",)}, ValueError, "row_names"),
         ({"row_names": ("first", "first")}, ValueError, "unique"),
         ({"row_names": ("first", 2)}, TypeError, "row_names"),
+        (
+            {"matrix": sparse.csr_matrix(np.ones((2, 3)))},
+            TypeError,
+            "csr_array",
+        ),
+        # scipy keeps both as given; the first is even in canonical format.
+        (
+            {"matrix": _valid_matrix_with_indices([0, 3, 1])},
+            ValueError,
+            "column indices must lie",
+        ),
+        (
+            {"matrix": _valid_matrix_with_indices([-1, 2, 1])},
+            ValueError,
+            "column indices must lie",
+        ),
     ),
 )
 def test_stored_rows_refuse_malformed_rows(change, error, message) -> None:
