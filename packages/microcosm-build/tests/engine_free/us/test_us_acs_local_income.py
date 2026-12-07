@@ -5,6 +5,7 @@ multispine seam."""
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -53,6 +54,15 @@ from microcosm.build.us_runtime.support_provenance import (
     support_source_id_column,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 TAG = spine_column("person")
 
@@ -982,3 +992,54 @@ def test_the_local_extensions_leave_the_shared_transfer_draws_unchanged(
     assert ACS_LOCAL_OTHER_INCOME_FEATURE not in with_item["predictors"]
     assert ACS_LOCAL_ALIGNED_RETIREMENT_FEATURE not in with_item["predictors"]
     assert ACS_LOCAL_SHARED_RETIREMENT_FEATURE in with_item["predictors"]
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's mapped and dropped frames,
+#: measured before the steps stopped copying every table.
+_OTHER_INCOME_MAPPED_SHA256 = (
+    "e47e4610818c7f5d0a53f35d06f45d78ad23b2c3d740658ef4f69291e6fb93fb"
+)
+_OTHER_INCOME_DROPPED_SHA256 = (
+    "77e2f8f45556d51c9ba2141185a4a79b774e270946d925ee921b2289629b2fe7"
+)
+
+
+def _other_income_frames() -> tuple[Frame, Frame, Frame]:
+    frame = with_receipts(_acs_rows())
+    mapped = map_acs_local_other_income(frame).frame
+    return frame, mapped, without_acs_local_other_income(mapped)
+
+
+def test_other_income_frames_share_the_inputs_unchanged_columns() -> None:
+    frame, mapped, dropped = _other_income_frames()
+
+    for built, source in ((mapped, frame), (dropped, mapped)):
+        assert frame_columns_in_other_memory(built, source) == {}
+        assert built.mass_log == source.mass_log
+        assert built.metadata == source.metadata
+
+
+def test_other_income_frame_contents_are_unchanged() -> None:
+    _, mapped, dropped = _other_income_frames()
+
+    assert {
+        "mapped": frame_contents_sha256(mapped),
+        "dropped": frame_contents_sha256(dropped),
+    } == {
+        "mapped": _OTHER_INCOME_MAPPED_SHA256,
+        "dropped": _OTHER_INCOME_DROPPED_SHA256,
+    }
+
+
+def test_other_income_on_a_fragmented_table_prints_no_warning() -> None:
+    frame = with_fragmented_table(_acs_rows(), "person")
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        mapped = map_acs_local_other_income(frame).frame
+        without_acs_local_other_income(mapped)
+
+    assert fragmentation_warning_messages(recorded) == []

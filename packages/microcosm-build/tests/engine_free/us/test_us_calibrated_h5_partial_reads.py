@@ -29,6 +29,11 @@ from microcosm.build.us_runtime.h5_io import (
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.materialize import put_frame_table
 from microcosm.frame.units import US_SCHEMA
+from test_support.microcosm_build.frame_contents import (
+    frame_constructor_calls,
+    frame_contents_sha256,
+    h5_datasets_sha256,
+)
 
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("tables") is None,
@@ -732,3 +737,60 @@ def test_content_identity_still_reads_a_table_format_household(tmp_path) -> None
     assert pool_h5_content_identity(path) == content_identity_of_household_weights(
         weights
     )
+
+
+# ---------------------------------------------------------------------------
+# Frames are built without copying every table (2.2 · 5).
+
+#: The columns the load tests below ask for.
+_SOME_COLUMNS = {
+    "person": ["person_spine", "immigration_status_str", "age"],
+    "household": ["county_fips", "household_spine", "state_fips"],
+    "spm_unit": ["receives_snap", "spm_unit_spine"],
+}
+
+#: Digests measured before the loads stopped copying their tables:
+#: ``frame_contents_sha256`` of each load of the fixture files, and
+#: ``h5_datasets_sha256`` of the whole load written back.
+_LOAD_DIGESTS = {
+    "whole": "549a9dd83fcef7c08494277b052e7570cdb59056f77f7709189dd7884202134b",
+    "columns": "2c5da7726b9dbd14fc00c3bd232a3c70a134169b693229d1781755c7f7f50bc9",
+    "columns of the whole load": "2c5da7726b9dbd14fc00c3bd232a3c70a134169b693229d1781755c7f7f50bc9",
+    "household selection": "95e7756280c4b8a7dc51a71114980235c7d15586e13e3dd60da3bdcf49dd208c",
+    "whole load written back": "992fb977fcd72786c22ce42df7936fc0b5eaa40a7022330024c027863dd99064",
+}
+
+
+def test_loads_build_no_frame_by_copying_every_table(tmp_path, monkeypatch) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    table_format = _file_with_a_table_format_family(tmp_path / "table-format.h5")
+    calls = frame_constructor_calls(monkeypatch)
+
+    load_legacy_calibrated_us_h5(path)
+    load_legacy_calibrated_us_h5_columns(path, _SOME_COLUMNS)
+    load_legacy_calibrated_us_h5_columns(table_format, _SOME_COLUMNS)
+    with LegacyCalibratedUSH5Households(path) as households:
+        households.select(np.array([0, 3, 6], dtype=np.int64))
+
+    assert calls == []
+
+
+def test_load_contents_are_unchanged(tmp_path) -> None:
+    path = _write_calibrated(tmp_path / "calibrated.h5")
+    table_format = _file_with_a_table_format_family(tmp_path / "table-format.h5")
+    whole = load_legacy_calibrated_us_h5(path)
+    rewritten = _write_calibrated(tmp_path / "rewritten.h5", whole)
+    with LegacyCalibratedUSH5Households(path) as households:
+        selection = households.select(np.array([0, 3, 6], dtype=np.int64))
+
+    assert {
+        "whole": frame_contents_sha256(whole),
+        "columns": frame_contents_sha256(
+            load_legacy_calibrated_us_h5_columns(path, _SOME_COLUMNS)
+        ),
+        "columns of the whole load": frame_contents_sha256(
+            load_legacy_calibrated_us_h5_columns(table_format, _SOME_COLUMNS)
+        ),
+        "household selection": frame_contents_sha256(selection),
+        "whole load written back": h5_datasets_sha256(rewritten),
+    } == _LOAD_DIGESTS

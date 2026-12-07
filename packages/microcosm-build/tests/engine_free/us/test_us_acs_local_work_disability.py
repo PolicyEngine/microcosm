@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -27,6 +28,15 @@ from microcosm.build.us_runtime.acs_pums import (
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 TAG = spine_column("person")
 _NO = {item: 2 for item in ACS_DISABILITY_ITEMS}
@@ -565,3 +575,51 @@ def test_gate_refuses_frames_without_origin_tags(staged) -> None:
     frame = _with_person(staged.frame, **{TAG: None})
     gate = acs_local_work_disability_signal_gate(frame, receipt=_receipt(staged))
     assert gate.failures == (f"Missing person origin tags: {TAG}.",)
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the mapped fixture, measured before the
+#: mapper stopped copying every table.
+_WORK_DISABILITY_RESULT_SHA256 = (
+    "30940c8b5fe4a545d8923118c645a0f2214ba1fe8bf5bf265ca01a0254381b1b"
+)
+
+
+def _work_disability_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_mapped())
+    return frame, map_acs_local_work_disability_inputs(frame).frame
+
+
+def test_work_disability_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _work_disability_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_work_disability_mapper_leaves_its_input_unchanged() -> None:
+    frame = with_receipts(_mapped())
+    before = frame_contents_sha256(frame)
+
+    map_acs_local_work_disability_inputs(frame)
+
+    assert frame_contents_sha256(frame) == before
+
+
+def test_work_disability_result_contents_are_unchanged() -> None:
+    _, result = _work_disability_input_and_result()
+
+    assert frame_contents_sha256(result) == _WORK_DISABILITY_RESULT_SHA256
+
+
+def test_work_disability_on_a_fragmented_table_prints_no_warning() -> None:
+    frame = with_fragmented_table(_mapped(), "person")
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        map_acs_local_work_disability_inputs(frame)
+
+    assert fragmentation_warning_messages(recorded) == []

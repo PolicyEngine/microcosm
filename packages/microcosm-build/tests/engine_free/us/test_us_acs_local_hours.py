@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from types import SimpleNamespace
 
 import numpy as np
@@ -24,6 +25,15 @@ from microcosm.build.us_runtime.support_provenance import (
     support_source_id_column,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
 
 
@@ -591,3 +601,73 @@ def test_recorded_source_nulls_fail_even_after_mixed_default_fill(default) -> No
     )
     assert not gate.passed
     assert any("before consumer filling" in failure for failure in gate.failures)
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixtures' results, measured before the
+#: steps stopped copying every table: the prepared base and the donor of
+#: ``prepare_acs_local_hours_donor``, and the under-15 completion.
+_PREPARED_BASE_SHA256 = (
+    "d9bd336094b2d36f89547ffa336caf8d7cba20c83bbd4fbb1f6d15a89abafd6d"
+)
+_HOURS_DONOR_SHA256 = "d9bd336094b2d36f89547ffa336caf8d7cba20c83bbd4fbb1f6d15a89abafd6d"
+_UNDER15_RESULT_SHA256 = (
+    "cb0573d5aa95ad1ede27cba445f6ce013b104437677bdb1b0dc441f24cd99d52"
+)
+
+
+def _under15_input() -> Frame:
+    return with_receipts(
+        _frame(
+            [np.nan, 40, 99, 0, np.nan, 38, 0, 40],
+            role=None,
+            columns={"age": [12, 12, 13, 14, 15, 40, 30, 35]},
+        )
+    )
+
+
+def test_hours_results_share_the_inputs_unchanged_columns() -> None:
+    frame = with_receipts(_frame())
+    prepared, _, _ = prepare_acs_local_hours_donor(frame, seed=3, period=2024)
+    under15 = _under15_input()
+    completed, _ = complete_acs_local_under15_hours(
+        under15, policy=ACS_UNDER15_ZERO_POLICY
+    )
+
+    for built, source in ((prepared, frame), (completed, under15)):
+        assert frame_columns_in_other_memory(built, source) == {}
+        assert built.mass_log == source.mass_log
+        assert built.metadata == source.metadata
+
+
+def test_hours_result_contents_are_unchanged() -> None:
+    prepared, donor, _ = prepare_acs_local_hours_donor(
+        with_receipts(_frame()), seed=3, period=2024
+    )
+    completed, _ = complete_acs_local_under15_hours(
+        _under15_input(), policy=ACS_UNDER15_ZERO_POLICY
+    )
+
+    assert {
+        "prepared": frame_contents_sha256(prepared),
+        "donor": frame_contents_sha256(donor),
+        "under15": frame_contents_sha256(completed),
+    } == {
+        "prepared": _PREPARED_BASE_SHA256,
+        "donor": _HOURS_DONOR_SHA256,
+        "under15": _UNDER15_RESULT_SHA256,
+    }
+
+
+def test_hours_steps_on_fragmented_tables_print_no_warning() -> None:
+    frame = with_fragmented_table(with_receipts(_frame()), "person")
+    under15 = with_fragmented_table(_under15_input(), "person")
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        prepare_acs_local_hours_donor(frame, seed=3, period=2024)
+        complete_acs_local_under15_hours(under15, policy=ACS_UNDER15_ZERO_POLICY)
+
+    assert fragmentation_warning_messages(recorded) == []

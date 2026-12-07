@@ -20,6 +20,11 @@ from microcosm.build.us_runtime.puf_support import support_channel_column
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
 from microcosm.data.build_folder_manifests import ReferencedBuild, referenced_build
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_constructor_calls,
+    frame_contents_sha256,
+    h5_datasets_sha256,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -2444,3 +2449,48 @@ def test_staging_h5_round_trips_a_complete_boolean_spm_role(tmp_path: Path) -> N
     stored = pd.read_hdf(output, key="person")[NATIVE_SPM_ROLE]
     assert stored.dtype == np.dtype(bool)
     assert stored.tolist() == [True, False]
+
+
+# ---------------------------------------------------------------------------
+# Frames are built without copying every table (2.2 · 5).
+
+#: Digests measured before the base H5 load stopped copying its tables:
+#: ``frame_contents_sha256`` of the loaded frame, and ``h5_datasets_sha256``
+#: of the staging H5 written from it.
+_LOADED_BASE_FRAME_SHA256 = (
+    "c3dcb8157f663722553c275cbdff58ddd3bb66b3d53e4a20be8e261532af78d1"
+)
+_REWRITTEN_BASE_H5_SHA256 = (
+    "28f25b6c6d65a439303e4b1174386895fbe0b8d2bc97b645cb4394eb69b28c18"
+)
+
+
+def _base_h5(builder, path: Path) -> Path:
+    builder._write_dataset(
+        _frame(spines=("asec_puf", "acs_2024_1yr")), path, period=2024
+    )
+    return path
+
+
+def test_the_base_h5_loads_without_copying_its_tables(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("tables")  # pandas HDF backend
+    builder = _load_builder_module()
+    path = _base_h5(builder, tmp_path / "base.h5")
+    calls = frame_constructor_calls(monkeypatch)
+
+    builder._load_base_frame(path)
+
+    assert calls == []
+
+
+def test_the_loaded_base_frame_and_its_rewrite_are_unchanged(tmp_path) -> None:
+    pytest.importorskip("tables")  # pandas HDF backend
+    builder = _load_builder_module()
+    loaded = builder._load_base_frame(_base_h5(builder, tmp_path / "base.h5"))
+    rewritten = tmp_path / "rewritten.h5"
+    builder._write_dataset(loaded, rewritten, period=2024)
+
+    assert {
+        "loaded": frame_contents_sha256(loaded),
+        "rewritten": h5_datasets_sha256(rewritten),
+    } == {"loaded": _LOADED_BASE_FRAME_SHA256, "rewritten": _REWRITTEN_BASE_H5_SHA256}

@@ -25,6 +25,11 @@ from microcosm.build.us_runtime.acs_pums import (
 )
 from microcosm.build.us_runtime.base_pool import spine_column, with_optional_acs_spine
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 pytest.importorskip("microunit")  # sanctioned tax-unit constructor (us extra)
 
@@ -818,3 +823,28 @@ def test_gate_requires_origin_tags_and_readable_sources(pooled, anchored) -> Non
         _with_spm_unit(pooled, spm_unit), receipt=anchored[1]
     )
     assert "['receives_snap'] are absent" in gate.failures[0]
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the anchored fixture, measured before the
+#: anchor stopped copying every table.
+_ANCHORED_RESULT_SHA256 = (
+    "24bbdd8490d02b17073cb2e1cba47f8594795cf6e62955ee0951b5a0e3f3446c"
+)
+
+
+def test_snap_anchor_result_shares_the_inputs_unchanged_columns(transferred) -> None:
+    frame = with_receipts(transferred)
+    result, _ = with_acs_local_snap_receipt_anchor(frame)
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_snap_anchor_result_contents_are_unchanged(transferred) -> None:
+    result, _ = with_acs_local_snap_receipt_anchor(with_receipts(transferred))
+
+    assert frame_contents_sha256(result) == _ANCHORED_RESULT_SHA256
