@@ -730,9 +730,9 @@ def _encode_acs_predictors(
                 f"ACS rent recipient {column!r} has donor-unsupported value(s): "
                 f"{unknown}."
             )
-        if len(levels) < 2:
+        if not levels:
             raise ValueError(
-                f"ACS rent donor categorical predictor {column!r} is constant."
+                f"ACS rent donor categorical predictor {column!r} is empty."
             )
         for level in levels[1:]:
             dummy = f"{column}__{level}"
@@ -812,36 +812,36 @@ def impute_us_pre_subsidy_rent(
     missing = [column for column in required if column not in donor.columns]
     if missing:
         raise ValueError(f"ACS rent donor table missing column(s): {missing}.")
-    fit_frame = _sample_renter_training_rows(donor.loc[:, required].copy())
-    for column in (
-        *(
-            predictor
-            for predictor in ACS_RENT_PREDICTORS
-            if predictor not in _ACS_CATEGORICAL_PREDICTORS
-        ),
-        "rent",
-        _DONOR_WEIGHT_COLUMN,
-    ):
-        fit_frame[column] = pd.to_numeric(fit_frame[column], errors="coerce")
-        if not np.isfinite(fit_frame[column].to_numpy(dtype=np.float64)).all():
-            raise ValueError(
-                f"ACS rent donor column {column!r} contains nonfinite values."
-            )
-    if (fit_frame["rent"] < 0.0).any():
-        raise ValueError("ACS rent donor contains negative rent values.")
-    if (fit_frame[_DONOR_WEIGHT_COLUMN] < 0.0).any():
-        raise ValueError("ACS rent donor weights must be nonnegative.")
-    if float(fit_frame[_DONOR_WEIGHT_COLUMN].sum()) <= 0.0:
-        raise ValueError("ACS rent donor sampled weights sum to zero.")
-
-    global QRF
-    if QRF is None:
-        from importlib import import_module
-
-        QRF = import_module("microcosm.fit").QRF
     features, renter, head_mask = _recipient_head_features(frame)
     predicted = np.zeros(len(features), dtype=np.float64)
     if renter.any():
+        fit_frame = _sample_renter_training_rows(donor.loc[:, required].copy())
+        for column in (
+            *(
+                predictor
+                for predictor in ACS_RENT_PREDICTORS
+                if predictor not in _ACS_CATEGORICAL_PREDICTORS
+            ),
+            "rent",
+            _DONOR_WEIGHT_COLUMN,
+        ):
+            fit_frame[column] = pd.to_numeric(fit_frame[column], errors="coerce")
+            if not np.isfinite(fit_frame[column].to_numpy(dtype=np.float64)).all():
+                raise ValueError(
+                    f"ACS rent donor column {column!r} contains nonfinite values."
+                )
+        if (fit_frame["rent"] < 0.0).any():
+            raise ValueError("ACS rent donor contains negative rent values.")
+        if (fit_frame[_DONOR_WEIGHT_COLUMN] < 0.0).any():
+            raise ValueError("ACS rent donor weights must be nonnegative.")
+        if float(fit_frame[_DONOR_WEIGHT_COLUMN].sum()) <= 0.0:
+            raise ValueError("ACS rent donor sampled weights sum to zero.")
+
+        global QRF
+        if QRF is None:
+            from importlib import import_module
+
+            QRF = import_module("microcosm.fit").QRF
         renter_features = features.loc[renter]
         encoded_training, encoded_features, encoded_predictors = _encode_acs_predictors(
             fit_frame,

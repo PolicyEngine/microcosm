@@ -1122,6 +1122,20 @@ US_LATE_PRIMARY_PUF_INPUT_INVENTORY = _inventory(
         optional=True,
         value_kind="finite_numeric",
     ),
+    _single(
+        "housing_tenure_household",
+        "household",
+        "tenure_type",
+        optional=True,
+        value_kind="column_present",
+    ),
+    _single(
+        "housing_tenure_spm_unit",
+        "spm_unit",
+        "spm_unit_tenure_type",
+        optional=True,
+        value_kind="column_present",
+    ),
     _single("puf_donor", "tax_unit", "@puf_donor_tax_units"),
     _single("primary_qrf_bank", "tax_unit", "@primary_qrf_checkpoint"),
     _single(

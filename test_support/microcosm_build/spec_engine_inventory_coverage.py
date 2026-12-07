@@ -119,7 +119,7 @@ EXPECTED_COUNTS = {
     "primary_targets": 64,
     "producer_authored_outputs": 92,
     "producer_compiled_outputs": 227,
-    "producer_inputs": 2744,
+    "producer_inputs": 2746,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,

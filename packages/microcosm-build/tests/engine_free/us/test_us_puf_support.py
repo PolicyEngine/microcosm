@@ -2560,3 +2560,79 @@ def test_puf_housing_deductions_fall_back_to_household_tenure_and_fail_closed() 
             tax_unit_outputs=(),
             tail_bound_diagnostics=[],
         )
+
+
+def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_housing_units() -> (
+    None
+):
+    expanded = _tenure_puf_frame(
+        spm_tenures=["OWNER_WITH_MORTGAGE", None, None, "RENTER"],
+        household_tenures=["OWNED_WITH_MORTGAGE", None, None, "RENTED"],
+    )
+    # Attach ACS TYPEHUGQ: row 1 housing unit (1), rows 2-3 group quarters (2, 3),
+    # row 4 housing unit (1).
+    hh = expanded.table("household")
+    hh["TYPEHUGQ"] = np.resize(np.array([1.0, 2.0, 3.0, 1.0]), len(hh))
+    puf_tu = expanded.table("tax_unit").loc[
+        puf_support_module.puf_tax_detail_clone_mask(
+            expanded.table("tax_unit"), entity="tax_unit"
+        )
+    ]
+    donor = pd.DataFrame(
+        {
+            "real_estate_taxes": [4_000.0, 8_000.0],
+            "home_mortgage_interest": [10_000.0, 20_000.0],
+            "first_home_mortgage_balance": [200_000.0, 400_000.0],
+            "weight": [1.0, 1.0],
+        }
+    )
+    predictions = pd.DataFrame(
+        {
+            "real_estate_taxes": [5_000.0, 6_000.0, 7_000.0, 8_000.0],
+            "home_mortgage_interest": [11_000.0, 12_000.0, 13_000.0, 14_000.0],
+            "first_home_mortgage_balance": [250_000.0, 260_000.0, 270_000.0, 280_000.0],
+        },
+        index=puf_tu.index,
+    )
+
+    result = puf_support_module.finalize_us_puf_tax_detail_predictions(
+        expanded,
+        donor,
+        predictions,
+        person_outputs=("real_estate_taxes", "home_mortgage_interest"),
+        tax_unit_outputs=("first_home_mortgage_balance",),
+        tail_bound_diagnostics=[],
+    )
+    person = result.table("person")
+    puf_person = person.loc[
+        puf_support_module.puf_tax_detail_clone_mask(person, entity="person")
+    ]
+    assert puf_person["real_estate_taxes"].tolist() == [5_000.0, 0.0, 0.0, 0.0]
+    assert puf_person["home_mortgage_interest"].tolist() == [11_000.0, 0.0, 0.0, 0.0]
+    tu = result.table("tax_unit")
+    puf_tu_out = tu.loc[
+        puf_support_module.puf_tax_detail_clone_mask(tu, entity="tax_unit")
+    ]
+    assert puf_tu_out["first_home_mortgage_balance"].tolist() == [
+        250_000.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+
+    # Null tenure on a housing unit (TYPEHUGQ == 1) must still fail closed.
+    bad_hu = _tenure_puf_frame(
+        spm_tenures=["OWNER_WITH_MORTGAGE", None, "RENTER", "RENTER"],
+        household_tenures=["OWNED_WITH_MORTGAGE", None, "RENTED", "RENTED"],
+    )
+    bad_hh = bad_hu.table("household")
+    bad_hh["TYPEHUGQ"] = np.ones(len(bad_hh), dtype=np.float64)
+    with pytest.raises(ValueError, match="missing spm_unit.spm_unit_tenure_type"):
+        puf_support_module.finalize_us_puf_tax_detail_predictions(
+            bad_hu,
+            donor,
+            predictions[["real_estate_taxes"]],
+            person_outputs=("real_estate_taxes",),
+            tax_unit_outputs=(),
+            tail_bound_diagnostics=[],
+        )

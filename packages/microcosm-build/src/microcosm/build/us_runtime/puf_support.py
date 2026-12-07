@@ -4177,68 +4177,98 @@ def _puf_tenure_allocation_mask(
     if not has_spm and not has_household:
         return None
 
+    # ACS intentionally leaves both tenure columns null on group-quarters
+    # records (TYPEHUGQ 2 and 3). Verified group-quarters PUF clones are
+    # outside the housing-deduction universe (0.0); housing units retain strict
+    # fail-closed tenure validation.
+    group_quarters_mask = pd.Series(False, index=person.index, dtype=bool)
+    if (
+        household is not None
+        and "TYPEHUGQ" in household.columns
+        and "household_id" in household.columns
+        and "person_household_id" in person.columns
+    ):
+        hh_kind = pd.to_numeric(household["TYPEHUGQ"], errors="coerce")
+        kind_lookup = pd.Series(
+            hh_kind.to_numpy(), index=household["household_id"].to_numpy()
+        )
+        person_kind = person["person_household_id"].map(kind_lookup)
+        group_quarters_mask = person_puf_mask & person_kind.isin({2.0, 3.0})
+
+    housing_puf_mask = person_puf_mask & ~group_quarters_mask
+    person_spm_tenure: pd.Series | None = None
     if has_spm:
         assert spm_unit is not None
         spm_tenure = _decode_puf_tenure_values(spm_unit["spm_unit_tenure_type"])
-        lookup = pd.Series(
+        spm_lookup = pd.Series(
             spm_tenure.to_numpy(), index=spm_unit["spm_unit_id"].to_numpy()
         )
-        person_tenure = person["person_spm_unit_id"].map(lookup)
-        valid_values = _SPM_VALID_TENURES
-        eligible_values = (
-            _SPM_MORTGAGED_TENURES if mortgaged_only else _SPM_HOMEOWNER_TENURES
-        )
-        source_name = "spm_unit.spm_unit_tenure_type"
-    else:
-        assert household is not None
-        hh_tenure = _decode_puf_tenure_values(household["tenure_type"])
-        lookup = pd.Series(
-            hh_tenure.to_numpy(), index=household["household_id"].to_numpy()
-        )
-        person_tenure = person["person_household_id"].map(lookup)
-        valid_values = _HOUSEHOLD_VALID_TENURES
-        eligible_values = (
-            _HOUSEHOLD_MORTGAGED_TENURES
-            if mortgaged_only
-            else _HOUSEHOLD_HOMEOWNER_TENURES
-        )
-        source_name = "household.tenure_type"
+        person_spm_tenure = person["person_spm_unit_id"].map(spm_lookup)
+        observed_spm = person_spm_tenure.loc[housing_puf_mask].dropna()
+        unknown_spm = sorted(set(observed_spm.astype(str)) - _SPM_VALID_TENURES)
+        if unknown_spm:
+            raise ValueError(
+                "PUF housing-tenure allocation has unsupported "
+                f"spm_unit.spm_unit_tenure_type value(s): {unknown_spm}."
+            )
 
-    puf_values = person_tenure.loc[person_puf_mask]
-    missing = puf_values.isna()
-    if missing.any():
-        raise ValueError(
-            f"PUF housing-tenure allocation has {int(missing.sum())} missing "
-            f"{source_name} value(s)."
-        )
-    unknown = sorted(set(puf_values.astype(str)) - valid_values)
-    if unknown:
-        raise ValueError(
-            f"PUF housing-tenure allocation has unsupported {source_name} "
-            f"value(s): {unknown}."
-        )
-
-    eligible = person_puf_mask & person_tenure.isin(eligible_values)
-    if has_spm and has_household:
+    person_hh_tenure: pd.Series | None = None
+    if has_household:
         assert household is not None
         hh_tenure = _decode_puf_tenure_values(household["tenure_type"])
         hh_lookup = pd.Series(
             hh_tenure.to_numpy(), index=household["household_id"].to_numpy()
         )
         person_hh_tenure = person["person_household_id"].map(hh_lookup)
-        puf_hh = person_hh_tenure.loc[person_puf_mask]
-        hh_missing = puf_hh.isna()
-        if hh_missing.any():
-            raise ValueError(
-                f"PUF housing-tenure allocation has {int(hh_missing.sum())} "
-                "missing household.tenure_type value(s)."
-            )
-        hh_unknown = sorted(set(puf_hh.astype(str)) - _HOUSEHOLD_VALID_TENURES)
-        if hh_unknown:
+        observed_hh = person_hh_tenure.loc[housing_puf_mask].dropna()
+        unknown_hh = sorted(set(observed_hh.astype(str)) - _HOUSEHOLD_VALID_TENURES)
+        if unknown_hh:
             raise ValueError(
                 "PUF housing-tenure allocation has unsupported "
-                f"household.tenure_type value(s): {hh_unknown}."
+                f"household.tenure_type value(s): {unknown_hh}."
             )
+
+    # Every non-group-quarters PUF person must carry at least one valid tenure
+    # (preferring spm_unit_tenure_type per row, falling back to
+    # household.tenure_type when SPM tenure is absent on that row).
+    has_row_spm = (
+        person_spm_tenure.notna()
+        if person_spm_tenure is not None
+        else pd.Series(False, index=person.index, dtype=bool)
+    )
+    has_row_hh = (
+        person_hh_tenure.notna()
+        if person_hh_tenure is not None
+        else pd.Series(False, index=person.index, dtype=bool)
+    )
+    missing_both = housing_puf_mask & ~has_row_spm & ~has_row_hh
+    if missing_both.any():
+        source_name = (
+            "spm_unit.spm_unit_tenure_type" if has_spm else "household.tenure_type"
+        )
+        raise ValueError(
+            f"PUF housing-tenure allocation has {int(missing_both.sum())} missing "
+            f"{source_name} value(s)."
+        )
+
+    spm_eligible_values = (
+        _SPM_MORTGAGED_TENURES if mortgaged_only else _SPM_HOMEOWNER_TENURES
+    )
+    hh_eligible_values = (
+        _HOUSEHOLD_MORTGAGED_TENURES if mortgaged_only else _HOUSEHOLD_HOMEOWNER_TENURES
+    )
+    spm_eligible = (
+        has_row_spm & person_spm_tenure.isin(spm_eligible_values)
+        if person_spm_tenure is not None
+        else pd.Series(False, index=person.index, dtype=bool)
+    )
+    hh_eligible = (
+        ~has_row_spm & has_row_hh & person_hh_tenure.isin(hh_eligible_values)
+        if person_hh_tenure is not None
+        else pd.Series(False, index=person.index, dtype=bool)
+    )
+    eligible = housing_puf_mask & (spm_eligible | hh_eligible)
+    if person_hh_tenure is not None:
         # In CPS ASEC, ~93% of H_TENURE == 3 (no-cash-rent -> household NONE)
         # carry SPM_TENMORTSTATUS == 2 (OWNER_WITHOUT_MORTGAGE) for SPM poverty
         # threshold purposes, while ACS confirms 0.00% property tax and 0.00%

@@ -649,3 +649,75 @@ def test_gate_counts_every_positive_rent_outside_renter_households(
         [f"positive rent outside renter households: {expected}."] if expected else []
     )
     assert flagged == expected_failures
+
+
+def test_rent_fit_allows_single_state_renter_sample_and_rejects_unsupported_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    donor = _donor(60)
+    donor["state_code_str"] = "06"
+    captured: dict[str, object] = {}
+
+    class Fitted:
+        def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"rent": np.full(len(test), 15_000.0)}, index=test.index
+            )
+
+    class QRF:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def fit(
+            self,
+            training: pd.DataFrame,
+            *,
+            predictors: list[str],
+            targets: list[str],
+            weights: str,
+        ) -> Fitted:
+            captured["predictors"] = predictors
+            return Fitted()
+
+    monkeypatch.setattr(module, "QRF", QRF)
+    frame = derive_us_housing_inputs(_frame())
+    rent = module.impute_us_pre_subsidy_rent(frame, donor, seed=0)
+    assert not any(col.startswith("state_code_str__") for col in captured["predictors"])
+    assert rent[:4].tolist() == [15_000.0] * 4
+    assert (rent[4:] == 0.0).all()
+
+    # Recipient renter in state "36" with CA-only renter donor must still raise.
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["household"].loc[0, "state_fips"] = 36
+    ny_renter = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+    with pytest.raises(ValueError, match="donor-unsupported value"):
+        module.impute_us_pre_subsidy_rent(ny_renter, donor, seed=0)
+
+
+def test_rent_fit_returns_zero_for_all_nonrenter_frame_without_renter_donors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frame = derive_us_housing_inputs(_frame())
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["household"]["tenure_type"] = "OWNED_WITH_MORTGAGE"
+    owners_only = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+    donor = _donor(30)
+    donor["rent_is_allocated"] = True  # No unallocated renter donors
+
+    class FailIfCalledQRF:
+        def __init__(self, **_kwargs: object) -> None:
+            raise AssertionError(
+                "QRF must not be instantiated when there are no renters"
+            )
+
+    monkeypatch.setattr(module, "QRF", FailIfCalledQRF)
+    rent = module.impute_us_pre_subsidy_rent(owners_only, donor, seed=0)
+    assert (rent == 0.0).all()
