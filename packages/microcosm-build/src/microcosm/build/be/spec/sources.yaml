@@ -1,8 +1,8 @@
 sources:
 - id: be_populace_us_support_contract
   role: be_populace_us_support_pool
-  sha256: 450ffb64850d75f27664e7d09fd5dc5546a231d4b91877498905bf724a127d2c
-  byte_size: 3893
+  sha256: 11fea3086b6f4068b8c50dfc8f3521963131f2792fece6e868bb9f86afa82fb9
+  byte_size: 4064
   loader: kernel:load_populace_us_support_pool
   vintages:
   - vintage:be_support_pool_2024_buildp
@@ -102,9 +102,11 @@ stages:
     and bridge donor mass to a Chronicle-supplied Belgian population total with a conservation
     receipt. The second artifact names chronicle_feed.json, which pins the
     PolicyEngine/chronicle consumer artifact by its facts, manifest and schema hashes (B3);
-    the third is a declared placeholder for the TheAxiomFoundation/rulespec-be tree, whose
-    RuleSpec commit and tree hashes are not authored here. Neither reference permits a
-    latest/main fallback. Later work must supply the RuleSpec pins, source materialization,
-    unit construction, engine bindings and an executable graph. Monetary conversion and
-    quantile mapping are later declarations (B4); the catalog's money columns use the shared
-    eur unit.
+    the third names axiom_rules_bindings.json, which pins the TheAxiomFoundation/rulespec-be
+    commit, the axiom-rules-engine commit and its wheel's SHA-256, and binds each rulespec-be
+    module by path and SHA-256 at that commit (the role keeps its earlier name,
+    rulespec_be_tree_unpinned). Neither reference permits a latest/main fallback.
+    unit_declarations.json declares the benefit unit, and B4 declares monetary conversion
+    (money_normalization.json) and BE-MC3's quantile surfaces; the catalog's money columns
+    use the shared eur unit. No transport graph executes any of
+    them yet; Belgium's graph remains later work.

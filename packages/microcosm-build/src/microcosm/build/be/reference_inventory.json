@@ -456,7 +456,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "FPB publishes no household disposable income; national net disposable income is the nearest disposable-income row (a proxy).",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "eurostat_household_gross_disposable_income",
         "nbb_household_gross_disposable_income"
@@ -507,7 +507,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "Declaration counts follow resident population (August's alignment); A.1 band counts and B.4 type counts share this pair so the bands still sum to B.4's joint plus individual total.",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "statbel_a1_standin_declarations__100k_plus",
         "statbel_a1_standin_declarations__10k_20k",
@@ -566,7 +566,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "Employee personal contributions follow FPB's actual social contributions; gross wages stay free for the wage-headline holdout.",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "onss_worker_personal_contributions"
       ],
@@ -616,7 +616,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "The household account row matching Eurostat D5 paid.",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "eurostat_household_current_taxes_paid"
       ],
@@ -666,7 +666,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "The card's wage-headline comparator (FPB salaires bruts), rolled by its own 2026/2025 step.",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "fpb_gross_wages_and_salaries"
       ]
@@ -714,7 +714,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "The target's own series (BE-MC3 self-employment aggregate).",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "fpb_net_mixed_income"
       ]
@@ -762,7 +762,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "The household account row matching Eurostat D62 received.",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "eurostat_household_social_benefits_received"
       ],
@@ -812,7 +812,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "The household account row matching Eurostat D61 paid.",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "eurostat_household_social_contributions_paid"
       ],
@@ -862,7 +862,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "Net professional income mixes wages, replacement incomes, pensions and profits; the household account's total resources is the one FPB row spanning them (August's resource alignment).",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "statbel_a1_standin_taxable_income__100k_plus",
         "statbel_a1_standin_taxable_income__10k_20k",
@@ -919,7 +919,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "Government direct taxes on households, the FPB counterpart of D51A_C1.",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "eurostat_d51a_c1_individual_income_tax"
       ]
@@ -967,7 +967,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "The target's own series (GRAPA).",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "fpb_grapa_expenditure"
       ]
@@ -1015,7 +1015,7 @@
       "numerator_assertion": "source_projection",
       "denominator_assertion": "observation",
       "reason": "The target's own series, FPB T24 line a., rolled by its 2026/2025 step. unemployment_series_choice in the inventory compares it with the larger line 4.",
-      "status": "adopted (BE-MC0, d1902); series choice is a B3 finding",
+      "status": "method adopted (BE-MC0, d1902); this pair's series is B3 choice 2, proposed_pending_d1902",
       "used_by": [
         "fpb_unemployment_benefit_expenditure"
       ]

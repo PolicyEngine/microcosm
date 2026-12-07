@@ -663,6 +663,39 @@ def test_commune_support_rows_cite_adopted_card_row():
     assert sorted(by_card) == ["BE-MC12", "BE-MC3", "BE-MC4", "BE-MC5", "BE-MC6"]
 
 
+def test_the_generator_rebuilds_a_commune_row_with_its_adopted_card_row():
+    # The checks above read committed JSON, and the full replay needs the
+    # Chronicle artifact. Rebuilding one commune row from the fact its
+    # selector pins covers the generator's own card-row tagging.
+    committed = next(
+        row
+        for row in _rows("precal")
+        if row["metadata"].get("precal_use") == "atomic_geography_support"
+    )
+    selector = committed["ledger_selector"]
+    assert selector["dimensions"] == []
+    fact = {
+        "aggregate_fact_key": selector["aggregate_fact_key"],
+        "observed_measure": {
+            key: selector[key]
+            for key in ("source_name", "source_measure_id", "source_concept")
+        },
+        "entity": {"name": selector["entity_name"]},
+        "period": {"type": selector["period_type"], "value": selector["period_value"]},
+        "geography": {
+            "level": selector["geography_level"],
+            "id": selector["geography_id"],
+            "vintage": selector["geography_vintage"],
+        },
+        "layout": {"record_set_id": selector["record_set_id"]},
+        "dimensions": {},
+    }
+    rows, _labels = generator.precal_references({selector["geography_id"]: fact})
+    assert rows == [committed]
+    assert rows[0]["metadata"]["method_card_row"] == "BE-MC12"
+    assert rows[0]["metadata"]["method_card_status"] == "adopted_d1902"
+
+
 def test_reference_sets_are_separated():
     assert _separation_violations(_documents()) == []
     holdout = _rows("holdout")
