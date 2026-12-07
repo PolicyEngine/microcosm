@@ -7311,6 +7311,21 @@ def _assert_a_refused_certification_keeps_its_manifests(
     assert not (release_dir / "release_manifest.json").exists()
     assert builder._finished_release_manifest(release_dir) is None
 
+    # A filesystem remounted read-only refuses that removal too. The refusal
+    # still surfaces, rather than the removal's error, and the warning says
+    # to remove the release manifest by hand (review round 6 of #1882).
+    unlink = Path.unlink
+
+    def read_only_unlink(self, *args, **kwargs):
+        if self.name == "release_manifest.json" and self.exists():
+            raise OSError(30, "Read-only file system", str(self))
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", read_only_unlink)
+    with pytest.raises(contract.ReleaseContractError):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert (release_dir / "release_manifest.json").is_file()
+
 
 def _run_green_register_release(
     builder,

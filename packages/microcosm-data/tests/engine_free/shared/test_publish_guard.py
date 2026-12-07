@@ -131,7 +131,7 @@ def test_a_recertification_is_not_refused_for_its_parent_s_reform_validation(
     assert publication_refusal(tmp_path) is None
 
 
-@pytest.mark.parametrize("release_type", [None, "calibration"])
+@pytest.mark.parametrize("release_type", [None, "untyped", "calibration"])
 @pytest.mark.parametrize(
     "release", ["microcosm-us-2024-national", "microcosm-us-2024-evidence"]
 )
@@ -146,7 +146,10 @@ def test_a_us_national_build_without_its_checks_record_needs_reform_validation(
     not lift it (review round 4 of #1882)."""
     release_dir = tmp_path / release
     release_dir.mkdir()
-    if release_type is not None:
+    # US certification writes no release_type (review round 6 of #1882).
+    if release_type == "untyped":
+        (release_dir / "release_manifest.json").write_text(json.dumps({"build": "x"}))
+    elif release_type is not None:
         (release_dir / "release_manifest.json").write_text(
             json.dumps({"release_type": release_type, "build": "x"})
         )
