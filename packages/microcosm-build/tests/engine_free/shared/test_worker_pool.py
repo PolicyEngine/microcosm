@@ -494,11 +494,17 @@ def _process_running(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    status = Path(f"/proc/{pid}/stat")
-    if status.exists():
+    if not Path("/proc/self/stat").exists():
+        # No /proc on this platform: the signal is the only evidence.
+        return True
+    try:
         # An exited process its new parent has not reaped yet is a zombie.
-        return status.read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    return True
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        # The process ended after the signal: its /proc entry went away before
+        # or during the read.
+        return False
+    return state != "Z"
 
 
 @pytest.mark.parametrize("fork_holder", [False, True], ids=["alone", "forked-child"])
