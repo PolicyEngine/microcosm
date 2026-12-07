@@ -11,10 +11,10 @@ The expensive part, running PolicyEngine-US, happens once per household, not
 once per arm. ``compile`` groups the pinned target registry into concepts:
 a concept is a target with its geography stripped, and every state or
 district target is that concept's household value times an indicator of the
-household's own state or district (the release materializer builds its
-columns exactly this way; ``diffcheck`` verifies it on real rows).
-``materialize`` runs the release tool's own ``_materialize_target_frame`` on
-household shards for the concept specs. ``arm`` then selects rows, assembles
+household's own state or district (the release materializer computes its
+target rows exactly this way; ``diffcheck`` verifies it on real rows).
+``materialize`` runs the release tool's own ``_materialize_target_frame_and_rows``
+on household shards for the concept specs. ``arm`` then selects rows, assembles
 the sparse target matrix, calls the production solve
 (``microcosm.calibrate.solve.solve_constraint_system``) and scores.
 
@@ -61,6 +61,7 @@ from microcosm.build.us_runtime.support_mix import (  # noqa: E402
     target_split_group_key,
     target_split_role,
 )
+from microcosm.build.us_runtime.target_rows import household_values  # noqa: E402
 
 PERIOD = 2024
 FEED_SHA256 = "b85437390021777e746f507c5890305496baf5fc7f2c78ba08ddb090f4839801"
@@ -757,13 +758,19 @@ def _drop_all_null_formula_inputs(frame):
 
 
 def _materialize_frame(frame, concept_specs, *, summary_path: Path | None, batch: int):
+    """The household table, the target rows, compiled measures, record, drops.
+
+    The household table holds the shard's household inputs; every value target
+    compilation computes is in the target rows. :func:`_has_measure` and
+    :func:`_measure_values` read a measure from either.
+    """
     tool = release_tool()
     acs = acs_local_tool()
     projected, dropped = acs.project_input_only(frame, period=PERIOD)
     projected, formula_derived = _drop_all_null_formula_inputs(projected)
     if summary_path is not None:
         acs.fill_reviewed_nulls(projected, summary_path, period=PERIOD)
-    target_frame, registry, compilation = tool._materialize_target_frame(
+    target_frame, target_rows, registry, compilation = tool._materialize_target_frame_and_rows(
         projected,
         tuple(concept_specs),
         maximum_microsim_batch_size=batch,
@@ -771,7 +778,17 @@ def _materialize_frame(frame, concept_specs, *, summary_path: Path | None, batch
     )
     household = target_frame.table("household")
     compilation = {**compilation, "formula_derived_inputs": formula_derived}
-    return household, [spec.measure for spec in registry.specs], compilation, dropped
+    return household, target_rows, [spec.measure for spec in registry.specs], compilation, dropped
+
+
+def _has_measure(household, target_rows, measure: str) -> bool:
+    """Whether target compilation computed ``measure`` or the household table holds it."""
+    return measure in target_rows or measure in household.columns
+
+
+def _measure_values(household, target_rows, measure: str) -> np.ndarray:
+    """``measure`` for every household, as float64: its target row, else its input column."""
+    return household_values(target_rows, measure, household=household)
 
 
 def input_digests(work: Path, truth: Path, epochs: int) -> dict:
@@ -964,18 +981,18 @@ def do_materialize(args) -> None:
             keep = np.isin(frame.table("person")["person_household_id"].to_numpy(),
                            shard_rows["household_id"].to_numpy())
             frame = frame.select(keep)
-        household, compiled, compilation, _ = _materialize_frame(
+        household, target_rows, compiled, compilation, _ = _materialize_frame(
             frame, concept_specs, summary_path=args.summary, batch=args.batch
         )
         position = pd.Series(shard_rows["row"].to_numpy(), index=shard_rows["household_id"].to_numpy())
         row_positions = position.reindex(household["household_id"].to_numpy()).to_numpy()
         if np.isnan(row_positions.astype(float)).any():
             raise RuntimeError(f"{shard_path.name}: materialized households missing from the row index")
-        missing = [m for m in measures if m not in household.columns]
+        missing = [m for m in measures if not _has_measure(household, target_rows, m)]
         matrix = np.zeros((len(household), len(measures)), dtype=np.float32)
         for j, measure in enumerate(measures):
-            if measure in household.columns:
-                matrix[:, j] = household[measure].to_numpy(dtype=np.float32)
+            if _has_measure(household, target_rows, measure):
+                matrix[:, j] = _measure_values(household, target_rows, measure)
         csr = sp.csr_matrix(matrix)
         np.save(out.with_suffix(".rows.npy"), row_positions.astype(np.int64))
         sp.save_npz(out.with_suffix(".tmp.npz"), csr)
@@ -992,7 +1009,7 @@ def do_materialize(args) -> None:
         })
         log(f"{args.source} {out.name}: {len(household)} hh, nnz {csr.nnz:,}, "
             f"missing {len(missing)}, {time.time() - started:.0f}s, peak {peak_rss_gb():.1f} GB")
-        del frame, household, matrix, csr
+        del frame, household, target_rows, matrix, csr
         gc.collect()
     write_json(out_dir / "measures.json", measures)
 
@@ -1068,12 +1085,16 @@ def do_partcheck(args) -> None:
         hh_ids = rows["household_id"].to_numpy()[positions[pick]]
         frame = _load_shard_frame(shards_dir / f"shard_{shard:03d}.pkl")
         frame = frame.select(np.isin(frame.table("person")["person_household_id"].to_numpy(), hh_ids))
-        household, _, _, _ = _materialize_frame(frame, concept_specs, summary_path=args.summary, batch=args.batch)
+        household, target_rows, _, _, _ = _materialize_frame(
+            frame, concept_specs, summary_path=args.summary, batch=args.batch
+        )
         order = pd.Series(np.arange(len(household)), index=household["household_id"].to_numpy()).reindex(hh_ids)
         if order.isna().any():
             raise SystemExit(f"{path.name}: sampled households missing from the re-materialized frame")
         fresh = np.column_stack([
-            household[m].to_numpy(np.float64) if m in household.columns else np.zeros(len(household))
+            _measure_values(household, target_rows, m)
+            if _has_measure(household, target_rows, m)
+            else np.zeros(len(household))
             for m in measures
         ])[order.to_numpy().astype(np.int64)]
         old = stored[pick].toarray().astype(np.float64)
@@ -1150,8 +1171,12 @@ def do_diffcheck(args) -> None:
         person_mask = np.isin(frame.table("person")["person_household_id"].to_numpy(), hh_ids)
         frame = frame.select(person_mask)
         summary = args.summary if source == "acs" else None
-        direct, _, _, _ = _materialize_frame(frame, sample_specs, summary_path=summary, batch=args.batch)
-        concept, _, _, _ = _materialize_frame(frame, concept_specs, summary_path=summary, batch=args.batch)
+        direct, direct_rows, _, _, _ = _materialize_frame(
+            frame, sample_specs, summary_path=summary, batch=args.batch
+        )
+        concept, concept_rows, _, _, _ = _materialize_frame(
+            frame, concept_specs, summary_path=summary, batch=args.batch
+        )
         state = pd.to_numeric(direct["state_fips"]).to_numpy()
         cd = pd.to_numeric(direct["congressional_district_geoid"]).to_numpy()
         worst, checked, skipped = 0.0, 0, 0
@@ -1161,7 +1186,9 @@ def do_diffcheck(args) -> None:
         by_name = targets.set_index("name")
         for spec in sample_specs:
             row = by_name.loc[spec.name]
-            if spec.measure not in direct.columns or row["measure"] not in concept.columns:
+            if not _has_measure(direct, direct_rows, spec.measure) or not _has_measure(
+                concept, concept_rows, row["measure"]
+            ):
                 skipped += 1
                 continue
             mask = np.ones(len(direct), bool)
@@ -1169,8 +1196,8 @@ def do_diffcheck(args) -> None:
                 mask &= state == row["state_fips"]
             if row["cd_geoid"] >= 0:
                 mask &= cd == row["cd_geoid"]
-            expected = direct[spec.measure].to_numpy(np.float64)
-            got = concept[row["measure"]].to_numpy(np.float64) * mask
+            expected = _measure_values(direct, direct_rows, spec.measure)
+            got = _measure_values(concept, concept_rows, row["measure"]) * mask
             scale = max(1.0, float(np.abs(expected).max()))
             diff = float(np.abs(expected - got).max()) / scale
             worst = max(worst, diff)

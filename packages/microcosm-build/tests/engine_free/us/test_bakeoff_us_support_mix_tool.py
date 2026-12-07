@@ -41,6 +41,7 @@ import pandas as pd
 import pytest
 import scipy.sparse as sp
 
+from microcosm.build.us_runtime.target_rows import target_rows_from_household_columns
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -522,9 +523,14 @@ def _run_partcheck(tool, work, fresh_by_household, parts=None):
     def materialize(frame, _specs, *, summary_path, batch):
         ids = frame.table("person")["person_household_id"].drop_duplicates().to_numpy()
         values = np.asarray([fresh_by_household[i] for i in ids], dtype=float)
-        household = pd.DataFrame(values, columns=["snap", "ssi", "state_income_tax"])
-        household.insert(0, "household_id", ids)
-        return household, None, None, None
+        computed = pd.DataFrame(values, columns=["snap", "ssi", "state_income_tax"])
+        computed.insert(0, "household_id", ids)
+        # As target compilation returns them: the household inputs, and each
+        # computed value in its target row.
+        target_rows = target_rows_from_household_columns(
+            computed, ("snap", "ssi", "state_income_tax")
+        )
+        return computed[["household_id"]], target_rows, None, None, None
 
     def load(path):
         shard = int(path.stem.split("_")[1])

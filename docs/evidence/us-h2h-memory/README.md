@@ -13,7 +13,8 @@ constructs `<system id>_<absolute path hash>_<file stem>` names and assigns
 corresponding removal when a system is discarded. A retained module owns its
 variable classes and formula globals, independent of simulation teardown.
 
-The scorer calls `release._materialize_target_frame` for every household slice.
+The scorer calls `release._materialize_target_frame_and_rows` for every household
+slice.
 In `tools/build_us_fiscal_refresh_release.py:6813` that constructs a fresh
 `CountryTaxBenefitSystem` for metadata. Its reform measure path additionally
 constructs `microsimulation_cls.default_tax_benefit_system(reform=reform)` at

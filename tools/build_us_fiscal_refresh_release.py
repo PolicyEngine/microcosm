@@ -553,6 +553,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
 from microcosm.build.us_runtime.target_rows import (
     TargetRowAssembler,
     TargetRows,
+    constraint_matrix_for_targets,
     read_target_rows,
     write_target_rows,
 )
@@ -3476,10 +3477,10 @@ def _sample_supported_targets(
     sampled source households hold a finite, nonzero value of its measure
     inside its filter. A source household counts once, whatever number of its
     copies hold the value. Every other target is kept. ``household`` is the
-    target frame's household table, which carries the source household ID
-    and every filter column: the staged columns, and on a cache miss the
-    columns target compilation writes (a cache hit refuses a filter it holds
-    only as a row). A measure ``target_rows`` stores is read from its row,
+    target frame's household table: the staged columns, which carry the
+    source household ID and every filter column (target compilation refuses
+    a filter it holds only as a row). A measure ``target_rows`` stores is
+    read from its row,
     which must list the households in the table's order; any other measure
     is read from the table.
     """
@@ -4278,12 +4279,12 @@ def _read_target_frame_checkpoint(
     was written.
 
     On a hit, the target frame is ``base_frame``'s tables with its household
-    weights and strata, as target compilation builds it without the columns
-    it writes, whose values the stored rows hold. The registry is compiled as
-    a miss compiles it: a target is kept when its measure and filter are a
-    staged household column or a stored row. A kept target whose filter is
-    a stored row is refused (see :func:`_targets_filtered_by_stored_rows`); a
-    miss writes no file for one.
+    weights and strata, as target compilation builds it; the stored rows hold
+    the values target compilation computes. The registry is compiled as a
+    miss compiles it: a target is kept when its measure and filter are a
+    staged household column or a stored row, and a kept target whose filter
+    is a stored row is refused
+    (:func:`_refuse_targets_filtered_by_stored_rows`).
     """
 
     if not path.exists():
@@ -4353,16 +4354,7 @@ def _read_target_frame_checkpoint(
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
-    filtered_by_rows = _targets_filtered_by_stored_rows(registry, rows)
-    if filtered_by_rows:
-        raise RuntimeError(
-            f"Target cache file {path} cannot serve targets whose filter is a "
-            "column target compilation writes, which it holds only as a target "
-            "row; a build of these targets writes no such file, so it was "
-            "written for other targets. Delete it to compute the targets: "
-            + ", ".join(filtered_by_rows)
-            + "."
-        )
+    _refuse_targets_filtered_by_stored_rows(registry, rows)
     compilation = {
         **compilation,
         "target_frame_checkpoint": {
@@ -9791,8 +9783,9 @@ def _compile_materialized_target_registry(
 ) -> tuple[TargetRegistry, dict[str, object]]:
     """Keep the targets whose measure and filter ``household_measures`` names.
 
-    ``household_measures`` names the target frame's household columns, or on
-    a cache hit the staged frame's household columns and the stored rows.
+    ``household_measures`` names the target frame's household columns and the
+    stored target rows, whether target compilation just computed the rows or
+    a cache hit read them.
     """
 
     available = frozenset(household_measures)
@@ -9816,24 +9809,33 @@ def _compile_materialized_target_registry(
     }
 
 
-def _targets_filtered_by_stored_rows(
+def _refuse_targets_filtered_by_stored_rows(
     registry: TargetRegistry, rows: TargetRows
-) -> list[str]:
-    """The registry's targets whose filter is a stored row, for messages.
+) -> None:
+    """Refuse the registry's targets whose filter is a stored row.
 
-    Calibration filters a target by a column of the target frame. A miss's
-    target frame holds every column target compilation writes, replacing a
-    staged column of the same name; a cache hit's frame holds only the staged
-    columns, and the file holds the written columns only as rows. So a hit
-    could not filter such a target by the values a miss filters it by, and
-    the target cache holds no registry with one.
+    Calibration filters a target by a column of the target frame, and the
+    target frame holds only the staged columns: target compilation keeps
+    each column it computes only as a target row. Such a target would be
+    filtered by a staged column of the same name, or skipped where there is
+    none, so it is refused, on a cache hit as on a miss. No US target has a
+    filter today.
     """
 
-    return [
+    filtered_by_rows = [
         f"{spec.name} (filter {spec.filter!r})"
         for spec in registry.specs
         if spec.filter is not None and spec.filter in rows
     ]
+    if filtered_by_rows:
+        raise RuntimeError(
+            "Targets whose filter is a column target compilation computes "
+            "cannot be calibrated: the target frame holds only the staged "
+            "columns, and target compilation keeps each column it computes "
+            "only as a target row. Declare these targets without that filter: "
+            + ", ".join(filtered_by_rows)
+            + "."
+        )
 
 
 def _load_or_materialize_target_frame(
@@ -9848,17 +9850,15 @@ def _load_or_materialize_target_frame(
     target_materialization_cache_context: Mapping[str, object] | None = None,
     gate_congressional_district_targets: bool = True,
 ) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
-    """The target frame, its target columns as sparse rows, registry and record.
+    """The target frame, the target values as sparse rows, registry and record.
 
     A cache hit (:func:`_read_target_frame_checkpoint`) returns the rows
     stored in ``target_frame_checkpoint_path`` with the staged frame
     ``base_frame``. Otherwise :func:`_materialize_target_frame_and_rows`
-    computes them, the rows holding every household column it writes, and
+    computes them, one row per household column it computes, and
     when a path is given the rows and the household weights are
     written to it, replacing any file there; the record names the schema
-    version of the file replaced, or ``None`` when there was none. No file is
-    written when a target's filter is a stored row
-    (:func:`_targets_filtered_by_stored_rows`); the record names those targets.
+    version of the file replaced, or ``None`` when there was none.
     """
     if (
         target_frame_checkpoint_path is not None
@@ -9907,19 +9907,7 @@ def _load_or_materialize_target_frame(
             gate_congressional_district_targets=gate_congressional_district_targets,
         )
     )
-    filtered_by_rows = _targets_filtered_by_stored_rows(registry, target_rows)
     if (
-        target_frame_checkpoint_path is not None
-        and target_frame_checkpoint_identity is not None
-        and filtered_by_rows
-    ):
-        checkpoint_payload = {
-            "enabled": True,
-            "status": "not_written",
-            "path": str(target_frame_checkpoint_path),
-            "targets_filtered_by_stored_rows": filtered_by_rows,
-        }
-    elif (
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is not None
     ):
@@ -9970,13 +9958,13 @@ def _base_simulation_household_columns(
 ) -> dict[str, np.ndarray]:
     """Household target columns that one base simulation materializes.
 
-    Returns the columns in the order :func:`_materialize_target_frame` writes
-    them onto the household table. Each value is built from one household's
-    own persons, tax units and groups, collapsed onto that household and
-    masked by that household's own geography, so this function combines no
-    two households. Its engine dependencies can still aggregate across the
-    population; :func:`_materialize_base_simulation_columns` refuses the
-    watched aggregates when running more than one household batch.
+    Returns the columns for this simulation's households, in the order
+    :func:`_materialize_target_frame_and_rows` stores them as rows. Each value
+    is built from one household's own persons, tax units and groups, collapsed
+    onto that household and masked by that household's own geography, so this
+    function combines no two households. Its engine dependencies can still
+    aggregate across the population; :func:`_materialize_base_simulation_rows`
+    refuses the watched aggregates when running more than one household batch.
     """
 
     household = frame.table("household")
@@ -10352,15 +10340,22 @@ def _refuse_batch_baseline_branch_readers(
     )
 
 
-def _materialize_base_simulation_columns(
+#: The base simulation's household column that the JCT reform loop subtracts
+#: from each reform's household income tax. Target compilation keeps this one
+#: column whole for that loop; every other column is kept only as rows.
+_JCT_BASELINE_INCOME_TAX_COLUMN = "income_tax"
+
+
+def _materialize_base_simulation_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
     system,
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
+    target_rows: TargetRowAssembler,
     refuse_population_aggregates: bool | None = None,
-    target_rows: TargetRowAssembler | None = None,
+    whole_columns: Collection[str] = (),
 ) -> tuple[dict[str, np.ndarray], dict[str, object]]:
     """Run the target materializer's base simulation over household batches.
 
@@ -10375,9 +10370,13 @@ def _materialize_base_simulation_columns(
     stay within households. Each batch must preserve pool order, and all
     batches must return the same columns.
 
-    Returns the columns in write order, plus a receipt for the compilation
-    record. With ``target_rows``, each batch's columns are also added to it as
-    sparse rows, in the same order, before the batch's columns are deleted.
+    Each batch's household columns are added to ``target_rows`` as sparse
+    rows, in write order, and then deleted, so no full-length household column
+    is built for a target (decision 1.1 · 3). Only the columns named in
+    ``whole_columns`` are also kept for every household, as the batches write
+    them.
+
+    Returns those whole columns, plus a receipt for the compilation record.
     """
 
     n_households = base_frame.n("household")
@@ -10408,7 +10407,7 @@ def _materialize_base_simulation_columns(
         )
 
     column_order: tuple[str, ...] | None = None
-    columns: dict[str, np.ndarray] = {}
+    kept_columns: dict[str, np.ndarray] = {}
     for batch, household_positions in enumerate(batches, start=1):
         with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
@@ -10476,14 +10475,16 @@ def _materialize_base_simulation_columns(
                         f"{values.shape} for a batch of "
                         f"{len(household_positions)} households."
                     )
+                if column not in whole_columns:
+                    continue
                 if full_batch:
-                    columns[column] = values
+                    kept_columns[column] = values
                     continue
                 # Write each batch straight into its pool-length column, so
                 # no per-batch slices are kept for a final concatenate. A
                 # dtype change promotes by ``np.result_type``, as a
                 # concatenate would.
-                pool_values = columns.get(column)
+                pool_values = kept_columns.get(column)
                 if pool_values is None:
                     pool_values = np.empty(n_households, dtype=values.dtype)
                 elif pool_values.dtype != values.dtype:
@@ -10491,15 +10492,20 @@ def _materialize_base_simulation_columns(
                         np.result_type(pool_values, values)
                     )
                 pool_values[household_positions] = values
-                columns[column] = pool_values
-            if target_rows is not None:
-                target_rows.add_batch(household_positions, batch_columns)
+                kept_columns[column] = pool_values
+            target_rows.add_batch(household_positions, batch_columns)
             del batch_columns, batch_frame
         collect_batch_garbage()
         _advance_work(pass_name="base", batch=batch, batches=len(batches))
     collect_pass_garbage()
 
     assert column_order is not None
+    missing_whole_columns = sorted(set(whole_columns) - set(column_order))
+    if missing_whole_columns:
+        raise RuntimeError(
+            "The base simulation wrote no household column "
+            f"{missing_whole_columns}, which target compilation reads whole."
+        )
     receipt: dict[str, object] = {
         "method": "household_position_batches",
         "maximum_microsim_batch_size": (
@@ -10517,10 +10523,10 @@ def _materialize_base_simulation_columns(
             list(US_POPULATION_AGGREGATE_VARIABLES) if guard_armed else []
         ),
     }
-    return columns, receipt
+    return kept_columns, receipt
 
 
-def _materialize_target_frame(
+def _materialize_target_frame_and_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
@@ -10529,13 +10535,19 @@ def _materialize_target_frame(
     target_materialization_cache_context: Mapping[str, object] | None = None,
     gate_congressional_district_targets: bool = False,
     refuse_population_aggregates: bool | None = None,
-    target_rows: TargetRowAssembler | None = None,
-) -> tuple[Frame, TargetRegistry, dict[str, object]]:
-    """Compute the household target columns and compile the target registry.
+) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+    """Compute the household target values as sparse rows and compile the registry.
 
-    With ``target_rows``, every household column written here is also added
-    to it as a sparse row, in write order: the base simulation's columns batch
-    by batch, then one row per JCT reform after the reform loop computes it.
+    The rows hold every household column target compilation computes, in
+    write order: the base simulation's columns batch by batch, then one row per
+    JCT reform. Each is float64, without its zeros, with int32 indices
+    (decision 1.1 · 3). No full-length household column is built for a target;
+    the JCT loop alone keeps the base income tax whole.
+
+    The target frame holds ``base_frame``'s tables and household weights, as a
+    target cache hit does. The registry keeps the targets whose measure and
+    filter are a row or a household column, and a target whose filter is a
+    row is refused (:func:`_refuse_targets_filtered_by_stored_rows`).
     """
 
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
@@ -10566,26 +10578,24 @@ def _materialize_target_frame(
         unit="engine_batch",
         total=passes * batch_count,
     )
+    target_rows = TargetRowAssembler(
+        base_frame.table("household")["household_id"].to_numpy()
+    )
     # The base simulation uses the JCT reform loop's household partition.
-    base_columns, base_simulation_batching = _materialize_base_simulation_columns(
+    whole_columns, base_simulation_batching = _materialize_base_simulation_rows(
         base_frame,
         target_specs,
         system=system,
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
-        refuse_population_aggregates=refuse_population_aggregates,
         target_rows=target_rows,
+        refuse_population_aggregates=refuse_population_aggregates,
+        whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
     )
-
-    materialized = {
-        entity: base_frame.table(entity).copy() for entity in base_frame.entities
-    }
-    hh = materialized["household"]
-    for column in tuple(base_columns):
-        hh[column] = base_columns.pop(column)
-    del base_columns
-
-    base_income_tax_household = hh["income_tax"].to_numpy(dtype=np.float64)
+    base_income_tax_household = np.asarray(
+        whole_columns.pop(_JCT_BASELINE_INCOME_TAX_COLUMN), dtype=np.float64
+    )
+    del whole_columns
     cache_context = (
         dict(target_materialization_cache_context)
         if target_materialization_cache_context is not None
@@ -10685,24 +10695,26 @@ def _materialize_target_frame(
             entries = cache_stats["entries"]
             assert isinstance(entries, list)
             entries.append(cache_entry)
-        jct_values = reform_income_tax - base_income_tax_household
-        hh[reform_spec.measure] = jct_values
-        if target_rows is not None:
-            target_rows.add_row(reform_spec.measure, jct_values)
-        del reform_income_tax, jct_values
+        target_rows.add_row(
+            reform_spec.measure, reform_income_tax - base_income_tax_household
+        )
+        del reform_income_tax
         collect_batch_garbage()
+    del base_income_tax_household
+    rows = target_rows.finish()
 
     target_frame = Frame(
-        materialized,
+        {entity: base_frame.table(entity) for entity in base_frame.entities},
         US_SCHEMA,
         {"household": base_frame.weights_for("household")},
         base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
-        target_frame.table("household").columns,
+        (*target_frame.table("household").columns, *rows.names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
+    _refuse_targets_filtered_by_stored_rows(registry, rows)
     compilation = {
         **compilation,
         "target_materialization_cache": cache_stats,
@@ -10720,45 +10732,7 @@ def _materialize_target_frame(
             "jct_reform_families_simulated": jct_reform_families_simulated,
         },
     }
-    return (
-        target_frame,
-        registry,
-        compilation,
-    )
-
-
-def _materialize_target_frame_and_rows(
-    base_frame: Frame,
-    target_specs: tuple,
-    *,
-    maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
-    target_materialization_cache_dir: Path | None = None,
-    target_materialization_cache_context: Mapping[str, object] | None = None,
-    gate_congressional_district_targets: bool = False,
-    refuse_population_aggregates: bool | None = None,
-) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
-    """:func:`_materialize_target_frame`, plus its columns as sparse rows.
-
-    The target frame, registry and compilation record are the ones
-    :func:`_materialize_target_frame` returns. The rows hold every household
-    column it writes, in write order, each without its zeros, as float64
-    values with int32 indices (decision 1.1 · 3).
-    """
-
-    assembler = TargetRowAssembler(
-        base_frame.table("household")["household_id"].to_numpy()
-    )
-    target_frame, registry, compilation = _materialize_target_frame(
-        base_frame,
-        target_specs,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_materialization_cache_dir=target_materialization_cache_dir,
-        target_materialization_cache_context=target_materialization_cache_context,
-        gate_congressional_district_targets=gate_congressional_district_targets,
-        refuse_population_aggregates=refuse_population_aggregates,
-        target_rows=assembler,
-    )
-    return target_frame, assembler.finish(), registry, compilation
+    return target_frame, rows, registry, compilation
 
 
 def _target_spec_is_materialized(spec, household_measures: frozenset[str]) -> bool:
@@ -14172,6 +14146,34 @@ def _state_income_tax_target_sum(result) -> float:
     )
 
 
+def _exported_target_values(
+    target_rows: TargetRows,
+    household: pd.DataFrame,
+    targets: Sequence,
+    household_weights: np.ndarray,
+) -> tuple[float, ...]:
+    """Each target's weighted household total, from its stored row.
+
+    Each row is laid out over every household, zeros included, and summed
+    with the weights exactly as ``Target.achieved_value`` sums a household
+    column, so the totals are the bytes the columns gave. One row is laid out
+    at a time. A target whose measure is a household input column, which no
+    row stores, reads that column of ``household``
+    (:func:`~microcosm.build.us_runtime.target_rows.constraint_matrix_for_targets`).
+    A NaN or infinite value is kept, as the column held it.
+    """
+
+    matrix = constraint_matrix_for_targets(target_rows, targets, household=household)
+    weights = np.asarray(household_weights, dtype=np.float64)
+    values: list[float] = []
+    for position in range(matrix.shape[0]):
+        start, stop = matrix.indptr[position], matrix.indptr[position + 1]
+        row = np.zeros(matrix.shape[1], dtype=np.float64)
+        row[matrix.indices[start:stop]] = matrix.data[start:stop]
+        values.append(float((row * weights).sum()))
+    return tuple(values)
+
+
 def _assert_export_matches_calibration(
     dataset_path: Path,
     result,
@@ -14179,10 +14181,12 @@ def _assert_export_matches_calibration(
     *,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
 ) -> None:
-    target_frame, registry, compilation = _materialize_target_frame(
-        _load_frame(dataset_path),
-        target_specs,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
+    target_frame, target_rows, registry, compilation = (
+        _materialize_target_frame_and_rows(
+            _load_frame(dataset_path),
+            target_specs,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+        )
     )
     dropped = compilation.get("dropped_target_names") or []
     if dropped:
@@ -14193,16 +14197,21 @@ def _assert_export_matches_calibration(
     diagnostics_by_name = {
         diagnostic.name: diagnostic for diagnostic in result.diagnostics
     }
+    targets = tuple(registry.to_target_set())
+    exported_values = _exported_target_values(
+        target_rows,
+        target_frame.table("household"),
+        targets,
+        target_frame.weights_for("household").values,
+    )
+    del target_rows
     failures = []
-    for target in registry.to_target_set():
+    for target, observed in zip(targets, exported_values, strict=True):
         diagnostic = diagnostics_by_name.get(target.row_name)
         if diagnostic is None:
             failures.append(f"{target.row_name} missing from calibration diagnostics")
             continue
         expected = float(diagnostic.final_estimate)
-        observed = target.achieved_value(
-            target_frame, target_frame.weights_for(target.entity).values
-        )
         tolerance = max(
             abs(expected) * POST_EXPORT_RELATIVE_TOLERANCE,
             POST_EXPORT_ABSOLUTE_TOLERANCE,

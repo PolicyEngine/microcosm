@@ -32,13 +32,18 @@ def test_real_engine_batched_base_simulation_matches_unbatched(monkeypatch) -> N
 
     results = {}
     for batch_size in (None, 2, 1):
-        target_frame, registry, compilation = builder._materialize_target_frame(
-            frame,
-            targets,
-            maximum_microsim_batch_size=batch_size,
+        target_frame, target_rows, registry, compilation = (
+            builder._materialize_target_frame_and_rows(
+                frame,
+                targets,
+                maximum_microsim_batch_size=batch_size,
+            )
         )
         assert compilation["dropped_target_names"] == []
-        results[batch_size] = (target_frame.table("household"), registry.version)
+        results[batch_size] = (
+            _household_with_target_rows(target_frame, target_rows),
+            registry.version,
+        )
 
     unbatched, unbatched_version = results[None]
     # The fixture reaches real engine output: taxes, credits and transfers.
@@ -436,11 +441,13 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     )
 
     def run() -> dict[str, object]:
-        target_frame, _, compilation = builder._materialize_target_frame(frame, targets)
+        target_frame, target_rows, _, compilation = (
+            builder._materialize_target_frame_and_rows(frame, targets)
+        )
         batching = compilation["target_materialization_batching"]
         assert batching["jct_reform_families_simulated"] == 1
         return {
-            "targets": target_frame.table("household"),
+            "targets": _household_with_target_rows(target_frame, target_rows),
             "aca": builder._aca_source_tax_unit_table(frame, {}),
             "medicaid": builder._medicaid_person_eligibility(frame),
             "snap": builder._snap_spm_unit_eligibility(frame),

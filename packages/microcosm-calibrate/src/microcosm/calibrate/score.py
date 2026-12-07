@@ -18,6 +18,10 @@ from microcosm.calibrate.solve import (
     default_target_loss_scales,
     relative_error_loss,
 )
+from microcosm.calibrate.stored_rows import (
+    StoredTargetRows,
+    build_constraint_matrix_from_rows,
+)
 from microcosm.calibrate.target import TargetSet
 from microcosm.frame import Frame
 
@@ -61,7 +65,7 @@ def score_targets(
     target_loss_scales: np.ndarray | None = None,
     target_loss_cap: float = 10.0,
     options: Mapping[str, object] | None = None,
-    target_rows: object | None = None,
+    target_rows: StoredTargetRows | None = None,
 ) -> CalibrationResult:
     """Evaluate a target surface under an existing dataset's weights.
 
@@ -69,8 +73,23 @@ def score_targets(
     same sparse target matrix, evaluates ``A @ weights``, and returns a
     :class:`CalibrationResult` so diagnostics and dashboards can consume scores
     and calibrations through the same schema.
+
+    ``target_rows`` (optional :class:`~microcosm.calibrate.stored_rows.StoredTargetRows`)
+    holds measure columns stored as sparse rows. When given, the matrix is
+    compiled by
+    :func:`~microcosm.calibrate.stored_rows.build_constraint_matrix_from_rows`,
+    as :func:`~microcosm.calibrate.solve.calibrate` compiles it: a target whose
+    measure names a stored row reads that row for the records ``frame`` holds,
+    and every other target is compiled from the frame. The score is the one the
+    frame's columns would give if they held the rows' values.
     """
-    problem = build_constraint_matrix(frame, targets, weight_entity)
+    problem = (
+        build_constraint_matrix(frame, targets, weight_entity)
+        if target_rows is None
+        else build_constraint_matrix_from_rows(
+            frame, targets, target_rows, weight_entity
+        )
+    )
     initial_weights = problem.initial_weights.values.astype(np.float64, copy=True)
     score_weights = (
         initial_weights.copy()
