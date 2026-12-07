@@ -289,6 +289,9 @@ DEFAULT_STACKED_HOUSEHOLD_MASS_SHARES: Mapping[str, float] = {
 
 STACKED_SPINE_MANIFEST_KEY = "us_stacked_spine_manifest"
 _LEGACY_STACKED_SPINE_MANIFEST_VERSION = 1
+_LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256 = (
+    "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8"
+)
 _STACKED_SPINE_MANIFEST_VERSION = 4
 _SUPPORTED_STACKED_SPINE_MANIFEST_VERSIONS = {
     _LEGACY_STACKED_SPINE_MANIFEST_VERSION,
@@ -5766,6 +5769,14 @@ def _validate_late_resource_binding(
             producer,
             live_runtime=False,
         )
+        if legacy_worker_authentication is not None and isinstance(
+            expected.get("source_stage_spec"), Mapping
+        ):
+            legacy_stage_spec = dict(expected["source_stage_spec"])
+            legacy_stage_spec["asset_sha256"] = (
+                _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
+            )
+            expected["source_stage_spec"] = legacy_stage_spec
         require_keys(set(expected))
         if _json_ready(binding) != _json_ready(expected):
             raise ValueError(f"{boundary}: late source execution config changed.")

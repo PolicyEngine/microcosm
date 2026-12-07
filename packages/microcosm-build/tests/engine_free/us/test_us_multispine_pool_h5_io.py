@@ -1423,6 +1423,49 @@ def _rewrite_as_legacy_relocated_worker_pool(
         available
     )
 
+    # A schema-9/16 pool predates housing-stage edits to source_stages.json, so
+    # its 15 manifest-backed post-clone source receipts bind the historical
+    # source_stages.json asset SHA-256 even though their 15 stage specs are
+    # unchanged.
+    source_config_column = stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT
+    source_config_key = f"person.{source_config_column}"
+    rewritten_source_rows = 0
+    for row in dag["execution"]:
+        if row.get("kind") != "post_clone_source":
+            continue
+        source_config_receipt = row["available_input_receipts"].get(source_config_key)
+        if not isinstance(source_config_receipt, dict):
+            continue
+        source_stage_spec = source_config_receipt["binding"].get("source_stage_spec")
+        if not isinstance(source_stage_spec, dict):
+            continue
+        source_stage_spec["asset_sha256"] = (
+            stacked_spine_module._LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
+        )
+        source_config_receipt["binding_sha256"] = (
+            stacked_spine_module._canonical_sha256(source_config_receipt["binding"])
+        )
+        source_config_receipt_sha256 = stacked_spine_module._canonical_sha256(
+            source_config_receipt
+        )
+        for declared_input in row["declared_inputs"]:
+            evidence = declared_input["evidence"]
+            changed = False
+            for alternative in evidence["alternatives"]:
+                for column in alternative:
+                    if (
+                        column["entity"] == "person"
+                        and column["column"] == source_config_column
+                    ):
+                        column["content_sha256"] = source_config_receipt_sha256
+                        changed = True
+            if changed:
+                evidence["sha256"] = _json_sha256(
+                    {"alternatives": evidence["alternatives"]}
+                )
+        rewritten_source_rows += 1
+    assert rewritten_source_rows == 15
+
     schedule = json.loads(
         json.dumps(
             stacked_spine_module._json_ready(
