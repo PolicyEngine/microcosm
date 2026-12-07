@@ -110,6 +110,12 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
         assert causeway.attributes["local_authority"] == "CAUSEWAY_COAST_AND_GLENS"
         assert causeway.attributes["brma"] == brma
 
+    for brma in ("BELFAST", "SOUTH_EAST_NI", "LOUGH_NEAGH_UPPER"):
+        belfast_pair = resolve("uk", {"local_authority": "BELFAST", "brma": brma})
+        assert belfast_pair.anchor.startswith("N")
+        assert belfast_pair.attributes["local_authority"] == "BELFAST"
+        assert belfast_pair.attributes["brma"] == brma
+
     # Pre-April-2021 Northamptonshire authorities (Corby E07000150)
     corby = resolve("uk", {"local_authority": "CORBY"})
     corby_code = resolve("uk", {"local_authority_code": "E07000150"})

@@ -624,6 +624,11 @@ _UK_REGION_TO_COUNTRY = {
 #: (DEA2014_cd, stored as ``ward_code``), then 2014 LGD fallback.
 #: 100% OGL v3.0 NISRA geography (excludes Royal Mail PAF).
 _NI_SDZ_TO_BRMA = {
+    # Belfast (N09000003): northernmost Castle edge borders Lough Neagh Upper;
+    # southernmost Balmoral/Collin edge borders Lisburn/South East NI
+    "N21000179": "LOUGH_NEAGH_UPPER",  # Castle_A (Glengormley/Antrim border)
+    "N21000285": "SOUTH_EAST_NI",  # Balmoral_P (Lisburn/Belvoir border)
+    "N21000300": "SOUTH_EAST_NI",  # Collin_R (Dunmurry/Lisburn border)
     # Lisburn and Castlereagh (N09000007): Glenavy & Ballinderry in Lough Neagh Upper
     "N21000518": "LOUGH_NEAGH_UPPER",  # Killultagh_A (Glenavy)
     "N21000520": "LOUGH_NEAGH_UPPER",  # Killultagh_C (Ballinderry)
