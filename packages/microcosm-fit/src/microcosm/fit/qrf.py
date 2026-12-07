@@ -6,9 +6,8 @@ the :class:`~microcosm.frame.Frame`. Three ideas combine:
 **Weighted bootstrap (forests only).** ``quantile_forest`` (and random forests
 generally) cannot honor a ``sample_weight`` in their *predictive* distribution:
 a fully-grown leaf holds one training row, so weighting impurity does not move
-the value a draw reads out, and the backend uses ``sample_weight`` only as a
-zero-weight filter on leaf membership. So weights are materialized *into the
-data*: before each forest is grown, training rows are drawn with replacement
+the value a draw reads out. So the forests get no ``sample_weight``; weights
+are materialized *into the data* instead: before each forest is grown, training rows are drawn with replacement
 with probability proportional to weight (:func:`_weighted_bootstrap`). The leaf
 distributions then reflect the weighted population. This is the weighting fix
 that makes a weighted fit actually shift the draws.
@@ -345,8 +344,11 @@ def _validate_targets_finite(table: pd.DataFrame, targets: list[str]) -> None:
     naming the offending column and its NaN count so the caller can find it.
 
     Predictors are not checked by this target-specific helper. Missing-feature
-    semantics belong to the calling workflow, and the installed forest may
-    reject NaN predictors; complete-case callers must filter them before fit.
+    semantics belong to the calling workflow; complete-case callers must filter
+    them before fit. A forest fit refuses a NaN predictor
+    (:func:`_refuse_missing_predictors`), but the sign classifier accepts one,
+    so a missing value in a row no forest is grown on (a zero target, say) is
+    not refused, as before quantile-forest 1.5.
 
     Args:
         table: The entity table the fit reads targets from.
@@ -1488,6 +1490,29 @@ def _predict_workers() -> int:
     return workers
 
 
+def _refuse_missing_predictors(x: np.ndarray, columns: tuple[str, ...]) -> None:
+    """Raise if a row the forest is grown on has a missing predictor value.
+
+    quantile-forest 1.4.2 refused a NaN predictor when fitting; 1.5 fits with
+    it, sending missing values down one side of each split. The QRF has no rule
+    for missing predictors (callers fit on complete donor rows), so this keeps
+    1.4.2's refusal, on the same rows: those the weighted resample drew. The
+    library still refuses infinite values itself.
+
+    Raises:
+        ValueError: Naming the first predictor column with a missing value and
+            how many it has.
+    """
+    missing_per_column = np.isnan(x).sum(axis=0)
+    if missing_per_column.any():
+        first = int(np.flatnonzero(missing_per_column)[0])
+        raise ValueError(
+            f"QRF predictor {columns[first]!r} has "
+            f"{int(missing_per_column[first])} missing (NaN) values among the "
+            "rows the forest is fitted on; fit on complete donor rows."
+        )
+
+
 def _fit_forest(
     x: np.ndarray,
     y: np.ndarray,
@@ -1520,6 +1545,7 @@ def _fit_forest(
     ``max_samples_leaf`` configurations.
     """
     x_fit, y_fit = _weighted_bootstrap(x, y, weights, rng)
+    _refuse_missing_predictors(x_fit, columns)
     effective_max_samples_leaf = max_samples_leaf
     if max_samples_leaf is None and 2 <= len(np.unique(y)) <= _DISCRETE_Y_UNIQUE_MAX:
         effective_max_samples_leaf = _DISCRETE_Y_LEAF_BOUND

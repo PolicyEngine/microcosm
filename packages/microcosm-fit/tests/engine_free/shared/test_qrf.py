@@ -551,13 +551,14 @@ def test_near_discrete_targets_get_bounded_leaf_samples(make_person_frame) -> No
 
     With ``max_samples_leaf=None`` a near-discrete ``y`` (here six atoms, one
     dominant) stops splitting once nodes are y-pure, so a dominant atom piles
-    hundreds of thousands of identical samples into single leaves and the
-    forest's dense per-leaf store (``trees x leaves x largest_leaf``) reaches
-    tens of GB — the QBI ``*_would_be_qualified`` targets jetsammed the Build M
-    base at 57-67GB per worker this way. The guard caps such targets' leaf
-    storage at _DISCRETE_Y_LEAF_BOUND; their leaf conditionals hold at most a
-    few dozen atoms, so the capped subsample reproduces every leaf quantile to
-    multinomial noise.
+    hundreds of thousands of identical samples into single leaves. Under
+    quantile-forest 1.4 the forest's dense per-leaf store (``trees x leaves x
+    largest_leaf``) reached tens of GB — the QBI ``*_would_be_qualified``
+    targets jetsammed the Build M base at 57-67GB per worker this way. The
+    guard caps such targets' leaf samples at _DISCRETE_Y_LEAF_BOUND, which
+    still bounds the rows a prediction reads from a leaf now that 1.5 stores
+    leaves unpadded; their leaf conditionals hold at most a few dozen atoms, so
+    the capped subsample reproduces every leaf quantile to multinomial noise.
     """
     rng = np.random.default_rng(0)
     n = 600

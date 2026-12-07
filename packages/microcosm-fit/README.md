@@ -60,8 +60,8 @@ tree splits moved, so 1.8 imputes other values for the same seed
 
 `quantile-forest` needs 1.5 (`>=1.5,<1.6`); the workspace lock holds 1.5.0,
 which requires scikit-learn 1.9. 1.5 stores each tree's leaf training rows one
-after another instead of in one array padded to the widest leaf
-(zillow/quantile-forest#201), so a forest's leaf store holds one entry for each
+after another instead of in one array padded to the widest leaf, or to
+`max_samples_leaf` when one is set (zillow/quantile-forest#201), so a forest's leaf store holds one entry for each
 training row a leaf keeps, with no padding. `microcosm.fit.qrf` builds the library's own
 `RandomForestQuantileRegressor` and uses only its public interface. Its
 `predict` calls pass `interpolation="linear"`: 1.5's default,

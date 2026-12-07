@@ -55,8 +55,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again through
     # the seed protocol: each QRF seed site's rng_version names the installed
     # scikit-learn.
+    # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again the
+    # same way, and through microcosm.fit.qrf's attested bytes.
     assert first.spec_sha256 == (
-        "99db05c63f68baf515093fb13cdd391a9f5962ca39f64f772f4ef7a4f5cb9c2e"
+        "56068215bd71b0de5656a6e7bebd8813578f16e9fa58136739c9fa7289b6de35"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
