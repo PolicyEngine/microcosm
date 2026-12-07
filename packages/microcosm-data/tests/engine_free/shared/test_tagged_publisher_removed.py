@@ -83,7 +83,7 @@ def test_the_shared_publication_checks_live_beside_build_folder_preparation(
     assert "publication_refusal" in release_module.__all__
     (tmp_path / "build_manifest.json").write_text(json.dumps({"non_release": True}))
 
-    refusal = publication_refusal(tmp_path, allow_missing_staging=True)
+    refusal = publication_refusal(tmp_path)
 
     assert refusal is not None
     assert "non-release smoke output" in refusal

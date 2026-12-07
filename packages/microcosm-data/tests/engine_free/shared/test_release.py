@@ -373,7 +373,7 @@ def test_prepare_build_folder_release_checks_an_evidence_build_with_its_contract
     monkeypatch.setattr(
         release_module,
         "validate_evidence_release_dir",
-        lambda path: checked.append(Path(path)),
+        lambda path, **_options: checked.append(Path(path)),
     )
 
     prepared = release_module.prepare_build_folder_release(
@@ -432,4 +432,87 @@ def test_prepare_build_folder_release_refuses_parent_inputs_for_a_plain_build(
             national,
             artifact_root=_microcosm_named_artifacts(artifact_root),
             parent_h5=tmp_path / "parent.h5",
+        )
+
+
+def _record_the_build_checks(release_dir: Path, *, record: object = None) -> None:
+    """Write the record a build's own checks leave in its build manifest once
+    they pass (or ``record`` in its place)."""
+    manifest_path = release_dir / "build_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["build_checks"] = (
+        record
+        if record is not None
+        else {
+            "schema_version": 1,
+            "build": manifest["build"],
+            "command": "tools/certify_us_national_build.py",
+            "overrides": [],
+        }
+    )
+    manifest_path.write_text(json.dumps(manifest))
+
+
+def test_prepare_build_folder_release_leaves_the_data_checks_to_a_build_that_ran_them(
+    release_dir: Path, artifact_root: Path, monkeypatch
+) -> None:
+    """Upload repeats the release contract's data checks (the US critical
+    targets, source coverage, stored inputs and local-area check results) only
+    for a build made before the build ran them itself; a build whose manifest
+    records its own checks gets the files, SHA-256 and manifest checks only."""
+    national = _as_us_national_build_folder_release(release_dir)
+    root = _microcosm_named_artifacts(artifact_root)
+    data_checks_seen = []
+
+    def contract(_path, **kwargs):
+        data_checks_seen.append(kwargs.get("data_checks", True))
+        return []
+
+    monkeypatch.setattr(release_module, "validate_release_dir", contract)
+
+    release_module.prepare_build_folder_release(national, artifact_root=root)
+    _record_the_build_checks(national)
+    release_module.prepare_build_folder_release(national, artifact_root=root)
+
+    assert data_checks_seen == [True, False]
+
+
+def test_prepare_build_folder_release_leaves_an_evidence_build_s_data_checks_to_it(
+    release_dir: Path, artifact_root: Path, monkeypatch
+) -> None:
+    national = _as_us_national_build_folder_release(release_dir)
+    evidence = national.rename(national.with_name("microcosm-us-2024-evidence"))
+    for name in ("release_manifest.json", "build_manifest.json"):
+        manifest = json.loads((evidence / name).read_text())
+        manifest["release"] = "microcosm-us-2024-evidence"
+        (evidence / name).write_text(json.dumps(manifest))
+    _record_the_build_checks(evidence)
+    data_checks_seen = []
+    monkeypatch.setattr(
+        release_module,
+        "validate_evidence_release_dir",
+        lambda _path, **kwargs: data_checks_seen.append(
+            kwargs.get("data_checks", True)
+        ),
+    )
+
+    release_module.prepare_build_folder_release(
+        evidence, artifact_root=_microcosm_named_artifacts(artifact_root)
+    )
+
+    assert data_checks_seen == [False]
+
+
+def test_prepare_build_folder_release_refuses_a_malformed_record_of_the_build_checks(
+    release_dir: Path, artifact_root: Path, monkeypatch
+) -> None:
+    national = _as_us_national_build_folder_release(release_dir)
+    _record_the_build_checks(national, record={"schema_version": 1})
+    monkeypatch.setattr(
+        release_module, "validate_release_dir", lambda _path, **_kwargs: []
+    )
+
+    with pytest.raises(ValueError, match="build_checks"):
+        release_module.prepare_build_folder_release(
+            national, artifact_root=_microcosm_named_artifacts(artifact_root)
         )

@@ -187,6 +187,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # registry and release, and through them the rest.
         "microcosm.data",
         "microcosm.data.annual_projections",
+        # microcosm#1881: release imports the build checks, which judge
+        # whether upload repeats the release contract's data checks.
+        "microcosm.data.build_checks",
         # microcosm#1570: compatibility_recertification reads a parent's
         # files from where build_folder_manifests.referenced_build says.
         "microcosm.data.build_folder_manifests",
@@ -205,6 +208,19 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#1760, decision 2: us_runtime.fiscal_targets gives the
+        # state rows of 14 SOI quantities the level of the newer national
+        # control in the compile. It reads the declared pass from
+        # us_runtime.cross_grain_declarations and runs it through
+        # us_runtime.target_nesting, on the shared operator (cross_grain) and
+        # its row-level pass (cross_grain_controls).
+        "microcosm.build.cross_grain",
+        "microcosm.build.cross_grain_controls",
+        "microcosm.build.us_runtime.cross_grain_declarations",
+        "microcosm.build.us_runtime.target_nesting",
+        # Review of microcosm#1791: us_runtime.fiscal_targets ends its compile
+        # with the shared rule of one value for each calibration cell.
+        "microcosm.build.ledger_cells",
     ]
 )
 BATTERY = "toy.gates.terminal"

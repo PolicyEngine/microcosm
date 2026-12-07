@@ -11,10 +11,20 @@ registry names, the US releases
 in ``microcosm-build``) hands each build to the emitter's ``publish_release``
 call, and the repository's ``releases.json`` records which build is current.
 Before it does, :func:`publication_refusal` refuses non-release smoke output,
-a reform validation that skipped its out-of-sample reforms and staging that
-never arrived, and :func:`prepare_build_folder_release` checks the build
-against its release contract and lists its files with their roles. Nothing
-here writes to the Hub. No command publishes a release that
+and :func:`prepare_build_folder_release` checks the build against its release
+contract and lists its files with their roles. A build's last step ran the
+contract's data checks and refused an incomplete reform validation and
+progress uploads that never arrived, and recorded that it did
+(:mod:`microcosm.data.build_checks`); for such a build the contract runs its
+upload checks only, except a UK dense build's, which runs whole. Any other
+build (one made before builds recorded their own checks, or a US
+certification whose final checks refused it after scoring) is refused here
+for either, unless given the same override, and gets the data checks too. A
+US national or evidence calibration build without that record is refused for
+a missing reform validation too, as certification refuses it. A
+compatibility recertification, which carries its published parent's files,
+is not refused for them. Nothing here
+writes to the Hub. No command publishes a release that
 ``publishes_to_build_folder`` does not name: the June 2023 UK release and
 ``populace-uk-<year>-<tier>-k<N>`` releases take no new builds, and a new
 country's releases join it in the pull request that authorizes their first
@@ -41,6 +51,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from microcosm.data.build_checks import (
+    ALLOW_INCOMPLETE_REFORM_VALIDATION,
+    ALLOW_MISSING_STAGING,
+    recorded_build_checks,
+    reform_validation_failure,
+    staging_failure,
+)
 from microcosm.data.contract import (
     BE_RELEASES,
     BUILD_MANIFEST_FILE_ROLE,
@@ -50,6 +67,7 @@ from microcosm.data.contract import (
     RELEASE_MANIFEST_FILE_ROLE,
     RELEASE_ROLES,
     US_EVIDENCE_RELEASE_ID,
+    US_NATIONAL_RELEASE_ID,
     US_RELEASES,
     publishes_to_build_folder,
     unregistered_uk_local_release,
@@ -231,29 +249,35 @@ def prepare_build_folder_release(
     manifest records. ``repository``, when given, must be the one the
     artifacts name. A source enrichment's contract also takes its parent's
     H5 (``parent_h5``) and the tested wheels (``compatibility_wheels``), and a
-    recertification's the wheels; any other build refuses them. Nothing on
-    the Hub is read or written.
+    recertification's the wheels; any other build refuses them. A build
+    whose manifest records its own checks
+    (:func:`~microcosm.data.build_checks.recorded_build_checks`) ran the
+    contract's data checks when it finished, so only the upload checks run
+    here. Nothing on the Hub is read or written.
 
     Raises:
         ReleaseContractError: If the build breaks its release contract.
         ValueError: If the directory is not a build-folder release, names more
-            than one repository, or a file's bytes differ from the manifest.
+            than one repository, a file's bytes differ from the manifest, or
+            the record of the build's own checks is malformed.
         FileNotFoundError: If an artifact is in neither directory.
     """
     release_dir = Path(release_dir)
     named_repository, release, build = build_folder_identity(release_dir)
     _refuse_misplaced_parent_inputs(release_dir, parent_h5, compatibility_wheels)
+    data_checks = recorded_build_checks(release_dir) is None
     contract_warnings: list[str] = []
     if release == US_EVIDENCE_RELEASE_ID:
         # An evidence-tier build records the validation checks it failed, so
         # its own contract runs; the certified one would refuse it.
-        validate_evidence_release_dir(release_dir)
+        validate_evidence_release_dir(release_dir, data_checks=data_checks)
     else:
         contract_warnings = validate_release_dir(
             release_dir,
             parent_h5=parent_h5,
             artifact_root=artifact_root,
             compatibility_wheels=tuple(compatibility_wheels),
+            data_checks=data_checks,
         )
         for contract_warning in contract_warnings:
             warnings.warn(f"release contract: {contract_warning}", stacklevel=2)
@@ -348,136 +372,22 @@ def _non_release_artifact(release_dir: Path) -> bool:
     )
 
 
-def _staging_undelivered(release_dir: Path) -> bool:
-    """True if a build that should have staged has nothing to show for it.
+def _calibration_release(release_dir: Path) -> bool:
+    """Whether ``release_dir`` holds a calibration build: its release
+    manifest declares ``release_type`` ``calibration`` or no type at all.
 
-    The check is scoped by the presence of the ``staging`` key. Builders with
-    no staging path are untouched, while an explicit ``enabled: false`` is a
-    legitimate opt-out. A present but empty block, or an enabled run with no
-    successful upload, records intended staging that never arrived.
-
-    A US national build is certified as a step of its own (microcosm#1585
-    item 11): the ``staging`` block is its certification's, and the build's
-    own rides inside it under ``build``. Both must have arrived or been
-    declared opted out, so a build whose own uploads never arrived is
-    refused as it was before the split, however its certification staged.
+    A manifest that does not read counts as one; the release contract
+    refuses it anyway.
     """
-    path = release_dir / "build_manifest.json"
-    if not path.exists():
-        return False
+
     try:
-        manifest = json.loads(path.read_text())
+        manifest = json.loads((release_dir / "release_manifest.json").read_text())
     except (OSError, ValueError):
-        return False
-    if not isinstance(manifest, dict) or "staging" not in manifest:
-        return False
-    staging = manifest["staging"]
-    if not isinstance(staging, dict) or "build" not in staging:
-        return _staging_block_undelivered(staging)
-    certification = {key: value for key, value in staging.items() if key != "build"}
-    return _staging_block_undelivered(certification) or _staging_block_undelivered(
-        staging["build"]
+        return True
+    return (
+        not isinstance(manifest, Mapping)
+        or manifest.get("release_type", "calibration") == "calibration"
     )
-
-
-def _staging_block_undelivered(staging: object) -> bool:
-    """True if one staging block records intended staging that never arrived."""
-
-    if not isinstance(staging, dict) or not staging:
-        return True
-    if "contract_version" in staging:
-        return _version_2_staging_undelivered(staging)
-    if staging.get("enabled") is False:
-        return not bool(staging.get("reason"))
-    return not staging.get("uploads_succeeded")
-
-
-def _version_2_staging_undelivered(staging: dict[str, object]) -> bool:
-    """Validate publication-relevant version 2 delivery semantics."""
-
-    required = {
-        "contract_version",
-        "enabled",
-        "mode",
-        "run_id",
-        "configured_repository",
-        "upload_attempts",
-        "upload_successes",
-        "read_back",
-        "last_error_code",
-        "opt_out_reason",
-    }
-    if set(staging) != required or staging.get("contract_version") != 2:
-        return True
-    enabled = staging.get("enabled")
-    mode = staging.get("mode")
-    run_id = staging.get("run_id")
-    repository = staging.get("configured_repository")
-    attempts = staging.get("upload_attempts")
-    successes = staging.get("upload_successes")
-    read_back = staging.get("read_back")
-    error_code = staging.get("last_error_code")
-    reason = staging.get("opt_out_reason")
-    if (
-        not isinstance(enabled, bool)
-        or isinstance(attempts, bool)
-        or not isinstance(attempts, int)
-        or attempts < 0
-        or isinstance(successes, bool)
-        or not isinstance(successes, int)
-        or successes < 0
-        or successes > attempts
-        or read_back not in {"not_requested", "passed", "failed"}
-        or (error_code is not None and not isinstance(error_code, str))
-    ):
-        return True
-    if not enabled:
-        return not (
-            mode == "disabled"
-            and run_id is None
-            and repository is None
-            and attempts == 0
-            and successes == 0
-            and read_back == "not_requested"
-            and error_code is None
-            and isinstance(reason, str)
-            and bool(reason.strip())
-        )
-    if reason is not None or not isinstance(run_id, str) or not run_id:
-        return True
-    if mode == "local_only":
-        return True
-    if (
-        mode != "local_and_remote"
-        or not isinstance(repository, str)
-        or not repository.strip()
-    ):
-        return True
-    if read_back == "passed":
-        return successes == 0 or error_code is not None
-    if read_back == "failed":
-        return True
-    if error_code not in {None, "UPLOAD_FAILED"}:
-        return True
-    return successes == 0
-
-
-def _reform_validation_skipped(release_dir: Path) -> bool:
-    """True if the release carries a reform_validation.json that was built with
-    out-of-sample reforms skipped (``out_of_sample_simulated`` false).
-
-    Such a release publishes blank out-of-sample (OBBBA) rows on the dashboard,
-    indistinguishable from a real result — so publishing one is refused unless
-    explicitly allowed. Absent/unreadable file or a true flag → not skipped.
-    """
-    path = release_dir / "reform_validation.json"
-    if not path.exists():
-        return False
-    try:
-        payload = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return False
-    return payload.get("out_of_sample_simulated") is False
 
 
 def publication_refusal(
@@ -489,40 +399,84 @@ def publication_refusal(
     """Why a release must not be published, read from its local files, or None.
 
     The checks ``microcosm-publish-release-build`` runs before a build's
-    release contract: non-release smoke output, a reform validation built
-    with out-of-sample reforms skipped, and staging telemetry that never
-    arrived. Each override flag lifts one check.
+    release contract: non-release smoke output is refused. A build whose
+    manifest records its own checks refused, or recorded the override it was
+    given for, a reform validation that skipped its out-of-sample reforms and
+    progress uploads that never arrived when it finished. A compatibility
+    recertification carries its parent's release files, whose publication
+    passed these refusals, and upload publishes it only once its parent is
+    published
+    (:func:`~microcosm.data.compatibility_recertification.require_parent_publication`).
+    Upload checks either only for a build without that record: one made
+    before builds recorded their own checks, or a US certification whose
+    final checks refused it after scoring, which keeps its manifests. A US
+    national or evidence calibration build among them is refused for a
+    missing reform validation too, as certification refuses it; a source
+    enrichment published into the national release carries its parent's
+    calibration and is not. Each override lifts one of those refusals, so
+    such a build publishes without being certified or scored again; for a
+    build whose checks upload does not run, an override would lift nothing
+    and is refused.
+
+    Raises:
+        ValueError: If the record of the build's own checks is malformed.
     """
     if _non_release_artifact(release_dir):
         return (
             "refusing to publish: build_manifest.json identifies this as "
             "non-release smoke output."
         )
-    if not allow_incomplete_reform_validation and _reform_validation_skipped(
-        release_dir
-    ):
-        return (
-            "refusing to publish: reform_validation.json has "
-            "out_of_sample_simulated=false (built with "
-            "--skip-out-of-sample-reforms), so the dashboard would show blank "
-            "out-of-sample reforms. Rebuild without skipping, or pass "
-            "--allow-incomplete-reform-validation to publish anyway."
+    from microcosm.data.compatibility_recertification import is_recertification
+
+    overrides = [
+        option
+        for option, given in (
+            (ALLOW_INCOMPLETE_REFORM_VALIDATION, allow_incomplete_reform_validation),
+            (ALLOW_MISSING_STAGING, allow_missing_staging),
         )
-    if not allow_missing_staging and _staging_undelivered(release_dir):
-        return (
-            "refusing to publish: this release's build_manifest records no "
-            "delivered staging telemetry for the build (for a build "
-            "certified separately: for its certification, or for the build "
-            "itself under staging.build), so the build never appeared on the "
-            "staging dashboard and there is no pre-publication review of it. "
-            "Either the staging destination was lost mid-build (uploads "
-            "pause after repeated failures — check the build machine's "
-            "Hugging Face write token), or the manifest predates staging "
-            "provenance. Rebuild with staging reaching its repo, or pass "
-            "--allow-missing-staging to publish anyway. A build that declared "
-            "--no-staging publishes without the flag."
+        if given
+    ]
+    checked_by = None
+    if recorded_build_checks(release_dir) is not None:
+        checked_by = (
+            "this build's own checks ran when it finished and recorded their "
+            "overrides (build_checks in build_manifest.json)"
         )
-    return None
+    elif is_recertification(release_dir):
+        checked_by = (
+            "this compatibility recertification carries its published "
+            "parent's files, which passed these checks"
+        )
+    if checked_by is not None:
+        if not overrides:
+            return None
+        lifts = "lifts a check" if len(overrides) == 1 else "lift checks"
+        return (
+            f"refusing to publish: {' and '.join(overrides)} {lifts} upload "
+            "runs only for a build without a record of its own checks; "
+            f"{checked_by}. Publish it without the override."
+        )
+    failures = []
+    if not allow_incomplete_reform_validation:
+        # US certification requires the file of the calibration builds it
+        # places in these releases, and upload repeats that for one it
+        # refused. A source enrichment published into the national release
+        # carries its parent's calibration and never runs a reform
+        # validation.
+        failures.append(
+            reform_validation_failure(
+                release_dir,
+                required=Path(release_dir).name
+                in (US_NATIONAL_RELEASE_ID, US_EVIDENCE_RELEASE_ID)
+                and _calibration_release(Path(release_dir)),
+            )
+        )
+    if not allow_missing_staging:
+        failures.append(staging_failure(release_dir))
+    failure = next((failure for failure in failures if failure is not None), None)
+    if failure is None:
+        return None
+    return f"refusing to publish: {failure}"
 
 
 def missing_on_hub(error: BaseException) -> bool:
