@@ -5382,7 +5382,7 @@ def _input_run_pooling(release_root: Path, *, telemetry) -> _InputRunPooling:
 
         def report(record_name: str, record: dict[str, object]) -> None:
             message = (
-                f"Planned the {record_name} run's pool workers."
+                f"Planned where the {record_name} run's batches run."
                 if record.get("pool") is None
                 else f"The {record_name} run's pool finished."
             )
@@ -5394,7 +5394,7 @@ def _input_run_pooling(release_root: Path, *, telemetry) -> _InputRunPooling:
                 )
             except Exception as error:
                 print(
-                    f"Warning: the {record_name} run's worker plan did not "
+                    f"Warning: the {record_name} run's record did not "
                     f"reach telemetry: {error}",
                     flush=True,
                 )
@@ -14798,9 +14798,9 @@ def _write_release_calibration_diagnostics(
 ) -> DiagnosticsWriteOutcome:
     """Write calibration diagnostics even when hard release gates fail.
 
-    ``input_run_workers`` is each pooled input run's worker plan and pool
-    report (:class:`_InputRunPooling`), run metadata recorded under
-    ``build.input_run_workers`` when given.
+    ``input_run_workers`` is each input run's worker plan and pool report
+    (``None`` for a run in the build process; :class:`_InputRunPooling`), run
+    metadata recorded under ``build.input_run_workers`` when given.
     """
     failures = list(gate_failures)
     incumbent_rows = incumbent_diagnostics or {}

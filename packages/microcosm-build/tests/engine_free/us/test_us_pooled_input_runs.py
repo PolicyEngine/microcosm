@@ -483,7 +483,7 @@ def test_the_build_s_request_reports_each_run_at_its_stage(
             (
                 stage,
                 {
-                    "message": f"Planned the {name} run's pool workers.",
+                    "message": f"Planned where the {name} run's batches run.",
                     "input_run_workers": {name: planned},
                 },
             ),

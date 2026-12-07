@@ -748,7 +748,7 @@ IGNORED_CASES = (
     IgnoredCase(
         "build.input_run_workers",
         "diagnostics_changes",
-        ("build", "input_run_workers", "december_ssi", "workers"),
+        ("build", "input_run_workers", "december_ssi_amounts", "plan", "workers"),
         "build.input_run_workers",
         DIAGNOSTICS_PATH,
     ),
