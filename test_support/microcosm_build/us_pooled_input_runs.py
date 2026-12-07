@@ -201,6 +201,7 @@ def stand_in_batch_functions(tool) -> dict[str, object]:
                 "assigned_aca_ptc": values * 4.0,
                 "weighted_assigned_aca_ptc": values * 5.0,
                 "slcsp": values * 6.0,
+                "aca_magi_fraction": values * 7.0,
             }
         )
 

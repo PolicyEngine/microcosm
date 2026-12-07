@@ -279,13 +279,19 @@ def test_aca_source_candidate_support_is_invariant_to_prior_take_up_for_nonfiler
 
 
 @pytest.mark.parametrize("loop", LOOP_PARAMETERS)
-def test_input_loop_in_the_pool_writes_mains_bytes(builder, loop, tmp_path) -> None:
+def test_input_loop_in_the_pool_writes_the_build_process_bytes(
+    builder, loop, tmp_path
+) -> None:
     """Batches of two households on two pool workers, each of which loads the
     release tool and policyengine-us itself: the same arrays, dtypes and
-    column order as main's loop, and no batch file left behind."""
+    column order as the run in the build process, and no batch file left
+    behind. The run in the build process gives main's loop's bytes
+    (``test_input_loop_writes_mains_bytes_and_releases_each_batch_engine``;
+    for the ACA run on main's loop's columns, since the ACA run now also
+    fills ``aca_magi_fraction``)."""
 
     frame = input_loop_identity_frame()
-    expected = loop.run_main(builder, frame, maximum_microsim_batch_size=2)
+    expected = loop.run(builder, frame, maximum_microsim_batch_size=2)
     batch_parent = tmp_path / "input_run_batches"
     pooling = builder._InputRunPooling(
         batch_parent, environment={"MICROCOSM_BUILD_ENGINE_WORKERS": "2"}
