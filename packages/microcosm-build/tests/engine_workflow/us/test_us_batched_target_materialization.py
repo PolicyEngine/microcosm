@@ -1,7 +1,22 @@
 """Tests split from packages/microcosm-build/tests/test_us_batched_target_materialization.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.us_runtime.target_rows import (
+    TargetRowAssembler,
+    TargetRows,
+    household_values,
+)
 from test_support.microcosm_build.us_batched_target_materialization import *
+
+
+def _base_simulation_rows(builder, frame, targets, **kwargs) -> tuple[TargetRows, dict]:
+    """The target rows the base simulation adds for ``targets``, and its receipt."""
+
+    assembler = TargetRowAssembler(frame.table("household")["household_id"].to_numpy())
+    _, receipt = builder._materialize_base_simulation_rows(
+        frame, targets, target_rows=assembler, **kwargs
+    )
+    return assembler.finish(), receipt
 
 
 def test_real_engine_batched_base_simulation_matches_unbatched(monkeypatch) -> None:
@@ -95,7 +110,8 @@ def test_real_engine_base_batches_build_no_system_and_release_engines(
     system = CountryTaxBenefitSystem()
     # Sanity: the counter sees a real build.
     assert variable_file_loads[0] > 1_000
-    unbatched, _ = builder._materialize_base_simulation_columns(
+    unbatched, _ = _base_simulation_rows(
+        builder,
         frame,
         targets,
         system=system,
@@ -104,7 +120,8 @@ def test_real_engine_base_batches_build_no_system_and_release_engines(
     )
     alive_before = alive_microsimulations()
     loads_before_batches = variable_file_loads[0]
-    batched, receipt = builder._materialize_base_simulation_columns(
+    batched, receipt = _base_simulation_rows(
+        builder,
         frame,
         targets,
         system=system,
@@ -119,9 +136,11 @@ def test_real_engine_base_batches_build_no_system_and_release_engines(
         "tax-benefit system was built per batch (microcosm#456)"
     )
     assert alive_microsimulations() <= alive_before
-    assert list(batched) == list(unbatched)
-    for column, values in unbatched.items():
-        np.testing.assert_array_equal(batched[column], values)
+    assert batched.names == unbatched.names
+    np.testing.assert_array_equal(batched.household_ids, unbatched.household_ids)
+    np.testing.assert_array_equal(batched.matrix.data, unbatched.matrix.data)
+    np.testing.assert_array_equal(batched.matrix.indices, unbatched.matrix.indices)
+    np.testing.assert_array_equal(batched.matrix.indptr, unbatched.matrix.indptr)
 
 
 def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
@@ -133,7 +152,8 @@ def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
     frame = _medicaid_frame()
     targets = (_variable("medicaid_cost_total", base_variable="medicaid_cost"),)
     system = CountryTaxBenefitSystem()
-    whole, receipt = builder._materialize_base_simulation_columns(
+    whole, receipt = _base_simulation_rows(
+        builder,
         frame,
         targets,
         system=system,
@@ -142,15 +162,18 @@ def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
     )
     assert receipt["batches"] == 1
     assert receipt["population_aggregate_variables_checked"] == []
-    pool_cost = whole["medicaid_cost_total"]
-    single_batch, receipt = builder._materialize_base_simulation_columns(
+    pool_cost = household_values(whole, "medicaid_cost_total")
+    single_batch, receipt = _base_simulation_rows(
+        builder,
         frame,
         targets,
         system=system,
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=frame.n("household"),
     )
-    np.testing.assert_array_equal(single_batch["medicaid_cost_total"], pool_cost)
+    np.testing.assert_array_equal(
+        household_values(single_batch, "medicaid_cost_total"), pool_cost
+    )
     assert receipt["batches"] == 1
 
     unguarded_cost = []
@@ -211,7 +234,8 @@ def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
                 rf"medicaid_slcsp_state_denominator@{builder.PERIOD}"
             ),
         ):
-            builder._materialize_base_simulation_columns(
+            _base_simulation_rows(
+                builder,
                 frame,
                 targets,
                 system=system,
