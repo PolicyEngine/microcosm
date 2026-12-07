@@ -201,21 +201,28 @@ def test_uk_conflicts_raise(bad):
 
 
 def test_uk_glengormley_newtownabbey_maps_to_lough_neagh_upper():
-    # Glengormley Library (BT36 6HP, N20000237) and neighboring BT36 Data Zone
-    # N20000791 (BT36 7AZ, Belfast LGD border) both sit in LOUGH_NEAGH_UPPER BRMA.
-    for dz in ("N20000237", "N20000791"):
-        res = resolve("uk", {"oa_code": dz})
-        assert res.anchor == dz
-        attrs = lookup("uk", [dz])
-        assert attrs.brma[0] == "LOUGH_NEAGH_UPPER"
-        res_pair = resolve("uk", {"oa_code": dz, "brma": "LOUGH_NEAGH_UPPER"})
-        assert res_pair.anchor == dz
+    # Packaged UK spine is 100% OGL v3.0 (no restricted LPS NI postcode splits).
+    spine = load_uk_spine()
+    assert spine.metadata.get("split_oa_brmas") == {}
 
-    # Split-BRMA NI Data Zone N20000795 straddles BT36 (Lough Neagh Upper) and
-    # BT15 4HT (Belfast): accepts both valid BRMAs and rejects unrelated ones.
-    res_split_bf = resolve("uk", {"oa_code": "N20000795", "brma": "BELFAST"})
-    assert res_split_bf.anchor == "N20000795"
-    assert res_split_bf.attributes["brma"] == "BELFAST"
+    # Antrim and Newtownabbey (N09000001, e.g. N20000237) maps to LOUGH_NEAGH_UPPER
+    # under the OGL NISRA LGD/DEA/SDZ mapping; Belfast LGD (N20000795) maps to BELFAST.
+    res_an = resolve("uk", {"oa_code": "N20000237"})
+    assert res_an.anchor == "N20000237"
+    assert lookup("uk", ["N20000237"]).brma[0] == "LOUGH_NEAGH_UPPER"
+    assert (
+        resolve("uk", {"oa_code": "N20000237", "brma": "LOUGH_NEAGH_UPPER"}).anchor
+        == "N20000237"
+    )
+    with pytest.raises(GeographyConflictError):
+        resolve(
+            "uk",
+            {"local_authority": "ANTRIM_AND_NEWTOWNABBEY", "brma": "BELFAST"},
+        )
+
+    res_bf = resolve("uk", {"oa_code": "N20000795", "brma": "BELFAST"})
+    assert res_bf.anchor == "N20000795"
+    assert res_bf.attributes["brma"] == "BELFAST"
     with pytest.raises(GeographyConflictError):
         resolve("uk", {"oa_code": "N20000795", "brma": "CENTRAL_LONDON"})
 
