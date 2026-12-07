@@ -5393,17 +5393,18 @@ def _frame_with_replaced_tables(
     strata: pd.Series,
     mass_log: tuple[MassChangeRecord, ...] = (),
 ) -> Frame:
-    """``frame`` with ``changed_tables`` swapped in, without copying any table.
+    """``frame`` with ``changed_tables`` swapped in, sharing every other table.
 
-    ``Frame.replace_tables`` shares every column the new tables leave alone
-    with ``frame`` and records those columns for ``Frame.check_shared_columns``,
-    but it carries ``frame``'s weights, mass log and metadata. The steps that
-    call this built their result with the ``Frame`` constructor, which
-    deep-copies every table, from the weights, strata and mass log they chose
-    and no metadata. So the result is rebuilt with ``Frame.adopt`` from the
-    tables ``replace_tables`` holds and those parts. The frame from
-    ``replace_tables`` is dropped on return, so the result is the only frame
-    holding those DataFrame objects.
+    ``Frame.replace_tables`` builds a frame from shallow copies of ``frame``'s
+    tables and of ``changed_tables``, and records a SHA-256 digest of every
+    column of ``frame`` and of its strata for ``Frame.check_shared_columns``.
+    That frame carries ``frame``'s weights, mass log and metadata, so the
+    result is built with ``Frame.adopt`` from its tables and the ``weights``,
+    ``strata`` and ``mass_log`` given here, with no metadata. Under pandas
+    copy-on-write (always on from pandas 3) no table is copied; with it off,
+    ``replace_tables`` and ``adopt`` each deep-copy every table. The frame
+    from ``replace_tables`` is dropped on return, so the result is the only
+    frame holding those DataFrame objects.
     """
 
     replaced = frame.replace_tables(**changed_tables)
@@ -5514,8 +5515,8 @@ def _with_aca_marketplace_source_outputs(
     for column in US_ACA_SOURCE_OUTPUT_COLUMNS:
         tax_unit[column] = aligned[column].to_numpy()
 
-    # The result shares every other column with ``frame`` and, as before,
-    # carries neither its mass log nor its metadata.
+    # The result shares every other column with ``frame`` and carries
+    # neither its mass log nor its metadata.
     return _frame_with_replaced_tables(
         frame,
         {"tax_unit": tax_unit},
@@ -10620,8 +10621,8 @@ def _materialize_target_frame(
         collect_batch_garbage()
 
     # The target frame shares every base column with base_frame and holds the
-    # target columns without another copy. As before, it carries the
-    # household weights and the strata, and no mass log or metadata.
+    # target columns without another copy. It carries the household weights
+    # and the strata, and no mass log or metadata.
     target_frame = _frame_with_replaced_tables(
         base_frame,
         {"household": hh},
@@ -12335,8 +12336,8 @@ def _with_social_security_component_value_repair(
             "repaired_estimate": initial * factor,
         }
 
-    # The result shares every other column with ``frame`` and, as before,
-    # carries its mass log but not its metadata.
+    # The result shares every other column with ``frame`` and carries its
+    # mass log but not its metadata.
     repaired = _frame_with_replaced_tables(
         frame,
         {"person": person},
@@ -12424,8 +12425,8 @@ def _with_non_sch_d_cgd_value_repair(
     if applied:
         person[column] = values.to_numpy(dtype=np.float64) * factor
 
-    # The result shares every other column with ``frame`` and, as before,
-    # carries its mass log but not its metadata.
+    # The result shares every other column with ``frame`` and carries its
+    # mass log but not its metadata.
     repaired = _frame_with_replaced_tables(
         frame,
         {"person": person},
@@ -21991,7 +21992,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 telemetry.calibration_progress if telemetry is not None else None
             ),
             # The export frame is built below from base_frame and these
-            # weights, so no calibrated copy of the target frame is built.
+            # weights, so calibrate builds no calibrated frame.
             return_frame=False,
         )
         default_dataset = {
