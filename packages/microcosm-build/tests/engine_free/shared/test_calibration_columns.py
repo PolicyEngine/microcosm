@@ -58,12 +58,26 @@ def _bindings():
     return bindings
 
 
+def _legacy_bindings():
+    """NZ's packaged bindings restricted to the pre-G8-r3b frozen-legacy surface."""
+    bindings = _bindings()
+    bindings.pop("census_family_counts", None)
+    for col in ("partner_person_id", "parent_1_person_id", "parent_2_person_id"):
+        if col in bindings["required_inputs"]["person"]:
+            bindings["required_inputs"]["person"].remove(col)
+        bindings["input_domains"]["person"].pop(col, None)
+    return bindings
+
+
 def _tables():
     return {
         "person": pd.DataFrame(
             {
                 "person_id": range(8),
                 "person_household_id": [0, 1, 2, 3, 4, 5, 0, 1],
+                "partner_person_id": [pd.NA] * 8,
+                "parent_1_person_id": [pd.NA] * 8,
+                "parent_2_person_id": [pd.NA] * 8,
                 "age": [0, 14, 15, 39, 40, 64, 65, 120],
                 "region_code": ["01"] * 6 + ["99"] * 2,
             }
@@ -92,6 +106,9 @@ def _replace_people(tables, ages):
         {
             "person_id": range(len(ages)),
             "person_household_id": [0] * len(ages),
+            "partner_person_id": [pd.NA] * len(ages),
+            "parent_1_person_id": [pd.NA] * len(ages),
+            "parent_2_person_id": [pd.NA] * len(ages),
             "age": ages,
             "region_code": ["01"] * len(ages),
         }
@@ -220,6 +237,9 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     youngest = {
         "person_id": 8,
         "person_household_id": 0,
+        "partner_person_id": pd.NA,
+        "parent_1_person_id": pd.NA,
+        "parent_2_person_id": pd.NA,
         "age": 20,
         "region_code": "01",
     }
@@ -265,7 +285,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 109
+    assert len(problem.names) == len(references) == 157
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():
@@ -286,6 +306,9 @@ def test_household_size_indicators_partition_all_regions_and_include_nine_people
             {
                 "person_id": range(len(memberships)),
                 "person_household_id": memberships,
+                "partner_person_id": [pd.NA] * len(memberships),
+                "parent_1_person_id": [pd.NA] * len(memberships),
+                "parent_2_person_id": [pd.NA] * len(memberships),
                 "age": [30] * len(memberships),
                 "region_code": [household_regions[index] for index in memberships],
             }
@@ -358,19 +381,158 @@ def test_prepared_columns_cannot_overwrite_a_validated_roster_count():
         prepare_calibration_columns(_tables(), bindings)
 
 
-def test_family_multiplicity_is_a_measure_while_nucleus_activation_stays_blocked():
-    tables = prepare_calibration_columns(_tables(), _bindings())
-    tables["household"]["census_families_type_1"] = [2, 0, 0, 0, 0, 0]
-    frame = _frame(tables)
+def test_census_family_multiplicity_prepares_all_three_types_and_youngest_generation():
+    # Six households covering every Stats NZ Census family nucleus configuration:
+    # hh 0: two couples without children -> type1=2, type2=0, type3=0
+    # hh 1: couple with 2 children -> type1=0, type2=1, type3=0
+    # hh 2: one parent with 1 child -> type1=0, type2=0, type3=1
+    # hh 3: 3-generation (grandparents + partnered middle child + grandchild):
+    #       youngest-generation rule puts middle couple with grandchild (type2=1)
+    #       and grandparents remain a couple without children (type1=1)!
+    # hh 4: 3-generation lone grandparent + lone parent + grandchild:
+    #       middle parent + grandchild form type3=1; lone grandparent is non-family!
+    # hh 5: lone person + flatmate -> type1=0, type2=0, type3=0
+    person = pd.DataFrame(
+        {
+            "person_id": list(range(1, 19)),
+            "person_household_id": [
+                0,
+                0,
+                0,
+                0,
+                1,
+                1,
+                1,
+                1,
+                2,
+                2,
+                3,
+                3,
+                3,
+                3,
+                3,
+                4,
+                4,
+                4,
+            ],
+            "partner_person_id": [
+                2,
+                1,
+                4,
+                3,
+                6,
+                5,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                12,
+                11,
+                14,
+                13,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+            ],
+            "parent_1_person_id": [
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                5,
+                5,
+                pd.NA,
+                9,
+                pd.NA,
+                pd.NA,
+                11,
+                pd.NA,
+                13,
+                pd.NA,
+                16,
+                17,
+            ],
+            "parent_2_person_id": [
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                6,
+                6,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                12,
+                pd.NA,
+                14,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+            ],
+            "age": [
+                30,
+                31,
+                40,
+                41,
+                35,
+                36,
+                8,
+                5,
+                29,
+                4,
+                65,
+                64,
+                38,
+                37,
+                6,
+                68,
+                40,
+                10,
+            ],
+            "region_code": ["01"] * 18,
+        }
+    )
+    # Add household 5 (two unrelated flatmates)
+    flatmates = pd.DataFrame(
+        {
+            "person_id": [19, 20],
+            "person_household_id": [5, 5],
+            "partner_person_id": [pd.NA, pd.NA],
+            "parent_1_person_id": [pd.NA, pd.NA],
+            "parent_2_person_id": [pd.NA, pd.NA],
+            "age": [25, 26],
+            "region_code": ["01", "01"],
+        }
+    )
+    tables = {
+        "person": pd.concat([person, flatmates], ignore_index=True),
+        "household": pd.DataFrame(
+            {
+                "household_id": range(6),
+                "household_region_code": ["01"] * 6,
+                "tenure": list(TENURE_DOMAIN),
+            }
+        ),
+    }
+    prepared = prepare_calibration_columns(tables, _bindings())
+    hh = prepared["household"]
+    assert hh["census_families_type_1"].tolist() == [2, 0, 0, 1, 0, 0]
+    assert hh["census_families_type_2"].tolist() == [0, 1, 0, 1, 0, 0]
+    assert hh["census_families_type_3"].tolist() == [0, 0, 1, 0, 1, 0]
+    frame = _frame(prepared)
     target = Target(
         name="two nuclei",
         entity="household",
         measure="census_families_type_1",
-        filter="household_region_01_owned_indicator",
+        filter="region_01_indicator",
     )
-    assert target.constraint_row(frame).tolist() == [2, 0, 0, 0, 0, 0]
-    prepared = prepare_calibration_columns(_tables(), _bindings())
-    assert "census_families_type_1" not in prepared["household"]
+    assert target.constraint_row(frame).tolist() == [2, 0, 0, 1, 0, 0]
 
 
 @pytest.mark.parametrize(
@@ -867,8 +1029,9 @@ def _outcome(prepare, tables, bindings, **options):
 
 
 def test_prepare_matches_the_frozen_legacy_on_nz_bindings():
-    live = prepare_calibration_columns(_tables(), _bindings())
-    legacy = _legacy_prepare()(_tables(), _bindings())
+    bindings = _legacy_bindings()
+    live = prepare_calibration_columns(_tables(), bindings)
+    legacy = _legacy_prepare()(_tables(), bindings)
     assert list(live) == list(legacy) == ["person", "household"]
     for entity, table in legacy.items():
         pd.testing.assert_frame_equal(live[entity], table, check_exact=True)
@@ -893,7 +1056,7 @@ def test_calibration_kernel_roster_framework_matches_previous_kernel(monkeypatch
     )
     from test_support.microcosm_build.transport_population import digest
 
-    tables, bindings = _tables(), _bindings()
+    tables, bindings = _tables(), _legacy_bindings()
     _replace_people(tables, ages)
     path = (
         paths_for("microcosm-build").tests
@@ -1100,7 +1263,7 @@ def _nz_tables_with_categories(draw, defect):
 @given(data=st.data())
 def test_prepare_agrees_with_the_frozen_legacy_on_generated_nz_tables(defect, data):
     tables = data.draw(_nz_tables_with_categories(defect))
-    bindings = _bindings()
+    bindings = _legacy_bindings()
     live = _outcome(prepare_calibration_columns, tables, bindings)
     assert live[0][0] == ("prepared" if defect is None else "refused")
     assert live == _outcome(_legacy_prepare(), tables, bindings)

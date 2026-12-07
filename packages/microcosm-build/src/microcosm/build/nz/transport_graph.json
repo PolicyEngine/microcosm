@@ -1788,6 +1788,9 @@
           "columns": [
             "age",
             "region_code",
+            "partner_person_id",
+            "parent_1_person_id",
+            "parent_2_person_id",
             "take_up_seed",
             "entitled_to_new_zealand_superannuation",
             "nz_super_weekly_amount_before_tax",
@@ -1968,6 +1971,9 @@
           "columns": [
             "age",
             "region_code",
+            "partner_person_id",
+            "parent_1_person_id",
+            "parent_2_person_id",
             "receives_nz_super",
             "receives_supported_living_payment",
             "receives_sole_parent_support",
@@ -3334,6 +3340,21 @@
           "entity": "household",
           "column": "household_size",
           "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "census_families_type_1",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "census_families_type_2",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "census_families_type_3",
+          "dtype": "int64"
         }
       ],
       "params": {
@@ -3665,6 +3686,9 @@
             "household_region_99_owned_indicator",
             "household_region_99_not_owned_indicator",
             "household_size",
+            "census_families_type_1",
+            "census_families_type_2",
+            "census_families_type_3",
             "source_household_id"
           ]
         },

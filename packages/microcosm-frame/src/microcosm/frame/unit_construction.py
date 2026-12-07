@@ -98,6 +98,7 @@ from microcosm.frame.concepts import (
 )
 
 __all__ = [
+    "prepare_census_family_counts",
     "prepare_roster_counts",
     "BENEFIT_UNIT_RULE_FORMAT",
     "MULTI_UNIT_RULE_FORMAT",
@@ -1305,4 +1306,260 @@ def prepare_roster_counts(
             raise ValueError("Calibration roster contains empty households or groups.")
         tables[entity][name] = [counts[key] for key in groups]
         derived.setdefault(entity, set()).add(name)
+    return derived
+
+
+def _nullable_roster_identity(value: object) -> tuple[type, object] | None:
+    if value is None or pd.isna(value):
+        return None
+    if isinstance(value, float) and not isinstance(value, bool):
+        if math.isfinite(value) and value == int(value):
+            return (int, int(value))
+        raise ValueError(
+            "Calibration membership identities must be strings or integers."
+        )
+    return _roster_identity(value)
+
+
+def _resolve_census_pointer_col(
+    member_table: pd.DataFrame,
+    members: str,
+    col_name: str,
+    person_index: Mapping[tuple[str, int | str], int],
+    hh_of: np.ndarray,
+) -> np.ndarray:
+    arr = np.full(len(hh_of), -1, dtype=np.int64)
+    for i, raw_ptr in enumerate(member_table[col_name].tolist()):
+        key = _nullable_roster_identity(raw_ptr)
+        if key is None:
+            continue
+        if key not in person_index:
+            raise ValueError(
+                f"Calibration census family pointer {members}.{col_name} dangles."
+            )
+        target = person_index[key]
+        if target == i:
+            raise ValueError(
+                f"Calibration census family pointer {members}.{col_name} is self-referential."
+            )
+        if hh_of[target] != hh_of[i]:
+            raise ValueError(
+                f"Calibration census family pointer {members}.{col_name} crosses households."
+            )
+        arr[i] = target
+    return arr
+
+
+def prepare_census_family_counts(
+    tables: dict[str, pd.DataFrame], entries: object, required: Mapping[str, object]
+) -> dict[str, set[str]]:
+    """Classify Stats NZ Census family nuclei and count type 1/2/3 multiplicities per household.
+
+    Implements the Stats NZ Statistical Standard for Families (Census 2023):
+    - Type 1 (Couple Without Children): two reciprocal co-resident partners with
+      no qualifying child.
+    - Type 2 (Couple With Child(ren)): two reciprocal co-resident partners with
+      one or more qualifying co-resident children (of any age) who have neither
+      a co-resident partner nor a co-resident child of their own.
+    - Type 3 (One Parent With Child(ren)): an unpartnered person with one or
+      more qualifying co-resident children who have neither a co-resident
+      partner nor a co-resident child of their own.
+
+    A household may contain zero, one, or multiple family nuclei; outputs are
+    non-negative integer multiplicities aligned to the group entity table.
+    """
+    if not isinstance(entries, (list, tuple)):
+        raise ValueError("Calibration census_family_counts must be a list.")
+    derived: dict[str, set[str]] = {}
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise ValueError("Calibration census family count entry must be an object.")
+        entity = entry.get("entity")
+        members = entry.get("member_entity")
+        group_id = entry.get("entity_id")
+        member_id = entry.get("member_id")
+        membership = entry.get("membership")
+        partner_col = entry.get("partner_id")
+        parent_1_col = entry.get("parent_1_id")
+        parent_2_col = entry.get("parent_2_id")
+        split_parents = entry.get("split_parents", "refuse")
+        outputs = entry.get("outputs")
+        representation = entry.get("representation")
+
+        if (
+            entity not in required
+            or members not in required
+            or group_id not in required[entity]
+            or member_id not in required[members]
+            or membership not in required[members]
+            or partner_col not in required[members]
+            or parent_1_col not in required[members]
+            or parent_2_col not in required[members]
+            or split_parents not in ("parent_1", "refuse")
+            or not isinstance(representation, str)
+            or not representation
+            or not isinstance(outputs, Mapping)
+        ):
+            raise ValueError(
+                "Calibration census_family_counts needs declared identities, "
+                "relationship pointers, split_parents policy, outputs, and representation."
+            )
+
+        out_names: dict[int, str] = {}
+        for code in (1, 2, 3):
+            out_name = outputs.get(str(code), outputs.get(code))
+            if (
+                not isinstance(out_name, str)
+                or not out_name
+                or out_name.endswith("_id")
+                or out_name in required[entity]
+                or out_name in derived.get(entity, ())
+                or out_name in out_names.values()
+            ):
+                raise ValueError(
+                    f"Calibration census_family_counts output for type {code} is invalid or repeated."
+                )
+            out_names[code] = out_name
+        if len(outputs) != 3:
+            raise ValueError(
+                "Calibration census_family_counts outputs must declare exactly types 1, 2, and 3."
+            )
+
+        groups = [_roster_identity(v) for v in tables[entity][group_id].tolist()]
+        person_ids = [_roster_identity(v) for v in tables[members][member_id].tolist()]
+        if len(set(groups)) != len(groups) or len(set(person_ids)) != len(person_ids):
+            raise ValueError(
+                "Calibration census family classifier found duplicate identities."
+            )
+        group_index = {key: idx for idx, key in enumerate(groups)}
+        person_index = {key: idx for idx, key in enumerate(person_ids)}
+        n_groups = len(groups)
+        n_people = len(person_ids)
+
+        hh_of = np.empty(n_people, dtype=np.int64)
+        hh_member_count = np.zeros(n_groups, dtype=np.int64)
+        for i, raw_hh in enumerate(tables[members][membership].tolist()):
+            key = _roster_identity(raw_hh)
+            if key not in group_index:
+                raise ValueError(
+                    "Calibration census family classifier found orphan membership."
+                )
+            g_idx = group_index[key]
+            hh_of[i] = g_idx
+            hh_member_count[g_idx] += 1
+        if np.any(hh_member_count == 0):
+            raise ValueError(
+                "Calibration census family classifier found empty households."
+            )
+
+        partner_row = _resolve_census_pointer_col(
+            tables[members], members, partner_col, person_index, hh_of
+        )
+        parent_1_row = _resolve_census_pointer_col(
+            tables[members], members, parent_1_col, person_index, hh_of
+        )
+        parent_2_row = _resolve_census_pointer_col(
+            tables[members], members, parent_2_col, person_index, hh_of
+        )
+
+        # Verify strict partner reciprocity and distinct parent pointers.
+        for i in range(n_people):
+            p = partner_row[i]
+            if p >= 0 and partner_row[p] != i:
+                raise ValueError(
+                    f"Calibration census family pointer {members}.{partner_col} is not reciprocal."
+                )
+            if parent_1_row[i] >= 0 and parent_1_row[i] == parent_2_row[i]:
+                raise ValueError(
+                    "Calibration census family parent_1 and parent_2 point to the same person."
+                )
+
+        # Verify parent pointers are acyclic (3-color DFS).
+        color = np.zeros(n_people, dtype=np.int8)
+        for start in range(n_people):
+            if color[start] != 0:
+                continue
+            stack: list[tuple[int, bool]] = [(start, False)]
+            while stack:
+                node, expanded = stack.pop()
+                if expanded:
+                    color[node] = 2
+                    continue
+                if color[node] == 2:
+                    continue
+                if color[node] == 1:
+                    raise ValueError(
+                        "Calibration census family parent pointers contain a cycle."
+                    )
+                color[node] = 1
+                stack.append((node, True))
+                for p in (parent_1_row[node], parent_2_row[node]):
+                    if p >= 0:
+                        if color[p] == 1:
+                            raise ValueError(
+                                "Calibration census family parent pointers contain a cycle."
+                            )
+                        if color[p] == 0:
+                            stack.append((int(p), False))
+
+        # Mark every person who has any co-resident child.
+        is_parent = np.zeros(n_people, dtype=bool)
+        for i in range(n_people):
+            if parent_1_row[i] >= 0:
+                is_parent[parent_1_row[i]] = True
+            if parent_2_row[i] >= 0:
+                is_parent[parent_2_row[i]] = True
+
+        # Canonical nucleus head for each adult/parent: min(i, partner[i]) if partnered else i.
+        nucleus_head = np.where(
+            partner_row >= 0,
+            np.minimum(np.arange(n_people, dtype=np.int64), partner_row),
+            np.arange(n_people, dtype=np.int64),
+        )
+
+        # Attach every qualifying child (co-resident parent, no co-resident partner,
+        # no co-resident child of their own) to their parent's family nucleus.
+        nucleus_children = np.zeros(n_people, dtype=np.int64)
+        for i in range(n_people):
+            p1, p2 = int(parent_1_row[i]), int(parent_2_row[i])
+            if p1 < 0 and p2 < 0:
+                continue
+            if partner_row[i] >= 0 or is_parent[i]:
+                continue
+            if p1 >= 0 and p2 >= 0:
+                h1, h2 = int(nucleus_head[p1]), int(nucleus_head[p2])
+                if h1 != h2:
+                    if split_parents == "refuse":
+                        raise ValueError(
+                            "Calibration census family classifier found a child with "
+                            "co-resident parents in different family nuclei."
+                        )
+                    nucleus_children[h1] += 1
+                else:
+                    nucleus_children[h1] += 1
+            elif p1 >= 0:
+                nucleus_children[int(nucleus_head[p1])] += 1
+            else:
+                nucleus_children[int(nucleus_head[p2])] += 1
+
+        # Count family nuclei per household by Stats NZ type 1 / 2 / 3.
+        t1 = np.zeros(n_groups, dtype=np.int64)
+        t2 = np.zeros(n_groups, dtype=np.int64)
+        t3 = np.zeros(n_groups, dtype=np.int64)
+        for i in range(n_people):
+            p = int(partner_row[i])
+            g_idx = int(hh_of[i])
+            if p >= 0:
+                if i < p:
+                    if nucleus_children[i] > 0:
+                        t2[g_idx] += 1
+                    else:
+                        t1[g_idx] += 1
+            elif nucleus_children[i] > 0:
+                t3[g_idx] += 1
+
+        tables[entity][out_names[1]] = t1
+        tables[entity][out_names[2]] = t2
+        tables[entity][out_names[3]] = t3
+        derived.setdefault(entity, set()).update(out_names.values())
     return derived

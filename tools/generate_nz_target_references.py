@@ -86,7 +86,7 @@ RESIDUAL_DISCLOSURE = (
     "one application of B2 ERP growth. Region 99 remains separate and uses the "
     "disclosed national-growth proxy."
 )
-FAMILY_REASON = "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities."
+FAMILY_REASON = "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation."
 IRD_REASON = "B4: G8-r2c must supply reviewed IRD-definition taxable-income measurement, annual component closure and the record universe. Ageing resolution does not establish that measurement."
 IRD_MEASUREMENT_BINDING = "ird_taxable_income_ty2027_v1"
 IRD_STANDIN_REASON = "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them."
@@ -461,7 +461,15 @@ def calibration_bindings():
         "schema_version": 1,
         "country": "nz",
         "required_inputs": {
-            "person": ["age", "region_code", "person_id", "person_household_id"],
+            "person": [
+                "age",
+                "region_code",
+                "person_id",
+                "person_household_id",
+                "partner_person_id",
+                "parent_1_person_id",
+                "parent_2_person_id",
+            ],
             "household": ["household_region_code", "tenure", "household_id"],
         },
         "roster_counts": [
@@ -475,10 +483,36 @@ def calibration_bindings():
                 "representation": "Model roster represents usual-resident household membership.",
             }
         ],
+        "census_family_counts": [
+            {
+                "entity": "household",
+                "member_entity": "person",
+                "entity_id": "household_id",
+                "member_id": "person_id",
+                "membership": "person_household_id",
+                "partner_id": "partner_person_id",
+                "parent_1_id": "parent_1_person_id",
+                "parent_2_id": "parent_2_person_id",
+                "split_parents": "parent_1",
+                "outputs": {
+                    "1": "census_families_type_1",
+                    "2": "census_families_type_2",
+                    "3": "census_families_type_3",
+                },
+                "representation": (
+                    "Stats NZ Statistical Standard for Families (Census 2023): "
+                    "type 1 couple without children, type 2 couple with child(ren), "
+                    "type 3 one parent with child(ren); youngest-generation rule."
+                ),
+            }
+        ],
         "input_domains": {
             "person": {
                 "person_id": {"kind": "identity"},
                 "person_household_id": {"kind": "identity"},
+                "partner_person_id": {"kind": "nullable_identity"},
+                "parent_1_person_id": {"kind": "nullable_identity"},
+                "parent_2_person_id": {"kind": "nullable_identity"},
                 "age": {"kind": "nonnegative_integer"},
                 "region_code": {"values": regions},
             },
@@ -496,34 +530,6 @@ def calibration_bindings():
             "design-g8r:Prepared-column requirements",
         ],
         "parked_columns": [
-            *[
-                {
-                    "entity": "household",
-                    "name": f"census_families_type_{code}",
-                    "kind": "household_multiplicity_measure",
-                    "family_type_code": code,
-                    "activation_status": "requires_census_family_nucleus_standard",
-                    "reason": FAMILY_REASON,
-                    "reference_bindings": [
-                        {
-                            "reference_name": f"stats_nz_census_families_by_type_region__r{region}__t{code}",
-                            "filter": f"region_{region}_indicator",
-                            "region_predicate": {
-                                "column": "household_region_code",
-                                "operator": "eq",
-                                "value": region,
-                            },
-                            "type_predicate": {
-                                "classification": "family_type",
-                                "operator": "eq",
-                                "value": code,
-                            },
-                        }
-                        for region in regions
-                    ],
-                }
-                for code in range(1, 4)
-            ],
             {
                 "name": "receives_veterans_pension",
                 "activation_status": "requires_unsupported_veterans_pension",
@@ -534,7 +540,7 @@ def calibration_bindings():
         "region_99_support": {
             "calibration": "national-growth proxy",
             "geography": "99 remains separate from every region and from TA 999",
-            "support": "G8-m2 supplies region-99 geography support (#1393, main 4e31e42e). No ERP series exists for region 99 or TA 999. G8-r3b still supplies Census-family multiplicities.",
+            "support": "G8-m2 supplies region-99 geography support (#1393, main 4e31e42e). No ERP series exists for region 99 or TA 999. G8-r3b supplies Census-family multiplicities (mainland active; region 99 exempt under G8-w4).",
         },
     }
 
@@ -753,7 +759,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             3,
             "stats_nz_census_families_by_type_region",
             "household_structure",
-            "requires_census_family_nucleus_standard",
+            "requires_reference_profile_resolution",
             FAMILY_REASON,
         ),
     ):
@@ -765,6 +771,14 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                     dimensions={dimension: code},
                 )
                 is_family = table == "family_type"
+                row_status = (
+                    "requires_region_99_release_evidence"
+                    if is_family and region == "99"
+                    else status
+                )
+                row_reason = (
+                    REGION_99_REASON if is_family and region == "99" else reason
+                )
                 row = _reference(
                     fact,
                     name=f"{contract}__r{region}__{'t' if is_family else 'n'}{code}",
@@ -774,8 +788,8 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                     if is_family
                     else "households",
                     family=family,
-                    status=status,
-                    reason=reason,
+                    status=row_status,
+                    reason=row_reason,
                     filter_column=f"region_{region}_indicator"
                     if is_family
                     else f"household_region_{region}_size_{code}_indicator",
@@ -789,13 +803,9 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                                 "profile_dimension"
                             ],
                             "allocation_ruling": family_declaration["policy"]["ruling"],
-                            "exempt": "true",
-                            "activation_prerequisites": "G8-r3b",
                         }
                     )
-                    row["hierarchy"]["target_label"] += (
-                        "; d1932 signed reconciliation; parked for G8-r3b"
-                    )
+                    row["hierarchy"]["target_label"] += "; d1932 signed reconciliation"
                     if region == "99":
                         row["metadata"]["growth_geography_proxy"] = (
                             "national-growth proxy"
@@ -1702,6 +1712,8 @@ def _reference_profiles(inventory, rows, family_declaration):
     for profile in ("mar", "small_households"):
         transformations = []
         for row in rows:
+            if "families_by_type" in row["name"]:
+                continue
             if row["metadata"]["activation_status"] not in {
                 "requires_reference_profile_resolution",
                 "requires_household_structure_release_evidence",

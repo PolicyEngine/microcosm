@@ -35,9 +35,8 @@
       "by_activation_status": {
         "active": 77,
         "requires_household_structure_release_evidence": 136,
-        "requires_census_family_nucleus_standard": 51,
-        "requires_reference_profile_resolution": 32,
-        "requires_region_99_release_evidence": 2,
+        "requires_reference_profile_resolution": 80,
+        "requires_region_99_release_evidence": 5,
         "requires_prerequisites": 24,
         "requires_unsupported_veterans_pension": 1
       }

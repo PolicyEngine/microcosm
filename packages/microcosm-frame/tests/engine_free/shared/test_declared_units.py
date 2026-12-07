@@ -23,6 +23,7 @@ from microcosm.frame.unit_construction import (
     build_benefit_units,
     build_declared_units,
     declared_unit_attributes,
+    prepare_census_family_counts,
     prepare_roster_counts,
     reciprocal_partner_rows,
     units_per_household,
@@ -412,3 +413,298 @@ def test_roster_preparation_is_validated_by_the_unit_framework(defect, message):
         tables["person"]["person_household_id"] = [10, 10]
     with pytest.raises(ValueError, match=message):
         prepare_roster_counts(tables, entries, required)
+
+
+def _census_family_entry(split_parents: str = "parent_1") -> dict:
+    return {
+        "entity": "household",
+        "member_entity": "person",
+        "entity_id": "household_id",
+        "member_id": "person_id",
+        "membership": "person_household_id",
+        "partner_id": "partner_person_id",
+        "parent_1_id": "parent_1_person_id",
+        "parent_2_id": "parent_2_person_id",
+        "split_parents": split_parents,
+        "outputs": {
+            "1": "census_families_type_1",
+            "2": "census_families_type_2",
+            "3": "census_families_type_3",
+        },
+        "representation": "Stats NZ Census 2023 family nucleus multiplicity standard.",
+    }
+
+
+def _census_family_required() -> dict[str, set[str]]:
+    return {
+        "household": {"household_id"},
+        "person": {
+            "person_id",
+            "person_household_id",
+            "partner_person_id",
+            "parent_1_person_id",
+            "parent_2_person_id",
+        },
+    }
+
+
+def test_prepare_census_family_counts_covers_all_stats_nz_nucleus_topologies():
+    # hh 10: couple without children -> (1, 0, 0)
+    # hh 20: couple + adult child with no partner/children -> (0, 1, 0)
+    # hh 30: couple + child pointing only to one partner (step-parent case) -> (0, 1, 0)
+    # hh 40: one parent + 2 children -> (0, 0, 1)
+    # hh 50: 3-gen grandparents + partnered middle child + grandchild -> (1, 1, 0)
+    # hh 60: 3-gen lone grandparent + lone parent + grandchild -> (0, 0, 1)
+    # hh 70: 2 unrelated couples + 1 sole parent with child -> (2, 0, 1)
+    # hh 80: non-family flatmates -> (0, 0, 0)
+    # hh 90: split unpartnered parents in same household -> parent_1 gets child (0, 0, 1)
+    person = pd.DataFrame(
+        {
+            "person_id": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                28,
+                29,
+                30,
+            ],
+            "person_household_id": [
+                10,
+                10,
+                20,
+                20,
+                20,
+                30,
+                30,
+                30,
+                40,
+                40,
+                40,
+                50,
+                50,
+                50,
+                50,
+                50,
+                60,
+                60,
+                60,
+                70,
+                70,
+                70,
+                70,
+                70,
+                70,
+                80,
+                80,
+                90,
+                90,
+                90,
+            ],
+            "partner_person_id": [
+                2,
+                1,
+                4,
+                3,
+                pd.NA,
+                7,
+                6,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                13,
+                12,
+                15,
+                14,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                21,
+                20,
+                23,
+                22,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+            ],
+            "parent_1_person_id": [
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                3,
+                pd.NA,
+                pd.NA,
+                6,
+                pd.NA,
+                9,
+                9,
+                pd.NA,
+                pd.NA,
+                12,
+                pd.NA,
+                14,
+                pd.NA,
+                17,
+                18,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                24,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                28,
+            ],
+            "parent_2_person_id": [
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                4,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                13,
+                pd.NA,
+                15,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                pd.NA,
+                29,
+            ],
+        }
+    )
+    household = pd.DataFrame({"household_id": [10, 20, 30, 40, 50, 60, 70, 80, 90]})
+    tables = {"household": household, "person": person}
+    derived = prepare_census_family_counts(
+        tables, [_census_family_entry("parent_1")], _census_family_required()
+    )
+    assert derived == {
+        "household": {
+            "census_families_type_1",
+            "census_families_type_2",
+            "census_families_type_3",
+        }
+    }
+    t1 = tables["household"]["census_families_type_1"].tolist()
+    t2 = tables["household"]["census_families_type_2"].tolist()
+    t3 = tables["household"]["census_families_type_3"].tolist()
+    assert t1 == [1, 0, 0, 0, 1, 0, 2, 0, 0]
+    assert t2 == [0, 1, 1, 0, 1, 0, 0, 0, 0]
+    assert t3 == [0, 0, 0, 1, 0, 1, 1, 0, 1]
+
+    # Split parents under "refuse" policy must raise ValueError.
+    with pytest.raises(ValueError, match="different family nuclei"):
+        prepare_census_family_counts(
+            {"household": household.copy(), "person": person.copy()},
+            [_census_family_entry("refuse")],
+            _census_family_required(),
+        )
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("asymmetric_partner", "reciproc"),
+        ("self_partner", "self"),
+        ("cross_household_partner", "crosses households"),
+        ("dangling_parent", "dangles"),
+        ("duplicate_parents", "same person"),
+        ("parent_cycle", "cycle"),
+        ("empty_household", "empty"),
+        ("orphan_member", "orphan"),
+        ("duplicate_person", "duplicate"),
+        ("bad_split_policy", "split_parents"),
+    ],
+)
+def test_prepare_census_family_counts_refuses_invalid_rosters_and_declarations(
+    defect: str, message: str
+):
+    household = pd.DataFrame({"household_id": [10, 20]})
+    person = pd.DataFrame(
+        {
+            "person_id": [1, 2, 3],
+            "person_household_id": [10, 10, 20],
+            "partner_person_id": [pd.NA, pd.NA, pd.NA],
+            "parent_1_person_id": [pd.NA, pd.NA, pd.NA],
+            "parent_2_person_id": [pd.NA, pd.NA, pd.NA],
+        }
+    )
+    entry = _census_family_entry("parent_1")
+    if defect == "asymmetric_partner":
+        person.loc[0, "partner_person_id"] = 2
+    elif defect == "self_partner":
+        person.loc[0, "partner_person_id"] = 1
+    elif defect == "cross_household_partner":
+        person.loc[0, "partner_person_id"] = 3
+        person.loc[2, "partner_person_id"] = 1
+    elif defect == "dangling_parent":
+        person.loc[1, "parent_1_person_id"] = 999
+    elif defect == "duplicate_parents":
+        person.loc[1, "parent_1_person_id"] = 1
+        person.loc[1, "parent_2_person_id"] = 1
+    elif defect == "parent_cycle":
+        person.loc[0, "parent_1_person_id"] = 2
+        person.loc[1, "parent_1_person_id"] = 1
+    elif defect == "empty_household":
+        person["person_household_id"] = [10, 10, 10]
+    elif defect == "orphan_member":
+        person.loc[2, "person_household_id"] = 99
+    elif defect == "duplicate_person":
+        person.loc[1, "person_id"] = 1
+    elif defect == "bad_split_policy":
+        entry["split_parents"] = "guess"
+    with pytest.raises(ValueError, match=message):
+        prepare_census_family_counts(
+            {"household": household, "person": person},
+            [entry],
+            _census_family_required(),
+        )

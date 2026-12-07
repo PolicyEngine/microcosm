@@ -150,9 +150,21 @@ def _identity(value: object) -> tuple[type, object]:
 
 
 def _validate_input(values: pd.Series, domain: Mapping[str, Any], name: str) -> None:
+    kind = _input_domain_kind(domain, name)
+    if kind == "nullable_identity":
+        for value in values.tolist():
+            if value is None or pd.isna(value):
+                continue
+            if isinstance(value, float) and not isinstance(value, bool):
+                if math.isfinite(value) and value == int(value):
+                    continue
+                raise ValueError(
+                    f"Calibration input {name} is outside its declared domain."
+                )
+            _identity(value)
+        return
     if values.isna().any():
         raise ValueError(f"Calibration input {name} contains missing values.")
-    kind = _input_domain_kind(domain, name)
     if kind == "identity":
         for value in values.tolist():
             _identity(value)
@@ -184,6 +196,7 @@ def _input_domain_kind(domain: Mapping[str, Any], name: str) -> str:
     kind = domain.get("kind")
     if kind in (
         "identity",
+        "nullable_identity",
         "signed_integer",
         "nonnegative_integer",
         "nonnegative_number",
