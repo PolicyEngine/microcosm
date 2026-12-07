@@ -22064,6 +22064,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # calibration_diagnostics.json (every run, gate-failed ones included) and
     # both manifests.
     calibration_runtime = _calibration_runtime()
+    # The kernel's view of the stored target rows, over the same matrix, for
+    # whichever solve runs. Built here, not inside the solve calls, so no call
+    # whose result outlives the constraint-matrix drop below names a function
+    # that reads the matrix.
+    stored_target_rows = _stored_target_rows(target_rows)
     ladder_outcome = None
     exact_k_puf_tail_gate: GateResult | None = None
     if args.exact_k is None:
@@ -22094,7 +22099,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         ladder_outcome = calibrate_exact_k_ladder(
             target_frame,
             registry.to_target_set(),
-            target_rows=_stored_target_rows(target_rows),
+            target_rows=stored_target_rows,
             k=args.exact_k,
             pi_hi=args.exact_k_pi_hi,
             seed=args.seed,
@@ -22172,7 +22177,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate(
             target_frame,
             registry.to_target_set(),
-            target_rows=_stored_target_rows(target_rows),
+            target_rows=stored_target_rows,
             epochs=args.epochs,
             learning_rate=args.learning_rate,
             max_weight_ratio=args.max_weight_ratio,
@@ -22199,7 +22204,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate_l0_refit(
             target_frame,
             registry.to_target_set(),
-            target_rows=_stored_target_rows(target_rows),
+            target_rows=stored_target_rows,
             epochs=args.epochs,
             refit_epochs=args.epochs,
             learning_rate=args.learning_rate,
@@ -22248,7 +22253,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # dense calibration or an L0 or exact-k selection stage can on a
     # target-frame checkpoint hit), without_constraint_matrix below drops the
     # last reference.
-    del target_frame, target_rows
+    del target_frame, target_rows, stored_target_rows
     if telemetry is not None:
         telemetry.stage(
             "take_up_final_diagnostics",
