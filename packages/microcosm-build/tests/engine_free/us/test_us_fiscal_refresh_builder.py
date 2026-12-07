@@ -7015,12 +7015,13 @@ def _assert_release_certification(
 
     Neither manifest carries a certification block. The record names the
     release, the build, the certifying commit (the harness's), the build's
-    commit and record, the dataset the manifests pin and the overrides
-    certification was given, ``overrides``, as the build manifest's
-    build_checks record lists them; each check report it names is listed
-    under the same key with the same digest; the release manifest lists the
-    record; and the release contract's check of the record passes on the
-    release directory.
+    commit, the SHA-256 of the build record file (as a UK record does, not
+    the record's own ``record_sha256``), the dataset the manifests pin and
+    the overrides certification was given, ``overrides``, as the build
+    manifest's build_checks record lists them; each check report it names is
+    listed under the same key with the same digest; the release manifest
+    lists the record; and the release contract's check of the record passes
+    on the release directory.
     """
     from microcosm.data.contract import _check_release_certification
 
@@ -7041,7 +7042,12 @@ def _assert_release_certification(
     }
     assert certification["build_commit"] == build_record["code"]["git_commit"]
     assert certification["changed_since_build"] == []
-    assert certification["build_record"] == {"sha256": build_record["record_sha256"]}
+    # The build record file sits in the build's --out, above releases/.
+    record_file = release_dir.parent.parent / "build_record.json"
+    assert json.loads(record_file.read_text()) == build_record
+    assert certification["build_record"] == {
+        "sha256": hashlib.sha256(record_file.read_bytes()).hexdigest()
+    }
     dataset_key = release_manifest["default_datasets"]["national"]
     dataset = release_manifest["artifacts"][dataset_key]
     assert certification["dataset"] == {
