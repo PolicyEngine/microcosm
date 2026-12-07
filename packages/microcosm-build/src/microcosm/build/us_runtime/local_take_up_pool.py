@@ -1,0 +1,316 @@
+"""Pooled SSI and Medicaid engine runs of the US ACS local-area build
+(tracker task 2.5 · 2).
+
+Before materialize's chunks, the local-area release tool
+(``tools/build_us_acs_local_release.py``) assigns SSI and Medicaid take-up to
+the ACS persons (:mod:`microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up`).
+That step runs policyengine-us four times, one run after another: December
+``uncapped_ssi`` and ``is_medicaid_eligible`` over the donor households, then
+the same two variables over the ACS households, the second with the SSI
+take-up the step has just assigned. Each run computes its households in
+batches of up to ``--hh-chunk`` households.
+
+With pooled runs the tool prepares each view as a serial run does (the input
+projection and the reviewed-null fill), writes each household batch of the
+view to a file of its own
+(:class:`~microcosm.build.us_runtime.local_materialize_pool.MaterializeChunkFiles`),
+once per view, and runs each batch in a worker process of the shared pool
+(:mod:`microcosm.build.worker_pool`):
+
+- each worker reads only the files of the batches it is given, sets the
+  batch's SSI take-up cells the job carries, runs the national release tool's
+  per-batch function (``_ssi_batch_uncapped_amount`` or
+  ``_medicaid_batch_eligibility``) and returns the batch's values in its
+  person order (:class:`LocalTakeUpBatchResult`);
+- the tool places each batch's values by person, as the serial batch loop
+  does, so the assignment is the serial run's, byte for byte.
+
+:func:`plan_local_take_up_workers` chooses each run's workers and their
+limits from materialize's own plan (``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``,
+:mod:`microcosm.build.us_runtime.local_materialize_pool`), the memory this
+process holds when the run's pool starts, and one worker's planned peak for
+engine runs of ``--hh-chunk`` households (Anthony, 7 December 2026).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from microcosm.build.us_runtime.local_materialize_pool import (
+    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+    local_release_tool,
+)
+from microcosm.build.us_runtime.post_export_pool import (
+    PARENT_PEAK_BYTES,
+    UNITS_PER_WORKER,
+    WORKER_PEAK_BYTES,
+)
+from microcosm.build.worker_pool import WorkerPoolSettings
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        LocalMaterializeWorkerPlan,
+    )
+
+__all__ = [
+    "LARGE_BATCH_HOUSEHOLDS",
+    "LARGE_BATCH_WORKER_PEAK_BYTES",
+    "LocalTakeUpBatch",
+    "LocalTakeUpBatchResult",
+    "LocalTakeUpWorkerPlan",
+    "local_take_up_batch_values",
+    "plan_local_take_up_workers",
+    "start_local_take_up_worker",
+    "take_up_worker_peak_bytes",
+]
+
+_GIB = 2**30
+
+
+# ---------------------------------------------------------------------------
+# How many workers, and their limits
+# ---------------------------------------------------------------------------
+
+#: The largest engine run, in households, planned at
+#: :data:`~microcosm.build.us_runtime.post_export_pool.WORKER_PEAK_BYTES`: the
+#: release tool's default batch, at which post-export scoring measured a
+#: reform pass at 5.93 GiB.
+LARGE_BATCH_HOUSEHOLDS = 5_000
+
+#: One worker's planned peak for an engine run of more than
+#: :data:`LARGE_BATCH_HOUSEHOLDS` households (Anthony, 7 December 2026): twice
+#: the figure for 5,000, a planning figure, since no run of the take-up step
+#: has measured a worker at ``--hh-chunk``'s default of 40,000 households.
+#: Each run records its workers' footprints, so a full-size run measures it.
+LARGE_BATCH_WORKER_PEAK_BYTES = 16 * _GIB
+
+
+def take_up_worker_peak_bytes(batch_size: int | None) -> int:
+    """Placeholder until the change (tracker task 2.5 · 2): materialize's figure."""
+
+    return WORKER_PEAK_BYTES
+
+
+def _gib(count: int | float) -> str:
+    return f"{count / _GIB:.2f} GiB"
+
+
+@dataclass(frozen=True)
+class LocalTakeUpWorkerPlan:
+    """How one engine run of the take-up step runs on this machine.
+
+    Attributes:
+        serial: Run the batches in this process alone.
+        workers: The most pool workers; ``None`` when serial. A run starts no
+            more workers than it has batches.
+        chosen_by: ``"formula"``, or ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS=<value>``.
+        serial_reason: Why a serial plan is serial: ``"setting"`` for the
+            operator's ``serial``, ``"no_room"`` when the memory budget has no
+            room for one worker beside this process; ``None`` when pooled.
+        memory_budget_bytes: The build's memory budget
+            (:func:`microcosm.build.host_resources.resource_budget`).
+        parent_footprint_bytes: This process's memory footprint when the plan
+            was made, or ``None`` where it cannot be read.
+        parent_planned_bytes: What the plan sets aside for this process: its
+            footprint, or materialize's 6 GiB where the footprint cannot be
+            read.
+        memory_cap_bytes: Each worker's memory-footprint cap; ``None`` when
+            serial.
+        max_units_per_worker: Batches a worker runs before a fresh worker
+            takes its place; ``None`` when serial.
+        batch_size: The most households of one engine run (``--hh-chunk``).
+        worker_peak_bytes: One worker's planned peak for that size
+            (:func:`take_up_worker_peak_bytes`).
+    """
+
+    serial: bool
+    workers: int | None
+    chosen_by: str
+    serial_reason: str | None
+    memory_budget_bytes: int
+    parent_footprint_bytes: int | None
+    parent_planned_bytes: int
+    memory_cap_bytes: int | None
+    max_units_per_worker: int | None
+    batch_size: int | None
+    worker_peak_bytes: int
+
+    @property
+    def planned_peak_bytes(self) -> int | None:
+        """This process's planned memory while the workers run, plus every
+        worker's."""
+
+        if self.workers is None:
+            return None
+        return self.parent_planned_bytes + self.workers * self.worker_peak_bytes
+
+    def pool_settings(self, *, batches: int) -> WorkerPoolSettings:
+        """The shared pool's settings for a run of ``batches`` batches.
+
+        At most one worker per batch. Each worker is handed this process's
+        policyengine-us lock-check record
+        (:func:`~microcosm.build.us_runtime.take_up_contract.us_engine_abi_lock_check_environment`),
+        so it does not check the lock file again when it imports the release
+        tools. Workers inherit this process's environment, thread variables
+        included, so each engine runs with the thread counts a serial run uses.
+
+        Raises:
+            ValueError: When the plan is serial or ``batches`` is below one.
+        """
+
+        if self.serial or self.workers is None:
+            raise ValueError("A serial take-up plan starts no pool.")
+        if isinstance(batches, bool) or not isinstance(batches, int) or batches < 1:
+            raise ValueError(f"A pooled run needs at least one batch; got {batches!r}.")
+        from microcosm.build.us_runtime.take_up_contract import (
+            us_engine_abi_lock_check_environment,
+        )
+
+        environment = dict(us_engine_abi_lock_check_environment())
+        return WorkerPoolSettings(
+            workers=min(self.workers, batches),
+            memory_cap_bytes=self.memory_cap_bytes,
+            max_units_per_worker=self.max_units_per_worker,
+            worker_environment=environment or None,
+        )
+
+    def record(self) -> dict[str, object]:
+        """The plan's figures, as run metadata."""
+
+        return {
+            "mode": "serial" if self.serial else "pooled",
+            "chosen_by": self.chosen_by,
+            "serial_reason": self.serial_reason,
+            "workers": self.workers,
+            "batch_size": self.batch_size,
+            "worker_peak_bytes": self.worker_peak_bytes,
+            "memory_budget_bytes": self.memory_budget_bytes,
+            "parent_footprint_bytes": self.parent_footprint_bytes,
+            "parent_planned_bytes": self.parent_planned_bytes,
+            "planned_peak_bytes": self.planned_peak_bytes,
+            "memory_cap_bytes": self.memory_cap_bytes,
+            "max_units_per_worker": self.max_units_per_worker,
+        }
+
+    def describe(self, work: str) -> str:
+        """The line the take-up step prints before ``work`` runs."""
+
+        if self.serial:
+            why = (
+                f"{LOCAL_MATERIALIZE_WORKERS_VARIABLE}=serial"
+                if self.serial_reason == "setting"
+                else (
+                    "no room for one worker of "
+                    f"{_gib(self.worker_peak_bytes)} beside this process's "
+                    f"{_gib(self.parent_planned_bytes)} within the budget of "
+                    f"{_gib(self.memory_budget_bytes)}"
+                )
+            )
+            return f"{work}: batches run in this process alone ({why})."
+        return (
+            f"{work}: up to {self.workers} pool worker"
+            f"{'' if self.workers == 1 else 's'} ({self.chosen_by}). Planned "
+            f"peak {_gib(self.planned_peak_bytes)} ({_gib(self.parent_planned_bytes)} "
+            f"for this process, {_gib(self.worker_peak_bytes)} per worker for "
+            f"engine runs of up to {self.batch_size:,} households) within the "
+            f"budget of {_gib(self.memory_budget_bytes)}. Each worker is capped "
+            f"at {_gib(self.memory_cap_bytes)} and replaced after "
+            f"{self.max_units_per_worker} batches."
+        )
+
+
+def plan_local_take_up_workers(
+    materialize_plan: LocalMaterializeWorkerPlan,
+    *,
+    parent_footprint_bytes: int | None,
+    batch_size: int | None,
+) -> LocalTakeUpWorkerPlan:
+    """Placeholder until the change (tracker task 2.5 · 2): one worker at
+    materialize's figures."""
+
+    return LocalTakeUpWorkerPlan(
+        serial=False,
+        workers=1,
+        chosen_by="formula",
+        serial_reason=None,
+        memory_budget_bytes=int(materialize_plan.budget.memory_budget_bytes),
+        parent_footprint_bytes=parent_footprint_bytes,
+        parent_planned_bytes=PARENT_PEAK_BYTES,
+        memory_cap_bytes=WORKER_PEAK_BYTES,
+        max_units_per_worker=UNITS_PER_WORKER,
+        batch_size=batch_size,
+        worker_peak_bytes=WORKER_PEAK_BYTES,
+    )
+
+
+# ---------------------------------------------------------------------------
+# A batch's job and its result
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LocalTakeUpBatch:
+    """One pool job: one household batch of one engine run.
+
+    Attributes:
+        batch_index: The batch's position in the run, from 0; its file is the
+            run's file at that position.
+        batches: The run's number of batches.
+        ssi_take_up: The SSI take-up cells of the batch's persons, in the
+            batch's person order, as the view holds them when the run starts,
+            for a run that reads a batch file written for an earlier run on
+            the same view; ``None`` when the file was written for this run.
+    """
+
+    batch_index: int
+    batches: int
+    ssi_take_up: Any = None
+
+
+@dataclass(frozen=True)
+class LocalTakeUpBatchResult:
+    """What one batch gives back.
+
+    Attributes:
+        batch_index: The batch's position in the run, from 0.
+        person_ids: The batch's person ids, in the order of ``values``.
+        values: The variable for each of the batch's persons.
+        wall_seconds: Wall time of the batch, reading its file included.
+        worker_pid: The process that ran the batch.
+        footprint_bytes: That process's memory footprint when the batch ended
+            (:func:`microcosm.build.worker_pool.process_memory_bytes`), or
+            ``None`` where it cannot be read.
+    """
+
+    batch_index: int
+    person_ids: np.ndarray
+    values: np.ndarray
+    wall_seconds: float
+    worker_pid: int
+    footprint_bytes: int | None
+
+
+# ---------------------------------------------------------------------------
+# The worker's entry points
+# ---------------------------------------------------------------------------
+
+
+def start_local_take_up_worker(
+    module_name: str, path: str, sha256: str | None, *arguments: Any
+):
+    """The pool's initializer: the tool's take-up worker over one run's batch
+    files (:func:`~microcosm.build.us_runtime.local_materialize_pool.local_release_tool`
+    loads the tool and refuses bytes other than the parent's)."""
+
+    return local_release_tool(module_name, path, sha256=sha256)._TakeUpEngineWorker(
+        *arguments
+    )
+
+
+def local_take_up_batch_values(worker, job: LocalTakeUpBatch) -> LocalTakeUpBatchResult:
+    """The pool's unit function: one batch's values."""
+
+    return worker.values(job)

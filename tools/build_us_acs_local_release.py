@@ -3263,7 +3263,15 @@ def _acs_engine_values(
 
 
 def _with_local_ssi_medicaid_take_up(
-    frame, *, seed: int, targets: dict, summary_path: Path, hh_chunk: int
+    frame,
+    *,
+    seed: int,
+    targets: dict,
+    summary_path: Path,
+    hh_chunk: int,
+    workers: LocalMaterializeWorkerPlan | None = None,
+    batch_directory: Path | None = None,
+    worker_setup: Callable[[ModuleType], None] | None = None,
 ):
     """Assign and gate ACS-row SSI and Medicaid take-up (microcosm#1022).
 
