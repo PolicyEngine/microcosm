@@ -724,7 +724,8 @@ def uk_cut_reference_chain(
 
     Every check compares a cut with the build before it, so drift can add up
     across cuts (the review of microcosm#1574). A national build's
-    certification records its change since a fixed baseline: each column's
+    certification records its change since a fixed baseline (the shared
+    record in its UK part, ``uk.since_baseline``): each column's
     input-mass total as a ratio of the baseline's, the columns that have left
     that chain with why and their last ratio, the inputs the baseline
     carried, and which of them it no longer carries. The cut continues that
@@ -749,8 +750,7 @@ def uk_cut_reference_chain(
             f"{reference.label}'s own evidence, so keep it again before writing "
             "the cut's evidence (the reference step of tools/run_uk_cut.py does)."
         )
-    payload = json.loads(evidence.read_text())
-    chain = payload.get("since_baseline") if isinstance(payload, Mapping) else None
+    chain = _recorded_since_baseline(json.loads(evidence.read_text()))
     if isinstance(chain, Mapping):
         return {
             "baseline": str(chain["baseline"]),
@@ -778,6 +778,19 @@ def uk_cut_reference_chain(
         "input_mass_left": {},
         "baseline_inputs": sorted(str(name) for name in carried_inputs),
     }
+
+
+def _recorded_since_baseline(certification: object) -> object:
+    """The change since the baseline a reference's certification records:
+    in the shared record's UK part (``uk.since_baseline``, tracker task
+    7b · 6), or at the top of a certification made before that record."""
+
+    if not isinstance(certification, Mapping):
+        return None
+    if certification.get("kind") == RELEASE_CERTIFICATION_KIND:
+        uk_part = certification.get("uk")
+        return uk_part.get("since_baseline") if isinstance(uk_part, Mapping) else None
+    return certification.get("since_baseline")
 
 
 def write_uk_cut_reference_evidence(
