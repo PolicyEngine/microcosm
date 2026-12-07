@@ -142,10 +142,12 @@ from microcosm.build.gates import (
 from microcosm.build.input_mass import (
     input_mass_structural_columns,
     input_mass_totals,
+    without_structural_columns,
 )
 from microcosm.build.uk_runtime.national_frame import (
     UK_EXPORTED_WEIGHT_COLUMNS,
     UK_LINEAGE_IDENTIFIER_COLUMNS,
+    UK_NATIONAL_SCHEMA,
     UK_RELEASE_LINES,
 )
 from microcosm.frame import Frame
@@ -155,6 +157,7 @@ __all__ = [
     "UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE",
     "UK_CURRENT_BUILD_REFERENCE",
     "UK_INPUT_MASS_PARITY_GATE_NAME",
+    "UK_INPUT_MASS_SKIPPED_COLUMNS",
     "UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE",
     "UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE",
     "UKInputMassParityPolicy",
@@ -199,6 +202,17 @@ UK_INPUT_MASS_REFERENCE_KIND = "uk_input_mass_reference"
 #: reference total (no ratio continues), or one or two source households on
 #: a side (its figures are withheld).
 UK_SINCE_BASELINE_LEFT_REASONS = ("absent", "zero_reference_total", "thin")
+
+#: The columns UK input mass never totals, by name: the national schema's
+#: structural columns with the UK's lineage identifiers
+#: (``UK_LINEAGE_IDENTIFIER_COLUMNS``), and the exported weight columns.
+#: :func:`uk_input_mass_totals` and :func:`uk_input_mass_carriers` skip them
+#: on a national frame. :func:`uk_input_mass_parity_gate` drops them from
+#: both sides, so a reference resolved before a column joined the set, which
+#: still totals it, compares on the candidate's columns (microcosm#931).
+UK_INPUT_MASS_SKIPPED_COLUMNS: frozenset[str] = input_mass_structural_columns(
+    UK_NATIONAL_SCHEMA, identifiers=UK_LINEAGE_IDENTIFIER_COLUMNS
+) | frozenset(UK_EXPORTED_WEIGHT_COLUMNS)
 
 
 _SHA256_HEX = frozenset("0123456789abcdef")
@@ -1411,6 +1425,14 @@ def uk_input_mass_parity_gate(
     short of zero; ``policy.maximum_relative_drop`` bounds how much of its
     reference total a column may lose (microcosm#1095). A reviewed exclusion
     covers both checks, and is stale only if the column passes both.
+
+    No check compares a column of ``UK_INPUT_MASS_SKIPPED_COLUMNS``. The
+    shared gate drops them from both sides, and so does every check here:
+    the drop limit, the exclusion discipline, the carriers and the record
+    since the baseline. A reference resolved before the lineage identifiers
+    joined the set still totals them, and they are not lost mass
+    (microcosm#931). A baseline chain that holds them records them as left,
+    with the reason ``absent``.
     """
 
     if not isinstance(reference, UKInputMassReference):
@@ -1425,7 +1447,13 @@ def uk_input_mass_parity_gate(
     exclusions, expired, premature = _reviewed_exclusion_reasons(
         records, now=evaluated_on
     )
-    unjudged = _thin_reference_columns(reference.carriers)
+    unjudged = _thin_reference_columns(
+        None
+        if reference.carriers is None
+        else without_structural_columns(
+            reference.carriers, UK_INPUT_MASS_SKIPPED_COLUMNS
+        )
+    )
     judged_candidate = {
         column: total
         for column, total in candidate_totals.items()
@@ -1444,7 +1472,15 @@ def uk_input_mass_parity_gate(
         relative_tolerance=policy.relative_tolerance,
         minimum_reference_total=policy.minimum_reference_total,
         reviewed_exclusions=exclusions,
+        structural_columns=UK_INPUT_MASS_SKIPPED_COLUMNS,
     )
+    # The checks below read the columns the shared gate compared: both sides
+    # less the columns UK input mass never totals (microcosm#931).
+    skipped = UK_INPUT_MASS_SKIPPED_COLUMNS
+    candidate = without_structural_columns(candidate_totals, skipped)
+    reference_totals = without_structural_columns(reference.totals, skipped)
+    judged_candidate = without_structural_columns(judged_candidate, skipped)
+    judged_reference = without_structural_columns(judged_reference, skipped)
     all_drops = _excess_drops(
         judged_candidate,
         judged_reference,
@@ -1467,7 +1503,7 @@ def uk_input_mass_parity_gate(
         # Re-check the single excluded column without its exclusion, reusing
         # the shared gate's exact semantics (zero-fail, drift, absence).
         probe = input_mass_parity_gate(
-            ({column: candidate_totals[column]} if column in candidate_totals else {}),
+            ({column: judged_candidate[column]} if column in judged_candidate else {}),
             {column: judged_reference[column]},
             candidate_name=candidate_name,
             reference_name=reference.filename,
@@ -1478,8 +1514,18 @@ def uk_input_mass_parity_gate(
         if probe.passed and column not in all_drops:
             stale.append(column)
 
-    thin = _thin_columns(candidate_carriers, reference.carriers) | unjudged
-    since_baseline = _since_baseline(candidate_totals, reference, thin)
+    thin = (
+        _thin_columns(
+            *(
+                None
+                if carriers is None
+                else without_structural_columns(carriers, skipped)
+                for carriers in (candidate_carriers, reference.carriers)
+            )
+        )
+        | unjudged
+    )
+    since_baseline = _since_baseline(candidate, reference, thin)
     failures = [_withheld_failure(message, thin) for message in base.failures]
     for column, drift in sorted(drops.items()):
         failures.append(
@@ -1515,11 +1561,11 @@ def uk_input_mass_parity_gate(
                 if name not in thin
             },
             "withheld_thin_columns": sorted(
-                thin & (set(reference.totals) | set(candidate_totals))
+                thin & (set(reference_totals) | set(candidate))
             ),
             # Names only: thin on the reference side, so not judged.
             "unjudged_thin_reference_columns": sorted(
-                unjudged & (set(reference.totals) | set(candidate_totals))
+                unjudged & (set(reference_totals) | set(candidate))
             ),
             "maximum_relative_drop": policy.maximum_relative_drop,
             # Names only: a column's drift is in worst_drifts unless it is thin.
