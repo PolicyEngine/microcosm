@@ -193,7 +193,10 @@ last error, or a disabled summary with its reason for a declared opt-out.
 The step that finishes a build (US certification, or the UK assemblers)
 **refuses** a build that meant to stage and delivered nothing; that step's
 `--allow-missing-staging` overrides it, and the build manifest records the
-override. A declared `--no-staging` build needs no flag:
+override. `microcosm-publish-release-build` takes the same flag only for a
+build without that record: one made before builds recorded their checks, or
+a US certification whose final checks refused it after scoring. A declared
+`--no-staging` build needs no flag:
 
 ```bash
 python tools/build_us_fiscal_refresh_release.py \

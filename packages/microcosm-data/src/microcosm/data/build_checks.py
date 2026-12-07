@@ -84,30 +84,21 @@ def reform_validation_skipped(release_dir: Path | str) -> bool:
     )
 
 
-def _remedy(rebuild: str, option: str, *, override: bool) -> str:
-    """What to do about a refusal: build again, or, where the command takes
-    it, pass ``option``."""
-    if override:
-        return f"{rebuild}, or pass {option} to go on anyway."
-    return f"{rebuild}."
+def _remedy(rebuild: str, option: str) -> str:
+    """What to do about a refusal: build again, or pass ``option``."""
+    return f"{rebuild}, or pass {option} to go on anyway."
 
 
 def reform_validation_failure(
-    release_dir: Path | str, *, required: bool = False, override: bool = True
+    release_dir: Path | str, *, required: bool = False
 ) -> str | None:
     """Why the build's reform validation refuses it, or None.
 
     ``required`` refuses a build without ``reform_validation.json`` too:
-    every US national build writes one unless told to skip it. ``override``
-    false leaves the override option out of the message, for a command that
-    takes none.
+    every US national build writes one unless told to skip it.
     """
     release_dir = Path(release_dir)
-    remedy = _remedy(
-        "Rebuild without skipping",
-        ALLOW_INCOMPLETE_REFORM_VALIDATION,
-        override=override,
-    )
+    remedy = _remedy("Rebuild without skipping", ALLOW_INCOMPLETE_REFORM_VALIDATION)
     if required and not (release_dir / _REFORM_VALIDATION).is_file():
         return (
             f"{_REFORM_VALIDATION} is missing (the build was made with "
@@ -238,20 +229,13 @@ def _version_2_staging_undelivered(staging: dict[str, object]) -> bool:
     return successes == 0
 
 
-def staging_failure(release_dir: Path | str, *, override: bool = True) -> str | None:
-    """Why the build's record of its progress uploads refuses it, or None.
-
-    ``override`` false leaves the override option out of the message, for a
-    command that takes none.
-    """
+def staging_failure(release_dir: Path | str) -> str | None:
+    """Why the build's record of its progress uploads refuses it, or None."""
 
     if not staging_undelivered(release_dir):
         return None
     remedy = _remedy(
-        "Build it again (or, where a US certification's own uploads never "
-        "arrived, certify it again) with staging reaching its repository",
-        ALLOW_MISSING_STAGING,
-        override=override,
+        "Build it again with staging reaching its repository", ALLOW_MISSING_STAGING
     )
     return (
         f"{_BUILD_MANIFEST} records no delivered staging telemetry for the "

@@ -163,10 +163,13 @@ A US national build and its certification are two steps (microcosm#1585 item
   manifests name it, so a certification that stopped before then certifies
   nothing and may be rerun. Certification then runs the build checks
   (`microcosm.data.build_checks`: the release contract with its data checks)
-  and records in the build manifest that they ran; if they refuse the build,
-  certification removes both manifests, so the build may be certified again.
-  A certification killed while the checks run leaves both manifests without
-  that record, and they must be removed by hand before it is rerun. A build refuses an `--out` that holds a build awaiting
+  and records in the build manifest that they ran. If they refuse the
+  build, or the certification is stopped while they run, both manifests stay
+  without that record, so the scored build is kept and is not certified
+  again: `microcosm-publish-release-build` runs those checks again for it,
+  after a fix to the file or the contract at fault, and takes
+  `--allow-incomplete-reform-validation` and `--allow-missing-staging`.
+  A build refuses an `--out` that holds a build awaiting
   certification or a certified build, and checks for a certified one again
   just before it writes the H5; a failed build's `--out` may be built into
   again, so a failed build meant for an evidence certification should be
@@ -181,7 +184,8 @@ A US national build and its certification are two steps (microcosm#1585 item
   `--skip-out-of-sample-reforms` before it scores it, unless
   `--allow-missing-staging` or `--allow-incomplete-reform-validation` says to
   go on; the build manifest records each override. The publisher reads both
-  blocks only for a build certified before certification recorded its checks.
+  blocks only for a build without the record of its checks, and takes the
+  same flags for it.
   A build that did not stage is
   certified without staging, and `--no-staging` opts certification out where
   the build staged too, as a build may opt out; the block's reason then says

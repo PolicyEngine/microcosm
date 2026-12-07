@@ -48,6 +48,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from microcosm.data.build_checks import (
+    ALLOW_INCOMPLETE_REFORM_VALIDATION,
+    ALLOW_MISSING_STAGING,
     recorded_build_checks,
     reform_validation_failure,
     staging_failure,
@@ -365,10 +367,15 @@ def _non_release_artifact(release_dir: Path) -> bool:
     )
 
 
-def publication_refusal(release_dir: Path) -> str | None:
+def publication_refusal(
+    release_dir: Path,
+    *,
+    allow_incomplete_reform_validation: bool = False,
+    allow_missing_staging: bool = False,
+) -> str | None:
     """Why a release must not be published, read from its local files, or None.
 
-    The check ``microcosm-publish-release-build`` runs before a build's
+    The checks ``microcosm-publish-release-build`` runs before a build's
     release contract: non-release smoke output is refused. A build whose
     manifest records its own checks refused, or recorded the override it was
     given for, a reform validation that skipped its out-of-sample reforms and
@@ -377,9 +384,12 @@ def publication_refusal(release_dir: Path) -> str | None:
     passed these refusals, and upload publishes it only once its parent is
     published
     (:func:`~microcosm.data.compatibility_recertification.require_parent_publication`).
-    Any other build made before builds recorded their own checks is refused
-    here for either; upload takes no override, which belongs to the command
-    that finishes a build.
+    Upload checks either only for a build without that record: one made
+    before builds recorded their own checks, or a US certification whose
+    final checks refused it after scoring, which keeps its manifests. Each
+    override lifts one of those refusals, so such a build publishes without
+    being certified or scored again; for a build whose checks upload does
+    not run, an override would lift nothing and is refused.
 
     Raises:
         ValueError: If the record of the build's own checks is malformed.
@@ -391,20 +401,43 @@ def publication_refusal(release_dir: Path) -> str | None:
         )
     from microcosm.data.compatibility_recertification import is_recertification
 
-    if recorded_build_checks(release_dir) is not None or is_recertification(
-        release_dir
-    ):
-        return None
-    failure = reform_validation_failure(release_dir, override=False) or staging_failure(
-        release_dir, override=False
-    )
+    overrides = [
+        option
+        for option, given in (
+            (ALLOW_INCOMPLETE_REFORM_VALIDATION, allow_incomplete_reform_validation),
+            (ALLOW_MISSING_STAGING, allow_missing_staging),
+        )
+        if given
+    ]
+    checked_by = None
+    if recorded_build_checks(release_dir) is not None:
+        checked_by = (
+            "this build's own checks ran when it finished and recorded their "
+            "overrides (build_checks in build_manifest.json)"
+        )
+    elif is_recertification(release_dir):
+        checked_by = (
+            "this compatibility recertification carries its published "
+            "parent's files, which passed these checks"
+        )
+    if checked_by is not None:
+        if not overrides:
+            return None
+        lifts = "lifts a check" if len(overrides) == 1 else "lift checks"
+        return (
+            f"refusing to publish: {' and '.join(overrides)} {lifts} upload "
+            "runs only for a build without a record of its own checks; "
+            f"{checked_by}. Publish it without the override."
+        )
+    failures = []
+    if not allow_incomplete_reform_validation:
+        failures.append(reform_validation_failure(release_dir))
+    if not allow_missing_staging:
+        failures.append(staging_failure(release_dir))
+    failure = next((failure for failure in failures if failure is not None), None)
     if failure is None:
         return None
-    return (
-        f"refusing to publish: {failure} This build records no checks of its "
-        "own (it was made before builds ran them when they finished), and "
-        "upload takes no override."
-    )
+    return f"refusing to publish: {failure}"
 
 
 def missing_on_hub(error: BaseException) -> bool:

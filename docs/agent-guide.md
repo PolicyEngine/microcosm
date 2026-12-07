@@ -425,7 +425,11 @@ grades every waiver register on the staged frame before the solve; see README
 (US certification, or the UK assemblers) refuses a build that recorded staging
 telemetry that never reached its repo (that step's `--allow-missing-staging`
 overrides, and the build manifest records it); a build that declared
-`--no-staging` needs no flag. Upload takes no override. `tools/run_uk_cut.py`
+`--no-staging` needs no flag. Upload takes `--allow-missing-staging` and
+`--allow-incomplete-reform-validation` only for a build without that record
+(one made before builds recorded their checks, or a US certification whose
+final checks refused it after scoring, which keeps its manifests).
+`tools/run_uk_cut.py`
 ([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
 order from one checkout, each skipped once its outputs exist and verify. It
 fetches each input by its pin; the three conditioned atomic-area supports

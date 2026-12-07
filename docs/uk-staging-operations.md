@@ -568,8 +568,8 @@ built before this lane carries no receipt; `--allow-missing-staging` assembles
 it with a recorded disabled-staging opt-out naming the override. The assembler
 also refuses a run whose receipt shows uploads that never arrived (a run that
 staged on its own machine only, say) unless `--allow-missing-staging` is given,
-and the build manifest's `build_checks` record names the override; upload no
-longer takes the flag. Since microcosm#823 the
+and the build manifest's `build_checks` record names the override; upload
+takes the flag only for a build without that record. Since microcosm#823 the
 pre-flight and the assembler check the manifest's `release_role` before that
 override, so a run built before the release role existed is refused on the
 role and is rebuilt, never grandfathered.

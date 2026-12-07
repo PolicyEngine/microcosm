@@ -903,6 +903,28 @@ def _parser() -> argparse.ArgumentParser:
             "contract replays its loader under; repeat for each package."
         ),
     )
+    parser.add_argument(
+        "--allow-incomplete-reform-validation",
+        action="store_true",
+        help=(
+            "Publish a build without a record of its own checks (one made "
+            "before builds ran them, or a US certification its final checks "
+            "refused) even if reform_validation.json records that its "
+            "out-of-sample reforms were skipped. Refused for a build whose "
+            "checks ran when it finished, which recorded its overrides."
+        ),
+    )
+    parser.add_argument(
+        "--allow-missing-staging",
+        action="store_true",
+        help=(
+            "Publish a build without a record of its own checks even if it "
+            "recorded progress uploads, or its certification's, that never "
+            "reached the staging repository. Refused for a build whose checks "
+            "ran when it finished. A build that declared --no-staging "
+            "publishes without the flag."
+        ),
+    )
     return parser
 
 
@@ -915,10 +937,16 @@ def main(argv: list[str] | None = None) -> int:
     (``microcosm.data.build_checks``) refused an incomplete reform
     validation and progress uploads that never arrived, and ran the
     contract's data checks, when it finished, so only the contract's upload
-    checks run here; the command takes no override of those checks. A change
-    is refused, too, while ``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE`` is
-    set or while the repository still has ``latest*.json`` pointer files. A change the emitter's write-access check
-    refuses is handed nothing and exits 1 with the reason.
+    checks run here. A build without that record (one made before builds
+    recorded their own checks, or a US certification its final checks
+    refused, which keeps its manifests) gets all of them here, and
+    ``--allow-incomplete-reform-validation`` and ``--allow-missing-staging``
+    lift the reform-validation and staging refusals for it; they are refused
+    for a build whose checks ran. A change is refused, too, while
+    ``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE`` is set or while the
+    repository still has ``latest*.json`` pointer files. A change the
+    emitter's write-access check refuses is handed nothing and exits 1 with
+    the reason.
     """
     parser = _parser()
     args = parser.parse_args(argv)
@@ -988,7 +1016,11 @@ def _run(args: argparse.Namespace) -> int:
             ),
         )
     else:
-        refusal = publication_refusal(release_dir)
+        refusal = publication_refusal(
+            release_dir,
+            allow_incomplete_reform_validation=args.allow_incomplete_reform_validation,
+            allow_missing_staging=args.allow_missing_staging,
+        )
         if refusal is not None:
             print(refusal, file=sys.stderr)
             return 1

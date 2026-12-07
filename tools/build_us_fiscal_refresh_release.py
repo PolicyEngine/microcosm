@@ -599,6 +599,7 @@ from microcosm.data.contract import (
     US_RELEASES,
     US_STORED_INPUTS_EVIDENCE_KEY,
     US_STORED_INPUTS_EVIDENCE_SCHEMA_VERSION,
+    ReleaseContractError,
     stored_input_evidence_manifest_block,
 )
 from microcosm.data.stored_inputs import (
@@ -23400,8 +23401,11 @@ def _certify_us_build(
     (:func:`~microcosm.data.build_checks.complete_build_checks`): the
     reform-validation and staging refusals, the release contract of the
     tier, data checks included, and the record in the build manifest that
-    they ran, with the overrides given. If they refuse the build, both
-    manifests are removed, so the build can be certified again.
+    they ran, with the overrides given. If they refuse the build, or stop
+    before they finish, both manifests stay without that record, so the
+    scored build is kept: ``microcosm-publish-release-build`` runs the checks
+    again for it, after a fix to the file or the contract at fault, and takes
+    the reform-validation and staging overrides.
     """
 
     certify_started = time.perf_counter()
@@ -23939,13 +23943,21 @@ def _certify_us_build(
             ),
             allow_missing_staging=certification.allow_missing_staging,
         )
-    except BaseException:
-        # A certification its checks refused certified nothing; without its
-        # manifests the build may be certified again
-        # (_refuse_reusing_a_certified_build).
-        for name in ("release_manifest.json", "build_manifest.json"):
-            (release_dir / name).unlink(missing_ok=True)
-        raise
+    except ReleaseContractError as refused:
+        # The scored build keeps its manifests, without the record that its
+        # checks ran: upload runs them again for it (review of #1882), so a
+        # fix or an override needs no new scoring.
+        raise SystemExit(
+            f"Build {release_id}: its checks refused it once it was scored. "
+            f"{refused} Both manifests stay, without the record that its "
+            "checks ran (build_checks in build_manifest.json), so the build "
+            "needs no new certification or scoring: "
+            "microcosm-publish-release-build runs these checks again when it "
+            "publishes the build, once the file or the release contract at "
+            f"fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
+            f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
+            "staging refusals."
+        ) from refused
     for contract_warning in contract_warnings:
         print(f"warning: release contract: {contract_warning}", file=sys.stderr)
     if telemetry is not None:

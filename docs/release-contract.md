@@ -34,9 +34,11 @@ tagged publisher `microcosm-publish-release`, since removed, refused them too.
 Since then the step that finishes a build runs C1's data checks and the C3
 refusals itself and records in the build manifest that it did
 (`microcosm.data.build_checks`); for such a build publication runs C1's upload
-checks only, and it refuses an older build for C3 with no override (a
-compatibility recertification, which carries its published parent's files,
-excepted).
+checks only. A build without that record (an older build, or a US
+certification whose final checks refused it after scoring, which keeps its
+manifests) gets all of C1 and the C3 refusals at publication, each C3
+refusal with its override flag (a compatibility recertification, which
+carries its published parent's files, excepted).
 Max decides when the version-1 refusals of C1 to C4 start.
 
 This document replaces `docs/us-uk-release-path.md`, a planning snapshot that
@@ -770,10 +772,15 @@ unchanged.
   assembler skips those two refusals. `publication_refusal`
   (`microcosm.data.release`) runs before a build's release contract at
   publication: it refuses non-release smoke output, and, for a build that
-  records no checks of its own, the same two refusals with no override. A
-  compatibility recertification records none but carries its parent's release
-  files, which passed those refusals when the parent was published, so it is
-  not refused for them.
+  records no checks of its own, the same two refusals, each unless
+  `microcosm-publish-release-build` was given its override flag. That covers
+  an older build and a US certification whose final checks refused it after
+  scoring, which keeps its manifests, so neither is scored again. For a build
+  that records its checks, either flag is refused: its overrides are in its
+  `build_checks` record. A compatibility recertification records none but
+  carries its parent's release files, which passed those refusals when the
+  parent was published, so it is not refused for them, and an override is
+  refused for it too.
   `microcosm-publish-release-build` runs it once it has confirmed that the
   release publishes into build folders. `staging_undelivered`
   refuses a build whose manifest records staging the build intended but never
@@ -972,8 +979,9 @@ reads nor writes one (microcosm#1794).
   1. a release directory whose name `publishes_to_build_folder` rejects;
   2. what `publication_refusal` refuses: non-release smoke output and, for
      a build that records no checks of its own, a reform validation that
-     skipped its out-of-sample reforms and staging that never arrived (the
-     command takes no override);
+     skipped its out-of-sample reforms and staging that never arrived, each
+     unless its override flag is given, and either flag for a build whose
+     checks upload does not run;
   3. `HF_HUB_OFFLINE` or `TRANSFORMERS_OFFLINE`, which the emitter would
      inherit (`_refuse_offline`);
   4. `--make-current` on a compatibility recertification
