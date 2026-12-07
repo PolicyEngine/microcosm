@@ -437,8 +437,11 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
-    "seed_map": 'a59983f071cc954b79dc0c29fba6dad8e118b6bd01ba983d91e1dd5ab48e9d96',
-    "seed_protocol": '253044160fa7f303ca76f180f3f29fba7374e07502bee1154b71084f88de830a',
+    # Splitting US defined-benefit pensions into public and private leaves
+    # (#1068) moves both again: puf_support's attested bytes change; no draw
+    # changes.
+    "seed_map": '3e52cfd69821d779eacc9116a7c760205bdcb52027c769f0201f56949574104d',
+    "seed_protocol": '7aa1cd40c9d223fc0d716a9202471af86b746ccb703cefdf4d410e99049ea22e',
     "source_manifest": '19f7ef029cadace8c538f2cb01e01c3015852d8b17bac25a30453abbe37926c9',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
