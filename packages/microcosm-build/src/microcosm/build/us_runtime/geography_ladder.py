@@ -316,6 +316,7 @@ def assign_us_geography_ladder(
     expected_congressional_district_vintage: str | None = None,
     state_fips_column: str = "state_fips",
     cd_column: str = CONGRESSIONAL_DISTRICT_GEOID_COLUMN,
+    include_school_district: bool = False,
 ) -> pd.DataFrame:
     """Assign each household one census block and the derived ladder columns.
 
@@ -409,7 +410,7 @@ def assign_us_geography_ladder(
     assigned["cbsa_code"] = _fips_strings(ladder.cbsa_code[assigned_index], width=5)
     if ladder.zcta is not None:
         assigned["zcta"] = _fips_strings(ladder.zcta[assigned_index], width=5)
-    if ladder.school_district is not None:
+    if include_school_district and ladder.school_district is not None:
         assigned["school_district"] = _fips_strings(
             ladder.school_district[assigned_index], width=7
         )

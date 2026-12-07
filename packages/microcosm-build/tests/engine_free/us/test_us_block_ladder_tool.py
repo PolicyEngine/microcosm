@@ -341,3 +341,17 @@ def test_builder_writes_zcta_school_district_and_compact_spine(
         assert (spine["first_populated_offset"] == 0).all()
         assert sorted(set(spine["zcta"].tolist())) == [6604, 19901]
         assert sorted(set(spine["school_district"].tolist())) == [900450, 1001620]
+
+    # Default ladder assignment keeps legacy policyengine-us export columns
+    # (emitting zcta, omitting school_district unless explicitly requested).
+    import pandas as pd
+    from microcosm.build.us_runtime.geography_ladder import assign_us_geography_ladder
+
+    hh = pd.DataFrame({"state_fips": [9], "congressional_district_geoid": [904]})
+    assigned_default = assign_us_geography_ladder(hh, ladder, seed=0)
+    assert "zcta" in assigned_default.columns
+    assert "school_district" not in assigned_default.columns
+    assigned_with_sd = assign_us_geography_ladder(
+        hh, ladder, seed=0, include_school_district=True
+    )
+    assert "school_district" in assigned_with_sd.columns
