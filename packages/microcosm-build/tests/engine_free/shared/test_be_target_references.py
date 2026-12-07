@@ -701,10 +701,10 @@ def test_ageing_receipts_adopt_the_method_but_not_each_series():
     # series each pair uses is still a B3 proposal.
     receipts = _document("reference_inventory.json")["ageing_pairs"]
     assert {receipt["id"] for receipt in receipts} == set(generator.AGEING_PAIRS)
-    for receipt in receipts:
-        status = receipt["status"]
-        assert status.startswith("method adopted (BE-MC0, d1902)"), status
-        assert status.endswith("proposed_pending_d1902"), status
+    assert {receipt["status"] for receipt in receipts} == {
+        "method adopted (BE-MC0, d1902); this pair's series choice is a B3 "
+        "proposal, proposed_pending_d1902"
+    }
 
 
 def test_reference_sets_are_separated():
