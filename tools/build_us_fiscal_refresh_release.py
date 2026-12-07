@@ -3988,10 +3988,12 @@ def _staged_frame_sha256(frame: Frame) -> str:
     take-up assignment and prior-weight basis, the selection support) and a
     hand-bumped materializer version. A change to any other stage that forgot
     the bump would silently reuse stale target columns. This digest
-    covers what the materializer reads and the checkpoint restores: each
-    entity table's column names, dtypes and value bytes in column order,
-    every weight vector with its kind, and the person strata. It streams one
-    column at a time, so it never copies the whole frame.
+    covers what the materializer reads: each entity table's column names,
+    dtypes and value bytes in column order, every weight vector with its
+    kind, and the person strata. A cache hit pairs the stored rows with this
+    staged frame, so the digest also ties the rows to the tables they are
+    used with. It streams one column at a time, so it never copies the whole
+    frame.
     """
 
     digest = hashlib.sha256()
@@ -4096,10 +4098,10 @@ def _target_frame_checkpoint_identity(
     if selection_mass_protections:
         # Key present only when protections are configured, so unprotected
         # runs (the dense arm, every pre-#445 sparse run) keep their legacy
-        # digests and warm checkpoints. A protected run must MISS a
-        # column-less checkpoint: _compile_materialized_target_registry
-        # silently drops specs whose measures are absent from the
-        # materialized household table.
+        # digests and warm checkpoints. A protected run must MISS a file
+        # written without the protection's column:
+        # _compile_materialized_target_registry silently drops specs whose
+        # measures are neither a staged household column nor a stored row.
         identity["selection_mass_protections"] = sorted(
             str(column) for column in selection_mass_protections
         )
@@ -4205,8 +4207,8 @@ def _read_target_frame_checkpoint(
     it writes, whose values the stored rows hold. The registry is compiled as
     a miss compiles it: a target is kept when its measure and filter are a
     staged household column or a stored row. A kept target whose filter is
-    only a stored row is refused, because the hit's frame has no column for
-    calibration to filter by, where a miss's target frame has one.
+    a stored row is refused (see :func:`_targets_filtered_by_stored_rows`); a
+    miss writes no file for one.
     """
 
     if not path.exists():
@@ -4271,24 +4273,19 @@ def _read_target_frame_checkpoint(
         {"household": household_weights},
         base_frame.strata,
     )
-    staged_columns = frozenset(target_frame.table("household").columns)
     registry, compilation = _compile_materialized_target_registry(
-        (*staged_columns, *rows.names),
+        (*target_frame.table("household").columns, *rows.names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
-    filters_held_as_rows = [
-        f"{spec.name} (filter {spec.filter!r})"
-        for spec in registry.specs
-        if spec.filter is not None and spec.filter not in staged_columns
-    ]
-    if filters_held_as_rows:
+    filtered_by_rows = _targets_filtered_by_stored_rows(registry, rows)
+    if filtered_by_rows:
         raise RuntimeError(
             f"Target cache file {path} cannot serve targets whose filter is a "
-            "column target compilation writes: the file holds that column only "
-            "as a target row, which calibration cannot filter by. Run with "
-            "--no-target-frame-checkpoint to compute the targets: "
-            + ", ".join(filters_held_as_rows)
+            "column target compilation writes, which it holds only as a target "
+            "row; a build of these targets writes no such file, so it was "
+            "written for other targets. Delete it to compute the targets: "
+            + ", ".join(filtered_by_rows)
             + "."
         )
     compilation = {
@@ -9592,6 +9589,26 @@ def _compile_materialized_target_registry(
     }
 
 
+def _targets_filtered_by_stored_rows(
+    registry: TargetRegistry, rows: TargetRows
+) -> list[str]:
+    """The registry's targets whose filter is a stored row, for messages.
+
+    Calibration filters a target by a column of the target frame. A miss's
+    target frame holds every column target compilation writes, replacing a
+    staged column of the same name; a cache hit's frame holds only the staged
+    columns, and the file holds the written columns only as rows. So a hit
+    could not filter such a target by the values a miss filters it by, and
+    the target cache holds no registry with one.
+    """
+
+    return [
+        f"{spec.name} (filter {spec.filter!r})"
+        for spec in registry.specs
+        if spec.filter is not None and spec.filter in rows
+    ]
+
+
 def _load_or_materialize_target_frame(
     base_frame: Frame,
     target_specs: tuple,
@@ -9612,7 +9629,9 @@ def _load_or_materialize_target_frame(
     computes them, the rows holding every household column it writes, and
     when a path is given the rows and the household weights are
     written to it, replacing any file there; the record names the schema
-    version of the file replaced, or ``None`` when there was none.
+    version of the file replaced, or ``None`` when there was none. No file is
+    written when a target's filter is a stored row
+    (:func:`_targets_filtered_by_stored_rows`); the record names those targets.
     """
     if (
         target_frame_checkpoint_path is not None
@@ -9661,7 +9680,19 @@ def _load_or_materialize_target_frame(
             gate_congressional_district_targets=gate_congressional_district_targets,
         )
     )
+    filtered_by_rows = _targets_filtered_by_stored_rows(registry, target_rows)
     if (
+        target_frame_checkpoint_path is not None
+        and target_frame_checkpoint_identity is not None
+        and filtered_by_rows
+    ):
+        checkpoint_payload = {
+            "enabled": True,
+            "status": "not_written",
+            "path": str(target_frame_checkpoint_path),
+            "targets_filtered_by_stored_rows": filtered_by_rows,
+        }
+    elif (
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is not None
     ):

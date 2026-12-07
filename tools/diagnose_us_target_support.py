@@ -186,7 +186,8 @@ class _TargetRowsLayout:
             self._design_weights = np.asarray(
                 checkpoint["weights/values"][()], dtype=np.float64
             )
-        except KeyError as error:
+        except (KeyError, TypeError, ValueError) as error:
+            # A missing dataset, or names or values of another type.
             raise TargetSupportError(
                 f"Checkpoint target rows cannot be read: {error}"
             ) from error
