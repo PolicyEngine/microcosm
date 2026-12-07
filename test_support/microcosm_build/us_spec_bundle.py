@@ -27,7 +27,10 @@ from microcosm.build.spec_engine import (
 )
 from microcosm.build.spec_engine.model import thaw_json
 from microcosm.build.spec_engine.resolver import resolve_cross_references
-from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+from microcosm.build.spec_engine.seeds import (
+    LEGACY_V1_1_PROTOCOL,
+    LEGACY_V1_PROTOCOL,
+)
 from microcosm.build.spec_engine.yaml12 import load_yaml12_file
 from microcosm.build.us_runtime.take_up_contract import take_up_contract_identity
 from test_support.paths import paths_for
@@ -199,7 +202,7 @@ EXPECTED_RUNGS = [
 
 LEGACY_COMPATIBILITY_SHA256 = {
     "source_stages.json": (
-        "6d4f00778bf5f4e77e361c1bc0c21d21a06b67af6af410c16d9a989e57157f6c"
+        '96cc8519cf2f8249a7fccbbea8991d52d77ac6bb7f864560adab27c762bcecc6'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"

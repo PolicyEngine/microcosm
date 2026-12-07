@@ -1178,11 +1178,19 @@ def test_the_report_variable_names_this_process_and_the_pipe(
 
 
 class _Telemetry:
+    """Records each stage start in ``stages`` and each stage end in ``ended``."""
+
     def __init__(self) -> None:
         self.stages: list[str] = []
+        self.ended: list[tuple[str, str]] = []
 
-    def transition_stage(self, stage_id: str, **_details: object) -> None:
-        self.stages.append(stage_id)
+    def transition_stage(
+        self, stage_id: str, *, status: str = "running", **_details: object
+    ) -> None:
+        if status == "running":
+            self.stages.append(stage_id)
+        else:
+            self.ended.append((stage_id, status))
 
 
 class _ChildProcesses:
@@ -1310,8 +1318,9 @@ def test_the_parent_starts_one_child_for_the_16_and_records_each_step(
         assert popen == (one_child and first == steps[first_remaining_of_16])
         assert (_REPORT_VARIABLE in environment) == popen
         assert environment["PYTHONHASHSEED"] == "0"
-    # One stage change per step, under the step's own name.
+    # One stage start per step, under the step's own name, and one end.
     assert telemetry.stages == list(remaining)
+    assert telemetry.ended == [(stage, "completed") for stage in remaining]
 
 
 def test_other_code_keeps_the_real_popen_while_the_parent_runs(
@@ -1377,6 +1386,11 @@ def test_a_failed_child_is_recorded_against_the_step_that_failed(
         builder._run_staged_all(SimpleNamespace(checkpoint_dir=tmp_path), telemetry)
 
     assert telemetry.stages == list(_ONE_PROCESS_STEPS[:3])
+    assert telemetry.ended == [
+        (_ONE_PROCESS_STEPS[0], "completed"),
+        (_ONE_PROCESS_STEPS[1], "completed"),
+        (_ONE_PROCESS_STEPS[2], "failed"),
+    ]
     assert processes.first_steps() == [_ONE_PROCESS_STEPS[0]]
     # The parent loads the observations of the steps that started, and only
     # those: the failing step's included.

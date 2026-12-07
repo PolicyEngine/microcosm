@@ -1,8 +1,7 @@
 """Unsigned certification readiness from one UK graph's identified artifacts.
 
 This consumer does not rerun a battery, solve weights or authorize publication.
-Historical split-lane signatures remain verifiable in release_certification;
-current builds bind one complete gate roster and the selected target scope.
+Current builds bind one complete gate roster and the selected target scope.
 
 Readiness is non-gating (microcosm#1301): no release step reads
 ``certification.json``. The rotated holdout and the native and matched-size

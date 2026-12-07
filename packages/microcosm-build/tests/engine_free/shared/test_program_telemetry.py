@@ -97,6 +97,23 @@ def test_a_given_run_id_the_collector_would_refuse_stops_before_any_emitter(
     assert fake_telemetry_emitters == []
 
 
+def test_a_program_hands_its_resource_plan_to_the_emitter(
+    fake_telemetry_emitters,
+) -> None:
+    """Tracker task 1.8 · 4: the plan goes in the run's first event."""
+    plan = {"schema_version": 1, "cores": 6}
+    with program_telemetry.program_telemetry(
+        pipeline="us_acs_local_release", resource_plan=plan
+    ):
+        pass
+    with program_telemetry.program_telemetry(pipeline="us_acs_local_release"):
+        pass
+    assert [
+        emitter.start_options.get("resource_plan")
+        for emitter in fake_telemetry_emitters
+    ] == [plan, None]
+
+
 def test_a_program_that_returns_records_its_stages_and_completes(
     monkeypatch, fake_telemetry_emitters
 ) -> None:

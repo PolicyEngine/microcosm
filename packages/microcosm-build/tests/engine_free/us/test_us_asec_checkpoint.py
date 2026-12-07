@@ -167,6 +167,7 @@ def _raw_us_frame(*, id_offset: int = 0) -> Frame:
     tables["person"]["ED_VAL"] = [0.0, 500.0]
     tables["person"]["LKWEEKS"] = [-1, 12]
     tables["person"]["PAW_TYP"] = np.asarray([0, 1], dtype=np.int64)
+    tables["person"]["PERRP"] = np.asarray([40, 43], dtype=np.int64)
     return Frame(
         tables,
         source.schema,
@@ -249,7 +250,7 @@ def test_loads_operator_untouched_raw_stage_checkpoint(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "column",
-    ("ED_VAL", "LKWEEKS", "PAW_TYP", "PERIDNUM", "source_year"),
+    ("ED_VAL", "LKWEEKS", "PAW_TYP", "PERIDNUM", "PERRP", "source_year"),
 )
 def test_raw_loader_rejects_missing_input_complete_source_column(
     tmp_path: Path,
@@ -279,6 +280,8 @@ def test_raw_loader_rejects_missing_input_complete_source_column(
         ("ED_VAL", [0.0, np.nan], "ED_VAL must be complete"),
         ("LKWEEKS", [-1, 53], "LKWEEKS must be complete"),
         ("PAW_TYP", [0, 4], "PAW_TYP must be complete integers"),
+        ("PERRP", [40, 39], "PERRP must be complete integers"),
+        ("PERRP", [40.0, np.nan], "PERRP must be complete integers"),
     ),
 )
 def test_raw_loader_rejects_invalid_input_complete_source_values(

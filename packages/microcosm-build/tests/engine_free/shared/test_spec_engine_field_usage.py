@@ -95,22 +95,22 @@ def _mutated_bundle(
 
 
 def test_exact_complete_ledger_has_one_primary_mode_per_pointer(field_ledger) -> None:
-    assert len(field_ledger.fields) == EXPECTED_CONFIGURATION_FIELD_COUNT == 51022
+    assert len(field_ledger.fields) == EXPECTED_CONFIGURATION_FIELD_COUNT == 51019
     assert field_ledger.source_counts == {
-        "authored": 32818,
-        "resolved_bindings": 18204,
+        "authored": 32832,
+        "resolved_bindings": 18187,
     }
     assert field_ledger.mode_counts == {
         "legacy_behavior": 22721,
-        "compiler_semantic": 27667,
+        "compiler_semantic": 27663,
         "front_end_validation": 531,
-        "identity_only": 103,
+        "identity_only": 104,
     }
     assert field_ledger.generation0_effect_counts == {
-        "legacy_behavior": 47207,
-        "no_generation0_effect": 3815,
+        "legacy_behavior": 47223,
+        "no_generation0_effect": 3796,
     }
-    assert len({field.pointer for field in field_ledger.fields}) == 51022
+    assert len({field.pointer for field in field_ledger.fields}) == 51019
 
 
 def test_eligibility_concepts_are_validation_not_generation0_behavior(
@@ -201,7 +201,7 @@ def test_removing_identity_claim_leaves_selection_fields_unclaimed(
 ) -> None:
     claims = tuple(claim for claim in default_usage_claims() if claim.id != "selection")
 
-    with pytest.raises(FieldUsageError, match=r"87 unclaimed normative field"):
+    with pytest.raises(FieldUsageError, match=r"88 unclaimed normative field"):
         build_field_usage_ledger(
             resolved_us,
             compiled=compiled_us,

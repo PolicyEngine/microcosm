@@ -605,6 +605,40 @@ budget is 96 GiB of 128 GiB). A value of that variable that is not the
 runner's request stops the command rather than letting it size itself from the
 host.
 
+### The resource plan each run records
+
+Each run records the plan it ran under, as run metadata that no output and no
+output comparison depends on (tracker task 1.8 · 4,
+`microcosm.build.resource_plan`): the machine's memory and usable cores and
+where each reading came from, the memory budget and the core limit with their
+sources (the option, its variable or the default), the value of
+`MICROCOSM_THREADS` and of every thread variable it fills, the QRF's fit jobs
+and prediction workers, the command's batch or chunk option, and, for a run
+that scores the written H5, the post-export workers it chose. The run's first
+telemetry event carries it (`details.identity.resource_plan`), and:
+
+- the national release's build run records its plan in `build_record.json`
+  (schema 4; certification refuses a schema 3 record and names the code that
+  built it), and certification writes it, with its own plan, into both
+  manifests as `resource_plan` (`build` and `certification`);
+- the local-area release keeps each invocation's plan, with the stages it
+  finished, in `resource_plans.json` in its checkpoint directory, so stages
+  run on separate machines each keep theirs. A stage finished again moves to
+  the later entry, and an invocation that finishes nothing (refused by its
+  own checks, say) leaves no entry. The package stage writes every plan, its
+  own included, into both manifests, and the file takes the stage once it
+  returns;
+- the base and the ACS staging commands write `resource_plan.json` beside
+  their summary, because the base's resume check hashes the summary: one
+  entry per invocation, with the steps it finished. A resumed base run lists
+  the steps it added to the checkpoint run context; a base run that starts
+  with nothing finished (a new checkpoint directory, or no checkpoint
+  directory) starts a new build, so once it finishes a step the file
+  describes that build alone, whose outputs replace the earlier build's in
+  `--out` when it finishes; and a base child stage leaves the file to its
+  parent;
+- the post-export probe's report holds its plan.
+
 ## Resources and cost
 
 The heavy and light classes are sized from the #974 measured peaks
