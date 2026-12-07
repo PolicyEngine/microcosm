@@ -39,6 +39,7 @@ from microcosm.build.gate_battery import (
     validate_gate_parameters,
 )
 from microcosm.build.trace import compute_composition_fingerprint
+from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 
 KEY = base64.b64encode(b"\x07" * 32).decode("ascii")
 
@@ -677,6 +678,7 @@ class TestBelgianCompatibility:
             release_id="be-test-build",
             report_path=tmp_path / "terminal_gates.json",
             release_candidate=True,
+            registry=TRANSPORT_GATE_REGISTRY,
         )
         run.run_phase("terminal", EvidenceContext())
         report = json.loads((tmp_path / "terminal_gates.json").read_text())
@@ -713,6 +715,7 @@ class TestDerivedManifestProvenance:
             release_id="be-canonical-build",
             report_path=tmp_path / "canonical.json",
             release_candidate=False,
+            registry=TRANSPORT_GATE_REGISTRY,
         ).report_payload()
         substitute = GatesManifest.from_mapping(
             {

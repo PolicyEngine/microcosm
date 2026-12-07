@@ -45,7 +45,7 @@
         "fpb_net_mixed_income": 1
       },
       "by_activation_status": {
-        "requires_d3517_ruling": 18,
+        "active": 18,
         "requires_prerequisites": 16,
         "requires_declared_tax_units": 2,
         "inactive_pending_b1_checks": 19,

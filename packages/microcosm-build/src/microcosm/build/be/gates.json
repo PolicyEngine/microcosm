@@ -146,7 +146,7 @@
       "criticality": "release_blocking",
       "parameters": {},
       "evidence_absent_blocks": true,
-      "notes": "Every active calibration reference must enter the compiled problem. The skeleton reads the 18 proposed BE-MC6 Statbel demography cells, parked pending d3517 so activation refuses them."
+      "notes": "Every active calibration reference must enter the compiled problem. The skeleton reads the 18 proposed BE-MC6 Statbel demography cells."
     },
     {
       "id": "calibration_weights_audit",

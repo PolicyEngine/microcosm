@@ -208,10 +208,6 @@ def test_composes_through_export_with_test_receipt():
             "exclusion_groups": [],
         }
     }
-    # Model the state after the ruling's carry-out reactivates the BE-MC6 rows.
-    for row in spec["resources"]["target_references"]["target_references"]:
-        if row["metadata"]["activation_status"] == "requires_d3517_ruling":
-            row["metadata"]["activation_status"] = "active"
     # Preparation normally reads the donor to supply the CREATE inventory.
     # Composition needs only the synthetic declarations this graph reads.
     config = TransportGraphConfig(

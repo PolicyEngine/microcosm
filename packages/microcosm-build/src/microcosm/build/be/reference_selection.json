@@ -220,27 +220,27 @@
         {
           "name": "rsz_employed_workers_by_daily_wage_class__lt100",
           "activation_status": "requires_wage_map",
-          "reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them."
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
         },
         {
           "name": "rsz_employed_workers_by_daily_wage_class__100_149",
           "activation_status": "requires_wage_map",
-          "reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them."
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
         },
         {
           "name": "rsz_employed_workers_by_daily_wage_class__150_199",
           "activation_status": "requires_wage_map",
-          "reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them."
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
         },
         {
           "name": "rsz_employed_workers_by_daily_wage_class__200_299",
           "activation_status": "requires_wage_map",
-          "reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them."
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
         },
         {
           "name": "rsz_employed_workers_by_daily_wage_class__300_plus",
           "activation_status": "requires_wage_map",
-          "reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them."
+          "reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs."
         },
         {
           "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__0_01_to_125",

@@ -59,6 +59,7 @@ from microcosm.build.reference_profiles import (
 from microcosm.build.transport.compose import (
     _declared_resource_selections,
     load_transport_spec,
+    transport_resource,
     validate_transport_activation,
 )
 from microcosm.build.transport.population_kernels import _surface_bands
@@ -84,6 +85,20 @@ _DEMOGRAPHY_NAMES = tuple(
         ("be1", "be2", "be3"), ("male", "female"), ("a0_17", "a18_64", "a65_plus")
     )
 )
+_RECEIPT_STUB = {
+    "receipts": {
+        "seed_column": "take_up_seed",
+        "programs": [
+            {
+                "program": "test.receipt",
+                "output": "receives_test_receipt",
+                "judgment_column": "test_receipt_eligible",
+                "rate": 0.0,
+            }
+        ],
+        "exclusion_groups": [],
+    }
+}
 # The committed selectors' fields. The shared vocabulary admits more, including
 # other fact keys that neither the pin check nor the cell check reads.
 _SELECTOR_FIELDS = frozenset(
@@ -664,7 +679,7 @@ def test_counts_by_family_and_reference_set():
         )
         for reference_set in SETS
     }
-    assert active == {"calibration": 0, "precal": 565, "holdout": 0}
+    assert active == {"calibration": 18, "precal": 565, "holdout": 0}
 
 
 def test_commune_support_rows_cite_adopted_card_row():
@@ -2268,7 +2283,7 @@ def test_profiles_name_the_factor_context_and_keep_ageing_deferred():
         ]
 
 
-def test_only_commune_support_is_active():
+def test_only_demography_and_commune_support_are_active():
     active = {
         reference_set: {
             row["metadata"]["contract_target_id"]
@@ -2278,16 +2293,22 @@ def test_only_commune_support_is_active():
         for reference_set in SETS
     }
     assert active == {
-        "calibration": set(),
+        "calibration": {"statbel_population_by_region_sex_age"},
         "precal": {"statbel_population_by_commune"},
         "holdout": set(),
     }
     assert {
-        row["name"]: row["metadata"]["activation_status"]
+        row["name"]: (
+            row["metadata"]["activation_status"],
+            row["metadata"]["method_card_row"],
+            row["metadata"]["method_card_status"],
+        )
         for row in _rows("calibration")
         if row["metadata"]["contract_target_id"]
         == "statbel_population_by_region_sex_age"
-    } == dict.fromkeys(_DEMOGRAPHY_NAMES, generator.DEMOGRAPHY_STATUS)
+    } == dict.fromkeys(
+        _DEMOGRAPHY_NAMES, ("active", "BE-MC6", "proposed_pending_d1902")
+    )
 
 
 def test_every_parked_row_refuses_direct_compilation():
@@ -2306,18 +2327,14 @@ def test_belgium_still_refuses_to_activate():
     spec = load_transport_spec(_SPEC)
     with pytest.raises(ValueError, match="not activated") as error:
         validate_transport_activation(spec)
-    placeholders = "; ".join(
-        f"placeholder reference target_references.{name}" for name in _DEMOGRAPHY_NAMES
-    )
     assert str(error.value) == (
-        f"Transport spec is not activated: {placeholders}; "
-        "receipt_contract.json path ['receipts'] "
+        "Transport spec is not activated: receipt_contract.json path ['receipts'] "
         "(the input closure's receipt_requirements are prose, not an executable contract)."
     )
     assert not (_SPEC / "receipt_contract.json").exists()
 
 
-def test_reference_selection_exempts_parked_rows_outside_the_d3517_guard():
+def test_reference_selection_exempts_all_parked_rows():
     selection = selection_resources(_document("reference_selection.json"))
     assert {name: len(resource["exempt"]) for name, resource in selection.items()} == {
         "target_references": 42,
@@ -2331,48 +2348,111 @@ def test_reference_selection_exempts_parked_rows_outside_the_d3517_guard():
         assert exempt == {
             row["name"]
             for row in _document(filename)["target_references"]
-            if row["metadata"]["activation_status"]
-            not in {"active", generator.DEMOGRAPHY_STATUS}
+            if row["metadata"]["activation_status"] != "active"
         }
         assert exempt.isdisjoint(_DEMOGRAPHY_NAMES)
 
 
-def test_activation_with_receipts_refuses_selected_proposed_rows():
-    spec = load_transport_spec(_SPEC)
-    resources = spec["resources"]
-    exemptions = selection_resources(resources["reference_selection"])
-    proposed = {}
-    for name, document in _graph_reference_resources(spec).items():
-        exempt = {row["name"] for row in exemptions.get(name, {}).get("exempt", ())}
-        proposed.update(
-            {
-                (name, row["name"]): row
-                for row in document["target_references"]
-                if row["name"] not in exempt
-                and row["metadata"]["method_card_status"].startswith("proposed_")
-            }
-        )
-    assert proposed.keys() == {
-        ("target_references", name) for name in _DEMOGRAPHY_NAMES
-    }
-    for row in proposed.values():
-        assert row["metadata"]["activation_status"] != "active", row["name"]
-
-    resources["receipt_contract"] = {
-        "receipts": {
-            "seed_column": "take_up_seed",
-            "programs": [
-                {
-                    "program": "test.receipt",
-                    "output": "receives_test_receipt",
-                    "judgment_column": "test_receipt_eligible",
-                    "rate": 0.0,
-                }
-            ],
-            "exclusion_groups": [],
+def test_reference_exemptions_match_their_rows():
+    selection = selection_resources(_document("reference_selection.json"))
+    for resource, declaration in selection.items():
+        metadata_by_name = {
+            row["name"]: row["metadata"]
+            for row in _document(f"{resource}.json")["target_references"]
         }
-    }
-    with pytest.raises(ValueError, match="not activated") as error:
+        for exemption in declaration["exempt"]:
+            name = exemption["name"]
+            metadata = metadata_by_name[name]
+            assert exemption["activation_status"] == metadata["activation_status"], name
+            assert exemption["reason"] == metadata["parking_reason"], name
+
+
+def test_rsz_wage_rows_pin_the_parking_reason():
+    rows = _surface_rows(_documents())["wages"]
+    assert len(rows) == 5
+    for row in rows:
+        reason = row["metadata"]["parking_reason"]
+        assert reason == generator.WAGE_REASON, row["name"]
+        assert "BE-MC3" in reason, row["name"]
+
+
+def _unruled_rows_if_activatable(spec):
+    """Stand in for a method-card gap in the shared activation check.
+
+    The reference walk in compose._reference_activation_gaps checks only
+    activation_status, so Belgian CI also checks the method-card status.
+    """
+    try:
+        validate_transport_activation(spec)
+    except ValueError as error:
+        if "not activated" in str(error):
+            return []
+        raise
+
+    resources = spec["resources"]
+    exemptions = (
+        selection_resources(resources["reference_selection"])
+        if "reference_selection" in resources
+        else {}
+    )
+    unruled = []
+    for name in sorted(resources):
+        document = transport_resource(spec, name)
+        if "target_references" not in document:
+            continue
+        exempt = {row["name"] for row in exemptions.get(name, {}).get("exempt", ())}
+        unruled.extend(
+            (name, row["name"])
+            for row in document["target_references"]
+            if row["name"] not in exempt
+            and not str(
+                row.get("metadata", {}).get("method_card_status", "")
+            ).startswith("adopted_")
+        )
+    return sorted(unruled)
+
+
+def test_packaged_belgium_cannot_activate_with_unruled_rows():
+    assert _unruled_rows_if_activatable(load_transport_spec(_SPEC)) == [], (
+        "Belgium would activate with unruled rows. Carry out d3517 first (D2c0), or "
+        "park these rows (requires_d3517_ruling, not exempt) in the PR that lands "
+        "receipts. Never exempt them, relabel method_card_status without Max's "
+        "ruling, or edit this test."
+    )
+
+
+def test_tripwire_bites_on_unruled_rows():
+    def with_receipts(**demography_metadata):
+        spec = load_transport_spec(_SPEC)
+        resources = spec["resources"]
+        resources["receipt_contract"] = copy.deepcopy(_RECEIPT_STUB)
+        for row in resources["target_references"]["target_references"]:
+            if row["name"] in _DEMOGRAPHY_NAMES:
+                row["metadata"].update(demography_metadata)
+        return spec
+
+    demography = sorted(("target_references", name) for name in _DEMOGRAPHY_NAMES)
+    spec = with_receipts()
+    validate_transport_activation(spec)
+    assert _unruled_rows_if_activatable(spec) == demography
+
+    spec = with_receipts(method_card_status="pending_d3517")
+    assert _unruled_rows_if_activatable(spec) == demography
+
+    spec = with_receipts(method_card_status="adopted_d3517")
+    assert _unruled_rows_if_activatable(spec) == []
+
+    spec = with_receipts(method_card_status="adopted_d3517")
+    precal = next(
+        row
+        for row in spec["resources"]["precal_references"]["target_references"]
+        if row["metadata"]["activation_status"] == "active"
+    )
+    precal["metadata"]["method_card_status"] = "proposed_x"
+    assert _unruled_rows_if_activatable(spec) == [("precal_references", precal["name"])]
+
+    spec = with_receipts(activation_status="requires_d3517_ruling")
+    with pytest.raises(ValueError, match="^Transport spec is not activated: ") as error:
         validate_transport_activation(spec)
     gaps = (
         str(error.value)
@@ -2380,14 +2460,21 @@ def test_activation_with_receipts_refuses_selected_proposed_rows():
         .removesuffix(".")
         .split("; ")
     )
-    assert len(gaps) == len(proposed)
-    assert set(gaps) == {
-        f"placeholder reference {resource}.{name}" for resource, name in proposed
-    }
+    assert sorted(gaps) == [
+        f"placeholder reference {resource}.{name}" for resource, name in demography
+    ]
+    assert _unruled_rows_if_activatable(spec) == []
 
-    for row in proposed.values():
-        row["metadata"]["activation_status"] = "active"
-    validate_transport_activation(spec)
+    spec = with_receipts()
+    selections = spec["resources"]["reference_selection"]["resources"]
+    selections["target_references"]["exempt"].extend(
+        {"name": name, "activation_status": "active", "reason": "test exemption"}
+        for name in _DEMOGRAPHY_NAMES
+    )
+    with pytest.raises(
+        ValueError, match=r"Exempt reference target_references.* is active"
+    ):
+        _unruled_rows_if_activatable(spec)
 
 
 def test_quantile_surfaces_stay_outside_the_graph():

@@ -14,8 +14,8 @@ Invariants:
   stage output on another entity each refuse with both rows named.
 - No packaged spec (AM, BE, NZ, UK, US) trips the guard, over every packaged
   reference document. The guard leaves each packaged activation outcome
-  unchanged. Belgium refuses on parked references and the missing receipt
-  contract. A separate test runs the stage guard on each country's real
+  unchanged. Belgium refuses on the missing receipt contract.
+  A separate test runs the stage guard on each country's real
   pre-calibration stages.
 - Branches: the guard reads the mass document when no node selects it,
   counts a parked holdout as a holdout, and reads profile-selected views.

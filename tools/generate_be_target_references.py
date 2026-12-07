@@ -386,12 +386,6 @@ WAGE_REASON = (
     "until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a "
     "conversion and a coverage rule before the map runs."
 )
-DEMOGRAPHY_STATUS = "requires_d3517_ruling"
-DEMOGRAPHY_REASON = (
-    "The BE-MC6 Statbel demography rows (METHOD-CARD-BE.md) are parked pending "
-    "d3517. Activation refuses this row until the ruling's carry-out re-activates "
-    "it. The row has no exemption in reference_selection.json."
-)
 # SFPD group 1: every legal-pension recipient (employees and self-employed),
 # all careers, categories and sexes, by gross monthly amount on 1 January 2025.
 # Chronicle publishes each band's bounds as universe constraints.
@@ -1025,10 +1019,9 @@ def calibration_references(inventory, pairs, members):
                         measure="people",
                         family="demography",
                         reference_set="calibration",
-                        status=DEMOGRAPHY_STATUS,
+                        status="active",
                         method_card="BE-MC6",
                         measure_kind="prepared_column",
-                        reason=DEMOGRAPHY_REASON,
                         filter_column=f"population_region_{code}_{sex}_age_{band}_indicator",
                         tolerance="0.02",
                     )
@@ -1698,8 +1691,8 @@ def _surface_document(wage_rows, pension_rows, pensions):
             "activation": (
                 f"Parked: its references carry activation_status {WAGE_STATUS}. "
                 "Mapping donor wages onto these edges awaits the annual-to-daily "
-                "conversion and coverage rule (BE-MC3, choices 21 to 23, now asked "
-                "under d3517)."
+                "conversion and coverage rule (BE-MC3's wage map; d1902 B4 "
+                "choices 21 to 23, now asked under d3517)."
             ),
             "ranked_entity": "person",
             "donor_column": "employment_income",
@@ -1728,7 +1721,8 @@ def _surface_document(wage_rows, pension_rows, pensions):
                 "The donor's employment_income is annual gross pay from all "
                 "employee jobs, bonuses included; these edges are euros a day. "
                 "Mapping donor wages onto them awaits the annual-to-daily "
-                "conversion (BE-MC3, choice 23, now asked under d3517)."
+                "conversion (BE-MC3's wage map; d1902 B4 choice 23, now asked "
+                "under d3517)."
             ),
             "edge_closure": (
                 "Left-closed: each class runs from its printed lower bound up to "
@@ -2829,8 +2823,8 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "Belgian calibration references (reference set calibration), generated "
             "by tools/generate_be_target_references.py from the pinned Chronicle be "
             "feed. Selectors only: no observation is carried. The 18 BE-MC6 demography "
-            "rows target Statbel's 1 January 2026 population directly and stay parked "
-            "pending d3517. Every other row rolls a 2023-2025 fact to 2026 by a "
+            "rows target Statbel's 1 January 2026 population directly. Every other "
+            "row rolls a 2023-2025 fact to 2026 by a "
             "declared FPB June 2026 ratio pair or stays parked with a named reason. "
             "The roll-forward to the 2026 policy year is BE-MC0, adopted by Max under "
             "d1902. Each row's own card choice (BE-MC3 to BE-MC6) keeps its proposed "

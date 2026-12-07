@@ -191,13 +191,13 @@ def calibration_nodes():
             "calibrate.ordered_adam@1",
             structural="reweight",
             base="be.central",
-            # Adopted BE-MC11 allows mass to move from FPB 2025, with a 0.025
-            # relative mass-change limit enforced by the weights audit.
+            # Free mass is inferred from adopted BE-MC11 in METHOD-CARD-BE.md.
+            # Its 0.025 mass-change limit presumes calibrated mass may move.
             mass="free",
             inputs=[slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,))],
             weights={"entity": WEIGHT_ENTITY, "to_kind": "calibrated", "mass": "free"},
-            # No method-card row states epochs or learning_rate. Set these and
-            # pass the declared mass policy to the solver before calibration.
+            # No method-card row states epochs or learning_rate. Set both before
+            # calibration and make the solver's mass match the weight transition.
             params={},
             artifact_inputs=[edge("problem", "targets.problem")],
         ),
