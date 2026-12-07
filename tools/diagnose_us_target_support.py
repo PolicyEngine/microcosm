@@ -20,7 +20,10 @@ values as a sparse row named by the target (``rows``) and the pre-solve
 household weights (``weights/values``); schemas 1 and 2 store the target
 frame's household columns (``tables/household/columns``) and weights
 (``weights/household/values``). A target's row is read as the column it was
-built from, with zeros where the row stores no value.
+built from, with zeros where the row stores no value. The tool reads the
+rows with h5py and numpy alone: the module that writes them,
+``microcosm.build.us_runtime.target_rows``, is in a package whose import builds
+the policyengine-us tax-benefit system wherever the engine is installed.
 
 The checkpoint's compiled values are verified consistent with the release
 before any decomposition is reported: household ids must be integral, match
@@ -42,8 +45,6 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pandas as pd
-
-from microcosm.build.us_runtime.target_rows import TargetRows, read_target_rows
 
 #: Refusal bounds for the recomputed-vs-recorded final aggregate. Measured
 #: float64 re-summation noise on the Build N release is <= 7e-15 relative /
@@ -166,38 +167,69 @@ class _HouseholdColumnsLayout:
 
 
 class _TargetRowsLayout:
-    """A cache file in schema 3: target rows and the pre-solve household weights."""
+    """A cache file in schema 3: target rows and the pre-solve household weights.
+
+    The ``rows`` group holds what ``write_target_rows`` writes: the row
+    ``names``, the ``household_ids``, and each row's values (``data``) at
+    household positions (``indices``), row ``i`` running from ``indptr[i]``
+    to ``indptr[i + 1]``.
+    """
 
     def __init__(self, checkpoint: h5py.File, *, n_households: int) -> None:
         try:
-            self._rows: TargetRows = read_target_rows(checkpoint["rows"])
-        except (TypeError, ValueError) as error:
+            group = checkpoint["rows"]
+            names = [str(name) for name in group["names"].asstr()[()]]
+            self._household_ids = np.asarray(group["household_ids"][()])
+            self._values = np.asarray(group["data"][()], dtype=np.float64)
+            self._positions = np.asarray(group["indices"][()], dtype=np.int64)
+            self._offsets = np.asarray(group["indptr"][()], dtype=np.int64)
+            self._design_weights = np.asarray(
+                checkpoint["weights/values"][()], dtype=np.float64
+            )
+        except KeyError as error:
             raise TargetSupportError(
                 f"Checkpoint target rows cannot be read: {error}"
             ) from error
-        self._checkpoint = checkpoint
-        if self._rows.household_ids.shape != (n_households,):
+        if self._household_ids.shape != (n_households,):
             raise TargetSupportError(
                 "Checkpoint target rows have household ids of shape "
-                f"{self._rows.household_ids.shape}; expected ({n_households},) "
+                f"{self._household_ids.shape}; expected ({n_households},) "
                 "to match the dataset's household count."
             )
+        if (
+            self._values.ndim != 1
+            or self._positions.shape != self._values.shape
+            or self._offsets.shape != (len(names) + 1,)
+            or self._offsets[0] != 0
+            or self._offsets[-1] != len(self._values)
+            or (np.diff(self._offsets) < 0).any()
+            or (len(self._positions) and self._positions.min() < 0)
+            or (len(self._positions) and self._positions.max() >= n_households)
+            or len(set(names)) != len(names)
+        ):
+            raise TargetSupportError(
+                "Checkpoint target rows cannot be read: their names, values, "
+                "household positions and row offsets do not describe one row "
+                "per name over the checkpoint's households."
+            )
+        self._row_of = {name: row for row, name in enumerate(names)}
 
     def household_ids(self) -> np.ndarray:
-        return self._rows.household_ids
+        return self._household_ids
 
     def design_weights(self) -> np.ndarray:
-        return np.asarray(self._checkpoint["weights/values"][:], dtype=np.float64)
+        return self._design_weights
 
     def column(self, name: str) -> np.ndarray:
-        if name not in self._rows:
+        row = self._row_of.get(name)
+        if row is None:
             raise TargetSupportError(
                 f"Checkpoint has no target row named {name!r}; a target whose "
                 "measure is a staged input column has no stored row."
             )
-        positions, values = self._rows.row(name)
-        column = np.zeros(len(self._rows.household_ids), dtype=np.float64)
-        column[positions] = values
+        stored = slice(self._offsets[row], self._offsets[row + 1])
+        column = np.zeros(len(self._household_ids), dtype=np.float64)
+        column[self._positions[stored]] = self._values[stored]
         return column
 
 

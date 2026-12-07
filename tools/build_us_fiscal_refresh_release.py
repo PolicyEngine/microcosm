@@ -3401,10 +3401,12 @@ def _sample_supported_targets(
     sampled source households hold a finite, nonzero value of its measure
     inside its filter. A source household counts once, whatever number of its
     copies hold the value. Every other target is kept. ``household`` is the
-    materialized target frame's household table, which carries the filter
-    columns and the source household ID. A measure ``target_rows`` stores is
-    read from its row, which must list the households in the table's order;
-    any other measure is read from the table.
+    target frame's household table, which carries the source household ID
+    and every filter column: the staged columns, and on a cache miss the
+    columns target compilation writes (a cache hit refuses a filter it holds
+    only as a row). A measure ``target_rows`` stores is read from its row,
+    which must list the households in the table's order; any other measure
+    is read from the table.
     """
 
     from microcosm.build.us_runtime.support_provenance import (
@@ -4202,7 +4204,9 @@ def _read_target_frame_checkpoint(
     weights and strata, as target compilation builds it without the columns
     it writes, whose values the stored rows hold. The registry is compiled as
     a miss compiles it: a target is kept when its measure and filter are a
-    staged household column or a stored row.
+    staged household column or a stored row. A kept target whose filter is
+    only a stored row is refused, because the hit's frame has no column for
+    calibration to filter by, where a miss's target frame has one.
     """
 
     if not path.exists():
@@ -4267,11 +4271,26 @@ def _read_target_frame_checkpoint(
         {"household": household_weights},
         base_frame.strata,
     )
+    staged_columns = frozenset(target_frame.table("household").columns)
     registry, compilation = _compile_materialized_target_registry(
-        (*target_frame.table("household").columns, *rows.names),
+        (*staged_columns, *rows.names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
+    filters_held_as_rows = [
+        f"{spec.name} (filter {spec.filter!r})"
+        for spec in registry.specs
+        if spec.filter is not None and spec.filter not in staged_columns
+    ]
+    if filters_held_as_rows:
+        raise RuntimeError(
+            f"Target cache file {path} cannot serve targets whose filter is a "
+            "column target compilation writes: the file holds that column only "
+            "as a target row, which calibration cannot filter by. Run with "
+            "--no-target-frame-checkpoint to compute the targets: "
+            + ", ".join(filters_held_as_rows)
+            + "."
+        )
     compilation = {
         **compilation,
         "target_frame_checkpoint": {
@@ -21836,10 +21855,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # input now, and replace those result frames after building the clean
     # export from base_frame and the calibrated weights below. The stored
     # target rows go too; when a constraint matrix is the stored matrix itself
-    # (a solve on the whole pool that reads every stored row in order, as the
-    # dense calibration or an L0 or exact-k selection stage can on a
-    # target-frame checkpoint hit), without_constraint_matrix below drops the
-    # last reference.
+    # (a solve on the whole pool whose targets read every stored row in
+    # stored order, none of them zero), without_constraint_matrix below drops
+    # the last reference.
     del target_frame, target_rows
     if telemetry is not None:
         telemetry.stage(
