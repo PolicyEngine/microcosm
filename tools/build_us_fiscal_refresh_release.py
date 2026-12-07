@@ -117,6 +117,12 @@ from microcosm.build.household_pass_reuse import (
     reuse_household_pass,
 )
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+from microcosm.build.pool_planner import (
+    POST_EXPORT_SCORING,
+    PooledStagePlan,
+    PoolPlanError,
+    plan_pooled_stages_from_environment,
+)
 from microcosm.build.resource_plan import BatchSize, SampleSize
 from microcosm.build.resource_plan import resource_plan as run_resource_plan
 from microcosm.build.run_outcome import classify_failure
@@ -460,9 +466,6 @@ from microcosm.build.us_runtime.post_export_pool import (
     PostExportUnit,
     PostExportUnitFailure,
     PostExportUnitResult,
-    PostExportWorkerPlan,
-    PostExportWorkersError,
-    plan_post_export_workers,
     score_post_export_unit,
     start_post_export_worker,
 )
@@ -8576,35 +8579,42 @@ def _post_export_worker_plan_from_environment(
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
     maximum_batch_size: int | None = None,
-) -> PostExportWorkerPlan:
-    """The post-export worker plan for this machine and
+    cost_model: Any = None,
+) -> PooledStagePlan:
+    """The post-export scoring plan for this machine and
     ``MICROCOSM_POST_EXPORT_WORKERS``.
 
-    Pooled scoring is the default, with the worker count and limits of
-    ``plan_post_export_workers`` (tracker decision 1.4 · 6, with the memory
-    figures Anthony set), each worker planned for batches of up to
-    ``maximum_batch_size`` households; ``serial`` scores in this process
-    (:func:`_post_export_pooling` starts no pool for it). Prints the plan:
-    the workers, the planned peak beside the memory budget, each worker's
-    cap. A value that is not a setting, or a machine too small for one
+    Pooled scoring is the default, with the workers and each worker's
+    memory cap from the pooled-stage planner
+    (:mod:`microcosm.build.pool_planner`, tracker task 2.6 · 2): the memory
+    budget and the per-stage cost model's figures for post-export scoring at
+    batches of up to ``maximum_batch_size`` households; ``serial`` scores in
+    this process (:func:`_post_export_pooling` starts no pool for it). Prints
+    the plan: the workers, the planned peak beside the memory budget and
+    where its figures came from, each worker's cap. A value that
+    is not a setting, or a machine too small for this process and one
     worker, stops the command, which certification and the export probe do
-    before they load the H5. ``total_memory_bytes`` and ``usable_cores``
-    replace the machine's readings, for tests.
+    when they start, before they load the H5. ``total_memory_bytes``,
+    ``usable_cores`` and ``cost_model`` replace the machine's readings and
+    the packaged model, for tests.
     """
     try:
-        plan = plan_post_export_workers(
+        plans = plan_pooled_stages_from_environment(
+            (POST_EXPORT_SCORING,),
             environment,
             total_memory_bytes=total_memory_bytes,
             usable_cores=usable_cores,
             maximum_batch_size=maximum_batch_size,
+            model=cost_model,
         )
-    except PostExportWorkersError as error:
+    except PoolPlanError as error:
         raise SystemExit(str(error)) from None
+    plan = plans[POST_EXPORT_SCORING.name]
     print(plan.describe(), flush=True)
     return plan
 
 
-def _post_export_pooling(plan: PostExportWorkerPlan) -> _PostExportPooling | None:
+def _post_export_pooling(plan: PooledStagePlan) -> _PostExportPooling | None:
     """The post-export pool ``plan`` starts; ``None`` when it scores serially."""
     if plan.serial:
         return None
@@ -8616,7 +8626,7 @@ def _release_resource_plan(
     *,
     options: object | None,
     maximum_microsim_batch_size: int | None,
-    post_export_workers: PostExportWorkerPlan | None = None,
+    post_export_workers: PooledStagePlan | None = None,
     sample: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """One run's resource plan (tracker task 1.8 · 4): the build run's, which

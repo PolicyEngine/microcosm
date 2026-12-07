@@ -480,15 +480,18 @@ Every stage runs through the supervisor's admission check and limits:
 | publisher preflight | 24 | 16 | 22 | 7200 | 14400 |
 
 The certify stage runs the post-export stages' baseline passes itself and
-their reform passes in a pool of worker processes sized from the machine;
-`MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a number of workers, or
-`serial`) overrides it, and the driver exports it. Each worker is planned
-for the build's recorded batch size: 6 GiB for the 2,000-household batches
-this config sets (`--maximum-microsim-batch-size 2000`), 8 GiB for larger
-ones. On a machine under 16 GiB, certification of such a build refuses to
-start without the variable. The stage's 110 GiB RSS cap counts the workers
-too, and the worker plan is not sized to it. The plan's peak is 6 GiB for
-the certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
+their reform passes in a pool of worker processes, which the pooled-stage
+planner (`microcosm.build.pool_planner`) sizes from the machine and the
+per-stage cost model; `MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a
+number of workers, or `serial`) overrides it, and the driver exports it. The
+planner plans a measured peak 25% above it; until a certification measures pooled scoring,
+it plans 6 GiB for the certifying process and, per worker, 6 GiB for the
+2,000-household batches this config sets (`--maximum-microsim-batch-size
+2000`) and 8 GiB for larger ones. With those figures, on a machine under
+16 GiB certification of such a build refuses to start without the variable.
+The stage's 110 GiB RSS cap counts the workers too, and the worker plan is
+not sized to it. With those figures the plan's peak is 6 GiB for the
+certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
 128 GiB build Mac; 16 workers plan 102 GiB, 17 plan 108 GiB). Each worker's
 cap, though, is (memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the
 certifying process's 6 GiB and the workers' caps together come to the memory
@@ -496,7 +499,7 @@ budget, 75% of the machine's memory by default, whatever the worker count. On
 a machine over about 147 GiB the default is more than 110 GiB (144 GiB on a
 192 GiB machine); `MICROCOSM_MEMORY_BUDGET=100GiB` in `route_a.env` keeps it
 within the limit. Setting
-`MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the formula gives more
+`MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the planner gives more
 (about 144 GiB and 18 usable cores or more) keeps the plan at 102 GiB or
 less, leaving 8 GiB of the limit for what the plan does not count (17
 workers, at 108 GiB, would leave 2 GiB); workers that grow toward their caps
