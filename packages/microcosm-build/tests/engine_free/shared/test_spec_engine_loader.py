@@ -53,7 +53,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#1883's two exact-k target-set inputs (target names and target
     # values in place of the full target-set hash) move it again.
     assert first.spec_sha256 == (
-        '82bf5d1f07558a90e219cc365afb0995559aba1e782e1f7561fca64f57e7522d'
+        '0e8130d69a77792b12add33536fdc36b22f591f1bb618e725fab40f04b5cabd0'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
