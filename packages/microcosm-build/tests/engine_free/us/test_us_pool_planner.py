@@ -627,6 +627,46 @@ def test_a_stage_the_model_has_no_entry_for_plans_with_its_interim_figures() -> 
         assert named.chosen_by == f"{OTHER_STAGE.workers_setting}={value}"
 
 
+def test_a_measured_peak_of_zero_bytes_is_refused_whatever_the_setting() -> None:
+    """No process's peak is 0 bytes, so a reading of 0 is refused as the
+    model's error, with every setting, rather than divided by or planned
+    with (review round 2)."""
+    for parent, worker, figure in (
+        (0, 5 * GIB, "main_process_peak"),
+        (5 * GIB, 0, "worker_peak"),
+    ):
+        model = _measured(parent, worker)
+        for value in (SERIAL, "2", ""):
+            with pytest.raises(PoolPlanError) as refusal:
+                _plan(128 * GIB, 18, model=model, environment={SETTING: value})
+            message = str(refusal.value)
+            assert f"{figure} of 0 bytes" in message
+            assert "run-a" in message
+
+
+def test_a_model_entry_that_is_not_a_pooled_stage_s_is_refused_whatever_the_setting() -> (
+    None
+):
+    """The planner's table and the cost model disagree about the stage, so
+    no setting runs it."""
+    entry = {
+        **_entry(SMALL_BATCHES, []),
+        "batch_band": None,
+        "pooled": False,
+    }
+    model = read_stage_cost_model_document(
+        {
+            "kind": stage_cost_model.MODEL_KIND,
+            "schema_version": stage_cost_model.SCHEMA_VERSION,
+            "runs_kept": stage_cost_model.RUNS_KEPT,
+            "entries": [entry],
+        }
+    )
+    for value in (SERIAL, "2", ""):
+        with pytest.raises(PoolPlanError, match="is not a pooled stage's"):
+            _plan(128 * GIB, 18, model=model, environment={SETTING: value})
+
+
 def test_the_environment_supplies_the_budget_the_setting_and_the_model() -> None:
     plans = plan_pooled_stages_from_environment(
         (POST_EXPORT_SCORING,),
