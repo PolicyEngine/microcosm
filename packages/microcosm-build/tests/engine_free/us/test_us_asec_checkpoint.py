@@ -167,6 +167,9 @@ def _raw_us_frame(*, id_offset: int = 0) -> Frame:
     tables["person"]["ED_VAL"] = [0.0, 500.0]
     tables["person"]["LKWEEKS"] = [-1, 12]
     tables["person"]["PAW_TYP"] = np.asarray([0, 1], dtype=np.int64)
+    tables["person"]["PNSN_VAL"] = [0.0, 12_000.0]
+    tables["person"]["PEN_SC1"] = np.asarray([0, 4], dtype=np.int64)
+    tables["person"]["PEN_SC2"] = np.asarray([0, 0], dtype=np.int64)
     tables["person"]["PEN_VAL1"] = [0.0, 12_000.0]
     tables["person"]["PEN_VAL2"] = [0.0, 0.0]
     return Frame(
@@ -251,7 +254,17 @@ def test_loads_operator_untouched_raw_stage_checkpoint(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "column",
-    ("ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2", "PERIDNUM", "source_year"),
+    (
+        "ED_VAL",
+        "LKWEEKS",
+        "PAW_TYP",
+        "PEN_SC1",
+        "PEN_SC2",
+        "PEN_VAL1",
+        "PEN_VAL2",
+        "PERIDNUM",
+        "source_year",
+    ),
 )
 def test_raw_loader_rejects_missing_input_complete_source_column(
     tmp_path: Path,
@@ -283,6 +296,9 @@ def test_raw_loader_rejects_missing_input_complete_source_column(
         ("PAW_TYP", [0, 4], "PAW_TYP must be complete integers"),
         ("PEN_VAL1", [0.0, -1.0], "PEN_VAL1 must be complete"),
         ("PEN_VAL2", [0.0, np.nan], "PEN_VAL2 must be complete"),
+        ("PEN_SC1", [0, 9], "PEN_SC1 must be complete integers"),
+        ("PEN_SC2", [0, -1], "PEN_SC2 must be complete integers"),
+        ("PNSN_VAL", [0.0, 10_000.0], "PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"),
     ),
 )
 def test_raw_loader_rejects_invalid_input_complete_source_values(

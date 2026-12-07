@@ -602,15 +602,21 @@ def split_asec_pensions_public_private(
     public_codes = sorted(ASEC_PENSION_PUBLIC_CODES)
 
     has_vals = _VAL1 in person.columns and _VAL2 in person.columns
-    has_codes = _SC1 in person.columns or _SC2 in person.columns
+    has_both_codes = _SC1 in person.columns and _SC2 in person.columns
+    has_any_codes = _SC1 in person.columns or _SC2 in person.columns
 
     if has_vals:
-        if not has_codes:
+        if not has_both_codes:
             raise ValueError(
-                "ASEC pension split found PEN_VAL1/PEN_VAL2 without PEN_SC1/PEN_SC2."
+                "ASEC pension split found PEN_VAL1/PEN_VAL2 without both "
+                "PEN_SC1 and PEN_SC2."
             )
         source_frame = person
-    elif pension_source is not None and (pnsn > 0.0).any():
+    elif (
+        pension_source is not None
+        and not pension_source.empty
+        and (pnsn > 0.0).any()
+    ):
         source_frame = fill_asec_pension_source(person, pension_source)
         has_vals = True
     else:
@@ -635,7 +641,7 @@ def split_asec_pensions_public_private(
         )
         return private_pensions, public_pensions
 
-    if not has_codes:
+    if not has_any_codes:
         return pnsn + ann, np.zeros(len(person), dtype=np.float64)
 
     sc1 = _integer(person, _SC1)

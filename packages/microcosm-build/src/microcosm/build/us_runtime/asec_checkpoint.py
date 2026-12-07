@@ -82,7 +82,17 @@ _RAW_SOURCE_MAPPING_COLUMNS = frozenset(
     {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
 )
 _RAW_STAGE_REQUIRED_PERSON_COLUMNS = frozenset(
-    {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2", "PERIDNUM", "source_year"}
+    {
+        "ED_VAL",
+        "LKWEEKS",
+        "PAW_TYP",
+        "PEN_SC1",
+        "PEN_SC2",
+        "PEN_VAL1",
+        "PEN_VAL2",
+        "PERIDNUM",
+        "source_year",
+    }
 )
 _RAW_SOURCE_MAPPING_KEYS = frozenset(
     {
@@ -463,6 +473,7 @@ def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:
             "in {0, 1, 2, 3}."
         )
 
+    pen_vals: dict[str, np.ndarray] = {}
     for pen_col in ("PEN_VAL1", "PEN_VAL2"):
         pen_val = pd.to_numeric(person[pen_col], errors="coerce").to_numpy(
             dtype=np.float64
@@ -471,6 +482,31 @@ def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:
             raise ValueError(
                 f"ASEC raw-stage checkpoint {path} {pen_col} must be complete "
                 "non-negative finite values."
+            )
+        pen_vals[pen_col] = pen_val
+
+    valid_pen_codes = tuple(float(code) for code in range(9))
+    for sc_col in ("PEN_SC1", "PEN_SC2"):
+        pen_sc = pd.to_numeric(person[sc_col], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        if not (np.isfinite(pen_sc) & np.isin(pen_sc, valid_pen_codes)).all():
+            raise ValueError(
+                f"ASEC raw-stage checkpoint {path} {sc_col} must be complete "
+                "integers in {0, ..., 8}."
+            )
+
+    if "PNSN_VAL" in person.columns:
+        pnsn_val = pd.to_numeric(person["PNSN_VAL"], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        if not np.isfinite(pnsn_val).all() or not np.allclose(
+            pen_vals["PEN_VAL1"] + pen_vals["PEN_VAL2"],
+            pnsn_val,
+        ):
+            raise ValueError(
+                f"ASEC raw-stage checkpoint {path} PEN_VAL1 + PEN_VAL2 must "
+                "equal PNSN_VAL."
             )
 
 

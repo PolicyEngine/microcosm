@@ -292,6 +292,25 @@ _LEGACY_STACKED_SPINE_MANIFEST_VERSION = 1
 _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256 = (
     "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8"
 )
+_LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
+    {
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
+    }
+)
+_LEGACY_SCHEMA_9_PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS: tuple[str, ...] = tuple(
+    column
+    for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
+)
+_LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER: tuple[str, ...] = tuple(
+    column
+    for column in PRIMARY_QRF_TARGET_ORDER
+    if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
+)
+_LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256 = (
+    "622b5283e7be8bbaa8b4b277f2e98beb1561dba7b7f2dc1417b229fb3bd93068"
+)
 _STACKED_SPINE_MANIFEST_VERSION = 4
 _SUPPORTED_STACKED_SPINE_MANIFEST_VERSIONS = {
     _LEGACY_STACKED_SPINE_MANIFEST_VERSION,
@@ -3562,13 +3581,51 @@ def _authority_receipt(
     }
 
 
+def _without_target_columns(
+    target_families: TargetFamilies,
+    excluded: frozenset[tuple[str, str]],
+) -> TargetFamilies:
+    filtered: dict[str, dict[str, tuple[str, ...]]] = {}
+    for entity, families in target_families.items():
+        entity_families: dict[str, tuple[str, ...]] = {}
+        for family, targets in families.items():
+            kept = tuple(
+                target for target in targets if (entity, target) not in excluded
+            )
+            if kept:
+                entity_families[family] = kept
+        if entity_families:
+            filtered[entity] = entity_families
+    return _freeze_target_families(filtered)
+
+
 def _legacy_stacked_authority_receipt() -> dict[str, object]:
     """Reconstruct the canonical v11 authority for attested schema-9 scoring."""
 
+    excluded_targets = frozenset(
+        ("person", column)
+        for column in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
+    )
+    legacy_gap_fill_surface = _without_target_columns(
+        _CANONICAL_STACKED_GAP_FILL_SURFACE_ANCHOR,
+        excluded_targets,
+    )
+    legacy_gap_fill_plan = _build_stacked_gap_fill_plan(legacy_gap_fill_surface)
+    legacy_declared_surface = _without_target_columns(
+        _CANONICAL_STACKED_DECLARED_SURFACE_ANCHOR,
+        excluded_targets,
+    )
+    legacy_metric_registry = _freeze_metric_registry(
+        {
+            key: value
+            for key, value in _CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY_ANCHOR.items()
+            if (key[0], key[2]) not in excluded_targets
+        }
+    )
     authority = _make_stacked_authority(
         authority_id=_STACKED_AUTHORITY_ID,
         version=11,
-        gap_fill_plan=_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR,
+        gap_fill_plan=legacy_gap_fill_plan,
         post_puf_transfer_surface=(_CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE_ANCHOR),
         post_puf_puf_producer_surface=(
             _CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE_ANCHOR
@@ -3576,8 +3633,8 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         post_puf_source_producer_surface=(
             _CANONICAL_STACKED_POST_PUF_SOURCE_PRODUCER_SURFACE_ANCHOR
         ),
-        declared_surface=_CANONICAL_STACKED_DECLARED_SURFACE_ANCHOR,
-        metric_registry=_CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY_ANCHOR,
+        declared_surface=legacy_declared_surface,
+        metric_registry=legacy_metric_registry,
         joint_metric_registry=_CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY_ANCHOR,
         support_profile=_CANONICAL_ORIGIN_BATTERY_SUPPORT_PROFILE_ANCHOR,
         late_producer_schedule=legacy_us_late_producer_schedule_receipt(),
@@ -5549,12 +5606,22 @@ def _validate_late_resource_binding(
             binding.get("checkpoint_identity_sha256"),
             boundary=f"{boundary} primary-QRF checkpoint identity",
         )
+        expected_target_order = (
+            _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER
+            if legacy_worker_authentication is not None
+            else PRIMARY_QRF_TARGET_ORDER
+        )
+        expected_target_order_sha256 = (
+            _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256
+            if legacy_worker_authentication is not None
+            else PRIMARY_QRF_TARGET_ORDER_SHA256
+        )
         expected = {
             "mode": "identity_bound_checkpoint",
             "checkpoint_schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
             "manifest_filename": PRIMARY_QRF_MANIFEST_FILENAME,
-            "target_order": list(PRIMARY_QRF_TARGET_ORDER),
-            "target_order_sha256": PRIMARY_QRF_TARGET_ORDER_SHA256,
+            "target_order": list(expected_target_order),
+            "target_order_sha256": expected_target_order_sha256,
         }
         if any(binding.get(key) != value for key, value in expected.items()):
             raise ValueError(
@@ -5664,9 +5731,14 @@ def _validate_late_resource_binding(
             raise ValueError(
                 f"{boundary}: late primary-QRF invocation mode is invalid."
             )
+        expected_person_outputs = (
+            _LEGACY_SCHEMA_9_PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+            if legacy_worker_authentication is not None
+            else PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+        )
         defaults = {
             "predictors": list(PUF_TAX_DETAIL_DEFAULT_PREDICTORS),
-            "person_outputs": list(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS),
+            "person_outputs": list(expected_person_outputs),
             "tax_unit_outputs": list(PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
         }
         for field, default in defaults.items():

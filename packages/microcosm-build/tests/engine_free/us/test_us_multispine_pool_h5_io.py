@@ -1390,11 +1390,31 @@ def _rewrite_as_legacy_relocated_worker_pool(
     config["qrf"]["worker_execution"] = recorded_worker
     # A schema-4 pool predates the recipient-share bound and records none.
     config["qrf"].pop("recipient_share_bound")
+    # A schema-9/16 pool predates the public-pension split (microcosm#1068).
+    config["qrf"]["person_outputs"] = [
+        column
+        for column in config["qrf"]["person_outputs"]
+        if column != "taxable_public_pension_income"
+    ]
     config_receipt["binding_sha256"] = _json_sha256(config)
     config_receipt_sha256 = _json_sha256(config_receipt)
 
-    # A schema-9/16 pool predates housing-tenure conditioning inputs on the
-    # primary-PUF stage and sealed the historical 118-input readiness surface.
+    checkpoint_receipt = available.get("tax_unit.@primary_qrf_checkpoint")
+    checkpoint_receipt_sha256: str | None = None
+    if isinstance(checkpoint_receipt, dict):
+        checkpoint_binding = checkpoint_receipt["binding"]
+        checkpoint_binding["target_order"] = list(
+            stacked_spine_module._LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER
+        )
+        checkpoint_binding["target_order_sha256"] = (
+            stacked_spine_module._LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256
+        )
+        checkpoint_receipt["binding_sha256"] = _json_sha256(checkpoint_binding)
+        checkpoint_receipt_sha256 = _json_sha256(checkpoint_receipt)
+
+    # A schema-9/16 pool predates housing-tenure conditioning inputs and
+    # public-pension allocation on the primary-PUF stage and sealed the
+    # historical 118-input readiness surface and 57-output person surface.
     primary["declared_inputs"] = [
         declared_input
         for declared_input in primary["declared_inputs"]
@@ -1402,7 +1422,17 @@ def _rewrite_as_legacy_relocated_worker_pool(
         not in {
             ("household", "@effective:housing_tenure_household"),
             ("spm_unit", "@effective:housing_tenure_spm_unit"),
+            (
+                "person",
+                "@effective:person_output_allocation_basis:taxable_public_pension_income",
+            ),
         }
+    ]
+    primary["output_surface"] = [
+        output
+        for output in primary["output_surface"]
+        if (output["entity"], output["column"])
+        != ("person", "taxable_public_pension_income")
     ]
     for declared_input in primary["declared_inputs"]:
         evidence = declared_input["evidence"]
@@ -1415,6 +1445,13 @@ def _rewrite_as_legacy_relocated_worker_pool(
                 ):
                     column["content_sha256"] = config_receipt_sha256
                     changed = True
+                elif (
+                    checkpoint_receipt_sha256 is not None
+                    and column["entity"] == "tax_unit"
+                    and column["column"] == "@primary_qrf_checkpoint"
+                ):
+                    column["content_sha256"] = checkpoint_receipt_sha256
+                    changed = True
         if changed:
             evidence["sha256"] = _json_sha256(
                 {"alternatives": evidence["alternatives"]}
@@ -1422,6 +1459,40 @@ def _rewrite_as_legacy_relocated_worker_pool(
     primary["producer_receipt"]["primary_resource_receipts_sha256"] = _json_sha256(
         available
     )
+
+    # A schema-9/16 pool predates the public-pension leaves on late transfer
+    # retirement-predictor inputs.
+    legacy_excluded_transfer_cols = {
+        ("person", "taxable_public_pension_income"),
+        ("person", "tax_exempt_public_pension_income"),
+    }
+    for row in dag["execution"]:
+        if not str(row.get("producer", "")).startswith("transfer:"):
+            continue
+        row["declared_inputs"] = [
+            declared_input
+            for declared_input in row["declared_inputs"]
+            if (declared_input["entity"], declared_input["column"])
+            not in legacy_excluded_transfer_cols
+        ]
+        for declared_input in row["declared_inputs"]:
+            evidence = declared_input["evidence"]
+            changed = False
+            new_alternatives = []
+            for alternative in evidence["alternatives"]:
+                filtered_alt = [
+                    column
+                    for column in alternative
+                    if (column["entity"], column["column"])
+                    not in legacy_excluded_transfer_cols
+                ]
+                if len(filtered_alt) != len(alternative):
+                    changed = True
+                if filtered_alt:
+                    new_alternatives.append(filtered_alt)
+            if changed:
+                evidence["alternatives"] = new_alternatives
+                evidence["sha256"] = _json_sha256({"alternatives": new_alternatives})
 
     # A schema-9/16 pool predates housing-stage edits to source_stages.json, so
     # its 15 manifest-backed post-clone source receipts bind the historical

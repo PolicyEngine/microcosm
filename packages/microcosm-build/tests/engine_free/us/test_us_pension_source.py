@@ -450,3 +450,104 @@ def test_us_input_mass_gate_aggregates_public_and_private_pensions_against_pre_s
         minimum_reference_total=1e9,
     )
     assert not lost_gate.passed
+
+
+def test_derive_us_cps_carried_migrates_pre_split_leaves_without_double_counting() -> (
+    None
+):
+    person = pd.DataFrame(
+        {
+            "PNSN_VAL": [20_000.0, 10_000.0],
+            "ANN_VAL": [0.0, 0.0],
+            "PEN_SC1": [4, 1],  # state-government public; company private
+            "PEN_SC2": [0, 0],
+            "taxable_private_pension_income": [
+                20_000.0 * TAXABLE_PENSION_FRACTION,
+                10_000.0 * TAXABLE_PENSION_FRACTION,
+            ],
+            "tax_exempt_private_pension_income": [
+                20_000.0 * (1.0 - TAXABLE_PENSION_FRACTION),
+                10_000.0 * (1.0 - TAXABLE_PENSION_FRACTION),
+            ],
+        }
+    )
+    derived = derive_us_cps_carried_inputs(_minimal_us_frame(person)).table("person")
+    total = (
+        derived["taxable_private_pension_income"]
+        + derived["tax_exempt_private_pension_income"]
+        + derived["taxable_public_pension_income"]
+        + derived["tax_exempt_public_pension_income"]
+    )
+    np.testing.assert_allclose(total, [20_000.0, 10_000.0])
+    np.testing.assert_allclose(
+        derived["taxable_private_pension_income"],
+        [0.0, 10_000.0 * TAXABLE_PENSION_FRACTION],
+    )
+    np.testing.assert_allclose(
+        derived["taxable_public_pension_income"],
+        [20_000.0 * TAXABLE_PENSION_FRACTION, 0.0],
+    )
+
+    # Complete split frame is idempotent on re-entry.
+    reentered = derive_us_cps_carried_inputs(_minimal_us_frame(derived)).table("person")
+    for col in (
+        "taxable_private_pension_income",
+        "tax_exempt_private_pension_income",
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
+    ):
+        np.testing.assert_allclose(reentered[col], derived[col])
+
+
+def test_derive_us_cps_carried_rejects_partial_pension_leaves_without_raw_source() -> (
+    None
+):
+    person = pd.DataFrame(
+        {
+            "taxable_private_pension_income": [11_800.0],
+            "tax_exempt_private_pension_income": [8_200.0],
+        }
+    )
+    with pytest.raises(ValueError, match="Incompatible partial pension leaves"):
+        derive_us_cps_carried_inputs(_minimal_us_frame(person))
+
+
+def test_split_with_empty_sidecar_allows_unambiguous_and_rejects_mixed() -> None:
+    empty_sidecar = pd.DataFrame()
+    unambiguous = pd.DataFrame(
+        {
+            "PNSN_VAL": [20_000.0],
+            "ANN_VAL": [0.0],
+            "PEN_SC1": [4],  # state-government public
+            "PEN_SC2": [0],
+        }
+    )
+    private, public = split_asec_pensions_public_private(
+        unambiguous, pension_source=empty_sidecar
+    )
+    np.testing.assert_allclose(private, [0.0])
+    np.testing.assert_allclose(public, [20_000.0])
+
+    mixed = pd.DataFrame(
+        {
+            "PNSN_VAL": [50_000.0],
+            "ANN_VAL": [0.0],
+            "PEN_SC1": [3],
+            "PEN_SC2": [1],
+        }
+    )
+    with pytest.raises(ValueError, match="mixed public\\+private"):
+        split_asec_pensions_public_private(mixed, pension_source=empty_sidecar)
+
+
+def test_split_with_pen_vals_requires_both_source_code_columns() -> None:
+    person = pd.DataFrame(
+        {
+            "PNSN_VAL": [30_000.0],
+            "PEN_SC1": [4],
+            "PEN_VAL1": [20_000.0],
+            "PEN_VAL2": [10_000.0],
+        }
+    )
+    with pytest.raises(ValueError, match="without both PEN_SC1 and PEN_SC2"):
+        split_asec_pensions_public_private(person)

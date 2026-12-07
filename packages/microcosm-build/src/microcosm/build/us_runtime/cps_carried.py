@@ -217,30 +217,7 @@ def derive_us_cps_carried_inputs(
     )
 
     _fill_social_security_leaves(person)
-    private_pensions, public_pensions = split_asec_pensions_public_private(
-        person,
-        pension_source=pension_source,
-    )
-    _fill_missing(
-        person,
-        "taxable_private_pension_income",
-        private_pensions * TAXABLE_PENSION_FRACTION,
-    )
-    _fill_missing(
-        person,
-        "tax_exempt_private_pension_income",
-        private_pensions * (1 - TAXABLE_PENSION_FRACTION),
-    )
-    _fill_missing(
-        person,
-        "taxable_public_pension_income",
-        public_pensions * TAXABLE_PENSION_FRACTION,
-    )
-    _fill_missing(
-        person,
-        "tax_exempt_public_pension_income",
-        public_pensions * (1 - TAXABLE_PENSION_FRACTION),
-    )
+    _fill_pension_leaves(person, pension_source=pension_source)
     _fill_missing(person, "taxable_ira_distributions", _ira_distributions(person))
 
     person = derive_us_alimony_from_asec(person)
@@ -444,6 +421,73 @@ def reported_subsidized_marketplace_coverage_at_interview(
 def _fill_missing(table: pd.DataFrame, column: str, values: np.ndarray) -> None:
     if column not in table.columns:
         table[column] = values.astype("float64")
+
+
+_PRIVATE_PENSION_LEAF_COLUMNS = (
+    "taxable_private_pension_income",
+    "tax_exempt_private_pension_income",
+)
+_PUBLIC_PENSION_LEAF_COLUMNS = (
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
+)
+_PENSION_LEAF_COLUMNS = (
+    *_PRIVATE_PENSION_LEAF_COLUMNS,
+    *_PUBLIC_PENSION_LEAF_COLUMNS,
+)
+
+
+def _fill_pension_leaves(
+    person: pd.DataFrame,
+    *,
+    pension_source: pd.DataFrame | None = None,
+) -> None:
+    """Populate the four private/public pension leaves without double-counting.
+
+    - If all four split leaves are already present, leave them untouched
+      (idempotent re-entry).
+    - If none of the four leaves are present, derive them from raw ASEC
+      pension columns.
+    - If only pre-split private leaves are present and raw ASEC pension source
+      columns exist, recompute and overwrite all four leaves from the raw
+      columns so public pensions are moved cleanly instead of double-counted.
+    - Reject any other partial pension-leaf state or pre-split leaves lacking
+      raw ASEC pension source columns.
+    """
+
+    present = {col for col in _PENSION_LEAF_COLUMNS if col in person.columns}
+    if len(present) == len(_PENSION_LEAF_COLUMNS):
+        return
+    if present:
+        has_raw_pension_source = (
+            "PNSN_VAL" in person.columns
+            or "ANN_VAL" in person.columns
+            or ("PEN_VAL1" in person.columns and "PEN_VAL2" in person.columns)
+        )
+        if present != set(_PRIVATE_PENSION_LEAF_COLUMNS) or not has_raw_pension_source:
+            missing = sorted(set(_PENSION_LEAF_COLUMNS) - present)
+            raise ValueError(
+                "Incompatible partial pension leaves on person table "
+                f"(present={sorted(present)}, missing={missing}): cannot "
+                "safely populate missing leaves without raw ASEC pension "
+                "source columns (microcosm#1068)."
+            )
+    private_pensions, public_pensions = split_asec_pensions_public_private(
+        person,
+        pension_source=pension_source,
+    )
+    person["taxable_private_pension_income"] = (
+        private_pensions * TAXABLE_PENSION_FRACTION
+    ).astype("float64")
+    person["tax_exempt_private_pension_income"] = (
+        private_pensions * (1 - TAXABLE_PENSION_FRACTION)
+    ).astype("float64")
+    person["taxable_public_pension_income"] = (
+        public_pensions * TAXABLE_PENSION_FRACTION
+    ).astype("float64")
+    person["tax_exempt_public_pension_income"] = (
+        public_pensions * (1 - TAXABLE_PENSION_FRACTION)
+    ).astype("float64")
 
 
 def _fill_bool_missing(table: pd.DataFrame, column: str, values: np.ndarray) -> None:
