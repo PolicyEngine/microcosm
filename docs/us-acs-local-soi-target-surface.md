@@ -562,7 +562,9 @@ is `serial` (tracker task 2.5 · 1):
   entries and the check counts.
 - **Assembly.** The materialize process adds the results in chunk order, as a
   serial run does, so `target_matrix.npz`, the lean checkpoint, the roles,
-  the registry and `run_identity.json` are the serial run's, byte for byte.
+  the registry and `run_identity.json` are the serial run's, byte for byte,
+  apart from run metadata: the take-up step's wall time and peak, and its
+  `engine_runs` (below).
   A chunk that compiled a different target set is refused when its result
   comes back. The first error to reach the materialize process from any
   running chunk stops the run, so where a serial run reports an earlier
@@ -620,12 +622,19 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   The materialize process places each batch's values by person, as the batch
   loop does, so `acs_local_ssi_medicaid_take_up.npz`, `assigned_sha256` and
   the take-up columns are the serial step's, byte for byte.
+- **Errors.** A batch the engine refuses with `ValueError` (an engine that
+  computed a population-wide sum, for example) comes back as the batch's
+  result; the materialize process raises it, so the step ends with the
+  serial step's message, and the batch is not retried. Any other error in a
+  worker stops the run as the pool's `WorkerPoolUnitError`, after one retry
+  of the batch, and can name a later batch than a serial run would.
 - **How many workers** (`plan_local_take_up_workers` in
-  `microcosm.build.us_runtime.local_take_up_pool`), planned when each run's
-  pool starts. A number of workers set in `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`
-  is used as given. Otherwise min(cores − 1, ⌊(budget − P) ÷ W⌋) workers run,
-  where P is the materialize process's memory footprint at that moment
-  (which holds the staging frame and the view) and W one worker's planned
+  `microcosm.build.us_runtime.local_take_up_pool`), planned for each run once
+  its view is prepared, before its batch files are written. A number of
+  workers set in `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` is used as given.
+  Otherwise min(cores − 1, ⌊(budget − P) ÷ W⌋) workers run, where P is the
+  materialize process's memory footprint at that moment (which holds the
+  staging frame and the view) and W one worker's planned
   peak: 6 GiB for `--hh-chunk` of 2,000 or fewer, 8 GiB up to 5,000 and 16 GiB
   above (Anthony, 7 December 2026). The 16 GiB is a planning figure, not a
   measurement: no run has measured one worker at the default 40,000
@@ -633,12 +642,17 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   materialize process, the run's batches run in that process, as a serial
   run does. Each worker is capped at max(W, (budget − P) ÷ workers) and
   replaced after 2 batches.
-- **Records.** Each run prints its plan. The receipt's `engine_prepass`
-  (`run_identity.json` → `acs_local_ssi_medicaid_take_up`) records, under
-  `engine_runs`, each run's plan, its batch count, whether it wrote or reused
-  the batch files, the pool's report and each batch's worker process and
-  footprint when the batch ended: run metadata, from which a full-size run
-  measures W.
+- **Records.** Each run prints its plan, saying whether its planned peak
+  is within the budget or above it (an operator's count of workers can plan
+  above it). The receipt's `engine_prepass` (`run_identity.json` →
+  `acs_local_ssi_medicaid_take_up`) records, under `engine_runs`, each run's
+  plan, its batch count, whether it wrote or reused the batch files, the
+  pool's report, each batch's worker process, its footprint when the batch
+  ended and the largest footprint it reached while the batch ran (read every
+  half second), and under `worker_peak_gb` each worker's peak, the largest
+  over its batches: run metadata, from which a full-size run measures W.
+  `engine_prepass.peak_rss_gb` is the materialize process's own peak; in a
+  pooled run it leaves out the workers.
 
 ## Where the chosen mode is recorded
 

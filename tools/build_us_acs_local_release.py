@@ -323,10 +323,16 @@ from microcosm.data.contract import (
 if TYPE_CHECKING:
     from types import ModuleType
 
+    from microcosm.build.us_runtime.household_batches import HouseholdBatchPlan
     from microcosm.build.us_runtime.local_materialize_pool import (
         LocalMaterializeChunkResult,
         LocalMaterializeWorkerPlan,
         MaterializeChunkFiles,
+    )
+    from microcosm.build.us_runtime.local_take_up_pool import (
+        LocalTakeUpBatch,
+        LocalTakeUpBatchResult,
+        LocalTakeUpWorkerPlan,
     )
     from microcosm.calibrate.registry import TargetSpec
     from microcosm.frame import Frame
@@ -3527,7 +3533,14 @@ class _TakeUpEngineRuns:
         )
 
     def _values_in_pool(
-        self, view, variable, plan, batch_plan, *, work: str, record: dict
+        self,
+        view: Frame,
+        variable: str,
+        plan: LocalTakeUpWorkerPlan,
+        batch_plan: HouseholdBatchPlan,
+        *,
+        work: str,
+        record: dict,
     ) -> np.ndarray:
         from microcosm.build.us_runtime.local_take_up_pool import (
             LocalTakeUpBatch,
@@ -3579,6 +3592,11 @@ class _TakeUpEngineRuns:
             ),
         ) as pool:
             for result in pool.map(jobs):
+                if result.refusal is not None:
+                    # The engine refused the batch in a worker: raised here,
+                    # as the serial loop raises it, so the step ends with its
+                    # own message.
+                    raise ValueError(result.refusal)
                 positions = written.batch_person_positions[result.batch_index]
                 if not np.array_equal(
                     result.person_ids, written.person_ids[positions]
@@ -3588,7 +3606,6 @@ class _TakeUpEngineRuns:
                         "returned values for other persons than its view's."
                     )
                 values[positions] = result.values
-                footprint = result.footprint_bytes
                 batch_stats.append(
                     {
                         "batch": result.batch_index + 1,
@@ -3596,20 +3613,31 @@ class _TakeUpEngineRuns:
                         "persons": len(positions),
                         "wall_s": round(result.wall_seconds, 1),
                         "worker_pid": result.worker_pid,
-                        "worker_footprint_gb": (
-                            None if footprint is None else round(footprint / 1e9, 2)
-                        ),
+                        "worker_footprint_gb": _gigabytes(result.footprint_bytes),
+                        "worker_peak_gb": _gigabytes(result.peak_footprint_bytes),
                     }
                 )
                 del result
             report = pool.report()
         collect_pass_garbage()
+        # Each worker's peak: the largest of its batches' peaks (Anthony, 7
+        # December 2026); None for a worker whose footprint cannot be read.
+        worker_peaks: dict[str, float | None] = {}
+        for stat in batch_stats:
+            worker = str(stat["worker_pid"])
+            known = [
+                peak
+                for peak in (worker_peaks.get(worker), stat["worker_peak_gb"])
+                if peak is not None
+            ]
+            worker_peaks[worker] = max(known) if known else None
         record.update(
             batches=n_batches,
             batch_files="reused" if reused else "written",
             pool_workers=settings.workers,
             pool=dataclasses.asdict(report),
             batch_stats=batch_stats,
+            worker_peak_gb=worker_peaks,
         )
         return values
 
@@ -3638,18 +3666,28 @@ class _TakeUpEngineWorker:
         self._function_name = _TAKE_UP_ENGINE_FUNCTIONS[variable][1]
         self._refuse = refuse_population_aggregates
 
-    def values(self, job):
+    def values(self, job: LocalTakeUpBatch) -> LocalTakeUpBatchResult:
         """Read batch ``job.batch_index``'s file, and only it, set the SSI
-        take-up cells the job carries, and compute the run's variable."""
+        take-up cells the job carries, and compute the run's variable.
+
+        A ``ValueError`` from the engine (a refusal, such as an engine that
+        computed a population-wide sum) comes back as the result's
+        ``refusal``: the materialize process raises it, so the step ends with
+        the serial step's message, and the pool does not retry a batch that
+        would be refused again.
+        """
 
         from microcosm.build.us_runtime.local_take_up_pool import (
+            FootprintPeakSampler,
             LocalTakeUpBatchResult,
         )
         from microcosm.build.worker_pool import process_memory_bytes
 
         started = time.time()
         function = getattr(self._release_tool, self._function_name)
-        with automatic_gc_suspended():
+        values = None
+        refusal = None
+        with FootprintPeakSampler() as footprint, automatic_gc_suspended():
             frame = self._batches[job.batch_index].frame
             person = frame.table("person")
             if job.ssi_take_up is not None:
@@ -3660,14 +3698,17 @@ class _TakeUpEngineWorker:
                         f"{len(person)} person(s)."
                     )
                 person[ACS_LOCAL_SSI_TAKE_UP_COLUMN] = job.ssi_take_up
-            values = np.asarray(
-                function(
-                    frame,
-                    refuse_population_aggregates=self._refuse,
-                    batch=job.batch_index + 1,
-                    batches=job.batches,
+            try:
+                values = np.asarray(
+                    function(
+                        frame,
+                        refuse_population_aggregates=self._refuse,
+                        batch=job.batch_index + 1,
+                        batches=job.batches,
+                    )
                 )
-            )
+            except ValueError as error:
+                refusal = str(error)
             person_ids = person["person_id"].to_numpy().copy()
             del frame, person
         collect_batch_garbage()
@@ -3678,7 +3719,15 @@ class _TakeUpEngineWorker:
             wall_seconds=time.time() - started,
             worker_pid=os.getpid(),
             footprint_bytes=process_memory_bytes(os.getpid()),
+            peak_footprint_bytes=footprint.peak_bytes,
+            refusal=refusal,
         )
+
+
+def _gigabytes(count: int | None) -> float | None:
+    """A byte count in gigabytes (10^9 bytes), to two decimals."""
+
+    return None if count is None else round(count / 1e9, 2)
 
 
 def _with_local_ssi_medicaid_take_up(

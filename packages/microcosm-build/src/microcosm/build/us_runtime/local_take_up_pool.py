@@ -23,17 +23,25 @@ once per view, and runs each batch in a worker process of the shared pool
   ``_medicaid_batch_eligibility``) and returns the batch's values in its
   person order (:class:`LocalTakeUpBatchResult`);
 - the tool places each batch's values by person, as the serial batch loop
-  does, so the assignment is the serial run's, byte for byte.
+  does, so the assignment is the serial run's, byte for byte;
+- a batch the engine refuses with ``ValueError`` comes back as the batch's
+  result (``refusal``), and the tool raises it, so the step ends with the
+  serial step's message and the pool does not retry the batch;
+- each worker reads its own footprint while a batch runs
+  (:class:`FootprintPeakSampler`), so each run records each worker's peak.
 
 :func:`plan_local_take_up_workers` chooses each run's workers and their
 limits from materialize's own plan (``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``,
 :mod:`microcosm.build.us_runtime.local_materialize_pool`), the memory this
-process holds when the run's pool starts, and one worker's planned peak for
-engine runs of ``--hh-chunk`` households (Anthony, 7 December 2026).
+process holds once the run's view is prepared, before its batch files are
+written, and one worker's planned peak for engine runs of ``--hh-chunk``
+households (Anthony, 7 December 2026).
 """
 
 from __future__ import annotations
 
+import os
+import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -48,16 +56,18 @@ from microcosm.build.us_runtime.post_export_pool import (
     UNITS_PER_WORKER,
     WORKER_PEAK_BYTES,
 )
-from microcosm.build.worker_pool import WorkerPoolSettings
+from microcosm.build.worker_pool import WorkerPoolSettings, process_memory_bytes
 
 if TYPE_CHECKING:
     import numpy as np
+    from pandas.api.extensions import ExtensionArray
 
     from microcosm.build.us_runtime.local_materialize_pool import (
         LocalMaterializeWorkerPlan,
     )
 
 __all__ = [
+    "FootprintPeakSampler",
     "LARGE_BATCH_HOUSEHOLDS",
     "LARGE_BATCH_WORKER_PEAK_BYTES",
     "LocalTakeUpBatch",
@@ -123,7 +133,8 @@ class LocalTakeUpWorkerPlan:
         memory_budget_bytes: The build's memory budget
             (:func:`microcosm.build.host_resources.resource_budget`).
         parent_footprint_bytes: This process's memory footprint when the plan
-            was made, or ``None`` where it cannot be read.
+            was made (once the run's view is prepared, before its batch files
+            are written), or ``None`` where it cannot be read.
         parent_planned_bytes: What the plan sets aside for this process: its
             footprint, or materialize's 6 GiB where the footprint cannot be
             read.
@@ -220,15 +231,23 @@ class LocalTakeUpWorkerPlan:
                 )
             )
             return f"{work}: batches run in this process alone ({why})."
+        planned = self.planned_peak_bytes
+        # The formula's plan is within the budget; an operator's count of
+        # workers can plan above it, as materialize's plan says too.
+        against = "above" if planned > self.memory_budget_bytes else "within"
+        runs = (
+            "engine runs of a size not known"
+            if self.batch_size is None
+            else f"engine runs of up to {self.batch_size:,} households"
+        )
         return (
             f"{work}: up to {self.workers} pool worker"
             f"{'' if self.workers == 1 else 's'} ({self.chosen_by}). Planned "
-            f"peak {_gib(self.planned_peak_bytes)} ({_gib(self.parent_planned_bytes)} "
-            f"for this process, {_gib(self.worker_peak_bytes)} per worker for "
-            f"engine runs of up to {self.batch_size:,} households) within the "
-            f"budget of {_gib(self.memory_budget_bytes)}. Each worker is capped "
-            f"at {_gib(self.memory_cap_bytes)} and replaced after "
-            f"{self.max_units_per_worker} batches."
+            f"peak {_gib(planned)} ({_gib(self.parent_planned_bytes)} for this "
+            f"process, {_gib(self.worker_peak_bytes)} per worker for {runs}), "
+            f"{against} the budget of {_gib(self.memory_budget_bytes)}. Each "
+            f"worker is capped at {_gib(self.memory_cap_bytes)} and replaced "
+            f"after {self.max_units_per_worker} batches."
         )
 
 
@@ -325,7 +344,7 @@ class LocalTakeUpBatch:
 
     batch_index: int
     batches: int
-    ssi_take_up: Any = None
+    ssi_take_up: ExtensionArray | None = None
 
 
 @dataclass(frozen=True)
@@ -335,20 +354,81 @@ class LocalTakeUpBatchResult:
     Attributes:
         batch_index: The batch's position in the run, from 0.
         person_ids: The batch's person ids, in the order of ``values``.
-        values: The variable for each of the batch's persons.
+        values: The variable for each of the batch's persons; ``None`` for a
+            refused batch.
         wall_seconds: Wall time of the batch, reading its file included.
         worker_pid: The process that ran the batch.
         footprint_bytes: That process's memory footprint when the batch ended
             (:func:`microcosm.build.worker_pool.process_memory_bytes`), or
             ``None`` where it cannot be read.
+        peak_footprint_bytes: The largest footprint that process reached while
+            the batch ran (:class:`FootprintPeakSampler`), or ``None`` where it
+            cannot be read.
+        refusal: The message of the ``ValueError`` the engine refused the
+            batch with, or ``None``. The tool raises it as a ``ValueError``,
+            so the step ends with the serial step's message.
     """
 
     batch_index: int
     person_ids: np.ndarray
-    values: np.ndarray
+    values: np.ndarray | None
     wall_seconds: float
     worker_pid: int
     footprint_bytes: int | None
+    peak_footprint_bytes: int | None = None
+    refusal: str | None = None
+
+
+#: Seconds between readings of a worker's footprint while a batch runs: the
+#: pool's own default for reading each worker's memory
+#: (``WorkerPoolSettings.memory_poll_seconds``).
+FOOTPRINT_READ_SECONDS = 0.5
+
+
+class FootprintPeakSampler:
+    """The largest memory footprint this process reaches while it is entered.
+
+    It reads this process's footprint
+    (:func:`microcosm.build.worker_pool.process_memory_bytes`, the reading the
+    pool compares with each worker's memory cap) on entry, every
+    ``interval_seconds`` from a background thread, and on exit. A rise that
+    lasts less than one interval can fall between readings. ``peak_bytes`` is
+    ``None`` where no reading succeeds.
+    """
+
+    def __init__(self, interval_seconds: float = FOOTPRINT_READ_SECONDS) -> None:
+        self._interval_seconds = interval_seconds
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.peak_bytes: int | None = None
+
+    def _read(self) -> None:
+        reading = process_memory_bytes(os.getpid())
+        if reading is not None and (
+            self.peak_bytes is None or reading > self.peak_bytes
+        ):
+            self.peak_bytes = reading
+
+    def _read_until_stopped(self) -> None:
+        while not self._stop.wait(self._interval_seconds):
+            self._read()
+
+    def __enter__(self) -> FootprintPeakSampler:
+        self._read()
+        self._thread = threading.Thread(
+            target=self._read_until_stopped,
+            name="take-up-footprint-reader",
+            daemon=True,
+        )
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+        # The thread has stopped, so only this reading changes the peak now.
+        self._read()
 
 
 # ---------------------------------------------------------------------------

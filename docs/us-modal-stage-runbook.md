@@ -569,7 +569,8 @@ lists, which do not include these two.
   (`plan_local_take_up_workers`); task 2.6 · 2's planner will read it for
   every stage.
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  post-export and local-area materialize pools' formulas plan for (N − 1
+  formulas of the post-export pool and of the ACS local-area release's
+  materialize chunks and SSI and Medicaid take-up runs plan for (N − 1
   workers at most, and at least one; a count set in
   `MICROCOSM_POST_EXPORT_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
   `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is used as given). The thread count becomes
