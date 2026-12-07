@@ -24,10 +24,15 @@ Usage::
     uv run python tools/refresh_us_stage_cost_model.py --run-file run.json
 
 The read token comes only from ``MICROCOSM_TELEMETRY_READ_TOKEN`` and is never
-printed. The tool only reads the collector; it sends it nothing.
+printed. It goes only to the collector's address: a redirect is not followed.
+The tool only reads the collector; it sends it nothing. A run the collector
+lists as running is named, since its stages that end later are read again
+only while no run the model holds started after it, or when it is named with
+``--run-id``.
 
 Exit codes: 0 when the model was refreshed (or a dry run printed what would
-change), 1 when the collector refused a request or a run file could not be
+change), 1 when the collector refused a request, answered with a redirect,
+could not be reached or closed the connection, or a run file could not be
 read, 2 for a usage error (no collector address, no read token, or a model
 file that is not a model).
 """
@@ -40,10 +45,11 @@ import os
 import sys
 from collections.abc import Iterator, Sequence
 from datetime import datetime
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from microcosm.build.stage_cost_model import (
     Figure,
@@ -80,6 +86,14 @@ class _RefreshError(Exception):
 
 class _UsageError(Exception):
     """The collector's address or read token is missing."""
+
+
+class _NoRedirects(HTTPRedirectHandler):
+    """Answers a redirect with its own status instead of following it, so the
+    read token goes to the collector's address alone."""
+
+    def redirect_request(self, *arguments: object, **options: object) -> None:
+        return None
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -157,8 +171,9 @@ class _Collector:
             f"{self._url}{path}",
             headers={TOKEN_HEADER: self._token, "Accept": "application/json"},
         )
+        opener = build_opener(_NoRedirects)
         try:
-            with urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            with opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
                 return json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             raise _RefreshError(
@@ -169,6 +184,13 @@ class _Collector:
             raise _RefreshError(
                 f"the collector could not be reached for GET {path.split('?')[0]}: "
                 f"{error.reason}"
+            ) from None
+        except (OSError, HTTPException) as error:
+            # A connection reset, closed without an answer, or timed out
+            # while the answer was read.
+            raise _RefreshError(
+                f"the collector's connection failed during GET "
+                f"{path.split('?')[0]}: {type(error).__name__}: {error}"
             ) from None
         except ValueError as error:
             raise _RefreshError(
@@ -281,6 +303,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 continue
             print(f"{result.run_id}: {len(result.readings)} stage readings")
             readings.extend(result.readings)
+            run_record = document.get("run") if isinstance(document, dict) else None
+            if isinstance(run_record, dict) and run_record.get("status") == "running":
+                print(
+                    f"{result.run_id}: the collector lists it as running; its "
+                    "stages that end later are read again only while no run "
+                    "the model holds started after it, or when named with "
+                    "--run-id"
+                )
     except _UsageError as error:
         print(f"error: {error}; the model is unchanged.", file=sys.stderr)
         return 2

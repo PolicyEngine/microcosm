@@ -9411,22 +9411,58 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
     return LegacyVerdict.from_failures(district_ess_collapse_failures(entry))
 
 
+def _checkpoint_sample(checkpoint_dir: Path) -> tuple[bool, SampleSize | None]:
+    """Whether the checkpoint's run identity says what materialize drew, and
+    the sample it drew (``None`` for the whole staging frame). A checkpoint
+    from before development rungs records no sampling and is full-size. An
+    identity that cannot be read says nothing: the stage refuses it later."""
+    try:
+        identity = _load_json(checkpoint_dir / "run_identity.json")
+    except (OSError, ValueError):
+        return False, None
+    if not isinstance(identity, dict) or not identity:
+        return False, None
+    sampling = identity.get("sampling")
+    if not isinstance(sampling, dict) or not sampling.get("sampled"):
+        return True, None
+    try:
+        households = sampling.get("households")
+        return True, SampleSize(
+            fraction=float(sampling["sample_fraction"]),
+            households=households if isinstance(households, int) else None,
+        )
+    except (KeyError, TypeError, ValueError):
+        return False, None
+
+
 def _local_resource_plan(
     args: argparse.Namespace, budget: host_resources.ResourceBudget
 ) -> dict[str, object]:
     """This invocation's resource plan (tracker task 1.8 · 4). A run at a
-    reduced size (``--sample-fraction`` below 1) records its fraction, so the
-    per-stage cost model keeps its figures apart from full-size runs'
-    (tracker task 2.6 · 1); how many households it draws is not known until
-    materialize draws them."""
-    fraction = args.sample_fraction
+    reduced size records its fraction, so the per-stage cost model keeps its
+    figures apart from full-size runs' (tracker task 2.6 · 1):
+
+    - a run that materializes draws at its own ``--sample-fraction``, and how
+      many households that is is not known until materialize draws them;
+    - a run of later stages only (calibrate, qa, finalize, package) works on
+      the households an earlier materialize drew, so it records the fraction
+      and households its checkpoint's run identity records, whatever its own
+      ``--sample-fraction`` says.
+    """
+    sample: SampleSize | None
+    known = False
+    if "materialize" not in args.stages:
+        known, sample = _checkpoint_sample(args.checkpoint_dir)
+    if not known:
+        fraction = args.sample_fraction
+        sample = (
+            None if fraction is None or fraction >= 1 else SampleSize(fraction=fraction)
+        )
     return resource_plan(
         budget,
         options=args,
         batch_size=BatchSize("--hh-chunk", args.hh_chunk),
-        sample=(
-            None if fraction is None or fraction >= 1 else SampleSize(fraction=fraction)
-        ),
+        sample=sample,
     )
 
 

@@ -100,7 +100,11 @@ from microcosm.build.program_telemetry import (
     program_telemetry,
     telemetry_recorded_by_parent,
 )
-from microcosm.build.resource_plan import InvocationPlans, resource_plan
+from microcosm.build.resource_plan import (
+    HouseholdLimit,
+    InvocationPlans,
+    resource_plan,
+)
 from microcosm.build.source_manifest import (
     SupportSpineSpec,
     load_support_spine_manifest,
@@ -1009,7 +1013,17 @@ def main(argv: list[str] | None = None) -> None:
     # run's first event carries it, and --out keeps it, with the steps this
     # invocation finished, beside the summary, which the resume check hashes
     # and so must not hold it. A child stage leaves it to its parent.
-    plan = resource_plan(budget, options=args)
+    # A smoke run's --asec-max-households cap goes in the plan, so the
+    # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
+    plan = resource_plan(
+        budget,
+        options=args,
+        household_limit=(
+            None
+            if args.asec_max_households is None
+            else HouseholdLimit("--asec-max-households", args.asec_max_households)
+        ),
+    )
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
     ) as telemetry:

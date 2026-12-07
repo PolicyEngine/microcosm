@@ -8400,7 +8400,9 @@ def _release_resource_plan(
     ``args.sample`` (its receipt's fraction and households), which the plan
     records so the per-stage cost model keeps the run's figures apart from
     full builds' (tracker task 2.6 · 1); certification refuses a sample
-    build, so its plan has none."""
+    build, so its plan has none. A receipt at fraction 1, which the sampler
+    accepts, holds the whole base and is recorded as no sample, as the
+    local-area release records a full-size ``--sample-fraction``."""
     return run_resource_plan(
         budget,
         options=options,
@@ -8412,7 +8414,7 @@ def _release_resource_plan(
         ),
         sample=(
             None
-            if sample is None
+            if sample is None or sample["fraction"] >= 1
             else SampleSize(
                 fraction=sample["fraction"], households=sample.get("households")
             )
@@ -9048,6 +9050,9 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             key: _concatenate_post_export_parts(key_parts)
             for key, key_parts in zip(keys, outcome.parts, strict=True)
         }
+        # The pool's workers go with each reform unit's progress (run
+        # metadata): the per-stage cost model reads a worker's peak only from
+        # a run whose pool started (tracker task 2.6 · 1).
         _WorkCounter(
             stage_id="post_export_scoring",
             unit="scoring_batch",
@@ -9058,6 +9063,7 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             pass_name=label,
             batch=self.n_batches,
             batches=self.n_batches,
+            workers=self._workers,
         )
         return values
 

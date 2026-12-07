@@ -117,7 +117,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 56749552208,
+            "bytes": 61620092784,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -223,7 +223,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 6884023496,
+            "bytes": 7502831008,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -262,7 +262,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 9381126544,
+            "bytes": 12180155744,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -506,7 +506,7 @@
       "sample_fraction": 1.0,
       "batch_band": "up_to_2000",
       "pooled": true,
-      "unmeasured": "No full-size certification has scored the written H5 with pooled workers and sent the build's stage figures yet: the 27 November 2026 certification scored serially, and runs before tracker task 1.8 \u00b7 2 send no figure for one worker. Until one reports, the planner keeps its own setting for post-export scoring.",
+      "unmeasured": "No full-size certification has run pooled post-export scoring and reported it yet: the 27 November 2026 certification scored the written H5 serially. A reading needs the build's stage figures (tracker task 1.8 \u00b7 2) and scoring progress that reports the pool's workers (tracker task 2.6 \u00b7 1). Until one reports, the planner keeps its own setting for post-export scoring.",
       "readings": []
     },
     {
@@ -516,7 +516,7 @@
       "sample_fraction": 1.0,
       "batch_band": "over_2000",
       "pooled": true,
-      "unmeasured": "No full-size certification has scored the written H5 with pooled workers and sent the build's stage figures yet: the 27 November 2026 certification scored serially, and runs before tracker task 1.8 \u00b7 2 send no figure for one worker. Until one reports, the planner keeps its own setting for post-export scoring.",
+      "unmeasured": "No full-size certification has run pooled post-export scoring and reported it yet: the 27 November 2026 certification scored the written H5 serially. A reading needs the build's stage figures (tracker task 1.8 \u00b7 2) and scoring progress that reports the pool's workers (tracker task 2.6 \u00b7 1). Until one reports, the planner keeps its own setting for post-export scoring.",
       "readings": []
     },
     {
@@ -661,7 +661,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 14145141184,
+            "bytes": 14159346112,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -1526,7 +1526,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 13713372456,
+            "bytes": 20526123128,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -1565,7 +1565,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 4976596008,
+            "bytes": 18146802856,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -1593,7 +1593,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 4977120320,
+            "bytes": 17627724608,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -1967,7 +1967,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 14198208096,
+            "bytes": 14876571856,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -2101,7 +2101,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 23503425000,
+            "bytes": 24116449248,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -2391,7 +2391,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 19518439600,
+            "bytes": 25231659744,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -2419,7 +2419,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 18147458216,
+            "bytes": 23503425000,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -2631,7 +2631,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 23799008960,
+            "bytes": 25271587504,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -2659,7 +2659,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 24116449248,
+            "bytes": 25094394424,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -2899,7 +2899,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 14876571856,
+            "bytes": 45061494632,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -2938,7 +2938,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 18146802856,
+            "bytes": 19518439600,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -2966,7 +2966,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 17627724608,
+            "bytes": 18147458216,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -3150,7 +3150,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 33848618968,
+            "bytes": 55388433344,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -3774,7 +3774,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 4931671128,
+            "bytes": 17920654480,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -4047,7 +4047,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 13826323560,
+            "bytes": 14795339600,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -4359,7 +4359,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 20264158128,
+            "bytes": 26831247320,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -4515,7 +4515,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 24069689504,
+            "bytes": 24500687344,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -4749,7 +4749,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 14313256592,
+            "bytes": 45435164592,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -4788,7 +4788,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 17920654480,
+            "bytes": 20264158128,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -4905,7 +4905,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 4871919760,
+            "bytes": 16369760704,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -4944,7 +4944,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 16264640936,
+            "bytes": 17834442160,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -4972,7 +4972,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 16267819432,
+            "bytes": 17848188360,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5011,7 +5011,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 11073088264,
+            "bytes": 16264640936,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5039,7 +5039,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 11159694088,
+            "bytes": 16267819432,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5223,7 +5223,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 4846344336,
+            "bytes": 17094475088,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5262,7 +5262,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 16457956328,
+            "bytes": 16497097296,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5619,7 +5619,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 14945515416,
+            "bytes": 16092510968,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5647,7 +5647,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 11369803152,
+            "bytes": 16089283392,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5781,7 +5781,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 8077420456,
+            "bytes": 11159694088,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5820,7 +5820,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 4846344336,
+            "bytes": 16892771664,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5898,7 +5898,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 17471962568,
+            "bytes": 23976956040,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -5926,7 +5926,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 16674388800,
+            "bytes": 23990177952,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -6004,7 +6004,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 12759084912,
+            "bytes": 13848949456,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },
@@ -6032,7 +6032,7 @@
           "threads": null,
           "batch_size": null,
           "tree_peak": {
-            "bytes": 12791279520,
+            "bytes": 13857665672,
             "measure": "footprint",
             "source": "heartbeat_readings"
           },

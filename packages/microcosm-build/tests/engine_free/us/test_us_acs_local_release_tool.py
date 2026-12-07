@@ -3472,11 +3472,13 @@ def test_a_reduced_size_runs_resource_plan_records_its_sample_fraction() -> None
     )
 
     def options(fraction: float) -> SimpleNamespace:
+        # A run that materializes draws at its own --sample-fraction.
         return SimpleNamespace(
             memory_budget=None,
             max_cores=None,
             hh_chunk=20_000,
             sample_fraction=fraction,
+            stages=["materialize", "calibrate"],
         )
 
     reduced = module._local_resource_plan(options(0.04), budget)

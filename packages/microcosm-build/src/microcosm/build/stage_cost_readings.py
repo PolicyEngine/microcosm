@@ -11,14 +11,19 @@ record the run sent:
 
 - **Peaks.** The build's own figures on the event that ends a stage
   (:mod:`microcosm.build.stage_resource_use`: the process tree's and the
-  build process's peak footprints) when it sent them. Otherwise the largest
-  of the tree's interval peaks in the emitter's heartbeats taken while the
-  stage was open (each heartbeat names the stage open when it is taken, and
-  its peak covers the 30 seconds or so before): the footprint on macOS, the
-  resident memory elsewhere. A stage open at no heartbeat takes the larger of
-  the tree's resident memory on its start and end events. A base step's own
-  process is the base's figure for that step
-  (:mod:`microcosm.build.stage_profile`, resident memory).
+  build process's peak footprints) when it sent them. Otherwise, for a stage
+  open when a heartbeat was taken, the largest of the tree's interval peaks
+  over every heartbeat whose interval overlaps the stage: each heartbeat
+  names the stage open when it is taken, and its peak covers the 30 seconds
+  or so before, so the one taken after a stage ended holds the stage's last
+  seconds. Where two stages share an interval, both get its peak. It is the
+  footprint on macOS, the resident memory elsewhere. A stage open at no
+  heartbeat takes the larger of the tree's resident memory on its start and
+  end events (Anthony, 5 December 2026). A base step's own process is the
+  base's figure for that step (:mod:`microcosm.build.stage_profile`,
+  resident memory). The tree holds the build's process, so a tree peak below
+  that process's peak in the same measure is raised to it: a base step's
+  events hold only its parent's memory.
 - **CPU seconds.** The build's figures, else the base step's figures (the
   step's process and the children it waited for), else the heartbeats' CPU
   cores, each over the part of its interval in the stage, else the
@@ -36,8 +41,10 @@ peak, and its CPU and wall seconds summed (CPU seconds are left out when the
 entries' sources differ).
 
 A certification run that scored the written H5 in a worker pool (its
-resource plan's ``post_export_workers.mode`` is ``pooled``) and sent the
-build's figures also gives the pool's reading (``post_export_scoring``):
+resource plan's ``post_export_workers.mode`` is ``pooled``, and its scoring
+progress reports the pool's workers: a plan that chose the pool starts none
+when no consumer opens a reform) and sent the build's figures also gives the
+pool's reading (``post_export_scoring``):
 over the post-export stages (:data:`POST_EXPORT_SCORING_STAGES`), the
 certifying process's largest peak, the largest peak any one worker (a child
 of that process) reached, the tree's largest peak, and their CPU and wall
@@ -46,7 +53,8 @@ seconds summed, in the batch band of the run's largest batch.
 A run's sample fraction is its resource plan's ``sample.fraction``; a run
 that records none is full-size (Anthony, 5 December 2026). A sample build
 whose plan does not record its fraction (its run ID carries ``-sample-``) is
-skipped: its figures are not a full build's, and its size is not known.
+skipped: its figures are not a full build's, and its size is not known. So
+is a smoke run whose plan records a ``household_limit``.
 """
 
 from __future__ import annotations
@@ -68,6 +76,7 @@ from microcosm.build.stage_cost_model import (
 
 __all__ = [
     "POOLED_STAGE",
+    "POOL_WORKERS_DETAIL",
     "POST_EXPORT_SCORING_STAGES",
     "SAMPLE_RUN_ID_SEGMENT",
     "RunReadings",
@@ -90,6 +99,11 @@ POST_EXPORT_SCORING_STAGES: Final = (
 #: What a sample build's run ID carries (``SAMPLE_BUILD_ID_SEGMENT`` in
 #: ``tools/build_us_fiscal_refresh_release.py``).
 SAMPLE_RUN_ID_SEGMENT: Final = "-sample-"
+#: The detail of a pooled reform unit's scoring progress that holds the
+#: pool's workers (``_PooledPostExportScorer`` in
+#: ``tools/build_us_fiscal_refresh_release.py``); serial scoring's progress
+#: has none.
+POOL_WORKERS_DETAIL: Final = "workers"
 
 _STAGE_FIGURES: Final = "tree_peak_footprint_bytes"
 _BASE_STEP_FIGURES: Final = "process_peak_rss_bytes"
@@ -284,9 +298,15 @@ def _heartbeats(events: list[Mapping[str, Any]]) -> list[_Heartbeat]:
 def _add_heartbeats(
     heartbeats: list[_Heartbeat], spans: dict[str, list[_Span]]
 ) -> None:
-    """Give each span the tree's interval peaks of the heartbeats taken while
-    it was open that name its stage, and the CPU seconds of every heartbeat
-    whose interval overlaps it: the cores over the overlap."""
+    """Give each span the CPU seconds of every heartbeat whose interval
+    overlaps it (the cores over the overlap) and, when a heartbeat naming its
+    stage was taken while it was open, the tree's interval peaks of every
+    heartbeat whose interval overlaps it.
+
+    A heartbeat's peak covers its interval, the seconds before it was taken,
+    so the heartbeat taken after a stage ended holds the stage's last
+    seconds. A stage open at no heartbeat gets no peak here: its events give
+    it one (Anthony's decision of 5 December 2026)."""
     for stage, stage_spans in spans.items():
         for span in stage_spans:
             started = _instant(span.start.get("timestamp"))
@@ -294,16 +314,22 @@ def _add_heartbeats(
             if started is None or ended is None:
                 continue
             start, end = started.timestamp(), ended.timestamp()
+            open_at_a_heartbeat = any(
+                heartbeat.peak is not None
+                and stage in heartbeat.stages
+                and start <= heartbeat.taken <= end
+                for heartbeat in heartbeats
+            )
             cpu = 0.0
             overlapped = False
             for heartbeat in heartbeats:
-                if (
-                    heartbeat.peak is not None
-                    and stage in heartbeat.stages
-                    and start <= heartbeat.taken <= end
-                ):
-                    span.heartbeat_peaks.append(heartbeat.peak)
                 overlap = min(heartbeat.taken, end) - max(heartbeat.began, start)
+                if open_at_a_heartbeat and heartbeat.peak is not None:
+                    taken_inside = (
+                        stage in heartbeat.stages and start <= heartbeat.taken <= end
+                    )
+                    if taken_inside or overlap > 0:
+                        span.heartbeat_peaks.append(heartbeat.peak)
                 if heartbeat.cores is not None and overlap > 0:
                     cpu += heartbeat.cores * overlap
                     overlapped = True
@@ -365,6 +391,12 @@ def _span_figures(span: _Span, *, heartbeat_measure: str) -> _SpanFigures:
         ]
         if resident:
             tree = Peak(max(resident), "rss", "stage_events")
+    if main is not None and (
+        tree is None or (tree.measure == main.measure and tree.bytes < main.bytes)
+    ):
+        # The tree holds the build's process. A base step's events are sent
+        # before and after its own process runs, and hold only its parent.
+        tree = main
     if cpu is None and span.heartbeat_cpu_seconds is not None:
         cpu = CpuTime(span.heartbeat_cpu_seconds, "heartbeat_readings")
     if cpu is None:
@@ -465,13 +497,33 @@ def _stage_reading(
     return KeyedReading(key=run.key(stage), pooled=False, reading=reading)
 
 
+def _pool_started(events: list[Mapping[str, Any]]) -> bool:
+    """Whether the run's scoring progress reports the pool's workers."""
+    for event in events:
+        if event.get("event_type") != "progress" or event.get("stage_id") != (
+            POOLED_STAGE
+        ):
+            continue
+        workers = _whole(_mapping(event.get("details")).get(POOL_WORKERS_DETAIL))
+        if workers is not None and workers > 0:
+            return True
+    return False
+
+
 def _pool_reading(
-    run: _Run, spans: dict[str, list[_Span]], plan: Mapping[str, Any]
+    run: _Run,
+    spans: dict[str, list[_Span]],
+    plan: Mapping[str, Any],
+    events: list[Mapping[str, Any]],
 ) -> KeyedReading | None:
-    """The post-export pool's reading, for a pooled certification run that
-    sent the build's figures for its post-export stages."""
+    """The post-export pool's reading, for a pooled certification run whose
+    pool started and that sent the build's figures for its post-export
+    stages. A plan that chose the pool starts none when no consumer opens a
+    reform, and its largest child process is then the telemetry emitter."""
     workers = _mapping(plan.get("post_export_workers"))
     if run.run_kind != "certification" or workers.get("mode") != "pooled":
+        return None
+    if not _pool_started(events):
         return None
     ended = [
         span
@@ -540,6 +592,16 @@ def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
     machine = _machine(environment)
     if machine is None:
         return _skip(run, "it records no machine (the emitter's environment)")
+    limit = plan.get("household_limit")
+    if limit is not None:
+        limit_record = _mapping(limit)
+        return _skip(
+            run,
+            "its resource plan records a household limit "
+            f"({limit_record.get('option')} {limit_record.get('households')}): "
+            "its figures are not a full build's, and no fraction says how much "
+            "smaller it is",
+        )
     fraction, reason = _sample_fraction(run_id, plan)
     if reason is not None:
         return _skip(run, reason)
@@ -562,7 +624,7 @@ def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
         _stage_reading(context, stage, stage_spans, heartbeat_measure=heartbeat_measure)
         for stage, stage_spans in spans.items()
     ]
-    pool = _pool_reading(context, spans, plan)
+    pool = _pool_reading(context, spans, plan, events)
     if pool is not None:
         readings.append(pool)
     return RunReadings(

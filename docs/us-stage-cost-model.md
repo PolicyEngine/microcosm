@@ -64,17 +64,29 @@ first of these that the run sent:
    (`microcosm.build.stage_profile`). The peak is resident memory; the CPU time
    covers the step's process and the children it waited for.
 3. `heartbeat_readings`: the emitter's heartbeats, about every 30 seconds.
-   - Each heartbeat names the stage open when it was taken.
-   - The peak is the largest of the tree's interval peaks over the heartbeats
-     taken while the stage was open. It is the footprint on macOS and resident
-     memory elsewhere.
+   - Each heartbeat names the stage open when it was taken, and its peak
+     covers the interval before it.
+   - The peak is the largest of the tree's interval peaks over every
+     heartbeat whose interval overlaps the stage. So the heartbeat taken just
+     after the stage ended counts: its interval holds the stage's last
+     seconds. Where a stage's last seconds and the next stage's first share
+     an interval, both stages get its peak, which may belong to either. The
+     peak is the footprint on macOS and resident memory elsewhere.
    - CPU time is each heartbeat's cores in use, multiplied by the part of its
      interval that overlaps the stage.
 4. `stage_events`: the stage's start and end events.
    - The peak is the larger of the tree's resident memory at the two events.
-     It is used for a stage that was not open when any heartbeat was taken.
+     It is used for a stage that was not open when any heartbeat was taken,
+     however much of a heartbeat's interval it filled (Anthony's decision of
+     5 December 2026).
    - CPU time is the difference between the two events' CPU totals. It is
      left out when negative.
+
+The tree holds the build's own process, so when the two peaks have the same
+measure the tree's peak is at least the process's. This matters for a base
+step shorter than a heartbeat interval: the base sends its events before and
+after the step's own process runs, so they hold only the parent's resident
+memory, and the step's own peak (`base_step_figures`) is then the tree's.
 
 Heartbeats come before the events for CPU time because on macOS an exited
 process's CPU time leaves the events' totals. Each base step runs in a process
@@ -92,8 +104,12 @@ Pooled post-export scoring has its own entry, `post_export_scoring`, under
 `us_fiscal_refresh` / `certification`, one per batch band. A certification run
 gives it a reading when:
 
-- its resource plan says the pool ran (`post_export_workers.mode` is
-  `pooled`);
+- its resource plan chose the pool (`post_export_workers.mode` is `pooled`);
+- the pool started: its scoring progress (stage `post_export_scoring`)
+  reports the pool's `workers`. A plan that chose the pool starts none when
+  no consumer opens a reform, and the largest child process is then the
+  telemetry emitter, not a worker. Runs before this change report no
+  workers, so none of them gives a reading;
 - it sent stage-end figures for its post-export stages: `reform_coverage_smoke`,
   `reform_validation`, `demographics`, `ssi_social_security_holdout` and
   `medicare_irmaa_holdout`.
@@ -109,19 +125,31 @@ The batch band comes from the plan's `maximum_batch_size`.
 `post_export_pool.SMALL_BATCH_HOUSEHOLDS` is the model's band boundary, so the
 planned worker peak and the measured one split batches the same way.
 
-### Sample runs
+### Sample runs and household limits
 
 A run that builds on a sample of its households records its sample in its
 resource plan:
 
 - The national release's sample build (`--sample-receipt`) records the
-  receipt's fraction and household count.
-- The local-area release records `--sample-fraction` when it is below 1.
+  receipt's fraction and household count. A receipt at fraction 1 holds the
+  whole base and records no sample.
+- The local-area release records the fraction it works at when it is below
+  1: `--sample-fraction` for a run that materializes, and otherwise the
+  fraction the checkpoint's run identity records, since calibrate, qa,
+  finalize and package work on the households materialize drew.
 
 Its readings go into entries of that sample fraction, apart from full-size
 runs. A run whose plan records no sample counts as full-size. A sample build
 from before this change is skipped: its run ID carries `-sample-`, but its plan
 records no fraction.
+
+A smoke run capped at a number of households records the cap in its plan
+(`household_limit`): the base's `--asec-max-households` and the ACS staging
+command's `--max-households`. Such a run is skipped: its figures are not a
+full build's, and no fraction says how much smaller it is. A capped run from
+before this change records no cap and cannot be told apart. None of the
+seed's runs looks capped: both base runs peaked at 22.3 GiB, as the base the
+release was built from did, and the two ACS staging runs at 48 and 57 GiB.
 
 ## What the packaged model holds
 
@@ -143,9 +171,9 @@ main-process peak, and no reading records its thread count.
 These entries are unmeasured, with their reasons:
 
 - the `post_export_scoring` pool, in both batch bands: the 27 November
-  certification scored serially, and no pooled run has sent stage-end figures
-  since. Until one does, the planner (tracker task 2.6 · 2) keeps its own
-  setting for post-export scoring.
+  certification scored serially, and no certification has scored in a pool
+  and reported it since. Until one does, the planner (tracker task 2.6 · 2)
+  keeps its own setting for post-export scoring.
 - the local-area release's five stages (`materialize`, `calibrate`, `qa`,
   `finalize`, `package`): its only run, on 4 December 2026, stopped reporting
   during `materialize`.
@@ -175,8 +203,9 @@ uv run python tools/refresh_us_stage_cost_model.py             # rewrite the mod
 By default the tool reads every US run that started at or after the newest
 run the model has a reading of. It reads that run again, since its later
 stages may have ended since. A run that was still running when an earlier
-refresh read it is read again only if it is the newest, or when named. Other
-options:
+refresh read it is read again only while no run the model holds started
+after it, or when named, so the tool prints each run the collector lists as
+running. Other options:
 
 - `--run-id <run ID>`: read named runs; repeatable.
 - `--since <time>`: read runs that started at or after an ISO 8601 time.
@@ -187,8 +216,10 @@ options:
 Exit codes:
 
 - 0: refreshed, or a dry run printed what would change.
-- 1: the collector refused a request (its HTTP status is printed), or a run
-  file could not be read. The model is unchanged.
+- 1: the collector refused a request or answered with a redirect (its HTTP
+  status is printed), could not be reached, or closed the connection; or a
+  run file could not be read. The model is unchanged. The tool never follows
+  a redirect, so the read token goes only to the collector's address.
 - 2: no collector address, no read token, or a model file that is not a model.
   Nothing is requested.
 

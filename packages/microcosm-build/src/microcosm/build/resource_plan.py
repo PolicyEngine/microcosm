@@ -22,7 +22,10 @@ costs and the plan they ran under:
   run scores the written H5;
 - ``sample``: the fraction of the households a run on a sample built on, and
   how many households that is when known (:class:`SampleSize`); a full-size
-  run records none.
+  run records none;
+- ``household_limit``: the cap a smoke run put on the households it read,
+  with the option that set it (:class:`HouseholdLimit`); a run without one
+  records none.
 
 The plan is run metadata (decision 1.1 · 1): no output and no output
 comparison depends on it. It goes in the run's first telemetry event
@@ -147,10 +150,27 @@ class SampleSize:
 
 @dataclass(frozen=True)
 class HouseholdLimit:
-    """A stub: the tests that fail before review round 1's fixes call it."""
+    """A smoke run's cap on the households it reads, as its option sets it.
+
+    The per-stage cost model (tracker task 2.6 · 1) leaves such a run out:
+    its figures are not a full build's, and no fraction says how much
+    smaller it is.
+
+    Attributes:
+        option: The option that set the cap, such as ``--max-households``.
+        households: The value it was given. The plan records the value as
+            given, so it never stops a build; the command checks it.
+    """
 
     option: str
     households: int
+
+    def __post_init__(self) -> None:
+        households = self.households
+        if isinstance(households, bool) or not isinstance(households, int):
+            raise ValueError(
+                f"A household limit is a whole number, not {households!r}."
+            )
 
     def record(self) -> dict[str, object]:
         return {"option": self.option, "households": self.households}
@@ -211,6 +231,8 @@ def resource_plan(
             written H5.
         sample: The sample a run on part of its households built on; a
             full-size run records none.
+        household_limit: The cap a smoke run put on the households it read;
+            a run without one records none.
     """
     environment = os.environ if environment is None else environment
     plan: dict[str, object] = {
@@ -253,6 +275,8 @@ def resource_plan(
         plan["post_export_workers"] = dict(post_export_workers)
     if sample is not None:
         plan["sample"] = sample.record()
+    if household_limit is not None:
+        plan["household_limit"] = household_limit.record()
     return plan
 
 
