@@ -495,11 +495,16 @@ def _process_running(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    status = Path(f"/proc/{pid}/stat")
-    if status.exists():
-        # An exited process its new parent has not reaped yet is a zombie.
-        return status.read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    return True
+    if not Path("/proc").is_dir():
+        # Without /proc (macOS, for example) the signal check is the only one.
+        return True
+    try:
+        stat_fields = Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        # The process exited and was reaped after the signal check.
+        return False
+    # An exited process its new parent has not reaped yet is a zombie.
+    return stat_fields.rsplit(")", 1)[1].split()[0] != "Z"
 
 
 def _fake_proc_for_a_reaped_process(
