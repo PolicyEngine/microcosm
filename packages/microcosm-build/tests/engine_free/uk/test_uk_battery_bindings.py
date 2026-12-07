@@ -1386,7 +1386,13 @@ class TestExclusionDiscipline:
             parity=_parity(),
             fit_records=(FitWeightRecord("spi_qrf", "importance"),),
             clock=date(2027, 3, 1),
-            extra_artifacts={"reviewed_input_mass_exclusions": lapsed},
+            # The degenerate register's first entry to lapse is the national
+            # line's household.source_year (2027-02-15; scoped to that line for
+            # the pooled local line, microcosm#1765), so the run declares it.
+            extra_artifacts={
+                "reviewed_input_mass_exclusions": lapsed,
+                "release_line": "national",
+            },
         )
         failed = {o.entry.id for o in battery.outcomes if o.status is GateStatus.FAILED}
         assert {

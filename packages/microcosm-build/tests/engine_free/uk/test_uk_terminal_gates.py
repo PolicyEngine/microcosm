@@ -1422,11 +1422,16 @@ def test_committed_degenerate_register_is_the_policy_of_record() -> None:
     record = register["household.source_year"]
     assert record.adjudication == (
         "microcosm#630; expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 "
-        "for review in January 2027"
+        "for review in January 2027; scoped to the national line on 2026-12-07 "
+        "by juaristi22 for microcosm#1765, whose local line pools three FRS "
+        "vintages, so the column is per-row identity there as in the US"
     )
     assert record.approved_by == "juaristi22"
     assert record.approved_on == "2026-08-10"
     assert record.expires_on == "2027-02-15"
+    # The national line reads one FRS vintage; the pooled local line reads
+    # three, where the column carries signal (microcosm#1765).
+    assert record.release_lines == ("national",)
     assert record.reason.strip()
     routed_share = register["person.tax_free_childcare_spend_routed_share"]
     assert routed_share.adjudication == "microcosm#834"
