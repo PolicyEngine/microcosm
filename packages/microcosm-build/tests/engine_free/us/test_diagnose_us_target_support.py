@@ -606,6 +606,38 @@ def test__given_rows_layout_missing_a_dataset__then_refuses(tmp_path, dataset) -
         _diagnose(module, paths, [TARGET_NAME])
 
 
+def _store_names_as_integers(checkpoint: h5py.File) -> None:
+    del checkpoint["rows/names"]
+    checkpoint["rows"].create_dataset("names", data=np.asarray([1], dtype=np.int64))
+
+
+def _store_values_as_text(checkpoint: h5py.File) -> None:
+    count = len(checkpoint["rows/data"])
+    del checkpoint["rows/data"]
+    checkpoint["rows"].create_dataset(
+        "data",
+        data=np.asarray(["many"] * count, dtype=object),
+        dtype=h5py.string_dtype(),
+    )
+
+
+@pytest.mark.parametrize(
+    "alter",
+    [_store_names_as_integers, _store_values_as_text],
+    ids=["names stored as integers", "values stored as text"],
+)
+def test__given_rows_layout_with_unreadable_datasets__then_refuses(
+    tmp_path, alter
+) -> None:
+    module = _load_tool_module()
+    paths = _write_fixture(tmp_path, layout="rows")
+    with h5py.File(paths["checkpoint"], "r+") as checkpoint:
+        alter(checkpoint)
+
+    with pytest.raises(module.TargetSupportError, match="cannot be read"):
+        _diagnose(module, paths, [TARGET_NAME])
+
+
 def test_the_tool_loads_without_the_us_runtime_package() -> None:
     """Importing ``microcosm.build.us_runtime`` builds the policyengine-us
     tax-benefit system wherever the engine is installed, so the tool reads

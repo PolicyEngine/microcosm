@@ -1,6 +1,8 @@
 """Tests split from packages/microcosm-build/tests/test_us_batched_target_materialization.py."""
 
 # ruff: noqa: F403, F405
+import dataclasses
+
 from test_support.microcosm_build.us_batched_target_materialization import *
 
 
@@ -915,45 +917,94 @@ def test_target_cache_file_this_schema_cannot_have_written_is_refused(
         _load_through_cache(builder, frame, path, identity, "b" * 40)
 
 
-def test_target_cache_hit_refuses_a_filter_it_holds_only_as_a_row(
-    monkeypatch, tmp_path
-) -> None:
-    """A target whose filter is a column target compilation writes is kept
-    on a miss, whose target frame has that column. A hit's frame has only the
-    staged columns, and the file holds the filter's values only as a row, so
-    calibration could not apply the filter: the hit refuses the target
-    instead of calibrating without it."""
+def _with_staged_agi_amount(frame):
+    """``frame`` with a staged household column named like a column target
+    compilation writes (``agi_amount``), which a miss's target frame
+    replaces with the computed values."""
 
-    import dataclasses
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["household"] = tables["household"].assign(
+        agi_amount=np.asarray([1.0, 0.0, 1.0, 0.0, 1.0])
+    )
+    return Frame(tables, frame.schema, {"household": frame.weights_for("household")})
+
+
+_FILTERED_BY_A_WRITTEN_COLUMN = dataclasses.replace(
+    _spec("household_input_of_agi_filers", "fixture", measure="household_input"),
+    filter="agi_amount",
+)
+
+
+def _load_filtered_targets_through_cache(builder, frame, path, identity, commit):
+    return builder._load_or_materialize_target_frame(
+        frame,
+        (*_TARGETS, _FILTERED_BY_A_WRITTEN_COLUMN),
+        target_frame_checkpoint_path=path,
+        target_frame_checkpoint_identity=identity,
+        target_frame_checkpoint_build_commit=commit,
+        maximum_microsim_batch_size=2,
+    )
+
+
+@pytest.mark.parametrize(
+    "staged_frame",
+    [_nested_frame, lambda: _with_staged_agi_amount(_nested_frame())],
+    ids=["filter not staged", "filter staged under the same name"],
+)
+def test_target_cache_is_not_written_for_a_filter_that_is_a_stored_row(
+    monkeypatch, tmp_path, staged_frame
+) -> None:
+    """Calibration filters by the target frame's column. A miss's target
+    frame holds a filter that target compilation writes, so the miss keeps
+    the target; but the file would hold that column only as a row, and a
+    hit's frame has at most the staged column of that name. The miss writes
+    no file and records why."""
 
     builder = _load_builder_module()
-    frame = _nested_frame()
     _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
-    filtered = dataclasses.replace(
-        _spec("household_input_of_agi_filers", "fixture", measure="household_input"),
-        filter="agi_amount",
-    )
-    identity = _cache_identity(builder)
     path = tmp_path / "target_frame_checkpoint.h5"
 
-    def load(commit):
-        return builder._load_or_materialize_target_frame(
-            frame,
-            (*_TARGETS, filtered),
-            target_frame_checkpoint_path=path,
-            target_frame_checkpoint_identity=identity,
-            target_frame_checkpoint_build_commit=commit,
-            maximum_microsim_batch_size=2,
-        )
+    _, rows, registry, compilation = _load_filtered_targets_through_cache(
+        builder, staged_frame(), path, _cache_identity(builder), "a" * 40
+    )
 
-    _, _, miss_registry, miss = load("a" * 40)
+    assert "agi_amount" in rows
+    assert _FILTERED_BY_A_WRITTEN_COLUMN.name in [spec.name for spec in registry.specs]
+    assert compilation["target_frame_checkpoint"] == {
+        "enabled": True,
+        "status": "not_written",
+        "path": str(path),
+        "targets_filtered_by_stored_rows": [
+            "household_input_of_agi_filers (filter 'agi_amount')"
+        ],
+    }
+    assert not path.exists()
 
-    assert miss["target_frame_checkpoint"]["status"] == "miss_written"
-    assert filtered.name in [spec.name for spec in miss_registry.specs]
+
+@pytest.mark.parametrize(
+    "staged_frame",
+    [_nested_frame, lambda: _with_staged_agi_amount(_nested_frame())],
+    ids=["filter not staged", "filter staged under the same name"],
+)
+def test_target_cache_hit_refuses_a_filter_that_is_a_stored_row(
+    monkeypatch, tmp_path, staged_frame
+) -> None:
+    """A file holding the rows of these inputs cannot serve a target whose
+    filter is one of its rows, whether or not the staged frame has a column
+    of that name: the hit refuses it instead of filtering by another
+    column's values or none."""
+
+    builder = _load_builder_module()
+    frame = staged_frame()
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    identity = _cache_identity(builder)
+    path = tmp_path / "target_frame_checkpoint.h5"
+    _load_through_cache(builder, frame, path, identity, "a" * 40)
+
     with pytest.raises(
         RuntimeError, match="household_input_of_agi_filers.*'agi_amount'"
     ):
-        load("b" * 40)
+        _load_filtered_targets_through_cache(builder, frame, path, identity, "b" * 40)
 
 
 def test_population_aggregate_scan_follows_helpers_and_cross_record_markers(

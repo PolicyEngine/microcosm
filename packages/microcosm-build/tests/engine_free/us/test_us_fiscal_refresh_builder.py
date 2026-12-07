@@ -1107,11 +1107,11 @@ def test__given_target_frame_checkpoint__then_builder_round_trips_rows(
     rows = _checkpoint_rows(
         _mock_target_frame(small_frame), ("mock_measure", "mock_filter")
     )
+    # No filter: a hit refuses a target whose filter is a stored row.
     target = TargetSpec(
         name="mock.measure",
         entity="household",
         measure="mock_measure",
-        filter="mock_filter",
         value=1500.0,
         source="Mock source",
     )
