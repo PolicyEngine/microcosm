@@ -12,9 +12,10 @@ every cell:
 
 D against A binds. It evaluates each pre-registered condition
 (tier2-step3b-preregistration.md) and reports the band VAT error and implied
-rate by band, ``presolve_band_section`` (liability and turnover by HMRC band
-and SIC section on base weights, with the solve's own registration
-propensity), block turnover, the O sensitivity run (cell D, seed 42, O pro
+rate by band, ``presolve_band_section`` (liability and registered turnover by HMRC
+band and SIC section on base weights; turnover uses the solve's own
+registration propensity, and each band's liability is scaled to the
+solver's pre-solve total), block turnover, the O sensitivity run (cell D, seed 42, O pro
 rata) and step 3's D beside 3b's. It reuses step 3's tool for the rules
 double and the earlier scores.
 
@@ -109,15 +110,29 @@ def _presolve_band_section(firms: pd.DataFrame, threshold: float) -> pd.DataFram
         {
             "band": np.array(HMRC_BAND_COLUMNS, dtype=object)[band_idx],
             "section": uk_firm_sic_sections(firms["sic_code"]),
-            "liability_m": firms["vat_liability_k"].to_numpy(np.float64)
-            * propensity
-            * base
-            / 1e3,
+            # vat_liability_k is already zero for unregistered rows, so the
+            # registered draw stands in for liability x propensity; render
+            # scales each band to the solver's exact pre-solve total.
+            "liability_m": firms["vat_liability_k"].to_numpy(np.float64) * base / 1e3,
             "turnover_m": turnover * propensity * base / 1e3,
         }
     )
     frame = frame[frame["band"].isin(VAT_LIABILITY_BANDS_CALIBRATED)]
     return frame.groupby(["band", "section"])[["liability_m", "turnover_m"]].sum()
+
+
+def _scaled_presolve(result: dict) -> pd.DataFrame:
+    """``presolve_band_section`` with each band's liability scaled to the
+    solver's exact pre-solve band total (``band_initial_m``)."""
+
+    table = result["presolve_band_section"].copy()
+    totals = table["liability_m"].groupby(level="band").sum()
+    for band in totals.index:
+        exact = result["band_initial_m"][f"hmrc_vat_liability/{band}"]
+        rows = table.index.get_level_values("band") == band
+        if totals[band]:
+            table.loc[rows, "liability_m"] *= exact / totals[band]
+    return table
 
 
 def _run(
@@ -478,10 +493,16 @@ def render(
         "The S3 floors are step 3's cell-A scores, with O netted in; with O out, cell A "
         "itself misses them, so the paired D - A is reported beside them.",
         "",
+        "Deviations from the pre-registration: P2's one-target half is checked at "
+        "test size, not on the fit frame; T2's unpinned total includes rows in no "
+        "block (about £5bn); the S3 floors are applied unrounded (0.4197 / 0.4154 / "
+        "0.3974); S7 compares rounded values.",
+        "",
         "## Pre-registered conditions",
         "",
-        "- **R1 default build bit-identical: held.** `test_the_default_build_never_touches_the_targets` "
-        "and the paper-parity and build tests.",
+        "- **R1 default build bit-identical: held.** By construction (both flags off "
+        "skip every 3b path; `test_the_default_build_never_touches_the_targets`), "
+        "plus the existing paper-parity and build tests.",
         "- **R3 block targets need the tail: held.** `test_block_targets_need_the_tail`.",
     ]
     held_all = True
@@ -541,13 +562,15 @@ def render(
         "",
         "Net VAT / registered turnover by band: what the O-out targets need on the "
         "BPE-anchored frame (target / D's pre-solve registered turnover), the mix (D) "
-        "and the paper rule (C).",
+        "and the paper rule (C). Band net VAT is the solver's exact pre-solve "
+        "estimate; registered turnover is base weight x registration propensity. "
+        "Post hoc: these tables were added after the results.",
         "",
         "| Band | Targets need | Mix (D) | Paper rule (C) |",
         "|---|---|---|---|",
     ]
-    d_pre = by[(first, "D")]["presolve_band_section"].groupby(level="band").sum()
-    c_pre = by[(first, "C")]["presolve_band_section"].groupby(level="band").sum()
+    d_pre = _scaled_presolve(by[(first, "D")]).groupby(level="band").sum()
+    c_pre = _scaled_presolve(by[(first, "C")]).groupby(level="band").sum()
     for band in VAT_LIABILITY_BANDS_CALIBRATED:
         need = by[(first, "D")]["band_target_m"][f"hmrc_vat_liability/{band}"]
         lines.append(
@@ -556,12 +579,15 @@ def render(
             f"{c_pre.loc[band, 'liability_m'] / c_pre.loc[band, 'turnover_m']:.1%} |"
         )
     hmrc_m = hmrc
-    d_sec = by[(first, "D")]["presolve_band_section"].groupby(level="section").sum()
-    c_sec = by[(first, "C")]["presolve_band_section"].groupby(level="section").sum()
+    d_sec = _scaled_presolve(by[(first, "D")]).groupby(level="section").sum()
+    c_sec = _scaled_presolve(by[(first, "C")]).groupby(level="section").sum()
     lines += [
         "",
         "By section (single-section blocks): HMRC sector liability (held out) / BPE "
-        "block target turnover, against the rules' pre-solve rates over the six bands.",
+        "block target turnover (all registered turnover), against the rules' "
+        "pre-solve rates over the six calibrated bands only. The split within each "
+        "band is the registered draw's, scaled to the solver's exact band total, so "
+        "the section rates are approximate.",
         "",
         "| Section | HMRC / BPE | Mix (D) | Paper rule (C) |",
         "|---|---|---|---|",
@@ -621,19 +647,38 @@ def render(
         )
         + ".",
         "",
-        f"## presolve_band_section (seed {first}): base-weighted net VAT by band x section, £bn (report only)",
+        f"## presolve_band_section (seed {first}): base-weighted net VAT by band x section, £bn (report only; each band scaled to the solver's pre-solve total)",
+        "",
+        "The check line compares the unscaled table with the solver's pre-solve band "
+        "totals. Results saved before the fix applied registration propensity twice "
+        "to net VAT, so their ratios sit at or below 1. Band totals and band rates "
+        "are unaffected; on results saved before the fix, the section split within "
+        "a band is exact only where propensity is constant within the band.",
         "",
     ]
     for cell in "AD":
         table = (
-            by[(first, cell)]["presolve_band_section"]["liability_m"]
+            _scaled_presolve(by[(first, cell)])["liability_m"]
             .unstack("band")
             .reindex(columns=list(VAT_LIABILITY_BANDS_CALIBRATED))
             .fillna(0.0)
             / 1e3
         )
-        rates = by[(first, cell)]["presolve_band_section"].groupby(level="band").sum()
+        rates = _scaled_presolve(by[(first, cell)]).groupby(level="band").sum()
+        raw = (
+            by[(first, cell)]["presolve_band_section"]["liability_m"]
+            .groupby(level="band")
+            .sum()
+        )
         lines += [
+            f"Cell {cell}; check, unscaled band sum / solver pre-solve band total: "
+            + ", ".join(
+                f"{b} {raw[b] / by[(first, cell)]['band_initial_m'][f'hmrc_vat_liability/{b}']:.3f}"
+                for b in VAT_LIABILITY_BANDS_CALIBRATED
+                if b in raw.index
+            )
+            + ".",
+            "",
             f"Cell {cell}; implied pre-solve rate by band: "
             + ", ".join(
                 f"{b} {rates.loc[b, 'liability_m'] / rates.loc[b, 'turnover_m']:.2%}"
