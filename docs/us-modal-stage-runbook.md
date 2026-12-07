@@ -565,7 +565,8 @@ lists, which do not include these two.
   `24GiB`. A bare number above 1, and a budget above total memory, are refused.
   Today it sizes the post-export scoring pool (`plan_post_export_workers`) and
   the ACS local-area release's materialize pool
-  (`plan_local_materialize_workers`); task 2.6 · 2's planner will read it for
+  (`plan_local_materialize_workers`) and SSI and Medicaid take-up runs
+  (`plan_local_take_up_workers`); task 2.6 · 2's planner will read it for
   every stage.
 - `--max-cores N`: the most threads any library may use, and the most cores the
   post-export and local-area materialize pools' formulas plan for (N − 1

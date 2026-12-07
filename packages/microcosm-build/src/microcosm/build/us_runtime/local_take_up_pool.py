@@ -43,6 +43,8 @@ from microcosm.build.us_runtime.local_materialize_pool import (
 )
 from microcosm.build.us_runtime.post_export_pool import (
     PARENT_PEAK_BYTES,
+    SMALL_BATCH_HOUSEHOLDS,
+    SMALL_BATCH_WORKER_PEAK_BYTES,
     UNITS_PER_WORKER,
     WORKER_PEAK_BYTES,
 )
@@ -89,9 +91,17 @@ LARGE_BATCH_WORKER_PEAK_BYTES = 16 * _GIB
 
 
 def take_up_worker_peak_bytes(batch_size: int | None) -> int:
-    """Placeholder until the change (tracker task 2.5 · 2): materialize's figure."""
+    """One worker's planned peak for engine runs of up to ``batch_size``
+    households: 6 GiB up to 2,000, 8 GiB up to 5,000 (the figures pooled
+    post-export scoring and materialize's chunks plan with), and 16 GiB for
+    more, for one run of every household (``0``) and for a size not known
+    (``None``)."""
 
-    return WORKER_PEAK_BYTES
+    if batch_size is not None and 0 < int(batch_size) <= SMALL_BATCH_HOUSEHOLDS:
+        return SMALL_BATCH_WORKER_PEAK_BYTES
+    if batch_size is not None and 0 < int(batch_size) <= LARGE_BATCH_HOUSEHOLDS:
+        return WORKER_PEAK_BYTES
+    return LARGE_BATCH_WORKER_PEAK_BYTES
 
 
 def _gib(count: int | float) -> str:
@@ -228,21 +238,69 @@ def plan_local_take_up_workers(
     parent_footprint_bytes: int | None,
     batch_size: int | None,
 ) -> LocalTakeUpWorkerPlan:
-    """Placeholder until the change (tracker task 2.5 · 2): one worker at
-    materialize's figures."""
+    """Choose one take-up engine run's workers and limits.
 
+    ``materialize_plan`` is the stage's plan for its chunks
+    (:func:`~microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`):
+    its ``serial`` runs these batches in this process too, and a count the
+    operator gave is used as it is. With the formula, W is one worker's
+    planned peak for engine runs of ``batch_size`` households
+    (:func:`take_up_worker_peak_bytes`) and P this process's footprint
+    (materialize's 6 GiB where it cannot be read):
+
+    - workers: ``min(cores - 1, floor((budget - P) / W))``, at least one;
+    - no room for one worker (``budget - P < W``): the batches run in this
+      process, as a serial run does;
+    - each worker is capped at ``max(W, (budget - P) / workers)`` of memory
+      footprint and replaced after two batches.
+    """
+
+    budget = materialize_plan.budget
+    memory_budget = int(budget.memory_budget_bytes)
+    per_worker = take_up_worker_peak_bytes(batch_size)
+    parent_planned = (
+        PARENT_PEAK_BYTES
+        if parent_footprint_bytes is None
+        else int(parent_footprint_bytes)
+    )
+    room = memory_budget - parent_planned
+
+    def serial(reason: str) -> LocalTakeUpWorkerPlan:
+        return LocalTakeUpWorkerPlan(
+            serial=True,
+            workers=None,
+            chosen_by=materialize_plan.chosen_by,
+            serial_reason=reason,
+            memory_budget_bytes=memory_budget,
+            parent_footprint_bytes=parent_footprint_bytes,
+            parent_planned_bytes=parent_planned,
+            memory_cap_bytes=None,
+            max_units_per_worker=None,
+            batch_size=batch_size,
+            worker_peak_bytes=per_worker,
+        )
+
+    if materialize_plan.serial or materialize_plan.workers is None:
+        return serial("setting")
+    if materialize_plan.chosen_by == "formula":
+        memory_term = room // per_worker
+        if memory_term < 1:
+            return serial("no_room")
+        workers = min(max(1, budget.cores - 1), memory_term)
+    else:
+        workers = materialize_plan.workers
     return LocalTakeUpWorkerPlan(
         serial=False,
-        workers=1,
-        chosen_by="formula",
+        workers=workers,
+        chosen_by=materialize_plan.chosen_by,
         serial_reason=None,
-        memory_budget_bytes=int(materialize_plan.budget.memory_budget_bytes),
+        memory_budget_bytes=memory_budget,
         parent_footprint_bytes=parent_footprint_bytes,
-        parent_planned_bytes=PARENT_PEAK_BYTES,
-        memory_cap_bytes=WORKER_PEAK_BYTES,
+        parent_planned_bytes=parent_planned,
+        memory_cap_bytes=max(per_worker, room // workers),
         max_units_per_worker=UNITS_PER_WORKER,
         batch_size=batch_size,
-        worker_peak_bytes=WORKER_PEAK_BYTES,
+        worker_peak_bytes=per_worker,
     )
 
 

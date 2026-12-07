@@ -5469,6 +5469,46 @@ def _person_state_fips(frame: Frame) -> np.ndarray:
     return np.asarray(_state_fips_text(frame.broadcast("state_fips").to_numpy()))
 
 
+def _medicaid_batch_eligibility(
+    batch_frame: Frame,
+    *,
+    refuse_population_aggregates: bool,
+    batch: int,
+    batches: int,
+) -> np.ndarray:
+    """One household batch's person-level ``is_medicaid_eligible``.
+
+    Builds one engine over ``batch_frame``, checks it for population-aggregate
+    variables (``checked_batch_engine``) and returns the batch's persons'
+    eligibility in the batch's person order. ``batch`` (from 1) and
+    ``batches`` name the batch in a refusal. The batch loop of
+    :func:`_medicaid_person_eligibility` calls it, and so does a worker of the
+    local-area build's take-up step (tracker task 2.5 · 2), so both compute a
+    batch the same way.
+    """
+    from policyengine_us import Microsimulation
+
+    batch_simulation = Microsimulation(
+        dataset=_dataset_from_frame(
+            batch_frame,
+            assert_no_formula_owned_columns=False,
+            period_only=True,
+        )
+    )
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_MEDICAID_ELIGIBILITY_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        return (
+            _calculate_array(batch_simulation, "is_medicaid_eligible", map_to="person")
+            > 0
+        )
+
+
 def _medicaid_person_eligibility(
     frame: Frame,
     *,
@@ -5476,10 +5516,13 @@ def _medicaid_person_eligibility(
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
 ) -> np.ndarray:
-    """Engine-computed person-level ``is_medicaid_eligible``, batched like ACA."""
+    """Engine-computed person-level ``is_medicaid_eligible``, batched like ACA.
+
+    Each household batch runs :func:`_medicaid_batch_eligibility`; its values
+    are placed by person id.
+    """
     if simulation is not None:
         return _calculate_array(simulation, "is_medicaid_eligible", map_to="person") > 0
-    from policyengine_us import Microsimulation
 
     person_ids = frame.table("person")["person_id"].to_numpy()
     eligibility = np.zeros(len(person_ids), dtype=bool)
@@ -5509,27 +5552,12 @@ def _medicaid_person_eligibility(
                 if full_batch
                 else select_households_by_position(frame, household_positions)
             )
-            batch_simulation = Microsimulation(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
+            batch_eligible = _medicaid_batch_eligibility(
+                batch_frame,
                 refuse_population_aggregates=plan.refuse_population_aggregates,
                 batch=batch,
                 batches=len(batches),
-                work=_MEDICAID_ELIGIBILITY_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_eligible = (
-                    _calculate_array(
-                        batch_simulation, "is_medicaid_eligible", map_to="person"
-                    )
-                    > 0
-                )
+            )
             positions = person_positions.reindex(
                 batch_frame.table("person")["person_id"].to_numpy()
             ).to_numpy()
@@ -5539,10 +5567,66 @@ def _medicaid_person_eligibility(
                     "present in the full person table."
                 )
             eligibility[positions.astype(np.int64)] = batch_eligible
-            del batch_frame, batch_simulation
+            del batch_frame
         collect_batch_garbage()
     collect_pass_garbage()
     return eligibility
+
+
+def _ssi_uncapped_values(simulation) -> np.ndarray:
+    """December 2024 person-level ``uncapped_ssi`` from one engine; refuses
+    nonfinite values."""
+
+    values = np.asarray(
+        simulation.calculate(
+            "uncapped_ssi",
+            period=f"{PERIOD}-12",
+            map_to="person",
+        ),
+        dtype=np.float64,
+    )
+    if not np.isfinite(values).all():
+        raise RuntimeError(
+            "SSI take-up materialization produced nonfinite uncapped_ssi values."
+        )
+    return values
+
+
+def _ssi_batch_uncapped_amount(
+    batch_frame: Frame,
+    *,
+    refuse_population_aggregates: bool,
+    batch: int,
+    batches: int,
+) -> np.ndarray:
+    """One household batch's December person-level ``uncapped_ssi``.
+
+    Builds one engine over ``batch_frame``, checks it for population-aggregate
+    variables (``checked_batch_engine``) and returns the batch's persons'
+    amounts in the batch's person order. ``batch`` (from 1) and ``batches``
+    name the batch in a refusal. The batch loop of
+    :func:`_ssi_person_uncapped_amount` calls it, and so does a worker of the
+    local-area build's take-up step (tracker task 2.5 · 2), so both compute a
+    batch the same way.
+    """
+    from policyengine_us import Microsimulation
+
+    batch_simulation = Microsimulation(
+        dataset=_dataset_from_frame(
+            batch_frame,
+            assert_no_formula_owned_columns=False,
+            period_only=True,
+        )
+    )
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_DECEMBER_SSI_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        return _ssi_uncapped_values(batch_simulation)
 
 
 def _ssi_person_uncapped_amount(
@@ -5557,29 +5641,12 @@ def _ssi_person_uncapped_amount(
     SSA's age-band recipient counts are December 2024 point-in-time stocks.
     ``uncapped_ssi > 0`` is the PolicyEngine-US 2.2.1 current-benefit
     candidate mask and does not depend on the take-up input being assigned.
+    Each household batch runs :func:`_ssi_batch_uncapped_amount`; its values
+    are placed by person id.
     """
 
-    period = f"{PERIOD}-12"
-
-    def calculate(active_simulation) -> np.ndarray:
-        values = np.asarray(
-            active_simulation.calculate(
-                "uncapped_ssi",
-                period=period,
-                map_to="person",
-            ),
-            dtype=np.float64,
-        )
-        if not np.isfinite(values).all():
-            raise RuntimeError(
-                "SSI take-up materialization produced nonfinite uncapped_ssi values."
-            )
-        return values
-
     if simulation is not None:
-        return calculate(simulation)
-
-    from policyengine_us import Microsimulation
+        return _ssi_uncapped_values(simulation)
 
     person_ids = frame.table("person")["person_id"].to_numpy()
     uncapped = np.zeros(len(person_ids), dtype=np.float64)
@@ -5609,22 +5676,12 @@ def _ssi_person_uncapped_amount(
                 if full_batch
                 else select_households_by_position(frame, household_positions)
             )
-            batch_simulation = Microsimulation(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
+            batch_uncapped = _ssi_batch_uncapped_amount(
+                batch_frame,
                 refuse_population_aggregates=plan.refuse_population_aggregates,
                 batch=batch,
                 batches=len(batches),
-                work=_DECEMBER_SSI_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_uncapped = calculate(batch_simulation)
+            )
             positions = person_positions.reindex(
                 batch_frame.table("person")["person_id"].to_numpy()
             ).to_numpy()
@@ -5634,7 +5691,7 @@ def _ssi_person_uncapped_amount(
                     "in the full person table."
                 )
             uncapped[positions.astype(np.int64)] = batch_uncapped
-            del batch_frame, batch_simulation
+            del batch_frame
         collect_batch_garbage()
     collect_pass_garbage()
     return uncapped

@@ -593,6 +593,53 @@ is `serial` (tracker task 2.5 · 1):
   pooled run it leaves out the workers, whose footprints are in
   `chunk_stats` and the pool's report.
 
+### SSI and Medicaid take-up runs in the worker pool
+
+Before the chunks, materialize assigns SSI and Medicaid take-up to the ACS
+persons (microcosm#1022). That step runs policyengine-us four times, one run
+after another: December `uncapped_ssi` and `is_medicaid_eligible` over the
+donor households, then over the ACS households, the Medicaid run with the SSI
+take-up the step has just assigned. Each run computes its households in
+batches of up to `--hh-chunk` households. Unless
+`MICROCOSM_LOCAL_MATERIALIZE_WORKERS` is `serial`, each run's batches run in
+worker processes of the shared pool (tracker task 2.5 · 2):
+
+- **Batch files.** The materialize process prepares each view as a serial run
+  does (the input projection and the reviewed-null fill), then writes each
+  household batch to its own file in
+  `<checkpoint>/ssi_medicaid_take_up_batches/`, with its SHA-256. Each view is
+  written once: the Medicaid run reuses the files its view's SSI run wrote,
+  and each of its jobs carries the batch's SSI take-up cells as the view holds
+  them when the Medicaid run starts. The files are removed when the step ends,
+  also when it fails, and the step first removes files an earlier run left.
+- **Workers.** Each worker loads policyengine-us and the release tools itself
+  (refusing a local-area release tool whose bytes differ), reads only its
+  batches' files (refusing changed bytes), and runs the national release
+  tool's per-batch function, `_ssi_batch_uncapped_amount` or
+  `_medicaid_batch_eligibility`, which the tool's own batch loops call too.
+  The materialize process places each batch's values by person, as the batch
+  loop does, so `acs_local_ssi_medicaid_take_up.npz`, `assigned_sha256` and
+  the take-up columns are the serial step's, byte for byte.
+- **How many workers** (`plan_local_take_up_workers` in
+  `microcosm.build.us_runtime.local_take_up_pool`), planned when each run's
+  pool starts. A number of workers set in `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`
+  is used as given. Otherwise min(cores − 1, ⌊(budget − P) ÷ W⌋) workers run,
+  where P is the materialize process's memory footprint at that moment
+  (which holds the staging frame and the view) and W one worker's planned
+  peak: 6 GiB for `--hh-chunk` of 2,000 or fewer, 8 GiB up to 5,000 and 16 GiB
+  above (Anthony, 7 December 2026). The 16 GiB is a planning figure, not a
+  measurement: no run has measured one worker at the default 40,000
+  households. Where the budget leaves no room for one worker beside the
+  materialize process, the run's batches run in that process, as a serial
+  run does. Each worker is capped at max(W, (budget − P) ÷ workers) and
+  replaced after 2 batches.
+- **Records.** Each run prints its plan. The receipt's `engine_prepass`
+  (`run_identity.json` → `acs_local_ssi_medicaid_take_up`) records, under
+  `engine_runs`, each run's plan, its batch count, whether it wrote or reused
+  the batch files, the pool's report and each batch's worker process and
+  footprint when the batch ended: run metadata, from which a full-size run
+  measures W.
+
 ## Where the chosen mode is recorded
 
 - `materialize_rss.json` in the checkpoint directory (`soi_mode`), written by

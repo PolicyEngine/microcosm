@@ -222,6 +222,7 @@ from microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up import (
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_ISSUE,
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_METHOD,
+    ACS_LOCAL_SSI_TAKE_UP_COLUMN,
     acs_local_ssi_medicaid_take_up_assignment,
     acs_local_ssi_medicaid_take_up_signal_gate,
     with_acs_local_ssi_medicaid_take_up,
@@ -281,6 +282,11 @@ from microcosm.build.us_runtime.hours_worked import (
 from microcosm.build.us_runtime.household_batches import (
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
+    automatic_gc_suspended,
+    collect_batch_garbage,
+    collect_pass_garbage,
+    household_batch_plan,
+    select_households_by_position,
 )
 from microcosm.build.us_runtime.medicare_take_up import (
     US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
@@ -3210,6 +3216,20 @@ def _recorded_take_up(identity: dict) -> dict:
     return receipt
 
 
+def _prepare_prepass_view(view, *, summary_path: Path) -> None:
+    """Give a pre-pass view materialize's own engine-pass contract, in place:
+    the input-schema projection (formula-owned columns dropped) and the
+    reviewed-null fill."""
+
+    formula_owned = _formula_owned_columns(view)
+    for entity in view.entities:
+        table = view.table(entity)
+        held = sorted(set(table.columns) & formula_owned)
+        if held:
+            table.drop(columns=held, inplace=True)
+    fill_reviewed_nulls(view, summary_path, period=PERIOD)
+
+
 def _acs_engine_values(
     view, *, variable: str, summary_path: Path, hh_chunk: int
 ) -> np.ndarray:
@@ -3229,19 +3249,9 @@ def _acs_engine_values(
 
     import build_us_fiscal_refresh_release as release_tool
 
-    helpers = {
-        "uncapped_ssi": release_tool._ssi_person_uncapped_amount,
-        "is_medicaid_eligible": release_tool._medicaid_person_eligibility,
-    }
-    helper = helpers[variable]
+    helper = getattr(release_tool, _TAKE_UP_ENGINE_FUNCTIONS[variable][0])
     started = time.time()
-    formula_owned = _formula_owned_columns(view)
-    for entity in view.entities:
-        table = view.table(entity)
-        held = sorted(set(table.columns) & formula_owned)
-        if held:
-            table.drop(columns=held, inplace=True)
-    fill_reviewed_nulls(view, summary_path, period=PERIOD)
+    _prepare_prepass_view(view, summary_path=summary_path)
     # The view holds the donor households or the ACS households, never the
     # whole population, so a population-aggregate variable (a sum or rank
     # over everyone in the engine) would cover only this view even when it
@@ -3260,6 +3270,415 @@ def _acs_engine_values(
         f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
     )
     return values
+
+
+#: The take-up step's engine runs, by the variable they compute: the national
+#: release tool's batch loop over a whole view, its per-batch function, the
+#: name of its pass in refusals, and the dtype of its values.
+_TAKE_UP_ENGINE_FUNCTIONS = {
+    "uncapped_ssi": (
+        "_ssi_person_uncapped_amount",
+        "_ssi_batch_uncapped_amount",
+        "_DECEMBER_SSI_PASS",
+        np.float64,
+    ),
+    "is_medicaid_eligible": (
+        "_medicaid_person_eligibility",
+        "_medicaid_batch_eligibility",
+        "_MEDICAID_ELIGIBILITY_PASS",
+        np.bool_,
+    ),
+}
+
+#: The directory in the checkpoint directory that holds the take-up step's
+#: batch files while its pooled runs read them.
+TAKE_UP_BATCH_DIRECTORY = "ssi_medicaid_take_up_batches"
+
+
+class _WrittenTakeUpView:
+    """What the take-up step's batch files were written from.
+
+    A later run reuses the files only for a view with the same persons,
+    households, columns and dtypes, divided into the same batches. Every
+    array is a copy, so it keeps no table of the view in memory. (A plain
+    class, not a dataclass: the tests load this tool by path without
+    registering it in ``sys.modules``, where ``dataclasses`` looks up
+    annotations.)
+    """
+
+    def __init__(
+        self,
+        *,
+        person_ids: np.ndarray,
+        household_ids: np.ndarray,
+        columns: dict[str, tuple[tuple[str, str], ...]],
+        batches: tuple[np.ndarray, ...],
+        batch_person_positions: tuple[np.ndarray, ...],
+    ) -> None:
+        self.person_ids = person_ids
+        self.household_ids = household_ids
+        self.columns = columns
+        self.batches = batches
+        self.batch_person_positions = batch_person_positions
+
+    @staticmethod
+    def columns_of(view) -> dict[str, tuple[tuple[str, str], ...]]:
+        return {
+            entity: tuple(
+                (str(column), str(dtype))
+                for column, dtype in view.table(entity).dtypes.items()
+            )
+            for entity in view.entities
+        }
+
+    def matches(self, view, batches) -> bool:
+        return (
+            np.array_equal(
+                self.person_ids, view.table("person")["person_id"].to_numpy()
+            )
+            and np.array_equal(
+                self.household_ids, view.table("household")["household_id"].to_numpy()
+            )
+            and self.columns == self.columns_of(view)
+            and len(self.batches) == len(batches)
+            and all(
+                np.array_equal(written, planned)
+                for written, planned in zip(self.batches, batches, strict=True)
+            )
+        )
+
+
+class _TakeUpEngineRuns:
+    """The engine runs of the SSI and Medicaid take-up step (tracker task 2.5 · 2).
+
+    ``values(view, variable=...)`` is what the step's two engine callables
+    call. Each call prepares the view in place, as a serial run does, and
+    computes ``variable`` for each of its persons:
+
+    - with no ``workers`` plan (as in tests of the step), the national release
+      tool's batch loop runs in this process (:func:`_acs_engine_values`);
+    - otherwise each run plans its own workers when it starts
+      (:func:`~microcosm.build.us_runtime.local_take_up_pool.plan_local_take_up_workers`,
+      from materialize's plan, this process's footprint at that moment and
+      ``hh_chunk``). A serial plan runs the batch loop here. A pooled plan
+      writes each household batch of the view to a file of its own in
+      ``batch_directory`` (``MaterializeChunkFiles``), unless the files of the
+      last view written hold the same view, divided the same way: the
+      Medicaid run reuses the files its view's SSI run wrote, and its jobs
+      carry each batch's SSI take-up cells as the view holds them now. The
+      batches run in the shared worker pool; their values are placed by
+      person, as the batch loop places them.
+
+    A context manager: entering it removes batch files an earlier run left in
+    ``batch_directory``, and leaving it removes this run's, also when the step
+    fails. ``records`` holds each run's plan, batches and pool report, as run
+    metadata.
+    """
+
+    def __init__(
+        self,
+        *,
+        summary_path: Path,
+        hh_chunk: int,
+        workers: LocalMaterializeWorkerPlan | None = None,
+        batch_directory: Path | None = None,
+        worker_setup: Callable[[ModuleType], None] | None = None,
+    ) -> None:
+        if workers is not None and not workers.serial and batch_directory is None:
+            raise ValueError(
+                "Pooled take-up engine runs need a batch_directory for their "
+                "batch files."
+            )
+        self._summary_path = summary_path
+        self._hh_chunk = hh_chunk
+        self._workers = workers
+        self._batch_directory = (
+            None if batch_directory is None else Path(batch_directory)
+        )
+        self._worker_setup = worker_setup
+        self._files: MaterializeChunkFiles | None = None
+        self._written: _WrittenTakeUpView | None = None
+        self.records: list[dict[str, object]] = []
+
+    def __enter__(self) -> _TakeUpEngineRuns:
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            remove_chunk_files,
+        )
+
+        if self._batch_directory is not None:
+            remove_chunk_files(self._batch_directory)
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._remove_files()
+
+    def _remove_files(self) -> None:
+        if self._files is not None:
+            self._files.remove()
+        self._files = None
+        self._written = None
+
+    def values(self, view, *, variable: str) -> np.ndarray:
+        """``variable`` for each of ``view``'s persons, in its person order."""
+
+        if self._workers is None:
+            return _acs_engine_values(
+                view,
+                variable=variable,
+                summary_path=self._summary_path,
+                hh_chunk=self._hh_chunk,
+            )
+        import build_us_fiscal_refresh_release as release_tool
+
+        from microcosm.build.us_runtime.local_take_up_pool import (
+            plan_local_take_up_workers,
+        )
+        from microcosm.build.worker_pool import process_memory_bytes
+
+        started = time.time()
+        loop_name, _batch_name, pass_name, _dtype = _TAKE_UP_ENGINE_FUNCTIONS[variable]
+        _prepare_prepass_view(view, summary_path=self._summary_path)
+        work = f"Engine pre-pass {variable}"
+        plan = plan_local_take_up_workers(
+            self._workers,
+            parent_footprint_bytes=process_memory_bytes(os.getpid()),
+            batch_size=self._hh_chunk,
+        )
+        log(plan.describe(work))
+        record: dict[str, object] = {
+            "variable": variable,
+            "households": int(view.n("household")),
+            "persons": int(view.n("person")),
+            "plan": plan.record(),
+        }
+        if plan.serial:
+            # The same calls as a run without a plan, after the same
+            # preparation (which leaves a prepared view as it is).
+            values = getattr(release_tool, loop_name)(
+                view,
+                maximum_microsim_batch_size=self._hh_chunk,
+                refuse_population_aggregates=True,
+            )
+            gc.collect()
+        else:
+            batch_plan = household_batch_plan(
+                view,
+                self._hh_chunk,
+                refuse_population_aggregates=True,
+                work=getattr(release_tool, pass_name),
+            )
+            values = self._values_in_pool(
+                view, variable, plan, batch_plan, work=work, record=record
+            )
+        record["wall_s"] = round(time.time() - started, 1)
+        self.records.append(record)
+        log(
+            f"{work}: {len(values):,} persons "
+            f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
+        )
+        return values
+
+    def _write_files(self, view, batches) -> None:
+        """Write each batch of ``view`` to its own file; remove the last view's."""
+
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            LocalMaterializeChunk,
+            MaterializeChunkFiles,
+        )
+
+        self._remove_files()
+        person_ids = view.table("person")["person_id"].to_numpy().copy()
+        household_ids = view.table("household")["household_id"].to_numpy().copy()
+        person_positions = pd.Series(
+            np.arange(len(person_ids), dtype=np.int64), index=person_ids
+        )
+        batch_person_positions: list[np.ndarray] = []
+
+        def chunks():
+            for batch_index, household_positions in enumerate(batches):
+                batch_frame = select_households_by_position(view, household_positions)
+                positions = person_positions.reindex(
+                    batch_frame.table("person")["person_id"].to_numpy()
+                ).to_numpy()
+                if np.isnan(positions).any():
+                    raise RuntimeError(
+                        "A take-up engine batch holds person_id values not "
+                        "present in its view's person table."
+                    )
+                batch_person_positions.append(positions.astype(np.int64))
+                yield LocalMaterializeChunk(
+                    chunk_index=batch_index,
+                    low=int(household_positions[0]),
+                    household_ids=household_ids[household_positions],
+                    frame=batch_frame,
+                )
+
+        self._files = MaterializeChunkFiles.write(self._batch_directory, chunks())
+        self._written = _WrittenTakeUpView(
+            person_ids=person_ids,
+            household_ids=household_ids,
+            columns=_WrittenTakeUpView.columns_of(view),
+            batches=tuple(np.array(batch, copy=True) for batch in batches),
+            batch_person_positions=tuple(batch_person_positions),
+        )
+        log(
+            f"take-up engine pre-pass: wrote {len(self._files)} batch file(s) of "
+            f"up to {self._hh_chunk:,} households to {self._batch_directory}"
+        )
+
+    def _values_in_pool(
+        self, view, variable, plan, batch_plan, *, work: str, record: dict
+    ) -> np.ndarray:
+        from microcosm.build.us_runtime.local_take_up_pool import (
+            LocalTakeUpBatch,
+            local_take_up_batch_values,
+            start_local_take_up_worker,
+        )
+        from microcosm.build.worker_pool import WorkerPool
+
+        batches = batch_plan.batches
+        reused = self._written is not None and self._written.matches(view, batches)
+        if not reused:
+            self._write_files(view, batches)
+        written = self._written
+        n_batches = len(batches)
+        jobs = []
+        person = view.table("person")
+        for batch_index in range(n_batches):
+            cells = None
+            if reused and ACS_LOCAL_SSI_TAKE_UP_COLUMN in person:
+                cells = person[ACS_LOCAL_SSI_TAKE_UP_COLUMN].array.take(
+                    written.batch_person_positions[batch_index]
+                )
+            jobs.append(
+                LocalTakeUpBatch(
+                    batch_index=batch_index, batches=n_batches, ssi_take_up=cells
+                )
+            )
+        del person
+        values = np.zeros(
+            len(written.person_ids), dtype=_TAKE_UP_ENGINE_FUNCTIONS[variable][3]
+        )
+        settings = plan.pool_settings(batches=n_batches)
+        batch_stats: list[dict[str, object]] = []
+        with WorkerPool(
+            settings,
+            unit_function=local_take_up_batch_values,
+            initializer=start_local_take_up_worker,
+            initargs=(
+                __name__,
+                str(Path(__file__).resolve()),
+                _LOCAL_TOOL_SHA256,
+                self._files.files,
+                variable,
+                batch_plan.refuse_population_aggregates,
+                self._worker_setup,
+            ),
+            describe_unit=lambda _position, job: (
+                f"{work} batch {job.batch_index + 1}/{n_batches}"
+            ),
+        ) as pool:
+            for result in pool.map(jobs):
+                positions = written.batch_person_positions[result.batch_index]
+                if not np.array_equal(
+                    result.person_ids, written.person_ids[positions]
+                ) or len(result.values) != len(positions):
+                    raise RuntimeError(
+                        f"{work} batch {result.batch_index + 1}/{n_batches} "
+                        "returned values for other persons than its view's."
+                    )
+                values[positions] = result.values
+                footprint = result.footprint_bytes
+                batch_stats.append(
+                    {
+                        "batch": result.batch_index + 1,
+                        "of": n_batches,
+                        "persons": len(positions),
+                        "wall_s": round(result.wall_seconds, 1),
+                        "worker_pid": result.worker_pid,
+                        "worker_footprint_gb": (
+                            None if footprint is None else round(footprint / 1e9, 2)
+                        ),
+                    }
+                )
+                del result
+            report = pool.report()
+        collect_pass_garbage()
+        record.update(
+            batches=n_batches,
+            batch_files="reused" if reused else "written",
+            pool_workers=settings.workers,
+            pool=dataclasses.asdict(report),
+            batch_stats=batch_stats,
+        )
+        return values
+
+
+class _TakeUpEngineWorker:
+    """A take-up pool worker's state: one run's batch files, the variable and
+    the refusal setting (``start_local_take_up_worker`` makes it)."""
+
+    def __init__(
+        self,
+        files: Sequence[tuple[str, str]],
+        variable: str,
+        refuse_population_aggregates: bool,
+        worker_setup: Callable[[ModuleType], None] | None,
+    ) -> None:
+        import build_us_fiscal_refresh_release as release_tool
+
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            MaterializeChunkFiles,
+        )
+
+        if worker_setup is not None:
+            worker_setup(release_tool)
+        self._release_tool = release_tool
+        self._batches = MaterializeChunkFiles(files)
+        self._function_name = _TAKE_UP_ENGINE_FUNCTIONS[variable][1]
+        self._refuse = refuse_population_aggregates
+
+    def values(self, job):
+        """Read batch ``job.batch_index``'s file, and only it, set the SSI
+        take-up cells the job carries, and compute the run's variable."""
+
+        from microcosm.build.us_runtime.local_take_up_pool import (
+            LocalTakeUpBatchResult,
+        )
+        from microcosm.build.worker_pool import process_memory_bytes
+
+        started = time.time()
+        function = getattr(self._release_tool, self._function_name)
+        with automatic_gc_suspended():
+            frame = self._batches[job.batch_index].frame
+            person = frame.table("person")
+            if job.ssi_take_up is not None:
+                if len(job.ssi_take_up) != len(person):
+                    raise RuntimeError(
+                        f"Take-up batch {job.batch_index + 1}/{job.batches} "
+                        f"carries {len(job.ssi_take_up)} SSI take-up cell(s) for "
+                        f"{len(person)} person(s)."
+                    )
+                person[ACS_LOCAL_SSI_TAKE_UP_COLUMN] = job.ssi_take_up
+            values = np.asarray(
+                function(
+                    frame,
+                    refuse_population_aggregates=self._refuse,
+                    batch=job.batch_index + 1,
+                    batches=job.batches,
+                )
+            )
+            person_ids = person["person_id"].to_numpy().copy()
+            del frame, person
+        collect_batch_garbage()
+        return LocalTakeUpBatchResult(
+            batch_index=job.batch_index,
+            person_ids=person_ids,
+            values=values,
+            wall_seconds=time.time() - started,
+            worker_pid=os.getpid(),
+            footprint_bytes=process_memory_bytes(os.getpid()),
+        )
 
 
 def _with_local_ssi_medicaid_take_up(
@@ -3281,39 +3700,48 @@ def _with_local_ssi_medicaid_take_up(
     materialization. The ACS targets are what the donor rows leave of the SSA
     and CMS counts on the pooled weights, measured with the same two engine
     passes over the donor households (microcosm#1060 review).
+
+    With ``workers``, materialize's plan, each engine run plans its own
+    workers and runs its batches in the shared worker pool, from batch files
+    in ``batch_directory`` (:class:`_TakeUpEngineRuns`); the receipt's
+    ``engine_prepass`` records each run's plan and pool as ``engine_runs``.
+    ``worker_setup``, a module-level function, is called in each pool worker
+    with the national release tool before its first batch; tests install a
+    stand-in engine with it.
     """
 
     started = time.time()
-    try:
-        frame, receipt = with_acs_local_ssi_medicaid_take_up(
-            frame,
-            seed=seed,
-            ssi_band_targets=targets["ssi_band_targets"],
-            medicaid_state_targets=targets["medicaid_state_targets"],
-            medicaid_substitutions=targets["medicaid_substitutions"],
-            uncapped_ssi=lambda view: _acs_engine_values(
-                view,
-                variable="uncapped_ssi",
-                summary_path=summary_path,
-                hh_chunk=hh_chunk,
-            ),
-            medicaid_eligibility=lambda view: _acs_engine_values(
-                view,
-                variable="is_medicaid_eligible",
-                summary_path=summary_path,
-                hh_chunk=hh_chunk,
-            ),
-        )
-    except ValueError as exc:
-        raise SystemExit(
-            "ACS local SSI/Medicaid take-up stage failed "
-            f"({ACS_LOCAL_SSI_MEDICAID_TAKE_UP_ISSUE}): {exc}"
-        ) from exc
+    with _TakeUpEngineRuns(
+        summary_path=summary_path,
+        hh_chunk=hh_chunk,
+        workers=workers,
+        batch_directory=batch_directory,
+        worker_setup=worker_setup,
+    ) as engine:
+        try:
+            frame, receipt = with_acs_local_ssi_medicaid_take_up(
+                frame,
+                seed=seed,
+                ssi_band_targets=targets["ssi_band_targets"],
+                medicaid_state_targets=targets["medicaid_state_targets"],
+                medicaid_substitutions=targets["medicaid_substitutions"],
+                uncapped_ssi=lambda view: engine.values(view, variable="uncapped_ssi"),
+                medicaid_eligibility=lambda view: engine.values(
+                    view, variable="is_medicaid_eligible"
+                ),
+            )
+        except ValueError as exc:
+            raise SystemExit(
+                "ACS local SSI/Medicaid take-up stage failed "
+                f"({ACS_LOCAL_SSI_MEDICAID_TAKE_UP_ISSUE}): {exc}"
+            ) from exc
     receipt["engine_prepass"].update(
         stage_wall_s=round(time.time() - started, 1),
         hh_chunk=hh_chunk,
         peak_rss_gb=round(rss(), 2),
     )
+    if workers is not None:
+        receipt["engine_prepass"]["engine_runs"] = engine.records
     gate = shadow_gate(
         "us_local_ssi_medicaid_take_up_materialize",
         lambda: acs_local_ssi_medicaid_take_up_signal_gate(frame, receipt=receipt),
@@ -3562,12 +3990,17 @@ def do_materialize(args) -> None:
     # engine pass materializes the Medicaid enrollment targets, and record the
     # assignment for the consumer export.
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    # Tracker task 2.5 · 2: its engine runs plan their pool workers from the
+    # same setting as the chunks, with this process's footprint and
+    # --hh-chunk.
     frame, ssi_medicaid = _with_local_ssi_medicaid_take_up(
         frame,
         seed=args.seed,
         targets=ssi_medicaid_targets,
         summary_path=summary_path,
         hh_chunk=args.hh_chunk,
+        workers=materialize_workers,
+        batch_directory=args.checkpoint_dir / TAKE_UP_BATCH_DIRECTORY,
     )
     del ssi_medicaid_targets
     ssi_medicaid["assignment_file"] = {
