@@ -307,6 +307,10 @@ def _build_assembler_inputs(
         "opt_out_reason": "test fixture deliberately disables staging",
     }
 
+    # Certification records the build record's digest, so the record is
+    # written first; the build's commit is the one the diagnostics name.
+    build_record_path = tmp_path / "build_record.json"
+    build_record_path.write_text(json.dumps(build_record), encoding="utf-8")
     certification_path = tmp_path / "release_certification.json"
     compose_inputs = {
         **green_certification_inputs,
@@ -314,11 +318,11 @@ def _build_assembler_inputs(
         "candidate_name": candidate.stem,
         "candidate_sha256": candidate_sha,
         "spine_sha256": sha256(spine),
+        "build_record_sha256": sha256(build_record_path),
+        "build_commit": _CODE_PIN,
         "certification_path": certification_path,
     }
     compose_uk_release_certification(**compose_inputs)
-    build_record_path = tmp_path / "build_record.json"
-    build_record_path.write_text(json.dumps(build_record), encoding="utf-8")
     out_dir = tmp_path / "releases"
     argv = [
         "--candidate-h5",
@@ -448,6 +452,24 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
     assert (
         release_dir / "release_certification.json"
     ).read_bytes() == assembler_inputs["certification"].read_bytes()
+    # The release ships the shared record of this build, listed in the
+    # release manifest with every other evidence file's kind.
+    record = json.loads((release_dir / "release_certification.json").read_text())
+    assert (record["kind"], record["country"], record["release"]) == (
+        "microcosm_release_certification",
+        "uk",
+        UK_NATIONAL_RELEASE_ID,
+    )
+    assert (record["build"], record["build_commit"]) == (_ATTEMPT_ID, _CODE_PIN)
+    assert record["build_record"] == {
+        "sha256": sha256(assembler_inputs["diagnostics"].parent / "build_record.json")
+    }
+    listed = release_manifest["artifacts"]["release_certification"]
+    assert (listed["path"], listed["kind"], listed["sha256"]) == (
+        "release_certification.json",
+        "diagnostics",
+        sha256(assembler_inputs["certification"]),
+    )
     assert (summary.get("release"), summary.get("build")) == (
         UK_NATIONAL_RELEASE_ID,
         _ATTEMPT_ID,
@@ -659,11 +681,47 @@ def test_assemble_refuses_candidate_with_wrong_filename(assembler_inputs) -> Non
         _load_driver_module().main(argv)
 
 
-def test_assemble_refuses_unshippable_certification(assembler_inputs) -> None:
+def _rewrite_certification(assembler_inputs, **fields) -> None:
     certification = json.loads(assembler_inputs["certification"].read_text())
-    certification["shippable"] = False
+    certification.update(fields)
     assembler_inputs["certification"].write_text(json.dumps(certification))
-    with pytest.raises(SystemExit, match="shippable must be true"):
+
+
+def test_assemble_refuses_an_uncertified_record(assembler_inputs) -> None:
+    _rewrite_certification(assembler_inputs, certified=False)
+    with pytest.raises(SystemExit, match="certified must be true"):
+        _load_driver_module().main(assembler_inputs["argv"])
+
+
+def test_assemble_refuses_a_record_of_the_old_kind(assembler_inputs) -> None:
+    """Certification writes only the shared record now; the assembler takes
+    no other kind."""
+    _rewrite_certification(assembler_inputs, kind="uk_release_certification")
+    with pytest.raises(SystemExit, match=r"release_certification\.kind mismatch"):
+        _load_driver_module().main(assembler_inputs["argv"])
+
+
+def test_assemble_refuses_a_record_of_another_build(assembler_inputs) -> None:
+    _rewrite_certification(
+        assembler_inputs,
+        build="uk-frs-calibration-attempt-20260901T000000Z-deadbeef",
+    )
+    with pytest.raises(
+        SystemExit,
+        match=r"release_certification\.build vs certified diagnostics\.build\.build_id",
+    ):
+        _load_driver_module().main(assembler_inputs["argv"])
+
+
+def test_assemble_refuses_a_record_built_at_another_commit(assembler_inputs) -> None:
+    _rewrite_certification(assembler_inputs, build_commit="f" * 40)
+    with pytest.raises(
+        SystemExit,
+        match=(
+            r"release_certification\.build_commit vs certified "
+            r"diagnostics\.build\.code_pin"
+        ),
+    ):
         _load_driver_module().main(assembler_inputs["argv"])
 
 

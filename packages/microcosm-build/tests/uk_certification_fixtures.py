@@ -134,6 +134,18 @@ def sha256(path: Path) -> str:
 
 #: The parent spine the green fixture's calibration recorded.
 GREEN_PARENT_SPINE_SHA256 = "a" * 64
+#: The build the green fixture certifies, as its build record names it.
+GREEN_BUILD_ID = "uk-frs-calibration-attempt-20261201T090000Z-0a1b2c3d"
+#: The build record file's digest; the fixture keeps the record in memory.
+GREEN_BUILD_RECORD_SHA256 = "d" * 64
+#: The commit that built the build, and the clean checkout that certified it.
+GREEN_BUILD_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+GREEN_CERTIFYING_CODE = {
+    "repository": "PolicyEngine/microcosm",
+    "git_commit": "89abcdef0123456789abcdef0123456789abcdef",
+    "git_dirty": False,
+}
+GREEN_CHANGED_SINCE_BUILD = ("docs/uk-cut-anyone.md",)
 
 
 #: The reference the green fixture's cut recorded (microcosm#1095).
@@ -290,6 +302,7 @@ def green_certification_inputs(tmp_path: Path, monkeypatch):
         "geography": synthetic_spine_geography(),
     }
     build_record = {
+        "build_id": GREEN_BUILD_ID,
         "run_config": {
             "doctrine": {"epochs": 1500},
             "doctrine_overrides": {"epochs": {"default": 256, "effective": 1500}},
@@ -328,6 +341,10 @@ def green_certification_inputs(tmp_path: Path, monkeypatch):
         "release_cut_report_path": release_cut_report,
         "spine_sidecar": sidecar,
         "build_record": build_record,
+        "build_record_sha256": GREEN_BUILD_RECORD_SHA256,
+        "code": dict(GREEN_CERTIFYING_CODE),
+        "build_commit": GREEN_BUILD_COMMIT,
+        "changed_since_build": list(GREEN_CHANGED_SINCE_BUILD),
         "score_receipt_path": score_receipt,
         "reference_record": dict(GREEN_REFERENCE_RECORD),
         "exclusions_evaluated_on": date(2026, 8, 27),
