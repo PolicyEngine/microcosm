@@ -23,6 +23,7 @@ from microcosm.build.uk_runtime.firm_policyengine_uk_rules import (
     POLICYENGINE_UK_FIRM_INFORMATIONAL_VARIABLES,
     POLICYENGINE_UK_FIRM_INPUT_COLUMNS,
     POLICYENGINE_UK_FIRM_LIABILITY_VARIABLE,
+    POLICYENGINE_UK_FIRM_OPTIONAL_INPUT_COLUMNS,
     POLICYENGINE_UK_FIRM_PULL_REQUEST,
     POLICYENGINE_UK_FIRM_REGISTERED_VARIABLE,
     POLICYENGINE_UK_FIRM_TAX_VARIABLES,
@@ -143,6 +144,25 @@ def test_the_factory_gets_only_formula_less_firm_inputs() -> None:
     assert set(handed.columns) <= inputs
     # A column naming a formula variable would override the rule it reads.
     assert POLICYENGINE_UK_FIRM_LIABILITY_VARIABLE not in handed.columns
+
+
+def test_optional_supply_columns_reach_the_factory_only_when_present() -> None:
+    factory = FakeFactory()
+    rules = PolicyEngineUKFirmRules(simulation_factory=factory)
+    rules.evaluate(candidates(), period=2024)
+    mixed = candidates().assign(
+        firm_zero_rated_supplies=1.0, firm_reduced_rated_supplies=2.0
+    )
+    rules.evaluate(mixed, period=2024)
+    (plain, _, _), (with_mix, _, _) = factory.calls
+    assert tuple(plain.columns) == POLICYENGINE_UK_FIRM_INPUT_COLUMNS
+    assert tuple(with_mix.columns) == (
+        *POLICYENGINE_UK_FIRM_INPUT_COLUMNS,
+        *POLICYENGINE_UK_FIRM_OPTIONAL_INPUT_COLUMNS,
+    )
+    assert set(POLICYENGINE_UK_FIRM_OPTIONAL_INPUT_COLUMNS) <= set(
+        snapshot()["firm_input_names"]
+    )
 
 
 def test_the_period_is_forwarded_and_firm_ids_keep_their_rows() -> None:

@@ -155,6 +155,13 @@ POLICYENGINE_UK_FIRM_INPUT_COLUMNS: tuple[str, ...] = tuple(
     UK_FIRM_CANDIDATE_RULES_COLUMNS
 )
 
+#: Candidate columns handed on when present: the zero- and reduced-rated
+#: supplies a VAT mix (``firm_vat_mix.py``) writes.
+POLICYENGINE_UK_FIRM_OPTIONAL_INPUT_COLUMNS: tuple[str, ...] = (
+    "firm_zero_rated_supplies",
+    "firm_reduced_rated_supplies",
+)
+
 #: The provenance version recorded when policyengine-uk is not installed (an
 #: injected factory, for example).
 POLICYENGINE_UK_VERSION_UNKNOWN = "not installed"
@@ -338,8 +345,9 @@ class PolicyEngineUKFirmRules:
     """``UKFirmRules`` that run policyengine-uk's firm entity.
 
     ``evaluate`` hands the candidate table's
-    ``POLICYENGINE_UK_FIRM_INPUT_COLUMNS`` to ``simulation_factory`` with the
-    period, reads ``firm_vat_liability_if_registered`` (pounds per year,
+    ``POLICYENGINE_UK_FIRM_INPUT_COLUMNS`` (and any
+    ``POLICYENGINE_UK_FIRM_OPTIONAL_INPUT_COLUMNS`` it carries) to
+    ``simulation_factory`` with the period, reads ``firm_vat_liability_if_registered`` (pounds per year,
     negative for a repayment) and keys it by the input ``firm_id``. The
     simulation's own ``firm_id`` must match the input order.
 
@@ -359,9 +367,11 @@ class PolicyEngineUKFirmRules:
         if missing:
             raise ValueError(f"UK firm candidate table misses columns {missing}.")
         period = int(period)
-        firm_table = firms.loc[:, list(POLICYENGINE_UK_FIRM_INPUT_COLUMNS)].reset_index(
-            drop=True
-        )
+        columns = [
+            *POLICYENGINE_UK_FIRM_INPUT_COLUMNS,
+            *(c for c in POLICYENGINE_UK_FIRM_OPTIONAL_INPUT_COLUMNS if c in firms),
+        ]
+        firm_table = firms.loc[:, columns].reset_index(drop=True)
         firm_id = firm_table["firm_id"].to_numpy(np.int64)
         factory = self.simulation_factory or policyengine_uk_firm_simulation
         simulation = factory(firm_table, period)
@@ -526,4 +536,5 @@ __all__ = [
     "policyengine_uk_version",
     "require_policyengine_uk_firm_rules",
     "weighted_uk_firm_tax_totals",
+    "POLICYENGINE_UK_FIRM_OPTIONAL_INPUT_COLUMNS",
 ]

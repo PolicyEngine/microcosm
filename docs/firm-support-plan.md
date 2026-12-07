@@ -135,6 +135,21 @@ targets, moves the solved ratios off their centres by a few points.
 Compensation of employees and gross operating surplus are report-only
 checks.
 
+Tier 2 step 2 (opt-in, `--vat-mix` with `--vat-mix-dir`,
+`uk_runtime/firm_vat_mix.py`, status "assumed") scores the solve's VAT on
+each SIC section's standard, reduced, zero-rated and exempt sales shares and
+effective input VAT rate from the Supply and Use Tables, read through the
+VAT Act treatment table (pinned by sha256). It reads no ABS figure: trade is
+rebuilt on the SUT alone, on step 1's gross-sales basis, with goods bought
+for resale passed through at their sales rate. It **fails alone**: on thinned
+builds the pre-registered stop conditions on the VAT band fit, held-out VAT
+by sector, step 1's ratios and the weight spread fired. At the SUT-derived
+rates the frame's net VAT without a re-solve is about 0.6 of HMRC's band
+totals; that is consistent with the frame carrying about half of real
+turnover, the hypothesis the coverage fix (DBT BPE, now step 3) re-tests the
+mix against. The export's supply
+columns are unchanged.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 

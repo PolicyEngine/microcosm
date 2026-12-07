@@ -156,6 +156,7 @@ from microcosm.build.uk_runtime.firm_sut_ratio import (
 from microcosm.build.uk_runtime.firm_table import (
     UK_FIRM_EA_RULE_CLAIMS_COLUMN,
     UK_FIRM_ENGLISH_REGION_CODES,
+    build_candidate_rules_table,
     to_policyengine_uk_firm_table,
     uk_firm_sic_sections,
     validate_uk_firm_table,
@@ -166,6 +167,10 @@ from microcosm.build.uk_runtime.firm_vat_composition import (
     read_uk_firm_vat_composition_source,
     uk_firm_vat_relief_checks,
     uk_firm_vat_section_shares,
+)
+from microcosm.build.uk_runtime.firm_vat_mix import (
+    compose_uk_firm_vat_mix,
+    read_uk_firm_vat_mix_source,
 )
 
 #: policyengine-uk's 2024-25 annual secondary threshold: £175 a week
@@ -298,6 +303,8 @@ def build_uk_firm_dataset(
     rd_tax_credits_dir: str | Path | None = None,
     sut_industry_dir: str | Path | None = None,
     sut_input_ratio: bool = False,
+    vat_mix_dir: str | Path | None = None,
+    vat_mix: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -355,6 +362,16 @@ def build_uk_firm_dataset(
     ``firm_sut_ratio.py``); the receipt records each section's shift, its
     input ratio on the kept rows at base weights (before the solve) and at
     solved weights, and the solved ratio's signed drift from its target.
+    ``vat_mix`` (needs ``vat_mix_dir``, ``tests/fixtures/uk/
+    firm_vat_composition_2024``, read for its VAT treatment table and SUT
+    matrices only, never its ABS file; and ``consumption_dir``,
+    ``sut_industry_dir`` and ``sut_input_ratio``) scores the solve's VAT on
+    each SIC section's standard, reduced, zero-rated and exempt sales shares
+    and effective input VAT rate from the Supply and Use Tables
+    (``UKFirmGenerationConfig.vat_mix``, ``firm_vat_mix.py``); the export's
+    supply columns are unchanged. ``vat_mix`` reads no ABS file, but passing
+    ``vat_composition_dir`` as well switches on #1786's report columns,
+    which do.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -389,6 +406,14 @@ def build_uk_firm_dataset(
             )
     if pay_distribution_dir is not None and paybill_dir is None:
         raise ValueError("pay_distribution_dir needs paybill_dir.")
+    if vat_mix != (vat_mix_dir is not None):
+        raise ValueError("vat_mix and vat_mix_dir go together.")
+    if vat_mix and not (
+        consumption_dir is not None and sut_industry_dir is not None and sut_input_ratio
+    ):
+        raise ValueError(
+            "vat_mix needs consumption_dir, sut_industry_dir and sut_input_ratio."
+        )
     if sut_input_ratio != (sut_industry_dir is not None):
         raise ValueError("sut_input_ratio and sut_industry_dir go together.")
     if vat_composition_dir is not None and consumption_dir is None:
@@ -419,6 +444,12 @@ def build_uk_firm_dataset(
 
     recorder = _RecordingRules(rules)
     run_config = dataclasses.replace(config, firm_rules=recorder)
+    vat_mix_source = None
+    if vat_mix:
+        vat_mix_source = read_uk_firm_vat_mix_source(
+            vat_mix_dir, consumption_dir, sut_industry_dir
+        )
+        run_config = dataclasses.replace(run_config, vat_mix=vat_mix_source)
     sut_source = None
     if sut_input_ratio:
         sut_source = read_uk_firm_sut_source(sut_industry_dir)
@@ -877,6 +908,40 @@ def build_uk_firm_dataset(
                 (weight * table["firm_rateable_value"]).sum()
             ),
         }
+    if vat_mix_source is not None:
+        receipt["inputs"]["vat_mix"] = dict(vat_mix_source.sha256)
+        solved = result.firms
+        composed = compose_uk_firm_vat_mix(
+            build_candidate_rules_table(solved), vat_mix_source
+        ).set_index("firm_id")
+        taxable = composed[
+            ["firm_standard_rated_supplies", "firm_reduced_rated_supplies"]
+            + ["firm_zero_rated_supplies"]
+        ].sum(axis=1)
+        registered = solved.set_index("firm_id")["vat_registered"].astype(bool)
+        weight = solved.set_index("firm_id")["firm_weight"].astype(float)
+        threshold = float(result.config.vat_threshold) * 1000.0
+        below = registered & (taxable.reindex(registered.index) <= threshold)
+        below_total = registered & (
+            composed["firm_turnover"].reindex(registered.index) <= threshold
+        )
+        receipt["uk_firm_vat_mix"] = {
+            **vat_mix_source.record(),
+            "registered_at_or_below_threshold_on_taxable_turnover": {
+                "rows": int(below.sum()),
+                "weighted": float(weight[below].sum()),
+            },
+            # Baseline: registered rows already at or below it on total
+            # turnover (voluntary registrants); the difference is the mix's.
+            "registered_at_or_below_threshold_on_total_turnover": {
+                "rows": int(below_total.sum()),
+                "weighted": float(weight[below_total].sum()),
+            },
+            "export_note": (
+                "The exported supply columns are the default split, not the "
+                "mix the weights were solved on."
+            ),
+        }
     if sut_source is not None:
         receipt["inputs"]["sut_industry"] = dict(sut_source.sha256)
         solved = result.firms
@@ -987,6 +1052,11 @@ def _config_record(config: UKFirmGenerationConfig) -> dict[str, Any]:
         if item.name in _RULE_CONFIG_FIELDS:
             continue
         value = getattr(config, item.name)
+        if item.name == "vat_mix":
+            # Opt-in: absent from the default receipt.
+            if value is None:
+                continue
+            value = dict(value.sha256)
         if item.name == "sut_input_ratio":
             # Opt-in: absent from the default receipt; the source's hashes
             # stand for it.

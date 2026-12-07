@@ -75,6 +75,7 @@ from microcosm.build.uk_runtime.firm_universe import (
     registration_propensity,
     stratified_thin,
 )
+from microcosm.build.uk_runtime.firm_vat_mix import compose_uk_firm_vat_mix
 from microcosm.calibrate.solve import (
     CONSERVE_MASS,
     FREE_MASS,
@@ -599,6 +600,14 @@ class UKFirmGenerationConfig:
     and employment are unchanged; input costs, VAT liability and the solved
     weights move.
 
+    ``vat_mix`` (a ``firm_vat_mix.UKFirmVATMixSource``; ``None``, the default,
+    keeps wholly standard-rated supplies and input VAT at 20% of inputs)
+    scores each candidate firm's liability if registered on its SIC
+    section's standard, reduced, zero-rated and exempt sales shares and
+    effective input VAT rate from the Supply and Use Tables
+    (``firm_vat_mix.py``). It changes the rules' input only; the solve's
+    targets are unchanged.
+
     ``vat_threshold`` defaults to the ``data_vintage``'s threshold, resolved
     once at construction. ``dataclasses.replace(config, data_vintage=...)``
     therefore keeps the old vintage's threshold (it is passed back in as an
@@ -634,6 +643,7 @@ class UKFirmGenerationConfig:
     large_employment_mean: float | None = None
     bpe_turnover: Any = None
     sut_input_ratio: Any = None
+    vat_mix: Any = None
 
     @classmethod
     def fast(cls, **overrides: Any) -> UKFirmGenerationConfig:
@@ -1183,6 +1193,7 @@ def generate_uk_firm_population(
             }
         ),
         cfg.data_vintage,
+        vat_mix=cfg.vat_mix,
     )
     propensity = registration_propensity(
         band_idx,
@@ -1943,6 +1954,8 @@ def evaluate_vat_liability_if_registered_k(
     rules: UKFirmRules,
     firms: pd.DataFrame,
     data_vintage: str,
+    *,
+    vat_mix: Any = None,
 ) -> np.ndarray:
     """Each candidate firm's VAT liability if registered, in thousands of pounds.
 
@@ -1953,6 +1966,8 @@ def evaluate_vat_liability_if_registered_k(
     """
 
     candidates = build_candidate_rules_table(firms)
+    if vat_mix is not None:
+        candidates = compose_uk_firm_vat_mix(candidates, vat_mix)
     outputs = rules.evaluate(candidates, period=rule_period_for_vintage(data_vintage))
     liability_gbp = align_rule_outputs(outputs, firms["firm_id"].to_numpy(np.int64))
     return np.asarray(liability_gbp, dtype=np.float64) / 1000.0

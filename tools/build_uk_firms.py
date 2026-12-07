@@ -159,6 +159,24 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--vat-mix-dir",
+        type=Path,
+        help=(
+            "directory holding the VAT treatment table and SUT matrices "
+            "(tests/fixtures/uk/firm_vat_composition_2024; its ABS file is not "
+            "read); needs --vat-mix"
+        ),
+    )
+    parser.add_argument(
+        "--vat-mix",
+        action="store_true",
+        help=(
+            "score the solve's VAT on each SIC section's VAT treatment mix from "
+            "the Supply and Use Tables (needs --vat-mix-dir, --consumption-dir, "
+            "--sut-industry-dir and --sut-input-ratio)"
+        ),
+    )
+    parser.add_argument(
         "--rd-tax-credits-dir",
         type=Path,
         help=(
@@ -258,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
         rd_tax_credits_dir=args.rd_tax_credits_dir,
         sut_industry_dir=args.sut_industry_dir,
         sut_input_ratio=args.sut_input_ratio,
+        vat_mix_dir=args.vat_mix_dir,
+        vat_mix=args.vat_mix,
     )
     receipt = built["receipt"]
     print(
