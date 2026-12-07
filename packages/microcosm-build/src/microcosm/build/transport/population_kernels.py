@@ -310,7 +310,7 @@ class TransportCreateKernel(KernelBase):
             counts = source_ids.map(source_ids.value_counts()).to_numpy(
                 dtype=np.float64
             )
-            base_weights = 1.0 / counts
+            base_weights = np.reciprocal(counts)
         else:
             base_weights = donor.weights
         donor_weights = pd.Series(base_weights, index=household_ids)
