@@ -86,6 +86,7 @@ from report_uk_firm_bpe_coverage_fit import (  # noqa: E402
     _hmrc_sections,
     _table_15_tvd,
 )
+from report_uk_firm_vat_mix_fit import _relief_checks  # noqa: E402
 from report_uk_firm_vat_target_spec_fit import _hmrc_counts  # noqa: E402
 
 #: cell -> (tail and turnover_first, mix)
@@ -756,7 +757,13 @@ def _o_out(result: dict) -> dict[str, float]:
     return uk_firm_o_out_band_targets(o_in, o_m, "top_band")
 
 
-def render(results: list[dict], hmrc: pd.Series, step3: Any, allowance: tuple) -> str:
+def render(
+    results: list[dict],
+    hmrc: pd.Series,
+    step3: Any,
+    allowance: tuple,
+    reliefs: Any = None,
+) -> str:
     seeds = sorted({r["seed"] for r in results})
     by = {(r["seed"], r["cell"]): r for r in results}
     first = seeds[0]
@@ -809,6 +816,48 @@ def render(results: list[dict], hmrc: pd.Series, step3: Any, allowance: tuple) -
         f"fixtures match sha256: {checks}; total £m {total:,.1f} against {ALLOWANCE_TOTAL:,.0f}."
     )
     lines += ["", f"**Verdict: {'3c holds' if held_all else '3c fails'}.**", ""]
+    groups_a: dict[str, set] = {}
+    for name, weight in by[(first, "A")]["loss_weights"].items():
+        groups_a.setdefault(name.split("/", 1)[0], set()).add(float(weight))
+    groups_t: dict[str, set] = {}
+    for name, weight in by[(first, "T")]["loss_weights"].items():
+        groups_t.setdefault(name.split("/", 1)[0], set()).add(float(weight))
+    lines += [
+        "## Target rows and loss weights",
+        "",
+        "| Target group | Rows in T | Loss weight A | Loss weight T |",
+        "|---|---|---|---|",
+    ]
+    for group in groups_t:
+        count = sum(
+            1
+            for name in by[(first, "T")]["loss_weights"]
+            if name.split("/", 1)[0] == group
+        )
+        lines.append(
+            f"| {group} | {count} | "
+            f"{', '.join(f'{w:g}' for w in sorted(groups_a.get(group, set()))) or 'absent'} | "
+            f"{', '.join(f'{w:g}' for w in sorted(groups_t[group]))} |"
+        )
+    lines += [
+        "",
+        "## Block turnover, £bn (T; target / pre-solve / post-solve)",
+        "",
+        "| Block | " + " | ".join(str(s) for s in seeds) + " |",
+        "|---|" + "---|" * len(seeds),
+    ]
+    for key in by[(first, "T")]["block_target_m"]:
+        lines.append(
+            f"| {key[len(BLOCK) :]} | "
+            + " | ".join(
+                f"{by[(s, 'T')]['block_target_m'][key] / 1e3:.1f} / "
+                f"{by[(s, 'T')]['block_initial_m'][key] / 1e3:.1f} / "
+                f"{by[(s, 'T')]['block_estimate_m'][key] / 1e3:.1f}"
+                for s in seeds
+            )
+            + " |"
+        )
+    lines.append("")
 
     # 4.1 cell A reproduction
     lines += [
@@ -897,33 +946,41 @@ def render(results: list[dict], hmrc: pd.Series, step3: Any, allowance: tuple) -
         ),
     ]
     for label, get, lo, hi in rows:
+        fmt = ".4f" if "score" in label or "MAE" in label else ".3f"
         lines.append(
             f"| {label} | "
             + " | ".join(
-                _range(f"4.2 {label} seed {s}", get(by[(s, "T")]), lo, hi, surprises)
+                _range(
+                    f"4.2 {label} seed {s}", get(by[(s, "T")]), lo, hi, surprises, fmt
+                )
                 for s in seeds
             )
             + " |"
         )
-    lines += [
-        "",
-        "Unpinned sections by cell, £bn (A post / T pre / T post / BPE): "
-        + "; ".join(
-            f"{sec} "
-            + " / ".join(
-                f"{v:.0f}"
-                for v in (
-                    by[(first, "A")]["section_turnover_post_bn"].get(sec, 0.0),
-                    by[(first, "T")]["section_turnover_pre_bn"].get(sec, 0.0),
-                    by[(first, "T")]["section_turnover_post_bn"].get(sec, 0.0),
+    lines += ["", "Unpinned sections by cell, £bn (A post / T pre / T post / BPE):", ""]
+    for s in seeds:
+        lines.append(
+            f"- seed {s}: "
+            + "; ".join(
+                f"{sec} "
+                + " / ".join(
+                    f"{v:.0f}"
+                    for v in (
+                        by[(s, "A")]["section_turnover_post_bn"].get(sec, 0.0),
+                        by[(s, "T")]["section_turnover_pre_bn"].get(sec, 0.0),
+                        by[(s, "T")]["section_turnover_post_bn"].get(sec, 0.0),
+                    )
                 )
+                + (
+                    f" / {BPE_UNPINNED_BN[sec]:.0f}"
+                    if sec in BPE_UNPINNED_BN
+                    else " / n/a"
+                )
+                for sec in UNPINNED
             )
-            + (f" / {BPE_UNPINNED_BN[sec]:.0f}" if sec in BPE_UNPINNED_BN else " / n/a")
-            for sec in UNPINNED
+            + f". O post {by[(s, 'T')]['section_turnover_post_bn'].get('O', 0.0):.0f} "
+            "(in no bound)."
         )
-        + f" (seed {first}). O and rows in no section are in no bound: O post "
-        f"{by[(first, 'T')]['section_turnover_post_bn'].get('O', 0.0):.0f}.",
-    ]
 
     # 4.3 VAT bands
     lines += [
@@ -1299,6 +1356,13 @@ def render(results: list[dict], hmrc: pd.Series, step3: Any, allowance: tuple) -
         + ". BDE is pooled in BPE (B, D, E £2,756m in the total only); O's £2,147m and the "
         "unpinned sections are in the total only. The allowance covers all firms; the band "
         "total covers six bands.",
+        "",
+        "Without O's £2,147m: "
+        + ", ".join(
+            f"{(sum(by[(s, 'Tm')]['band_estimate_m'].values()) + ALLOWANCE_TOTAL - ALLOWANCE_A['O']) / sum(_o_out(by[(s, 'Tm')]).values()):.3f}"
+            for s in seeds
+        )
+        + " (no pre-written range).",
     ]
 
     # 4.7 also reported
@@ -1311,23 +1375,55 @@ def render(results: list[dict], hmrc: pd.Series, step3: Any, allowance: tuple) -
         )
         + "."
     )
-    lines.append(
-        "In-frame share of enterprises above £10m / £50m (A / T, seed "
-        f"{first}): {by[(first, 'A')]['share_over_10m']:.5f} / {by[(first, 'T')]['share_over_10m']:.5f}; "
-        f"{by[(first, 'A')]['share_over_50m']:.5f} / {by[(first, 'T')]['share_over_50m']:.5f}."
-    )
+    ons = pd.read_csv(ATTRIBUTES / "ons_legal_status_turnover.csv", dtype=str)
+    ons["enterprises"] = ons["enterprises"].astype(float)
+    ons_total = ons["enterprises"].sum()
+    over_10 = ons.loc[
+        ons["turnover_band"].isin(["10000-49999", "50000+"]), "enterprises"
+    ].sum()
+    over_50 = ons.loc[ons["turnover_band"].eq("50000+"), "enterprises"].sum()
     lines += [
         "",
-        f"Employees by employee band, thousands (seed {first}):",
+        "Held out, in-frame share of enterprises above £10m / £50m (ONS Table 13: "
+        f"{over_10 / ons_total:.4f} / {over_50 / ons_total:.4f}):",
         "",
-        "| Band | A | T |",
-        "|---|---|---|",
+    ]
+    for s in seeds:
+        lines.append(
+            f"- seed {s}: A {by[(s, 'A')]['share_over_10m']:.4f} / "
+            f"{by[(s, 'A')]['share_over_50m']:.4f}; T {by[(s, 'T')]['share_over_10m']:.4f} / "
+            f"{by[(s, 'T')]['share_over_50m']:.4f}"
+        )
+    size = pd.read_csv(BPE / "bpe_size_bands.csv", dtype={"size_band": str})
+    table_1 = size[size["table"] == "Table 1"].set_index("size_band")[
+        "employees_thousand"
+    ]
+    lines += [
+        "",
+        f"Held out: employees by employee band against BPE Table 1 (seed {first}), thousands:",
+        "",
+        "| Band | BPE | A | T |",
+        "|---|---|---|---|",
     ]
     for band, _, _ in BPE_BANDS:
         lines.append(
-            f"| {band} | {by[(first, 'A')]['employee_bands_thousand'][band]:,.0f} | "
+            f"| {band} | {float(table_1.get(band, float('nan'))):,.0f} | "
+            f"{by[(first, 'A')]['employee_bands_thousand'][band]:,.0f} | "
             f"{by[(first, 'T')]['employee_bands_thousand'][band]:,.0f} |"
         )
+    if reliefs is not None:
+        lines += [
+            "",
+            "VAT relief checks (check only; they read the mix source alone, so no "
+            "cell can move them):",
+            "",
+            "| Relief | Model base £bn | Relief base £bn | Ratio |",
+            "|---|---|---|---|",
+        ]
+        for name, row in reliefs.iterrows():
+            lines.append(
+                f"| {name} | {row.iloc[0]:.1f} | {row.iloc[1]:.1f} | {row.iloc[2]:.2f} |"
+            )
     lines += [
         "",
         "Overall score (averages in unfitted rows under turnover_first; not comparable "
@@ -1407,7 +1503,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.step3_json is not None and args.step3_json.exists():
         step3 = json.loads(args.step3_json.read_text())
     (args.out / "turnover_first_fit_report.md").write_text(
-        render(results, hmrc, step3, _allowance()), encoding="utf-8"
+        render(results, hmrc, step3, _allowance(), _relief_checks()), encoding="utf-8"
     )
     print(f"Wrote {args.out / 'turnover_first_fit_report.md'}")
     return 0

@@ -187,6 +187,18 @@ mix 5.9% to 4.0%, the paper formula 9.2% to 6.9%), and the section rates miss
 HMRC's (C, G and L too low; F, H, I, J, M and N too high). The flags stay
 opt-in and off; step 4 starts from step 1 alone.
 
+Tier 2 step 3c (opt-in, `--turnover-first`, `uk_runtime/firm_turnover_first.py`,
+status "assumed") makes BPE block turnover the solve's value anchor and keeps
+the six net-VAT band rows as checks at loss weight 0, so the weights do not
+depend on the VAT rule (identical under the paper formula and the mix). It
+**fails** on one condition: two count scores fell slightly more than allowed
+(ONS population 0.00082 and employment 0.00058, against 0.0005). Blocks fit
+within 0.32%, the sections with no block target stayed within their bounds,
+the weight spread stayed below 3, and step 1's input ratios fit closer than
+under the paper targets. VAT is a check: the mix is 1.11-1.13 times HMRC's
+band total with O out and the paper formula 1.83-1.85 times. The flag stays
+opt-in and off; ABS runs as report columns on step 1 alone.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
