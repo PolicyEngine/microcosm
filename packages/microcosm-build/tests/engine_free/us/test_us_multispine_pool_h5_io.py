@@ -1461,14 +1461,36 @@ def _rewrite_as_legacy_relocated_worker_pool(
     )
 
     # A schema-9/16 pool predates the public-pension leaves on late transfer
-    # retirement-predictor inputs.
+    # retirement-predictor inputs and carries the historical 3-component
+    # transfer execution contract.
     legacy_excluded_transfer_cols = {
         ("person", "taxable_public_pension_income"),
         ("person", "tax_exempt_public_pension_income"),
     }
+    transfer_model_config_col = stacked_spine_module.US_LATE_TRANSFER_MODEL_CONFIG_INPUT
+    rewritten_transfer_rows = 0
     for row in dag["execution"]:
         if not str(row.get("producer", "")).startswith("transfer:"):
             continue
+        model_config_shas: dict[tuple[str, str], str] = {}
+        for receipt_key, receipt_val in row["available_input_receipts"].items():
+            if not receipt_key.endswith(f".{transfer_model_config_col}"):
+                continue
+            if not isinstance(receipt_val, dict):
+                continue
+            entity = receipt_key.split(".", 1)[0]
+            model_binding = receipt_val["binding"]
+            model_binding["transfer_execution_contract"] = (
+                stacked_spine_module._legacy_late_transfer_execution_contract_identity(
+                    targets=model_binding["ordered_targets"]
+                )
+            )
+            receipt_val["binding_sha256"] = stacked_spine_module._canonical_sha256(
+                model_binding
+            )
+            model_config_shas[(entity, transfer_model_config_col)] = (
+                stacked_spine_module._canonical_sha256(receipt_val)
+            )
         row["declared_inputs"] = [
             declared_input
             for declared_input in row["declared_inputs"]
@@ -1480,19 +1502,23 @@ def _rewrite_as_legacy_relocated_worker_pool(
             changed = False
             new_alternatives = []
             for alternative in evidence["alternatives"]:
-                filtered_alt = [
-                    column
-                    for column in alternative
-                    if (column["entity"], column["column"])
-                    not in legacy_excluded_transfer_cols
-                ]
-                if len(filtered_alt) != len(alternative):
-                    changed = True
+                filtered_alt = []
+                for column in alternative:
+                    col_key = (column["entity"], column["column"])
+                    if col_key in legacy_excluded_transfer_cols:
+                        changed = True
+                        continue
+                    if col_key in model_config_shas:
+                        column["content_sha256"] = model_config_shas[col_key]
+                        changed = True
+                    filtered_alt.append(column)
                 if filtered_alt:
                     new_alternatives.append(filtered_alt)
             if changed:
                 evidence["alternatives"] = new_alternatives
                 evidence["sha256"] = _json_sha256({"alternatives": new_alternatives})
+        rewritten_transfer_rows += 1
+    assert rewritten_transfer_rows > 0
 
     # A schema-9/16 pool predates housing-stage edits to source_stages.json, so
     # its 15 manifest-backed post-clone source receipts bind the historical

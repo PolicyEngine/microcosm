@@ -3599,6 +3599,32 @@ def _without_target_columns(
     return _freeze_target_families(filtered)
 
 
+def _legacy_late_transfer_execution_contract_identity(
+    *,
+    targets: Sequence[str],
+) -> dict[str, object]:
+    """Reconstruct the pre-#1068 3-component transfer contract for schema-9 scoring."""
+
+    contract = dict(
+        acs_transfer_runtime.acs_transfer_execution_contract_identity(
+            targets=targets,
+            derive_schedule_d=False,
+        )
+    )
+    contract.pop("sha256", None)
+    combined = {
+        feature: [
+            column
+            for column in columns
+            if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
+        ]
+        for feature, columns in contract["donor_combined_components"].items()
+    }
+    contract["donor_combined_components"] = combined
+    contract["sha256"] = _canonical_sha256(contract)
+    return contract
+
+
 def _legacy_stacked_authority_receipt() -> dict[str, object]:
     """Reconstruct the canonical v11 authority for attested schema-9 scoring."""
 
@@ -5920,12 +5946,15 @@ def _validate_late_resource_binding(
             raise ValueError(
                 f"{boundary}: late transfer max_targets_per_fit is noncanonical."
             )
-        if binding.get("transfer_execution_contract") != (
-            acs_transfer_runtime.acs_transfer_execution_contract_identity(
+        expected_transfer_contract = (
+            _legacy_late_transfer_execution_contract_identity(targets=group.targets)
+            if legacy_worker_authentication is not None
+            else acs_transfer_runtime.acs_transfer_execution_contract_identity(
                 targets=group.targets,
                 derive_schedule_d=False,
             )
-        ):
+        )
+        if binding.get("transfer_execution_contract") != expected_transfer_contract:
             raise ValueError(f"{boundary}: late transfer execution contract changed.")
         return
     if kind == "late_transfer_target_bank":

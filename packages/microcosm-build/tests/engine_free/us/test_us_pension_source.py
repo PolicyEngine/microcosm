@@ -511,6 +511,12 @@ def test_derive_us_cps_carried_rejects_partial_pension_leaves_without_raw_source
     with pytest.raises(ValueError, match="Incompatible partial pension leaves"):
         derive_us_cps_carried_inputs(_minimal_us_frame(person))
 
+    # ANN_VAL alone is not a complete raw pension basis and must not zero out
+    # pre-split private pension leaves.
+    annuity_only = person.assign(ANN_VAL=[0.0])
+    with pytest.raises(ValueError, match="Incompatible partial pension leaves"):
+        derive_us_cps_carried_inputs(_minimal_us_frame(annuity_only))
+
 
 def test_split_with_empty_sidecar_allows_unambiguous_and_rejects_mixed() -> None:
     empty_sidecar = pd.DataFrame()
@@ -551,3 +557,29 @@ def test_split_with_pen_vals_requires_both_source_code_columns() -> None:
     )
     with pytest.raises(ValueError, match="without both PEN_SC1 and PEN_SC2"):
         split_asec_pensions_public_private(person)
+
+
+def test_split_rejects_invalid_source_codes_and_large_total_dollar_mismatch() -> None:
+    bad_code = pd.DataFrame(
+        {
+            "PNSN_VAL": [20_000.0],
+            "PEN_SC1": [9],
+            "PEN_SC2": [0],
+            "PEN_VAL1": [20_000.0],
+            "PEN_VAL2": [0.0],
+        }
+    )
+    with pytest.raises(ValueError, match="invalid PEN_SC1"):
+        split_asec_pensions_public_private(bad_code)
+
+    one_dollar_mismatch = pd.DataFrame(
+        {
+            "PNSN_VAL": [200_001.0],
+            "PEN_SC1": [4],
+            "PEN_SC2": [0],
+            "PEN_VAL1": [200_000.0],
+            "PEN_VAL2": [0.0],
+        }
+    )
+    with pytest.raises(ValueError, match="must equal PNSN_VAL"):
+        split_asec_pensions_public_private(one_dollar_mismatch)

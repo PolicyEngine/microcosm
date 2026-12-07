@@ -459,10 +459,8 @@ def _fill_pension_leaves(
     if len(present) == len(_PENSION_LEAF_COLUMNS):
         return
     if present:
-        has_raw_pension_source = (
-            "PNSN_VAL" in person.columns
-            or "ANN_VAL" in person.columns
-            or ("PEN_VAL1" in person.columns and "PEN_VAL2" in person.columns)
+        has_raw_pension_source = "PNSN_VAL" in person.columns or (
+            "PEN_VAL1" in person.columns and "PEN_VAL2" in person.columns
         )
         if present != set(_PRIVATE_PENSION_LEAF_COLUMNS) or not has_raw_pension_source:
             missing = sorted(set(_PENSION_LEAF_COLUMNS) - present)

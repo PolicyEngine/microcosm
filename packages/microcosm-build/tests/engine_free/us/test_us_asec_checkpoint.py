@@ -299,6 +299,7 @@ def test_raw_loader_rejects_missing_input_complete_source_column(
         ("PEN_SC1", [0, 9], "PEN_SC1 must be complete integers"),
         ("PEN_SC2", [0, -1], "PEN_SC2 must be complete integers"),
         ("PNSN_VAL", [0.0, 10_000.0], "PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"),
+        ("PNSN_VAL", [0.0, 12_001.0], "PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"),
     ),
 )
 def test_raw_loader_rejects_invalid_input_complete_source_values(
@@ -320,6 +321,27 @@ def test_raw_loader_rejects_invalid_input_complete_source_values(
     _write_checkpoint(path, invalid, metadata=_raw_binding(invalid))
 
     with pytest.raises(ValueError, match=message):
+        load_asec_raw_stage_checkpoint(path)
+
+
+def test_raw_loader_rejects_large_scale_one_dollar_pension_mismatch(
+    tmp_path: Path,
+) -> None:
+    source = _raw_us_frame()
+    tables = {entity: source.table(entity).copy() for entity in source.entities}
+    tables["person"]["PEN_VAL1"] = [0.0, 200_000.0]
+    tables["person"]["PEN_VAL2"] = [0.0, 0.0]
+    tables["person"]["PNSN_VAL"] = [0.0, 200_001.0]
+    invalid = Frame(
+        tables,
+        source.schema,
+        {entity: source.weights_for(entity) for entity in source.weighted_entities},
+        source.strata,
+    )
+    path = tmp_path / "raw-invalid-large-pnsn-mismatch.checkpoint.h5"
+    _write_checkpoint(path, invalid, metadata=_raw_binding(invalid))
+
+    with pytest.raises(ValueError, match="PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"):
         load_asec_raw_stage_checkpoint(path)
 
 

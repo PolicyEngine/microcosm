@@ -503,6 +503,8 @@ def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:
         if not np.isfinite(pnsn_val).all() or not np.allclose(
             pen_vals["PEN_VAL1"] + pen_vals["PEN_VAL2"],
             pnsn_val,
+            rtol=0.0,
+            atol=1e-6,
         ):
             raise ValueError(
                 f"ASEC raw-stage checkpoint {path} PEN_VAL1 + PEN_VAL2 must "

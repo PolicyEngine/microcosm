@@ -569,6 +569,20 @@ def _integer(person: pd.DataFrame, column: str) -> np.ndarray:
     )
 
 
+def _validated_pension_codes(person: pd.DataFrame, column: str) -> np.ndarray:
+    if column not in person.columns:
+        return np.zeros(len(person), dtype=np.int64)
+    raw = pd.to_numeric(person[column], errors="coerce").to_numpy(dtype=np.float64)
+    valid = np.isfinite(raw) & np.isin(raw, sorted(ASEC_PENSION_VALID_CODES))
+    if not valid.all():
+        bad = np.flatnonzero(~valid)[:5].tolist()
+        raise ValueError(
+            f"ASEC pension split found invalid {column} value(s) at row(s): {bad}; "
+            "expected integers in {0, ..., 8}."
+        )
+    return raw.astype(np.int64)
+
+
 def split_asec_pensions_public_private(
     person: pd.DataFrame,
     *,
@@ -623,12 +637,19 @@ def split_asec_pensions_public_private(
         source_frame = person
 
     if has_vals:
-        sc1 = _integer(source_frame, _SC1)
-        sc2 = _integer(source_frame, _SC2)
+        sc1 = _validated_pension_codes(source_frame, _SC1)
+        sc2 = _validated_pension_codes(source_frame, _SC2)
         val1 = _numeric(source_frame, _VAL1)
         val2 = _numeric(source_frame, _VAL2)
-        if _TOTAL in source_frame.columns and not np.allclose(val1 + val2, pnsn):
-            mismatch = np.flatnonzero(~np.isclose(val1 + val2, pnsn))[:5].tolist()
+        if _TOTAL in source_frame.columns and not np.allclose(
+            val1 + val2,
+            pnsn,
+            rtol=0.0,
+            atol=1e-6,
+        ):
+            mismatch = np.flatnonzero(
+                ~np.isclose(val1 + val2, pnsn, rtol=0.0, atol=1e-6)
+            )[:5].tolist()
             raise ValueError(
                 "ASEC PEN_VAL1 + PEN_VAL2 must equal PNSN_VAL; mismatch at "
                 f"row(s): {mismatch}."
@@ -644,8 +665,8 @@ def split_asec_pensions_public_private(
     if not has_any_codes:
         return pnsn + ann, np.zeros(len(person), dtype=np.float64)
 
-    sc1 = _integer(person, _SC1)
-    sc2 = _integer(person, _SC2)
+    sc1 = _validated_pension_codes(person, _SC1)
+    sc2 = _validated_pension_codes(person, _SC2)
     pos = pnsn > 0.0
     pub1 = np.isin(sc1, public_codes)
     pub2 = np.isin(sc2, public_codes)
