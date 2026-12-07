@@ -42,6 +42,7 @@ import pickle
 import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 from microcosm.build import host_resources
@@ -253,7 +254,9 @@ class WorkerFailure:
             traceback="".join(traceback.format_exception(error)),
         )
 
-    def _error_class(self, release_tool) -> type | None:
+    def _error_class(
+        self, release_tool: ModuleType | SimpleNamespace | None
+    ) -> type | None:
         if self.in_release_tool:
             owner = release_tool
         elif self.error_module == "builtins":
@@ -271,7 +274,9 @@ class WorkerFailure:
             return owner
         return None
 
-    def exception(self, release_tool=None) -> BaseException:
+    def exception(
+        self, release_tool: ModuleType | SimpleNamespace | None = None
+    ) -> BaseException:
         """The worker's exception, rebuilt in this process: its own class,
         from its arguments, with the same ``str()``. A class that cannot be
         found or rebuilt so becomes a :exc:`RuntimeError` that names it. The
