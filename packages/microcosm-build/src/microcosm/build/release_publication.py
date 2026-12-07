@@ -910,8 +910,10 @@ def _parser() -> argparse.ArgumentParser:
             "Publish a build without a record of its own checks (one made "
             "before builds ran them, or a US certification its final checks "
             "refused) even if reform_validation.json records that its "
-            "out-of-sample reforms were skipped. Refused for a build whose "
-            "checks ran when it finished, which recorded its overrides."
+            "out-of-sample reforms were skipped, or is missing from a US "
+            "national or evidence calibration build. Refused for a build "
+            "whose checks ran when it finished, which recorded its "
+            "overrides."
         ),
     )
     parser.add_argument(

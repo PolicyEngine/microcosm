@@ -2693,8 +2693,9 @@ def _refuse_certified_release_dir_reuse(release_dir: Path) -> None:
                 "again, once the file or the release contract at fault is "
                 f"fixed (with {ALLOW_INCOMPLETE_REFORM_VALIDATION} or "
                 f"{ALLOW_MISSING_STAGING} for those refusals), or remove both "
-                "manifests deliberately to certify the build again, which "
-                "scores it again."
+                "manifests deliberately to certify the build again at the "
+                "same tier, which scores it again. Choose a new --out for a "
+                "new build."
             )
         raise RuntimeError(
             f"Release directory {release_dir} already carries a certified "
@@ -23474,7 +23475,11 @@ def _certify_us_build(
     before they finish, both manifests stay without that record, so the
     scored build is kept: ``microcosm-publish-release-build`` runs the checks
     again for it, after a fix to the file or the contract at fault, and takes
-    the reform-validation and staging overrides.
+    the reform-validation and staging overrides. The attempt joins the
+    build's ``certification_failures.json``, so its files are no reference
+    for a later build; if that file cannot be written, the release manifest
+    is removed instead, so the certification is unfinished and may run
+    again.
     """
 
     certify_started = time.perf_counter()
@@ -24030,13 +24035,21 @@ def _certify_us_build(
             _record_certification_failures(
                 record, certification, failures, step=US_BUILD_CHECKS_STEP
             )
-        except Exception as record_error:  # pragma: no cover - defensive
+        except Exception as record_error:
+            # Without that attempt the kept manifests would read as a finished
+            # certification (review round 5 of #1882). Without the release
+            # manifest the certification is unfinished: it certifies nothing,
+            # and a rerun replaces both manifests.
+            (release_dir / "release_manifest.json").unlink(missing_ok=True)
             print(
                 "warning: could not add the refused build checks to "
-                f"{US_CERTIFICATION_FAILURES_FILENAME}: "
-                f"{type(record_error).__name__}: {record_error}",
+                f"{US_CERTIFICATION_FAILURES_FILENAME} "
+                f"({type(record_error).__name__}: {record_error}), so "
+                "release_manifest.json was removed: this certification is "
+                "unfinished and may run again.",
                 file=sys.stderr,
             )
+            raise stopped from record_error
         if not isinstance(stopped, ReleaseContractError):
             raise
         refused = stopped
@@ -24050,8 +24063,9 @@ def _certify_us_build(
             f"fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
             f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
             f"staging refusals: {publication['publish_command']}. To certify "
-            "the build again instead (at the other tier, say), remove both "
-            "manifests deliberately; that scores it again."
+            "the build again instead, at the same tier (the other tier "
+            "refuses it), remove both manifests deliberately; that scores it "
+            "again."
         ) from refused
     for contract_warning in contract_warnings:
         print(f"warning: release contract: {contract_warning}", file=sys.stderr)

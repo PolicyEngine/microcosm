@@ -778,9 +778,9 @@ unchanged.
   (`microcosm.data.release`) runs before a build's release contract at
   publication: it refuses non-release smoke output, and, for a build that
   records no checks of its own, the same two refusals (a missing reform
-  validation too, for a US national or evidence build, as certification
-  refuses it), each unless `microcosm-publish-release-build` was given its
-  override flag. That covers
+  validation too, for a US national or evidence calibration build, as
+  certification refuses it), each unless `microcosm-publish-release-build`
+  was given its override flag. That covers
   an older build and a US certification whose final checks refused it after
   scoring, which keeps its manifests, so neither is scored again. For a build
   that records its checks, either flag is refused: its overrides are in its

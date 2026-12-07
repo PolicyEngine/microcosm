@@ -171,8 +171,15 @@ A US national build and its certification are two steps (microcosm#1585 item
   `--allow-incomplete-reform-validation` and `--allow-missing-staging`.
   Certification adds that attempt to `certification_failures.json`, so the
   kept manifests certify nothing for a later build: its files are no
-  reference. Removing both manifests by hand is the only way to certify the
-  build again, at the other tier for example, and that scores it again.
+  reference. If that file cannot be written, certification removes the
+  release manifest instead, so the certification is unfinished and may run
+  again. Removing both manifests by hand is the only way to certify the
+  build again, and that scores it again; it works only at the same tier,
+  since an evidence certification needs a build whose release checks failed
+  and the certified tier refuses such a build. Upload writes nothing into the build's
+  directory, so the attempt stays after the build is published, and the
+  files in its `--out` stay no reference: a later build takes the published
+  copy of a file it needs as a reference.
   A build refuses an `--out` that holds a build awaiting
   certification or a certified build, and checks for a certified one again
   just before it writes the H5; a failed build's `--out` may be built into

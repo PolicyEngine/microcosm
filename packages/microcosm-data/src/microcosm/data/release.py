@@ -370,6 +370,24 @@ def _non_release_artifact(release_dir: Path) -> bool:
     )
 
 
+def _calibration_release(release_dir: Path) -> bool:
+    """Whether ``release_dir`` holds a calibration build: its release
+    manifest declares ``release_type`` ``calibration`` or no type at all.
+
+    A manifest that does not read counts as one; the release contract
+    refuses it anyway.
+    """
+
+    try:
+        manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    except (OSError, ValueError):
+        return True
+    return (
+        not isinstance(manifest, Mapping)
+        or manifest.get("release_type", "calibration") == "calibration"
+    )
+
+
 def publication_refusal(
     release_dir: Path,
     *,
@@ -434,13 +452,17 @@ def publication_refusal(
         )
     failures = []
     if not allow_incomplete_reform_validation:
-        # US certification requires the file of the builds it places in these
-        # releases, and upload repeats that for one it refused.
+        # US certification requires the file of the calibration builds it
+        # places in these releases, and upload repeats that for one it
+        # refused. A source enrichment published into the national release
+        # carries its parent's calibration and never runs a reform
+        # validation.
         failures.append(
             reform_validation_failure(
                 release_dir,
                 required=Path(release_dir).name
-                in (US_NATIONAL_RELEASE_ID, US_EVIDENCE_RELEASE_ID),
+                in (US_NATIONAL_RELEASE_ID, US_EVIDENCE_RELEASE_ID)
+                and _calibration_release(Path(release_dir)),
             )
         )
     if not allow_missing_staging:
