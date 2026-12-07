@@ -27,6 +27,10 @@ from microcosm.build.gates import single_record_concentration, tail_concentratio
 from microcosm.build.staging_v2 import disabled_staging_delivery
 from microcosm.build.us_runtime import h5_io as builder_h5_io
 from microcosm.build.us_runtime.input_mass import UsLine32Carriers
+from microcosm.build.us_runtime.target_rows import (
+    TargetRows,
+    target_rows_from_household_columns,
+)
 from microcosm.calibrate import (
     CalibrationHierarchy,
     HierarchyCategory,
@@ -34,6 +38,8 @@ from microcosm.calibrate import (
     HierarchyNode,
     TargetRegistry,
     TargetSpec,
+    build_constraint_matrix,
+    build_constraint_matrix_from_rows,
     calibrate,
 )
 from microcosm.data.stored_inputs import register_sha256
@@ -1623,7 +1629,7 @@ def test__given_matching_target_frame_checkpoint__then_builder_skips_materializa
         ),
     )
 
-    loaded_frame, loaded_registry, compilation = (
+    loaded_frame, loaded_rows, loaded_registry, compilation = (
         builder._load_or_materialize_target_frame(
             small_frame,
             (target,),
@@ -1636,6 +1642,12 @@ def test__given_matching_target_frame_checkpoint__then_builder_skips_materializa
     assert loaded_frame is small_frame
     assert loaded_registry is registry
     assert compilation["target_frame_checkpoint"]["status"] == "hit"
+    # The hit stores the measure its target reads from the loaded columns.
+    assert loaded_rows.names == ("household_id",)
+    positions, values = loaded_rows.row("household_id")
+    household_ids = small_frame.table("household")["household_id"].to_numpy()
+    np.testing.assert_array_equal(positions, np.flatnonzero(household_ids))
+    np.testing.assert_array_equal(values, household_ids[positions])
 
 
 def _restaged_frame(
@@ -1938,7 +1950,7 @@ def test_target_frame_checkpoint_hit_records_source_commit_not_identity(
         )
 
     def load(frame: Frame, commit: str) -> dict[str, object]:
-        _, _, compilation = builder._load_or_materialize_target_frame(
+        _, _, _, compilation = builder._load_or_materialize_target_frame(
             frame,
             (target,),
             target_frame_checkpoint_path=path,
@@ -23538,6 +23550,7 @@ def test_a_sample_run_keeps_the_state_targets_thirty_source_households_support()
     copy_index = np.tile([0, 1], 40)
     household = pd.DataFrame(
         {
+            "household_id": np.arange(80, dtype=np.int64),
             "household_source_id": source_ids,
             # Held on one copy of each of 30 source households: 30, not 60.
             "snap": np.where((source_ids <= 30) & (copy_index == 0), 100.0, 0.0),
@@ -23567,7 +23580,12 @@ def test_a_sample_run_keeps_the_state_targets_thirty_source_households_support()
         target("eitc_tx", "eitc", "state", "in_tx"),
     )
 
-    kept, record = builder._sample_supported_targets(specs, household)
+    rows = _stored_rows(
+        household["household_id"].to_numpy(),
+        {"snap": household["snap"].to_numpy(), "eitc": household["eitc"].to_numpy()},
+    )
+
+    kept, record = builder._sample_supported_targets(specs, household, target_rows=rows)
 
     assert [spec.name for spec in kept] == ["eitc_us_tx", "snap_ca"]
     assert record["minimum_source_households"] == 30
@@ -23579,8 +23597,209 @@ def test_a_sample_run_keeps_the_state_targets_thirty_source_households_support()
     ]
     with pytest.raises(ValueError, match="household_source_id"):
         builder._sample_supported_targets(
-            specs, household.drop(columns="household_source_id")
+            specs, household.drop(columns="household_source_id"), target_rows=rows
         )
+
+
+def _sample_support_household() -> pd.DataFrame:
+    """Forty source households in two copies each, with household IDs."""
+
+    source_ids = np.repeat(np.arange(1, 41), 2)
+    copy_index = np.tile([0, 1], 40)
+    return pd.DataFrame(
+        {
+            "household_id": np.arange(80, dtype=np.int64) * 3 + 5,
+            "household_source_id": source_ids,
+            "snap": np.where((source_ids <= 30) & (copy_index == 0), 100.0, 0.0),
+            "eitc": np.where(source_ids <= 35, 50.0, 0.0),
+            "unstored": np.where(source_ids <= 31, 1.0, 0.0),
+        }
+    )
+
+
+def _state_target(name: str, measure: str) -> TargetSpec:
+    return TargetSpec(
+        name=name,
+        entity="household",
+        value=1.0,
+        measure=measure,
+        period=2024,
+        source="test",
+        metadata={"ledger_geography_level": "state"},
+    )
+
+
+def _stored_rows(household_ids: np.ndarray, columns: dict) -> TargetRows:
+    """Target rows holding ``columns`` for the households ``household_ids``."""
+
+    return target_rows_from_household_columns(
+        pd.DataFrame({"household_id": household_ids, **columns}), tuple(columns)
+    )
+
+
+def test_a_sample_run_counts_each_state_targets_support_from_its_stored_row() -> None:
+    builder = _load_builder_module()
+    household = _sample_support_household()
+    source_ids = household["household_source_id"].to_numpy()
+    # The stored rows, not the household table's columns, say which households
+    # hold each measure: snap on 30 source households in the table but 29 in
+    # its row, eitc on 35 in the table but 29 in its row, where a NaN and an
+    # infinite value do not count.
+    eitc_row = np.where(source_ids <= 31, 50.0, 0.0)
+    eitc_row[source_ids == 30] = np.nan
+    eitc_row[source_ids == 31] = np.inf
+    rows = _stored_rows(
+        household["household_id"].to_numpy(),
+        {
+            "helper_column": np.ones(80),
+            "snap": np.where(source_ids <= 29, 100.0, 0.0),
+            "eitc": eitc_row,
+        },
+    )
+    specs = (
+        _state_target("snap_ca", "snap"),
+        _state_target("eitc_tx", "eitc"),
+        # A measure no row stores is read from the household table.
+        _state_target("unstored_ny", "unstored"),
+    )
+
+    kept, record = builder._sample_supported_targets(specs, household, target_rows=rows)
+
+    assert [spec.name for spec in kept] == ["unstored_ny"]
+    assert record["dropped_state_targets"] == [
+        {"target": "eitc_tx@2024", "source_households": 29},
+        {"target": "snap_ca@2024", "source_households": 29},
+    ]
+
+
+def test_a_sample_run_reads_rows_only_in_the_household_tables_order() -> None:
+    builder = _load_builder_module()
+    household = _sample_support_household()
+    rows = _stored_rows(
+        household["household_id"].to_numpy()[::-1],
+        {"snap": household["snap"].to_numpy()[::-1]},
+    )
+
+    with pytest.raises(ValueError, match="household order"):
+        builder._sample_supported_targets(
+            (_state_target("snap_ca", "snap"),), household, target_rows=rows
+        )
+
+
+def _two_measure_frame() -> Frame:
+    rng = np.random.default_rng(3)
+    n_households = 50
+    household = pd.DataFrame(
+        {
+            "household_id": np.arange(n_households, dtype=np.int64) * 2 + 1,
+            "snap": np.where(rng.random(n_households) < 0.4, 120.0, 0.0),
+            "eitc": np.where(rng.random(n_households) < 0.3, -0.0, 75.0),
+            "not_a_measure": np.ones(n_households),
+        }
+    )
+    household.loc[3, "eitc"] = np.nan
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(n_households, dtype=np.int64),
+            "person_household_id": household["household_id"].to_numpy(),
+        }
+    )
+    return Frame(
+        {"person": person, "household": household},
+        EntitySchema(group_entities=("household",)),
+        {
+            "household": Weights(
+                values=rng.uniform(1.0, 5.0, n_households), kind=WeightKind.DESIGN
+            )
+        },
+    )
+
+
+def test_a_target_cache_hit_stores_each_measure_its_targets_read_once() -> None:
+    builder = _load_builder_module()
+    frame = _two_measure_frame()
+    registry = TargetRegistry(
+        (
+            _state_target("snap_ca", "snap"),
+            _state_target("eitc_tx", "eitc"),
+            _state_target("snap_ny", "snap"),
+        ),
+        country="us",
+    )
+
+    rows = builder._target_rows_for_registry(frame, registry)
+    stored = builder._stored_target_rows(rows)
+
+    assert rows.names == ("snap", "eitc")
+    assert stored.row_names == rows.names
+    # The kernel reads the same matrix object; nothing is copied.
+    assert stored.matrix is rows.matrix
+    np.testing.assert_array_equal(
+        stored.record_ids, frame.table("household")["household_id"]
+    )
+    targets = registry.to_target_set()
+    from_rows = build_constraint_matrix_from_rows(frame, targets, stored)
+    from_columns = build_constraint_matrix(frame, targets)
+    assert from_rows.names == from_columns.names
+    assert [skip.target.name for skip in from_rows.skipped] == ["eitc_tx"]
+    assert from_rows.matrix.data.tobytes() == from_columns.matrix.data.tobytes()
+    np.testing.assert_array_equal(from_rows.matrix.indices, from_columns.matrix.indices)
+    np.testing.assert_array_equal(from_rows.matrix.indptr, from_columns.matrix.indptr)
+
+
+def test_each_release_solve_reads_the_stored_target_rows() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    main_fn = next(
+        node
+        for node in ast.parse(Path(builder.__file__).read_text()).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+    solves = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id
+        in {"calibrate", "calibrate_l0_refit", "calibrate_exact_k_ladder"}
+    ]
+    [rows_loaded] = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "_load_or_materialize_target_frame"
+    ]
+    [sample_narrowing] = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_sample_supported_targets"
+    ]
+
+    assert len(solves) == 3
+    for solve in solves:
+        keywords = {
+            keyword.arg: ast.unparse(keyword.value) for keyword in solve.keywords
+        }
+        assert keywords.get("target_rows") == "_stored_target_rows(target_rows)", (
+            solve.func.id
+        )
+    assert [ast.unparse(target) for target in rows_loaded.targets] == [
+        "(target_frame, target_rows, registry, compilation)"
+    ]
+    assert (
+        rows_loaded.lineno
+        < sample_narrowing.lineno
+        < min(solve.lineno for solve in solves)
+    )
+    sample_keywords = {
+        keyword.arg: ast.unparse(keyword.value) for keyword in sample_narrowing.keywords
+    }
+    assert sample_keywords.get("target_rows") == "target_rows"
 
 
 def test_a_sample_run_records_its_household_count_checks_instead_of_failing() -> None:

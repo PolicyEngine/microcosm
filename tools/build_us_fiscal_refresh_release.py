@@ -546,7 +546,11 @@ from microcosm.build.us_runtime.target_loss_weights import (
 from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     fiscal_target_value_basis as _fiscal_target_value_basis,
 )
-from microcosm.build.us_runtime.target_rows import TargetRowAssembler, TargetRows
+from microcosm.build.us_runtime.target_rows import (
+    TargetRowAssembler,
+    TargetRows,
+    target_rows_from_household_columns,
+)
 from microcosm.build.us_runtime.warm_start_selection import (
     DEFAULT_SELECTION_JOIN_KEY,
     SELECTION_MODES,
@@ -565,6 +569,7 @@ from microcosm.build.worker_pool import (
 from microcosm.calibrate import (
     CalibrationResult,
     L0RefitResult,
+    StoredTargetRows,
     TargetRegistry,
     TargetSpec,
     calibrate,
@@ -3373,16 +3378,19 @@ def _sample_supported_targets(
     specs: Sequence[TargetSpec],
     household: pd.DataFrame,
     *,
+    target_rows: TargetRows,
     minimum_source_households: int = US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS,
 ) -> tuple[tuple[TargetSpec, ...], dict[str, object]]:
     """The targets a sample build calibrates to, and the record of the rest.
 
     A state target is kept when at least ``minimum_source_households``
-    sampled source households hold a nonzero value of its measure inside its
-    filter. A source household counts once, whatever number of its copies
-    hold the value. Every other target is kept. ``household`` is the
-    materialized target frame's household table, which carries the measure
-    and filter columns and the source household ID.
+    sampled source households hold a finite, nonzero value of its measure
+    inside its filter. A source household counts once, whatever number of its
+    copies hold the value. Every other target is kept. ``household`` is the
+    materialized target frame's household table, which carries the filter
+    columns and the source household ID. A measure ``target_rows`` stores is
+    read from its row, which must list the households in the table's order;
+    any other measure is read from the table.
     """
 
     from microcosm.build.us_runtime.support_provenance import (
@@ -9641,7 +9649,17 @@ def _load_or_materialize_target_frame(
     target_materialization_cache_dir: Path | None = None,
     target_materialization_cache_context: Mapping[str, object] | None = None,
     gate_congressional_district_targets: bool = True,
-) -> tuple[Frame, TargetRegistry, dict[str, object]]:
+) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+    """The target frame, its target columns as sparse rows, registry and record.
+
+    A checkpoint hit loads the frame, registry and compilation record from
+    ``target_frame_checkpoint_path`` and builds the rows from the loaded
+    frame's columns, one per measure the registry's targets read
+    (:func:`_target_rows_for_registry`), until the checkpoint stores rows
+    itself. Otherwise :func:`_materialize_target_frame_and_rows` computes them
+    all, the rows holding every household column it writes, and the frame is
+    written to the checkpoint when a path is given.
+    """
     if (
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is None
@@ -9669,15 +9687,23 @@ def _load_or_materialize_target_frame(
             gate_congressional_district_targets=gate_congressional_district_targets,
         )
         if loaded is not None:
-            return loaded
+            target_frame, registry, compilation = loaded
+            return (
+                target_frame,
+                _target_rows_for_registry(target_frame, registry),
+                registry,
+                compilation,
+            )
 
-    target_frame, registry, compilation = _materialize_target_frame(
-        base_frame,
-        target_specs,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_materialization_cache_dir=target_materialization_cache_dir,
-        target_materialization_cache_context=target_materialization_cache_context,
-        gate_congressional_district_targets=gate_congressional_district_targets,
+    target_frame, target_rows, registry, compilation = (
+        _materialize_target_frame_and_rows(
+            base_frame,
+            target_specs,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            target_materialization_cache_dir=target_materialization_cache_dir,
+            target_materialization_cache_context=target_materialization_cache_context,
+            gate_congressional_district_targets=gate_congressional_district_targets,
+        )
     )
     if (
         target_frame_checkpoint_path is not None
@@ -9699,7 +9725,35 @@ def _load_or_materialize_target_frame(
         **dict(compilation),
         "target_frame_checkpoint": checkpoint_payload,
     }
-    return target_frame, registry, compilation
+    return target_frame, target_rows, registry, compilation
+
+
+def _target_rows_for_registry(
+    target_frame: Frame, registry: TargetRegistry
+) -> TargetRows:
+    """The household columns the registry's targets read, as sparse rows.
+
+    One row per measure, in the order the targets first read it, built from
+    the target frame's columns by
+    :func:`~microcosm.build.us_runtime.target_rows.target_rows_from_household_columns`.
+    """
+
+    return target_rows_from_household_columns(target_frame.table("household"), ())
+
+
+def _stored_target_rows(target_rows: TargetRows) -> StoredTargetRows:
+    """The rows as the calibration kernel reads them, over the same matrix.
+
+    A target whose measure names a row reads it by household ID, on the pool
+    and on the subsets the L0 and exact-k refits calibrate on; any other
+    target is compiled from the frame's columns (decision 1.1 · 3).
+    """
+
+    return StoredTargetRows(
+        matrix=target_rows.matrix,
+        record_ids=target_rows.household_ids,
+        row_names=target_rows.names,
+    )
 
 
 def _base_simulation_household_columns(
@@ -21524,52 +21578,57 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 ),
             },
         )
-    target_frame, registry, compilation = _load_or_materialize_target_frame(
-        base_frame,
-        target_specs,
-        target_frame_checkpoint_path=target_frame_checkpoint_path,
-        target_frame_checkpoint_identity=target_frame_checkpoint_identity,
-        target_frame_checkpoint_build_commit=full_commit,
-        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-        target_materialization_cache_dir=target_materialization_cache_dir,
-        target_materialization_cache_context={
-            "base_dataset_sha256": base_dataset_sha256,
-            "weeks_unemployed_source_sha256": (
-                ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256
-            ),
-            "build_commit": full_commit,
-            "policyengine_us_version": policyengine_us_version,
-            "seed": args.seed,
-            "target_period": PERIOD,
-            "target_registry_version": active_target_registry.version,
-            "congressional_district_vintage_crosswalk_sha256": (
-                congressional_district_vintage_crosswalk_metadata or {}
-            ).get("sha256"),
-            # Conservative on purpose: a changed SSI assignment invalidates
-            # every cached materialized column, not only the SSI-dependent
-            # ones — correctness over cache warmth (microcosm#507/#508).
-            "ssi_take_up_assignment_sha256": ssi_take_up_assignment_sha256,
-            # Reform vectors are computed over the selected support. Thread
-            # the source identity-set digest directly; the report manifest
-            # intentionally does not carry this cache identity.
-            "selection_identities_sha256": (
-                None if selection_source is None else selection_source.identities_sha256
-            ),
-            # Reform caches store absolute income-tax vectors, which are
-            # subtracted from a freshly materialized baseline. Bind both sides
-            # to one complete materializer identity (microcosm#557).
-            "target_frame_materializer_identity_sha256": (
-                target_frame_materializer_identity_sha256
-            ),
-        },
-        gate_congressional_district_targets=args.gate_congressional_district_targets,
+    target_frame, target_rows, registry, compilation = (
+        _load_or_materialize_target_frame(
+            base_frame,
+            target_specs,
+            target_frame_checkpoint_path=target_frame_checkpoint_path,
+            target_frame_checkpoint_identity=target_frame_checkpoint_identity,
+            target_frame_checkpoint_build_commit=full_commit,
+            maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+            target_materialization_cache_dir=target_materialization_cache_dir,
+            target_materialization_cache_context={
+                "base_dataset_sha256": base_dataset_sha256,
+                "weeks_unemployed_source_sha256": (
+                    ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256
+                ),
+                "build_commit": full_commit,
+                "policyengine_us_version": policyengine_us_version,
+                "seed": args.seed,
+                "target_period": PERIOD,
+                "target_registry_version": active_target_registry.version,
+                "congressional_district_vintage_crosswalk_sha256": (
+                    congressional_district_vintage_crosswalk_metadata or {}
+                ).get("sha256"),
+                # Conservative on purpose: a changed SSI assignment invalidates
+                # every cached materialized column, not only the SSI-dependent
+                # ones — correctness over cache warmth (microcosm#507/#508).
+                "ssi_take_up_assignment_sha256": ssi_take_up_assignment_sha256,
+                # Reform vectors are computed over the selected support. Thread
+                # the source identity-set digest directly; the report manifest
+                # intentionally does not carry this cache identity.
+                "selection_identities_sha256": (
+                    None
+                    if selection_source is None
+                    else selection_source.identities_sha256
+                ),
+                # Reform caches store absolute income-tax vectors, which are
+                # subtracted from a freshly materialized baseline. Bind both sides
+                # to one complete materializer identity (microcosm#557).
+                "target_frame_materializer_identity_sha256": (
+                    target_frame_materializer_identity_sha256
+                ),
+            },
+            gate_congressional_district_targets=args.gate_congressional_district_targets,
+        )
     )
     # A sample build calibrates to the state targets its sampled source
-    # households support (US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS).
+    # households support (US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS),
+    # counted from the stored target rows.
     sample_state_targets: dict[str, object] | None = None
     if args.sample is not None:
         sample_target_specs, sample_state_targets = _sample_supported_targets(
-            registry.specs, target_frame.table("household")
+            registry.specs, target_frame.table("household"), target_rows=target_rows
         )
         registry = TargetRegistry(sample_target_specs, country="us")
     if congressional_district_vintage_crosswalk_metadata is not None:
