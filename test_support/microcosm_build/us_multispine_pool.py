@@ -390,10 +390,8 @@ def _rent_donor() -> pd.DataFrame:
         np.array(["NONE", "OWNED_WITH_MORTGAGE", "RENTED"]),
         len(donor),
     )
-    donor["state_code_str"] = np.resize(
-        np.array(["06", "36", "48"]),
-        len(donor),
-    )
+    states = np.array(["06", "36", "48"])
+    donor["state_code_str"] = states[(np.arange(len(donor)) // 3) % len(states)]
     rented = donor["tenure_type"].eq("RENTED")
     donor["rent"] = np.where(rented, 12_000.0, 0.0)
     donor["rent_is_allocated"] = False

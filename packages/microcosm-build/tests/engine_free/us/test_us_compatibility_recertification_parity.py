@@ -116,3 +116,165 @@ def test_signed_component_is_the_release_tools(release_tool, values, source):
         recert.signed_component(values, source),
         release_tool._signed_component(np.asarray(values), source),
     )
+
+
+def test_batch_scorer_scores_cms_aca_outlays_and_recipients_matching_release_tool(
+    release_tool, recertification_tool
+):
+    """CMS 2024 OEP national critical targets project tax_unit aca_ptc both up
+    to household (outlays sum) and down to person masked by is_aca_ptc_eligible
+    (APTC recipients count) identically to the release tool."""
+
+    import pandas as pd
+
+    from microcosm.frame import Frame, WeightKind, Weights
+
+    # Household 1 (weight 10) has two tax units:
+    # - TU 101 (aca_ptc=4000): person 1 (eligible=1), person 2 (eligible=0)
+    # - TU 102 (aca_ptc=2500): person 3 (eligible=1)
+    # Household 2 (weight 25) has one tax unit:
+    # - TU 201 (aca_ptc=0): person 4 (eligible=1)
+    # Expected outlays = 10 * (4000 + 2500) + 25 * 0 = 65_000.0
+    # Expected APTC recipients = 10 * (1 + 0 + 1) + 25 * 0 = 20.0
+    tables = {
+        "household": pd.DataFrame(
+            {
+                "household_id": np.asarray([1, 2], dtype="int64"),
+                "household_weight": np.asarray([10.0, 25.0], dtype="float64"),
+            }
+        ),
+        "tax_unit": pd.DataFrame(
+            {"tax_unit_id": np.asarray([101, 102, 201], dtype="int64")}
+        ),
+        "spm_unit": pd.DataFrame(
+            {"spm_unit_id": np.asarray([1001, 2001], dtype="int64")}
+        ),
+        "family": pd.DataFrame(
+            {"family_id": np.asarray([10001, 20001], dtype="int64")}
+        ),
+        "marital_unit": pd.DataFrame(
+            {"marital_unit_id": np.asarray([100001, 100002, 200001], dtype="int64")}
+        ),
+        "person": pd.DataFrame(
+            {
+                "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+                "person_household_id": np.asarray([1, 1, 1, 2], dtype="int64"),
+                "person_tax_unit_id": np.asarray([101, 101, 102, 201], dtype="int64"),
+                "person_spm_unit_id": np.asarray(
+                    [1001, 1001, 1001, 2001], dtype="int64"
+                ),
+                "person_family_id": np.asarray(
+                    [10001, 10001, 10001, 20001], dtype="int64"
+                ),
+                "person_marital_unit_id": np.asarray(
+                    [100001, 100001, 100002, 200001], dtype="int64"
+                ),
+            }
+        ),
+    }
+    sim_arrays = {
+        "household_id": tables["household"]["household_id"].to_numpy(),
+        "tax_unit_id": tables["tax_unit"]["tax_unit_id"].to_numpy(),
+        "spm_unit_id": tables["spm_unit"]["spm_unit_id"].to_numpy(),
+        "family_id": tables["family"]["family_id"].to_numpy(),
+        "marital_unit_id": tables["marital_unit"]["marital_unit_id"].to_numpy(),
+        "person_id": tables["person"]["person_id"].to_numpy(),
+        "aca_ptc": np.asarray([4000.0, 2500.0, 0.0], dtype="float64"),
+        "is_aca_ptc_eligible": np.asarray([1.0, 0.0, 1.0, 1.0], dtype="float64"),
+    }
+    variables = {
+        "aca_ptc": SimpleNamespace(entity=SimpleNamespace(key="tax_unit")),
+        "is_aca_ptc_eligible": SimpleNamespace(entity=SimpleNamespace(key="person")),
+    }
+    tu_pos = np.asarray([0, 0, 1, 2], dtype="int64")
+
+    class FakeSimulation:
+        tax_benefit_system = SimpleNamespace(variables=variables)
+
+        def calculate(self, name, period=None, map_to=None):
+            arr = sim_arrays[name]
+            if map_to == "person" and name == "aca_ptc":
+                return arr[tu_pos]
+            return arr
+
+    sim = FakeSimulation()
+    outlays_name = "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024"
+    recips_name = "cms_aca.oep2024.state_marketplace.us.aptc_recipients@2024"
+    diagnostics = {
+        "targets": [
+            {
+                "name": outlays_name,
+                "metadata": {
+                    "materializer": "policyengine_variable",
+                    "base_variable": "aca_ptc",
+                    "measure_mode": "sum",
+                    "target_role": "aca_spending",
+                },
+            },
+            {
+                "name": recips_name,
+                "metadata": {
+                    "materializer": "policyengine_variable",
+                    "base_variable": "aca_ptc",
+                    "measure_mode": "indicator_sum",
+                    "indicator_map_to": "person",
+                    "indicator_filter_variable": "is_aca_ptc_eligible",
+                    "target_role": "aca_ptc_recipients",
+                },
+            },
+        ]
+    }
+    definitions = recert.drift_metric_definitions(diagnostics)
+    assert definitions["unscored_critical_rows"] == []
+    metrics = {
+        m["target_name"]: m for m in definitions["metrics"] if m.get("target_name")
+    }
+
+    scorer = recertification_tool._BatchScorer(sim, tables)
+    outlays = scorer.total(metrics[outlays_name])
+    recipients = scorer.total(metrics[recips_name])
+
+    frame = Frame(
+        tables,
+        release_tool.US_SCHEMA,
+        {
+            "household": Weights(
+                values=tables["household"]["household_weight"].to_numpy(),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+    tax_unit_positions = np.asarray([0, 0, 1], dtype="int64")
+    hh_weights = tables["household"]["household_weight"].to_numpy()
+    release_outlays = float(
+        np.dot(
+            hh_weights,
+            release_tool._combined_household_values(
+                frame=frame,
+                simulation=sim,
+                system=sim.tax_benefit_system,
+                variables=("aca_ptc",),
+                tax_unit_positions=tax_unit_positions,
+                positive_indicator=False,
+            ),
+        )
+    )
+    release_recipients = float(
+        np.dot(
+            hh_weights,
+            release_tool._combined_household_values(
+                frame=frame,
+                simulation=sim,
+                system=sim.tax_benefit_system,
+                variables=("aca_ptc",),
+                tax_unit_positions=tax_unit_positions,
+                positive_indicator=True,
+                map_to="person",
+                filter_variable="is_aca_ptc_eligible",
+            ),
+        )
+    )
+    assert outlays == pytest.approx(65_000.0)
+    assert recipients == pytest.approx(20.0)
+    assert outlays == pytest.approx(release_outlays)
+    assert recipients == pytest.approx(release_recipients)

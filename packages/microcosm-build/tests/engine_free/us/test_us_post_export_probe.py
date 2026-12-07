@@ -706,6 +706,68 @@ def test_a_failed_build_is_no_reference(
     assert builder._failed_build_holding(evidence_dir) is None
 
 
+def test_a_sample_build_is_no_reference(
+    probe_tool, builder, tmp_path, capsys, monkeypatch
+) -> None:
+    """A sample build (--sample-receipt) ran on a sample of its base's
+    households, so neither its directories nor its files are the reference
+    (tracker task 1.9 · 2)."""
+    out = tmp_path / "out"
+    build_dir = out / builder.US_BUILD_FILES_DIRECTORY
+    build_dir.mkdir(parents=True)
+    (out / "build_record.json").write_text(
+        json.dumps(
+            {
+                "kind": builder.US_BUILD_RECORD_KIND,
+                "build": "populace-us-2024-sample-fixture",
+                "layout": {"build_dir": builder.US_BUILD_FILES_DIRECTORY},
+                "settings": {},
+                "terminal_gate_failures": [],
+                "sample": {"households": 9_000},
+            }
+        )
+    )
+
+    class ReferenceCheckPassedError(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        raise ReferenceCheckPassedError
+
+    monkeypatch.setattr(probe_tool, "reference_paths", stop)
+
+    def refusal(flag: str, reference: Path) -> str | None:
+        try:
+            probe_tool.main(
+                [
+                    "--export",
+                    str(tmp_path / "sample.h5"),
+                    "--out",
+                    str(tmp_path / "probe"),
+                    flag,
+                    str(reference),
+                ]
+            )
+        except SystemExit:
+            return capsys.readouterr().err
+        except ReferenceCheckPassedError:
+            return None
+        return None
+
+    for flag, reference in (
+        ("--reference-release-dir", build_dir),
+        ("--reference-release-dir", out),
+        ("--reference-smoke", build_dir / "reform_coverage_smoke.json"),
+        ("--reference-validation", build_dir / "reform_validation.json"),
+        ("--reference-build-manifest", build_dir / "build_manifest.json"),
+    ):
+        assert (
+            f"{flag} {reference} belongs to sample build "
+            "populace-us-2024-sample-fixture" in (refusal(flag, reference) or "")
+        ), flag
+    assert not (tmp_path / "probe").exists()
+
+
 def test_census_with_a_receipt_is_refused(
     probe_tool, builder, fake_reforms, chain, tmp_path
 ) -> None:
@@ -1479,6 +1541,27 @@ def test_the_row_map_counts_each_entitys_rows_once(probe_tool) -> None:
     row_map = probe_tool.HouseholdRowMap(CountedBatches(), sampler=None)
     assert [row_map.n_rows("person") for _ in range(4)] == [6, 6, 6, 6]
     assert CountedBatches.reads == 3
+
+
+def test_the_report_records_the_probe_s_resource_plan(
+    probe_tool, builder, chain, tmp_path
+) -> None:
+    """Tracker task 1.8 · 4: the report holds the plan the probe ran under,
+    the post-export workers among it."""
+    _, path, receipt, _ = chain
+    plan = {"schema_version": 1, "post_export_workers": {"mode": "serial"}}
+    probe, _ = fixture_export_probe(
+        probe_tool,
+        builder,
+        path,
+        tmp_path / "probe",
+        receipt=receipt,
+        resource_plan=plan,
+    )
+    assert probe.report.get("resource_plan") == plan
+    probe._write_report()
+    written = json.loads((tmp_path / "probe" / probe_tool.REPORT_FILENAME).read_text())
+    assert written.get("resource_plan") == plan
 
 
 def test_engine_options_and_pool_settings_are_not_given_together(

@@ -282,20 +282,29 @@ def test_any_other_setting_is_refused(pool_module, value) -> None:
 
 def test_the_plan_says_what_it_chose_and_why(pool_module) -> None:
     plan = _plan(pool_module, 32 * GIB, 10)
+    # The workers' figures alone: the run's resource plan records the
+    # machine, the memory budget and the core limit once, beside them
+    # (tracker task 1.8 · 4).
     assert plan.record() == {
         "mode": "pooled",
         "chosen_by": "formula",
         "workers": 2,
-        "total_memory_bytes": 32 * GIB,
-        "usable_cores": 10,
         "maximum_batch_size": None,
         "worker_peak_bytes": 8 * GIB,
-        "budget_bytes": 24 * GIB,
-        "memory_budget": "0.75",
-        "max_cores": None,
         "planned_peak_bytes": 22 * GIB,
         "memory_cap_bytes": 9 * GIB,
         "max_units_per_worker": 2,
+    }
+    serial = _plan(pool_module, 32 * GIB, 10, "serial")
+    assert serial.record() == {
+        "mode": "serial",
+        "chosen_by": f"{VARIABLE}=serial",
+        "workers": None,
+        "maximum_batch_size": None,
+        "worker_peak_bytes": 8 * GIB,
+        "planned_peak_bytes": None,
+        "memory_cap_bytes": None,
+        "max_units_per_worker": None,
     }
     line = plan.describe()
     for text in ("2 pool workers", "formula", "22.00 GiB", "24.00 GiB", "9.00 GiB"):
@@ -358,7 +367,9 @@ def test_the_memory_budget_sets_the_formulas_memory_term(pool_module) -> None:
     # 24 GiB less this process's 6 GiB leaves 18 GiB: two 8 GiB workers.
     assert (amount.workers, amount.budget_bytes) == (2, 24 * GIB)
     assert amount.memory_cap_bytes == 9 * GIB
-    assert amount.record()["memory_budget"] == "24GiB"
+    # The run's resource plan records the budget beside the workers' figures
+    # (tracker task 1.8 · 4).
+    assert amount.budget.memory_budget.text == "24GiB"
     assert "24.00 GiB set by --memory-budget" in amount.describe()
     share = _build_mac_plan(pool_module, {BUDGET: "0.5"})
     # 64 GiB less 6 GiB: seven workers.
@@ -371,7 +382,7 @@ def test_max_cores_sets_the_formulas_core_term(pool_module) -> None:
     (Anthony, 2 December)."""
     capped = _build_mac_plan(pool_module, {MAX_CORES: "4"})
     assert capped.workers == 3
-    assert (capped.usable_cores, capped.record()["max_cores"]) == (18, 4)
+    assert (capped.usable_cores, capped.budget.max_cores) == (18, 4)
     assert _build_mac_plan(pool_module, {MAX_CORES: "64"}).workers == 11
     assert _build_mac_plan(pool_module, {MAX_CORES: "1"}).workers == 1
     # A count the operator names is not held to --max-cores.

@@ -150,7 +150,7 @@ def test_writers_json_names_a_writer_for_exactly_the_pinned_files():
             assert modules == {GENERATOR}, relative_path
 
 
-def test_no_fixture_holds_a_signed_certification():
+def test_no_fixture_holds_a_certification():
     """No fixture file is a certification, and no fixture document carries an
     ``attestation`` or a ``signature`` at any depth."""
 
@@ -208,7 +208,7 @@ def test_uk_national_golden_is_refused_only_for_the_files_it_omits(tmp_path):
     """``validate_release_dir`` refuses the UK golden for exactly the two
     required files it omits on purpose: both bind live gate digests
     (docs/release-contract.md, Golden fixtures). The assembler's own tests
-    validate a full signed directory."""
+    validate a full directory."""
 
     assert _refusals("uk", tmp_path) == [
         "required file 'calibration_diagnostics.json' is missing.",
@@ -295,7 +295,6 @@ def test_inventory_matches_the_live_contract():
         "part_evidence_files": dict(contract._UK_CERTIFICATION_PART_EVIDENCE_FILES),
         "score_receipt_file": contract._UK_CERTIFICATION_SCORE_RECEIPT_FILE,
         "gate_battery_phases": list(contract._UK_GATE_BATTERY_PHASES),
-        "signing_key_env": contract._UK_GATE_BATTERY_SIGNING_KEY_ENV,
     }, REGENERATE
 
 

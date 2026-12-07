@@ -43,6 +43,8 @@ Column                  Build reader
 ``NOW_VACARE``          same -> ``has_va_health_coverage_at_interview``
 ``NOW_OTHMT``           same -> ``has_other_means_tested_…_at_interview``
 ``NOW_IHSFLG``          same -> ``has_indian_health_service_coverage_…``
+``NOW_MRKS``            ``cps_carried.reported_subsidized_marketplace_coverage_at_interview``
+                        -> ``reported_has_subsidized_marketplace_health_coverage_at_interview`` (#74)
 ``A_EXPRRP``            ``asec_pool._with_relationship_recode`` (the Census
                         recode instead of the derived fallback);
                         ``microcosm.frame.units.MICROUNIT_REQUIRED_COLUMNS``
@@ -62,7 +64,7 @@ Column                  Build reader
 ``WEMIND``              same -> ``major_industry_recode`` (#719)
 ======================  ======================================================
 
-The other thirteen columns the 2026-08-23 offline fix appended are not
+The other twelve columns the 2026-08-23 offline fix appended are not
 restored; :data:`ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED` records why.
 
 ``WEIND`` and ``WEMIND`` (industry of the longest job last year, detailed and
@@ -265,6 +267,15 @@ ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
         ),
     ),
     AsecCensusPersonColumn(
+        "NOW_MRKS",
+        _NOW_YES_NO,
+        (
+            "microcosm.build.us_runtime.cps_carried."
+            "reported_subsidized_marketplace_coverage_at_interview -> "
+            "reported_has_subsidized_marketplace_health_coverage_at_interview (#74)",
+        ),
+    ),
+    AsecCensusPersonColumn(
         "A_EXPRRP",
         frozenset({1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14}),
         (
@@ -387,7 +398,6 @@ ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED: MappingProxyType[str, str] = MappingPro
         "NOW_COV": _UNREAD,
         "NOW_DIR": _UNREAD,
         "NOW_MCARE": _UNREAD,
-        "NOW_MRKS": _UNREAD,
         "NOW_MRKUN": _UNREAD,
         "NOW_PCHIP": _UNREAD,
         "NOW_PRIV": _UNREAD,
