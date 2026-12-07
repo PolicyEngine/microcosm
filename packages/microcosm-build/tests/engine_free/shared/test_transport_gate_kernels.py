@@ -396,6 +396,7 @@ def test_a_binding_mutated_after_construction_refuses_to_run() -> None:
 def test_registration_is_idempotent_for_the_same_binding_objects() -> None:
     registry = KernelRegistry()
     first = register_gate_kernel(registry, TOY_BINDINGS)
+    assert first is registry.get("gates.battery@1")
     assert register_gate_kernel(registry, dict(TOY_BINDINGS)) is first
     rebuilt = {**TOY_BINDINGS, "support": replace(TOY_BINDINGS["support"])}
     with pytest.raises(ValueError, match="already registered"):
@@ -586,8 +587,9 @@ def _forged_rows(report: dict, change) -> bytes:
 
 
 def test_decode_refuses_rows_the_battery_could_not_have_written(tmp_path) -> None:
-    sources = write_toy_sources(tmp_path / "src")
-    manifest, store = run_through(tmp_path, sources, DEFAULT_CONFIG, GATE)
+    config = with_config(DEFAULT_CONFIG, gates=toy_gates(max_ratio=1.0))
+    sources = write_toy_sources(tmp_path / "src", config)
+    manifest, store = run_through(tmp_path, sources, config, GATE)
     report = json.loads(
         store.load_bytes(manifest.nodes[GATE].opaque_artifacts["gate_report"])
     )
@@ -600,13 +602,13 @@ def test_decode_refuses_rows_the_battery_could_not_have_written(tmp_path) -> Non
         rows[0]["failures"] = "none"
 
     def unblanked_address(rows):
-        rows[0]["status"] = "failed"
+        assert rows[0]["status"] == "failed"
         rows[0]["failures"] = ["<object object at 0x10f3a2b50>"]
 
     def bad_evidence(rows):
         rows[0]["evidence_sha256"] = "nothex"
 
-    def reason_on_passed(rows):
+    def reason_on_evaluated(rows):
         rows[0]["reason"] = "invented"
 
     def renamed_result(rows):
@@ -617,7 +619,7 @@ def test_decode_refuses_rows_the_battery_could_not_have_written(tmp_path) -> Non
         failures_as_text,
         unblanked_address,
         bad_evidence,
-        reason_on_passed,
+        reason_on_evaluated,
         renamed_result,
     ):
         with pytest.raises(ValueError):

@@ -13,10 +13,9 @@ Invariants:
   another entity, a pre-calibration row, a mass row and a pre-calibration
   stage output on another entity each refuse with both rows named.
 - No packaged spec (AM, BE, NZ, UK, US) trips the guard, over every packaged
-  reference document. Every packaged spec refuses activation today on missing
-  bindings; that refusal holds no guard line, and the guard leaves it
-  unchanged. A separate test runs the stage guard on each country's real
-  pre-calibration stages.
+  reference document. NZ passes activation and the other packaged specs
+  refuse activation for reasons independent of the guard. A separate test
+  runs the stage guard on each country's real pre-calibration stages.
 - Branches: the guard reads the mass document when no node selects it,
   counts a parked holdout as a holdout, and reads profile-selected views.
 - A non-text ``measure`` on a non-holdout row raises no ``TypeError``;
@@ -253,17 +252,18 @@ def test_packaged_reference_documents_pass_the_guard(country):
 
 @pytest.mark.parametrize("country", PACKAGED_COUNTRIES)
 def test_packaged_activation_outcome_is_unchanged(country, monkeypatch):
-    """The guard adds no line to any packaged spec's activation refusal.
-
-    Every packaged spec refuses activation today on missing bindings, and
-    ``validate_transport_activation`` joins the guard's gaps into that same
-    refusal, so the refusal holds no guard line and equals the refusal with
-    the guard patched out. ``test_packaged_precalibration_stages_pass_the_stage_guard``
-    covers the stage guard, which activation's refusal never reaches.
-    """
+    """The guard preserves each packaged spec's expected activation outcome."""
 
     spec, _ = _packaged_reference_documents(country)
     guarded = _activation_error(spec)
+    if country == "nz":
+        assert guarded is None
+    else:
+        assert guarded is not None
+        missing = (
+            "transport_graph.json" if country == "be" else "axiom_rules_bindings.json"
+        )
+        assert missing in guarded
     monkeypatch.setattr(
         compose_module, "_holdout_separation_gaps", lambda documents: iter(())
     )
@@ -275,9 +275,8 @@ def test_packaged_activation_outcome_is_unchanged(country, monkeypatch):
 def test_packaged_precalibration_stages_pass_the_stage_guard(country):
     """Each country's real stages pass the measure-keyed stage guard.
 
-    Activation refuses every packaged spec today, so composition never
-    reaches ``_precalibration_stages`` with real stages; this calls it
-    directly. NZ is the one packaged spec with both stages and holdouts.
+    Call the guard directly so it runs regardless of activation. NZ is the
+    one packaged spec with both stages and holdouts.
     """
 
     stages = compose_module._precalibration_stages(load_transport_spec(country))
@@ -625,6 +624,7 @@ def test_specs_without_holdout_references_keep_row_level_holdouts(toy):
     ]
     folds = rotated_folds(len(rows), n_folds=2)
     held = [rows[int(index)] for index in folds[0]]
+    assert len(held) == 3
     spec["resources"]["holdout_fold_references"] = {
         **spec["resources"]["holdout_references"],
         "target_references": held,
@@ -745,6 +745,7 @@ def _guard_measures(documents):
 
 def test_belgium_helper_and_guard_agree_on_packaged_documents():
     documents = _be_documents()
+    assert all(documents[name]["target_references"] for name in BE_SETS)
     assert _belgian_measures(documents) == _guard_measures(documents) == []
     assert _be_test_module()._separation_violations(documents) == []
 
