@@ -1393,6 +1393,17 @@ def _rewrite_as_legacy_relocated_worker_pool(
     config_receipt["binding_sha256"] = _json_sha256(config)
     config_receipt_sha256 = _json_sha256(config_receipt)
 
+    # A schema-9/16 pool predates housing-tenure conditioning inputs on the
+    # primary-PUF stage and sealed the historical 118-input readiness surface.
+    primary["declared_inputs"] = [
+        declared_input
+        for declared_input in primary["declared_inputs"]
+        if (declared_input["entity"], declared_input["column"])
+        not in {
+            ("household", "@effective:housing_tenure_household"),
+            ("spm_unit", "@effective:housing_tenure_spm_unit"),
+        }
+    ]
     for declared_input in primary["declared_inputs"]:
         evidence = declared_input["evidence"]
         changed = False
@@ -1412,24 +1423,57 @@ def _rewrite_as_legacy_relocated_worker_pool(
         available
     )
 
-    schedule = dag["producer_schedule"]
-    schedule["schema_version"] = 16
-    schedule["execution_receipt_contract"]["version"] = 3
-    schedule["execution_receipt_contract"]["transition_authority"]["version"] = 1
-    schedule_payload = {
-        key: value
-        for key, value in schedule.items()
-        if key
-        not in {
-            "payload_sha256",
-            "producer_count",
-            "source_producer_count",
-            "transfer_group_count",
-            "transfer_target_count",
-            "status",
-        }
-    }
-    schedule["payload_sha256"] = _json_sha256(schedule_payload)
+    # A schema-9/16 pool predates housing-stage edits to source_stages.json, so
+    # its 15 manifest-backed post-clone source receipts bind the historical
+    # source_stages.json asset SHA-256 even though their 15 stage specs are
+    # unchanged.
+    source_config_column = stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT
+    source_config_key = f"person.{source_config_column}"
+    rewritten_source_rows = 0
+    for row in dag["execution"]:
+        if row.get("kind") != "post_clone_source":
+            continue
+        source_config_receipt = row["available_input_receipts"].get(source_config_key)
+        if not isinstance(source_config_receipt, dict):
+            continue
+        source_stage_spec = source_config_receipt["binding"].get("source_stage_spec")
+        if not isinstance(source_stage_spec, dict):
+            continue
+        source_stage_spec["asset_sha256"] = (
+            stacked_spine_module._LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
+        )
+        source_config_receipt["binding_sha256"] = (
+            stacked_spine_module._canonical_sha256(source_config_receipt["binding"])
+        )
+        source_config_receipt_sha256 = stacked_spine_module._canonical_sha256(
+            source_config_receipt
+        )
+        for declared_input in row["declared_inputs"]:
+            evidence = declared_input["evidence"]
+            changed = False
+            for alternative in evidence["alternatives"]:
+                for column in alternative:
+                    if (
+                        column["entity"] == "person"
+                        and column["column"] == source_config_column
+                    ):
+                        column["content_sha256"] = source_config_receipt_sha256
+                        changed = True
+            if changed:
+                evidence["sha256"] = _json_sha256(
+                    {"alternatives": evidence["alternatives"]}
+                )
+        rewritten_source_rows += 1
+    assert rewritten_source_rows == 15
+
+    schedule = json.loads(
+        json.dumps(
+            stacked_spine_module._json_ready(
+                stacked_spine_module.legacy_us_late_producer_schedule_receipt()
+            )
+        )
+    )
+    dag["producer_schedule"] = schedule
     dag["post_puf_transfer"]["producer_schedule"] = json.loads(json.dumps(schedule))
     dag["post_puf_transfer"]["authority"] = (
         stacked_spine_module._legacy_stacked_authority_receipt()
@@ -1694,7 +1738,7 @@ def test_ready_legacy_pool_loader_accepts_pre_653_schema_four_envelope(
     "materializer_version",
     (
         pytest.param(2, id="older-version"),
-        pytest.param(5, id="unknown-version"),
+        pytest.param(6, id="unknown-version"),
         pytest.param("3", id="string-version"),
         pytest.param(True, id="boolean-version"),
         pytest.param(3.0, id="float-version"),
