@@ -178,6 +178,9 @@ from microcosm.build.uk_runtime.firm_vat_mix import (
     compose_uk_firm_vat_mix,
     read_uk_firm_vat_mix_source,
 )
+from microcosm.build.uk_runtime.firm_vat_target_spec import (
+    UK_FIRM_VAT_TARGET_SPEC_STATUS,
+)
 
 #: policyengine-uk's 2024-25 annual secondary threshold: £175 a week
 #: (``gov.hmrc.national_insurance.class_1.employer_scale``, bracket 1) times
@@ -313,6 +316,8 @@ def build_uk_firm_dataset(
     vat_mix: bool = False,
     bpe_coverage_dir: str | Path | None = None,
     bpe_section_tail: bool = False,
+    vat_bands_exclude_o: str | Mapping[str, float] | None = None,
+    bpe_block_turnover_targets: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -383,7 +388,12 @@ def build_uk_firm_dataset(
     a Pareto tail sized to DBT BPE 2025 registered turnover
     (``UKFirmGenerationConfig.bpe_section_tail``, ``firm_bpe_coverage.py``);
     the receipt records each block's target, alpha and pre- and post-solve
-    turnover. ``vat_mix`` reads no ABS file, but passing
+    turnover. ``vat_bands_exclude_o`` and ``bpe_block_turnover_targets``
+    (needs ``bpe_section_tail``) are tier 2 step 3b's target changes
+    (``firm_vat_target_spec.py``): section O out of the net-VAT band targets,
+    and each pinned block's BPE turnover as a solve target; the receipt
+    records the targets used and each block's post-solve turnover.
+    ``vat_mix`` reads no ABS file, but passing
     ``vat_composition_dir`` as well switches on #1786's report columns,
     which do.
     Returns ``table`` (the
@@ -424,6 +434,8 @@ def build_uk_firm_dataset(
         raise ValueError("bpe_section_tail and bpe_coverage_dir go together.")
     if bpe_section_tail and bpe_turnover:
         raise ValueError("bpe_section_tail cannot be combined with bpe_turnover.")
+    if bpe_block_turnover_targets and not bpe_section_tail:
+        raise ValueError("bpe_block_turnover_targets needs bpe_section_tail.")
     if vat_mix != (vat_mix_dir is not None):
         raise ValueError("vat_mix and vat_mix_dir go together.")
     if vat_mix and not (
@@ -468,6 +480,12 @@ def build_uk_firm_dataset(
             bpe_coverage_dir, attributes_dir
         )
         run_config = dataclasses.replace(run_config, bpe_section_tail=coverage_source)
+    if vat_bands_exclude_o is not None or bpe_block_turnover_targets:
+        run_config = dataclasses.replace(
+            run_config,
+            vat_bands_exclude_o=vat_bands_exclude_o,
+            bpe_block_turnover_targets=bpe_block_turnover_targets,
+        )
     vat_mix_source = None
     if vat_mix:
         vat_mix_source = read_uk_firm_vat_mix_source(
@@ -953,6 +971,19 @@ def build_uk_firm_dataset(
             "blocks": {k: v for k, v in record.items() if not k.startswith("_")},
             "sut_recentring": record.get("_sut_recentring"),
         }
+    if result.vat_target_spec is not None:
+        spec = dict(result.vat_target_spec)
+        if coverage_source is not None:
+            spec["block_post_solve_gbp_million"] = {
+                block: receipt["uk_firm_bpe_coverage"]["blocks"][block][
+                    "post_solve_gbp_million"
+                ]
+                for block in spec["block_turnover_targets_gbp_million"]
+            }
+        receipt["uk_firm_vat_target_spec"] = {
+            "status": UK_FIRM_VAT_TARGET_SPEC_STATUS,
+            **spec,
+        }
     if vat_mix_source is not None:
         receipt["inputs"]["vat_mix"] = dict(vat_mix_source.sha256)
         solved = result.firms
@@ -1102,6 +1133,15 @@ def _config_record(config: UKFirmGenerationConfig) -> dict[str, Any]:
             if value is None:
                 continue
             value = dict(value.sha256)
+        if item.name in ("vat_bands_exclude_o", "bpe_block_turnover_targets") and (
+            value is None or value is False
+        ):
+            # Opt-in (step 3b): absent from the default receipt.
+            continue
+        if item.name == "bpe_block_turnover_importance" and (
+            not config.bpe_block_turnover_targets
+        ):
+            continue
         if item.name == "vat_mix":
             # Opt-in: absent from the default receipt.
             if value is None:

@@ -77,6 +77,12 @@ from microcosm.build.uk_runtime.firm_universe import (
     stratified_thin,
 )
 from microcosm.build.uk_runtime.firm_vat_mix import compose_uk_firm_vat_mix
+from microcosm.build.uk_runtime.firm_vat_target_spec import (
+    UK_FIRM_BPE_BLOCK_TURNOVER_PREFIX,
+    UK_FIRM_O_TRADE_SECTOR,
+    uk_firm_bpe_block_turnover_rows,
+    uk_firm_o_out_band_targets,
+)
 from microcosm.calibrate.solve import (
     CONSERVE_MASS,
     FREE_MASS,
@@ -617,6 +623,15 @@ class UKFirmGenerationConfig:
     nothing from the generator's stream; it cannot be combined with
     ``bpe_turnover``.
 
+    ``vat_bands_exclude_o`` (``None``, the default, keeps HMRC's net-VAT band
+    targets as published) takes section O's refunds out of the calibrated
+    band targets by a stated rule (``firm_vat_target_spec.py``):
+    ``"top_band"``, ``"pro_rata"`` or a mapping of band to O's liability in
+    £m. ``bpe_block_turnover_targets`` (needs ``bpe_section_tail``) adds one
+    solve target per pinned BPE block: the block's turnover against its
+    Table 5 registered turnover, at ``bpe_block_turnover_importance``. Both
+    are tier 2 step 3b and change targets only.
+
     ``vat_threshold`` defaults to the ``data_vintage``'s threshold, resolved
     once at construction. ``dataclasses.replace(config, data_vintage=...)``
     therefore keeps the old vintage's threshold (it is passed back in as an
@@ -654,6 +669,9 @@ class UKFirmGenerationConfig:
     sut_input_ratio: Any = None
     vat_mix: Any = None
     bpe_section_tail: Any = None
+    vat_bands_exclude_o: Any = None
+    bpe_block_turnover_targets: bool = False
+    bpe_block_turnover_importance: float = 2.0
 
     @classmethod
     def fast(cls, **overrides: Any) -> UKFirmGenerationConfig:
@@ -726,6 +744,8 @@ class UKFirmGenerationConfig:
             )
         if self.bpe_section_tail is not None and self.bpe_turnover is not None:
             raise ValueError("bpe_section_tail cannot be combined with bpe_turnover.")
+        if self.bpe_block_turnover_targets and self.bpe_section_tail is None:
+            raise ValueError("bpe_block_turnover_targets needs bpe_section_tail.")
         if self.large_employment_mean is not None:
             smallest, largest = large_employment_mean_range()
             if not smallest <= float(self.large_employment_mean) <= largest:
@@ -786,11 +806,13 @@ class UKFirmTargetLayout:
     Rows run: HMRC registered-trader counts for all eight HMRC turnover bands
     (``Negative_or_Zero`` included, since its traders enter the solve), the
     ONS frame population, HMRC registered traders by sector, ONS employment
-    bands, optional net VAT by sector, then net VAT by calibrated band.
+    bands, optional net VAT by sector, net VAT by calibrated band, then the
+    optional BPE block turnover rows (tier 2 step 3b).
     """
 
     n_sectors: int
     n_vat_sectors: int
+    n_turnover_blocks: int = 0
 
     @property
     def n_turnover(self) -> int:
@@ -833,8 +855,12 @@ class UKFirmTargetLayout:
         return self.vat_sector_start + self.n_vat_sectors
 
     @property
-    def n_targets(self) -> int:
+    def turnover_block_start(self) -> int:
         return self.vat_band_start + self.n_vat_bands
+
+    @property
+    def n_targets(self) -> int:
+        return self.turnover_block_start + self.n_turnover_blocks
 
 
 @dataclass(frozen=True)
@@ -893,6 +919,7 @@ class UKFirmGenerationResult:
     bpe_turnover: Mapping[str, Any] | None = None
     sut_input_ratio: Mapping[str, Any] | None = None
     bpe_section_tail: Mapping[str, Any] | None = None
+    vat_target_spec: Mapping[str, Any] | None = None
 
 
 def read_uk_firm_source_data(
@@ -1232,6 +1259,12 @@ def generate_uk_firm_population(
         hmrc_counts,
     )
 
+    block_turnover = None
+    if cfg.bpe_block_turnover_targets:
+        block_turnover = uk_firm_bpe_block_turnover_rows(
+            cfg.bpe_section_tail.block_of(uk_firm_sic_sections(sic_np)),
+            bpe_section_tail,
+        )
     target_matrix, target_values, layout, target_names = build_firm_target_matrix(
         cfg,
         turnover_np,
@@ -1241,7 +1274,36 @@ def generate_uk_firm_population(
         propensity=propensity,
         frame_mask=frame_mask,
         vat_liability_if_registered_k=liability_if_registered_k,
+        block_turnover=block_turnover,
     )
+    vat_target_spec = None
+    if cfg.vat_bands_exclude_o is not None or block_turnover is not None:
+        vat_target_spec = {
+            "vat_band_targets_gbp_million": {
+                name.split("/", 1)[1]: float(value) / 1000.0
+                for name, value in zip(target_names, target_values, strict=True)
+                if name.startswith("hmrc_vat_liability/")
+            },
+            "vat_bands_exclude_o": (
+                None
+                if cfg.vat_bands_exclude_o is None
+                else (
+                    dict(cfg.vat_bands_exclude_o)
+                    if isinstance(cfg.vat_bands_exclude_o, Mapping)
+                    else cfg.vat_bands_exclude_o
+                )
+            ),
+            "block_turnover_targets_gbp_million": (
+                {}
+                if block_turnover is None
+                else {
+                    block: float(target) / 1000.0
+                    for block, target in zip(
+                        block_turnover[0], block_turnover[2], strict=True
+                    )
+                }
+            ),
+        }
     calibration = solve_firm_weights(
         cfg,
         target_matrix,
@@ -1288,6 +1350,7 @@ def generate_uk_firm_population(
         bpe_turnover=bpe_turnover,
         sut_input_ratio=sut_input_ratio,
         bpe_section_tail=bpe_section_tail,
+        vat_target_spec=vat_target_spec,
     )
 
 
@@ -1660,6 +1723,7 @@ def build_firm_target_matrix(
     propensity: np.ndarray,
     frame_mask: np.ndarray,
     vat_liability_if_registered_k: np.ndarray,
+    block_turnover: tuple[tuple[str, ...], np.ndarray, np.ndarray] | None = None,
 ) -> tuple[sparse.csr_array, np.ndarray, UKFirmTargetLayout, tuple[str, ...]]:
     """Construct the firm calibration matrix (float32 CSR) and target vector.
 
@@ -1669,6 +1733,12 @@ def build_firm_target_matrix(
     calibrated band) give every row its registration ``propensity``; net-VAT
     rows multiply it by the row's liability-if-registered in thousands of
     pounds. The matrix is assembled from COO triples, never densified.
+
+    ``block_turnover`` (pinned blocks, each row's block index or -1, and the
+    blocks' targets in £k; tier 2 step 3b) appends one row per block: every
+    row in the block, times its turnover in thousands of pounds.
+    ``config.vat_bands_exclude_o`` takes section O out of the calibrated
+    net-VAT band targets.
     """
 
     threshold = float(config.vat_threshold)
@@ -1708,6 +1778,7 @@ def build_firm_target_matrix(
     layout = UKFirmTargetLayout(
         n_sectors=len(sector_targets),
         n_vat_sectors=len(vat_sector_rows),
+        n_turnover_blocks=0 if block_turnover is None else len(block_turnover[0]),
     )
     band_indices = map_to_hmrc_band_indices(
         torch.as_tensor(turnover, dtype=torch.float32),
@@ -1770,6 +1841,16 @@ def build_firm_target_matrix(
     target_names.extend(
         f"hmrc_vat_liability/{band}" for band in VAT_LIABILITY_BANDS_CALIBRATED
     )
+    if block_turnover is not None:
+        block_names, block_index, _ = block_turnover
+        add(
+            layout.turnover_block_start + block_index,
+            (block_index >= 0) & (turnover != 0),
+            turnover,
+        )
+        target_names.extend(
+            f"{UK_FIRM_BPE_BLOCK_TURNOVER_PREFIX}/{block}" for block in block_names
+        )
 
     rows = np.concatenate(row_blocks)
     index_dtype = (
@@ -1795,20 +1876,42 @@ def build_firm_target_matrix(
         * 1000.0
         for _, row in vat_sector_rows.iterrows()
     ]
-    vat_band_targets = [
-        float(vat_liability_bands[band]) * 1000.0
+    calibrated_bands = {
+        band: float(vat_liability_bands[band])
         for band in VAT_LIABILITY_BANDS_CALIBRATED
+    }
+    if config.vat_bands_exclude_o is not None:
+        calibrated_bands = uk_firm_o_out_band_targets(
+            calibrated_bands,
+            _o_liability_m(data, config.data_vintage),
+            config.vat_bands_exclude_o,
+        )
+    vat_band_targets = [
+        calibrated_bands[band] * 1000.0 for band in VAT_LIABILITY_BANDS_CALIBRATED
     ]
+    block_targets = [] if block_turnover is None else list(block_turnover[2])
     targets = np.asarray(
         turnover_targets
         + [float(data.ons_total)]
         + list(sector_targets.values())
         + list(_employment_targets(data.ons_employment).values())
         + vat_sector_targets
-        + vat_band_targets,
+        + vat_band_targets
+        + block_targets,
         dtype=np.float64,
     )
     return matrix, targets, layout, tuple(target_names)
+
+
+def _o_liability_m(data: UKFirmSourceData, vintage: str) -> float:
+    """Section O's (SIC division 84) HMRC net VAT liability, in £m."""
+
+    sectors = data.hmrc_liability_sector
+    codes = pd.to_numeric(sectors["Trade_Sector"], errors="coerce")
+    rows = sectors[codes == UK_FIRM_O_TRADE_SECTOR]
+    if len(rows) != 1:
+        raise ValueError("HMRC liability sectors carry no single division-84 row.")
+    return _vintage_column_value(rows.iloc[0], vintage, "HMRC liability sectors")
 
 
 def solve_firm_weights(
@@ -2330,6 +2433,10 @@ def _target_loss_weights(
     weights[layout.vat_band_start : layout.vat_band_start + layout.n_vat_bands] = (
         config.vat_liability_band_importance
     )
+    weights[
+        layout.turnover_block_start : layout.turnover_block_start
+        + layout.n_turnover_blocks
+    ] = config.bpe_block_turnover_importance
     return weights
 
 

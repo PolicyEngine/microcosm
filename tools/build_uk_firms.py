@@ -176,6 +176,22 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--vat-bands-exclude-o",
+        choices=("top_band", "pro_rata"),
+        help=(
+            "take section O's net VAT refunds out of the calibrated HMRC "
+            "net-VAT band targets by this rule (tier 2 step 3b)"
+        ),
+    )
+    parser.add_argument(
+        "--bpe-block-turnover-targets",
+        action="store_true",
+        help=(
+            "add each pinned BPE block's registered turnover as a solve target "
+            "(tier 2 step 3b; needs --bpe-section-tail)"
+        ),
+    )
+    parser.add_argument(
         "--vat-mix-dir",
         type=Path,
         help=(
@@ -297,6 +313,8 @@ def main(argv: list[str] | None = None) -> int:
         vat_mix=args.vat_mix,
         bpe_coverage_dir=args.bpe_coverage_dir,
         bpe_section_tail=args.bpe_section_tail,
+        vat_bands_exclude_o=args.vat_bands_exclude_o,
+        bpe_block_turnover_targets=args.bpe_block_turnover_targets,
     )
     receipt = built["receipt"]
     print(
