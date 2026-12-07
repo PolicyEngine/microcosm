@@ -177,6 +177,16 @@ surface, and inside it the age groups take 9.7 points and the 51 totals 2.8.
 `test_us_acs_local_state_age.py` holds the basis, the groups and the cell
 budget on compiled age groups.
 
+## Gates
+
+The family adds no gate and changes none. The district ESS gate
+(`us_local_district_ess_collapse`, [local-area machinery](calibration-local-area-machinery.md))
+reads each district's Kish ESS at the design and the calibrated weights,
+whatever families the calibration bound: a relative floor of 0.25 and an
+absolute floor of 15. It reports only, unless a build passes
+`--district-ess-gate-blocking`. What 765 more state rows do to a district's
+ESS is a build's measurement.
+
 ## Refusals
 
 The materialize stage stops with "The ledger feed's Census Vintage 2025 state
@@ -194,6 +204,12 @@ lists each problem when the feed:
 
 `with_state_population_totals` refuses totals that do not name exactly the
 ladder's states, and any zero, negative or non-finite total.
+
+These refusals read the feed, so they come at a build. A feed re-pin whose
+scope drops a state's record set fails earlier: while `age` is a default
+family, `test_us_target_sets.py` holds, with no feed, that
+`us/chronicle_feed_scope.json` lists the record set of each state and DC at
+2024.
 
 ## Receipts
 

@@ -234,6 +234,30 @@ def test_every_local_mode_declares_the_families_option_clauses(
         assert state_population.family == population.family, mode
 
 
+def test_the_feed_scope_lists_the_state_age_groups_the_default_families_read(
+    local_tool,
+) -> None:
+    """The default ``--families`` turns the ``age`` clause on, and the tool
+    refuses a feed without the clause's rows. So the feed scope lists the
+    Census Vintage 2025 state age-group record set of each state and DC at the
+    build period. A re-pin whose scope drops one fails here, with no feed and
+    before a build."""
+
+    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+
+    assert local_tool.AGE_FAMILY in local_tool.DEFAULT_FAMILIES.split(",")
+    builder = _load_tool("build_us_chronicle_feed")
+    scope = builder.load_scope(builder.default_scope_path())
+    period = str(local_tool.PERIOD)
+    namespace = f"census_pep.v2025.cy{period}.state_resident_population_age_bands."
+    listed = {
+        record_set_id.removeprefix(namespace): period_value
+        for record_set_id, _period_type, period_value in scope["pairs"]
+        if record_set_id.startswith(namespace)
+    }
+    assert listed == dict.fromkeys(US_STATE_FIPS_TO_POSTAL, period)
+
+
 def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
     declarations = us_target_set_declarations()
     assert declarations.level_rule.keys == (
