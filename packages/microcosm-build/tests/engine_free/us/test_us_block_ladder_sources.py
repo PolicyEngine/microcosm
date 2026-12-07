@@ -1062,3 +1062,32 @@ def test_collapse_block_ladder_to_spine_merges_runs_and_tracks_first_populated()
     assert spine["block_span"].tolist() == [2, 1]
     assert spine["first_populated_offset"].tolist() == [1, -1]
     assert spine["zcta"].tolist() == [19901, 19902]
+
+
+def test_collapse_block_ladder_to_spine_splits_runs_at_block_gaps() -> None:
+    """Non-contiguous block IDs with identical attributes must not merge across gaps."""
+    blocks = np.array(
+        [
+            100010401003014,
+            100010401003016,  # gap at 100010401003015!
+            100010401003017,
+        ],
+        dtype=np.int64,
+    )
+    spine = collapse_block_ladder_to_spine(
+        block_geoid=blocks,
+        population=np.array([10, 5, 8], dtype=np.int64),
+        congressional_district_geoid=np.array([1000] * 3, dtype=np.int16),
+        sldu=np.array(["001"] * 3, dtype="U3"),
+        sldl=np.array(["010"] * 3, dtype="U3"),
+        place_fips=np.array([77580] * 3, dtype=np.int32),
+        cbsa_code=np.array([20100] * 3, dtype=np.int32),
+        zcta=np.array([19901] * 3, dtype=np.int32),
+        puma=np.array([1000100] * 3, dtype=np.int32),
+        school_district=np.array([1001620] * 3, dtype=np.int32),
+        metadata={"kind": "us_block_spine_rle"},
+    )
+    starts = np.cumsum(spine["start_block_deltas"])
+    assert starts.tolist() == [100010401003014, 100010401003016]
+    assert spine["block_span"].tolist() == [0, 1]
+    assert int(np.sum(spine["block_span"] + 1)) == len(blocks)

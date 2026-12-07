@@ -3,6 +3,7 @@ name = "microcosm-geo"
 version = "0.1.0"
 description = "Pure-NumPy deterministic geography spine and coarse-input set-intersection resolver for US, UK, and international tax-benefit models"
 requires-python = ">=3.11"
+license-files = ["LICENCE_NOTICES.md"]
 dependencies = [
     "numpy>=1.24",
 ]
@@ -20,4 +21,7 @@ build-backend = "hatchling.build"
 packages = ["src/microcosm"]
 
 [tool.hatch.build]
-artifacts = ["src/microcosm/geo/data/*.npz"]
+artifacts = [
+    "src/microcosm/geo/data/*.npz",
+    "src/microcosm/geo/data/*.json",
+]

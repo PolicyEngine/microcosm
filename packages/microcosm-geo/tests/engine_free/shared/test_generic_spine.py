@@ -36,6 +36,7 @@ def test_flat_spine_roundtrip_resolve_and_lookup(tmp_path: Path):
     assert spine.anchor_name == "oa_code"
     assert spine.n_rows == 4
     assert spine.metadata["vintage"] == "test"
+    assert len(spine.sha256) == 64
 
     # E00000001 is unpopulated, so LONDON resolves to the next smallest populated OA: E00000002.
     idx, anchor = spine.resolve_mask([lambda s: s.column_mask("region", "LONDON")])
@@ -61,13 +62,17 @@ def test_flat_spine_roundtrip_resolve_and_lookup(tmp_path: Path):
             ]
         )
 
-    # Vectorized lookup handles known, unknown, and empty strings cleanly.
-    indices = spine.find_anchor_indices(["S00000001", "E00000002", "NOPE", ""])
-    assert indices.tolist() == [3, 1, -1, -1]
+    # Vectorized lookup handles known, unknown, overlong malformed, and empty strings cleanly.
+    indices = spine.find_anchor_indices(
+        ["S00000001", "E00000002", "E00000002typo", "NOPE", ""]
+    )
+    assert indices.tolist() == [3, 1, -1, -1, -1]
+    assert spine.find_anchor_index("E00000002typo") is None
     assert spine.lookup_column(indices, "brma").tolist() == [
         "LOTHIAN",
         "CENTRAL_LONDON",
         "",
         "",
+        "",
     ]
-    assert spine.lookup_column(indices, "band").tolist() == [3, 1, 0, 0]
+    assert spine.lookup_column(indices, "band").tolist() == [3, 1, 0, 0, 0]

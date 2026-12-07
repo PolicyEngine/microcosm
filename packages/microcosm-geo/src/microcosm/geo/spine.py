@@ -13,6 +13,7 @@ geography spines built by ``microcosm-build`` and provides:
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -20,6 +21,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
+
+
+def file_sha256(path: str | Path) -> str:
+    """Return the hex SHA-256 digest of ``path``."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 class GeographyConflictError(ValueError):
@@ -35,6 +45,11 @@ class ResolvedGeography:
     anchor: str
     attributes: dict[str, Any] = field(default_factory=dict)
     is_passthrough: bool = False
+    supplied_fields: tuple[str, ...] = ()
+    inferred_fields: tuple[str, ...] = ()
+    spine_sha256: str = ""
+    vintages: dict[str, Any] = field(default_factory=dict)
+    aliases_applied: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -68,6 +83,7 @@ class GeographySpine:
     anchor_width: int = 0
     # flat_str fields
     anchors: np.ndarray | None = None  # <U... sorted ascending (n_rows,)
+    sha256: str = ""
 
     @property
     def n_rows(self) -> int:
@@ -135,6 +151,7 @@ class GeographySpine:
             return out
 
         assert self.anchors is not None
+        max_anchor_len = int(self.anchors.dtype.itemsize // 4)
         cleaned = np.empty(n, dtype=object)
         non_empty = np.zeros(n, dtype=bool)
         for i, raw in enumerate(arr.tolist()):
@@ -144,7 +161,7 @@ class GeographySpine:
             text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
             text = text.strip()
             cleaned[i] = text
-            if text:
+            if text and len(text) <= max_anchor_len:
                 non_empty[i] = True
         if non_empty.any():
             q = np.asarray(cleaned[non_empty], dtype=self.anchors.dtype)
@@ -274,6 +291,7 @@ def load_flat_spine_npz(
             cat_columns=cat_columns,
             metadata=metadata,
             anchors=anchors,
+            sha256=file_sha256(path),
         )
 
 

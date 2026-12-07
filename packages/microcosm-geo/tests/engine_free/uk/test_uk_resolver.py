@@ -5,15 +5,23 @@ from __future__ import annotations
 import pytest
 
 from microcosm.geo import GeographyConflictError, lookup, resolve
+from microcosm.geo.countries.uk import load_uk_spine
 
 
 def test_uk_coarse_and_exact_resolution_across_all_four_nations():
+    spine = load_uk_spine()
+    # OGL v3.0 clean: postcode_district / Royal Mail PAF intentionally excluded.
+    assert "postcode_district" not in spine.cat_columns
+    assert len(spine.sha256) == 64
+
     # Default unconstrained household resolves cleanly inside London (not Maidstone!)
     default_uk = resolve("uk", {})
     assert default_uk.country == "uk"
     assert default_uk.anchor_name == "oa_code"
     assert default_uk.attributes["region"] == "LONDON"
     assert default_uk.attributes["country"] == "ENGLAND"
+    assert default_uk.supplied_fields == ()
+    assert "brma" in default_uk.inferred_fields
     assert default_uk.attributes["brma"] in {
         "CENTRAL_LONDON",
         "INNER_EAST_LONDON",
@@ -31,12 +39,23 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
         "OUTER_WEST_LONDON",
     }
 
-    # Full postcode -> Westminster / Central London
-    westminster = resolve("uk", {"postcode": "SW1A 1AA"})
+    # Westminster -> Central London
+    westminster = resolve("uk", {"local_authority": "WESTMINSTER"})
     assert westminster.attributes["region"] == "LONDON"
     assert westminster.attributes["local_authority"] == "WESTMINSTER"
     assert westminster.attributes["brma"] == "CENTRAL_LONDON"
-    assert westminster.attributes["postcode_district"] == "SW1A"
+    assert "local_authority" in westminster.supplied_fields
+    assert "brma" in westminster.inferred_fields
+
+    # Abolished pre-2023 English local authorities map cleanly to unitary successors
+    carlisle = resolve("uk", {"local_authority": "CARLISLE"})
+    assert carlisle.attributes["local_authority"] == "CUMBERLAND"
+    assert carlisle.attributes["region"] == "NORTH_WEST"
+    assert carlisle.aliases_applied == {"local_authority": "CARLISLE->CUMBERLAND"}
+
+    harrogate = resolve("uk", {"local_authority": "HARROGATE"})
+    assert harrogate.attributes["local_authority"] == "NORTH_YORKSHIRE"
+    assert harrogate.aliases_applied == {"local_authority": "HARROGATE->NORTH_YORKSHIRE"}
 
     # Scotland
     edinburgh = resolve("uk", {"local_authority": "CITY_OF_EDINBURGH"})
@@ -59,16 +78,25 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
     assert belfast.attributes["region"] == "NORTHERN_IRELAND"
     assert belfast.attributes["brma"] == "BELFAST"
 
-    # Exact OA lookup round-trips identically
+    # Exact OA lookup round-trips identically and rejects overlong malformed codes
     attrs = lookup(
-        "uk", [westminster.anchor, edinburgh.anchor, cardiff.anchor, belfast.anchor, ""]
+        "uk",
+        [
+            westminster.anchor,
+            edinburgh.anchor,
+            cardiff.anchor,
+            belfast.anchor,
+            f"{westminster.anchor}typo",
+            "",
+        ],
     )
-    assert attrs.matched.tolist() == [True, True, True, True, False]
+    assert attrs.matched.tolist() == [True, True, True, True, False, False]
     assert attrs.country.tolist() == [
         "ENGLAND",
         "SCOTLAND",
         "WALES",
         "NORTHERN_IRELAND",
+        "",
         "",
     ]
     assert attrs.brma.tolist() == [
@@ -76,6 +104,7 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
         "LOTHIAN",
         "CARDIFF",
         "BELFAST",
+        "",
         "",
     ]
 
@@ -85,9 +114,10 @@ def test_uk_coarse_and_exact_resolution_across_all_four_nations():
     [
         {"region": "LONDON", "brma": "MAIDSTONE"},
         {"country": "SCOTLAND", "local_authority": "WESTMINSTER"},
-        {"region": "WALES", "postcode": "EH1 1AA"},
+        {"region": "WALES", "local_authority": "CITY_OF_EDINBURGH"},
         {"country": "NORTHERN_IRELAND", "brma": "CENTRAL_LONDON"},
         {"oa_code": "E99999999"},
+        {"oa_code": "E00000001typo"},
         {"region": "ATLANTIS"},
     ],
 )

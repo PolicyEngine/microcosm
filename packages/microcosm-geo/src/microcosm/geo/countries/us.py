@@ -23,6 +23,7 @@ from microcosm.geo.spine import (
     GeographyConflictError,
     GeographySpine,
     ResolvedGeography,
+    file_sha256,
 )
 
 US_SPINE_ENV_VARS = (
@@ -30,7 +31,45 @@ US_SPINE_ENV_VARS = (
     "POLICYENGINE_US_BLOCK_SPINE_PATH",
 )
 US_SPINE_FILENAME = "us_block_spine_2020.npz"
+US_COUNTY_NAMES_FILENAME = "us_county_names.json"
 US_SPINE_PACKAGE = "microcosm.geo.data"
+
+#: Connecticut 2022 planning-region FIPS -> overlapping 2020 Census county FIPS.
+#: Connecticut replaced its 8 legacy counties with 9 planning regions in 2022;
+#: until a post-2020 block vintage is published, map planning-region FIPS to
+#: their primary 2020 legacy county FIPS and record the alias in provenance.
+CT_PLANNING_REGION_TO_LEGACY_COUNTY_FIPS: dict[str, str] = {
+    "09110": "09003",  # Capitol Planning Region -> Hartford County
+    "09120": "09001",  # Greater Bridgeport Planning Region -> Fairfield County
+    "09130": "09007",  # Lower Connecticut River Valley -> Middlesex County
+    "09140": "09009",  # Naugatuck Valley Planning Region -> New Haven County
+    "09150": "09015",  # Northeastern Connecticut -> Windham County
+    "09160": "09005",  # Northwest Hills Planning Region -> Litchfield County
+    "09170": "09009",  # South Central Connecticut -> New Haven County
+    "09180": "09011",  # Southeastern Connecticut -> New London County
+    "09190": "09001",  # Western Connecticut Planning Region -> Fairfield County
+}
+
+CT_PLANNING_REGION_NAMES: dict[str, str] = {
+    "CAPITOL_PLANNING_REGION_CT": "09110",
+    "CAPITOL PLANNING REGION, CT": "09110",
+    "GREATER_BRIDGEPORT_PLANNING_REGION_CT": "09120",
+    "GREATER BRIDGEPORT PLANNING REGION, CT": "09120",
+    "LOWER_CONNECTICUT_RIVER_VALLEY_PLANNING_REGION_CT": "09130",
+    "LOWER CONNECTICUT RIVER VALLEY PLANNING REGION, CT": "09130",
+    "NAUGATUCK_VALLEY_PLANNING_REGION_CT": "09140",
+    "NAUGATUCK VALLEY PLANNING REGION, CT": "09140",
+    "NORTHEASTERN_CONNECTICUT_PLANNING_REGION_CT": "09150",
+    "NORTHEASTERN CONNECTICUT PLANNING REGION, CT": "09150",
+    "NORTHWEST_HILLS_PLANNING_REGION_CT": "09160",
+    "NORTHWEST HILLS PLANNING REGION, CT": "09160",
+    "SOUTH_CENTRAL_CONNECTICUT_PLANNING_REGION_CT": "09170",
+    "SOUTH CENTRAL CONNECTICUT PLANNING REGION, CT": "09170",
+    "SOUTHEASTERN_CONNECTICUT_PLANNING_REGION_CT": "09180",
+    "SOUTHEASTERN CONNECTICUT PLANNING REGION, CT": "09180",
+    "WESTERN_CONNECTICUT_PLANNING_REGION_CT": "09190",
+    "WESTERN CONNECTICUT PLANNING REGION, CT": "09190",
+}
 
 #: Outlying US territories outside the 50-state + DC + PR Census block spine.
 OUTLYING_TERRITORY_STATE_FIPS = frozenset({60, 66, 69, 78})
@@ -328,7 +367,17 @@ def _load_us_rle_spine(path: Path) -> GeographySpine:
         end_anchor=end_block,
         first_populated_anchor=first_pop_block,
         anchor_width=15,
+        sha256=file_sha256(path),
     )
+
+
+@lru_cache(maxsize=1)
+def _load_us_county_name_table() -> dict[str, str]:
+    """Load packaged US County enum/display name -> 5-digit county FIPS table."""
+    table_path = Path(str(resources.files(US_SPINE_PACKAGE) / US_COUNTY_NAMES_FILENAME))
+    if not table_path.exists():
+        return {}
+    return json.loads(table_path.read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=4)
@@ -402,40 +451,61 @@ def _normalize_county_fips(
     raw: Any,
     *,
     county_resolver: Callable[[str, Any], str | None] | None = None,
+    aliases_applied: dict[str, str] | None = None,
 ) -> str | None:
     if raw is None:
         return None
+    fips: str | None = None
     if var_name == "county_fips":
         if isinstance(raw, bool):
             raise GeographyConflictError(f"Invalid county_fips={raw!r}.")
         if isinstance(raw, (int, np.integer)):
-            return f"{int(raw):05d}"
-        text = _as_text(raw)
-        if not text:
-            return None
-        if text.isdigit() and len(text) <= 5:
-            return text.zfill(5)
-        raise GeographyConflictError(
-            f"Invalid county_fips={raw!r}: expected 5-digit FIPS string."
-        )
-    if county_resolver is not None:
-        return county_resolver(var_name, raw)
-    # Fallback when no external County enum mapper is registered: accept 5-digit FIPS.
-    text = _as_text(raw)
-    if not text or text.upper() == "UNKNOWN":
+            fips = f"{int(raw):05d}"
+        else:
+            text = _as_text(raw)
+            if not text:
+                return None
+            if text.isdigit() and len(text) <= 5:
+                fips = text.zfill(5)
+            else:
+                raise GeographyConflictError(
+                    f"Invalid county_fips={raw!r}: expected 5-digit FIPS string."
+                )
+    else:
+        if county_resolver is not None:
+            fips = county_resolver(var_name, raw)
+        else:
+            text = _as_text(raw)
+            if not text or text.upper() == "UNKNOWN":
+                return None
+            upper = text.upper()
+            if upper.isdigit() and len(upper) <= 5:
+                fips = upper.zfill(5)
+            else:
+                table = _load_us_county_name_table()
+                fips = table.get(upper) or CT_PLANNING_REGION_NAMES.get(upper)
+                if fips is None and hasattr(raw, "value"):
+                    val_upper = str(raw.value).strip().upper()
+                    fips = table.get(val_upper) or CT_PLANNING_REGION_NAMES.get(
+                        val_upper
+                    )
+                if fips is None:
+                    raise GeographyConflictError(f"Unknown {var_name}={raw!r}.")
+    if fips is None:
         return None
-    if text.isdigit() and len(text) <= 5:
-        return text.zfill(5)
-    raise GeographyConflictError(
-        f"Cannot resolve {var_name}={raw!r} without a county name mapper; "
-        "pass 5-digit county_fips or register a county_resolver."
-    )
+    if fips in CT_PLANNING_REGION_TO_LEGACY_COUNTY_FIPS:
+        mapped = CT_PLANNING_REGION_TO_LEGACY_COUNTY_FIPS[fips]
+        if aliases_applied is not None:
+            aliases_applied[var_name] = f"{fips}->{mapped}"
+        return mapped
+    return fips
 
 
 def _normalize_us_constraints(
     constraints: Mapping[str, Any],
     *,
     county_resolver: Callable[[str, Any], str | None] | None = None,
+    aliases_applied: dict[str, str] | None = None,
 ) -> tuple[tuple[str, Any], ...]:
     items: list[tuple[str, Any]] = []
     for key in sorted(constraints):
@@ -465,7 +535,12 @@ def _normalize_us_constraints(
             if sf is not None:
                 items.append(("state_fips", sf))
         elif key in ("county_fips", "county", "county_str"):
-            cf = _normalize_county_fips(key, raw, county_resolver=county_resolver)
+            cf = _normalize_county_fips(
+                key,
+                raw,
+                county_resolver=county_resolver,
+                aliases_applied=aliases_applied,
+            )
             if cf is not None:
                 items.append(("county_fips", cf))
         elif key == "place_fips":
@@ -764,24 +839,51 @@ class USGeographyResolver:
     ) -> ResolvedGeography:
         """Resolve any compatible subset of US geographic inputs to one block."""
         effective_county_resolver = county_resolver or self._county_resolver
+        aliases_applied: dict[str, str] = {}
         canonical = _normalize_us_constraints(
-            constraints, county_resolver=effective_county_resolver
+            constraints,
+            county_resolver=effective_county_resolver,
+            aliases_applied=aliases_applied,
         )
+        supplied_keys = tuple(sorted({k for k, _ in canonical}))
         if not canonical:
             idx, block_str = _resolve_us_canonical_cached(
                 (("state_fips", 6),), self._spine_path
             )
             spine = self.load_spine()
+            attrs = _materialize_us_row(spine, idx, block_str)
             return ResolvedGeography(
                 country="us",
                 anchor_name="block_geoid",
                 anchor=block_str,
-                attributes=_materialize_us_row(spine, idx, block_str),
+                attributes=attrs,
+                supplied_fields=(),
+                inferred_fields=tuple(sorted(attrs.keys())),
+                spine_sha256=spine.sha256,
+                vintages=dict(spine.metadata.get("layer_vintages", {})),
+                aliases_applied=aliases_applied,
             )
 
         territory = _resolve_outlying_territory(canonical, constraints)
         if territory is not None:
-            return territory
+            spine = self.load_spine()
+            inferred = tuple(
+                sorted(
+                    k for k in territory.attributes if k not in set(supplied_keys)
+                )
+            )
+            return ResolvedGeography(
+                country=territory.country,
+                anchor_name=territory.anchor_name,
+                anchor=territory.anchor,
+                attributes=territory.attributes,
+                is_passthrough=True,
+                supplied_fields=supplied_keys,
+                inferred_fields=inferred,
+                spine_sha256=spine.sha256,
+                vintages=dict(spine.metadata.get("layer_vintages", {})),
+                aliases_applied=aliases_applied,
+            )
 
         try:
             idx, block_str = _resolve_us_canonical_cached(canonical, self._spine_path)
@@ -791,11 +893,23 @@ class USGeographyResolver:
             ) from exc
 
         spine = self.load_spine()
+        attrs = _materialize_us_row(spine, idx, block_str)
+        supplied_set = set(supplied_keys)
+        if "state_fips" in supplied_set:
+            supplied_set.add("state_code")
+        if "zcta" in supplied_set:
+            supplied_set.add("zip_code")
+        inferred = tuple(sorted(k for k in attrs if k not in supplied_set))
         return ResolvedGeography(
             country="us",
             anchor_name="block_geoid",
             anchor=block_str,
-            attributes=_materialize_us_row(spine, idx, block_str),
+            attributes=attrs,
+            supplied_fields=supplied_keys,
+            inferred_fields=inferred,
+            spine_sha256=spine.sha256,
+            vintages=dict(spine.metadata.get("layer_vintages", {})),
+            aliases_applied=aliases_applied,
         )
 
     def lookup(self, block_geoids: Sequence[Any] | np.ndarray) -> USBlockAttributes:

@@ -2,9 +2,26 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from microcosm.geo import GeographyConflictError, lookup, resolve
+from microcosm.geo.countries.us import load_us_spine
+
+
+def test_us_spine_exact_block_membership_no_rle_gaps():
+    spine = load_us_spine()
+    assert spine.start_anchor is not None and spine.end_anchor is not None
+    admitted = int(np.sum((spine.end_anchor - spine.start_anchor) + 1))
+    assert admitted == 8_174_955
+    assert len(spine.sha256) == 64
+
+    # Block 100010401003015 does not exist in Delaware's 2020 Census blocks
+    # and must NOT be admitted via RLE gap merging.
+    assert spine.find_anchor_index("100010401003015") is None
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"block_geoid": "100010401003015"})
+    assert lookup("us", ["100010401003015"]).matched.tolist() == [False]
 
 
 def test_us_coarse_and_exact_resolution():
@@ -16,6 +33,21 @@ def test_us_coarse_and_exact_resolution():
     assert res.attributes["state_code"] == "CA"
     assert res.attributes["county_fips"] == "06001"
     assert res.attributes["zcta"]
+    assert "state_fips" in res.supplied_fields
+    assert "county_fips" in res.inferred_fields
+    assert len(res.spine_sha256) == 64
+
+    # Standalone county enum & display names resolve without external callback
+    ala_enum = resolve("us", {"county": "ALAMEDA_COUNTY_CA"})
+    ala_disp = resolve("us", {"county_str": "Alameda County, CA"})
+    assert ala_enum.anchor == ala_disp.anchor
+    assert ala_enum.attributes["county_fips"] == "06001"
+
+    # Connecticut 2022 planning region FIPS -> legacy 2020 county with alias provenance
+    ct = resolve("us", {"county_fips": "09110"})
+    assert ct.attributes["state_code"] == "CT"
+    assert ct.attributes["county_fips"] == "09003"
+    assert ct.aliases_applied == {"county_fips": "09110->09003"}
 
     # Dallas ZIP 75201 -> Dallas County TX (48113)
     tx = resolve("us", {"zip_code": "75201"})
@@ -58,6 +90,7 @@ def test_us_coarse_and_exact_resolution():
         {"state_code": "TX", "in_nyc": True},
         {"county_fips": "99999"},
         {"block_geoid": "361190001001000"},
+        {"block_geoid": "100010401003015"},
     ],
 )
 def test_us_conflicts_raise(bad):

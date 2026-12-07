@@ -906,7 +906,8 @@ def collapse_block_ladder_to_spine(
         starts = np.array([0], dtype=np.int64)
     else:
         changed = (
-            (tract[1:] != tract[:-1])
+            (blocks[1:] != blocks[:-1] + 1)
+            | (tract[1:] != tract[:-1])
             | (cd[1:] != cd[:-1])
             | (sldu_id[1:] != sldu_id[:-1])
             | (sldl_id[1:] != sldl_id[:-1])
@@ -927,6 +928,10 @@ def collapse_block_ladder_to_spine(
     start_blocks = blocks[starts]
     end_blocks = blocks[ends]
     block_span = (end_blocks - start_blocks).astype(np.int32)
+    if int(np.sum(block_span.astype(np.int64) + 1)) != n:
+        raise ValueError(
+            "Collapsed RLE spine does not match exact input block membership."
+        )
 
     # First populated block within each run (vectorized via segmented minimum).
     pop_mask = pop > 0

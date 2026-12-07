@@ -264,17 +264,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help=(
             "Optional path to export a compact flat microcosm-geo UK OA spine "
-            "NPZ (including local_authority, region, country, brma, and "
-            "postcode_district)."
-        ),
-    )
-    parser.add_argument(
-        "--postcode-zip",
-        type=Path,
-        default=None,
-        help=(
-            "Optional ONS postcode-to-OA zip (defaults to "
-            "<cache-dir>/uk_postcode_oa21_may25.zip when present)."
+            "NPZ (including local_authority, region, country, and brma; 100% "
+            "Open Government Licence v3.0 without Royal Mail postcode data)."
         ),
     )
     return parser.parse_args(argv)
@@ -587,16 +578,7 @@ def main(argv: list[str] | None = None) -> None:
         _log(
             f"  exporting compact microcosm-geo UK OA spine to {args.export_spine_npz}"
         )
-        postcode_zip = args.postcode_zip
-        if postcode_zip is None:
-            candidate = args.cache_dir / "uk_postcode_oa21_may25.zip"
-            if candidate.exists():
-                postcode_zip = candidate
-        spine_info = _export_uk_geo_spine(
-            ladder,
-            args.export_spine_npz,
-            postcode_zip=postcode_zip,
-        )
+        spine_info = _export_uk_geo_spine(ladder, args.export_spine_npz)
         summary["spine_npz"] = spine_info
 
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
@@ -634,8 +616,8 @@ _UK_REGION_TO_COUNTRY = {
     "NORTHERN_IRELAND": "NORTHERN_IRELAND",
 }
 
-#: NIHE Broad Rental Market Area assignment by Northern Ireland BT postcode
-#: district (primary) and 2014 LGD fallback (covers all 8 official NI BRMAs).
+#: NIHE Broad Rental Market Area assignment by 2014 LGD (covers all 8 official
+#: NI BRMAs using 100% OGL v3.0 / NISRA geography without Royal Mail postcodes).
 _NI_LGD_TO_BRMA = {
     "N09000001": "LOUGH_NEAGH_UPPER",  # Antrim and Newtownabbey
     "N09000002": "LOUGH_NEAGH_LOWER",  # Armagh City, Banbridge and Craigavon
@@ -650,69 +632,10 @@ _NI_LGD_TO_BRMA = {
     "N09000011": "SOUTH_EAST_NI",  # Ards and North Down
 }
 
-_NI_POSTCODE_DISTRICT_TO_BRMA = {
-    **{f"BT{n}": "BELFAST" for n in range(1, 17)},
-    **{
-        f"BT{n}": "SOUTH_EAST_NI"
-        for n in (17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 28, 30, 31, 33)
-    },
-    "BT25": "LOUGH_NEAGH_LOWER",
-    "BT29": "LOUGH_NEAGH_UPPER",
-    "BT32": "LOUGH_NEAGH_LOWER",
-    "BT34": "SOUTH_NI",
-    "BT35": "SOUTH_NI",
-    **{f"BT{n}": "LOUGH_NEAGH_UPPER" for n in range(36, 46)},
-    "BT46": "LOUGH_NEAGH_UPPER",
-    "BT47": "NORTH_WEST_NI",
-    "BT48": "NORTH_WEST_NI",
-    "BT49": "NORTH_WEST_NI",
-    **{f"BT{n}": "NORTH_NI" for n in range(51, 58)},
-    "BT60": "SOUTH_NI",
-    "BT61": "LOUGH_NEAGH_LOWER",
-    **{f"BT{n}": "LOUGH_NEAGH_LOWER" for n in range(62, 72)},
-    **{f"BT{n}": "SOUTH_WEST_NI" for n in (74, 75, 76, 77, 78, 79, 92, 93, 94)},
-    "BT80": "LOUGH_NEAGH_LOWER",
-    "BT81": "NORTH_WEST_NI",
-    "BT82": "NORTH_WEST_NI",
-}
-
-
-def _load_modal_postcode_districts(
-    postcode_zip: Path | None, oa_codes: set[str]
-) -> dict[str, str]:
-    if postcode_zip is None or not postcode_zip.exists():
-        return {}
-    import csv
-    import io
-    import zipfile
-    from collections import Counter, defaultdict
-
-    counts: dict[str, Counter[str]] = defaultdict(Counter)
-    with zipfile.ZipFile(postcode_zip) as zf:
-        csv_name = next(n for n in zf.namelist() if n.endswith(".csv"))
-        with zf.open(csv_name) as raw:
-            reader = csv.DictReader(
-                io.TextIOWrapper(raw, encoding="utf-8", errors="ignore")
-            )
-            for row in reader:
-                oa = row["oa21cd"].strip()
-                if oa not in oa_codes or row["doterm"].strip():
-                    continue
-                pcds = row["pcds"].strip()
-                if " " in pcds:
-                    counts[oa][pcds.split(" ", 1)[0]] += 1
-    out: dict[str, str] = {}
-    for oa, counter in counts.items():
-        # Deterministic tie-break: highest count, then lexicographically first outcode.
-        out[oa] = min(counter.items(), key=lambda kv: (-kv[1], kv[0]))[0]
-    return out
-
 
 def _export_uk_geo_spine(
     ladder,
     out_path: Path,
-    *,
-    postcode_zip: Path | None = None,
 ) -> dict[str, object]:
     from importlib import resources as importlib_resources
 
@@ -746,17 +669,14 @@ def _export_uk_geo_spine(
     regions = [_UK_REGION_CODE_TO_NAME[rc] for rc in region_code_list]
     countries = [_UK_REGION_TO_COUNTRY[r] for r in regions]
 
-    postcode_by_oa = _load_modal_postcode_districts(postcode_zip, set(oa_list))
-    postcode_districts = [postcode_by_oa.get(oa, "") for oa in oa_list]
-
     brmas: list[str] = []
-    for oa, lsoa, lad, rc, pc in zip(
-        oa_list, lsoa_list, lad_list, region_code_list, postcode_districts, strict=True
+    for oa, lsoa, lad, rc in zip(
+        oa_list, lsoa_list, lad_list, region_code_list, strict=True
     ):
         if rc == "S99999999":
             brma = scot_oa_to_brma.get(oa, "")
         elif rc == "N99999999":
-            brma = _NI_POSTCODE_DISTRICT_TO_BRMA.get(pc) or _NI_LGD_TO_BRMA[lad]
+            brma = _NI_LGD_TO_BRMA[lad]
         else:
             brma = ew_lsoa_to_brma.get(lsoa, "")
         if not brma:
@@ -786,15 +706,14 @@ def _export_uk_geo_spine(
             "itl2_code": itl2_list,
             "itl1_code": itl1_list,
             "brma": brmas,
-            "postcode_district": postcode_districts,
         },
         anchor_name="oa_code",
         country="uk",
         metadata={
             "kind": "uk_oa_spine",
+            "licence": "OGL-3.0 (ONS / Nomis / NRS / NISRA; excludes Royal Mail PAF)",
             "layer_vintages": dict(ladder.layer_vintages),
-            "brma_source": "microcosm.build.uk/brma_area_layer.json + NIHE BT/LGD mapping",
-            "postcode_source": postcode_zip.name if postcode_zip else "",
+            "brma_source": "microcosm.build.uk/brma_area_layer.json + NIHE LGD mapping",
         },
     )
     return {
@@ -803,7 +722,6 @@ def _export_uk_geo_spine(
         "sha256": _sha256(out_path),
         "rows": len(oa_list),
         "brmas": len(set(brmas)),
-        "postcode_districts": len({p for p in postcode_districts if p}),
     }
 
 

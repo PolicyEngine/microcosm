@@ -6,8 +6,7 @@ lexicographically first populated Output Area / Data Zone (``oa_code``) and
 materializes every derived geographic attribute deterministically:
 ``country``, ``region``, ``region_code``, ``local_authority``,
 ``local_authority_code``, ``constituency_code``, ``ward_code``, ``lsoa_code``,
-``msoa_code``, ``itl3_code``, ``itl2_code``, ``itl1_code``, ``brma``, and
-``postcode_district``.
+``msoa_code``, ``itl3_code``, ``itl2_code``, ``itl1_code``, and ``brma``.
 """
 
 from __future__ import annotations
@@ -65,12 +64,44 @@ COUNTRY_ALIASES: dict[str, str] = {
     "NORTHERN_IRELAND": "NORTHERN_IRELAND",
 }
 
+#: Pre-2023 abolished English local authority districts mapped to their April
+#: 2023 unitary successor authorities (recorded in ``aliases_applied``).
+UK_LEGACY_LOCAL_AUTHORITY_ALIASES: dict[str, str] = {
+    # Cumbria reorganization (April 2023)
+    "ALLERDALE": "CUMBERLAND",
+    "CARLISLE": "CUMBERLAND",
+    "COPELAND": "CUMBERLAND",
+    "BARROW_IN_FURNESS": "WESTMORLAND_AND_FURNESS",
+    "EDEN": "WESTMORLAND_AND_FURNESS",
+    "SOUTH_LAKELAND": "WESTMORLAND_AND_FURNESS",
+    # Northamptonshire reorganization (April 2021)
+    "CORBY": "NORTH_NORTHAMPTONSHIRE",
+    "EAST_NORTHAMPTONSHIRE": "NORTH_NORTHAMPTONSHIRE",
+    "KETTERING": "NORTH_NORTHAMPTONSHIRE",
+    "WELLINGBOROUGH": "NORTH_NORTHAMPTONSHIRE",
+    "DAVENTRY": "WEST_NORTHAMPTONSHIRE",
+    "NORTHAMPTON": "WEST_NORTHAMPTONSHIRE",
+    "SOUTH_NORTHAMPTONSHIRE": "WEST_NORTHAMPTONSHIRE",
+    # North Yorkshire reorganization (April 2023)
+    "CRAVEN": "NORTH_YORKSHIRE",
+    "HAMBLETON": "NORTH_YORKSHIRE",
+    "HARROGATE": "NORTH_YORKSHIRE",
+    "RICHMONDSHIRE": "NORTH_YORKSHIRE",
+    "RYEDALE": "NORTH_YORKSHIRE",
+    "SCARBOROUGH": "NORTH_YORKSHIRE",
+    "SELBY": "NORTH_YORKSHIRE",
+    # Somerset reorganization (April 2023)
+    "MENDIP": "SOMERSET",
+    "SEDGEMOOR": "SOMERSET",
+    "SOMERSET_WEST_AND_TAUNTON": "SOMERSET",
+    "SOUTH_SOMERSET": "SOMERSET",
+}
+
 #: Column aliases accepted as constraints and mapped onto canonical spine columns.
 UK_COLUMN_ALIASES: dict[str, str] = {
     "la_code_oa": "local_authority_code",
     "constituency_code_oa": "constituency_code",
     "region_code_oa": "region_code",
-    "postcode": "postcode_district",
 }
 
 UK_CONSTRAINT_VARIABLES: frozenset[str] = frozenset(
@@ -92,8 +123,6 @@ UK_CONSTRAINT_VARIABLES: frozenset[str] = frozenset(
         "itl2_code",
         "itl1_code",
         "brma",
-        "postcode_district",
-        "postcode",
     }
 )
 
@@ -118,7 +147,6 @@ class UKOutputAreaAttributes:
     itl2_code: np.ndarray
     itl1_code: np.ndarray
     brma: np.ndarray
-    postcode_district: np.ndarray
 
 
 def _resolve_uk_spine_path(path: str | Path | None = None) -> Path:
@@ -158,20 +186,13 @@ def _canonical_enum_key(text: str) -> str:
     return _NON_ALNUM.sub("_", cleaned.upper()).strip("_")
 
 
-def _normalize_postcode_district(raw: Any) -> str | None:
-    text = _as_text(raw).upper()
-    if not text or text == "UNKNOWN":
-        return None
-    # Full UK postcode (e.g. "SW1A 1AA" or "SW1A1AA") -> outward district ("SW1A").
-    compact = re.sub(r"\s+", "", text)
-    if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}", compact):
-        return compact[:-3]
-    if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?", compact):
-        return compact
-    raise GeographyConflictError(f"Invalid UK postcode/postcode_district={raw!r}.")
-
-
-def _lookup_vocab_value(spine: GeographySpine, column: str, raw: Any) -> str:
+def _lookup_vocab_value(
+    spine: GeographySpine,
+    column: str,
+    raw: Any,
+    *,
+    aliases_applied: dict[str, str] | None = None,
+) -> str:
     _, _vocab, vocab_to_id = spine.cat_columns[column]
     text = _as_text(raw)
     upper = text.upper()
@@ -182,6 +203,12 @@ def _lookup_vocab_value(spine: GeographySpine, column: str, raw: Any) -> str:
     key = _canonical_enum_key(text)
     if key in vocab_to_id:
         return key
+    if column == "local_authority" and key in UK_LEGACY_LOCAL_AUTHORITY_ALIASES:
+        successor = UK_LEGACY_LOCAL_AUTHORITY_ALIASES[key]
+        if successor in vocab_to_id:
+            if aliases_applied is not None:
+                aliases_applied["local_authority"] = f"{key}->{successor}"
+            return successor
     # Handle "&" -> "AND" / dropped "&" differences in BRMA names (e.g. "Bradford & South Dales" -> "BRADFORD_SOUTH_DALES")
     if "&" in text:
         no_amp = _canonical_enum_key(text.replace("&", " "))
@@ -194,12 +221,20 @@ def _lookup_vocab_value(spine: GeographySpine, column: str, raw: Any) -> str:
         val_key = _canonical_enum_key(str(raw.value))
         if val_key in vocab_to_id:
             return val_key
+        if column == "local_authority" and val_key in UK_LEGACY_LOCAL_AUTHORITY_ALIASES:
+            successor = UK_LEGACY_LOCAL_AUTHORITY_ALIASES[val_key]
+            if successor in vocab_to_id:
+                if aliases_applied is not None:
+                    aliases_applied["local_authority"] = f"{val_key}->{successor}"
+                return successor
     raise GeographyConflictError(f"Unknown {column}={raw!r}.")
 
 
 def _normalize_uk_constraints(
     spine: GeographySpine,
     constraints: Mapping[str, Any],
+    *,
+    aliases_applied: dict[str, str] | None = None,
 ) -> tuple[tuple[str, str], ...]:
     items: list[tuple[str, str]] = []
     for key in sorted(constraints):
@@ -232,11 +267,14 @@ def _normalize_uk_constraints(
             text = _as_text(raw)
             if not text or text.upper() == "UNKNOWN":
                 continue
-            items.append((col, _lookup_vocab_value(spine, col, raw)))
-        elif col == "postcode_district":
-            pc = _normalize_postcode_district(raw)
-            if pc is not None:
-                items.append(("postcode_district", pc))
+            items.append(
+                (
+                    col,
+                    _lookup_vocab_value(
+                        spine, col, raw, aliases_applied=aliases_applied
+                    ),
+                )
+            )
         elif col in (
             "lsoa_code",
             "msoa_code",
@@ -273,7 +311,6 @@ def _materialize_uk_row(
         "itl2_code": spine.get_value_at(idx, "itl2_code"),
         "itl1_code": spine.get_value_at(idx, "itl1_code"),
         "brma": spine.get_value_at(idx, "brma"),
-        "postcode_district": spine.get_value_at(idx, "postcode_district"),
     }
 
 
@@ -331,16 +368,26 @@ class UKGeographyResolver:
     def resolve(self, constraints: Mapping[str, Any]) -> ResolvedGeography:
         """Resolve any compatible subset of UK geographic inputs to one OA."""
         spine = self.load_spine()
-        canonical = _normalize_uk_constraints(spine, constraints)
+        aliases_applied: dict[str, str] = {}
+        canonical = _normalize_uk_constraints(
+            spine, constraints, aliases_applied=aliases_applied
+        )
+        supplied_keys = tuple(sorted({k for k, _ in canonical}))
         if not canonical:
             idx, oa_str = _resolve_uk_canonical_cached(
                 (("region", "LONDON"),), self._spine_path
             )
+            attrs = _materialize_uk_row(spine, idx, oa_str)
             return ResolvedGeography(
                 country="uk",
                 anchor_name="oa_code",
                 anchor=oa_str,
-                attributes=_materialize_uk_row(spine, idx, oa_str),
+                attributes=attrs,
+                supplied_fields=(),
+                inferred_fields=tuple(sorted(attrs.keys())),
+                spine_sha256=spine.sha256,
+                vintages=dict(spine.metadata.get("layer_vintages", {})),
+                aliases_applied=aliases_applied,
             )
 
         try:
@@ -350,11 +397,19 @@ class UKGeographyResolver:
                 f"Incompatible or unknown UK geographic inputs {dict(constraints)}: {exc}"
             ) from exc
 
+        attrs = _materialize_uk_row(spine, idx, oa_str)
+        supplied_set = set(supplied_keys)
+        inferred = tuple(sorted(k for k in attrs if k not in supplied_set))
         return ResolvedGeography(
             country="uk",
             anchor_name="oa_code",
             anchor=oa_str,
-            attributes=_materialize_uk_row(spine, idx, oa_str),
+            attributes=attrs,
+            supplied_fields=supplied_keys,
+            inferred_fields=inferred,
+            spine_sha256=spine.sha256,
+            vintages=dict(spine.metadata.get("layer_vintages", {})),
+            aliases_applied=aliases_applied,
         )
 
     def lookup(self, oa_codes: Sequence[Any] | np.ndarray) -> UKOutputAreaAttributes:
@@ -377,5 +432,4 @@ class UKGeographyResolver:
             itl2_code=spine.lookup_column(indices, "itl2_code"),
             itl1_code=spine.lookup_column(indices, "itl1_code"),
             brma=spine.lookup_column(indices, "brma"),
-            postcode_district=spine.lookup_column(indices, "postcode_district"),
         )
