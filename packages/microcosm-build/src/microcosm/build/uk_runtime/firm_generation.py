@@ -532,6 +532,11 @@ class UKFirmGenerationConfig:
             raise ValueError("sample_window_lo_k must not exceed sample_window_hi_k.")
         if self.sample_cell_floor < 0:
             raise ValueError("sample_cell_floor must be non-negative.")
+        if self.sample_cell_floor < 1 and self.thinned:
+            raise ValueError(
+                "sample_cell_floor must be at least 1 when thinning, or a "
+                "stratum can keep no rows and its mass would vanish."
+            )
 
 
 def _vat_rule_period(data_vintage: str) -> dict[str, str]:

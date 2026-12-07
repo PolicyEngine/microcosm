@@ -37,24 +37,26 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from microcosm.build.firms.receipts import (
+from microcosm.build.firms.official_totals import (
     INPUT_NOT_POPULATED as INPUT_NOT_POPULATED,
 )
-from microcosm.build.firms.receipts import (
+from microcosm.build.firms.official_totals import (
     NO_MODEL_TOTAL as NO_MODEL_TOTAL,
 )
-from microcosm.build.firms.receipts import (
+from microcosm.build.firms.official_totals import (
     NO_OFFICIAL_FIGURE as NO_OFFICIAL_FIGURE,
 )
-from microcosm.build.firms.receipts import (
-    RECEIPT_SOURCE_COLUMNS,
+from microcosm.build.firms.official_totals import (
+    OFFICIAL_FIGURE_SOURCE_COLUMNS,
     ComparisonRow,
-    Receipt,
+    OfficialFigure,
     build_comparison_rows,
     compare_total,
     render_comparison_markdown,
 )
-from microcosm.build.firms.receipts import read_receipts as _read_receipts
+from microcosm.build.firms.official_totals import (
+    read_official_figures as _read_official_figures,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RECEIPTS = (
@@ -80,7 +82,7 @@ REQUIRED_COLUMNS = (
     "note",
 )
 #: Columns every row with an official figure must fill.
-SOURCE_COLUMNS = RECEIPT_SOURCE_COLUMNS
+SOURCE_COLUMNS = OFFICIAL_FIGURE_SOURCE_COLUMNS
 
 
 VAT_IN_SAMPLE_CAVEAT = (
@@ -120,8 +122,11 @@ MODEL_CAVEATS: Mapping[str, str] = {
         "Allowance, accrued; official: cash, and also includes Class 1A "
         "(benefits in kind), so the official figure is larger in concept. "
         "Employment Allowance: firm_is_single_director_company is unset, so no "
-        "firm is excluded as a single-director company and the allowance is "
-        "overstated. Employers outside the generated VAT/PAYE frame (e.g. "
+        "firm is excluded as a single-director company, and nothing marks the "
+        "public bodies the allowance excludes; employers with secondary NICs "
+        "of £100,000 or more in the prior year are excluded only through "
+        "policyengine-uk's prior-year input, which falls back to the current "
+        "year. The allowance is likely overstated. Employers outside the generated VAT/PAYE frame (e.g. "
         "households employing domestic staff) pay into the official total."
     ),
     "apprenticeship_levy": (
@@ -153,10 +158,12 @@ MODEL_CAVEATS: Mapping[str, str] = {
 PAYBILL_TAXES = frozenset({"firm_employer_ni", "apprenticeship_levy"})
 
 
-def read_receipts(path: Path) -> dict[str, Receipt]:
+def read_receipts(path: Path) -> dict[str, OfficialFigure]:
     """Read the receipts CSV, refusing missing columns or unsourced figures."""
 
-    return _read_receipts(path, name_column="tax", value_column="official_value_gbp")
+    return _read_official_figures(
+        path, name_column="tax", value_column="official_value_gbp"
+    )
 
 
 def financial_year(period: int) -> str:
@@ -172,7 +179,7 @@ def format_gbp(value: float) -> str:
     return f"{sign}£{abs(value) / 1e9:,.2f}bn"
 
 
-def _reasons(tax: str, receipt: Receipt | None) -> list[str]:
+def _reasons(tax: str, receipt: OfficialFigure | None) -> list[str]:
     """Why the model total and the official figure may differ, in order."""
 
     reasons = []
@@ -192,7 +199,7 @@ def compare_tax(
     *,
     model_total: float | None,
     populated: bool,
-    receipt: Receipt | None,
+    receipt: OfficialFigure | None,
 ) -> ComparisonRow:
     """One table row. No gap or percentage unless both sides are real figures."""
 
@@ -207,7 +214,7 @@ def compare_tax(
 
 
 def build_rows(
-    taxes: Mapping[str, Any], receipts: Mapping[str, Receipt]
+    taxes: Mapping[str, Any], receipts: Mapping[str, OfficialFigure]
 ) -> list[ComparisonRow]:
     """Rows in receipts order, then any model-only taxes."""
 
@@ -222,7 +229,7 @@ def build_rows(
 
 def render_markdown(
     rows: Sequence[ComparisonRow],
-    receipts: Mapping[str, Receipt],
+    receipts: Mapping[str, OfficialFigure],
     *,
     period: str,
     note: str | None = None,
@@ -236,7 +243,7 @@ def render_markdown(
     )
 
 
-def compare(taxes: Mapping[str, Any], receipts: Mapping[str, Receipt]) -> str:
+def compare(taxes: Mapping[str, Any], receipts: Mapping[str, OfficialFigure]) -> str:
     """The markdown report for a taxes JSON object and the receipts."""
 
     period = financial_year(int(taxes["period"]))

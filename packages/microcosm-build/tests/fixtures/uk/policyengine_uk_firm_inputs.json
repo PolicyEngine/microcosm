@@ -2,6 +2,7 @@
   "collisions": [],
   "firm_input_names": [
     "firm_aia_share",
+    "firm_applies_partial_exemption_de_minimis",
     "firm_apprenticeship_levy_allowance_share",
     "firm_bank_surcharge_allowance_share",
     "firm_capex_main_pool_new",
@@ -19,13 +20,20 @@
     "firm_employees_above_auto_enrolment_upper_limit",
     "firm_employees_below_auto_enrolment_earnings_trigger",
     "firm_employees_below_secondary_threshold",
+    "firm_epl_profits",
     "firm_exempt_distributions",
     "firm_exempt_supplies",
+    "firm_group_digital_services_revenues",
+    "firm_group_relief_claimed",
+    "firm_group_relief_for_carried_forward_losses_claimed",
+    "firm_group_uk_digital_services_revenues",
     "firm_id",
     "firm_in_england",
     "firm_in_freeport",
     "firm_input_costs",
     "firm_input_vat",
+    "firm_input_vat_attributable_to_exempt_supplies",
+    "firm_input_vat_attributable_to_taxable_supplies",
     "firm_is_bank",
     "firm_is_charity",
     "firm_is_industrial_property",
@@ -46,27 +54,43 @@
     "firm_months_empty",
     "firm_n_associated_companies",
     "firm_n_properties",
+    "firm_non_banking_group_relief_claimed",
     "firm_non_trading_profits",
+    "firm_northern_ireland_district",
+    "firm_off_payroll_deemed_payments",
+    "firm_off_payroll_deemed_workers",
     "firm_paybill",
     "firm_paybill_above_auto_enrolment_upper_limit",
     "firm_paybill_below_auto_enrolment_earnings_trigger",
     "firm_paybill_below_secondary_threshold",
+    "firm_plastic_packaging_tonnes_chargeable",
     "firm_property_occupied",
+    "firm_psa_chargeable_earnings",
+    "firm_psa_income_tax",
     "firm_qualifying_rd_expenditure",
     "firm_rateable_value",
     "firm_rd_staff_paye_nic",
     "firm_rdec_paye_nic_cap_supplied",
     "firm_reduced_rated_supplies",
     "firm_region",
+    "firm_relevant_ip_profits",
     "firm_relevant_paye_nic_liabilities",
+    "firm_rpd_profits",
+    "firm_rpdt_allowance_share",
     "firm_sba_qualifying_cost_brought_forward",
+    "firm_sdil_litres_higher_rate",
+    "firm_sdil_litres_lower_rate",
     "firm_sic_section",
     "firm_small_profits_rate_excluded",
     "firm_special_rate_pool_brought_forward",
     "firm_standard_rated_supplies",
     "firm_taxable_trading_profit",
+    "firm_termination_award_recipients",
+    "firm_termination_awards",
     "firm_total_relevant_expenditure",
+    "firm_trading_loss_surrendered",
     "firm_turnover",
+    "firm_uk_digital_services_revenues",
     "firm_uses_flat_rate_scheme",
     "firm_vat_voluntarily_registered",
     "firm_weight",
@@ -118,6 +142,17 @@
       "unit": "GBP",
       "value_type": "float"
     },
+    "digital_services_tax": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/digital_services_tax/digital_services_tax.py",
+      "has_formula": true,
+      "name": "digital_services_tax",
+      "unit": "GBP",
+      "value_type": "float"
+    },
     "employment_allowance": {
       "default_value": null,
       "definition_period": "year",
@@ -139,6 +174,17 @@
       "name": "employment_allowance_eligible",
       "unit": null,
       "value_type": "bool"
+    },
+    "energy_profits_levy": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/energy_profits_levy/energy_profits_levy.py",
+      "has_formula": true,
+      "name": "energy_profits_levy",
+      "unit": "GBP",
+      "value_type": "float"
     },
     "firm_aia_main_pool_new": {
       "default_value": null,
@@ -216,6 +262,17 @@
       "name": "firm_annual_investment_allowance_limit",
       "unit": "GBP",
       "value_type": "float"
+    },
+    "firm_applies_partial_exemption_de_minimis": {
+      "default_value": false,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/vat/firm_applies_partial_exemption_de_minimis.py",
+      "has_formula": false,
+      "name": "firm_applies_partial_exemption_de_minimis",
+      "unit": null,
+      "value_type": "bool"
     },
     "firm_apprenticeship_levy_allowance_share": {
       "default_value": 1,
@@ -448,6 +505,17 @@
       "unit": "GBP",
       "value_type": "float"
     },
+    "firm_class_1b_ni": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/national_insurance/employer/firm/firm_class_1b_ni.py",
+      "has_formula": true,
+      "name": "firm_class_1b_ni",
+      "unit": "GBP",
+      "value_type": "float"
+    },
     "firm_corporation_tax_lower_limit": {
       "default_value": null,
       "definition_period": "year",
@@ -580,6 +648,17 @@
       "unit": "GBP",
       "value_type": "float"
     },
+    "firm_epl_profits": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/profit_taxes/firm_epl_profits.py",
+      "has_formula": false,
+      "name": "firm_epl_profits",
+      "unit": "GBP",
+      "value_type": "float"
+    },
     "firm_exempt_distributions": {
       "default_value": null,
       "definition_period": "year",
@@ -679,6 +758,72 @@
       "unit": "GBP",
       "value_type": "float"
     },
+    "firm_group_digital_services_revenues": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/profit_taxes/firm_group_digital_services_revenues.py",
+      "has_formula": false,
+      "name": "firm_group_digital_services_revenues",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_group_relief": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/corporation_tax/firm_group_relief.py",
+      "has_formula": true,
+      "name": "firm_group_relief",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_group_relief_claimed": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/corporation_tax/firm_group_relief_claimed.py",
+      "has_formula": false,
+      "name": "firm_group_relief_claimed",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_group_relief_for_carried_forward_losses": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/corporation_tax/firm_group_relief_for_carried_forward_losses.py",
+      "has_formula": true,
+      "name": "firm_group_relief_for_carried_forward_losses",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_group_relief_for_carried_forward_losses_claimed": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/corporation_tax/firm_group_relief_for_carried_forward_losses_claimed.py",
+      "has_formula": false,
+      "name": "firm_group_relief_for_carried_forward_losses_claimed",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_group_uk_digital_services_revenues": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/profit_taxes/firm_group_uk_digital_services_revenues.py",
+      "has_formula": false,
+      "name": "firm_group_uk_digital_services_revenues",
+      "unit": "GBP",
+      "value_type": "float"
+    },
     "firm_id": {
       "default_value": null,
       "definition_period": "year",
@@ -731,6 +876,28 @@
       "file": "variables/firm/vat/firm_input_vat.py",
       "has_formula": false,
       "name": "firm_input_vat",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_input_vat_attributable_to_exempt_supplies": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/vat/firm_input_vat_attributable_to_exempt_supplies.py",
+      "has_formula": false,
+      "name": "firm_input_vat_attributable_to_exempt_supplies",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_input_vat_attributable_to_taxable_supplies": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/vat/firm_input_vat_attributable_to_taxable_supplies.py",
+      "has_formula": false,
+      "name": "firm_input_vat_attributable_to_taxable_supplies",
       "unit": "GBP",
       "value_type": "float"
     },
@@ -1083,6 +1250,17 @@
       "unit": null,
       "value_type": "int"
     },
+    "firm_non_banking_group_relief_claimed": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/corporation_tax/firm_non_banking_group_relief_claimed.py",
+      "has_formula": false,
+      "name": "firm_non_banking_group_relief_claimed",
+      "unit": "GBP",
+      "value_type": "float"
+    },
     "firm_non_trading_profits": {
       "default_value": null,
       "definition_period": "year",
@@ -1091,6 +1269,77 @@
       "file": "variables/firm/corporation_tax/firm_non_trading_profits.py",
       "has_formula": false,
       "name": "firm_non_trading_profits",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_northern_ireland_district": {
+      "default_value": "UNKNOWN",
+      "definition_period": "year",
+      "enum": {
+        "module": "policyengine_uk.variables.firm.business_rates.firm_northern_ireland_district",
+        "name": "NorthernIrelandDistrict"
+      },
+      "enum_members": [
+        "UNKNOWN",
+        "ANTRIM_AND_NEWTOWNABBEY",
+        "ARDS_AND_NORTH_DOWN",
+        "ARMAGH_CITY_BANBRIDGE_AND_CRAIGAVON",
+        "BELFAST",
+        "CAUSEWAY_COAST_AND_GLENS",
+        "DERRY_CITY_AND_STRABANE",
+        "FERMANAGH_AND_OMAGH",
+        "LISBURN_AND_CASTLEREAGH",
+        "MID_AND_EAST_ANTRIM",
+        "MID_ULSTER",
+        "NEWRY_MOURNE_AND_DOWN"
+      ],
+      "file": "variables/firm/business_rates/firm_northern_ireland_district.py",
+      "has_formula": false,
+      "name": "firm_northern_ireland_district",
+      "unit": null,
+      "value_type": "Enum"
+    },
+    "firm_off_payroll_deemed_payments": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/employer_costs/firm_off_payroll_deemed_payments.py",
+      "has_formula": false,
+      "name": "firm_off_payroll_deemed_payments",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_off_payroll_deemed_workers": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/employer_costs/firm_off_payroll_deemed_workers.py",
+      "has_formula": false,
+      "name": "firm_off_payroll_deemed_workers",
+      "unit": "person",
+      "value_type": "int"
+    },
+    "firm_off_payroll_employer_ni": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/national_insurance/employer/firm/firm_off_payroll_employer_ni.py",
+      "has_formula": true,
+      "name": "firm_off_payroll_employer_ni",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_off_payroll_levy_earnings": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/national_insurance/employer/firm/firm_off_payroll_levy_earnings.py",
+      "has_formula": true,
+      "name": "firm_off_payroll_levy_earnings",
       "unit": "GBP",
       "value_type": "float"
     },
@@ -1125,6 +1374,28 @@
       "has_formula": true,
       "name": "firm_partial_exemption_recovery_share",
       "unit": "/1",
+      "value_type": "float"
+    },
+    "firm_patent_box_applicable_rate": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/corporation_tax/patent_box/firm_patent_box_applicable_rate.py",
+      "has_formula": true,
+      "name": "firm_patent_box_applicable_rate",
+      "unit": "/1",
+      "value_type": "float"
+    },
+    "firm_patent_box_deduction": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/corporation_tax/patent_box/firm_patent_box_deduction.py",
+      "has_formula": true,
+      "name": "firm_patent_box_deduction",
+      "unit": "GBP",
       "value_type": "float"
     },
     "firm_paybill": {
@@ -1182,6 +1453,28 @@
       "unit": "GBP",
       "value_type": "float"
     },
+    "firm_plastic_packaging_tonnes_chargeable": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/product_taxes/firm_plastic_packaging_tonnes_chargeable.py",
+      "has_formula": false,
+      "name": "firm_plastic_packaging_tonnes_chargeable",
+      "unit": null,
+      "value_type": "float"
+    },
+    "firm_plastic_packaging_tonnes_total": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/product_taxes/firm_plastic_packaging_tonnes_total.py",
+      "has_formula": true,
+      "name": "firm_plastic_packaging_tonnes_total",
+      "unit": null,
+      "value_type": "float"
+    },
     "firm_prior_year_secondary_class_1_liabilities": {
       "default_value": null,
       "definition_period": "year",
@@ -1204,6 +1497,17 @@
       "unit": "GBP",
       "value_type": "float"
     },
+    "firm_profits_before_patent_box": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/corporation_tax/patent_box/firm_profits_before_patent_box.py",
+      "has_formula": true,
+      "name": "firm_profits_before_patent_box",
+      "unit": "GBP",
+      "value_type": "float"
+    },
     "firm_property_occupied": {
       "default_value": true,
       "definition_period": "year",
@@ -1214,6 +1518,28 @@
       "name": "firm_property_occupied",
       "unit": null,
       "value_type": "bool"
+    },
+    "firm_psa_chargeable_earnings": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/employer_costs/firm_psa_chargeable_earnings.py",
+      "has_formula": false,
+      "name": "firm_psa_chargeable_earnings",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_psa_income_tax": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/employer_costs/firm_psa_income_tax.py",
+      "has_formula": false,
+      "name": "firm_psa_income_tax",
+      "unit": "GBP",
+      "value_type": "float"
     },
     "firm_pubs_and_live_music_venues_rate_relief": {
       "default_value": null,
@@ -1256,6 +1582,17 @@
       "file": "variables/gov/hmrc/business_rates/firm/firm_rates_in_england.py",
       "has_formula": true,
       "name": "firm_rates_in_england",
+      "unit": null,
+      "value_type": "bool"
+    },
+    "firm_rates_in_northern_ireland": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/business_rates/firm/firm_rates_in_northern_ireland.py",
+      "has_formula": true,
+      "name": "firm_rates_in_northern_ireland",
       "unit": null,
       "value_type": "bool"
     },
@@ -1397,6 +1734,17 @@
       "unit": null,
       "value_type": "Enum"
     },
+    "firm_relevant_ip_profits": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/corporation_tax/firm_relevant_ip_profits.py",
+      "has_formula": false,
+      "name": "firm_relevant_ip_profits",
+      "unit": "GBP",
+      "value_type": "float"
+    },
     "firm_relevant_paye_nic_liabilities": {
       "default_value": 0,
       "definition_period": "year",
@@ -1419,6 +1767,28 @@
       "unit": "GBP",
       "value_type": "float"
     },
+    "firm_rpd_profits": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/profit_taxes/firm_rpd_profits.py",
+      "has_formula": false,
+      "name": "firm_rpd_profits",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_rpdt_allowance_share": {
+      "default_value": 1,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/profit_taxes/firm_rpdt_allowance_share.py",
+      "has_formula": false,
+      "name": "firm_rpdt_allowance_share",
+      "unit": "/1",
+      "value_type": "float"
+    },
     "firm_sba_qualifying_cost_brought_forward": {
       "default_value": null,
       "definition_period": "year",
@@ -1428,6 +1798,39 @@
       "has_formula": false,
       "name": "firm_sba_qualifying_cost_brought_forward",
       "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_sdil_annual_production_litres": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/product_taxes/firm_sdil_annual_production_litres.py",
+      "has_formula": true,
+      "name": "firm_sdil_annual_production_litres",
+      "unit": null,
+      "value_type": "float"
+    },
+    "firm_sdil_litres_higher_rate": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/product_taxes/firm_sdil_litres_higher_rate.py",
+      "has_formula": false,
+      "name": "firm_sdil_litres_higher_rate",
+      "unit": null,
+      "value_type": "float"
+    },
+    "firm_sdil_litres_lower_rate": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/product_taxes/firm_sdil_litres_lower_rate.py",
+      "has_formula": false,
+      "name": "firm_sdil_litres_lower_rate",
+      "unit": null,
       "value_type": "float"
     },
     "firm_sic_section": {
@@ -1610,6 +2013,39 @@
       "unit": "GBP",
       "value_type": "float"
     },
+    "firm_termination_award_class_1a_ni": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/national_insurance/employer/firm/firm_termination_award_class_1a_ni.py",
+      "has_formula": true,
+      "name": "firm_termination_award_class_1a_ni",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_termination_award_recipients": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/employer_costs/firm_termination_award_recipients.py",
+      "has_formula": false,
+      "name": "firm_termination_award_recipients",
+      "unit": "person",
+      "value_type": "int"
+    },
+    "firm_termination_awards": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/employer_costs/firm_termination_awards.py",
+      "has_formula": false,
+      "name": "firm_termination_awards",
+      "unit": "GBP",
+      "value_type": "float"
+    },
     "firm_total_relevant_expenditure": {
       "default_value": null,
       "definition_period": "year",
@@ -1621,6 +2057,17 @@
       "unit": "GBP",
       "value_type": "float"
     },
+    "firm_trading_loss_surrendered": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/corporation_tax/firm_trading_loss_surrendered.py",
+      "has_formula": false,
+      "name": "firm_trading_loss_surrendered",
+      "unit": "GBP",
+      "value_type": "float"
+    },
     "firm_turnover": {
       "default_value": null,
       "definition_period": "year",
@@ -1629,6 +2076,17 @@
       "file": "variables/firm/firm_turnover.py",
       "has_formula": false,
       "name": "firm_turnover",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "firm_uk_digital_services_revenues": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/firm/profit_taxes/firm_uk_digital_services_revenues.py",
+      "has_formula": false,
+      "name": "firm_uk_digital_services_revenues",
       "unit": "GBP",
       "value_type": "float"
     },
@@ -1752,6 +2210,39 @@
       "name": "firm_zero_rated_supplies",
       "unit": "GBP",
       "value_type": "float"
+    },
+    "plastic_packaging_tax": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/plastic_packaging_tax/plastic_packaging_tax.py",
+      "has_formula": true,
+      "name": "plastic_packaging_tax",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "residential_property_developer_tax": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/residential_property_developer_tax/residential_property_developer_tax.py",
+      "has_formula": true,
+      "name": "residential_property_developer_tax",
+      "unit": "GBP",
+      "value_type": "float"
+    },
+    "soft_drinks_industry_levy": {
+      "default_value": null,
+      "definition_period": "year",
+      "enum": null,
+      "enum_members": null,
+      "file": "variables/gov/hmrc/soft_drinks_industry_levy/soft_drinks_industry_levy.py",
+      "has_formula": true,
+      "name": "soft_drinks_industry_levy",
+      "unit": "GBP",
+      "value_type": "float"
     }
   },
   "microcosm_only_columns_checked": [
@@ -1767,7 +2258,7 @@
   ],
   "policyengine_uk": {
     "dirty": false,
-    "head_commit": "0d1c25010835c4f8b14b5f8030c696937ecd51f7",
+    "head_commit": "b40cca0f4aa7e05735e5d527f671c4e441cc0dcd",
     "pull_request": "PolicyEngine/policyengine-uk#2940"
   },
   "policyengine_uk_variable_names": [
@@ -2109,6 +2600,7 @@
     "diesel_litres",
     "diesel_price",
     "diesel_spending",
+    "digital_services_tax",
     "directly_held_shares",
     "disability_basic_income",
     "disability_premium",
@@ -2164,6 +2656,7 @@
     "employment_sector",
     "employment_status",
     "energy_bills_rebate",
+    "energy_profits_levy",
     "enhanced_disability_premium",
     "epg_subsidy",
     "equiv_hbai_household_net_income",
@@ -2210,6 +2703,7 @@
     "firm_aia_special_rate_used",
     "firm_annual_investment_allowance",
     "firm_annual_investment_allowance_limit",
+    "firm_applies_partial_exemption_de_minimis",
     "firm_apprenticeship_levy_allowance_share",
     "firm_augmented_profits",
     "firm_auto_enrolment_employer_contribution",
@@ -2231,6 +2725,7 @@
     "firm_class_1_earnings_above_secondary_threshold",
     "firm_class_1a_benefits",
     "firm_class_1a_ni",
+    "firm_class_1b_ni",
     "firm_corporation_tax_lower_limit",
     "firm_corporation_tax_upper_limit",
     "firm_deductions_allowance_share",
@@ -2243,6 +2738,7 @@
     "firm_employer_ni",
     "firm_employer_ni_before_allowance",
     "firm_empty_property_rates_exemption",
+    "firm_epl_profits",
     "firm_exempt_distributions",
     "firm_exempt_supplies",
     "firm_flat_rate_percentage",
@@ -2252,11 +2748,19 @@
     "firm_full_expensing_allowance",
     "firm_full_expensing_balancing_charge",
     "firm_gross_business_rates",
+    "firm_group_digital_services_revenues",
+    "firm_group_relief",
+    "firm_group_relief_claimed",
+    "firm_group_relief_for_carried_forward_losses",
+    "firm_group_relief_for_carried_forward_losses_claimed",
+    "firm_group_uk_digital_services_revenues",
     "firm_id",
     "firm_in_england",
     "firm_in_freeport",
     "firm_input_costs",
     "firm_input_vat",
+    "firm_input_vat_attributable_to_exempt_supplies",
+    "firm_input_vat_attributable_to_taxable_supplies",
     "firm_is_bank",
     "firm_is_charity",
     "firm_is_industrial_property",
@@ -2288,22 +2792,36 @@
     "firm_months_empty",
     "firm_n_associated_companies",
     "firm_n_properties",
+    "firm_non_banking_group_relief_claimed",
     "firm_non_trading_profits",
+    "firm_northern_ireland_district",
+    "firm_off_payroll_deemed_payments",
+    "firm_off_payroll_deemed_workers",
+    "firm_off_payroll_employer_ni",
+    "firm_off_payroll_levy_earnings",
     "firm_only_tax",
     "firm_output_vat",
     "firm_partial_exemption_recovery_share",
+    "firm_patent_box_applicable_rate",
+    "firm_patent_box_deduction",
     "firm_paybill",
     "firm_paybill_above_auto_enrolment_upper_limit",
     "firm_paybill_after_minimum_wage",
     "firm_paybill_below_auto_enrolment_earnings_trigger",
     "firm_paybill_below_secondary_threshold",
+    "firm_plastic_packaging_tonnes_chargeable",
+    "firm_plastic_packaging_tonnes_total",
     "firm_prior_year_secondary_class_1_liabilities",
     "firm_profits_before_losses",
+    "firm_profits_before_patent_box",
     "firm_property_occupied",
+    "firm_psa_chargeable_earnings",
+    "firm_psa_income_tax",
     "firm_pubs_and_live_music_venues_rate_relief",
     "firm_qualifying_rd_expenditure",
     "firm_rateable_value",
     "firm_rates_in_england",
+    "firm_rates_in_northern_ireland",
     "firm_rd_additional_deduction",
     "firm_rd_expenditure_credit",
     "firm_rd_intensity",
@@ -2315,9 +2833,15 @@
     "firm_recoverable_input_vat",
     "firm_reduced_rated_supplies",
     "firm_region",
+    "firm_relevant_ip_profits",
     "firm_relevant_paye_nic_liabilities",
     "firm_retail_hospitality_leisure_rate_relief",
+    "firm_rpd_profits",
+    "firm_rpdt_allowance_share",
     "firm_sba_qualifying_cost_brought_forward",
+    "firm_sdil_annual_production_litres",
+    "firm_sdil_litres_higher_rate",
+    "firm_sdil_litres_lower_rate",
     "firm_sic_section",
     "firm_small_business_rate_relief",
     "firm_small_profits_rate_excluded",
@@ -2334,8 +2858,13 @@
     "firm_tax_incidence",
     "firm_taxable_profit",
     "firm_taxable_trading_profit",
+    "firm_termination_award_class_1a_ni",
+    "firm_termination_award_recipients",
+    "firm_termination_awards",
     "firm_total_relevant_expenditure",
+    "firm_trading_loss_surrendered",
     "firm_turnover",
+    "firm_uk_digital_services_revenues",
     "firm_uses_flat_rate_scheme",
     "firm_vat",
     "firm_vat_flat_rate_liability",
@@ -2994,6 +3523,7 @@
     "plan_2_interest_rate",
     "plan_4_interest_rate",
     "plan_5_interest_rate",
+    "plastic_packaging_tax",
     "pool_betting_duty",
     "pool_betting_net_receipts",
     "post_tax_income",
@@ -3080,6 +3610,7 @@
     "rent_from_boarders_and_lodgers",
     "rent_paid_as_boarder",
     "rent_paid_as_lodger",
+    "residential_property_developer_tax",
     "residential_property_value",
     "restaurants_and_hotels_consumption",
     "role",
@@ -3124,6 +3655,7 @@
     "soc2020_major_group",
     "soc2020_sub_major_group",
     "social_security_income",
+    "soft_drinks_industry_levy",
     "solid_fuel_consumption",
     "sparkling_cider_abv",
     "sparkling_cider_draught_share",
@@ -3429,6 +3961,7 @@
     "would_claim_uc",
     "would_claim_uc_at_legacy_closure",
     "would_claim_uc_childcare",
+    "would_claim_uc_housing_costs_element",
     "would_claim_universal_childcare",
     "would_claim_wales_childcare_offer",
     "would_evade_tv_licence_fee",
@@ -3440,5 +3973,5 @@
     "youngest_claimant_or_partner_age"
   ],
   "schema_version": 1,
-  "snapshot_date": "2026-11-23"
+  "snapshot_date": "2026-12-07"
 }

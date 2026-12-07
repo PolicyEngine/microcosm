@@ -12,6 +12,13 @@ the net-VAT-by-band mean accuracy was 0.938, below the 0.96 bar; at 1,000 it
 is 0.994. It is compared with the paper's full-census golden numbers at the
 thinned tolerances of the scoping decision. Seed reproducibility uses a
 separate short run pair; the main thinned solve takes about 30 seconds.
+
+Most of these comparisons are on margins both generators calibrate to: HMRC
+band counts, employment bands, sector counts, net VAT by band and the frame
+population. Agreement there shows the two solves land in the same place, not
+that the data are right. The only paper check on a margin neither generator
+targets is the frame mass between £80k and £100k
+(``test_frame_mass_near_threshold_within_thinned_tolerance``).
 """
 
 from __future__ import annotations
@@ -261,7 +268,13 @@ def test_fixture_matches_recorded_paper_provenance() -> None:
     assert reference_digest == provenance["reference"]["sha256"]
 
 
-def test_golden_full_run_reproduces_the_published_paper_headline() -> None:
+def test_golden_full_run_matches_the_published_paper_headline() -> None:
+    """The fixture's full-run golden numbers agree with the paper's headline.
+
+    Both sides come from the committed fixture JSON (a paper run and the
+    paper's published ``results/calibration_accuracy.txt``), so this checks
+    the fixture's consistency; it runs no Microcosm generator.
+    """
     reference = json.loads(
         (FIXTURE_DIR / "paper_reference_2024_25.json").read_text(encoding="utf-8")
     )
@@ -431,7 +444,7 @@ def test_same_seed_reproduces_the_thinned_population() -> None:
         data, _ci_config(seed=SEED + 1, epochs=REPRODUCIBILITY_EPOCHS)
     ).firms
 
-    pd.testing.assert_frame_equal(first, second)
+    pd.testing.assert_frame_equal(first, second, check_exact=True)
     assert not np.array_equal(
         first["annual_turnover_k"].to_numpy(),
         other_seed["annual_turnover_k"].to_numpy(),

@@ -45,5 +45,17 @@
       "ci": "python tools/uk_firm_paper_parity.py paper-extract --mode ci (paper generate(write=False))"
     },
     "note": "Assembled by hand from one `tools/uk_firm_paper_parity.py paper-extract` run per mode (full, fast, ci) in the paper environment at aa1ce07, plus targets derived from the fixture tables and the published headline in results/calibration_accuracy.txt."
+  },
+  "ons_workbook": {
+    "source_path": "data/raw/ons/ukbusinessworkbook2025new.xlsx",
+    "sha256": "5e51666eb97e6170051154aa09181fc785558712fa66816d2590aef998a09b6b",
+    "bytes": 1050564,
+    "publication": "ONS, UK Business: Activity, Size and Location, 2025",
+    "published": "2025-09-24",
+    "source_url": "https://www.ons.gov.uk/businessindustryandtrade/business/activitysizeandlocation/datasets/ukbusinessactivitysizeandlocation",
+    "source_url_note": "ONS dataset landing page, as recorded for the 2025 edition in firm-microsim-paper data/README.md; not a direct file link.",
+    "reference_period_note": "Workbook note 4: turnover for most traders is from VAT returns covering the financial year 2023/2024.",
+    "employment_note": "Workbook note 5: IDBR employment is drawn mainly from BRES, with PAYE jobs or employment imputed from VAT turnover for the smallest units.",
+    "used_for": "The ONS tables here (ons_firm_turnover.csv, ons_firm_employment.csv) are the paper's processing of this workbook's turnover- and employment-band tables."
   }
 }

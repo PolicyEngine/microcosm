@@ -30,8 +30,8 @@ from microcosm.build.uk_runtime.occupation_constants import (
 
 #: Share of a firm's input costs charged as VAT. A data assumption, not VAT
 #: law: every purchase is taken to be standard-rated at 20%. Replace it with
-#: sector purchase mixes (zero-rated, reduced-rated and exempt purchases) in
-#: M3.
+#: sector purchase mixes (zero-rated, reduced-rated and exempt purchases) once
+#: a sourced split exists (the Supply and Use Tables composition in a later PR).
 ASSUMED_INPUT_VAT_RATE = 0.20
 
 #: policyengine-uk's ``SICSection`` member for a firm whose SIC 2007 division
@@ -120,9 +120,11 @@ UK_FIRM_MICROCOSM_ONLY_COLUMNS = UK_FIRM_MICROCOSM_COLUMNS
 UK_FIRM_INPUT_STATUSES = INPUT_STATUSES
 
 #: Every formula-less policyengine-uk firm input (branch firm-entity-engine at
-#: ``0d1c25010``, the committed snapshot) -> how this export fills it. The keys
+#: ``b40cca0f4``, the committed snapshot) -> how this export fills it. The keys
 #: with status other than ``not_set`` are exactly ``UK_FIRM_POLICYENGINE_UK_COLUMNS``.
-#: ``firm_input_vat`` is ``ASSUMED_INPUT_VAT_RATE`` on all input costs. Every other
+#: ``firm_input_vat`` is ``ASSUMED_INPUT_VAT_RATE`` on all input costs, and the
+#: supplies split assumes in-scope turnover is all standard-rated and the rest
+#: all exempt (nothing zero- or reduced-rated). Every other
 #: input waits for a source (region and legal status, paybill, profit, rateable
 #: value, flags), so policyengine-uk applies its default.
 UK_FIRM_POLICYENGINE_UK_INPUT_STATUS: Mapping[str, str] = MappingProxyType(
@@ -134,8 +136,8 @@ UK_FIRM_POLICYENGINE_UK_INPUT_STATUS: Mapping[str, str] = MappingProxyType(
         "firm_employees": "set",
         "firm_sic_section": "set",
         "firm_region": "not_set",
-        "firm_standard_rated_supplies": "derived",
-        "firm_exempt_supplies": "derived",
+        "firm_standard_rated_supplies": "assumed",
+        "firm_exempt_supplies": "assumed",
         "firm_vat_voluntarily_registered": "derived",
         "firm_in_england": "not_set",
         "firm_input_vat": "assumed",
@@ -198,6 +200,31 @@ UK_FIRM_POLICYENGINE_UK_INPUT_STATUS: Mapping[str, str] = MappingProxyType(
         "firm_rd_staff_paye_nic": "not_set",
         "firm_relevant_paye_nic_liabilities": "not_set",
         "firm_total_relevant_expenditure": "not_set",
+        # Added to policyengine-uk after 0d1c25010 (snapshot at b40cca0f4).
+        "firm_applies_partial_exemption_de_minimis": "not_set",
+        "firm_epl_profits": "not_set",
+        "firm_group_digital_services_revenues": "not_set",
+        "firm_group_relief_claimed": "not_set",
+        "firm_group_relief_for_carried_forward_losses_claimed": "not_set",
+        "firm_group_uk_digital_services_revenues": "not_set",
+        "firm_input_vat_attributable_to_exempt_supplies": "not_set",
+        "firm_input_vat_attributable_to_taxable_supplies": "not_set",
+        "firm_non_banking_group_relief_claimed": "not_set",
+        "firm_northern_ireland_district": "not_set",
+        "firm_off_payroll_deemed_payments": "not_set",
+        "firm_off_payroll_deemed_workers": "not_set",
+        "firm_plastic_packaging_tonnes_chargeable": "not_set",
+        "firm_psa_chargeable_earnings": "not_set",
+        "firm_psa_income_tax": "not_set",
+        "firm_relevant_ip_profits": "not_set",
+        "firm_rpd_profits": "not_set",
+        "firm_rpdt_allowance_share": "not_set",
+        "firm_sdil_litres_higher_rate": "not_set",
+        "firm_sdil_litres_lower_rate": "not_set",
+        "firm_termination_award_recipients": "not_set",
+        "firm_termination_awards": "not_set",
+        "firm_trading_loss_surrendered": "not_set",
+        "firm_uk_digital_services_revenues": "not_set",
     }
 )
 

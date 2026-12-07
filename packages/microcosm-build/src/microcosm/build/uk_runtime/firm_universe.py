@@ -82,31 +82,6 @@ UK_VAT_REGISTRATION_SPEC = RegistrationSpec(
 )
 
 
-def _as_1d(name: str, values: object, length: int | None = None) -> np.ndarray:
-    array = np.asarray(values)
-    if array.ndim != 1:
-        raise ValueError(f"{name} must be one-dimensional, got shape {array.shape}")
-    if length is not None and len(array) != length:
-        raise ValueError(f"{name} has {len(array)} entries; expected {length}")
-    return array
-
-
-def _hmrc_counts(hmrc_bands: object) -> np.ndarray:
-    counts = _as_1d("hmrc_bands", hmrc_bands, N_HMRC_BANDS).astype(np.float64)
-    if not np.all(np.isfinite(counts)) or np.any(counts < 0):
-        raise ValueError("hmrc_bands must hold finite, non-negative counts")
-    return counts
-
-
-def _band_indices(band_idx: object, length: int | None = None) -> np.ndarray:
-    bands = _as_1d("band_idx", band_idx, length)
-    if not np.issubdtype(bands.dtype, np.integer):
-        raise TypeError("band_idx must be an integer array")
-    if bands.size and (bands.min() < 0 or bands.max() >= N_HMRC_BANDS):
-        raise ValueError(f"band_idx values must lie in [0, {N_HMRC_BANDS - 1}]")
-    return bands.astype(np.int64)
-
-
 def stratified_thin(
     turnover_k: np.ndarray,
     sic: np.ndarray,
@@ -153,16 +128,15 @@ def stratified_thin(
         of kept row positions; ``base_weights`` is a float64 array of the same
         length giving each kept row's base weight.
     """
-    bands = _band_indices(band_idx, len(np.asarray(turnover_k)))
     return _stratified_thin(
         turnover_k,
-        [sic, bands],
+        [sic, band_idx],
         window_lo=window_lo_k,
         window_hi=window_hi_k,
         window_fraction=window_fraction,
         tail_fraction=tail_fraction,
         cell_floor=cell_floor,
-        rng_seed=int(seed) + 1,
+        seed=int(seed) + 1,
     )
 
 
@@ -198,10 +172,10 @@ def registration_propensity(
     """
     return _registration_propensity(
         UK_VAT_REGISTRATION_SPEC,
-        _band_indices(band_idx),
+        band_idx,
         frame_mask,
         base_weights,
-        _hmrc_counts(hmrc_bands),
+        hmrc_bands,
     )
 
 
@@ -251,9 +225,9 @@ def assign_vat_scope_and_registration(
     """
     return assign_scope_and_registration(
         UK_VAT_REGISTRATION_SPEC,
-        _band_indices(band_idx),
+        band_idx,
         frame_mask,
         weights,
-        _hmrc_counts(hmrc_bands),
+        hmrc_bands,
         seed=seed,
     )

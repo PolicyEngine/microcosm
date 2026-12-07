@@ -64,7 +64,9 @@ The first integration should depend on these upstream artifacts:
 
 Microcosm should reject a UK firm build if those Ledger packages/profile are not
 available. A build needs one rules engine (policyengine-uk once its firm entity
-is released; Axiom is accepted only as a cross-check or a stand-in until then). It should not fall back to repo-local CSV targets.
+is released; Axiom is accepted only as a cross-check or a stand-in until then). It should not fall back to repo-local CSV targets. `tools/build_uk_firms.py`, which
+reads the paper's processed CSVs from `--processed-dir`, is a migration harness
+for parity with the paper, not that build.
 
 ## Phase 1: Frame Contract
 
@@ -113,11 +115,11 @@ Acceptance gates:
 ## Phase 3: Rules-engine VAT Metrics
 
 Firm metrics come through the `UKFirmRules` seam. The production adapter is
-`PolicyEngineUKFirmRules` (M4; VAT only so far, verified locally against the
+`PolicyEngineUKFirmRules` (VAT only so far, verified locally against the
 unreleased policyengine-uk firm entity), which builds a
 policyengine-uk simulation from the firm table (policyengine-uk column names)
 and reads its firm variables. The Axiom adapter below stays as an optional
-cross-check, and builds will record any difference between the two.
+cross-check; nothing yet records the difference between the two.
 
 For the Axiom cross-check:
 
