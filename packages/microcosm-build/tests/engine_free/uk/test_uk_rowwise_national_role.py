@@ -415,7 +415,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
         "expected_artifact": str(
             out / "build" / "microcosm_uk_2024_25.release_certification.json"
         ),
-        "producer": "tools/certify_uk_release_cut.py",
+        "producer": "tools/certify_build.py",
     }
     provenance = record["spine_provenance"]
     assert provenance["spine_gate_report"]["sha256"] == _sha(
@@ -545,9 +545,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert manifest["failing_gate_ids"] == []
     assert manifest["releasable"] is False
     assert manifest["release_posture"]["calibration_seam_gates_passed"] is True
-    assert (
-        manifest["release_posture"]["shippable_by"] == "tools/certify_uk_release_cut.py"
-    )
+    assert manifest["release_posture"]["shippable_by"] == "tools/certify_build.py"
     assert manifest["staged_dataset"]["status"] == "skipped"
     assert manifest["staging_delivery"] == record["staging_delivery"]
     assert manifest["graph"]["readback"]["passed"] is True

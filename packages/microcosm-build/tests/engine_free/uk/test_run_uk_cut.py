@@ -328,52 +328,17 @@ def _tool(name: str):
     return importlib.import_module(f"tools.{name}")
 
 
-def test_certify_and_assemble_argv_parse(tmp_path):
-    sources = {s.key: s for s in cut.load_input_sources()}
-    paths = _paths(tmp_path)
-    certify = _tool("certify_uk_release_cut")._parse_args(
-        cut.certify_argv(
-            paths,
-            python="py",
-            candidate_sha256="d" * 64,
-            spine_sha256="e" * 64,
-            sources=sources,
-        )[2:]
-    )
-    assert certify.release_id == cut.RELEASE_ID
-    assert certify.reference_record == paths.reference_record
-    assert certify.score_receipt == paths.score_receipt
-    # The build folder's layout: the dataset in artifacts/, the build record at
-    # the top, and the build's other files and certification's outputs in
-    # build/.
-    dataset = paths.cut / "artifacts" / f"{cut.CANDIDATE_NAME}.h5"
-    files = paths.cut / "build"
-    certification = files / f"{cut.CANDIDATE_NAME}.release_certification.json"
-    checks = files / f"{cut.CANDIDATE_NAME}.release_cut_gates.json"
-    assert certify.candidate_h5 == dataset
-    assert certify.build_record_json == paths.cut / "build_record.json"
-    assert certify.diagnostics_json == files / "calibration_diagnostics.json"
-    assert certify.score_receipt == files / "score_vs_reference.json"
-    assert certify.certification_json == certification
-    assert certify.release_cut_gate_json == checks
-    # The certifier recomputes the spine's area definition from the
-    # conditioned supports the spine read, from the cut's inputs (microcosm#931).
-    from microcosm.build.uk_runtime import spine_build
+def test_the_certify_step_runs_the_one_certification_command_on_the_cut(tmp_path):
+    """The certify step hands ``tools/certify_build.py`` the cut's folder
+    alone: the command takes every input from it and the work dir's inputs,
+    certifies the build and assembles its release folder."""
 
-    for system, flag in spine_build.SPINE_SUPPORT_FLAGS.items():
-        assert getattr(
-            certify, spine_build._atomic_support_argument(flag)
-        ) == paths.input_file(
-            cut.CONDITIONED_SUPPORTS_DIRECTORY, cut.conditioned_support_file(system)
-        )
-    assemble = _tool("assemble_uk_release_dir")._parse_args(
-        cut.assemble_argv(paths, python="py")[2:]
+    paths = _paths(tmp_path)
+    argv = cut.certify_argv(paths, python="py")
+    assert argv == ["py", str(cut.REPO_ROOT / "tools/certify_build.py"), str(paths.cut)]
+    assert _tool("certify_build")._parser().parse_args(argv[2:]).build_folder == (
+        paths.cut
     )
-    assert assemble.out_dir == paths.cut / "releases"
-    assert assemble.candidate_h5 == dataset
-    assert assemble.build_record_json == paths.cut / "build_record.json"
-    assert assemble.certification_json == certification
-    assert assemble.release_cut_gate_json == checks
 
 
 def test_the_national_step_builds_into_the_folder_with_the_us_layout(tmp_path):
@@ -670,7 +635,7 @@ BUILD_ROW = "d" * 64
 
 
 class FakeBuild:
-    """Stands in for the five tools: writes what each step writes."""
+    """Stands in for the four tools: writes what each step writes."""
 
     def __init__(
         self,
@@ -700,8 +665,7 @@ class FakeBuild:
             if "--dry-run" in argv
             else "national",
             "score_uk_national_candidate.py": "score",
-            "certify_uk_release_cut.py": "certify",
-            "assemble_uk_release_dir.py": "assemble",
+            "certify_build.py": "certify",
             "microcosm.build.release_publication": "publish",
         }[tool]
         if step == "publish" and "--preflight-only" in argv:
@@ -763,34 +727,28 @@ class FakeBuild:
         )
 
     def certify(self, log_path):
-        # The certifier writes its two outputs where it is told, or beside
-        # the candidate.
+        # What tools/certify_build.py writes for a UK build: the release-cut
+        # report and the certification record in build/, then the assembled
+        # release folder with the record in it. It prints the certification's
+        # summary, then the assembly's, never a tag.
         argv = self.argv["certify"]
-        beside = Path(argv[argv.index("--candidate-h5") + 1]).parent
-
-        def output(flag: str, suffix: str) -> Path:
-            if flag in argv:
-                return Path(argv[argv.index(flag) + 1])
-            return beside / f"{cut.CANDIDATE_NAME}.{suffix}"
-
-        output("--release-cut-gate-json", "release_cut_gates.json").write_text(
-            self._report(shippable=True)
+        assert argv[2:] == [str(self.paths.cut)]
+        self.paths.release_cut_gates.write_text(self._report(shippable=True))
+        record = json.dumps(
+            {
+                "kind": "microcosm_release_certification",
+                "certified": True,
+                "dataset": {"sha256": _sha(b"candidate")},
+                "comparison": {"reference": self._reference()},
+            }
         )
-        output("--certification-json", "release_certification.json").write_text(
-            self._report(
-                shippable=True,
-                candidate={"sha256": _sha(b"candidate")},
-                reference=self._reference(),
-            )
-        )
-
-    def assemble(self, log_path):
+        self.paths.certification.write_text(record)
         self.paths.release_dir.mkdir(parents=True)
         (self.paths.release_dir / "release_manifest.json").write_text("{}")
-        # What tools/assemble_uk_release_dir.py prints: the release and the
-        # build, never a tag.
+        (self.paths.release_dir / "release_certification.json").write_text(record)
         log_path.write_text(
-            "assembling...\n"
+            json.dumps({"certified": True, "build": ASSEMBLED_BUILD})
+            + "\nassembling...\n"
             + json.dumps(
                 {
                     "release_id": cut.RELEASE_ID,
@@ -833,19 +791,27 @@ def _all(runner):
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_score(runner)
-    cut.run_certify(runner)
-    return cut.run_assemble(runner)
+    return cut.run_certify(runner)
 
 
 def test_certification_chains_on_the_national_build_row(tmp_path):
+    """The national build chains on the given row; certification, run on the
+    cut's folder, chains on the build's own row, which certification rows
+    beside it never replace."""
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest="a" * 64)
     cut.run_score(runner)
-    cut.run_certify(runner)
-    national, certify = fake.argv["national"], fake.argv["certify"]
+    national = fake.argv["national"]
     assert national[national.index("--logbook-prev-row-digest") + 1] == "a" * 64
-    assert certify[certify.index("--logbook-prev-row-digest") + 1] == BUILD_ROW
+    spool = runner.paths.cut / "build" / "logbook-spool"
+    for index in range(2):
+        (spool / f"{index:064x}.json").write_text(
+            json.dumps({"pipeline": "uk-frs-release-certification"})
+        )
+    assert cut.national_logbook_row(runner.paths) == BUILD_ROW
+    cut.run_certify(runner)
+    assert fake.argv["certify"][2:] == [str(runner.paths.cut)]
 
 
 @pytest.mark.parametrize("rows", [0, 2])
@@ -859,7 +825,7 @@ def test_certification_needs_exactly_one_build_row(tmp_path, rows):
         row.unlink()
     for index in range(rows):
         (spool / f"{index:064x}.json").write_text("{}")
-    with pytest.raises(cut.CutError, match="Logbook rows"):
+    with pytest.raises(cut.CutError, match=f"holds {rows} Logbook rows of the build"):
         cut.run_certify(runner)
     assert "certify" not in fake.calls
 
@@ -869,27 +835,16 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
     summary = _all(runner)
     assert summary["build"] == ASSEMBLED_BUILD
     assert summary["release"] == cut.RELEASE_ID
-    assert fake.calls == [
-        "spine",
-        "national-dry-run",
-        "national",
-        "score",
-        "certify",
-        "assemble",
-    ]
+    assert fake.calls == ["spine", "national-dry-run", "national", "score", "certify"]
+    assert json.loads((runner.paths.cut / "assemble_summary.json").read_text()) == (
+        summary
+    )
     _all(runner)  # every done-check now passes
-    assert len(fake.calls) == 6
+    assert len(fake.calls) == 5
     state = json.loads(runner.paths.state.read_text())
     assert {step: s["status"] for step, s in state["steps"].items()} == {
         step: "done"
-        for step in (
-            "spine",
-            "national-dry-run",
-            "national",
-            "score",
-            "certify",
-            "assemble",
-        )
+        for step in ("spine", "national-dry-run", "national", "score", "certify")
     }
 
 
@@ -918,9 +873,7 @@ def test_without_publish_only_the_publication_preflight_runs(tmp_path, monkeypat
     assert fake.published == []
 
 
-@pytest.mark.parametrize(
-    "failing", ["spine", "national", "score", "certify", "assemble"]
-)
+@pytest.mark.parametrize("failing", ["spine", "national", "score", "certify"])
 def test_a_failed_step_stops_the_run_and_a_rerun_resumes_there(tmp_path, failing):
     runner, fake = _runner(tmp_path)
     fake.fail = {failing}
@@ -1255,7 +1208,6 @@ def test_every_step_gets_the_hub_token(tmp_path, monkeypatch):
     runner.paths.score_receipt.unlink(missing_ok=True)
     cut.run_score(runner)
     cut.run_certify(runner)
-    cut.run_assemble(runner)
     assert {"spine", "national-dry-run", "national", "score", "certify"} <= set(
         fake.env
     )
@@ -1478,6 +1430,40 @@ def test_a_certification_against_another_reference_is_not_done(tmp_path):
     )
 
 
+def test_a_cut_re_resolved_after_assembly_refuses_to_certify_over_its_release(
+    tmp_path,
+):
+    """Once the cut compares with another reference, its assembled release
+    certifies the earlier comparison; certification assembles the release
+    folder and refuses an existing one, so the step refuses before it runs
+    and names what to move aside."""
+    runner, fake = _runner(tmp_path)
+    _all(runner)
+    _reference(runner.paths, build="uk-frs-calibration-attempt-later", data=b"other")
+    with pytest.raises(cut.CutError, match="certification names another reference"):
+        cut.run_certify(runner)
+    assert fake.calls.count("certify") == 1
+
+
+def test_status_reads_a_state_that_recorded_the_old_assembly_step(tmp_path):
+    """A state.json written when assembly was a step of its own still reads:
+    status lists the certify step, which now assembles, and no assembly
+    step."""
+    runner, _ = _runner(tmp_path)
+    _all(runner)
+    state = json.loads(runner.paths.state.read_text())
+    state["steps"]["assemble"] = {"status": "done", "argv": ["py", "assemble"]}
+    runner.paths.state.write_text(json.dumps(state))
+    out = io.StringIO()
+    with redirect_stdout(out):
+        cut.status(
+            runner.paths, check_current=lambda release: {"build": REFERENCE_BUILD}
+        )
+    text = out.getvalue()
+    assert f"done certify: certified and assembled {ASSEMBLED_BUILD}" in text
+    assert "assemble:" not in text
+
+
 def test_stage1_compares_with_the_cut_reference_by_default(tmp_path):
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)
@@ -1527,16 +1513,13 @@ def test_the_cut_takes_its_input_mass_reference_from_its_own_reference(tmp_path)
     assert "input_mass_reference" not in {s["key"] for s in manifest["sources"]}
     assert "file_pins" not in manifest
     runner, _ = _runner(tmp_path)
-    argv = cut.certify_argv(
-        runner.paths,
-        python="py",
-        candidate_sha256="d" * 64,
-        spine_sha256="e" * 64,
-        sources=runner.sources,
+    cut.run_spine(runner, staging_local_only=True)
+    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
+    certify_build = _tool("certify_build")
+    inputs = certify_build.uk_certification_inputs(
+        certify_build.uk_cut_paths(runner.paths.cut)
     )
-    assert argv[argv.index("--input-mass-reference") + 1] == str(
-        runner.paths.reference_input_mass
-    )
+    assert inputs.input_mass_reference == runner.paths.reference_input_mass.resolve()
 
 
 def test_a_reference_without_its_evidence_gets_it_written_not_re_resolved(tmp_path):
