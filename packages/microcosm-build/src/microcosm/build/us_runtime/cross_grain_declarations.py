@@ -177,18 +177,20 @@ def _validate(payload: Mapping[str, Any]) -> None:
                     for pair in pairs
                     for field in _SCALED_PAIR_FIELDS
                 )
-                or any(
-                    not str(reason).strip()
-                    for reason in derived.get(
-                        "follower_record_set_families", {}
-                    ).values()
-                )
             ):
                 raise ValueError(
                     f"US cross-grain derived control {derived['bridge_id']!r} is "
                     "scaled: it must give a reason, the record set family of its "
                     "lower rows, and pairs that each name a lower measure one "
                     f"time with {_SCALED_PAIR_FIELDS[1:]}."
+                )
+            if "follower_record_set_families" in derived:
+                raise ValueError(
+                    f"US cross-grain derived control {derived['bridge_id']!r} "
+                    "names follower_record_set_families. The district rows of a "
+                    "paired measure take its factor through their state row, in "
+                    "the one call over the SOI levels, so no file takes it at its "
+                    "own level (microcosm#1760)."
                 )
         pass_ids.append(derived["bridge_id"])
     for same in payload["same_measurement"]:
@@ -460,9 +462,6 @@ class NationalSoiNesting:
 
     pass_id: str
     lower_record_set_family: str
-    #: Record set family -> why its rows of a paired measure take the factor
-    #: of their quantity, at their own level.
-    follower_record_set_families: Mapping[str, str]
     pairs: tuple[NationalSoiPair, ...]
 
 
@@ -473,12 +472,6 @@ def us_national_soi_nesting() -> NationalSoiNesting:
             return NationalSoiNesting(
                 pass_id=NATIONAL_SOI,
                 lower_record_set_family=str(entry["lower_record_set_family"]),
-                follower_record_set_families={
-                    str(family): str(reason)
-                    for family, reason in entry.get(
-                        "follower_record_set_families", {}
-                    ).items()
-                },
                 pairs=tuple(
                     NationalSoiPair(
                         lower_measure=str(pair["lower_measure"]),

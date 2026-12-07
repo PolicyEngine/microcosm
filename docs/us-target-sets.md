@@ -45,7 +45,9 @@ Each mode states three things:
    - `exclude`: named predicates that drop a target (the national
      `congressional_district` classifier);
    - `rule`: a named rule that takes the clause's targets and returns the
-     targets it keeps (the local `state_cd_district_shares` reconciliation).
+     targets it keeps. No US clause names one: the local
+     `state_cd_district_shares` rule went when the compile began to nest
+     every district row in one call (microcosm#1760).
 
    The selection is each clause's targets in declaration order, and the
    compile order inside a clause. The local `--families` option turns
@@ -111,7 +113,8 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 On the pinned `e24e290e` feed (the re-pin of 7 December 2026,
 microcosm#1760), with the national-to-state pass of decision 2 of
-microcosm#1760 (twenty pairs). The `TargetRegistry` version is an
+microcosm#1760 (twenty pairs) and the one call over the SOI levels, which
+nests every district row in the compile. The `TargetRegistry` version is an
 order-sensitive content hash. The last two columns give the counts on the
 two previous pins: `13294b93` (30 November 2026), and `41b2fb2`, where the
 counts and versions were the same as on main `0f963ac77`, before the
@@ -119,12 +122,12 @@ declarations:
 
 | Product | Mode | Targets | Registry version | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|
-| `national` | `full` | 28,095 | `c5fab741c9b2` | 28,099 | 31,748 |
+| `national` | `full` | 27,174 | `e7d30aa39523` | 28,099 | 31,748 |
 | `national` | `national_state` | 6,295 | `c4f3666efca6` | 6,197 | 6,102 |
 | `local` | `state` | 4,584 compiled + 487 population = **5,071** | `e610833b933c` (compiled), `af410440cd7c` (with population) | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 255 compiled | `90e0995f7349` | 255 | 255 |
-| `local` | `full` | 25,463 compiled | `4b25bbad85bf` | 25,463 | 29,977 |
-| `local` | `state_cd` | 25,463 compiled | `4b25bbad85bf` | 25,463 | 26,425 |
+| `local` | `full` | 25,463 compiled | `8eb0420a9e92` | 25,463 | 29,977 |
+| `local` | `state_cd` | 25,463 compiled | `8eb0420a9e92` | 25,463 | 26,425 |
 | `local` | `state_county` | 4,584 compiled, then the county rows | `e610833b933c` (compiled) | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
@@ -154,6 +157,18 @@ its hold-out are retired, so the 102 charitable state rows bind in
 `national_state` from 6,197 to 6,295. The local counts do not move. Their
 versions move because 306 state values and 872 district values take the
 level of the Table 2.1 rows.
+
+The one call over the SOI levels (the follow-up PR to microcosm#1791) nests
+every district row in its state row in the compile, before any mode selects
+([US target nesting](us-target-nesting.md), "One call over the SOI levels").
+So national `full` binds the district rows of local `state_cd`, and 921
+district rows leave it: 441 in the eight states that are at-large on the
+source plan, the 436 rows of the filer count, which no state row measures,
+and 44 rows of the five blocks outside the bridge's band. `full` goes from
+28,095 (`c5fab741c9b2`) to 27,174; `national_state` keeps its rows and its
+version. The local counts do not move. The versions of local `full` and
+`state_cd` move (`4b25bbad85bf` before) because the district rows' metadata
+moves; their values move in the last bits only.
 
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
@@ -306,11 +321,18 @@ On the pinned feed:
 |---|---|---:|---|
 | `usda_snap` | `country` | 2 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
-| `irs_soi` | `country` | 387 | every local mode |
-| `irs_soi` | `congressional_district` | 21,800 | `state` and `state_county` |
+| `irs_soi` | `country` | 381 | every local mode |
+| `irs_soi` | `congressional_district` | 20,879 | `state` and `state_county` |
 
-The district rows are the district file's 50 bound measures x 436 districts.
-On the previous pin, `41b2fb2`, the two SOI counts were 441 and 22,996, and at the re-pin the country count was 402.
+The district rows are the rows that the compile nests (microcosm#1760): 49
+measures x 436 districts, less the 441 rows of the eight states that are
+at-large on the source plan and the 44 rows of the five blocks outside the
+bridge's band. Before the one call over the SOI levels they were 21,800, the
+district file's 50 bound measures x 436 districts; the filer count has no
+state row to nest in. The country count was 387 before the rule of one target
+for each calibration cell, and 385 before the re-pin to `e24e290e`. On the
+previous pin, `41b2fb2`, the two SOI counts were 441 and 22,996, and at the
+re-pin to `13294b93` the country count was 402.
 
 `test_us_target_sets.py` pins these counts for each mode with the pinned
 feed. It also holds, with no feed, that the declared `left_out_levels` are
@@ -382,11 +404,12 @@ argument draws with the declared value. `test_us_target_holdouts.py` and
 `test_us_ladder_population.py` compare each refusal's text with the replaced
 code and pin the three differences.
 
-Two parts of the local surface are still tool code. The district SOI shares
-of `state_cd` (`tools/us_acs_local_cd_surface.py`) and the county rung
-(`tools/us_acs_local_county_surface.py`) make child rows as shares of parent
-rows. One nesting rule across all levels will replace them, together with the
-district rows of microcosm#1731.
+One part of the local surface is still tool code: the county rung
+(`tools/us_acs_local_county_surface.py`) makes county rows as shares of state
+rows. The district SOI shares of `state_cd` moved into the compile, which
+nests every district row in one call before any mode selects
+(`target_nesting.nest_soi_levels`, microcosm#1760). The county tier is to
+join the same call, together with the district rows of microcosm#1731.
 
 ## The compile registers
 

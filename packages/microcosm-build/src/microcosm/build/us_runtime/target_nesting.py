@@ -25,10 +25,11 @@ The module reads specs and facts only. It reads no frame and no household.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -39,6 +40,9 @@ import pandas as pd
 
 from microcosm.build import cross_grain_controls as controls
 from microcosm.build.cross_grain import (
+    CONTROL_KEY,
+    EXACT_SIGNATURE_CONTROL,
+    FACTOR_KEY,
     MEMBERS_KEY,
     PARENT_KEY,
     CrossGrainBridge,
@@ -53,6 +57,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     COUNTY_POPULATION,
     COUNTY_SOI,
     DISTRICT_SOI,
+    NATIONAL_SOI,
     load_us_cross_grain_declarations,
     us_bridge_selector,
     us_county_soi_nesting,
@@ -107,6 +112,7 @@ def run_pass(
     expected_members: Mapping[str, Mapping[str, frozenset[str]]] | None = None,
     measurements: Mapping[str, str] | None = None,
     covered_legs: Mapping[str, Sequence[str]] | None = None,
+    licensed_empty_legs: Mapping[str, frozenset[str]] | None = None,
 ) -> tuple[list[controls.RowOutcome], dict[str, Any]]:
     """Run one declared pass on the shared operator.
 
@@ -114,8 +120,10 @@ def run_pass(
     under. ``measurements`` names the measurement of a target where it is
     not the target's own. A control geography covers its own leg;
     ``covered_legs`` names the legs of one that covers others (a country
-    over its states, each of which is a leg). Returns the outcome of each row
-    and the operator's receipt.
+    over its states, each of which is a leg). ``licensed_empty_legs`` names,
+    for a lower target, the covered legs where it has no row: a state with no
+    row of a quantity takes no share of its control. Returns the outcome of
+    each row and the operator's receipt.
     """
 
     declarations = load_us_cross_grain_declarations()
@@ -146,6 +154,7 @@ def run_pass(
         },
         rule,
         expected_members=expected_members,
+        licensed_empty_legs=licensed_empty_legs,
     )
     _record(pass_id, receipt)
     return outcomes, receipt
@@ -231,130 +240,6 @@ def bridge_receipt(
 
 
 # ---------------------------------------------------------------------------
-# Row 9: national control to state rows that keep their shares
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ShareLeg:
-    """One quantity whose lower rows keep their shares of their own total.
-
-    ``control_value`` is the level that the control source gives the whole
-    quantity. ``total_value`` is the total of the lower rows' own source, of
-    which the lower rows are parts (they need not be all its parts).
-    ``lower`` is ``(area code, value)`` for each lower row.
-    """
-
-    concept: str
-    control_name: str
-    control_value: float
-    total_name: str
-    total_value: float
-    lower: tuple[tuple[str, float], ...]
-
-
-def national_share_surface(
-    pass_id: str, legs: Sequence[ShareLeg]
-) -> tuple[list[list[controls.RowOutcome]], dict[str, Any]]:
-    """Give each lower row of each leg its share of the leg's control.
-
-    The control of a leg is derived, of the kind ``scaled``: the control
-    source's value times the lower rows' share of their own source's total.
-    The operator divides it among the lower rows, so each lower row takes one
-    factor, the control over its own source's total, and the lower rows are
-    not scaled to sum to the control source's value (statement 6 of the
-    nesting rule).
-
-    Each leg is a pass of its own on the operator: a lower area with no row
-    in one leg takes no share there, and the other legs do not need it.
-
-    Returns the outcomes of the lower rows of each leg, in the order given,
-    and the pass receipt.
-    """
-
-    higher_grain, lower_grain = us_pass_grains(pass_id)
-    derive = DERIVATIONS[us_derivation(pass_id)]
-    area = geography_id(higher_grain, "US")
-    by_leg: list[list[controls.RowOutcome]] = []
-    blocks: list[dict[str, Any]] = []
-    for leg in legs:
-        lower_id = f"{pass_id}|{leg.concept}"
-        higher_id = f"{lower_id}#scaled"
-        try:
-            control = derive(
-                leg.control_value,
-                controls.sum_of_lower_rows(value for _code, value in leg.lower),
-                leg.total_value,
-            )
-        except ValueError as error:
-            raise ValueError(
-                f"{pass_id}, {leg.concept!r} ({leg.control_name} over "
-                f"{leg.total_name}): {error}"
-            ) from error
-        rows = [SurfaceRow(higher_grain, area, higher_id, control)]
-        # Each lower area is a leg of its own, and the control covers all of
-        # the lower areas of this quantity.
-        areas: dict[str, str] = {}
-        for code, value in leg.lower:
-            lower_area = geography_id(lower_grain, code)
-            areas[lower_area] = lower_area
-            rows.append(SurfaceRow(lower_grain, lower_area, lower_id, value))
-        outcomes, _operator_receipt = run_pass(
-            pass_id,
-            rows,
-            # The lower grain is a control grain too (a state row controls
-            # its districts), and the operator reads a row of a control grain
-            # only when its target binds.
-            bound_higher_targets=[row.target_id for row in rows],
-            legs=areas,
-            bridges=[
-                CrossGrainBridge(
-                    bridge_id=f"{pass_id}:{leg.concept}",
-                    concept=leg.concept,
-                    higher_target_ids=(higher_id,),
-                    lower_side=lower_id,
-                )
-            ],
-            covered_legs={area: tuple(areas)},
-        )
-        block = outcomes[1:]
-        left = [
-            code
-            for (code, _value), outcome in zip(leg.lower, block, strict=True)
-            if outcome.status != controls.RECONCILED
-        ]
-        if left:
-            raise ValueError(
-                f"The operator did not reconcile {len(left)} lower row(s) of "
-                f"{leg.concept!r} under {leg.control_name}, e.g. {left[:3]}."
-            )
-        by_leg.append(block)
-        blocks.append(
-            {
-                "concept": leg.concept,
-                "control": leg.control_name,
-                "control_value": leg.control_value,
-                "own_total": leg.total_name,
-                "own_total_value": leg.total_value,
-                "lower_rows": len(leg.lower),
-                "derived_control": control,
-                "factor": block[0].factor if block else None,
-                "lower_sum_after": controls.sum_of_lower_rows(
-                    outcome.value for outcome in block
-                ),
-            }
-        )
-    receipt = {
-        "pass": pass_id,
-        "derive": us_derivation(pass_id),
-        "legs": len(legs),
-        "lower_rows": sum(len(leg.lower) for leg in legs),
-        "blocks": blocks,
-    }
-    return by_leg, receipt
-
-
-# ---------------------------------------------------------------------------
 # The operator's receipts
 # ---------------------------------------------------------------------------
 
@@ -404,6 +289,36 @@ def record_pass_receipt(pass_id: str, receipt: Mapping[str, Any]) -> None:
     receipts = _RECEIPTS.get()
     if receipts is not None:
         receipts.append({"pass": pass_id, "pass_receipt": dict(receipt)})
+
+
+@contextlib.contextmanager
+def nesting_record() -> Iterator[list[dict[str, Any]]]:
+    """The record of the nesting passes that run in the block.
+
+    Inside a record that a stage started, the passes of the block join it.
+    Without one, the block has a record of its own, which ends with it.
+    """
+
+    receipts = _RECEIPTS.get()
+    if receipts is not None:
+        yield receipts
+        return
+    receipts = start_nesting_receipts()
+    try:
+        yield receipts
+    finally:
+        stop_nesting_receipts()
+
+
+def last_pass_receipt(
+    receipts: Sequence[Mapping[str, Any]], pass_id: str
+) -> dict[str, Any] | None:
+    """The pass receipt that ``pass_id`` recorded last, or ``None``."""
+
+    for entry in reversed(receipts):
+        if entry.get("pass") == pass_id and "pass_receipt" in entry:
+            return dict(entry["pass_receipt"])
+    return None
 
 
 def write_nesting_receipts(
@@ -500,96 +415,233 @@ def _ledger_filter_rules():
     return ledger_filter_rules
 
 
-def district_soi_surface(
-    soi_specs: Sequence,
-    *,
-    state_surface_predicate: Callable[[object], bool],
-    crosswalk: pd.DataFrame,
-    crosswalk_sha256: str | None,
-    factor_band: float,
-    closure_report: Callable[[Sequence], list[dict]],
-) -> NestedSurface:
-    """Select and reconcile the SOI surface of state and district rows.
+def is_state_surface_spec(spec) -> bool:
+    """Whether a spec is a row of the IRS SOI state surface.
 
-    Historic Table 2 supplies a state concept's level wherever it has that
-    concept. The district file then supplies only each district's share of
-    its state. The declared bridge ``historic_table_2_state_vs_district_file``
-    ties the two files, one bridge for each concept, and the operator divides
-    each state row among its district rows. A state whose factor is outside
-    the bridge's bound around the median across states is unbound: its
-    district rows leave the surface and the receipt names them. A concept
-    that Historic Table 2 lacks in every state keeps the district file's own
-    state row as its parent.
+    It is an IRS SOI row at state level that names its state and the record
+    set of its contract, outside the congressional-district file: the test of
+    the ``soi`` clause of the local ``state`` mode
+    (``us/spec/target_sets.yaml``). Historic Table 2 gives these rows.
+    """
+
+    metadata = spec.metadata
+    state_level, _district_level = us_pass_grains(DISTRICT_SOI)
+    return (
+        spec.family == "irs_soi"
+        and metadata.get("ledger_geography_level") == state_level
+        and bool(metadata.get("state_fips"))
+        and bool(metadata.get("ledger_layout_record_set_spec_id"))
+        and not is_cd_file_spec(spec)
+    )
+
+
+# ---------------------------------------------------------------------------
+# The SOI levels in one call: country, state and congressional district
+# ---------------------------------------------------------------------------
+
+#: The label of the operator's receipt of the one call over the SOI levels.
+SOI_LEVELS = "irs_soi_levels"
+
+
+@dataclass(frozen=True)
+class ShareLeg:
+    """One quantity whose state rows keep their shares of their own total.
+
+    ``control_value`` is the level that the control source gives the whole
+    quantity. ``total_value`` is the total of the state rows' own source, of
+    which the state rows are parts (they need not be all its parts).
+    ``rows`` are the positions of the state rows in the specs of the call.
+    """
+
+    concept: str
+    control_name: str
+    control_value: float
+    total_name: str
+    total_value: float
+    rows: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class SoiLevels:
+    """What the one call made of the IRS SOI rows of a list of specs.
+
+    ``specs`` has one entry for each spec that the call read, in its order:
+    the spec after the call, or ``None`` where the row leaves. ``national``
+    has the receipt block of each national leg, in the order given.
+    ``district`` is the receipt of the district surface, and ``operator`` the
+    operator's receipt of the one call.
+    """
+
+    specs: tuple
+    national: tuple[dict[str, Any], ...]
+    district: dict[str, Any]
+    operator: dict[str, Any]
+
+    @property
+    def kept(self) -> list:
+        """The specs that stay, in their order."""
+
+        return [spec for spec in self.specs if spec is not None]
+
+
+def nest_soi_levels(
+    specs: Sequence,
+    national_legs: Sequence[ShareLeg] = (),
+    *,
+    crosswalk: pd.DataFrame | None,
+    crosswalk_sha256: str | None = None,
+    factor_band: float | None = None,
+    state_surface_predicate: Callable[[object], bool] = is_state_surface_spec,
+    closure_report: Callable[[Sequence], list[dict]] | None = None,
+) -> SoiLevels:
+    """Reconcile the IRS SOI rows of every level in one call of the operator.
+
+    The shared operator (:mod:`microcosm.build.cross_grain`) reconciles the
+    tiers top down in one call, so a state row is moved to its national
+    control before it controls its districts:
+
+    - **Country to state** (``NATIONAL_SOI``). Each leg of ``national_legs``
+      is a quantity whose newer national row is its control. The control of
+      the leg's state rows is derived, of the kind ``scaled``: the national
+      value times the state rows' share of their own file's total. The
+      operator divides it among them, so each state row takes one factor and
+      keeps its share, and the state rows are not scaled to sum to the
+      national row. A state with no row of the quantity takes no share: its
+      leg is licensed empty.
+    - **State to congressional district** (``DISTRICT_SOI``). Historic Table
+      2 supplies a state concept's level wherever it has that concept. The
+      district file then supplies only each district's share of its state.
+      The declared bridge ties the two files, one bridge for each concept. A
+      state whose factor is outside the bridge's bound around the median
+      across states is unbound: its district rows leave and the receipt names
+      them. A concept that Historic Table 2 lacks in every state keeps the
+      district file's own state row as its parent. Reviewed registers keep
+      some district rows off: the district rows of a state that is at-large
+      on the source plan, of an excluded state, and of a measure with no
+      state parent.
+
+    A row that is not an IRS SOI row at state or district level passes as it
+    is. A district row that is not of the district file is refused, outside
+    the states that are at-large on the source plan: no declared bridge ties
+    it to a state row. A district-file state row of a concept that Historic
+    Table 2 carries leaves: one state concept has one vintage.
 
     Args:
-        soi_specs: Every compiled ``irs_soi`` spec of the surface.
-        state_surface_predicate: The ``state`` mode's predicate; its specs
-            (Historic Table 2) are the state surface.
-        crosswalk: The 117th->119th CD crosswalk the compiler used; it names
-            each state's source-plan and current-plan districts.
+        specs: The specs of a compile, or of a surface.
+        national_legs: The country-to-state legs; their ``rows`` are
+            positions in ``specs``.
+        crosswalk: The 117th->119th CD crosswalk the compile used; it names
+            each state's source-plan and current-plan districts. ``None`` is
+            refused when a district row is among ``specs``.
         crosswalk_sha256: Recorded in the receipt.
         factor_band: The bound as a ratio to the median factor: a state may
             sit between ``1 / factor_band`` and ``factor_band`` of it.
-            Infinity turns the bound off.
+            Infinity turns the bound off. The default is the declared band.
+        state_surface_predicate: Which specs are the state surface.
         closure_report: Every (state parent, district rows) block of the
-            finished surface and whether it adds up; a block that does not is
-            refused.
-
-    Returns:
-        The surface in a fixed order (Historic Table 2 state rows, district
-        file state rows, district rows), its receipt and the operator's.
+            result and whether it adds up; a block that does not is refused.
+            The default is :func:`district_block_closure` at the declared
+            tolerance.
 
     Raises:
-        ValueError: If a district concept is not complete in a state, if its
-            district rows disagree on what they materialize, if a parent's
+        ValueError: If a district row of a state with districts is not of
+            the district file, if district rows come without a crosswalk, if
+            two rows of one file measure one concept in one state, if a
+            district concept is not complete in a state, if its district
+            rows disagree on what they materialize, if a parent's
             materialization differs from its children's, if a concept takes
-            its parent from two sources, or if the operator refuses a block
-            (rows that sum to zero under a control that is not zero, or a
-            sign conflict).
+            its parent from two sources, if a national leg holds a row that
+            is not of the state surface or not all the state rows of its
+            concept, or if the operator refuses a block (rows that sum to
+            zero under a control that is not zero, or a sign conflict).
     """
 
     rules = _ledger_filter_rules()
     concept_identity = rules.soi_concept_identity
     materializer_semantics = rules.soi_materializer_semantics
-    is_lower_file_spec = is_cd_file_spec
     nesting = us_district_soi_nesting()
     state_level, district_level = us_pass_grains(DISTRICT_SOI)
+    country_level, national_lower_level = us_pass_grains(NATIONAL_SOI)
+    if national_lower_level != state_level:
+        raise ValueError(
+            f"The national SOI pass nests {national_lower_level!r} rows and the "
+            f"district pass nests rows under {state_level!r}; one call needs "
+            "one state level."
+        )
+    if factor_band is None:
+        factor_band = nesting.factor_band
+    if closure_report is None:
+
+        def closure_report(surface: Sequence) -> list[dict]:
+            return district_block_closure(surface, rtol=nesting.closure_rtol)
+
     unparented = nesting.unparented_lower_measures
     excluded_states = nesting.excluded_legs
     paired = nesting.paired_measure_ids
 
-    source_districts, target_districts = crosswalk_district_sets(crosswalk)
-    at_large_source_states = sorted(
-        state for state, districts in source_districts.items() if len(districts) == 1
-    )
+    out: list = list(specs)
     dropped: Counter = Counter()
     dropped_examples: dict[str, str] = {}
 
-    def drop(spec, reason: str) -> None:
+    def drop(index: int, reason: str) -> None:
         dropped[reason] += 1
-        dropped_examples.setdefault(reason, spec.name)
+        dropped_examples.setdefault(reason, specs[index].name)
+        out[index] = None
 
-    ht2_state: list = []
-    cd_file_state: list = []
-    cd_rows: list = []
-    for spec in soi_specs:
+    ht2_state: list[int] = []
+    cd_file_state: list[int] = []
+    cd_rows: list[int] = []
+    unplaced: list[int] = []
+    for index, spec in enumerate(specs):
+        if spec.family != "irs_soi":
+            continue
         level = spec.metadata.get("ledger_geography_level")
         if state_surface_predicate(spec):
-            ht2_state.append(spec)
-        elif is_lower_file_spec(spec) and level == state_level:
-            cd_file_state.append(spec)
-        elif is_lower_file_spec(spec) and level == district_level:
-            cd_rows.append(spec)
+            ht2_state.append(index)
+        elif is_cd_file_spec(spec) and level == state_level:
+            cd_file_state.append(index)
+        elif is_cd_file_spec(spec) and level == district_level:
+            cd_rows.append(index)
         elif level == district_level:
-            drop(spec, "historic_table_2_at_large_proxy_district_row")
+            unplaced.append(index)
+    if cd_rows and crosswalk is None:
+        raise ValueError(
+            f"{len(cd_rows)} district row(s) of the IRS SOI district file, e.g. "
+            f"{specs[cd_rows[0]].name}, and no congressional-district crosswalk. "
+            "A district row nests in its state row, and the crosswalk names the "
+            "districts of each state."
+        )
+    source_districts, target_districts = (
+        crosswalk_district_sets(crosswalk) if crosswalk is not None else ({}, {})
+    )
+    at_large_source_states = sorted(
+        state for state, districts in source_districts.items() if len(districts) == 1
+    )
+    # In a state with one seat on the source plan, a district row is a copy
+    # of a state row, whichever file gives it: the crosswalk fills such a
+    # seat from a state total where a file gives no row there. The register
+    # keeps it off.
+    refused = []
+    for index in unplaced:
+        if str(specs[index].metadata.get("state_fips")) in at_large_source_states:
+            drop(index, "at_large_on_source_plan")
         else:
-            drop(spec, f"not_state_cd_geography:{level}")
+            refused.append(index)
+    if refused:
+        raise ValueError(
+            f"{len(refused)} IRS SOI district row(s), e.g. "
+            f"{specs[refused[0]].name}, are not of the congressional-district "
+            f"file ({CD_FILE_RECORD_SET_SPEC_PREFIX}*). A district row nests in "
+            "its state row through the district file's bridge, and these rows "
+            "have no bridge."
+        )
 
     # A Historic Table 2 row is keyed by the district file's id of its
     # concept: the declared selector maps the ids that the files name
     # differently.
-    ht2_by_key = {}
-    for spec in ht2_state:
+    ht2_by_key: dict[tuple, int] = {}
+    for index in ht2_state:
+        spec = specs[index]
         identity = concept_identity(spec)
         key = (
             spec.metadata["state_fips"],
@@ -598,52 +650,140 @@ def district_soi_surface(
         if key in ht2_by_key:
             raise ValueError(
                 f"Two Historic Table 2 state specs measure {key}: "
-                f"{ht2_by_key[key].name} and {spec.name}."
+                f"{specs[ht2_by_key[key]].name} and {spec.name}."
             )
-        ht2_by_key[key] = spec
-    cd_file_state_by_key = {}
-    for spec in cd_file_state:
+        ht2_by_key[key] = index
+    cd_file_state_by_key: dict[tuple, int] = {}
+    for index in cd_file_state:
+        spec = specs[index]
         key = (spec.metadata["state_fips"], concept_identity(spec))
         if key in cd_file_state_by_key:
             raise ValueError(
                 f"Two district-file state specs measure {key}: "
-                f"{cd_file_state_by_key[key].name} and {spec.name}."
+                f"{specs[cd_file_state_by_key[key]].name} and {spec.name}."
             )
-        cd_file_state_by_key[key] = spec
+        cd_file_state_by_key[key] = index
 
     # Which district rows enter the surface: the reviewed registers.
-    kept_cd_by_key: dict[tuple, list] = defaultdict(list)
-    for spec in cd_rows:
-        metadata = spec.metadata
+    kept_cd_by_key: dict[tuple, list[int]] = defaultdict(list)
+    for index in cd_rows:
+        metadata = specs[index].metadata
         measure = str(metadata.get("source_measure_id"))
         state = str(metadata["state_fips"])
         if measure in unparented:
-            drop(spec, f"no_state_parent:{measure}")
+            drop(index, f"no_state_parent:{measure}")
         elif state in at_large_source_states:
-            drop(spec, "at_large_on_source_plan")
+            drop(index, "at_large_on_source_plan")
         elif state in excluded_states:
-            drop(spec, f"excluded_state:{state}")
+            drop(index, f"excluded_state:{state}")
         else:
-            kept_cd_by_key[(state, concept_identity(spec))].append(spec)
+            kept_cd_by_key[(state, concept_identity(specs[index]))].append(index)
 
-    selector = bounded_selector(DISTRICT_SOI, factor_band)
-
-    # The surface: for each block, its state row and its district rows.
+    # The surface: one row for each spec in it, and one derived control row
+    # for each national leg.
     rows: list[SurfaceRow] = []
+    spec_of_row: list[int | None] = []
+    row_of_spec: dict[int, int] = {}
+
+    def add_row(index: int | None, row: SurfaceRow) -> int:
+        if index is not None and index in row_of_spec:
+            position = row_of_spec[index]
+            if rows[position].target_id != row.target_id:
+                raise ValueError(
+                    f"{specs[index].name} would be a row of two targets, "
+                    f"{rows[position].target_id!r} and {row.target_id!r}."
+                )
+            return position
+        rows.append(row)
+        spec_of_row.append(index)
+        if index is not None:
+            row_of_spec[index] = len(rows) - 1
+        return len(rows) - 1
+
+    bridges: list[CrossGrainBridge] = []
+    bound: list[str] = []
+    measurements: dict[str, str] = {}
+
+    # Country to state.
+    derive = DERIVATIONS[us_derivation(NATIONAL_SOI)]
+    country_area = geography_id(country_level, "US")
+    covered: dict[str, None] = {}
+    national: list[tuple[ShareLeg, str, float, list[int]]] = []
+    for leg in national_legs:
+        if not leg.rows:
+            raise ValueError(
+                f"The national leg {leg.concept!r} holds no state row; a leg "
+                "with no row below its control is not passed."
+            )
+        for index in leg.rows:
+            if not state_surface_predicate(specs[index]):
+                raise ValueError(
+                    f"{specs[index].name} is a row of the national leg "
+                    f"{leg.concept!r} and is not a row of the state surface."
+                )
+        identities = {concept_identity(specs[index]) for index in leg.rows}
+        states = Counter(str(specs[index].metadata["state_fips"]) for index in leg.rows)
+        if len(identities) != 1 or max(states.values()) > 1:
+            raise ValueError(
+                f"The state rows of the national leg {leg.concept!r} measure "
+                f"{len(identities)} concept(s) and give some state "
+                f"{max(states.values())} rows; a leg is one concept, one row "
+                "for each state."
+            )
+        (identity,) = identities
+        lower_id = f"{STATE_SURFACE}|{'|'.join(identity)}"
+        higher_id = f"{NATIONAL_SOI}|{leg.concept}#scaled"
+        try:
+            control = derive(
+                leg.control_value,
+                controls.sum_of_lower_rows(specs[index].value for index in leg.rows),
+                leg.total_value,
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"{NATIONAL_SOI}, {leg.concept!r} ({leg.control_name} over "
+                f"{leg.total_name}): {error}"
+            ) from error
+        add_row(None, SurfaceRow(country_level, country_area, higher_id, control))
+        positions = []
+        for index in leg.rows:
+            area = geography_id(state_level, str(specs[index].metadata["state_fips"]))
+            covered[area] = None
+            positions.append(
+                add_row(
+                    index,
+                    SurfaceRow(state_level, area, lower_id, float(specs[index].value)),
+                )
+            )
+        bridges.append(
+            CrossGrainBridge(
+                bridge_id=f"{NATIONAL_SOI}:{leg.concept}",
+                concept=leg.concept,
+                higher_target_ids=(higher_id,),
+                lower_side=lower_id,
+            )
+        )
+        bound.extend((higher_id, lower_id))
+        measurements[higher_id] = higher_id
+        measurements[lower_id] = lower_id
+        national.append((leg, lower_id, control, positions))
+
+    # State to congressional district.
+    selector = bounded_selector(DISTRICT_SOI, factor_band)
     blocks: list[tuple] = []
     legs: dict[str, str] = {}
     expected: dict[str, dict[str, frozenset[str]]] = {}
-    bound: list[str] = []
     targets: dict[str, dict[str, str]] = {}
-    measurements: dict[str, str] = {}
     parent_source: dict[tuple, str] = {}
+    parent_of_lower: dict[str, str] = {}
+    block_states: dict[str, set[str]] = defaultdict(set)
     for key in sorted(kept_cd_by_key):
         state, identity = key
         children = sorted(
             kept_cd_by_key[key],
-            key=lambda spec: spec.metadata["congressional_district_geoid"],
+            key=lambda index: specs[index].metadata["congressional_district_geoid"],
         )
-        semantics = {materializer_semantics(spec) for spec in children}
+        semantics = {materializer_semantics(specs[index]) for index in children}
         if len(semantics) != 1:
             raise ValueError(
                 f"District rows of {identity} in state {state} materialize "
@@ -652,19 +792,15 @@ def district_soi_surface(
         (child_semantics,) = semantics
         lower_id = f"{LOWER_FILE}|{'|'.join(identity)}"
         state_area = geography_id(state_level, state)
-        areas = [
-            geography_id(district_level, child.metadata["congressional_district_geoid"])
-            for child in children
-        ]
         members = frozenset(
             geography_id(district_level, district)
             for district in target_districts.get(state, ())
         )
         parent = ht2_by_key.get(key)
-        basis, source = "historic_table_2", STATE_SURFACE
+        source = STATE_SURFACE
         if parent is None:
             parent = cd_file_state_by_key.get(key)
-            basis, source = "cd_file_state_total", LOWER_FILE_STATE
+            source = LOWER_FILE_STATE
             if parent is None:
                 raise ValueError(
                     f"District concept {identity} in state {state} has no "
@@ -676,12 +812,12 @@ def district_soi_surface(
                 "Historic Table 2 in some states and from the district file in "
                 "others; one concept has one parent source."
             )
-        if materializer_semantics(parent) != child_semantics:
+        if materializer_semantics(specs[parent]) != child_semantics:
             raise ValueError(
-                f"State parent {parent.name} materializes differently from "
-                f"its district rows ({identity}, state {state})."
+                f"State parent {specs[parent].name} materializes differently "
+                f"from its district rows ({identity}, state {state})."
             )
-        parent_identity = concept_identity(parent)
+        parent_identity = concept_identity(specs[parent])
         higher_id = f"{source}|{'|'.join(parent_identity)}"
         targets[higher_id] = {
             "source": source,
@@ -698,14 +834,30 @@ def district_soi_surface(
         measurements[higher_id] = lower_id if source == LOWER_FILE_STATE else higher_id
         measurements[lower_id] = lower_id
         bound.append(higher_id)
-        blocks.append((key, parent, basis, children, len(rows)))
-        rows.append(SurfaceRow(state_level, state_area, higher_id, float(parent.value)))
-        for child, area in zip(children, areas, strict=True):
+        add_row(
+            parent,
+            SurfaceRow(state_level, state_area, higher_id, float(specs[parent].value)),
+        )
+        positions = []
+        for child in children:
+            area = geography_id(
+                district_level, specs[child].metadata["congressional_district_geoid"]
+            )
             legs[area] = state_area
-            rows.append(SurfaceRow(district_level, area, lower_id, float(child.value)))
+            positions.append(
+                add_row(
+                    child,
+                    SurfaceRow(
+                        district_level, area, lower_id, float(specs[child].value)
+                    ),
+                )
+            )
         expected.setdefault(lower_id, {})[state_area] = members
+        parent_of_lower[lower_id] = higher_id
+        block_states[lower_id].add(state_area)
+        blocks.append((key, parent, children, positions))
 
-    bridges, unpaired = expand_bridge_selectors([selector], targets)
+    district_bridges, unpaired = expand_bridge_selectors([selector], targets)
     refuse_unpaired(
         DISTRICT_SOI,
         unpaired,
@@ -715,30 +867,111 @@ def district_soi_surface(
             measured for target, measured in measurements.items() if target != measured
         },
     )
-    outcomes, operator_receipt = run_pass(
-        DISTRICT_SOI,
-        rows,
-        bound_higher_targets=bound,
-        legs=legs,
-        bridges=bridges,
-        expected_members=expected,
-        measurements=measurements,
-    )
+    bridges.extend(district_bridges)
 
-    rebased: dict[str, object] = {}
+    # Every row of a national leg's state target is a lower row of its
+    # bridge, so the leg must hold them all: a state row that only a district
+    # block brought in would take the national factor unplanned.
+    held: dict[str, set[int]] = defaultdict(set)
+    for position, row in enumerate(rows):
+        held[row.target_id].add(position)
+    licences: dict[str, frozenset[str]] = {}
+    for leg, lower_id, _control, positions in national:
+        outside = held[lower_id] - set(positions)
+        if outside:
+            raise ValueError(
+                f"{len(outside)} state row(s) of {lower_id}, e.g. "
+                f"{specs[spec_of_row[min(outside)]].name}, are not rows of the "
+                f"national leg {leg.concept!r}, and its bridge would scale them."
+            )
+        empty = frozenset(covered) - {
+            rows[position].geography_id for position in positions
+        }
+        if empty:
+            licences[lower_id] = empty
+    # A state row that a national leg brought in has no district rows in a
+    # state that a register keeps off, or that the district file lacks: its
+    # district leg is licensed empty.
+    for lower_id, higher_id in parent_of_lower.items():
+        empty = (
+            frozenset(rows[position].geography_id for position in held[higher_id])
+            - block_states[lower_id]
+        )
+        if empty:
+            licences[lower_id] = empty
+
+    outcomes: list[controls.RowOutcome] = []
+    operator_receipt: dict[str, Any] = {}
+    if rows:
+        outcomes, operator_receipt = run_pass(
+            SOI_LEVELS,
+            rows,
+            bound_higher_targets=bound,
+            legs=legs,
+            bridges=bridges,
+            expected_members=expected,
+            measurements=measurements,
+            covered_legs={country_area: tuple(covered)} if covered else None,
+            licensed_empty_legs=licences or None,
+        )
+
+    national_blocks: list[dict[str, Any]] = []
+    for leg, _lower_id, control, positions in national:
+        block = [outcomes[position] for position in positions]
+        left = [
+            specs[spec_of_row[position]].name
+            for position, outcome in zip(positions, block, strict=True)
+            if outcome.status != controls.RECONCILED
+        ]
+        if left:
+            raise ValueError(
+                f"The operator did not reconcile {len(left)} state row(s) of "
+                f"{leg.concept!r} under {leg.control_name}, e.g. {left[:3]}."
+            )
+        for position, outcome in zip(positions, block, strict=True):
+            index = spec_of_row[position]
+            spec = specs[index]
+            out[index] = replace(
+                spec,
+                value=outcome.value,
+                metadata={
+                    **dict(spec.metadata),
+                    **cross_grain_metadata(
+                        value_before=spec.value,
+                        factor=outcome.factor,
+                        control=outcome.control,
+                        parent=leg.control_name,
+                    ),
+                },
+            )
+        national_blocks.append(
+            {
+                "concept": leg.concept,
+                "control": leg.control_name,
+                "control_value": leg.control_value,
+                "own_total": leg.total_name,
+                "own_total_value": leg.total_value,
+                "lower_rows": len(leg.rows),
+                "derived_control": control,
+                "factor": block[0].factor,
+                "lower_sum_after": controls.sum_of_lower_rows(
+                    outcome.value for outcome in block
+                ),
+            }
+        )
+
     factors_by_measure: dict[str, list[float]] = defaultdict(list)
-    parent_basis_counts: Counter = Counter()
     unbound: list[dict] = []
-    for key, parent, basis, children, start in blocks:
+    for key, parent, children, positions in blocks:
         state, identity = key
-        block = outcomes[start + 1 : start + 1 + len(children)]
+        block = [outcomes[position] for position in positions]
         statuses = {outcome.status for outcome in block}
         if statuses == {controls.UNBOUND}:
             unbound.append(
                 {
                     "state_fips": state,
                     "concept": identity[0],
-                    "parent": parent.name,
+                    "parent": specs[parent].name,
                     "factor": block[0].factor,
                 }
             )
@@ -748,61 +981,59 @@ def district_soi_surface(
         if statuses != {controls.RECONCILED}:
             raise ValueError(
                 f"The operator did not reconcile the district rows of "
-                f"{identity} under {parent.name}."
+                f"{identity} under {specs[parent].name}."
             )
         factors_by_measure[identity[0]].append(block[0].factor)
-        parent_basis_counts[basis] += len(children)
         for child, outcome in zip(children, block, strict=True):
-            rebased[child.name] = replace(
-                child,
+            spec = specs[child]
+            out[child] = replace(
+                spec,
                 value=outcome.value,
                 signed=outcome.value < 0.0,
                 metadata={
-                    **child.metadata,
+                    **dict(spec.metadata),
                     **cross_grain_metadata(
-                        value_before=child.value,
+                        value_before=spec.value,
                         factor=outcome.factor,
                         control=outcome.control,
-                        parent=parent.name,
+                        parent=specs[parent].name,
                     ),
                 },
             )
 
     kept_cd_file_state = []
-    for spec in cd_file_state:
-        key = (spec.metadata["state_fips"], concept_identity(spec))
+    for index in cd_file_state:
+        key = (specs[index].metadata["state_fips"], concept_identity(specs[index]))
         if key in ht2_by_key:
-            drop(spec, "second_vintage_of_state_concept")
+            drop(index, "second_vintage_of_state_concept")
         else:
-            kept_cd_file_state.append(spec)
+            kept_cd_file_state.append(index)
 
-    cd_specs = tuple(rebased[spec.name] for spec in cd_rows if spec.name in rebased)
-    specs = (*ht2_state, *kept_cd_file_state, *cd_specs)
+    surface = [
+        out[index]
+        for index in (*ht2_state, *kept_cd_file_state, *cd_rows)
+        if out[index] is not None
+    ]
     # Fail closed on the invariant the whole surface rests on.
-    unreconciled = [block for block in closure_report(specs) if not block["ok"]]
+    unreconciled = [block for block in closure_report(surface) if not block["ok"]]
     if unreconciled:
         raise ValueError(
             f"{len(unreconciled)} district block(s) do not add up to a bound "
             f"state parent, e.g. {unreconciled[:2]}."
         )
-    with_sigma = sum(1 for spec in specs if getattr(spec, "se", None) is not None)
-    receipt = {
+    district_receipt = {
         "vintage_rule": nesting.vintage_rule,
         "vintage_rule_description": (
             "Historic Table 2 is the single vintage of every state concept it "
             "carries. District-file district rows keep only their "
             "within-state shares and are divided from that parent by the "
-            "shared cross-grain operator. A concept that Historic Table 2 "
-            "lacks in every state keeps the district file's own state row as "
-            "its parent."
+            "shared cross-grain operator, after the parent took its national "
+            "control. A concept that Historic Table 2 lacks in every state "
+            "keeps the district file's own state row as its parent."
         ),
-        "counts": {
-            "historic_table_2_state": len(ht2_state),
-            "cd_file_state": len(kept_cd_file_state),
-            "congressional_district": len(cd_specs),
-            "congressional_district_by_parent_basis": dict(parent_basis_counts),
-            "total": len(specs),
-        },
+        "counts": soi_surface_counts(
+            surface, state_surface_predicate=state_surface_predicate
+        ),
         "dropped": dict(sorted(dropped.items())),
         "dropped_examples": dict(sorted(dropped_examples.items())),
         "unparented_cd_measures": dict(unparented),
@@ -820,20 +1051,220 @@ def district_soi_surface(
             "method": "packaged 2020-block population crosswalk",
             "sha256": crosswalk_sha256,
         },
-        "sigma": {
-            "targets_with_sigma": with_sigma,
-            "targets_without_sigma": len(specs) - with_sigma,
-            "note": (
-                "The pinned feed carries no uncertainty field for any fact; "
-                "IRS SOI tables are administrative. target_roles.json records "
-                "sigma and sigma_basis for every target, null wherever a spec "
-                "carries none."
-            ),
-        },
+        "sigma": soi_surface_sigma(surface),
     }
-    return NestedSurface(
-        specs=specs, receipt=receipt, operator_receipt=operator_receipt
+    return SoiLevels(
+        specs=tuple(out),
+        national=tuple(national_blocks),
+        district=district_receipt,
+        operator=operator_receipt,
     )
+
+
+def soi_surface_counts(
+    specs: Sequence,
+    *,
+    state_surface_predicate: Callable[[object], bool] = is_state_surface_spec,
+) -> dict[str, Any]:
+    """The counts of an SOI surface, as its receipt gives them.
+
+    The state rows of each file, the district rows by the source of their
+    parent, and the total. A district row of a Historic Table 2 parent is
+    tied to it by the district bridge; one of a district-file state row, by
+    their one measurement (``exact_signature``).
+    """
+
+    state_level, district_level = us_pass_grains(DISTRICT_SOI)
+    counts: Counter = Counter()
+    basis: Counter = Counter()
+    for spec in specs:
+        if spec.family != "irs_soi":
+            continue
+        level = spec.metadata.get("ledger_geography_level")
+        if state_surface_predicate(spec):
+            counts["historic_table_2_state"] += 1
+        elif is_cd_file_spec(spec) and level == state_level:
+            counts["cd_file_state"] += 1
+        elif level == district_level:
+            counts["congressional_district"] += 1
+            control = spec.metadata.get(CONTROL_KEY)
+            basis[
+                "cd_file_state_total"
+                if control == EXACT_SIGNATURE_CONTROL
+                else "historic_table_2"
+            ] += 1
+        else:
+            continue
+        counts["total"] += 1
+    return {
+        "historic_table_2_state": counts["historic_table_2_state"],
+        "cd_file_state": counts["cd_file_state"],
+        "congressional_district": counts["congressional_district"],
+        "congressional_district_by_parent_basis": dict(basis),
+        "total": counts["total"],
+    }
+
+
+def soi_surface_sigma(specs: Sequence) -> dict[str, Any]:
+    """How many targets of a surface carry an uncertainty, as its receipt says."""
+
+    with_sigma = sum(1 for spec in specs if getattr(spec, "se", None) is not None)
+    return {
+        "targets_with_sigma": with_sigma,
+        "targets_without_sigma": len(specs) - with_sigma,
+        "note": (
+            "The pinned feed carries no uncertainty field for any fact; "
+            "IRS SOI tables are administrative. target_roles.json records "
+            "sigma and sigma_basis for every target, null wherever a spec "
+            "carries none."
+        ),
+    }
+
+
+def district_soi_surface(
+    soi_specs: Sequence,
+    *,
+    state_surface_predicate: Callable[[object], bool],
+    crosswalk: pd.DataFrame,
+    crosswalk_sha256: str | None = None,
+    factor_band: float | None = None,
+    closure_report: Callable[[Sequence], list[dict]] | None = None,
+) -> NestedSurface:
+    """The state and district SOI surface of :func:`nest_soi_levels`, alone.
+
+    The call with no national leg: the district rows nest in the state rows
+    as they are given. A row at another level leaves, as off the surface.
+
+    Returns:
+        The surface in a fixed order (Historic Table 2 state rows, district
+        file state rows, district rows), its receipt and the operator's.
+    """
+
+    soi_specs = tuple(soi_specs)
+    state_level, district_level = us_pass_grains(DISTRICT_SOI)
+    off: Counter = Counter()
+    off_examples: dict[str, str] = {}
+    surface_specs = []
+    for spec in soi_specs:
+        level = spec.metadata.get("ledger_geography_level")
+        if (
+            state_surface_predicate(spec)
+            or is_cd_file_spec(spec)
+            or level == district_level
+        ):
+            surface_specs.append(spec)
+        else:
+            reason = f"not_state_cd_geography:{level}"
+            off[reason] += 1
+            off_examples.setdefault(reason, spec.name)
+    levels = nest_soi_levels(
+        surface_specs,
+        crosswalk=crosswalk,
+        crosswalk_sha256=crosswalk_sha256,
+        factor_band=factor_band,
+        state_surface_predicate=state_surface_predicate,
+        closure_report=closure_report,
+    )
+    kept = {
+        position: spec for position, spec in enumerate(levels.specs) if spec is not None
+    }
+
+    def rank(position: int) -> int:
+        spec = surface_specs[position]
+        if state_surface_predicate(spec):
+            return 0
+        if spec.metadata.get("ledger_geography_level") == state_level:
+            return 1
+        return 2
+
+    specs = tuple(
+        kept[position] for position in sorted(kept, key=lambda p: (rank(p), p))
+    )
+    receipt = dict(levels.district)
+    if off:
+        receipt["dropped"] = dict(sorted((Counter(receipt["dropped"]) + off).items()))
+        receipt["dropped_examples"] = dict(
+            sorted({**off_examples, **receipt["dropped_examples"]}.items())
+        )
+    return NestedSurface(specs=specs, receipt=receipt, operator_receipt=levels.operator)
+
+
+def children_take_parent_periods(specs: Sequence, *, level: str) -> list:
+    """Give each nested row at ``level`` the period of its parent's value.
+
+    A rule that rebases a parent onto a control of another period leaves its
+    value at the control's period (``uprating_to_period``), and target aging
+    ages it from there. A child divided from that parent holds a share of the
+    same value, so it sits at the same period and takes the same aging
+    factor: it takes the parent's period keys, and records its own factor
+    from its source value (``cross_grain_factor``) as ``uprating_factor``. A
+    child of a parent that no rule rebased keeps its keys.
+
+    Raises:
+        ValueError: If a child names a parent that is not among ``specs``, if
+            a child is already rebased, or if a child's source period is not
+            its parent's own data year.
+    """
+
+    by_name = {spec.name: spec for spec in specs}
+    out = []
+    for spec in specs:
+        metadata = spec.metadata
+        parent_name = metadata.get(PARENT_KEY)
+        if parent_name is None or metadata.get("ledger_geography_level") != level:
+            out.append(spec)
+            continue
+        parent = by_name.get(parent_name)
+        if parent is None:
+            raise ValueError(
+                f"{spec.name} is nested in {parent_name}, which is not a target."
+            )
+        if "uprating_factor" in metadata:
+            raise ValueError(
+                f"{spec.name} is nested in {parent_name} and another rule "
+                "rebased it too; a row takes one control."
+            )
+        parent_metadata = parent.metadata
+        rebased = "uprating_factor" in parent_metadata
+        own_period = parent_metadata.get(
+            "uprating_from_period" if rebased else "source_period"
+        )
+        if metadata.get("source_period") != own_period:
+            raise ValueError(
+                f"{spec.name} is of period {metadata.get('source_period')!r} and "
+                f"its parent {parent_name} is of {own_period!r}; a child holds a "
+                "share of its parent's period."
+            )
+        if not rebased:
+            out.append(spec)
+            continue
+        out.append(
+            replace(
+                spec,
+                metadata={
+                    **dict(metadata),
+                    **{
+                        key: parent_metadata[key]
+                        for key in _PARENT_PERIOD_KEYS
+                        if key in parent_metadata
+                    },
+                    "uprating_from_period": metadata.get("source_period", ""),
+                    "uprating_factor": metadata[FACTOR_KEY],
+                    "stale_distribution_rebased_to_active_total": "true",
+                },
+            )
+        )
+    return out
+
+
+#: The keys that say at which period a rebased row's value sits and which
+#: control put it there (target aging and the restamp register read them).
+_PARENT_PERIOD_KEYS = (
+    "uprating_index",
+    "uprating_to_period",
+    "uprating_index_source_period",
+    "uprating_index_source_record_id",
+)
 
 
 def district_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:

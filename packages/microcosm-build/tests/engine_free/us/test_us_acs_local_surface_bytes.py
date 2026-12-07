@@ -34,6 +34,15 @@ The registry, role and receipt digests of ``full``, ``state`` and
 state rows of the charitable, SALT and real estate taxes deductions, and the
 charitable district rows, take the level of their Table 2.1 row (six pairs of
 the national-to-state pass). No count moves.
+The registry, role and receipt digests of ``full`` and ``state_cd`` were
+measured again for the one call of microcosm#1760 over the SOI country, state
+and district rows. The compile nests the district rows before aging and
+before any mode selects, so their ``cross_grain_value_before`` and
+``cross_grain_factor`` are read on the file's values, the taxable-interest
+district rows take their state row's rebase and period keys, the keys of the
+retired rules leave, and the district receipt is the compile's. No count
+moves, the values move in the last bits only, and ``state`` and ``totals``
+keep their bytes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -77,13 +86,13 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 25_950,
         "target_registry_sha256": (
-            "45342ac0a98aad2aefdc2a0bbb54e1065c7f7ac7710c25d3182267d3485cac31"
+            "b7bf876b595fab132643a8ca2c9498b0cdede554ffa5441183975f0e48270487"
         ),
         "target_roles_sha256": (
-            "07b21018aaab7de2353c7f5194249959e6be2565121378ea751f7dd0a59b7c5b"
+            "e0e4fda08df8d358f0843433d4bf28405a152732a5e926a9535b9d345bc4539f"
         ),
         "receipts_sha256": (
-            "520413750dbb6094b4b092b75822c68d999bcd6338ffe9b1573623e255e26c4a"
+            "1b9b722e0e56b9c91513d77bc4a57a06019acac5c9e46f7f1000f2d72b070f68"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -107,13 +116,13 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 25_950,
         "target_registry_sha256": (
-            "45342ac0a98aad2aefdc2a0bbb54e1065c7f7ac7710c25d3182267d3485cac31"
+            "b7bf876b595fab132643a8ca2c9498b0cdede554ffa5441183975f0e48270487"
         ),
         "target_roles_sha256": (
-            "6a425f8c581ad1c6acf8f1051b7af1ac7421b7ba001c246457a776c55ebb562b"
+            "cd42341fc3dc54c532d90ce9a32fdc009ae4672311cd23c5d2391418778f5aca"
         ),
         "receipts_sha256": (
-            "fd241f4749cecf0a64899b063e3c0102f0f4dedb8c29ef0b150a737d4b9be665"
+            "c6a44f570d850a147dff4afa467a4704c7dc3177dbaa4ba51f3ebda5d1cbd637"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"

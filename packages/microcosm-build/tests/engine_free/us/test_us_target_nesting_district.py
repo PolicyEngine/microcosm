@@ -1,8 +1,10 @@
 """The district SOI rows on the cross-grain model follow the ruled rule.
 
-microcosm#1760 runs ``state_cd_soi_surface`` of the ACS local release on the
-shared cross-grain operator (``microcosm.build.cross_grain``), through
-``microcosm.build.us_runtime.target_nesting``. Since the feed re-pin to
+The compile nests the IRS SOI rows of every level in one call of the shared
+cross-grain operator (``microcosm.build.cross_grain``), through
+``target_nesting.nest_soi_levels`` (microcosm#1760); every mode then only
+selects. ``target_nesting.district_soi_surface`` runs the district tier of
+that call alone, and the small cases here drive it. Since the feed re-pin to
 Chronicle 13294b93 (step 3) the rule of 27 Nov 2026 holds:
 
 - The Historic Table 2 state row is the parent of a district row on every
@@ -14,6 +16,8 @@ Chronicle 13294b93 (step 3) the rule of 27 Nov 2026 holds:
   source in every state.
 - Historic Table 2 names the QBI deduction ``qbi_amount``/``qbi_claims``. The
   declared bridge selector pairs those ids with the district file's.
+- A district row that is not of the district file has no bridge, and the
+  call refuses it.
 
 Until the re-pin these tests held the pass to the code it replaced, bit for
 bit. The re-pin moves values by design, so they hold the rule itself: on
@@ -213,26 +217,14 @@ def _inputs(seed: int):
                             district=district,
                         )
                     )
-        if rng.random() < 0.2:
-            specs.append(
-                _soi_spec(
-                    f"ht2.{state}00.return_count",
-                    "return_count",
-                    1.0,
-                    level="congressional_district",
-                    record_set=_HT2,
-                    state=state,
-                    district=f"{state}00",
-                )
-            )
     order = rng.permutation(len(specs))
     band = math.inf if rng.random() < 0.3 else 1.25
     return [specs[index] for index in order], pd.DataFrame(crosswalk), band
 
 
-def _run(module, specs, crosswalk, band, predicate):
+def _run(specs, crosswalk, band, predicate):
     try:
-        surface = module.state_cd_soi_surface(
+        surface = target_nesting.district_soi_surface(
             specs,
             state_surface_predicate=predicate,
             crosswalk=crosswalk,
@@ -302,7 +294,7 @@ def test_random_surfaces_follow_the_rule(tool) -> None:
     seen: Counter = Counter()
     for seed in SEEDS:
         specs, crosswalk, band = _inputs(seed)
-        kind, result = _run(tool.cd_surface, specs, crosswalk, band, predicate)
+        kind, result = _run(specs, crosswalk, band, predicate)
         outcomes[kind] += 1
         if kind == "refused":
             continue
@@ -374,9 +366,7 @@ def test_the_hard_cases_follow_the_rule(tool, parent_value, values, expected) ->
         dataclasses.replace(spec, signed=True) if spec.value < 0 else spec
         for spec in specs
     ]
-    kind, surface = _run(
-        tool.cd_surface, specs, crosswalk, 1.25, tool.soi_surface_predicate("state")
-    )
+    kind, surface = _run(specs, crosswalk, 1.25, tool.soi_surface_predicate("state"))
     assert kind == "surface"
     assert tuple(spec.value for spec in surface.specs[1:]) == expected
 
@@ -391,7 +381,7 @@ def test_the_hard_cases_follow_the_rule(tool, parent_value, values, expected) ->
 def test_the_operators_refusals_hold(tool, parent_value, values, message) -> None:
     specs, crosswalk = _two_district_case(parent_value, values)
     with pytest.raises(ValueError, match=message):
-        tool.cd_surface.state_cd_soi_surface(
+        target_nesting.district_soi_surface(
             specs,
             state_surface_predicate=tool.soi_surface_predicate("state"),
             crosswalk=crosswalk,
@@ -420,7 +410,7 @@ def test_the_qbi_ids_pair_through_the_declared_selector(tool) -> None:
         )
         for spec in specs
     ]
-    surface = tool.cd_surface.state_cd_soi_surface(
+    surface = target_nesting.district_soi_surface(
         specs,
         state_surface_predicate=tool.soi_surface_predicate("state"),
         crosswalk=crosswalk,
@@ -459,7 +449,7 @@ def test_a_concept_takes_its_parent_from_one_source(tool) -> None:
         ignore_index=True,
     )
     with pytest.raises(ValueError, match="one concept has one parent source"):
-        tool.cd_surface.state_cd_soi_surface(
+        target_nesting.district_soi_surface(
             [*specs, *other],
             state_surface_predicate=tool.soi_surface_predicate("state"),
             crosswalk=crosswalk,
@@ -470,7 +460,7 @@ def test_the_district_pass_records_the_operators_receipt(tool) -> None:
     specs, crosswalk = _two_district_case(100.0, (5.0, 15.0))
     recorded = target_nesting.start_nesting_receipts()
     try:
-        surface = tool.cd_surface.state_cd_soi_surface(
+        surface = target_nesting.district_soi_surface(
             specs,
             state_surface_predicate=tool.soi_surface_predicate("state"),
             crosswalk=crosswalk,
@@ -478,7 +468,7 @@ def test_the_district_pass_records_the_operators_receipt(tool) -> None:
     finally:
         target_nesting.stop_nesting_receipts()
     (entry,) = recorded
-    assert entry["pass"] == declarations.DISTRICT_SOI
+    assert entry["pass"] == target_nesting.SOI_LEVELS
     assert "allocator" not in entry
     (group,) = entry["operator_receipt"]["groups"]
     (leg,) = group["legs"]
@@ -505,7 +495,31 @@ def test_the_district_pass_records_the_operators_receipt(tool) -> None:
     assert "groups" not in surface.receipt
 
 
-#: The ``state_cd`` SOI surface of the pinned feed (Chronicle 13294b93).
+def test_a_district_row_that_is_not_of_the_district_file_is_refused(tool) -> None:
+    """A district row of another file has no bridge to a state row: the call
+    refuses it, where an earlier surface dropped it as an at-large copy of a
+    state row."""
+
+    specs, crosswalk = _two_district_case(100.0, (5.0, 15.0))
+    copy = _soi_spec(
+        "ht2.1000.adjusted_gross_income",
+        "adjusted_gross_income",
+        100.0,
+        level="congressional_district",
+        record_set=_HT2,
+        state="10",
+        district="1000",
+    )
+    with pytest.raises(ValueError, match="are not of the congressional-district file"):
+        target_nesting.district_soi_surface(
+            [*specs, copy],
+            state_surface_predicate=tool.soi_surface_predicate("state"),
+            crosswalk=crosswalk,
+        )
+
+
+#: The district surface of the pinned feed (Chronicle e24e290e), as the
+#: compile's receipt counts it.
 PINNED_COUNTS = {
     "historic_table_2_state": 4_431,
     "cd_file_state": 0,
@@ -533,69 +547,59 @@ PINNED_UNBOUND = {
 
 
 def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
-    """On the pinned feed: every district row is a share of its Historic Table 2
-    state row, and the counts, drops and unbound legs are pinned."""
+    """On the pinned feed: the compile nests every district row in its
+    Historic Table 2 state row, and the counts, drops and unbound legs of its
+    receipt are pinned. The compile's state surface is the state rows that
+    the local ``state`` mode selects."""
 
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
         pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
-    from microcosm.build.us_runtime import (
-        default_congressional_district_vintage_crosswalk_path,
-        load_congressional_district_vintage_crosswalk,
-    )
-
-    registry, _substitutions = tool._compiled_fiscal_registry(feed)
-    candidates = registry.select(
-        family="irs_soi", predicate=tool.soi_surface_predicate("state_cd")
-    ).specs
-    crosswalk = load_congressional_district_vintage_crosswalk(
-        default_congressional_district_vintage_crosswalk_path()
-    )
-    kind, surface = _run(
-        tool.cd_surface,
-        candidates,
-        crosswalk,
-        1.25,
-        tool.soi_surface_predicate("state"),
-    )
-    assert kind == "surface", surface
-    receipt = surface.receipt
+    with target_nesting.nesting_record() as receipts:
+        registry, _substitutions = tool._compiled_fiscal_registry(feed)
+    receipt = target_nesting.last_pass_receipt(receipts, declarations.DISTRICT_SOI)
     assert receipt["counts"] == PINNED_COUNTS
     assert receipt["dropped"] == PINNED_DROPPED
     assert {
         (row["state_fips"], row["concept"]) for row in receipt["bridge"]["unbound"]
     } == PINNED_UNBOUND
-    by_name = {spec.name: spec for spec in surface.specs}
-    given = {spec.name: spec for spec in candidates}
+    soi = registry.select(family="irs_soi").specs
+    state_mode = tool.soi_surface_predicate("state")
+    assert [
+        spec.name for spec in soi if target_nesting.is_state_surface_spec(spec)
+    ] == [spec.name for spec in soi if state_mode(spec)]
+    by_name = {spec.name: spec for spec in registry.specs}
     blocks: dict[str, list] = {}
-    for spec in surface.specs:
+    for spec in soi:
         if spec.metadata["ledger_geography_level"] != "congressional_district":
             continue
         parent = by_name[spec.metadata[PARENT_KEY]]
-        assert "historic_table_2" in parent.metadata["ledger_layout_record_set_id"]
-        assert float(spec.metadata[VALUE_BEFORE_KEY]) == given[spec.name].value
+        assert target_nesting.is_state_surface_spec(parent), spec.name
         blocks.setdefault(parent.name, []).append(spec)
     for parent_name, children in blocks.items():
         after = math.fsum(spec.value for spec in children)
         assert math.isclose(after, by_name[parent_name].value, rel_tol=1e-9)
+        assert len({spec.metadata[FACTOR_KEY] for spec in children}) == 1
     measures = Counter(
         (
             spec.metadata["source_measure_id"],
             by_name[spec.metadata[PARENT_KEY]].metadata["source_measure_id"],
         )
-        for spec in surface.specs
+        for spec in soi
         if spec.metadata["ledger_geography_level"] == "congressional_district"
     )
-    # A state row of the twenty quantities of the national-to-state pass names
-    # a parent too: its national control, which the compile gave it and which
-    # is not a row of a local surface.
+    # A state row of the twenty quantities of the national-to-state tier names
+    # a parent too: its national control, a country row.
     national = {
         spec.metadata[PARENT_KEY]
-        for spec in surface.specs
+        for spec in soi
         if spec.metadata["ledger_geography_level"] == "state"
         and PARENT_KEY in spec.metadata
     }
-    assert len(national) == 20 and not national & set(by_name)
+    assert len(national) == 20
+    assert {by_name[name].metadata["ledger_geography_level"] for name in national} == {
+        "country"
+    }
     # The QBI deduction pairs across the two files' ids; every other district
     # measure pairs with its own id.
     assert {pair for pair in measures if pair[0] != pair[1]} == {

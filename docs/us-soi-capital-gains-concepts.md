@@ -67,13 +67,15 @@ level.
   at or after its own period is dropped, because a line-7 level would be a
   2.36x mismatch. The HT2 national all-AGI rows retire because the control's
   own row owns the national concept.
-- **Congressional-district rows** are not controls either, and their own
-  targets (on the `full` surface only) enter the same way: each state and
-  district row is its share of the congressional-district file's US row,
-  scaled to the control and tagged with the same two concept keys, and the
-  file's US row retires (microcosm#1038, below). Every share row names its
-  denominator, the HT2 or congressional-district US row, in
-  `soi_share_total_source_record_id`.
+- **Congressional-district rows** are not controls either. Each district
+  row nests in its HT2 state row, after that row took the control's level:
+  it is its share of its state's district rows times the state row, and it
+  takes the state row's period, so the two age by one factor
+  (microcosm#1760, one call of the operator in the compile). The file's own
+  state and US rows leave. Before that call, each state and district row of
+  the file was its share of the file's US row, scaled to the control
+  (microcosm#1038, below). Every HT2 share row names its denominator, the
+  HT2 US row, in `soi_share_total_source_record_id`.
 
 The share step assumes that each state's share of line-7 returns equals its
 share of Schedule D gain returns. No IRS state product publishes a gain-only
@@ -132,6 +134,15 @@ the invariant across all 63 SOI state families on the surface.
 
 ## Congressional-district rows on the full surface (microcosm#1038)
 
+Since microcosm#1760 the district rows nest in their HT2 state rows (see
+"How the targets combine" above), so the two families no longer split the
+control in two ways: the district rows of a state add up to its HT2 state
+row. On the e24e290e feed, 427 district rows of each measure in 43 states
+sum to 0.969 of the Table 1.4 returns and 0.957 of the amount; the rest is
+in the eight states that are at-large on the source plan, whose state rows
+bind, and in the other areas of HT2's US row. This section is the history
+of microcosm#1038.
+
 The release tool's default `--target-surface` is `full`, which also carries
 the congressional-district file's rows: a US row, 51 state rows and 436
 current districts per measure. Before microcosm#1038 they compiled as line-7
@@ -185,11 +196,16 @@ part of HT2's split is a share no model household can carry. The
 alternative, scaling the district file by HT2's 51-state share of its own US
 row, would mix the two families' totals in one factor.
 
-**Vintage.** A share divides a row by the US row of the same package, so the
-package's period stamp cancels. The value lands at the control's period
-(2023) and ages from there. It is the same whether 22incd.csv is stamped
-ty2023, as on the pinned feed, or truthfully at 2022
-(`test_congressional_district_capital_gains_ignore_the_package_stamp`).
+**Vintage.** A share divided a row by the US row of the same package, so the
+package's period stamp cancelled. The value landed at the control's period
+(2023) and aged from there, whether 22incd.csv was stamped ty2023, as on the
+feed of that time, or truthfully at 2022. Since microcosm#1760 a district
+row holds a share of its HT2 state row, so it must be of the state row's
+data year: the compile refuses a package stamped at another year, and a
+district row ages from the state row's period by the state row's factor
+(`test_congressional_district_capital_gains_take_their_state_rows_period`).
+Since the re-pin to Chronicle 13294b93 each package stamps its own tax
+year, so no restamp reaches the district rows.
 
 microcosm#1030 corrects restamped facts to age from their data year, but it
 refuses any restamped fact that was rebased, so as written it refuses every

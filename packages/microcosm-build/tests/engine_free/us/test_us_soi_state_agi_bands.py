@@ -29,6 +29,7 @@ from microcosm.build.us_runtime.fiscal_targets import (
 )
 from microcosm.build.us_runtime.target_aging import age_us_dollar_targets
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+from test_support.microcosm_build.us_fiscal_targets import soi_record_set_spec_id
 from test_support.paths import paths_for
 
 AGI = "us:statutes/26/62#adjusted_gross_income"
@@ -108,6 +109,13 @@ def _fact(
         "universe_constraints": {"constraints": list(constraints or [])},
         "layout": {
             "record_set_id": record_set_id,
+            # The pinned feed names the contract of each SOI record set; the
+            # compile reads it to place a row on its surface.
+            **(
+                {"record_set_spec_id": soi_record_set_spec_id(record_set_id)}
+                if source_name == "irs_soi"
+                else {}
+            ),
             "groupby_dimension": groupby_dimension,
             "groupby_dimension_label": f"Test dimension {groupby_dimension}",
             "groupby_value_id": groupby_value_id,
@@ -955,9 +963,11 @@ def test_the_exclusion_guard_sees_only_the_chosen_band_vintage(monkeypatch) -> N
 def test_two_bound_state_totals_for_one_measure_are_refused() -> None:
     """A second state_broad record set for Colorado binds its own AGI total
     beside the first; the bands then have two candidate controls, and the
-    compile refuses rather than choose one."""
+    compile refuses rather than choose one. The one call over the SOI levels
+    (microcosm#1760) meets the two state rows first: it gives one concept one
+    Historic Table 2 row in each state."""
     restated = "irs_soi.ty2022.historic_table_2.state_broad.co_restated"
-    with pytest.raises(ValueError, match="Two state totals bind"):
+    with pytest.raises(ValueError, match="Two Historic Table 2 state specs measure"):
         _compile(
             [
                 *_partition("CO", 2023, CO_2023),

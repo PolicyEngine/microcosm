@@ -3,13 +3,15 @@
 ``tools/build_us_acs_local_release.py`` imports this module for everything
 that makes a district-level SOI surface affordable and checkable:
 
-- **The ``state_cd`` SOI surface** (:func:`state_cd_soi_surface`): the TY2022
-  congressional-district SOI file's district rows plus the state surface,
-  keeping one vintage per state concept. Historic Table 2 supplies a state
-  concept's level wherever it has that concept; the district file then
-  supplies only each district's share of its state, and its district rows
-  are rebased to sum to the Historic Table 2 parent. Concepts only the
-  district file has keep the district file's own state row as their parent.
+- **The registers of the ``state_cd`` SOI surface**, under the names its
+  readers use. The compile builds the surface itself
+  (:func:`microcosm.build.us_runtime.target_nesting.nest_soi_levels`,
+  microcosm#1760): Historic Table 2 supplies a state concept's level wherever
+  it has that concept; the district file then supplies only each district's
+  share of its state, and its district rows are divided from the Historic
+  Table 2 parent. Concepts only the district file has keep the district
+  file's own state row as their parent. :func:`state_parent_reconciliation`
+  checks the blocks of a finished surface.
 - **The sparse target matrix** (:class:`SparseTargetAssembler`): one CSR row
   per target over the household weight vector, assembled chunk by chunk.
   District SOI rows never exist as dense columns: each distinct SOI concept
@@ -32,7 +34,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -232,72 +234,12 @@ def soi_concept_family(source_measure_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class StateCdSurface:
-    """The ``state_cd`` SOI specs and the receipt that explains them."""
-
-    specs: tuple
-    receipt: dict
-
-
 def _target_nesting():
     """The US adapter to the shared cross-grain operator (microcosm#1760)."""
 
     from microcosm.build.us_runtime import target_nesting
 
     return target_nesting
-
-
-def state_cd_soi_surface(
-    soi_specs: Sequence,
-    *,
-    state_surface_predicate: Callable[[object], bool],
-    crosswalk: pd.DataFrame,
-    crosswalk_sha256: str | None = None,
-    factor_band: float = STATE_CD_FACTOR_BAND,
-) -> StateCdSurface:
-    """Select and reconcile the ``state_cd`` SOI surface.
-
-    The work is in
-    :func:`microcosm.build.us_runtime.target_nesting.district_soi_surface`:
-    the shared cross-grain operator divides each state control among its
-    district rows, with the choices declared in
-    ``us/cross_grain_declarations.json`` (microcosm#1760).
-
-    Args:
-        soi_specs: Every compiled ``irs_soi`` spec (the ``full`` surface).
-        state_surface_predicate: The ``state`` mode's predicate; its specs
-            (Historic Table 2) are the state surface.
-        crosswalk: The 117th->119th CD crosswalk the compiler used; it names
-            each state's source-plan and current-plan districts.
-        crosswalk_sha256: Recorded in the receipt.
-        factor_band: Largest allowed ratio between a state's Historic Table 2
-            / district-file ratio and its measure's median across states
-            (either direction); see ``STATE_CD_FACTOR_BAND``.
-
-    Returns:
-        The surface in a fixed order (Historic Table 2 state rows, district
-        file state rows, district rows) and its receipt.
-
-    Raises:
-        ValueError: If a district concept is incomplete in a state, if its
-            district rows disagree on what they materialize, if a parent's
-            materialization differs from its children's, or if a parent
-            cannot absorb its children (zero sum under a nonzero parent, or
-            a sign conflict).
-    """
-
-    surface = _target_nesting().district_soi_surface(
-        soi_specs,
-        state_surface_predicate=state_surface_predicate,
-        crosswalk=crosswalk,
-        crosswalk_sha256=crosswalk_sha256,
-        factor_band=factor_band,
-        # Read at call time: the builder re-checks its own output with the
-        # report this module holds.
-        closure_report=lambda specs: state_parent_reconciliation(specs),
-    )
-    return StateCdSurface(specs=surface.specs, receipt=surface.receipt)
 
 
 def state_parent_reconciliation(

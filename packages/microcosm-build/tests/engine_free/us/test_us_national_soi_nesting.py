@@ -1,14 +1,18 @@
-"""State rows take the level of the newer national control (microcosm#1243).
+"""State rows take the level of the newer national control (microcosm#1243),
+and district rows the level of their state row, in one call (microcosm#1760).
 
 Fourteen SOI quantities bound two national rows of different tax years: the
 Historic Table 2 US row, which is the total of the state rows' own file, and
 a newer Publication 1304 row. Decision 2 of microcosm#1760: the newer row is
 the national control, each state row keeps its share of its own file's US
-total, and the Historic Table 2 US row stops binding. The pass runs in the
-compile (``_nest_soi_state_rows_in_newer_national_controls``), on the shared
-cross-grain operator with a derived control of the kind ``scaled``.
+total, and the Historic Table 2 US row stops binding. A row of the district
+file keeps its share of its Historic Table 2 state row and takes the state
+row's level, after the state row took its control. The compile runs both
+tiers in one call of the shared cross-grain operator
+(``fiscal_targets._nest_soi_levels``, ``target_nesting.nest_soi_levels``),
+with a derived control of the kind ``scaled`` for the national tier.
 
-The first tests run the pass on small registries. The last one runs the
+The first tests run the call on small registries. The last one runs the
 compile on the pinned feed, when ``MICROCOSM_US_CHRONICLE_FACTS`` names it.
 """
 
@@ -18,6 +22,7 @@ import math
 import os
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from microcosm.build.cross_grain import (
@@ -28,10 +33,12 @@ from microcosm.build.cross_grain import (
 )
 from microcosm.build.us_runtime import fiscal_targets, target_nesting
 from microcosm.build.us_runtime.cross_grain_declarations import (
+    DISTRICT_SOI,
     NATIONAL_SOI,
     us_national_soi_nesting,
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
+from test_support.microcosm_build.us_fiscal_targets import soi_record_set_spec_id
 
 MEASURE = "taxable_pension_income_amount"
 CONCEPT = "irs_soi.taxable_pension_income"
@@ -42,6 +49,18 @@ DISTRICTS = "irs_soi.ty2022.congressional_district_2022.all_returns"
 #: The state rows are 90 of an own total of 100; the newer table says 120.
 STATE_VALUES = {"01": 30.0, "06": 50.0, "36": 10.0}
 FACTOR = 1.2
+#: The names of the state rows of ``_registry``.
+STATE_NAMES = tuple(f"state_{code}" for code in STATE_VALUES)
+#: Two districts in each state of ``STATE_VALUES``, on the source plan and on
+#: the current one: no state is at-large on the source plan, and a state's
+#: district rows are complete with its two rows.
+DISTRICT_CODES = ("0101", "0102", "0611", "0612", "3601", "3602")
+CROSSWALK = pd.DataFrame(
+    {
+        "source_geography_id": [f"5001700US{code}" for code in DISTRICT_CODES],
+        "target_geography_id": [f"5001900US{code}" for code in DISTRICT_CODES],
+    }
+)
 
 
 def _spec(
@@ -65,6 +84,9 @@ def _spec(
         metadata={
             "ledger_geography_level": level,
             "ledger_layout_record_set_id": record_set,
+            # The contract of its record set, as each SOI row of the feed
+            # names it: it places a row on the SOI surface.
+            "ledger_layout_record_set_spec_id": soi_record_set_spec_id(record_set),
             "ledger_source_record_id": name,
             "ledger_source_concept": CONCEPT,
             "source_measure_id": measure,
@@ -91,15 +113,25 @@ def _state(code: str, value: float, **changes) -> TargetSpec:
     return _spec(f"state_{code}", value, **options)
 
 
-def _district(name: str = "district_0101", **changes) -> TargetSpec:
+def _district(code: str = "0101", value: float = 4.0, **changes) -> TargetSpec:
     options = {
         "record_set": DISTRICTS,
         "level": "congressional_district",
-        "state_fips": "01",
-        "congressional_district_geoid": "0101",
+        "state_fips": code[:2],
+        "congressional_district_geoid": code,
         **changes,
     }
-    return _spec(name, 4.0, **options)
+    return _spec(f"district_{code}", value, **options)
+
+
+def _block(state: str, *values: float, **changes) -> list[TargetSpec]:
+    """The district rows of ``state``: one for each of its two districts."""
+
+    codes = [code for code in DISTRICT_CODES if code[:2] == state]
+    return [
+        _district(code, value, **changes)
+        for code, value in zip(codes, values, strict=True)
+    ]
 
 
 def _registry(*extra: TargetSpec, drop: tuple[str, ...] = (), **changes) -> list:
@@ -119,9 +151,11 @@ def _registry(*extra: TargetSpec, drop: tuple[str, ...] = (), **changes) -> list
     return [spec for name, spec in rows.items() if name not in drop] + list(extra)
 
 
-def _nest(specs: list) -> dict[str, TargetSpec]:
-    registry = fiscal_targets._nest_soi_state_rows_in_newer_national_controls(
-        TargetRegistry(specs, country="us")
+def _nest(
+    specs: list, *, crosswalk: pd.DataFrame | None = CROSSWALK
+) -> dict[str, TargetSpec]:
+    registry = fiscal_targets._nest_soi_levels(
+        TargetRegistry(specs, country="us"), crosswalk=crosswalk
     )
     return {spec.name: spec for spec in registry.specs}
 
@@ -159,27 +193,132 @@ def test_each_state_row_takes_one_factor_and_the_own_total_stops_binding() -> No
     assert total == pytest.approx(0.9 * 120.0)
 
 
-def test_a_district_file_row_takes_the_factor_and_names_no_parent() -> None:
-    districts = [
-        _spec(
-            f"district_{code}",
-            value,
-            record_set=DISTRICTS,
-            level="congressional_district",
-            state_fips=code[:2],
-            congressional_district_geoid=code,
+def test_a_district_row_takes_its_state_rows_level_and_period() -> None:
+    """A district row keeps its share of its Historic Table 2 state row and
+    takes the state row's level, after the state row took its national
+    control, in the same call. It sits at the state row's period, so target
+    aging gives the two one factor."""
+
+    nested = _nest(_registry(*_block("01", 10.0, 15.0)))
+    state = nested["state_01"]
+    assert state.value == pytest.approx(30.0 * FACTOR)
+    # The district rows sum to 25 and their state row is now 36: each takes
+    # 36 / 25, not the national factor.
+    factor = state.value / 25.0
+    for code, value in (("0101", 10.0), ("0102", 15.0)):
+        row = nested[f"district_{code}"]
+        metadata = row.metadata
+        assert row.value == pytest.approx(value * factor, rel=1e-12)
+        assert metadata[PARENT_KEY] == "state_01"
+        assert metadata[CONTROL_KEY].startswith(f"{DISTRICT_SOI}:")
+        assert float(metadata[FACTOR_KEY]) == pytest.approx(factor, rel=1e-12)
+        assert float(metadata[VALUE_BEFORE_KEY]) == value
+        # The state row's period keys, and its own factor from its source value.
+        for key in (
+            "uprating_index",
+            "uprating_to_period",
+            "uprating_index_source_period",
+            "uprating_index_source_record_id",
+        ):
+            assert metadata[key] == state.metadata[key]
+        assert metadata["uprating_to_period"] == "2023"
+        assert metadata["uprating_from_period"] == "2022"
+        assert metadata["uprating_factor"] == metadata[FACTOR_KEY]
+    total = math.fsum(nested[f"district_{code}"].value for code in ("0101", "0102"))
+    assert total == pytest.approx(state.value, rel=1e-12)
+    # The states with no district row keep their national level.
+    assert nested["state_06"].value == pytest.approx(50.0 * FACTOR)
+
+
+@pytest.mark.parametrize(
+    ("specs", "crosswalk", "refusal"),
+    [
+        (
+            _registry(*_block("01", 10.0, 15.0), drop=STATE_NAMES),
+            CROSSWALK,
+            "has no state parent in either vintage",
+        ),
+        (
+            _registry(*_block("01", 10.0, 15.0)),
+            None,
+            "no congressional-district crosswalk",
+        ),
+        (
+            _registry(_district(record_set=STATES)),
+            CROSSWALK,
+            "are not of the congressional-district file",
+        ),
+        (
+            _registry(*_block("01", 10.0, 15.0, variable="pension_contributions")),
+            CROSSWALK,
+            "materializes differently",
+        ),
+        (
+            _registry(*_block("01", 10.0, 15.0, period=2023)),
+            CROSSWALK,
+            "a child holds a share of its parent's period",
+        ),
+        (
+            _registry(_district("0101", 10.0)),
+            CROSSWALK,
+            "does not hold the declared",
+        ),
+    ],
+    ids=[
+        "no-state-row",
+        "no-crosswalk",
+        "not-of-the-district-file",
+        "another-quantity",
+        "another-period",
+        "a-district-missing",
+    ],
+)
+def test_a_district_row_that_cannot_nest_is_refused(specs, crosswalk, refusal) -> None:
+    """A district row nests in its state row or the compile refuses: with no
+    state row of its concept, with no crosswalk to name its state's
+    districts, with no bridge (a row that is not of the district file), with
+    another quantity or another period than its state row, or with a
+    district of its state missing."""
+
+    with pytest.raises(ValueError, match=refusal):
+        _nest(specs, crosswalk=crosswalk)
+
+
+def test_a_district_row_of_a_one_seat_state_leaves_whatever_its_file() -> None:
+    """In a state with one seat on the source plan, a district row is a copy
+    of a state row: the district file's own row there, or a seat that the
+    crosswalk filled from a Historic Table 2 state total. The register keeps
+    both off, beside the nested rows of the states with districts, and the
+    call records them."""
+
+    crosswalk = pd.concat(
+        [
+            CROSSWALK,
+            pd.DataFrame(
+                {
+                    "source_geography_id": ["5001700US5000"],
+                    "target_geography_id": ["5001900US5000"],
+                }
+            ),
+        ],
+        ignore_index=True,
+    )
+    filled = _district("5000", 3.0, record_set=STATES)
+    filled = TargetSpec(**{**filled.__dict__, "name": "filled_5000"})
+    receipts = target_nesting.start_nesting_receipts()
+    try:
+        nested = _nest(
+            _registry(*_block("01", 10.0, 15.0), _district("5000", 3.0), filled),
+            crosswalk=crosswalk,
         )
-        for code, value in (("0101", 4.0), ("0612", 9.0))
-    ]
-    nested = _nest(_registry(*districts))
-    for row, value in zip(districts, (4.0, 9.0), strict=True):
-        after = nested[row.name]
-        assert after.value == pytest.approx(value * FACTOR)
-        # Its parent is its state row, which the state-to-district bridge
-        # gives it. It names none here.
-        assert PARENT_KEY not in after.metadata and CONTROL_KEY not in after.metadata
-        assert after.metadata["uprating_to_period"] == "2023"
-        assert float(after.metadata["uprating_factor"]) == pytest.approx(FACTOR)
+    finally:
+        target_nesting.stop_nesting_receipts()
+
+    assert not {"district_5000", "filled_5000"} & set(nested)
+    assert nested["district_0101"].value == pytest.approx(36.0 * 10.0 / 25.0)
+    district = target_nesting.last_pass_receipt(receipts, DISTRICT_SOI)
+    assert district["dropped"] == {"at_large_on_source_plan": 2}
+    assert district["at_large_on_source_plan"] == ["50"]
 
 
 def test_a_filtered_row_of_the_same_measure_is_no_total() -> None:
@@ -279,56 +418,6 @@ def test_the_own_total_stops_binding_beside_the_control_with_no_state_row() -> N
     assert nested["control"].value == 120.0
 
 
-#: The names of the state rows of ``_registry``.
-STATE_NAMES = tuple(f"state_{code}" for code in STATE_VALUES)
-
-
-def test_district_file_rows_take_the_factor_when_the_pair_has_no_state_row() -> None:
-    """Every row below a scaled control takes the pair's factor, with or
-    without state rows beside it. With no state row the factor is the control
-    over the own total, the ratio that the operator gives state rows, so the
-    district-file rows do not keep their own year's level under the newer
-    row on a surface that binds them as they are (the national tool's
-    ``full`` mode). Review of microcosm#1791: this branch once retired the own
-    total and left the district rows."""
-
-    districts = [
-        _district("district_0101"),
-        _district(
-            "district_0612", state_fips="06", congressional_district_geoid="0612"
-        ),
-    ]
-    receipts = target_nesting.start_nesting_receipts()
-    try:
-        nested = _nest(_registry(*districts, drop=STATE_NAMES))
-    finally:
-        target_nesting.stop_nesting_receipts()
-
-    assert set(nested) == {"control", "district_0101", "district_0612"}
-    for name in ("district_0101", "district_0612"):
-        row = nested[name]
-        assert row.value == pytest.approx(4.0 * FACTOR)
-        assert float(row.metadata["uprating_factor"]) == pytest.approx(FACTOR)
-        assert row.metadata["uprating_to_period"] == "2023"
-        assert row.metadata["soi_share_total_source_record_id"] == "own"
-        assert PARENT_KEY not in row.metadata
-    # No operator pass ran (no state row): the pass's own receipt only.
-    (entry,) = receipts
-    (block,) = entry["pass_receipt"]["blocks"]
-    assert (block["lower_rows"], block["follower_rows"]) == (0, 2)
-    assert block["factor"] == pytest.approx(FACTOR)
-    assert entry["pass_receipt"]["retired"] == ["own"]
-
-
-def test_rows_below_a_control_with_no_us_total_of_their_file_are_refused() -> None:
-    """District-file rows of a paired measure under the newer control, with no
-    US total of their own file to take a share of, would keep their own
-    year's level: the pass refuses, as it does for state rows."""
-
-    with pytest.raises(ValueError, match="holds no US total of their file"):
-        _nest(_registry(_district(), drop=("own", *STATE_NAMES)))
-
-
 def _plan(specs: list) -> object:
     """The plan of the pair of ``MEASURE`` for a small registry."""
 
@@ -343,17 +432,11 @@ def _plan(specs: list) -> object:
 
 
 @pytest.mark.parametrize(
-    ("specs", "shape", "states", "followers"),
+    ("specs", "shape", "states"),
     [
-        (_registry(drop=("control", "own", *STATE_NAMES)), "ABSENT", 0, 0),
-        (_registry(drop=("control",)), "NO_CONTROL", 0, 0),
-        (
-            _registry(_district(), drop=("control", "own", *STATE_NAMES)),
-            "NO_CONTROL",
-            0,
-            0,
-        ),
-        (_registry(drop=("own", *STATE_NAMES)), "CONTROL_ONLY", 0, 0),
+        (_registry(drop=("control", "own", *STATE_NAMES)), "ABSENT", 0),
+        (_registry(drop=("control",)), "NO_CONTROL", 0),
+        (_registry(drop=("own", *STATE_NAMES)), "CONTROL_ONLY", 0),
         (
             _registry(
                 control=_spec(
@@ -362,47 +445,42 @@ def _plan(specs: list) -> object:
             ),
             "OLDER_CONTROL",
             0,
-            0,
         ),
-        (_registry(), "SCALE", 3, 0),
-        (_registry(_district()), "SCALE", 3, 1),
-        (_registry(_district(), drop=STATE_NAMES), "SCALE", 0, 1),
-        (_registry(drop=STATE_NAMES), "SCALE", 0, 0),
+        (_registry(), "SCALE", 3),
+        (_registry(*_block("01", 10.0, 15.0)), "SCALE", 3),
+        (_registry(drop=STATE_NAMES), "SCALE", 0),
     ],
     ids=[
         "absent",
         "no-control",
-        "no-control-district-rows",
         "control-only",
         "older-control",
         "states",
         "states-and-districts",
-        "districts-only",
         "own-total-only",
     ],
 )
-def test_each_layout_of_a_pair_has_one_shape(specs, shape, states, followers) -> None:
-    """The pass plans each pair into one shape, then applies the plans. A
-    plan that scales names the state rows and the district-file rows
-    together, so no shape can scale one and skip the other."""
+def test_each_layout_of_a_pair_has_one_shape(specs, shape, states) -> None:
+    """The call plans each pair into one shape, then applies the plans. A
+    district row is not in a pair's plan: it takes its level from its state
+    row, in the district tier of the same call."""
 
     plan = _plan(specs)
     assert plan.shape.name == shape
-    assert (len(plan.states), len(plan.followers)) == (states, followers)
+    assert len(plan.states) == states
     if shape == "SCALE":
         assert [specs[index].name for index in plan.retired] == ["own"]
     else:
         assert plan.retired == ()
 
 
-def test_every_row_below_a_scaled_control_takes_the_pair_factor() -> None:
+def test_every_state_row_below_a_scaled_control_takes_the_pair_factor() -> None:
     """Property over the layouts of one pair: the control absent, of an older
     tax year or of a newer one; the own total absent, of the state rows' tax
-    year or of an older one; zero to three state rows and zero to three
-    district-file rows. Each layout refuses, or leaves every row as it was,
-    or stops the own total from binding and gives every row below the control
-    the one factor control / own total. The expected outcome follows the
-    documented rule, not the code's branches."""
+    year or of an older one; zero to three state rows. Each layout refuses,
+    or leaves every row as it was, or stops the own total from binding and
+    gives every state row the one factor control / own total. The expected
+    outcome follows the documented rule, not the code's branches."""
 
     pytest.importorskip("hypothesis")
     from hypothesis import given, settings
@@ -411,14 +489,13 @@ def test_every_row_below_a_scaled_control_takes_the_pair_factor() -> None:
     rows_year = 2022
     values = st.integers(min_value=1, max_value=10_000_000)
 
-    def expected(control_year, own_year, states, districts):
-        below = states + districts
-        if control_year is None or not (own_year or below):
+    def expected(control_year, own_year, states):
+        if control_year is None or not (own_year or states):
             return "unchanged"
-        lower = rows_year if states else (own_year or rows_year)
+        lower = rows_year if states else own_year
         if control_year < lower:
             return "unchanged"
-        if below and own_year != rows_year:
+        if states and own_year != rows_year:
             return "refuse"
         return "scale"
 
@@ -427,13 +504,10 @@ def test_every_row_below_a_scaled_control_takes_the_pair_factor() -> None:
         control_year=st.sampled_from([None, 2021, 2023]),
         own_year=st.sampled_from([None, 2020, rows_year]),
         state_values=st.lists(values, max_size=3),
-        district_values=st.lists(values, max_size=3),
         control_value=values,
         own_value=values,
     )
-    def check(
-        control_year, own_year, state_values, district_values, control_value, own_value
-    ):
+    def check(control_year, own_year, state_values, control_value, own_value):
         codes = ("01", "06", "36")
         specs = [
             *(
@@ -466,28 +540,8 @@ def test_every_row_below_a_scaled_control_takes_the_pair_factor() -> None:
                 _state(code, float(value))
                 for code, value in zip(codes, state_values, strict=False)
             ),
-            *(
-                _district(
-                    f"district_{code}01",
-                    state_fips=code,
-                    congressional_district_geoid=f"{code}01",
-                )
-                for code in codes[: len(district_values)]
-            ),
         ]
-        specs = [
-            TargetSpec(**{**spec.__dict__, "value": float(value)})
-            if spec.name.startswith("district_")
-            else spec
-            for spec, value in zip(
-                specs,
-                [None] * (len(specs) - len(district_values)) + list(district_values),
-                strict=True,
-            )
-        ]
-        outcome = expected(
-            control_year, own_year, len(state_values), len(district_values)
-        )
+        outcome = expected(control_year, own_year, len(state_values))
         if outcome == "refuse":
             with pytest.raises(ValueError):
                 _nest(specs)
@@ -501,9 +555,9 @@ def test_every_row_below_a_scaled_control_takes_the_pair_factor() -> None:
             assert all("uprating_factor" not in s.metadata for s in nested.values())
             return
         # Scaled: the own total stops binding, the control stays, and every
-        # row below the control takes the one factor.
+        # state row takes the one factor.
         assert "own" not in nested and nested["control"].value == control_value
-        below = [name for name in before if name.startswith(("state_", "district_"))]
+        below = [name for name in before if name.startswith("state_")]
         assert set(nested) == {"control", *below}
         factor = control_value / own_value
         for name in below:
@@ -513,6 +567,71 @@ def test_every_row_below_a_scaled_control_takes_the_pair_factor() -> None:
             assert float(nested[name].metadata["uprating_factor"]) == pytest.approx(
                 factor, rel=1e-12
             )
+
+    check()
+
+
+def test_one_call_gives_what_the_tiers_give_top_down() -> None:
+    """Property of the one call (microcosm#1760): the national tier, then the
+    district tier on its result. The district rows move no state row (a child
+    tier never moves its parent). Each district row is its state row after
+    the call times the row's share of its state's district rows, and it
+    carries its state row's period keys. A state with no district row takes
+    no share of a district target: its leg is licensed empty. The expected
+    values follow this rule, not the code's branches."""
+
+    pytest.importorskip("hypothesis")
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    codes = tuple(STATE_VALUES)
+    values = st.floats(min_value=1.0, max_value=1e9)
+    three = {"min_size": 3, "max_size": 3}
+
+    @settings(max_examples=150, deadline=None)
+    @given(
+        control=values,
+        own=values,
+        state_values=st.lists(values, **three),
+        with_districts=st.lists(st.booleans(), **three),
+        shares=st.lists(st.floats(min_value=0.05, max_value=0.95), **three),
+        # The district rows of a state sum to its state row within 5%, so no
+        # state's factor is outside the band around the median.
+        gaps=st.lists(st.floats(min_value=0.95, max_value=1.05), **three),
+    )
+    def check(control, own, state_values, with_districts, shares, gaps):
+        specs = [
+            _spec("control", control, record_set=CONTROL, level="country", period=2023),
+            _spec("own", own, record_set=OWN_US, level="country"),
+            *(
+                _state(code, value)
+                for code, value in zip(codes, state_values, strict=True)
+            ),
+        ]
+        districts = []
+        for code, value, on, share, gap in zip(
+            codes, state_values, with_districts, shares, gaps, strict=True
+        ):
+            if on:
+                districts += _block(
+                    code, value * gap * share, value * gap * (1 - share)
+                )
+        alone = _nest(specs)
+        together = _nest([*specs, *districts])
+        assert set(together) == set(alone) | {spec.name for spec in districts}
+        for code in codes:
+            parent = together[f"state_{code}"]
+            assert parent == alone[f"state_{code}"]
+            block = [spec for spec in districts if spec.metadata["state_fips"] == code]
+            before = math.fsum(spec.value for spec in block)
+            for spec in block:
+                row = together[spec.name]
+                assert row.value == pytest.approx(
+                    parent.value * spec.value / before, rel=1e-12
+                )
+                assert row.metadata[PARENT_KEY] == parent.name
+                for key in ("uprating_index", "uprating_to_period"):
+                    assert row.metadata[key] == parent.metadata[key]
 
     check()
 
@@ -671,15 +790,7 @@ def test_a_state_with_no_row_of_one_pair_takes_no_share_there() -> None:
         assert row.metadata[PARENT_KEY] == "wages_control"
 
 
-def test_the_pass_records_what_it_did_where_a_stage_keeps_the_receipts() -> None:
-    district = _spec(
-        "district_0101",
-        4.0,
-        record_set=DISTRICTS,
-        level="congressional_district",
-        state_fips="01",
-        congressional_district_geoid="0101",
-    )
+def test_the_call_records_what_it_did_where_a_stage_keeps_the_receipts() -> None:
     older = _second_pair({"01": 60.0})
     older[0] = TargetSpec(
         **{
@@ -689,12 +800,20 @@ def test_the_pass_records_what_it_did_where_a_stage_keeps_the_receipts() -> None
     )
     receipts = target_nesting.start_nesting_receipts()
     try:
-        _nest([*_registry(district), *older])
+        _nest([*_registry(*_block("01", 10.0, 15.0)), *older])
     finally:
         target_nesting.stop_nesting_receipts()
-    assert [entry["pass"] for entry in receipts] == [NATIONAL_SOI, NATIONAL_SOI]
-    # The operator's receipt of the one pair that ran, then the pass's own.
-    assert "operator_receipt" in receipts[0]
+    # The operator's receipt of the one call, then the receipt of each tier.
+    assert [entry["pass"] for entry in receipts] == [
+        target_nesting.SOI_LEVELS,
+        NATIONAL_SOI,
+        DISTRICT_SOI,
+    ]
+    groups = receipts[0]["operator_receipt"]["groups"]
+    assert [(group["winning_grain"], group["lower_grain"]) for group in groups] == [
+        ("country", "state"),
+        ("state", "congressional_district"),
+    ]
     own = receipts[1]["pass_receipt"]
     assert own["retired"] == ["own"]
     (block,) = own["blocks"]
@@ -704,11 +823,13 @@ def test_the_pass_records_what_it_did_where_a_stage_keeps_the_receipts() -> None
         "own",
     )
     assert block["factor"] == pytest.approx(FACTOR)
-    assert (block["lower_rows"], block["follower_rows"]) == (3, 1)
+    assert block["lower_rows"] == 3
     (left,) = own["left_as_they_are"]
     assert left["measure"] == "wages_salaries_amount"
     assert "older than the state rows' own file" in left["reason"]
-    # With no record started, the pass records nothing and runs the same.
+    district = receipts[2]["pass_receipt"]["counts"]
+    assert district["congressional_district_by_parent_basis"] == {"historic_table_2": 2}
+    # With no record started, the call records nothing and runs the same.
     assert _nest(_registry())["state_01"].value == pytest.approx(30.0 * FACTOR)
 
 
@@ -719,10 +840,48 @@ def test_a_derivation_that_cannot_run_names_its_quantity() -> None:
         control_value=120.0,
         total_name="own",
         total_value=0.0,
-        lower=(("01", 30.0),),
+        rows=(0,),
     )
     with pytest.raises(ValueError, match=f"{MEASURE}.*control over own.*zero"):
-        target_nesting.national_share_surface(NATIONAL_SOI, [leg])
+        target_nesting.nest_soi_levels([_state("01", 30.0)], [leg], crosswalk=None)
+
+
+@pytest.mark.parametrize(
+    ("rows", "refusal"),
+    [
+        ((), "holds no state row"),
+        ((0, 3), "is not a row of the state surface"),
+        ((1, 2), "one row for each state"),
+        ((1,), "are not rows of the national leg"),
+    ],
+    ids=["no-row", "a-country-row", "two-concepts", "a-row-left-out"],
+)
+def test_a_national_leg_that_is_not_the_state_rows_of_its_concept_is_refused(
+    rows, refusal
+) -> None:
+    """A leg is the state rows of one concept, one row for each state, and all
+    of them: a state row that the leg left out would take its factor
+    unplanned, through the bridge of its target."""
+
+    band = _state("06", 5.0, agi_lower_bound="100000", agi_upper_bound="200000")
+    specs = [
+        _state("01", 30.0),
+        _state("06", 50.0),
+        TargetSpec(**{**band.__dict__, "name": "state_06_band"}),
+        _spec("own", 100.0, record_set=OWN_US, level="country"),
+        # A district row brings its state row into the call.
+        *_block("01", 10.0, 15.0),
+    ]
+    leg = target_nesting.ShareLeg(
+        concept=MEASURE,
+        control_name="control",
+        control_value=120.0,
+        total_name="own",
+        total_value=100.0,
+        rows=rows,
+    )
+    with pytest.raises(ValueError, match=refusal):
+        target_nesting.nest_soi_levels(specs, [leg], crosswalk=CROSSWALK)
 
 
 @pytest.mark.parametrize(
@@ -807,21 +966,6 @@ def test_a_derivation_that_cannot_run_names_its_quantity() -> None:
             ),
             "must be of one sign and not zero",
         ),
-        # A follower is matched by its measure id, so it must be of the state
-        # rows' tax year and bind their quantity.
-        (
-            _registry(
-                _district(
-                    record_set="irs_soi.ty2023.congressional_district_2023.all_returns",
-                    period=2023,
-                )
-            ),
-            "only when the two files are of one tax year",
-        ),
-        (
-            _registry(_district(variable="pension_contributions")),
-            "a follower takes the factor of its own quantity only",
-        ),
     ],
     ids=[
         "two-controls",
@@ -835,8 +979,6 @@ def test_a_derivation_that_cannot_run_names_its_quantity() -> None:
         "own-total-of-another-year",
         "control-of-zero",
         "control-of-the-other-sign",
-        "follower-of-another-year",
-        "follower-of-another-quantity",
     ],
 )
 def test_a_pair_that_is_not_one_quantity_from_one_file_is_refused(
@@ -904,10 +1046,29 @@ PINNED_PAIRS = {
     "real_estate_taxes_amount": (1.022698, 0.9988),
     "real_estate_taxes_claims": (0.992795, 0.9991),
 }
-#: The thirteen paired measures that the district file binds: eleven of the
-#: fourteen of microcosm#1243 (wages and taxable income are deferred there)
-#: and the charitable deduction (SALT and real estate taxes are deferred).
-PINNED_FOLLOWER_MEASURES = 13
+#: The district rows of each paired measure that the district file binds:
+#: eleven of the fourteen of microcosm#1243 (wages and taxable income are
+#: deferred there) and the two charitable measures (SALT and real estate taxes
+#: are deferred). Each has 427 rows: 436 districts less the nine of the states
+#: that are at-large on the source plan. The band unbinds the ten of one state
+#: for the charitable amount.
+PINNED_DISTRICT_ROWS = {
+    measure: 427
+    for measure in (
+        "adjusted_gross_income",
+        "return_count",
+        "taxable_ira_distributions_amount",
+        "taxable_ira_distributions_returns",
+        "taxable_pension_income_amount",
+        "taxable_pension_income_returns",
+        "taxable_social_security_amount",
+        "taxable_social_security_returns",
+        "unemployment_compensation_amount",
+        "unemployment_compensation_returns",
+        "itemized_deductions_amount",
+        "charitable_returns",
+    )
+} | {"charitable_amount": 417}
 
 
 def test_the_pinned_feed_nests_the_twenty_pairs() -> None:
@@ -939,7 +1100,7 @@ def test_the_pinned_feed_nests_the_twenty_pairs() -> None:
     by_name = {spec.name: spec for spec in registry.specs}
     nesting = us_national_soi_nesting()
     assert {pair.lower_measure for pair in nesting.pairs} == set(PINNED_PAIRS)
-    followers = 0
+    district_rows: dict[str, int] = {}
     for pair in nesting.pairs:
         rows = [
             spec
@@ -972,22 +1133,26 @@ def test_the_pinned_feed_nests_the_twenty_pairs() -> None:
             for spec in registry.specs
             if spec.metadata.get("ledger_source_record_id") == own_id
         ]
-        district_rows = [
-            spec
-            for spec in registry.specs
-            if spec.metadata.get("congressional_district_geoid")
-            and spec.metadata.get("source_measure_id") == pair.lower_measure
-            and spec.metadata.get("uprating_index")
-            == f"national_control_{pair.control_measure}"
-        ]
-        if district_rows:
-            followers += 1
-            assert len(district_rows) == 436
-            assert {spec.metadata["uprating_factor"] for spec in district_rows} == {
-                rows[0].metadata["uprating_factor"]
-            }
-            assert all(PARENT_KEY not in spec.metadata for spec in district_rows)
-    assert followers == PINNED_FOLLOWER_MEASURES
+        # A district row of the measure nests in a state row of the pair,
+        # after the state row took the control, and the two age from one
+        # period by one factor.
+        names = {spec.name for spec in rows}
+        for spec in registry.specs:
+            metadata = spec.metadata
+            if not (
+                metadata.get("ledger_geography_level") == "congressional_district"
+                and metadata.get("source_measure_id") == pair.lower_measure
+            ):
+                continue
+            district_rows[pair.lower_measure] = (
+                district_rows.get(pair.lower_measure, 0) + 1
+            )
+            state = by_name[metadata[PARENT_KEY]]
+            assert state.name in names, spec.name
+            assert metadata[CONTROL_KEY].startswith(f"{DISTRICT_SOI}:")
+            for key in ("uprating_index", "uprating_to_period", "aging_factor"):
+                assert metadata[key] == state.metadata[key], (spec.name, key)
+    assert district_rows == PINNED_DISTRICT_ROWS
     # No Historic Table 2 US total of a paired measure is left, nor its copy.
     assert not [
         spec.name

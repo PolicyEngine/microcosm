@@ -22,7 +22,6 @@ from microcosm.build.us_runtime.target_sets import (
     CONGRESSIONAL_DISTRICT_PREDICATE,
     LOCAL_PRODUCT,
     NATIONAL_PRODUCT,
-    STATE_CD_RULE,
     require_declared_us_target_levels,
     us_target_set_declaration,
     us_target_set_declarations,
@@ -61,23 +60,37 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: Schedule A items are pairs of the national-to-state pass under Table 2.1,
 #: so four Historic Table 2 US rows stop binding (28,099 and 6,197 before),
 #: and the 102 charitable state rows that a known gap held out of
-#: national_state bind again, at the national level.
+#: national_state bind again, at the national level. Measured again for the
+#: one call of microcosm#1760 over the SOI country, state and district rows:
+#: the compile nests every district row in its state row, so national
+#: ``full`` binds no district row raw, and 921 district rows leave it
+#: (28,095 before): 441 in the states that are at-large on the source plan,
+#: the 436 rows of the filer count, which no state row measures, and 44 rows
+#: of states whose factor is outside the bridge's band.
 PINNED_NATIONAL = {
-    "full": (28_095, "c5fab741c9b2"),
+    "full": (27_174, "e7d30aa39523"),
     "national_state": (6_295, "c4f3666efca6"),
 }
+#: The versions of ``full`` and ``state_cd`` were measured again for the one
+#: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
+#: district values move by 7.0e-16 at most), and the district rows' metadata
+#: moves. ``cross_grain_value_before`` and ``cross_grain_factor`` are read
+#: before aging and before any pair's factor, the taxable-interest district
+#: rows take their state row's rebase and period keys, and the keys of the
+#: retired rules leave.
 PINNED_LOCAL = {
     "state": (4_584, "e610833b933c"),
     "totals": (255, "90e0995f7349"),
-    "full": (25_463, "4b25bbad85bf"),
-    "state_cd": (25_463, "4b25bbad85bf"),
+    "full": (25_463, "8eb0420a9e92"),
+    "state_cd": (25_463, "8eb0420a9e92"),
     "state_county": (4_584, "e610833b933c"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
 #: No local mode keeps a country row. The ``state`` and ``state_county``
 #: modes also leave out every district row of IRS SOI: the district file's
-#: rows (50 bound measures x 436 districts).
+#: rows that the compile nests (21,800 before the one call of microcosm#1760:
+#: 50 bound measures x 436 districts).
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
     # 387 before the rule of one target for each cell (two equal national
@@ -88,7 +101,7 @@ _COUNTRY_ROWS_LEFT_OUT = {
 }
 _STATE_ROWS_LEFT_OUT = {
     **_COUNTRY_ROWS_LEFT_OUT,
-    ("irs_soi", "congressional_district"): 21_800,
+    ("irs_soi", "congressional_district"): 20_879,
 }
 PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state": _STATE_ROWS_LEFT_OUT,
@@ -230,8 +243,6 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
             == local_tool.CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX
         )
         assert prefix_test.value == local_tool.cd_surface.CD_FILE_RECORD_SET_SPEC_PREFIX
-    state_cd = us_target_set_declaration(LOCAL_PRODUCT, "state_cd").clause("soi")
-    assert state_cd.rule == STATE_CD_RULE
     county = us_target_set_declaration(LOCAL_PRODUCT, "state_county")
     assert county.built_rows("acs_households").family == (
         local_tool.county_surface.ACS_HOUSEHOLDS_FAMILY
@@ -240,6 +251,10 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
         for declaration in product.modes.values():
             for clause in declaration.compiled:
                 assert clause.levels is None or clause.levels <= US_LEVELS
+                # The compile reconciles every level before a mode selects,
+                # so a mode only selects: no clause runs a rule of its own
+                # (microcosm#1760).
+                assert clause.rule is None
             for built in declaration.built:
                 assert set(built.levels.values()) <= US_LEVELS
 
@@ -414,9 +429,7 @@ def test_a_local_mode_refuses_a_row_at_a_level_it_does_not_state(mode) -> None:
         _row(f"{family}_country", family, ledger_geography_level="country")
         for family in FAMILY_CLAUSE
     ]
-    rules = {STATE_CD_RULE: lambda specs: (specs, {})}
-
-    kept = select_target_set(declaration, [*state_rows, *left_out_rows], rules=rules)
+    kept = select_target_set(declaration, [*state_rows, *left_out_rows])
     assert [spec.name for spec in kept.specs] == [row.name for row in state_rows]
     assert dict(kept.left_out_by_level) == {
         (family, "country"): 1 for family in sorted(FAMILY_CLAUSE)
@@ -426,9 +439,7 @@ def test_a_local_mode_refuses_a_row_at_a_level_it_does_not_state(mode) -> None:
         "snap_county", "usda_snap", ledger_geography_level="county", state_fips="06"
     )
     with pytest.raises(TargetLevelError) as refusal:
-        select_target_set(
-            declaration, [*state_rows, *left_out_rows, county], rules=rules
-        )
+        select_target_set(declaration, [*state_rows, *left_out_rows, county])
     assert (
         f"local/{mode}: 1 target(s) are at a level that no clause keeps and no "
         "clause leaves out on purpose" in str(refusal.value)
@@ -437,9 +448,7 @@ def test_a_local_mode_refuses_a_row_at_a_level_it_does_not_state(mode) -> None:
         refusal.value
     )
     # With --families medicaid the SNAP clause is off: the run names no SNAP row.
-    select_target_set(
-        declaration, [*state_rows, county], clause_ids=["medicaid"], rules=rules
-    )
+    select_target_set(declaration, [*state_rows, county], clause_ids=["medicaid"])
 
 
 def test_the_soi_predicate_is_the_declared_clause(local_tool) -> None:
@@ -565,8 +574,9 @@ def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) ->
         assert left_out == PINNED_LOCAL_LEVELS_LEFT_OUT[mode], mode
         assert len(left_out) == len(surface.levels_left_out), mode
         assert surface.soi_receipt["soi_mode"] == mode
-        # ``state_cd`` and ``full`` run the district rule, whose receipt
-        # counts its rows by kind.
+        # ``state_cd`` and ``full`` keep district rows: their receipt is the
+        # compile's district receipt, with the mode's own rows counted by
+        # kind.
         if mode not in ("state_cd", "full"):
             soi = sum(spec.family == "irs_soi" for spec in specs)
             assert surface.soi_receipt["counts"] == {"total": soi}

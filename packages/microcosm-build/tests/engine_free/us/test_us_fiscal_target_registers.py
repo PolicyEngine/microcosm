@@ -94,26 +94,30 @@ PINNED_REGISTERS = {
 #: Historic Table 2 US rows of SALT and real estate taxes stop binding beside
 #: Table 2.1 (four rows), and those of the charitable deduction, new in the
 #: feed, stop binding at once; 306 state values and 872 district values move.
+#: Measured again for the one call of microcosm#1760 over the SOI country,
+#: state and district rows: every district row nests in its state row, and
+#: 921 district rows leave (441 in the states at-large on the source plan, the
+#: 436 rows of the filer count, and 44 rows outside the bridge's band).
 PINNED_COMPILES = {
     "unaged": (
-        28_094,
-        "552811d6a77f",
-        "8b4f72dc1fb4a8df949ea0234479fbf9c978067ff365cafa7531d29fa12631a9",
+        27_173,
+        "dec66e0a3c32",
+        "51806ddb78284e2cc870195ea744d2889a156889b98e8b95484f47a5d6480701",
     ),
     "aged": (
-        28_094,
-        "ef332344179c",
-        "d8ead80910268fcae6acf7932b9843ee666b0cc1ddbef9b79e6ee52c07e1b369",
+        27_173,
+        "b749a9d1674e",
+        "e8b2bfae161342f44140933b964d86554f4e6da74e1c1c88a47f38f1fcd4bcf5",
     ),
     "unaged_student_loans": (
-        28_224,
-        "5d5b525c515a",
-        "74482af4852a51f62675691d7da50b3d4044c0ee5efe3a682b1d240c0675dbc6",
+        27_303,
+        "6476f3c50096",
+        "afb77520bc43f4cbff43da2b684f818fd33658ee1c9643d94de5764f9bbc7798",
     ),
     "aged_student_loans": (
-        28_224,
-        "ed5e1ceb6f70",
-        "d2e620af64bf7dfca60889ae4c09cfd7593e965ed1af91d68de5c959e83f33d8",
+        27_303,
+        "c0ccfac123e6",
+        "26ca11f82491aa7dd4c2c9426a55e40fe06e3e7f24e8317a047cc6b8f1cbaa65",
     ),
 }
 COMPILE_FLAGS = {

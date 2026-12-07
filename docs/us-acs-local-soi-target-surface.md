@@ -195,12 +195,16 @@ storage](#target-matrix-storage) replaces this.
 the district rows of the TY2022 SOI congressional-district file (`22incd.csv`,
 record set `irs_soi.ty2022.congressional_district_2022.all_returns`), each
 nested in its Historic Table 2 state row, so that every state concept has one
-vintage. The rule is `us_acs_local_cd_surface.state_cd_soi_surface`. Since
-microcosm#1760 that function calls
-`us_runtime.target_nesting.district_soi_surface`: the shared cross-grain
-operator divides each state row among its district rows, with the choices
-below declared in `us/cross_grain_declarations.json`. `full` nests its
-district rows by the same rule. See [US target nesting](us-target-nesting.md).
+vintage. The compile nests the district rows before any mode selects
+(`us_runtime.target_nesting.nest_soi_levels`, microcosm#1760): in one call
+with the national-to-state pass, the shared cross-grain operator divides each
+state row among its district rows, with the choices below declared in
+`us/cross_grain_declarations.json`. `state_cd` and `full` select those rows,
+and national `full` binds the same district rows. Until that change the
+local tool ran the district tier at selection
+(`us_acs_local_cd_surface.state_cd_soi_surface`), and national `full` bound
+the district rows as the file gave them. See [US target
+nesting](us-target-nesting.md).
 
 ### One vintage per state concept
 
@@ -232,26 +236,41 @@ and since 7 December 2026 those of six more (the charitable, SALT and real
 estate taxes deductions), are at the level of a newer national row (decision 2 of microcosm#1760: one
 factor for each quantity, [US target nesting](us-target-nesting.md),
 "National to state"). The district rows are shares of those state rows, so
-they move with them. The district-file rows take the same factor in the
-compile, so the factors below are as measured at the re-pin.
+they move with them.
 
 The factor of a (state, concept) block is the Historic Table 2 state row over
-the sum of the state's district rows. On the pinned feed, by measure across
-the 43 states with district rows, the factors are mostly 1.00 to 1.05.
+the sum of the state's district rows. Since the one call over the SOI levels
+(microcosm#1760) the compile reads it before aging, on the district file's
+own values, after the state row took its national control. So the factor of
+a paired quantity also holds the pair's factor, which is the same in every
+state. The band compares each factor with its quantity's median, so the
+pair's factor does not change which blocks the band drops. On the pinned
+feed, by measure across the 43 states with district rows, most measures have
+a median factor from 0.98 to 1.07.
 
-- **Counts and amounts cluster near 1.02** (median `return_count` factor
-  1.017, median AGI factor 1.019). Both files are tax year 2022 and are aged
-  to 2024 by the same factors, so a factor is the level difference between
-  the two publications: the district file's districts count about 1.7% fewer
-  returns than Historic Table 2. Before the re-pin the district file was
-  stamped tax year 2023 (PR #1040, #1030), so it was aged one year less, and
-  the amount factors clustered near 1.05.
-- **Taxable interest reflects a known level difference** (2.28 to 2.62,
-  median 2.40, the Table 4.3 rebase). Capital-gains factors sit near 1: since
-  microcosm#1038 (#1040) both files' capital-gains rows are shares of the same
-  Table 1.4 control (amounts 0.93 to 1.20, median 0.98; returns 0.98 to 1.00).
+- **Counts and amounts cluster near 1.02.** Both files are tax year 2022, so
+  a factor is the level difference between the two publications, times the
+  pair's factor for a paired quantity. The median `return_count` factor is
+  1.023, the pair's 1.006 times 1.017: the district file's districts count
+  about 1.7% fewer returns than Historic Table 2. The median AGI factor is
+  1.054, the pair's 1.034 times 1.019. Before the re-pin to `13294b93` the
+  district file was stamped tax year 2023 (PR #1040, #1030), so it was aged
+  one year less, and the amount factors clustered near 1.05.
+- **Taxable interest reflects a known level difference** (amounts 2.35 to
+  2.70, median 2.47, the Table 4.3 rebase; returns median 1.11). When the
+  factor was read after aging, the amounts were 2.28 to 2.62, median 2.40:
+  the district rows aged from 2022 and the state row from the rebase's 2023.
+- **Capital gains reflect a concept difference** (amounts 0.77 to 1.00,
+  median 0.82; returns 0.41 to 0.42, median 0.41). The Historic Table 2 state
+  row is a share of the Table 1.4 Schedule D control, and the district file's
+  rows count the returns with a line-7 gain or loss. A district keeps its
+  share of its state's line-7 rows, the assumption that the share step of the
+  state rows also makes ([US SOI capital-gains
+  concepts](us-soi-capital-gains-concepts.md)). Before the one call the
+  district rows were shares of the same control, and the factors sat near 1
+  (amounts 0.93 to 1.20, median 0.98; returns 0.98 to 1.00).
 - **The largest single-state factors** are on qualified and ordinary dividends
-  (Hawaii, 2.47 and 2.10), charitable contributions (Washington, 1.38),
+  (Hawaii, 2.47 and 2.10), charitable contributions (Washington, 1.33),
   tax-exempt interest (Utah, 1.39) and rental income (New York, 0.70), where
   the two tables disagree about one state's level. The factor band below drops
   those blocks.
@@ -290,12 +309,14 @@ On the pinned feed the band drops five blocks:
 |---|---|---:|---:|---:|
 | Hawaii | `qualified_dividends_amount` | 2.47 | 1.04 | 2.37 |
 | Hawaii | `ordinary_dividends_amount` | 2.10 | 1.04 | 2.03 |
-| Washington | `charitable_amount` | 1.38 | 1.05 | 1.32 |
+| Washington | `charitable_amount` | 1.33 | 1.01 | 1.32 |
 | Utah | `tax_exempt_interest_amount` | 1.39 | 1.06 | 1.32 |
 | New York | `rental_royalty_income_amount` | 0.70 | 1.02 | 0.68 |
 
 That removes 44 district rows (Washington 10, Hawaii 2 x 2, New York 26,
-Utah 4). The largest gaps the band keeps are 1.22x (Wisconsin partnership and
+Utah 4). Since the one call, Washington's factor and its median hold the
+charitable pair's factor, 0.959 (they were 1.38 and 1.05), and its relative
+gap does not move. The largest gaps the band keeps are 1.22x (Wisconsin partnership and
 S-corporation income, West Virginia capital gains) and 1.20x (Mississippi
 capital gains); every other kept block is within 1.19x. So on this feed any
 tolerance above the largest kept gap (1.220) and below Utah's (1.316) drops

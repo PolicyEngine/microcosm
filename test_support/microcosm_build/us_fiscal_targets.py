@@ -1213,6 +1213,41 @@ def _cms_state_enrollment_fact(
     }
 
 
+#: The contract of each Historic Table 2 state record set, which names its
+#: table and not its state.
+_SOI_HISTORIC_TABLE_2_STATE_SPECS = {
+    "state_agi": "state_agi_counts_and_amounts",
+    "state_broad": "state_broad_totals",
+    "state_eitc": "state_eitc",
+}
+
+
+def soi_record_set_spec_id(record_set_id: str) -> str:
+    """The contract id that the pinned feed gives an IRS SOI record set.
+
+    The feed records it in ``layout.record_set_spec_id``: the record set id
+    without its tax year, with a version, so
+    ``irs_soi.ty2022.congressional_district_2022.all_returns`` reads
+    ``irs_soi.congressional_district_2022.all_returns.v1``. A Historic Table
+    2 state record set names its table, not its state:
+    ``irs_soi.ty2022.historic_table_2.state_broad.ca`` reads
+    ``irs_soi.historic_table_2.state_broad_totals.v1``. The compile reads the
+    id to place an SOI row on its surface
+    (``target_nesting.is_state_surface_spec`` and ``is_cd_file_spec``).
+    """
+
+    parts = [
+        part for part in record_set_id.split(".") if not re.fullmatch(r"ty\d{4}", part)
+    ]
+    if (
+        parts[:2] == ["irs_soi", "historic_table_2"]
+        and len(parts) > 2
+        and parts[2] in _SOI_HISTORIC_TABLE_2_STATE_SPECS
+    ):
+        parts = [*parts[:2], _SOI_HISTORIC_TABLE_2_STATE_SPECS[parts[2]]]
+    return ".".join([*parts, "v1"])
+
+
 def _dynamic_ledger_fact(
     *,
     source_record_id: str,
@@ -1225,10 +1260,26 @@ def _dynamic_ledger_fact(
     groupby_dimension: str = "",
     groupby_value_id: str = "all",
     layout_record_set_id: str | None = None,
+    layout_record_set_spec_id: str | None = None,
     dimensions: dict[str, object] | None = None,
     universe_constraints: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
+    """A Ledger fact as the pinned feed gives it.
+
+    An IRS SOI fact names the contract of its record set, as every SOI fact of
+    the feed does (:func:`soi_record_set_spec_id`), unless
+    ``layout_record_set_spec_id`` names another.
+    """
+
     fact_id = _fact_id(source_record_id, period_value)
+    record_set_id = layout_record_set_id or f"{source_name}.record_set"
+    if layout_record_set_spec_id is None and source_name == "irs_soi":
+        layout_record_set_spec_id = soi_record_set_spec_id(record_set_id)
+    spec_layout = (
+        {}
+        if layout_record_set_spec_id is None
+        else {"record_set_spec_id": layout_record_set_spec_id}
+    )
     fact_dimensions = dict(dimensions or {})
     hierarchy_dimensions = dict(fact_dimensions)
     if groupby_dimension and groupby_value_id:
@@ -1263,7 +1314,8 @@ def _dynamic_ledger_fact(
         "dimension_value_labels": dimension_value_labels,
         "universe_constraints": {"constraints": list(universe_constraints or [])},
         "layout": {
-            "record_set_id": layout_record_set_id or f"{source_name}.record_set",
+            "record_set_id": record_set_id,
+            **spec_layout,
             "groupby_dimension": groupby_dimension,
             "groupby_dimension_label": (dimension_labels.get(groupby_dimension, "")),
             "groupby_value_id": groupby_value_id,

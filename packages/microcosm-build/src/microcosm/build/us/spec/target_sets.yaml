@@ -182,8 +182,8 @@ products:
         names (default state,cd).
   - id: full
     description: As state, but the SOI rows are every state-bearing row at state and district level, the
-      congressional-district file included. Its district rows nest in the Historic Table 2 state row, as
-      in state_cd (microcosm#1760, ruled 27 Nov 2026).
+      congressional-district file included. Its district rows are the compile's, nested in the Historic
+      Table 2 state row (microcosm#1760, ruled 27 Nov 2026).
     compiled:
     - id: snap
       families:
@@ -226,10 +226,10 @@ products:
       metadata:
         state_fips:
           present: true
-      rule: state_cd_district_shares
       rationale: An explicit opt-in that keeps every state-bearing SOI row. It does not fit in memory
-        on one 128 GB machine (microcosm#1728). The Historic Table 2 state row is the parent of a district
-        row on every surface (ruled 27 Nov 2026), so the rule of state_cd nests the district rows here too.
+        on one 128 GB machine (microcosm#1728). The compile nests each district row in its Historic Table
+        2 state row before any mode selects (target_nesting.nest_soi_levels, microcosm#1760), so this mode
+        selects the reconciled rows.
     built:
     - id: population
       family: census_population
@@ -243,7 +243,8 @@ products:
         names (default state,cd).
   - id: state_cd
     description: As state, plus the congressional-district file's district rows as within-state shares
-      of the Historic Table 2 state level, with one vintage for each state concept.
+      of the Historic Table 2 state level, with one vintage for each state concept, as the compile nested
+      them.
     compiled:
     - id: snap
       families:
@@ -286,10 +287,10 @@ products:
       metadata:
         state_fips:
           present: true
-      rule: state_cd_district_shares
-      rationale: An explicit opt-in. The rule (tools/us_acs_local_cd_surface.py state_cd_soi_surface)
-        takes the state mode's SOI rows as the state level and keeps the district file's district rows
-        only as shares of it. --cd-holdout-fraction holds a block of district rows out of the solve.
+      rationale: An explicit opt-in. The compile nests each district row in its Historic Table 2 state
+        row before any mode selects (target_nesting.nest_soi_levels, microcosm#1760), so the district rows
+        are shares of the state mode's SOI rows. --cd-holdout-fraction holds a block of district rows out
+        of the solve.
     built:
     - id: population
       family: census_population

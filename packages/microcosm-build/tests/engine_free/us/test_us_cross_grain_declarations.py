@@ -349,7 +349,6 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
     nesting = declarations.us_national_soi_nesting()
     assert nesting.pass_id == declarations.NATIONAL_SOI
     assert nesting.lower_record_set_family == "historic_table_2"
-    assert set(nesting.follower_record_set_families) == {"congressional_district"}
     lowers = [pair.lower_measure for pair in nesting.pairs]
     assert len(lowers) == len(set(lowers)) == 20
     assert {pair.control_record_set_family for pair in nesting.pairs} == {
@@ -495,11 +494,13 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
                 "reason",
             )
         ),
+        # The district rows take a pair's factor through their state row, in
+        # the one call over the SOI levels (microcosm#1760): no file follows.
         (
-            lambda d: _scaled(d)["follower_record_set_families"].update(
-                congressional_district=" "
+            lambda d: _scaled(d).update(
+                follower_record_set_families={"congressional_district": "rows"}
             ),
-            "is scaled",
+            "names follower_record_set_families",
         ),
         (lambda d: _scaled(d).update(reason=""), "is scaled"),
     ],

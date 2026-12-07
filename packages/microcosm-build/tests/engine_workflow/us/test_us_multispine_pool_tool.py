@@ -388,8 +388,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # left_out_levels in the target sets.
             # microcosm#1883's two exact-k target-set inputs move it again,
             # and so does the national_state exclusion that loses its
-            # known-gap hold-out (microcosm#1760).
-            "spec_sha256": "b8982f416c979901de88992eb14388ba3060c242959f1e4f5c06e2ac4a56263d",
+            # known-gap hold-out (microcosm#1760). The local modes' two
+            # district rules leave the target sets when the compile nests
+            # every district row in one call (microcosm#1760).
+            "spec_sha256": "5b16eaa798d49a9ebc84bfbfd81ad022cd34194cc83df5c6731ac1854fb3d430",
         },
     }
 

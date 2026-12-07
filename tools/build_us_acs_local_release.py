@@ -364,7 +364,8 @@ LEGACY_STAGING_REFRESH_RECIPE = (
 #: ``state_cd`` (explicit opt-in) binds the congressional-district file's
 #: district rows on top of ``state``, keeping one vintage per state concept:
 #: Historic Table 2 gives a state concept's level, the district file only
-#: each district's share of it (``us_acs_local_cd_surface.state_cd_soi_surface``).
+#: each district's share of it (the compile nests them,
+#: ``target_nesting.nest_soi_levels``).
 #: A hash-assigned block of its district targets is held out of calibration
 #: and scored against a pro-rata baseline. The target matrix is sparse in
 #: every mode. docs/us-acs-local-soi-target-surface.md has the surfaces.
@@ -724,8 +725,10 @@ def soi_surface_predicate(soi_mode: str):
       AGI-band slices: every SOI fact without a named role gets it, which at
       state level includes the all-income-range state and district rows.
     - ``full`` keeps them all.
-    - ``state_cd`` is not a filter: this returns the ``full`` candidates it
-      starts from, and :func:`state_admin_surface` reconciles them.
+    - ``state_cd`` keeps them all too. The compile has nested each district
+      row in its Historic Table 2 state row
+      (``target_nesting.nest_soi_levels``, microcosm#1760), so the mode only
+      selects.
     - ``state_county`` keeps the ``state`` rows; the county rows split them.
     """
 
@@ -747,8 +750,9 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44).
     ``crosswalk`` is the congressional-district vintage crosswalk the compile
-    reads; by default the reviewed one. :func:`state_admin_surface` passes the
-    one it also gives the ``state_cd`` rule, so the tool compiles in one place.
+    reads to nest the district rows; by default the reviewed one.
+    :func:`state_admin_surface` passes the one whose sha256 its receipt
+    records.
     """
 
     from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
@@ -826,12 +830,14 @@ def state_admin_surface(
     ``medicaid`` and ``soi`` of the mode's declaration in
     ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick them, in
     that order; ``families`` turns clauses on by id. The SOI slice follows
-    :func:`soi_surface_predicate` for ``state`` (the default), ``totals`` and
-    ``full``; ``state_cd`` adds the reconciled congressional-district rows
-    (:func:`us_acs_local_cd_surface.state_cd_soi_surface`). The surface also
-    lists the compiled targets of those families that the mode leaves out
-    because of their level (``levels_left_out``); the materialize stage
-    writes the list in ``materialize_rss.json``.
+    :func:`soi_surface_predicate`. The compile reconciled every level before
+    the mode selects (microcosm#1760): a district row that a mode keeps is
+    already nested in its Historic Table 2 state row, and the SOI receipt of
+    a mode that keeps district rows is the compile's receipt of the district
+    surface, with the counts of the mode's own rows. The surface also lists
+    the compiled targets of those families that the mode leaves out because
+    of their level (``levels_left_out``); the materialize stage writes the
+    list in ``materialize_rss.json``.
     """
 
     # Refuse an unknown mode before loading the feed and compiling the registry.
@@ -840,10 +846,10 @@ def state_admin_surface(
     from microcosm.build.us_runtime import (
         default_congressional_district_vintage_crosswalk_path,
         load_congressional_district_vintage_crosswalk,
+        target_nesting,
     )
     from microcosm.build.us_runtime.target_sets import (
         LOCAL_PRODUCT,
-        STATE_CD_RULE,
         us_target_set_declaration,
     )
     from microcosm.calibrate.registry import TargetRegistry
@@ -851,16 +857,13 @@ def state_admin_surface(
 
     crosswalk_path = default_congressional_district_vintage_crosswalk_path()
     crosswalk = load_congressional_district_vintage_crosswalk(crosswalk_path)
-    registry, ri_substitutions = _compiled_fiscal_registry(feed, crosswalk=crosswalk)
-
-    def state_cd_district_shares(candidates):
-        surface = cd_surface.state_cd_soi_surface(
-            candidates,
-            state_surface_predicate=soi_surface_predicate(SOI_MODE_STATE),
-            crosswalk=crosswalk,
-            crosswalk_sha256=_sha256(crosswalk_path),
+    with target_nesting.nesting_record() as receipts:
+        registry, ri_substitutions = _compiled_fiscal_registry(
+            feed, crosswalk=crosswalk
         )
-        return surface.specs, surface.receipt
+        district_surface = target_nesting.last_pass_receipt(
+            receipts, target_nesting.DISTRICT_SOI
+        )
 
     declaration = us_target_set_declaration(LOCAL_PRODUCT, soi_mode)
     selection = select_target_set(
@@ -869,11 +872,25 @@ def state_admin_surface(
         clause_ids=[
             clause_id for clause_id in declaration.clause_ids if clause_id in families
         ],
-        rules={STATE_CD_RULE: state_cd_district_shares},
     )
     soi_receipt: dict = {"soi_mode": soi_mode}
-    if "soi" in selection.rule_receipts:
-        soi_receipt.update(selection.rule_receipts["soi"])
+    soi_specs = [spec for spec in selection.specs if spec.family == "irs_soi"]
+    _state_level, district_level = target_nesting.us_pass_grains(
+        target_nesting.DISTRICT_SOI
+    )
+    if district_surface is not None and any(
+        spec.metadata.get("ledger_geography_level") == district_level
+        for spec in soi_specs
+    ):
+        soi_receipt.update(district_surface)
+        soi_receipt["counts"] = target_nesting.soi_surface_counts(
+            soi_specs, state_surface_predicate=soi_surface_predicate(SOI_MODE_STATE)
+        )
+        soi_receipt["sigma"] = target_nesting.soi_surface_sigma(soi_specs)
+        soi_receipt["crosswalk"] = {
+            **district_surface["crosswalk"],
+            "sha256": _sha256(crosswalk_path),
+        }
     elif "soi" in selection.clause_counts:
         soi_receipt["counts"] = {"total": selection.clause_counts["soi"]}
     return AdminSurface(
