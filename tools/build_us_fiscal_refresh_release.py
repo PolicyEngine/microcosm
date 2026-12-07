@@ -17822,14 +17822,19 @@ class _USBuildRecord:
     Paths are relative to the record's directory, so a build folder moved to
     another machine certifies in place. ``build_dir`` holds the build's own
     files; certification copies them into the release directory of the tier
-    it chooses (microcosm#1585 item 11). (A plain class, for the reason
+    it chooses (microcosm#1585 item 11). ``file_sha256`` is the SHA-256 of
+    the record file's bytes as certification read them, which the
+    certification record names it by. (A plain class, for the reason
     :class:`_RecordedCalibrationResult` gives.)
     """
 
-    def __init__(self, payload: Mapping[str, Any], *, release_root: Path) -> None:
+    def __init__(
+        self, payload: Mapping[str, Any], *, release_root: Path, file_sha256: str
+    ) -> None:
         layout = payload["layout"]
         self.payload = payload
         self.release_root = release_root
+        self.file_sha256 = file_sha256
         self.build = str(payload["build"])
         self.commit = str(payload["code"]["git_commit"])
         self.built_at = str(payload["built_at"])
@@ -17938,7 +17943,8 @@ def _read_us_build_record(path: Path) -> _USBuildRecord:
 
     path = Path(path)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        record_bytes = path.read_bytes()
+        payload = json.loads(record_bytes.decode("utf-8"))
     except (OSError, ValueError) as error:
         raise RuntimeError(f"Cannot read the build record {path}: {error}") from error
     if not isinstance(payload, dict) or payload.get("kind") != US_BUILD_RECORD_KIND:
@@ -17981,7 +17987,11 @@ def _read_us_build_record(path: Path) -> _USBuildRecord:
                 f"Build {payload['build']}: {file_path} ({role}) is not a file "
                 "the build recorded; it appeared after the build finished."
             )
-    return _USBuildRecord(payload, release_root=release_root)
+    return _USBuildRecord(
+        payload,
+        release_root=release_root,
+        file_sha256=hashlib.sha256(record_bytes).hexdigest(),
+    )
 
 
 #: Files certification writes into the release directory, beside the
@@ -18403,8 +18413,10 @@ class _Certification:
         It names the release (the directory certification placed the build
         in), the ID the build is published under and the tier; the dataset
         both manifests pin; the commit that certified the build, the build's
-        commit and what changed between the two; the build record's digest;
-        and each check report in the release directory
+        commit and what changed between the two; the SHA-256 of the build
+        record file's bytes, as a UK record names its build record (not the
+        digest the record carries of itself, ``record_sha256``); and each
+        check report in the release directory
         (:data:`US_CERTIFICATION_CHECK_FILES`) and reform validation, when
         written; and the overrides of the build checks certification was
         given. The build manifest's ``build_checks`` record lists the same
@@ -18435,7 +18447,7 @@ class _Certification:
             },
             build_commit=record.commit,
             changed_since_build=self.changed_since_build,
-            build_record={"sha256": record.payload["record_sha256"]},
+            build_record={"sha256": record.file_sha256},
             checks={
                 key: file_reference(filename)
                 for key, filename in US_CERTIFICATION_CHECK_FILES.items()

@@ -3,8 +3,11 @@
 Certification writes one record of this kind into the release folder of each
 US national, US evidence and UK national build (tracker task 7b · 6). It
 names the release and the build, the dataset it certifies, the commit that
-certified it and the commit that built it, the build record, and each check
-report certification wrote, by file name and SHA-256, and the overrides
+certified it and the commit that built it, the build record, by the SHA-256
+of the build record file's bytes in both countries (a US build record also
+carries a digest of itself, ``record_sha256``, which the record does not
+use), and each check report certification wrote, by file name and SHA-256,
+and the overrides
 of the build's checks certification was given, ``overrides``: options of
 :mod:`microcosm.data.build_checks`, in the order the build manifest's
 ``build_checks`` record lists them (:data:`RELEASE_CERTIFICATION_OVERRIDES`).
@@ -369,8 +372,8 @@ def release_certification_shape_failures(record: object) -> list[str]:
         _has_fields(build_record, ("sha256",)) and _is_sha256(build_record["sha256"])
     ):
         failures.append(
-            f"{_FILE} build_record must carry exactly 'sha256', the build "
-            "record's SHA-256 hex digest."
+            f"{_FILE} build_record must carry exactly 'sha256', the SHA-256 "
+            "hex digest of the build record file's bytes."
         )
     checks = record["checks"]
     if not isinstance(checks, Mapping):
