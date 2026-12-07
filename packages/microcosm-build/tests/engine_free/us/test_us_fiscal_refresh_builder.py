@@ -7089,6 +7089,25 @@ def _assert_release_certification(
     return certification
 
 
+def test_the_record_names_check_reports_of_the_contract_s_us_set() -> None:
+    """The release contract requires a US record to name every check report
+    of the US check set that the release manifest lists, so certification
+    names its check reports from that same set, which includes the build's
+    check evidence (``US_RELEASE_GATE_EVIDENCE_FILES``)."""
+    from microcosm.data import release_certification
+
+    builder = _load_builder_module()
+
+    assert "RELEASE_CERTIFICATION_US_CHECK_FILES" in release_certification.__all__
+    assert builder.US_CERTIFICATION_CHECK_FILES == (
+        release_certification.RELEASE_CERTIFICATION_US_CHECK_FILES
+    )
+    assert (
+        builder.US_RELEASE_GATE_EVIDENCE_FILES.items()
+        <= builder.US_CERTIFICATION_CHECK_FILES.items()
+    )
+
+
 def _certify_a_failed_build_as_evidence(
     builder, *, captured, out: Path, release_id: str, failure: str
 ) -> None:

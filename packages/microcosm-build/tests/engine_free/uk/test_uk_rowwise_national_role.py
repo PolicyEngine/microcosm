@@ -981,6 +981,74 @@ def test_a_local_only_check_of_a_copied_back_national_build_leaves_its_manifest(
     _sums_verify(copied)
 
 
+@pytest.mark.parametrize("receipt_records", ["copied back", "not copied back"])
+def test_a_copied_back_national_build_missing_its_dataset_folder_names_it(
+    monkeypatch, tmp_path, receipt_records
+):
+    """A national build keeps its dataset in ``artifacts/``, not beside its
+    manifest in ``build/``. When the copy-back lacks ``artifacts/``, the
+    refusal names the dataset where the receipt records it: listed as an
+    output, or marked as hashed in the Modal container but never copied to
+    the runs volume."""
+    pytest.importorskip("tables")
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+    from test_support.microcosm_build.modal_copy_back import (
+        copy_back,
+        rewrite_receipt,
+    )
+    from test_support.microcosm_build.uk_full_build_cli import load_tool
+
+    hub = candidate._FakeHub()
+    # As the Modal runner runs every tool, so the build keeps its bundle local.
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    builder, out = _national_build(monkeypatch, tmp_path, hub)
+    monkeypatch.delenv("HF_HUB_OFFLINE")
+    copied, receipt = copy_back(out, tmp_path / "modal-runs")
+    manifest = json.loads((copied / "build" / builder.MANIFEST_FILENAME).read_text())
+    registered = {Path(entry["path"]).name for entry in manifest["outputs"].values()}
+    dataset_names = sorted(
+        path.name
+        for path in (copied / "artifacts").iterdir()
+        if path.name in registered
+    )
+    assert dataset_names
+    receipt_paths = [f"out/artifacts/{name}" for name in dataset_names]
+    if receipt_records == "not copied back":
+        rewrite_receipt(
+            receipt,
+            lambda content: content.update(outputs_not_mirrored=receipt_paths),
+        )
+    shutil.rmtree(copied / "artifacts")
+    stager = load_tool("stage_uk_rowwise_candidate")
+    started: list[FakeEmitterClient] = []
+
+    def start() -> FakeEmitterClient:
+        started.append(FakeEmitterClient(hub_files=hub.files, hub_api=hub))
+        return started[-1]
+
+    monkeypatch.setattr(stager, "_start_bundle_emitter", start)
+
+    with pytest.raises(SystemExit) as refused:
+        stager.main(
+            [
+                "--run-dir",
+                str(copied),
+                "--modal-receipt",
+                str(receipt),
+                "--wait-seconds",
+                "60",
+            ]
+        )
+
+    message = str(refused.value)
+    assert "nothing is staged" in message
+    for name, receipt_path in zip(dataset_names, receipt_paths, strict=True):
+        assert receipt_path in message
+        assert f"out/build/{name}" not in message
+    assert started == []
+    assert hub.commits == []
+
+
 def test_a_national_re_stage_never_replaces_a_landed_record(monkeypatch, tmp_path):
     """On another machine the emitter does not hold the build's hand-over,
     and the directory's outputs changed after it. A record that says the

@@ -31,8 +31,11 @@ US_EVIDENCE_FAILURE_OWNERS = {
     },
     "per_run_file_sha256": None,
 }
-#: Diagnostics artifacts that are not check reports of the build.
-_NOT_CHECKS = frozenset({"calibration_diagnostics", "release_certification"})
+#: Diagnostics artifacts that are not check reports of the build. The
+#: record names reform validation in its own ``reform_validation`` field.
+_NOT_CHECKS = frozenset(
+    {"calibration_diagnostics", "release_certification", "reform_validation"}
+)
 
 
 def _sha256(path: Path) -> str:
@@ -43,10 +46,11 @@ def us_release_certification(release_dir: Path) -> dict[str, Any]:
     """The record certification would write for a US build-folder release.
 
     It names the release and the build the release manifest names,
-    certifies its national dataset, and lists each diagnostics artifact but
-    the calibration diagnostics as a check, under its artifact key. A build
-    of the evidence release sits at the evidence tier and names its failure
-    owners.
+    certifies its national dataset, lists each diagnostics artifact but the
+    calibration diagnostics and reform validation as a check, under its
+    artifact key, and names reform validation when the manifest lists it. A
+    build of the evidence release sits at the evidence tier and names its
+    failure owners.
     """
 
     manifest = json.loads((release_dir / "release_manifest.json").read_text())
@@ -57,6 +61,7 @@ def us_release_certification(release_dir: Path) -> dict[str, Any]:
         for key, entry in manifest["artifacts"].items()
         if entry.get("kind") == "diagnostics" and key not in _NOT_CHECKS
     }
+    reform_validation = manifest["artifacts"].get("reform_validation")
     return {
         "schema_version": 1,
         "kind": RELEASE_CERTIFICATION_KIND,
@@ -79,7 +84,14 @@ def us_release_certification(release_dir: Path) -> dict[str, Any]:
         "changed_since_build": [],
         "build_record": {"sha256": "e" * 64},
         "checks": checks,
-        "reform_validation": None,
+        "reform_validation": (
+            None
+            if reform_validation is None
+            else {
+                "filename": reform_validation["path"],
+                "sha256": reform_validation["sha256"],
+            }
+        ),
         "comparison": None,
         "overrides": [],
         "us": {

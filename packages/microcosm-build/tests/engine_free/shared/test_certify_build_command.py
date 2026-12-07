@@ -517,6 +517,36 @@ def test_an_existing_release_folder_is_refused_before_certification(
         )
 
 
+@pytest.mark.parametrize("leftover", ["file", "link to nothing"])
+def test_leftover_calibration_weights_are_refused_before_certification(
+    tmp_path: Path, leftover: str
+) -> None:
+    """The assembly writes the calibration weights into ``artifacts/``
+    beside the dataset and refuses a file or link already there, so the
+    command refuses one before certification runs, naming what to move
+    aside."""
+    paths = _uk_cut(tmp_path)
+    weights = paths.artifacts / "microcosm_uk_2024_25_calibration.npz"
+    weights.parent.mkdir(parents=True, exist_ok=True)
+    if leftover == "file":
+        weights.write_bytes(b"an earlier assembly's weights")
+    else:
+        weights.symlink_to(tmp_path / "moved-away.npz")
+
+    with pytest.raises(SystemExit) as refused:
+        certify_build.certify_uk_build(
+            paths.cut,
+            certify=lambda inputs: pytest.fail("certified a build assembly refuses"),
+            assemble=lambda argv: pytest.fail("assembled over earlier weights"),
+        )
+
+    message = str(refused.value)
+    assert str(weights) in message
+    assert "move it aside" in message
+    assert "assemble_summary.json" in message
+    assert not paths.release_dir.parent.exists()
+
+
 def test_an_uncertified_build_gets_no_release_folder(tmp_path: Path) -> None:
     """A certification whose summary does not say certified stops the
     command before the assembly. (The UK certification refuses a build whose

@@ -2752,6 +2752,76 @@ def test_a_us_record_must_describe_its_release(
     assert any(expected in failure for failure in failures), failures
 
 
+def test_a_us_record_must_name_each_check_report_the_release_lists(
+    release_dir: Path,
+) -> None:
+    """The release manifest lists each check report of the US check set that
+    the build wrote, and the record names every one, under the same artifact
+    key with the same file name; the listing check holds it to the same
+    SHA-256."""
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(
+        national, lambda record: record["checks"].pop("us_source_coverage")
+    )
+
+    assert _contract_failures(national) == [
+        "release_certification.json checks must name 'us_source_coverage', the "
+        "check report release_manifest.json lists as 'us_source_coverage.json': "
+        "a US record names every check report of the US check set that the "
+        "release ships."
+    ]
+
+
+def _list_a_reform_validation(directory: Path) -> None:
+    """Ship reform validation, as a US build that ran it does: the file, and
+    the release manifest's entry for it under its artifact key."""
+    path = directory / "reform_validation.json"
+    path.write_text("{}")
+
+    def list_it(manifest: dict) -> None:
+        entry = dict(manifest["artifacts"]["us_source_coverage"])
+        entry.update(path=path.name, sha256=_sha256(path))
+        if "role" in entry:
+            entry["role"] = "reform_validation"
+        manifest["artifacts"]["reform_validation"] = entry
+
+    _rewrite_release_manifest(directory, list_it)
+
+
+def test_a_us_record_must_name_the_reform_validation_the_release_lists(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    _list_a_reform_validation(national)
+    write_us_release_certification(
+        national, lambda record: record.update(reform_validation=None)
+    )
+
+    assert _contract_failures(national) == [
+        "release_certification.json reform_validation must name "
+        "'reform_validation.json', which release_manifest.json lists; got None."
+    ]
+
+
+def test_a_us_record_must_name_the_dataset_file_the_release_ships(
+    release_dir: Path,
+) -> None:
+    """The record's dataset is the release manifest's national dataset: the
+    same file name as well as the same SHA-256."""
+    national = _as_us_build_folder_release(release_dir)
+    manifest = json.loads((national / "release_manifest.json").read_text())
+    dataset_key = manifest["default_datasets"]["national"]
+    shipped = manifest["artifacts"][dataset_key]["path"]
+    write_us_release_certification(
+        national, lambda record: record["dataset"].update(filename="other.h5")
+    )
+
+    assert _contract_failures(national) == [
+        f"release_certification.json dataset.filename must name {shipped!r}, the "
+        f"release manifest's national dataset ({dataset_key!r}); got 'other.h5'."
+    ]
+
+
 def test_the_release_manifest_must_list_the_us_record(release_dir: Path) -> None:
     national = _as_us_build_folder_release(release_dir)
     write_us_release_certification(national)
