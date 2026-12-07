@@ -441,8 +441,12 @@ EXPECTED_HASHES = {
     # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
     # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
     # the sign classifier's inputs at new edges, so some imputed values change.
-    "seed_map": "93eec435406aa4c3a86cd8ed61299b3a6f8a356d48cded9bfb9de09773ea8155",
-    "seed_protocol": "a3011402e9c5158b2e96996fce1dcf50b006101a88375f3cb91336bda894d0af",
+    # The lock move to quantile-forest 1.5.0 moves both again: each QRF seed
+    # site's rng_version names it, and microcosm.fit.qrf drops its leaf-array
+    # subclass and passes interpolation="linear" to predict. Some imputed
+    # values change by floating-point rounding.
+    "seed_map": "f76fc69f33cf4eae8772e874a40cc469f15f5b3734beb886b8c12406d41fb122",
+    "seed_protocol": "bddf2ba0f19a15114ca2839b779a2444ed24d8efb2ea99f2f0f6409e330a6044",
     "source_manifest": "43e50ea47dcd50e37474d2c162d7cbd19830e0d9bd4476f58cdd22d6bb6f172e",
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936",

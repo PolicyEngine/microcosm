@@ -1,0 +1,140 @@
+"""The QRF's forests: quantile-forest's own regressor, read by linear interpolation.
+
+``microcosm.fit.qrf._fit_forest`` builds quantile-forest's
+``RandomForestQuantileRegressor`` with no subclass. Since quantile-forest 1.5
+each tree's leaves list their training rows one after another
+(``y_train_indices``), with every leaf's start in ``leaf_offsets``, instead of
+sharing one zero-padded array as wide as the longest leaf. quantile-forest
+1.5's ``predict`` reads quantiles with ``"averaged_inverted_cdf"`` by default;
+the draws pass ``interpolation="linear"``, the definition 1.4 used by default.
+
+These tests pin that the fit builds the library's own class and that a pickled
+``_Forest`` loads as it; that each tree stores exactly its bootstrap draws,
+without padding; and that every grid prediction behind a draw asks for linear
+interpolation, which here gives other values than the library's default.
+"""
+
+from __future__ import annotations
+
+import pickle
+
+import numpy as np
+import pandas as pd
+import pytest
+from quantile_forest import RandomForestQuantileRegressor
+
+from microcosm.fit import qrf
+
+PREDICTORS = ("first", "second", "third")
+DONOR_ROWS = 600
+N_ESTIMATORS = 6
+SEED = 13
+
+
+def _fitted_forest() -> qrf._Forest:
+    """A forest over coarse predictors, so leaves hold several donor rows."""
+
+    generator = np.random.default_rng(SEED)
+    predictors = generator.integers(0, 8, size=(DONOR_ROWS, len(PREDICTORS)))
+    predictors = predictors.astype(np.float64)
+    target = np.exp(generator.normal(2.5, 0.6, DONOR_ROWS)) + predictors[:, 0]
+    return qrf._fit_forest(
+        predictors,
+        target,
+        PREDICTORS,
+        None,
+        seed=SEED,
+        n_estimators=N_ESTIMATORS,
+        max_samples_leaf=None,
+        rng=np.random.default_rng(SEED),
+    )
+
+
+def _recipients() -> pd.DataFrame:
+    generator = np.random.default_rng(SEED + 1)
+    values = generator.integers(0, 8, size=(200, len(PREDICTORS)))
+    return pd.DataFrame(values.astype(np.float64), columns=list(PREDICTORS))
+
+
+def _quantiles(rows: int) -> np.ndarray:
+    return np.random.default_rng(SEED + 2).random(rows)
+
+
+def test_the_fit_builds_quantile_forest_s_own_regressor() -> None:
+    forest = _fitted_forest()
+
+    assert type(forest.model) is RandomForestQuantileRegressor
+
+
+def test_a_pickled_forest_loads_as_quantile_forest_s_own_regressor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The type check on loading accepts the library's class, and draws match."""
+
+    forest = _fitted_forest()
+    payload = pickle.dumps(forest)
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "3")
+
+    restored = pickle.loads(payload)  # noqa: S301 - written by this test
+
+    assert type(restored.model) is RandomForestQuantileRegressor
+    assert restored.columns == forest.columns
+    assert restored.model.n_jobs == 3
+    recipients = _recipients()
+    quantiles = _quantiles(len(recipients))
+    assert (
+        restored.draw(recipients, quantiles).tobytes()
+        == forest.draw(recipients, quantiles).tobytes()
+    )
+
+
+def test_each_tree_stores_its_bootstrap_draws_without_padding() -> None:
+    """One stored entry per bootstrap draw, where 1.4 padded every leaf.
+
+    With no leaf cap and no zero weights, every one of a tree's bootstrap draws
+    (as many as donor rows) is stored once, in the leaf it reaches.
+    """
+
+    store = _fitted_forest().model.forest_
+    stored_rows = getattr(store, "y_train_indices", None)
+
+    assert stored_rows is not None, "the forest keeps no unpadded list of leaf rows"
+    assert np.asarray(stored_rows).shape == (1, N_ESTIMATORS * DONOR_ROWS)
+    assert np.diff(np.asarray(store.tree_offsets)).tolist() == (
+        [DONOR_ROWS] * N_ESTIMATORS
+    )
+    rows_per_node = np.diff(np.asarray(store.leaf_offsets), axis=1)
+    assert rows_per_node.sum(axis=1).tolist() == [DONOR_ROWS] * N_ESTIMATORS
+    padded_entries = rows_per_node.size * int(rows_per_node.max())
+    assert np.asarray(stored_rows).size < padded_entries
+
+
+def test_the_draw_predicts_the_grid_with_linear_interpolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    forest = _fitted_forest()
+    library_predict = forest.model.predict
+    requested_interpolations: list[object] = []
+
+    def recording_predict(features, *args, **kwargs):
+        requested_interpolations.append(kwargs.get("interpolation"))
+        return library_predict(features, *args, **kwargs)
+
+    monkeypatch.setattr(forest.model, "predict", recording_predict)
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    recipients = _recipients()
+    quantiles = _quantiles(len(recipients))
+
+    drawn = forest.draw(recipients, quantiles)
+
+    assert requested_interpolations
+    assert set(requested_interpolations) == {"linear"}
+    grid = list(qrf._QUANTILE_GRID)
+    features = recipients.to_numpy()
+    linear = np.asarray(
+        library_predict(features, quantiles=grid, interpolation="linear")
+    )
+    expected = qrf._interp_rows(quantiles, qrf._QUANTILE_GRID, linear)
+    assert drawn.tobytes() == expected.tobytes()
+    library_default = np.asarray(library_predict(features, quantiles=grid))
+    assert library_default.tobytes() != linear.tobytes()
