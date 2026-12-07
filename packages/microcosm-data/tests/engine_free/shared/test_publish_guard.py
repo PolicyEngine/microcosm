@@ -132,6 +132,56 @@ def test_a_recertification_is_not_refused_for_its_parent_s_reform_validation(
 
 
 @pytest.mark.parametrize(
+    "release", ["microcosm-us-2024-national", "microcosm-us-2024-evidence"]
+)
+def test_a_us_national_build_without_its_checks_record_needs_reform_validation(
+    tmp_path, release
+):
+    """US certification refuses a build without reform_validation.json (one
+    made with --skip-reform-validation) unless told to go on. Upload repeats
+    that for a US national or evidence build without the record of its
+    checks, so a certification refused after it was told to go on without one
+    is published only with the same override; the staging override alone does
+    not lift it (review round 4 of #1882)."""
+    release_dir = tmp_path / release
+    release_dir.mkdir()
+    _write_bm(
+        release_dir,
+        {
+            "build": "x",
+            "staging": {
+                "enabled": True,
+                "uploads_succeeded": 0,
+                "build": {"enabled": False, "reason": "--no-staging"},
+            },
+        },
+    )
+
+    refusal = publication_refusal(release_dir, allow_missing_staging=True)
+
+    assert refusal is not None
+    assert "reform_validation.json is missing" in refusal
+    assert "--allow-incomplete-reform-validation" in refusal
+    assert (
+        publication_refusal(
+            release_dir,
+            allow_missing_staging=True,
+            allow_incomplete_reform_validation=True,
+        )
+        is None
+    )
+
+
+def test_a_release_without_reform_validation_is_not_refused_for_it(tmp_path):
+    """Only US national and evidence builds write reform_validation.json."""
+    release_dir = tmp_path / "microcosm-uk-2024-25-national"
+    release_dir.mkdir()
+    _write_bm(release_dir, {"build": "x", "staging": {"enabled": False, "reason": "x"}})
+
+    assert publication_refusal(release_dir) is None
+
+
+@pytest.mark.parametrize(
     "override",
     ["allow_incomplete_reform_validation", "allow_missing_staging"],
 )

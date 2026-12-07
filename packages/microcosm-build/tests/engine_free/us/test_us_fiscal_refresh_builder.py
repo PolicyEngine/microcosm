@@ -7247,8 +7247,34 @@ def _assert_a_refused_certification_keeps_its_manifests(
     assert (release_dir / "release_manifest.json").is_file()
     build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
     assert "build_checks" not in build_manifest
-    with pytest.raises(RuntimeError, match="already carries a certified release"):
+    # The refusal joins the build's certification failures, so its files are
+    # no reference for a later build.
+    failures_path = out / builder.US_CERTIFICATION_FAILURES_FILENAME
+    assert failures_path.is_file()
+    last_attempt = json.loads(failures_path.read_text())["attempts"][-1]
+    assert last_attempt["step"] == "build_checks"
+    assert last_attempt["failures"] == ["a critical target missed its tolerance"]
+    assert builder._failed_build_holding(captured["written_dataset"]) is not None
+    # A second certification is refused, and says how the build goes on.
+    with pytest.raises(RuntimeError) as again:
         builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert "microcosm-publish-release-build" in str(again.value)
+
+    # Checks that stop before they finish are recorded the same way, once
+    # both manifests are removed by hand to certify the build again.
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (release_dir / name).unlink()
+
+    def stopping_contract(directory, *, artifact_root=None):
+        raise RuntimeError("the disk filled while the checks ran")
+
+    monkeypatch.setattr(contract, "validate_release_dir", stopping_contract)
+    with pytest.raises(RuntimeError, match="the disk filled"):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert (release_dir / "release_manifest.json").is_file()
+    last_attempt = json.loads(failures_path.read_text())["attempts"][-1]
+    assert last_attempt["step"] == "build_checks"
+    assert "the disk filled" in " ".join(last_attempt["failures"])
 
 
 def _run_green_register_release(
@@ -23121,6 +23147,71 @@ def test_a_failed_build_holds_every_file_under_its_out(tmp_path: Path) -> None:
         "holds the weight evidence a build writes when its release gates fail "
         f"({builder.FINAL_HOUSEHOLD_WEIGHTS_FILENAME}; microcosm#568)"
     )
+
+
+@pytest.mark.parametrize("evidence", [False, True], ids=["certified", "evidence"])
+def test_a_build_its_certification_checks_refused_is_no_reference(
+    tmp_path: Path, evidence: bool
+) -> None:
+    """A certification whose final checks refuse the build, or stop before
+    they finish, keeps both manifests without the record that the checks ran
+    and adds that attempt to the build's certification failures (review of
+    #1882). The build's files are then no reference at either tier until a
+    certification records its checks. A build certified before certification
+    recorded its checks has neither and counts as certified, as before."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(
+        builder,
+        tmp_path,
+        terminal_gate_failures=["Input coverage failed: x"] if evidence else (),
+    )
+    h5 = path.parent / payload["files"]["dataset"]["path"]
+    release_dir = (
+        path.parent
+        / "releases"
+        / (
+            builder.US_EVIDENCE_RELEASE_ID
+            if evidence
+            else builder.US_NATIONAL_RELEASE_ID
+        )
+    )
+    _finished_release_manifest(release_dir, evidence=evidence)
+    assert builder._failed_build_holding(h5) is None
+
+    (path.parent / builder.US_CERTIFICATION_FAILURES_FILENAME).write_text(
+        json.dumps(
+            {
+                "kind": builder.US_CERTIFICATION_FAILURES_KIND,
+                "schema_version": 1,
+                "build": payload["build"],
+                "attempts": [
+                    {
+                        "build": payload["build"],
+                        "record_sha256": json.loads(path.read_text())["record_sha256"],
+                        "tier": "evidence" if evidence else "certified",
+                        "step": "build_checks",
+                        "failures": ["a critical target missed its tolerance"],
+                    }
+                ],
+            }
+        )
+    )
+
+    held = builder._failed_build_holding(h5)
+    assert held is not None
+    assert payload["build"] in held
+
+    # A certification that records its checks certifies the build.
+    manifest_path = release_dir / "build_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["build_checks"] = {
+        "schema_version": 1,
+        "build": manifest["build"],
+        "command": "tools/certify_us_national_build.py",
+        "overrides": [],
+    }
+    manifest_path.write_text(json.dumps(manifest))
+    assert builder._failed_build_holding(h5) is None
 
 
 @pytest.mark.parametrize(

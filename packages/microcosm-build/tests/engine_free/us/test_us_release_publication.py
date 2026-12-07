@@ -685,6 +685,11 @@ def test_the_command_takes_each_override_only_for_a_build_without_its_own_checks
     an override that would lift nothing."""
     release_dir = tmp_path / "microcosm-us-2024-national"
     release_dir.mkdir()
+    # A complete reform validation, which a US national build needs, unless
+    # this case refuses it.
+    (release_dir / "reform_validation.json").write_text(
+        json.dumps({"out_of_sample_simulated": True})
+    )
     (release_dir / refused_file).write_text(json.dumps(refused_payload))
     if checked:
         manifest_path = release_dir / "build_manifest.json"
