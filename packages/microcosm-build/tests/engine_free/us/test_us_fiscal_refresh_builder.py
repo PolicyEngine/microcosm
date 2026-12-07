@@ -12468,8 +12468,10 @@ def test_aca_source_runtime_uses_bronze_targets_when_available(
     monkeypatch.setattr(builder, "run_source_stage", fake_run_source_stage)
     monkeypatch.setattr(
         builder,
-        "Frame",
-        lambda tables, schema, weights, strata: SimpleNamespace(tables=tables),
+        "_frame_with_replaced_tables",
+        lambda frame, changed_tables, *, weights, strata, mass_log=(): SimpleNamespace(
+            tables=changed_tables
+        ),
     )
 
     specs = (
