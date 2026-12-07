@@ -273,8 +273,8 @@ def build_constraint_matrix_from_rows(
 
     Returns:
         The compiled problem. When the frame holds the stored columns in
-        stored order and the targets read every stored row in stored order,
-        its matrix is ``rows.matrix`` itself.
+        stored order, the targets read every stored row in stored order and
+        no stored entry is zero, its matrix is ``rows.matrix`` itself.
 
     Raises:
         TypeError: If ``targets`` is not a :class:`TargetSet` or ``rows`` is
