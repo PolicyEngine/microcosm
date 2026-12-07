@@ -10,8 +10,10 @@ the draws pass ``interpolation="linear"``, the definition 1.4 used by default.
 
 These tests pin that the fit builds the library's own class and that a pickled
 ``_Forest`` loads as it; that each tree stores exactly its bootstrap draws,
-without padding; and that every grid prediction behind a draw asks for linear
-interpolation, which here gives other values than the library's default.
+without padding; that every grid prediction behind a draw asks for linear
+interpolation, which here gives other values than the library's default; and
+that a missing predictor value among the rows a forest is grown on is still
+refused, as quantile-forest 1.4.2 refused it, although 1.5 would fit with it.
 """
 
 from __future__ import annotations
@@ -31,13 +33,20 @@ N_ESTIMATORS = 6
 SEED = 13
 
 
-def _fitted_forest() -> qrf._Forest:
-    """A forest over coarse predictors, so leaves hold several donor rows."""
+def _donors() -> tuple[np.ndarray, np.ndarray]:
+    """Coarse predictors, so leaves hold several donor rows, and a target."""
 
     generator = np.random.default_rng(SEED)
     predictors = generator.integers(0, 8, size=(DONOR_ROWS, len(PREDICTORS)))
     predictors = predictors.astype(np.float64)
     target = np.exp(generator.normal(2.5, 0.6, DONOR_ROWS)) + predictors[:, 0]
+    return predictors, target
+
+
+def _fitted_forest(predictors: np.ndarray | None = None) -> qrf._Forest:
+    donor_predictors, target = _donors()
+    if predictors is None:
+        predictors = donor_predictors
     return qrf._fit_forest(
         predictors,
         target,
@@ -138,3 +147,18 @@ def test_the_draw_predicts_the_grid_with_linear_interpolation(
     assert drawn.tobytes() == expected.tobytes()
     library_default = np.asarray(library_predict(features, quantiles=grid))
     assert library_default.tobytes() != linear.tobytes()
+
+
+def test_a_missing_predictor_value_is_refused_before_the_forest_grows() -> None:
+    """quantile-forest 1.4.2 refused a NaN predictor; 1.5 fits with it.
+
+    1.5 sends missing values down one side of each split, and the QRF has no
+    rule for missing predictors (callers fit on complete donor rows), so
+    ``_fit_forest`` refuses them itself and names the column.
+    """
+
+    predictors, _ = _donors()
+    predictors[[5, 9, 40], 1] = np.nan
+
+    with pytest.raises(ValueError, match=r"'second' has 3 missing"):
+        _fitted_forest(predictors)
