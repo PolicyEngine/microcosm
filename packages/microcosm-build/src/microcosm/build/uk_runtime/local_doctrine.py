@@ -130,7 +130,11 @@ def uk_weight_grains(grain_labels: Sequence[str]) -> list[str]:
 #: so the bus journeys' share fell from 1/20 to 1/21 of that grain's quarter
 #: (1.25 % to about 1.19 %). 1.15 % admits twenty-one families and refuses a
 #: twenty-second, so the next family bound at that grain comes back for a
-#: ruling.
+#: ruling. María's ruling of 2026-12-07 (microcosm#1765) makes the floors
+#: report-only: the solve's receipt records each floored family's share and
+#: whether it meets its floor, nothing is refused, and the fit gate judges
+#: the family's rows. A family's pull shows in how well its rows fit, not in
+#: its share of the loss.
 UK_LOCAL_FAMILY_LOSS_SHARE_FLOORS: Mapping[str, float] = MappingProxyType(
     {
         "domestic_energy": 0.025,

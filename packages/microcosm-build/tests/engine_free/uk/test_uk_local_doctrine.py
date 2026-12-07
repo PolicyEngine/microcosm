@@ -113,7 +113,8 @@ def test_doctrine_constants_are_the_declared_contract() -> None:
     assert UKLocalSolveDoctrine(target_weight_rule="uniform").target_weight_rule == (
         "uniform"
     )
-    # microcosm#1207: check-only loss-share floors for the two new families
+    # microcosm#1207: loss-share floors for the two new families, report-only
+    # since microcosm#1765
     # (bus lowered from 1.25 % to 1.15 % on 2026-11-16 for the PIP family).
     from microcosm.build.uk_runtime.local_doctrine import (
         UK_LOCAL_FAMILY_LOSS_SHARE_FLOORS,
