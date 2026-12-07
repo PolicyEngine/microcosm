@@ -517,6 +517,16 @@ def test_derive_us_cps_carried_rejects_partial_pension_leaves_without_raw_source
     with pytest.raises(ValueError, match="Incompatible partial pension leaves"):
         derive_us_cps_carried_inputs(_minimal_us_frame(annuity_only))
 
+    # Missing/NaN raw pension columns must likewise refuse rather than zero out
+    # pre-split private pension leaves.
+    nan_pnsn = person.assign(PNSN_VAL=[np.nan])
+    with pytest.raises(ValueError, match="Incompatible partial pension leaves"):
+        derive_us_cps_carried_inputs(_minimal_us_frame(nan_pnsn))
+
+    nan_pen_vals = person.assign(PEN_VAL1=[np.nan], PEN_VAL2=[np.nan])
+    with pytest.raises(ValueError, match="Incompatible partial pension leaves"):
+        derive_us_cps_carried_inputs(_minimal_us_frame(nan_pen_vals))
+
 
 def test_split_with_empty_sidecar_allows_unambiguous_and_rejects_mixed() -> None:
     empty_sidecar = pd.DataFrame()
@@ -583,3 +593,15 @@ def test_split_rejects_invalid_source_codes_and_large_total_dollar_mismatch() ->
     )
     with pytest.raises(ValueError, match="must equal PNSN_VAL"):
         split_asec_pensions_public_private(one_dollar_mismatch)
+
+    complex_code = pd.DataFrame(
+        {
+            "PNSN_VAL": [20_000.0],
+            "PEN_SC1": [4 + 1j],
+            "PEN_SC2": [0],
+            "PEN_VAL1": [20_000.0],
+            "PEN_VAL2": [0.0],
+        }
+    )
+    with pytest.raises(ValueError, match="non-integer PEN_SC1"):
+        split_asec_pensions_public_private(complex_code)

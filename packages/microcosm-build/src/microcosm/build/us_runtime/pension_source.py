@@ -572,7 +572,16 @@ def _integer(person: pd.DataFrame, column: str) -> np.ndarray:
 def _validated_pension_codes(person: pd.DataFrame, column: str) -> np.ndarray:
     if column not in person.columns:
         return np.zeros(len(person), dtype=np.int64)
-    raw = pd.to_numeric(person[column], errors="coerce").to_numpy(dtype=np.float64)
+    series = person[column]
+    if np.iscomplexobj(series.to_numpy()) or any(
+        isinstance(value, (bool, np.bool_, complex, np.complexfloating))
+        for value in series
+    ):
+        raise ValueError(
+            f"ASEC pension split found non-integer {column} value(s); "
+            "expected integers in {0, ..., 8}."
+        )
+    raw = pd.to_numeric(series, errors="coerce").to_numpy(dtype=np.float64)
     valid = np.isfinite(raw) & np.isin(raw, sorted(ASEC_PENSION_VALID_CODES))
     if not valid.all():
         bad = np.flatnonzero(~valid)[:5].tolist()

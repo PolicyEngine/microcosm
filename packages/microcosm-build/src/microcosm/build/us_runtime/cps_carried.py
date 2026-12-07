@@ -437,6 +437,19 @@ _PENSION_LEAF_COLUMNS = (
 )
 
 
+def _has_complete_numeric_column(table: pd.DataFrame, column: str) -> bool:
+    if column not in table.columns:
+        return False
+    raw = table[column]
+    if np.iscomplexobj(raw.to_numpy()) or any(
+        isinstance(value, (bool, np.bool_, complex, np.complexfloating))
+        for value in raw
+    ):
+        return False
+    values = pd.to_numeric(raw, errors="coerce").to_numpy(dtype=np.float64)
+    return bool(np.isfinite(values).all())
+
+
 def _fill_pension_leaves(
     person: pd.DataFrame,
     *,
@@ -459,8 +472,9 @@ def _fill_pension_leaves(
     if len(present) == len(_PENSION_LEAF_COLUMNS):
         return
     if present:
-        has_raw_pension_source = "PNSN_VAL" in person.columns or (
-            "PEN_VAL1" in person.columns and "PEN_VAL2" in person.columns
+        has_raw_pension_source = _has_complete_numeric_column(person, "PNSN_VAL") or (
+            _has_complete_numeric_column(person, "PEN_VAL1")
+            and _has_complete_numeric_column(person, "PEN_VAL2")
         )
         if present != set(_PRIVATE_PENSION_LEAF_COLUMNS) or not has_raw_pension_source:
             missing = sorted(set(_PENSION_LEAF_COLUMNS) - present)
