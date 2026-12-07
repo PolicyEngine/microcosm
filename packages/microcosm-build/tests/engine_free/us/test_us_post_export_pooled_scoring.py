@@ -845,7 +845,8 @@ def test_the_plan_records_each_consumers_requests_and_passes(builder) -> None:
 
 # ---------------------------------------------------------------------------
 # Pooled scoring is certification's default (1.4 · 6's settings, approved by
-# Anthony on 27 November)
+# Anthony on 27 November), planned by the pooled-stage planner (tracker task
+# 2.6 · 2)
 # ---------------------------------------------------------------------------
 
 GIB = 2**30
@@ -857,7 +858,7 @@ def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> No
     plan = builder._post_export_worker_plan_from_environment({}, **resources)
     assert plan.planned_peak_bytes == 22 * GIB
     pooling = builder._post_export_pooling(plan)
-    assert pooling.chosen_by == "formula"
+    assert pooling.chosen_by == "planner"
     settings = pooling.settings
     assert (settings.workers, settings.max_units_per_worker) == (2, 2)
     assert settings.memory_cap_bytes == 9 * GIB
@@ -896,7 +897,7 @@ def test_the_execution_record_holds_what_the_pool_did_not_the_plan(
     plan = _fixture_plan(builder, _fixture_consumer(lambda total: []))
     pooling = builder._PostExportPooling(
         WorkerPoolSettings(workers=2),
-        chosen_by="formula",
+        chosen_by="planner",
         microsimulation_cls=FakeMicrosimulation,
         dataset_from_frame=identity_dataset,
         reform_builder=build_fake_reform,
@@ -910,7 +911,7 @@ def test_the_execution_record_holds_what_the_pool_did_not_the_plan(
     )
     scorer.close()
     record = scorer.execution_record()
-    assert record["chosen_by"] == "formula"
+    assert record["chosen_by"] == "planner"
     assert "resources" not in record
 
 
