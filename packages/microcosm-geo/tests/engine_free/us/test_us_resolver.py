@@ -212,3 +212,33 @@ def test_outlying_territory_zip_validation_and_passthrough():
     ):
         with pytest.raises(GeographyConflictError):
             resolve("us", bad)
+
+
+def test_round29_unpopulated_zcta_and_multistate_prefix_guards():
+    # Unpopulated 89437 belongs exclusively to Storey County (32029), NV — reject Churchill (32001)
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"zip_code": "89437", "block_geoid": "320019501001029"})
+
+    # Unpopulated 32899 (Kennedy Space Center) belongs to Brevard County (12009), FL — never widen to Orange (12095)
+    fl_32899 = resolve("us", {"zip_code": "32899"})
+    assert fl_32899.attributes["state_code"] == "FL"
+    assert fl_32899.attributes["county_fips"] == "12009"
+    assert fl_32899.attributes["zip_code"] == "32899"
+    fl_32899_brevard = resolve("us", {"zip_code": "32899", "county_fips": "12009"})
+    assert fl_32899_brevard.anchor == fl_32899.anchor
+    fl_32899_block = resolve(
+        "us", {"zip_code": "32899", "block_geoid": fl_32899.anchor}
+    )
+    assert fl_32899_block.anchor == fl_32899.anchor
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"zip_code": "32899", "county_fips": "12095"})
+
+    # Multi-state 3-digit prefix 840 alone is ambiguous; CBSA 39340 disambiguates 84048 to Utah
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"three_digit_zip_code": "840"})
+    ut_cbsa = resolve("us", {"zip_code": "84048", "cbsa_code": "39340"})
+    assert ut_cbsa.attributes["state_code"] == "UT"
+    assert ut_cbsa.attributes["zip_code"] == "84048"
+    assert ut_cbsa.attributes["cbsa_code"] == "39340"
+    ut_scf_cbsa = resolve("us", {"three_digit_zip_code": "840", "cbsa_code": "39340"})
+    assert ut_scf_cbsa.attributes["state_code"] == "UT"
