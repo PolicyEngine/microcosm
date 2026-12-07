@@ -157,7 +157,7 @@ The step that finishes a build runs the contract first, data checks included,
 and records in `build_manifest.json` that it did: `complete_build_checks`
 (`microcosm/data/build_checks.py`) writes a `build_checks` object naming the
 build, the command and the override flags it was given. US certification
-(`tools/certify_us_national_build.py`), the US local-area builder's `package`
+(`tools/certify_build.py`), the US local-area builder's `package`
 stage, the US annual assembler, the UK national and dense assemblers and the
 spec-driven assembler call it. For a build that carries the record,
 `prepare_build_folder_release` passes `data_checks=False`: the contract skips
@@ -360,6 +360,18 @@ file it names, each with the SHA-256 the record records, and each such file
 must be in the release directory with those bytes. The record's
 `dataset.sha256` must equal the SHA-256 the release manifest records for the
 national dataset (`default_datasets.national`).
+The record's `overrides` lists the override flags of the build's checks that
+certification was given, in the order the build manifest's `build_checks`
+record lists them (`RELEASE_CERTIFICATION_OVERRIDES`):
+`--allow-incomplete-reform-validation` and `--allow-missing-staging` for a US
+build, `--allow-missing-staging` alone for a UK build. US certification writes
+the record before its final build checks run, so when those checks refuse a
+scored build, the record still lists the overrides its earlier checks were
+given while the build manifest carries no `build_checks` record; the overrides
+`microcosm-publish-release-build` is later given for that build are added to
+neither. The UK assembler refuses to be given other overrides than the record
+lists. The contract does not compare the record's `overrides` with
+`build_checks.overrides`.
 `_check_uk_part_of_release_certification` then checks a UK record's content.
 Its `checks` are exactly the three parts' reports, `spine`
 (`spine_gates.json`), `calibration_seam` (`terminal_gates.json`) and
@@ -794,9 +806,12 @@ unchanged.
   each unless the finishing command was given its override flag
   (`--allow-incomplete-reform-validation`, `--allow-missing-staging`), then runs
   the release contract and records the overrides in the build manifest's
-  `build_checks` object. A US annual build carries its base build's reform
-  validation and staging record, which the base's checks judged, so its
-  assembler skips those two refusals. `publication_refusal`
+  `build_checks` object. `tools/certify_build.py` takes both flags
+  (`--allow-incomplete-reform-validation` for a US build only) and lists the
+  ones it was given in the certification record's `overrides` too; for a UK
+  build it gives `--allow-missing-staging` to the assembly. A US annual build
+  carries its base build's reform validation and staging record, which the
+  base's checks judged, so its assembler skips those two refusals. `publication_refusal`
   (`microcosm.data.release`) runs before a build's release contract at
   publication: it refuses non-release smoke output, and, for a build that
   records no checks of its own, the same two refusals (a missing reform
@@ -1574,7 +1589,7 @@ release and the tagged publisher joined the table on 2026-11-11.
 | `tools/build_uk_rowwise_dataset.py` | Kept. The report's reason, that the graph driver already takes `--candidate-clone-counts`, does not settle it: both drivers accept the flag only for a dry run. `docs/uk-full-build-graph.md` keeps the row-wise driver as a separate driver, and Max had not ruled on UK-3 (dense or local-k) by 2026-10-15 | Both drivers still accept the flag only for a dry run |
 | `format_uk_release_id`, `apply_uk_release_identity` | This milestone deletes them, with `UKReleaseIdentity`, which builds on `format_uk_release_id`: none had a caller outside its own tests and the `uk_runtime` re-export. The tier vocabulary and the line ids stay | On main none has a caller outside its own tests and the `uk_runtime` re-export |
 | Stale text, microcosm.institute `/calibration`, the evidence tier | A separate task owns them (task_d2b70813) | Not read again. For the evidence tier, see the next row |
-| The US evidence release, `microcosm-us-2024-evidence` | On this list since 2026-10-15, as the evidence tier | A named exception: version 1 neither admits it to the contract nor retires it. microcosm#1571 made it a standing release in `US_RELEASES`, with the `national` role. `tools/certify_us_national_build.py --evidence-release` places its builds there: a build has no tier, and certification chooses it (microcosm#1585 item 11). `prepare_build_folder_release` checks them with `validate_evidence_release_dir`; they carry schema `1-evidence` and fail C1's certified contract by design. The registry names no entry for it, so `microcosm.data.load` never serves it. `latest_evidence_release`, which no module called, left with the pointer readers (microcosm#1794). Whoever retires the release must first find, from code, the readers of the evidence release |
+| The US evidence release, `microcosm-us-2024-evidence` | On this list since 2026-10-15, as the evidence tier | A named exception: version 1 neither admits it to the contract nor retires it. microcosm#1571 made it a standing release in `US_RELEASES`, with the `national` role. `tools/certify_build.py --evidence-release` places its builds there: a build has no tier, and certification chooses it (microcosm#1585 item 11). `prepare_build_folder_release` checks them with `validate_evidence_release_dir`; they carry schema `1-evidence` and fail C1's certified contract by design. The registry names no entry for it, so `microcosm.data.load` never serves it. `latest_evidence_release`, which no module called, left with the pointer readers (microcosm#1794). Whoever retires the release must first find, from code, the readers of the evidence release |
 | The tagged publisher: `microcosm-publish-release` and `tools/publish_release.sh` | Not on the report's list | On the list from 2026-11-11. Since then removed (#1796), once the US, UK and BE repositories all recorded their builds in `releases.json`: the command, the wrapper, `publish_release`, `prepare_release` and the Slack alert only `publish_release` sent. No command publishes a release that `publishes_to_build_folder` does not name. A tagged build that never moved into a folder stays readable by its path at its tag; the loader reads no tagged build (microcosm#1794) |
 | microcosm-benchmarks, the calibration-diagnostics evaluation harness, policyengine-data's calibrate module | Each lives in another repository; proposed as a separate task (task_18c2af98) | Not read again |
 | cos d816 | Ruled 2026-10-09 (per-country Core pins, microcosm#1143) | The same |

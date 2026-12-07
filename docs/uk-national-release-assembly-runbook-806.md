@@ -133,6 +133,19 @@ reference (`reference/`), the Chronicle facts and their pins
 (`inputs/atomic_area_supports/`). It certifies the build and then, if every
 part passed, assembles the release directory (§3).
 
+A build whose progress uploads never reached the staging repository (its
+`build_record.json` `staging_delivery`) needs `--allow-missing-staging`:
+
+```bash
+uv run --no-sync python tools/certify_build.py <candidate-dir> --allow-missing-staging
+```
+
+Without it, the command refuses such a build before it certifies anything,
+since the assembly's build checks would refuse it. With it, the command gives
+the option to the certification, whose record lists it in `overrides`, and to
+the assembly, whose build checks list it in the build manifest's
+`build_checks` record.
+
 The conditioned atomic-area supports are the three the spine was built on,
 which the spine took as `--atomic-support-*` (microcosm#931). Before any gate runs, the certifier holds each to
 `sources.yaml`'s conditioned register. It then recomputes the spine's area
@@ -166,9 +179,10 @@ that carries a clone index (microcosm#931).
 This writes `microcosm_uk_2024_25.release_cut_gates.json` and
 `microcosm_uk_2024_25.release_certification.json` in `<candidate-dir>/build/`,
 where the build record's `certification.expected_artifact` names the record
-(kind `microcosm_release_certification`). A build whose parts did not all
-pass keeps the record, with `certified: false`, and gets no release
-directory.
+(kind `microcosm_release_certification`). A build that any check refuses
+gets no record and no release directory: the certifier writes the attempt's
+failed Logbook row and an error report, and the command exits with the
+refusal.
 
 **Interim check until microcosm#1276 lands.** microcosm#1281 removed the QRF
 tail-concentration gate, and nothing release-blocking yet checks the SPI
@@ -199,7 +213,10 @@ complete hash join before writing, mints the calibration NPZ from the
 candidate and spine weights, copies the certified evidence byte-for-byte,
 and validates the finished directory. It refuses a record that does not
 certify the build, or that names another build or another build commit than
-the diagnostics record. To assemble a certified build again by hand:
+the diagnostics record, and refuses to be given other overrides than the
+record's `overrides`, so the build manifest's `build_checks` record lists the
+same. To assemble a certified build again by hand, adding
+`--allow-missing-staging` if the record lists it:
 
 ```bash
 uv run --no-sync python tools/assemble_uk_release_dir.py \
