@@ -571,6 +571,7 @@
       "kernel": "calibrate.ordered_adam@1",
       "structural": "reweight",
       "base": "be.central",
+      "mass": "free",
       "inputs": [
         {
           "entity": "household",
@@ -581,7 +582,8 @@
       ],
       "weights": {
         "entity": "household",
-        "to_kind": "calibrated"
+        "to_kind": "calibrated",
+        "mass": "free"
       },
       "params": {},
       "artifact_inputs": [
@@ -1005,7 +1007,7 @@
     ]
   },
   "pending_outputs": [
-    "Calibration awaits ruled Belgian ordered Adam settings (METHOD-CARD-BE row BE-MC6).",
+    "No Belgian method-card row states ordered Adam epochs or learning_rate. These settings stay unset and must be set before any calibration run.",
     "Family-benefit routing awaits an integer community encoder and family-benefit rules, selectors and receipts.",
     "The export projects no money columns while Belgian money methods remain pending."
   ]

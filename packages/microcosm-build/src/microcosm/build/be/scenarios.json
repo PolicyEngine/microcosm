@@ -6,7 +6,7 @@
     {
       "id": "S0",
       "knobs": {},
-      "description": "Central skeleton, as specified in PLAN.md:389. It declares no policy or calibration variants."
+      "description": "Central scenario for Belgium's CREATE-through-export transport skeleton."
     }
   ]
 }

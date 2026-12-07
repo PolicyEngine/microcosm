@@ -22,5 +22,11 @@
   "kind": "transport_create_no_profile_baseline",
   "reproduction": "The capture module with this SHA-256, run with the base commit's microcosm/frame/transport.py and microcosm/build/transport/population_kernels.py in place of the edited ones, writes every file listed here byte for byte.",
   "schema_version": 1,
-  "scope": "Captured on the unedited base commit, before CREATE accepted a donor_profile. Each file holds the canonical bytes of transport.create's frame and receipt on its declared params and sources, for one toy donor or composed toy graph. Every file except toy_v2.json also holds the populace-us-h5-v1 codec's frame of the same donor. toy_v2 and toy_profile_columns_v2 run transport.create@2. The supplemental toy_profile_columns_v2 capture uses the same base and environment, and reproduces all five original fixtures byte for byte. No file holds real donor data."
+  "scope": "The original five files were captured on the recorded date using the base commit's pre-profile CREATE and donor codec. Each file holds the canonical bytes of transport.create's frame and receipt on its declared params and sources, for one toy donor or composed toy graph. Every file except toy_v2.json also holds the populace-us-h5-v1 codec's frame of the same donor. toy_v2 and toy_profile_columns_v2 run transport.create@2. No file holds real donor data.",
+  "supplemental_capture": {
+    "file": "toy_profile_columns_v2.json",
+    "captured": "2026-12-06",
+    "date_basis": "Inferred from the local date of the commit that introduced the fixture.",
+    "method": "Ran the updated capture module with the base commit's frame transport and population kernels as in the reproduction procedure, using the recorded environment. The run reproduced all five original fixtures byte for byte."
+  }
 }

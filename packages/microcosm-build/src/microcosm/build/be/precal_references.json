@@ -21569,7 +21569,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "<100",
@@ -21578,7 +21578,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
-      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21642,7 +21642,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "100 - 149",
@@ -21651,7 +21651,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
-      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21715,7 +21715,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "150 - 199",
@@ -21724,7 +21724,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
-      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21788,7 +21788,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "200 - 299",
@@ -21797,7 +21797,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
-      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21861,7 +21861,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": ">= 300",
@@ -21870,7 +21870,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
-      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
+      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"

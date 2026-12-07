@@ -142,6 +142,16 @@ def test_create_2_selects_the_declaration() -> None:
     assert selection["resource"] == "unit_declarations"
     assert selection["encoding"] == "json"
     assert selection.get("path", []) == []
+    legacy = copy.deepcopy(spec)
+    legacy_create = next(
+        node
+        for node in legacy["resources"]["transport_graph"]["nodes"]
+        if node["id"] == create["id"]
+    )
+    legacy_create["kernel"] = CREATE_V1_REF
+    with pytest.raises(ValueError, match="not activated") as before:
+        validate_transport_activation(legacy)
+    assert "benefit_unit_rule.json" in str(before.value)
     with pytest.raises(ValueError, match="not activated") as after:
         validate_transport_activation(spec)
     assert "benefit_unit_rule.json" not in str(after.value)

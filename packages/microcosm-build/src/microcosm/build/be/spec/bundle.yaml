@@ -12,10 +12,12 @@ status: Inactive Belgian donor-transport specification. Donor period 2024 uses t
   and holdout rows with a declared FPB ratio pair roll a 2023-2025 fact to 2026 by it, and
   pre-calibration rows stay unaged. Each parked row names its reason in parking_reason.
   Separately, every row whose card row awaits Max's ruling says proposed_pending_d1902 in
-  method_card_status, whether it is active or parked. The skeleton selects the 18 proposed
-  BE-MC6 Statbel demography cells. CREATE uses donor_profile.json, which selects
+  method_card_status. Those open choices are now before d3517. The skeleton reads the 18
+  proposed BE-MC6 Statbel demography cells, parked pending d3517 so activation refuses them.
+  CREATE uses donor_profile.json, which selects
   populace-us-cps-asec version 1 with rented_public_authority, read_false (this donor only)
   and tenure_wins (METHOD-CARD-BE row BE-MC8, adopted by Max under d1902). The skeleton
   declares CREATE, commune geography, calibration and export. Receipt assignment, binding
-  execution, solver settings and release qualification remain pending. Publication remains
-  private and Max's decision.
+  execution and release qualification remain pending. No method-card row states the
+  ordered Adam solver settings. They remain unset and must be specified before any
+  calibration run. Publication remains private pending Max's decision.

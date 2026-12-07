@@ -78,6 +78,12 @@ SETS = {
     "precal": "precal_references.json",
     "holdout": "holdout_references.json",
 }
+_DEMOGRAPHY_NAMES = tuple(
+    f"statbel_population_by_region_sex_age__{region}__{sex}__{age}"
+    for region, sex, age in itertools.product(
+        ("be1", "be2", "be3"), ("male", "female"), ("a0_17", "a18_64", "a65_plus")
+    )
+)
 # The committed selectors' fields. The shared vocabulary admits more, including
 # other fact keys that neither the pin check nor the cell check reads.
 _SELECTOR_FIELDS = frozenset(
@@ -151,15 +157,6 @@ def _graph_reference_resources(spec):
         name: resources[name]
         for name in sorted(selected)
         if "target_references" in resources[name]
-    }
-
-
-def _graph_reference_documents(spec):
-    references = _graph_reference_resources(spec)
-    holdouts = spec["resources"]["holdout_references"]
-    return {
-        document["reference_set"]: document
-        for document in (*references.values(), holdouts)
     }
 
 
@@ -667,7 +664,7 @@ def test_counts_by_family_and_reference_set():
         )
         for reference_set in SETS
     }
-    assert active == {"calibration": 18, "precal": 565, "holdout": 0}
+    assert active == {"calibration": 0, "precal": 565, "holdout": 0}
 
 
 def test_commune_support_rows_cite_adopted_card_row():
@@ -733,7 +730,22 @@ def test_ageing_receipts_adopt_the_method_but_not_each_series():
 
 def test_reference_sets_are_separated():
     spec = load_transport_spec(_SPEC)
-    assert _separation_violations(_graph_reference_documents(spec)) == []
+    references = _graph_reference_resources(spec)
+    assert references.keys() == {
+        "mass_references",
+        "precal_references",
+        "target_references",
+    }
+    reference_documents = (
+        *references.values(),
+        spec["resources"]["holdout_references"],
+    )
+    documents = {
+        document["reference_set"]: document for document in reference_documents
+    }
+    assert len(documents) == len(reference_documents)
+    assert documents.keys() == {"mass", "precal", "calibration", "holdout"}
+    assert _separation_violations(documents) == []
     holdout = _rows("holdout")
     assert {row["metadata"]["target_role"] for row in holdout} == {"validation"}
     assert {row["metadata"]["target_role"] for row in _rows("precal")} == {
@@ -2256,7 +2268,7 @@ def test_profiles_name_the_factor_context_and_keep_ageing_deferred():
         ]
 
 
-def test_only_demography_and_commune_support_are_active():
+def test_only_commune_support_is_active():
     active = {
         reference_set: {
             row["metadata"]["contract_target_id"]
@@ -2266,10 +2278,16 @@ def test_only_demography_and_commune_support_are_active():
         for reference_set in SETS
     }
     assert active == {
-        "calibration": {"statbel_population_by_region_sex_age"},
+        "calibration": set(),
         "precal": {"statbel_population_by_commune"},
         "holdout": set(),
     }
+    assert {
+        row["name"]: row["metadata"]["activation_status"]
+        for row in _rows("calibration")
+        if row["metadata"]["contract_target_id"]
+        == "statbel_population_by_region_sex_age"
+    } == dict.fromkeys(_DEMOGRAPHY_NAMES, generator.DEMOGRAPHY_STATUS)
 
 
 def test_every_parked_row_refuses_direct_compilation():
@@ -2288,14 +2306,18 @@ def test_belgium_still_refuses_to_activate():
     spec = load_transport_spec(_SPEC)
     with pytest.raises(ValueError, match="not activated") as error:
         validate_transport_activation(spec)
+    placeholders = "; ".join(
+        f"placeholder reference target_references.{name}" for name in _DEMOGRAPHY_NAMES
+    )
     assert str(error.value) == (
-        "Transport spec is not activated: receipt_contract.json path ['receipts'] "
+        f"Transport spec is not activated: {placeholders}; "
+        "receipt_contract.json path ['receipts'] "
         "(the input closure's receipt_requirements are prose, not an executable contract)."
     )
     assert not (_SPEC / "receipt_contract.json").exists()
 
 
-def test_reference_selection_exempts_all_parked_rows():
+def test_reference_selection_exempts_parked_rows_outside_the_d3517_guard():
     selection = selection_resources(_document("reference_selection.json"))
     assert {name: len(resource["exempt"]) for name, resource in selection.items()} == {
         "target_references": 42,
@@ -2303,16 +2325,19 @@ def test_reference_selection_exempts_all_parked_rows():
         "holdout_references": 7,
     }
     for filename in SETS.values():
-        assert {
+        exempt = {
             row["name"] for row in selection[filename.removesuffix(".json")]["exempt"]
-        } == {
+        }
+        assert exempt == {
             row["name"]
             for row in _document(filename)["target_references"]
-            if row["metadata"]["activation_status"] != "active"
+            if row["metadata"]["activation_status"]
+            not in {"active", generator.DEMOGRAPHY_STATUS}
         }
+        assert exempt.isdisjoint(_DEMOGRAPHY_NAMES)
 
 
-def test_activation_with_receipts_checks_parking_but_allows_proposed_rows():
+def test_activation_with_receipts_refuses_selected_proposed_rows():
     spec = load_transport_spec(_SPEC)
     resources = spec["resources"]
     exemptions = selection_resources(resources["reference_selection"])
@@ -2328,14 +2353,10 @@ def test_activation_with_receipts_checks_parking_but_allows_proposed_rows():
             }
         )
     assert proposed.keys() == {
-        (
-            "target_references",
-            f"statbel_population_by_region_sex_age__{region}__{sex}__{age}",
-        )
-        for region, sex, age in itertools.product(
-            ("be1", "be2", "be3"), ("male", "female"), ("a0_17", "a18_64", "a65_plus")
-        )
+        ("target_references", name) for name in _DEMOGRAPHY_NAMES
     }
+    for row in proposed.values():
+        assert row["metadata"]["activation_status"] != "active", row["name"]
 
     resources["receipt_contract"] = {
         "receipts": {
@@ -2351,14 +2372,22 @@ def test_activation_with_receipts_checks_parking_but_allows_proposed_rows():
             "exclusion_groups": [],
         }
     }
-    # The shared guard reads activation_status. No activation path reads
-    # method_card_status, so all 18 selected proposals pass with a receipt stub.
-    validate_transport_activation(spec)
-
-    (resource, name), row = next(iter(proposed.items()))
-    row["metadata"]["activation_status"] = "requires_method_card_ruling"
-    with pytest.raises(ValueError, match=rf"placeholder reference {resource}\.{name}"):
+    with pytest.raises(ValueError, match="not activated") as error:
         validate_transport_activation(spec)
+    gaps = (
+        str(error.value)
+        .removeprefix("Transport spec is not activated: ")
+        .removesuffix(".")
+        .split("; ")
+    )
+    assert len(gaps) == len(proposed)
+    assert set(gaps) == {
+        f"placeholder reference {resource}.{name}" for resource, name in proposed
+    }
+
+    for row in proposed.values():
+        row["metadata"]["activation_status"] = "active"
+    validate_transport_activation(spec)
 
 
 def test_quantile_surfaces_stay_outside_the_graph():

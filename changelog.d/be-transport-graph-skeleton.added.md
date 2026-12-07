@@ -1,0 +1,1 @@
+Add Belgium's donor transport graph skeleton from CREATE through export, including commune geography, calibration, donor evidence and terminal gates. Belgium stays inactive. The 18 proposed BE-MC6 Statbel demography rows stay parked until the d3517 ruling is carried out, and activation still requires a receipt contract.

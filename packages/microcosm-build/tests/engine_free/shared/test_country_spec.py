@@ -850,7 +850,7 @@ class TestBelgianPackage:
             for reference in spec.target_references
             if reference.metadata["activation_status"] != "active"
         ]
-        assert len(parked) == 42
+        assert len(parked) == 60
         for reference in parked:
             with pytest.raises(
                 ValueError,

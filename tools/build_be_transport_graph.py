@@ -144,6 +144,11 @@ def calibration_nodes():
         owned(row["entity"], row["name"], "int64" if "constant" in row else "bool")
         for row in bindings["columns"]
     ]
+    problem_inputs = {entity: [] for entity in ENTITIES}
+    for output in outputs:
+        problem_inputs[output["entity"]].append(output["column"])
+    problem_inputs["household"].append(SOURCE_HOUSEHOLD_ID_COLUMN)
+    problem_inputs["family_benefit_unit"].append(UNIT_HEAD)
     return [
         node(
             "targets.prepare",
@@ -171,9 +176,9 @@ def calibration_nodes():
             "targets.problem@1",
             population="be.central",
             inputs=[
-                slice_("person", (row["column"] for row in outputs)),
-                slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
-                slice_("family_benefit_unit", (UNIT_HEAD,)),
+                slice_(entity, names)
+                for entity, names in problem_inputs.items()
+                if names
             ],
             params={"entities": list(ENTITIES), "weight_entity": WEIGHT_ENTITY},
             artifact_inputs=[
@@ -186,10 +191,13 @@ def calibration_nodes():
             "calibrate.ordered_adam@1",
             structural="reweight",
             base="be.central",
+            # Adopted BE-MC11 allows mass to move from FPB 2025, with a 0.025
+            # relative mass-change limit enforced by the weights audit.
+            mass="free",
             inputs=[slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,))],
-            weights={"entity": WEIGHT_ENTITY, "to_kind": "calibrated"},
-            # BE-MC6 leaves solver settings open. The runtime requires epochs,
-            # learning_rate and mass before this declaration can execute.
+            weights={"entity": WEIGHT_ENTITY, "to_kind": "calibrated", "mass": "free"},
+            # No method-card row states epochs or learning_rate. Set these and
+            # pass the declared mass policy to the solver before calibration.
             params={},
             artifact_inputs=[edge("problem", "targets.problem")],
         ),
@@ -452,7 +460,7 @@ def documents():
             "terminal": ["be.export.prepare", "be.package"],
         },
         "pending_outputs": [
-            "Calibration awaits ruled Belgian ordered Adam settings (METHOD-CARD-BE row BE-MC6).",
+            "No Belgian method-card row states ordered Adam epochs or learning_rate. These settings stay unset and must be set before any calibration run.",
             "Family-benefit routing awaits an integer community encoder and family-benefit rules, selectors and receipts.",
             "The export projects no money columns while Belgian money methods remain pending.",
         ],

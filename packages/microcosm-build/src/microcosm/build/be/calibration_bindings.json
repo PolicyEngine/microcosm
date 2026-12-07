@@ -3,7 +3,7 @@
   "country": "be",
   "method_card_row": "BE-MC6",
   "method_card_status": "proposed_pending_d1902",
-  "citation": "METHOD-CARD-BE.md:67-73 (BE-MC6); Belgian target_references.json names the 18 Statbel age, sex and NUTS1 cells.",
+  "citation": "METHOD-CARD-BE row BE-MC6. The open choices are now before d3517. Belgian target_references.json names the 18 Statbel age, sex and NUTS1 cells.",
   "required_inputs": {
     "person": [
       "age",

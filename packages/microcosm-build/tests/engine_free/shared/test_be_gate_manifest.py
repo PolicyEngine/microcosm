@@ -54,6 +54,73 @@ def test_every_gate_is_bound_or_declared_not_applicable(spec) -> None:
     assert unbound == UNBOUND_APPLICABLE
 
 
+@pytest.mark.parametrize(
+    ("entry_id", "gate"),
+    [
+        ("calibration_reference_inventory", "calibration_reference_coverage"),
+        ("calibration_weights_audit", "weights_audit"),
+        ("donor_support_bounds", "support"),
+    ],
+)
+def test_skeleton_evidence_gates_are_release_blocking(spec, entry_id, gate) -> None:
+    entry = _entry(spec, entry_id)
+    assert entry.gate == gate
+    assert entry.phase == "terminal"
+    assert entry.criticality == "release_blocking"
+    assert entry.not_applicable is None
+    assert entry.evidence_absent_blocks
+    if gate == "weights_audit":
+        assert entry.parameters == {"maximum_relative_mass_change": 0.025}
+    elif gate == "support":
+        assert set(entry.parameters) == {"structural_columns"}
+        assert {
+            (column["entity"], column["column"])
+            for column in entry.parameters["structural_columns"]
+        } == {
+            ("household", "be_atomic_area"),
+            ("household", "be_area_system"),
+            ("household", "be_area_basis"),
+            ("household", "commune_nis"),
+            ("household", "province_nis"),
+            ("household", "region_nuts1"),
+            ("household", "community_code"),
+            ("person", "commune_nis"),
+            ("person", "province_nis"),
+            ("person", "region_nuts1"),
+            ("person", "community_code"),
+            ("family_benefit_unit", "family_benefit_unit_head_person_id"),
+            ("household", "source_household_id"),
+        }
+    else:
+        assert not entry.parameters
+
+
+@pytest.mark.parametrize(
+    ("entry_id", "gate"),
+    [
+        ("weight_effective_sample_size", "weight_ess"),
+        ("weight_max_to_median_ratio", "weight_ratio"),
+        ("reported_cell_support", "cell_support"),
+    ],
+)
+def test_new_be_mc6_gates_await_the_ruling_without_thresholds(
+    spec, entry_id, gate
+) -> None:
+    assert {
+        reference.metadata["method_card_status"]
+        for reference in spec.target_references
+        if reference.metadata["method_card_row"] == "BE-MC6"
+    } == {"proposed_pending_d1902"}
+    entry = _entry(spec, entry_id)
+    assert entry.gate == gate
+    assert entry.phase == "terminal"
+    assert entry.criticality == "release_blocking"
+    assert entry.not_applicable is not None
+    assert entry.not_applicable.startswith("awaiting d3517:")
+    assert "BE-MC6" in entry.not_applicable
+    assert not entry.parameters
+
+
 def test_nonnegative_columns_are_the_source_manifest_list(spec) -> None:
     declared = list(
         dict.fromkeys(

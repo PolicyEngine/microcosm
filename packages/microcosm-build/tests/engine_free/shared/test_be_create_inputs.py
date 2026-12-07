@@ -61,7 +61,7 @@ _RECORD_SET = (
     "fpb.economic_outlook_2026_2031.cy{year}.labour_market.levels.total_population"
 )
 _MASS_2025 = 11850400.0
-_INPUTS = ("mass_references.json", "transport_inputs.json")
+_INPUTS = ("mass_references.json", "transport_inputs.json", "donor_profile.json")
 
 MASS_DOCUMENT = {
     "country": "be",
@@ -388,6 +388,32 @@ def test_transport_inputs_donor_is_the_source_stage_pin():
     )
     assert donor["size_bytes"] == 462915783
     assert "source_stages.json" in donor["integrity_note"]
+
+
+def test_create_selects_the_adopted_be_mc8_donor_profile():
+    spec = load_transport_spec(_BE)
+    (create,) = (
+        node
+        for node in transport_resource(spec, "transport_graph")["nodes"]
+        if node["id"] == "be.create"
+    )
+    assert create["params"]["donor_profile"] == {
+        "resource": "donor_profile",
+        "path": [],
+        "encoding": "json",
+    }
+    pinned = _document("source_stages.json")["stages"][0]["artifacts"][0]
+    assert transport_resource(spec, "donor_profile") == {
+        "format": "microcosm.donor-profile/1",
+        "profile": "populace-us-cps-asec",
+        "version": 1,
+        "donor_sha256": pinned["sha256"],
+        "choices": {
+            "assisted_renter_tenure": "rented_public_authority",
+            "blank_full_time_study": "read_false",
+            "housing_cost_contradicting_tenure": "tenure_wins",
+        },
+    }
 
 
 @pytest.mark.parametrize("filename", _INPUTS)

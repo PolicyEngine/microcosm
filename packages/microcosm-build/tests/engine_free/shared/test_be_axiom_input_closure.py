@@ -8,8 +8,8 @@ mapping encodes 39, and the other 238 take a default with a reason and a
 citation. No frame entity maps to ``Child``, so each binding declares a
 binding-local view on it (``docs/transport-declared-units.md``).
 
-Belgium's transport skeleton ends at export and leaves the family-benefit
-bindings for D2c. These tests call
+Belgium's transport skeleton includes export and leaves execution of the
+family-benefit bindings for PR 4b. These tests call
 :func:`~microcosm.build.transport.evidence_contract.closure_partition`, the
 closure kernel's own partition code, on the committed surface, the mapping,
 the bindings and the closure. They take ``mapped_entities`` from the
