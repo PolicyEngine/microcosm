@@ -25,6 +25,9 @@ With P and W so planned (Anthony's decisions of 5 to 7 December 2026):
   refused, unless the setting names a count or ``serial``. A command plans
   every pooled stage it will run when it starts
   (:func:`plan_pooled_stages`), so it refuses before any work.
+- A cost model the planner cannot use for the stage is refused whatever the
+  setting: an entry for it that is not a pooled stage's, or a measured peak
+  of 0 bytes.
 - Each worker is capped at ``max(W, (budget - P) / workers)`` of memory
   footprint: a stage limited by cores rather than memory shares the room
   left between its workers.
@@ -33,7 +36,8 @@ With P and W so planned (Anthony's decisions of 5 to 7 December 2026):
   threads per worker can change scored values: in Linux containers on
   7 December 2026 (numpy 2.4.6, OpenBLAS 0.3.31), policyengine-core's
   tax-scale products gave different bytes at different OpenBLAS thread counts
-  on x86_64 for vectors of 50,000 entries or more, and Anthony's decision of
+  on x86_64 (emulated on an arm64 Mac; on arm64 every case matched) for
+  vectors of 50,000 entries or more, and Anthony's decision of
   5 December keeps inheritance in that case.
 
 The plan is run metadata (decision 1.1 · 1): :meth:`PooledStagePlan.record`
@@ -337,11 +341,18 @@ def _planned_peak(
     """The first of ``entries`` that measured ``figure``, plus :data:`MARGIN`;
     otherwise the interim figure, with the reason: the last entry's reason it
     is unmeasured, that no reading measured the figure, or that the model has
-    no entry for the stage."""
+    no entry for the stage. A measured figure of 0 bytes, which no process
+    has, is refused."""
     for entry in entries:
         measured = entry.figure(figure)
         if measured is not None:
             value = int(measured.value)
+            if value < 1:
+                raise PoolPlanError(
+                    f"The cost model's entry for {stage.description} "
+                    f"({entry.key.describe()}) records a {figure} of 0 bytes "
+                    f"from run {measured.run_id}, which no process has."
+                )
             return PlannedPeak(
                 bytes=_with_margin(value),
                 source=MEASURED,
@@ -586,9 +597,9 @@ def plan_pooled_stage(
 
     Raises:
         PoolPlanError: For a setting that is not one, a model entry for the
-            stage that is not a pooled stage's, or a parent and one worker
-            that do not fit within the budget when the setting names no count
-            and not ``serial``.
+            stage that is not a pooled stage's, a measured peak of 0 bytes,
+            or a parent and one worker that do not fit within the budget when
+            the setting names no count and not ``serial``.
     """
     requested = requested_workers(stage, environment.get(stage.workers_setting, ""))
     entries = _entries(

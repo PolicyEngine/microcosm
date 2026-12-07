@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from microcosm.build import host_resources, resource_plan
+from microcosm.build import host_resources, pool_planner, resource_plan
+from microcosm.build.stage_cost_model import load_stage_cost_model
 from test_support.paths import paths_for
 
 GIB = 2**30
@@ -204,32 +205,35 @@ def test_the_thread_variables_are_the_ones_the_build_commands_fill(
 
 def test_a_full_plan_fits_in_the_first_telemetry_event(monkeypatch) -> None:
     """The emitter keeps a first event's details within 8,192 bytes and drops
-    nested objects first, so the plan stays well within that."""
+    nested objects first, so the plan, with the pooled-stage planner's own
+    record of post-export scoring (each interim figure carrying the packaged
+    model's reason), stays within half of that."""
     for name in THREAD_NAMES:
         monkeypatch.setenv(name, "128")
     monkeypatch.setenv("POPULACE_FIT_N_JOBS", "128")
     monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "128")
-    workers = {
-        "mode": "pooled",
-        "chosen_by": "MICROCOSM_POST_EXPORT_WORKERS=128",
-        "workers": 128,
-        "maximum_batch_size": 2_000_000,
-        "worker_peak_bytes": 8 * GIB,
-        "planned_peak_bytes": 1_030 * GIB,
-        "memory_cap_bytes": 1_024 * GIB,
-        "max_units_per_worker": 2,
-    }
-    plan = resource_plan.resource_plan(
-        host_resources.resource_budget(
-            {"MICROCOSM_MEMORY_BUDGET": "1536.125GiB", "MICROCOSM_MAX_CORES": "128"},
-            total_memory_bytes=2048 * GIB,
-            usable_cores=256,
-        ),
-        options=SimpleNamespace(memory_budget="1536.125GiB", max_cores="128"),
-        batch_size=resource_plan.BatchSize("--maximum-microsim-batch-size", 2_000_000),
-        post_export_workers=workers,
+    budget = host_resources.resource_budget(
+        {"MICROCOSM_MEMORY_BUDGET": "1536.125GiB", "MICROCOSM_MAX_CORES": "128"},
+        total_memory_bytes=2048 * GIB,
+        usable_cores=256,
     )
-    assert len(json.dumps(plan, separators=(",", ":"))) <= 2_048
+    for setting in ("128", ""):
+        workers = pool_planner.plan_pooled_stage(
+            pool_planner.POST_EXPORT_SCORING,
+            budget=budget,
+            model=load_stage_cost_model(),
+            environment={"MICROCOSM_POST_EXPORT_WORKERS": setting},
+            maximum_batch_size=2_000_000,
+        )
+        plan = resource_plan.resource_plan(
+            budget,
+            options=SimpleNamespace(memory_budget="1536.125GiB", max_cores="128"),
+            batch_size=resource_plan.BatchSize(
+                "--maximum-microsim-batch-size", 2_000_000
+            ),
+            post_export_workers=workers.record(),
+        )
+        assert len(json.dumps(plan, separators=(",", ":"))) <= 4_096
 
 
 # --------------------------------------------------------------------------- #

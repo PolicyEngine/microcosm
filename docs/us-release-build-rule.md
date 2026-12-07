@@ -619,7 +619,9 @@ one Microsimulation over the whole file.
   - A positive whole number: that many workers (`1` is one worker, a process
     of its own), whatever the planner gives, even when they do not fit
     within the budget; `serial`: every pass in the certifying process, as
-    before. Anything else stops certification at the same point.
+    before. Anything else stops certification at the same point, and so,
+    whatever the setting, does a cost model entry for post-export scoring
+    that is not a pooled stage's or that records a peak of 0 bytes.
   - Each worker is replaced after 2 units and capped at
     max(W, (budget − P) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
@@ -738,8 +740,8 @@ one Microsimulation over the whole file.
     process's thread counts. Fewer threads per worker can change scored
     values: in Linux containers on 7 December 2026 (numpy 2.4.6, OpenBLAS
     0.3.31), policyengine-core's tax-scale products gave different bytes at
-    different OpenBLAS thread counts on x86_64 for vectors of 50,000 entries
-    or more.
+    different OpenBLAS thread counts on x86_64 (emulated on an arm64 Mac;
+    on arm64 every case matched) for vectors of 50,000 entries or more.
   - The manifests' `post_export_scoring` block records how scoring ran under
     `execution`: `{"mode": "serial"}`, or the pool's settings, how the worker
     count was chosen, the plan's memory and core readings, the number of

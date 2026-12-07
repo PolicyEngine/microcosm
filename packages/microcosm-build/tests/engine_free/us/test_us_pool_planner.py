@@ -441,8 +441,8 @@ def test_any_other_setting_is_refused(value) -> None:
 
 def test_workers_score_with_the_parent_s_thread_settings() -> None:
     """Anthony, 5 December: fewer threads per worker only if the Linux check
-    found no byte that changes with the thread count; on x86_64 the tax-scale
-    products changed at 50,000 entries or more, so each worker inherits the
+    found no byte that changes with the thread count; on x86_64 (emulated)
+    the tax-scale products changed at 50,000 entries or more, so each worker inherits the
     parent's thread variables (tracker decision 1.4 · 6, part 5): the pool
     is given no environment of its own."""
     environment = {
@@ -756,6 +756,10 @@ def test_a_pooled_stage_needs_interim_figures_for_both_batch_bands() -> None:
 
 
 def test_every_planned_stage_has_full_size_entries_in_the_packaged_model() -> None:
+    """The packaged model holds a pooled full-size entry for each band of
+    each planned stage, so a plan records the model's own figures or its
+    reason they are unmeasured, and no stage is refused as not pooled. (The
+    planner also plans a stage the model has no entry for.)"""
     model = load_stage_cost_model()
     assert POOLED_STAGES == {"post_export_scoring": POST_EXPORT_SCORING}
     settings = [stage.workers_setting for stage in POOLED_STAGES.values()]
