@@ -32,7 +32,7 @@ measures resolved on the bound frame (187 of the activated references bind
 model outputs that no frame carries, so the resolver is built from the input
 frame, never skipped), the one ordered national problem, the shared solve
 nodes under the national doctrine and the calibration-seam gate scope. The
-seam-shaped evidence (the build record, the signed gate report, the seam
+seam-shaped evidence (the build record, the gate report, the seam
 diagnostics, the registries, the manifest) is materialised from the stored
 graph artifacts. No cloning, no ladder, national targets only; the role
 builds from a bound `--input-h5` and refuses a `--spine-request`. The
@@ -74,7 +74,7 @@ follow the dense role's switches (`--staging-local-only`, `--no-staging`,
 
 The diagnostics digest is measured, not declared: the driver writes the
 diagnostics file through the seam writer, hashes its actual bytes, and only
-then replays and signs the terminal gate evidence. There is no `--calibration-diagnostics-sha256` to
+then replays the terminal gate evidence. There is no `--calibration-diagnostics-sha256` to
 supply, and no way for the receipt to claim an identity the file does not have.
 
 Solve parameters are per-run overrides of the declared doctrine. Since the
@@ -88,11 +88,12 @@ tables (`UK_NATIONAL_LOSS_FAMILIES`). `--target-weight-rule family_equal` or
 `uniform`, another `--epochs`, `--learning-rate` or `--target-loss-cap` is validated
 through the doctrine dataclass and echoed as an explicit deviation in the
 manifest, diagnostics and build record. The national role refuses
-`--release-candidate` outright: its six-gate battery cannot sign
+`--release-candidate` outright: its six-gate battery cannot claim
 shippability, which comes only from `tools/certify_uk_release_cut.py`.
 
-Signing the terminal gate report needs
-`MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY` in the environment.
+The national role needs no signing key: its gate report
+(`terminal_gates.json` once assembled) carries no signature, and the
+certification and the release manifest record its SHA-256.
 
 ## Scoring
 
