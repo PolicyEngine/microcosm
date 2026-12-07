@@ -95,6 +95,30 @@ OUTLYING_TERRITORY_COUNTY_FIPS = frozenset(
     }
 )
 
+#: Inclusive USPS 5-digit ZIP code ranges per outlying territory (USPS DMM 608).
+OUTLYING_TERRITORY_ZIP_RANGES: dict[int, tuple[tuple[int, int], ...]] = {
+    60: ((96799, 96799),),  # American Samoa (AS)
+    66: ((96910, 96932),),  # Guam (GU)
+    69: ((96950, 96952),),  # Northern Mariana Islands (MP)
+    78: ((801, 851),),  # U.S. Virgin Islands (VI)
+}
+
+#: Valid 3-digit USPS ZIP prefixes per outlying territory.
+OUTLYING_TERRITORY_ZIP3: dict[int, frozenset[int]] = {
+    sf: frozenset(z // 100 for lo, hi in ranges for z in range(lo, hi + 1))
+    for sf, ranges in OUTLYING_TERRITORY_ZIP_RANGES.items()
+}
+
+
+def _territory_state_for_zip(zip_int: int) -> int | None:
+    """Return the outlying territory state FIPS if ``zip_int`` is a valid USPS territory ZIP."""
+    for sf, ranges in OUTLYING_TERRITORY_ZIP_RANGES.items():
+        for lo, hi in ranges:
+            if lo <= zip_int <= hi:
+                return sf
+    return None
+
+
 STATE_FIPS_TO_CODE: dict[int, str] = {
     1: "AL",
     2: "AK",
@@ -729,17 +753,27 @@ def _resolve_outlying_territory(
 ) -> ResolvedGeography | None:
     state_values = {v for k, v in canonical if k == "state_fips"}
     county_values = {v for k, v in canonical if k == "county_fips"}
+    zip_values = {int(v) for k, v in canonical if k == "zip_code"}
+    zip3_values = {int(v) for k, v in canonical if k == "three_digit_zip_code"}
     territory_states = state_values & OUTLYING_TERRITORY_STATE_FIPS
     territory_county_states = {
         int(c[:2]) for c in county_values if int(c[:2]) in OUTLYING_TERRITORY_STATE_FIPS
     }
-    if not territory_states and not territory_county_states:
+    territory_zip_states = {
+        sf for z in zip_values if (sf := _territory_state_for_zip(z)) is not None
+    }
+    if (
+        not territory_states
+        and not territory_county_states
+        and not territory_zip_states
+    ):
         return None
 
     # Outlying territories (AS, GU, MP, VI) are outside the 50+DC+PR 2020 block
-    # spine; reject any incompatible spine-only constraint (block, ZIP, NYC flag, etc.).
+    # spine; allow state, county, postal ZIP/3-digit ZIP, and False flags, and
+    # reject any incompatible spine-only constraint (block, ZCTA, NYC flag, etc.).
     for key, val in canonical:
-        if key in ("state_fips", "county_fips"):
+        if key in ("state_fips", "county_fips", "zip_code", "three_digit_zip_code"):
             continue
         if key.startswith(("place_flag:", "county_flag:", "state_flag:")):
             if val is True:
@@ -752,7 +786,9 @@ def _resolve_outlying_territory(
             f"territory in {dict(raw_constraints)}."
         )
 
-    all_states = state_values | {int(c[:2]) for c in county_values}
+    all_states = (
+        state_values | {int(c[:2]) for c in county_values} | territory_zip_states
+    )
     if len(all_states) > 1:
         raise GeographyConflictError(
             f"Conflicting geographic constraints: {dict(raw_constraints)}."
@@ -761,6 +797,14 @@ def _resolve_outlying_territory(
         raise GeographyConflictError(
             f"Conflicting county constraints: {dict(raw_constraints)}."
         )
+    if len(zip_values) > 1:
+        raise GeographyConflictError(
+            f"Conflicting zip_code constraints: {dict(raw_constraints)}."
+        )
+    if len(zip3_values) > 1:
+        raise GeographyConflictError(
+            f"Conflicting three_digit_zip_code constraints: {dict(raw_constraints)}."
+        )
     for cf in county_values:
         if cf not in OUTLYING_TERRITORY_COUNTY_FIPS:
             raise GeographyConflictError(
@@ -768,16 +812,45 @@ def _resolve_outlying_territory(
             )
     state_fips = next(iter(all_states))
     county_fips = next(iter(county_values), "")
+    zip_str = ""
+    zip3_str = ""
+    if zip_values:
+        zip_int = next(iter(zip_values))
+        if _territory_state_for_zip(zip_int) != state_fips:
+            raise GeographyConflictError(
+                f"zip_code={zip_int:05d} does not belong to outlying territory "
+                f"{STATE_FIPS_TO_CODE[state_fips]} in {dict(raw_constraints)}."
+            )
+        zip_str = f"{zip_int:05d}"
+        zip3_str = zip_str[:3]
+    if zip3_values:
+        zip3_int = next(iter(zip3_values))
+        if zip3_int not in OUTLYING_TERRITORY_ZIP3.get(state_fips, frozenset()):
+            raise GeographyConflictError(
+                f"three_digit_zip_code={zip3_int:03d} does not belong to outlying "
+                f"territory {STATE_FIPS_TO_CODE[state_fips]} in {dict(raw_constraints)}."
+            )
+        if zip_str and int(zip3_str) != zip3_int:
+            raise GeographyConflictError(
+                f"Conflicting zip_code={zip_str!r} and three_digit_zip_code={zip3_int:03d} "
+                f"in {dict(raw_constraints)}."
+            )
+        zip3_str = f"{zip3_int:03d}"
+    attrs: dict[str, Any] = {
+        "block_geoid": "",
+        "state_fips": state_fips,
+        "state_code": STATE_FIPS_TO_CODE[state_fips],
+        "county_fips": county_fips,
+    }
+    if zip_str:
+        attrs["zip_code"] = zip_str
+    if zip3_str:
+        attrs["three_digit_zip_code"] = zip3_str
     return ResolvedGeography(
         country="us",
         anchor_name="block_geoid",
         anchor="",
-        attributes={
-            "block_geoid": "",
-            "state_fips": state_fips,
-            "state_code": STATE_FIPS_TO_CODE[state_fips],
-            "county_fips": county_fips,
-        },
+        attributes=attrs,
         is_passthrough=True,
     )
 

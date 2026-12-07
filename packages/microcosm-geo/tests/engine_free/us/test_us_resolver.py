@@ -169,3 +169,33 @@ def test_post_2020_usps_zip_falls_back_to_scf_while_rejecting_conflicts_and_sent
     ):
         with pytest.raises(GeographyConflictError):
             resolve("us", bad)
+
+
+def test_outlying_territory_zip_validation_and_passthrough():
+    gu = resolve("us", {"state_code": "GU", "zip_code": "96910"})
+    assert gu.is_passthrough
+    assert gu.anchor == ""
+    assert gu.attributes["state_code"] == "GU"
+    assert gu.attributes["state_fips"] == 66
+    assert gu.attributes["zip_code"] == "96910"
+    assert gu.attributes["three_digit_zip_code"] == "969"
+
+    vi = resolve("us", {"state_code": "VI", "zip_code": "00801"})
+    assert vi.is_passthrough
+    assert vi.attributes["state_code"] == "VI"
+    assert vi.attributes["zip_code"] == "00801"
+    assert vi.attributes["three_digit_zip_code"] == "008"
+
+    mp = resolve("us", {"zip_code": "96950"})
+    assert mp.is_passthrough
+    assert mp.attributes["state_code"] == "MP"
+    assert mp.attributes["zip_code"] == "96950"
+
+    for bad in (
+        {"state_code": "GU", "zip_code": "10001"},
+        {"state_code": "GU", "zip_code": "96950"},
+        {"state_code": "CA", "zip_code": "96910"},
+        {"state_code": "GU", "three_digit_zip_code": "008"},
+    ):
+        with pytest.raises(GeographyConflictError):
+            resolve("us", bad)
