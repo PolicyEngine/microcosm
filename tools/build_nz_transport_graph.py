@@ -1103,6 +1103,7 @@ def documents():
                 "country": "nz",
                 "concept_schema_sha256": concept_schema_sha256(),
                 "seed_stream": "nz:takeup:v0",
+                "weight_initialization": "uniform_source_household",
             },
         ),
         node(

@@ -85,7 +85,8 @@
         },
         "country": "nz",
         "concept_schema_sha256": "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141",
-        "seed_stream": "nz:takeup:v0"
+        "seed_stream": "nz:takeup:v0",
+        "weight_initialization": "uniform_source_household"
       }
     },
     {
