@@ -18,6 +18,13 @@ it fills each input, and the checks that keep that record complete.
   the engine's inputs.
 - :func:`export_schema_problems` checks an exported table's columns, dtypes
   and enum values against the variables read.
+
+``read_entity_variables`` reads only classes that name ``Variable`` as a direct
+base, as policyengine-core country packages define them; a variable defined
+through an intermediate subclass is not read. ``microcosm.frame.rules``
+(``RulesEngine.input_variables``, ``ExportContract``) covers the household
+side, but it needs an installed engine and a ``Frame``; these checks read
+source, so engine-free tests can run them against a committed snapshot.
 """
 
 from __future__ import annotations

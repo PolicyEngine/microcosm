@@ -1,4 +1,4 @@
-"""The country-neutral comparison of model totals with official receipts."""
+"""The country-neutral comparison of model totals with official figures."""
 
 from __future__ import annotations
 
@@ -7,19 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from microcosm.build.firms.receipts import (
+from microcosm.build.firms.official_totals import (
     INPUT_NOT_POPULATED,
     NO_MODEL_TOTAL,
     NO_OFFICIAL_FIGURE,
-    RECEIPT_SOURCE_COLUMNS,
-    Receipt,
+    OFFICIAL_FIGURE_SOURCE_COLUMNS,
+    OfficialFigure,
     build_comparison_rows,
     compare_total,
-    read_receipts,
+    read_official_figures,
     render_comparison_markdown,
 )
 
-_COLUMNS = ("levy", "value_eur", "period", *RECEIPT_SOURCE_COLUMNS, "note")
+_COLUMNS = ("levy", "value_eur", "period", *OFFICIAL_FIGURE_SOURCE_COLUMNS, "note")
 _SOURCE = {
     "measure": "cash receipts",
     "source_publisher": "Tax Office",
@@ -55,7 +55,7 @@ def _euros(value: float) -> str:
     return f"{sign}€{abs(value) / 1e6:,.1f}m"
 
 
-def _receipts(tmp_path: Path) -> dict[str, Receipt]:
+def _receipts(tmp_path: Path) -> dict[str, OfficialFigure]:
     path = _write(
         tmp_path / "receipts.csv",
         [
@@ -66,7 +66,7 @@ def _receipts(tmp_path: Path) -> dict[str, Receipt]:
             _row("profit_levy", "50000000"),
         ],
     )
-    return read_receipts(path, name_column="levy", value_column="value_eur")
+    return read_official_figures(path, name_column="levy", value_column="value_eur")
 
 
 def test_reader_keeps_order_and_blank_figures(tmp_path) -> None:
@@ -82,13 +82,13 @@ def test_reader_refuses_missing_columns_repeats_and_unsourced_figures(
 ) -> None:
     short = _write(tmp_path / "a.csv", [], columns=_COLUMNS[:-1])
     with pytest.raises(ValueError, match=r"missing columns \['note'\]"):
-        read_receipts(short, name_column="levy", value_column="value_eur")
+        read_official_figures(short, name_column="levy", value_column="value_eur")
     repeated = _write(tmp_path / "b.csv", [_row("x", "1"), _row("x", "2")])
     with pytest.raises(ValueError, match="duplicate levy 'x'"):
-        read_receipts(repeated, name_column="levy", value_column="value_eur")
+        read_official_figures(repeated, name_column="levy", value_column="value_eur")
     unsourced = _write(tmp_path / "c.csv", [_row("x", "1", url="")])
     with pytest.raises(ValueError, match=r"x has a figure but no \['url'\]"):
-        read_receipts(unsourced, name_column="levy", value_column="value_eur")
+        read_official_figures(unsourced, name_column="levy", value_column="value_eur")
 
 
 @pytest.mark.parametrize(

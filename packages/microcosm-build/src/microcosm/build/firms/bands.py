@@ -42,7 +42,8 @@ def draw_in_band(
             lower edge is zero draws from ``floor`` instead.
 
     Returns:
-        Values the same shape, type and dtype as ``unit``.
+        Values the same shape, type and dtype as ``unit``, inside the band
+        up to that dtype's rounding.
     """
 
     low = max(float(lower), float(floor))

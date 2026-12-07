@@ -1,6 +1,7 @@
-"""Model totals beside official receipts, as a sourced diagnostic table.
+"""Model totals beside official figures, as a sourced diagnostic table.
 
-A firm build's tax totals are compared with official receipts to see where
+A firm build's tax totals are compared with official figures (tax receipts,
+liabilities, counts) to see where
 the data fall short. The comparison is a diagnostic, never a calibration
 target, and it must not invent a gap:
 
@@ -9,9 +10,9 @@ target, and it must not invent a gap:
   ``populated`` flag;
 - a name with no official figure prints :data:`NO_OFFICIAL_FIGURE`;
 - every official figure carries its publisher, title, edition, URL and access
-  date, or the receipts file is refused.
+  date, or the figures file is refused.
 
-The country supplies the receipts file, how money is formatted, and the
+The country supplies the figures file, how money is formatted, and the
 reasons each model measure differs from the official one.
 """
 
@@ -27,12 +28,12 @@ __all__ = [
     "INPUT_NOT_POPULATED",
     "NO_MODEL_TOTAL",
     "NO_OFFICIAL_FIGURE",
-    "RECEIPT_SOURCE_COLUMNS",
+    "OFFICIAL_FIGURE_SOURCE_COLUMNS",
     "ComparisonRow",
-    "Receipt",
+    "OfficialFigure",
     "build_comparison_rows",
     "compare_total",
-    "read_receipts",
+    "read_official_figures",
     "render_comparison_markdown",
 ]
 
@@ -41,7 +42,7 @@ NO_OFFICIAL_FIGURE: Final = "no official figure fetched"
 NO_MODEL_TOTAL: Final = "no model total supplied"
 
 #: Columns every row with an official figure must fill.
-RECEIPT_SOURCE_COLUMNS: Final[tuple[str, ...]] = (
+OFFICIAL_FIGURE_SOURCE_COLUMNS: Final[tuple[str, ...]] = (
     "measure",
     "source_publisher",
     "source_title",
@@ -49,16 +50,16 @@ RECEIPT_SOURCE_COLUMNS: Final[tuple[str, ...]] = (
     "url",
     "accessed",
 )
-#: Columns a receipts file carries besides the name and value columns.
-_RECEIPT_TEXT_COLUMNS: Final[tuple[str, ...]] = (
+#: Columns a figures file carries besides the name and value columns.
+_OFFICIAL_FIGURE_TEXT_COLUMNS: Final[tuple[str, ...]] = (
     "period",
-    *RECEIPT_SOURCE_COLUMNS,
+    *OFFICIAL_FIGURE_SOURCE_COLUMNS,
     "note",
 )
 
 
 @dataclass(frozen=True)
-class Receipt:
+class OfficialFigure:
     """One official figure and where it comes from."""
 
     name: str
@@ -85,39 +86,41 @@ class ComparisonRow:
     reason: str
 
 
-def read_receipts(
+def read_official_figures(
     path: Path, *, name_column: str, value_column: str
-) -> dict[str, Receipt]:
-    """Read a receipts CSV, refusing missing columns, repeats or unsourced figures.
+) -> dict[str, OfficialFigure]:
+    """Read an official-figures CSV, refusing missing columns, repeats or unsourced figures.
 
     The file needs ``name_column``, ``value_column`` (blank when there is no
-    official figure), ``period``, the :data:`RECEIPT_SOURCE_COLUMNS` and
+    official figure), ``period``, the :data:`OFFICIAL_FIGURE_SOURCE_COLUMNS` and
     ``note``. Receipts keep the file's row order.
     """
 
-    required = (name_column, value_column, *_RECEIPT_TEXT_COLUMNS)
+    required = (name_column, value_column, *_OFFICIAL_FIGURE_TEXT_COLUMNS)
     with Path(path).open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         missing = [c for c in required if c not in (reader.fieldnames or ())]
         if missing:
             raise ValueError(f"{path}: missing columns {missing}")
-        receipts: dict[str, Receipt] = {}
+        figures: dict[str, OfficialFigure] = {}
         for row in reader:
             name = row[name_column].strip()
-            if name in receipts:
+            if name in figures:
                 raise ValueError(f"{path}: duplicate {name_column} {name!r}")
             raw = row[value_column].strip()
             value = float(raw) if raw else None
             if value is not None:
-                unsourced = [c for c in RECEIPT_SOURCE_COLUMNS if not row[c].strip()]
+                unsourced = [
+                    c for c in OFFICIAL_FIGURE_SOURCE_COLUMNS if not row[c].strip()
+                ]
                 if unsourced:
                     raise ValueError(f"{path}: {name} has a figure but no {unsourced}")
-            receipts[name] = Receipt(
+            figures[name] = OfficialFigure(
                 name=name,
                 official_value=value,
-                **{c: row[c].strip() for c in _RECEIPT_TEXT_COLUMNS},
+                **{c: row[c].strip() for c in _OFFICIAL_FIGURE_TEXT_COLUMNS},
             )
-    return receipts
+    return figures
 
 
 def compare_total(
@@ -161,16 +164,16 @@ def compare_total(
 def build_comparison_rows(
     totals: Mapping[str, float | None],
     populated: Mapping[str, object],
-    receipts: Mapping[str, Receipt],
+    figures: Mapping[str, OfficialFigure],
     *,
-    reasons_for: Callable[[str, Receipt | None], Sequence[str]],
+    reasons_for: Callable[[str, OfficialFigure | None], Sequence[str]],
     format_value: Callable[[float], str],
 ) -> list[ComparisonRow]:
-    """Rows in receipts order, then any names only the model has, sorted.
+    """Rows in the figures' order, then any names only the model has, sorted.
 
     Every name in ``totals`` needs a true/false ``populated`` flag; without
     one an unset input would print as a -100% gap, so it is refused. A name
-    in the receipts that the model left out entirely reads
+    among the figures that the model left out entirely reads
     :data:`NO_MODEL_TOTAL`.
     """
 
@@ -182,18 +185,18 @@ def build_comparison_rows(
             f"totals {unflagged} have no true/false populated flag; without it "
             "an unset input would print as a -100% gap"
         )
-    names = list(receipts) + sorted(set(totals) - set(receipts))
+    names = list(figures) + sorted(set(totals) - set(figures))
     rows = []
     for name in names:
         total = totals.get(name)
-        receipt = receipts.get(name)
+        figure = figures.get(name)
         rows.append(
             compare_total(
                 name,
                 model_total=None if total is None else float(total),
                 populated=bool(populated.get(name, True)),
-                official_value=None if receipt is None else receipt.official_value,
-                reasons=reasons_for(name, receipt),
+                official_value=None if figure is None else figure.official_value,
+                reasons=reasons_for(name, figure),
                 format_value=format_value,
             )
         )
@@ -206,13 +209,13 @@ def _cell(text: str) -> str:
 
 def render_comparison_markdown(
     rows: Sequence[ComparisonRow],
-    receipts: Mapping[str, Receipt],
+    figures: Mapping[str, OfficialFigure],
     *,
     title: str,
     name_header: str,
     note: str | None = None,
 ) -> str:
-    """The comparison as markdown: a table, then a source line per receipt."""
+    """The comparison as markdown: a table, then a source line per official figure."""
 
     lines = [
         f"# {title}",
@@ -230,13 +233,13 @@ def render_comparison_markdown(
         cells = (row.name, row.model, row.official, row.gap, row.ratio, row.reason)
         lines.append("| " + " | ".join(_cell(v) for v in cells) + " |")
     lines += ["", "## Sources", ""]
-    for receipt in receipts.values():
-        if receipt.official_value is None:
-            lines.append(f"- `{receipt.name}`: {NO_OFFICIAL_FIGURE}. {receipt.note}")
+    for figure in figures.values():
+        if figure.official_value is None:
+            lines.append(f"- `{figure.name}`: {NO_OFFICIAL_FIGURE}. {figure.note}")
         else:
             lines.append(
-                f"- `{receipt.name}`: {receipt.source_publisher}, "
-                f"{receipt.source_title}; {receipt.edition}; {receipt.url} "
-                f"(accessed {receipt.accessed}). {receipt.note}"
+                f"- `{figure.name}`: {figure.source_publisher}, "
+                f"{figure.source_title}; {figure.edition}; {figure.url} "
+                f"(accessed {figure.accessed}). {figure.note}"
             )
     return "\n".join(lines) + "\n"
