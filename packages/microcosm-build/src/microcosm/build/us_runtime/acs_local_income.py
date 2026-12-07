@@ -90,7 +90,12 @@ from microcosm.build.us_runtime.acs_transfer import (
 )
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.support_provenance import BASE_ASEC_SUPPORT_CHANNEL
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS",
@@ -323,20 +328,7 @@ class AcsLocalOtherIncomeResult:
     coverage: Mapping[str, Any]
 
 
-def _with_person_table(frame: Frame, person: pd.DataFrame) -> Frame:
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["person"] = person
-    tables.update({name: frame.link(name) for name in frame.links})
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
-
-
+@fragmentation_warnings_silenced()
 def map_acs_local_other_income(frame: Frame) -> AcsLocalOtherIncomeResult:
     """Map ACS ``OIP`` to dollars as this pass's predictor source.
 
@@ -397,8 +389,8 @@ def map_acs_local_other_income(frame: Frame) -> AcsLocalOtherIncomeResult:
         person,
         factor="ADJINC",
     )
-    mapped = _with_person_table(
-        frame, person.assign(**{ACS_LOCAL_OTHER_INCOME_COLUMN: dollars})
+    mapped = frame.replace_tables(
+        person=person.assign(**{ACS_LOCAL_OTHER_INCOME_COLUMN: dollars})
     )
     weights = np.asarray(mapped.resolve_weights("person").values, dtype=np.float64)
     observed = ~blank
@@ -436,9 +428,11 @@ def without_acs_local_other_income(frame: Frame) -> Frame:
         raise ValueError(
             f"The ACS frame carries no {ACS_LOCAL_OTHER_INCOME_COLUMN!r} to drop."
         )
-    return _with_person_table(
-        frame, person.drop(columns=[ACS_LOCAL_OTHER_INCOME_COLUMN])
-    )
+    # Deleting from a shallow copy keeps the other columns' memory shared;
+    # DataFrame.drop would copy the block it removes the column from.
+    kept = copy_for_pandas_writes(person)
+    del kept[ACS_LOCAL_OTHER_INCOME_COLUMN]
+    return frame.replace_tables(person=kept)
 
 
 def _amount_summary(values: np.ndarray, weights: np.ndarray) -> dict[str, Any]:

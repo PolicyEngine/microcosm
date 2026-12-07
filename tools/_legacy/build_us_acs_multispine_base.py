@@ -2456,12 +2456,11 @@ def _load_base_frame(path: Path) -> Frame:
         tables = {
             entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
         }
-    tables["household"] = tables["household"].copy()
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
     assert_h5_unchanged(path, sha256, consumer=consumer)
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {

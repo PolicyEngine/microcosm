@@ -138,7 +138,7 @@ from microcosm.build.us_runtime.take_up_contract import (
     TakeUpProgram,
     seeded_take_up_programs,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -771,7 +771,7 @@ def with_acs_local_take_up_inputs(
     result = frame
     replaced: dict[str, pd.DataFrame] = {}
     if snap_missing.any() or tanf_missing.any() or housing_missing.any():
-        updated = spm_unit.copy()
+        updated = copy_for_pandas_writes(spm_unit)
         for column, missing, assigned in (
             (US_SNAP_TAKE_UP_OUTPUT_COLUMN, snap_missing, snap_assigned),
             (US_TANF_TAKE_UP_OUTPUT_COLUMN, tanf_missing, tanf_assigned),
@@ -784,7 +784,7 @@ def with_acs_local_take_up_inputs(
         or medicare_missing.any()
         or head_start_missing.any()
     ):
-        updated = person.copy()
+        updated = copy_for_pandas_writes(person)
         for column, missing, assigned in (
             (_DISCRETIONARY, discretionary_missing, discretionary_assigned),
             (_MEDICARE, medicare_missing, medicare_assigned),
@@ -793,17 +793,7 @@ def with_acs_local_take_up_inputs(
             updated[column] = _filled(person[column], missing, assigned)
         replaced["person"] = updated
     if replaced:
-        result = Frame(
-            {
-                entity: replaced[entity] if entity in replaced else frame.table(entity)
-                for entity in frame.entities
-            },
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
-        )
+        result = frame.replace_tables(**replaced)
     final = result.table("spm_unit")
     final_person = result.table("person")
     acs_weights = weights[acs]

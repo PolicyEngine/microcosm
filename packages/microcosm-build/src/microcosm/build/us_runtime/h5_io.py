@@ -1097,11 +1097,10 @@ def load_legacy_calibrated_us_h5(
         tables = {
             entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
         }
-    tables["household"] = tables["household"].copy()
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {
@@ -1328,11 +1327,10 @@ def load_legacy_calibrated_us_h5_columns(
             tables[entity] = with_unloaded_columns(
                 stored.read_table(entity, loaded), unloaded
             )
-        tables["household"] = tables["household"].copy()
         household_weights = (
             tables["household"].pop(_HOUSEHOLD_WEIGHT_COLUMN).to_numpy(dtype=np.float64)
         )
-        frame = Frame(
+        frame = Frame.adopt(
             tables,
             US_SCHEMA,
             {"household": Weights(household_weights, WeightKind.CALIBRATED)},
@@ -1370,7 +1368,7 @@ def _columns_of_the_whole_load(
         tables[entity] = with_unloaded_columns(
             table[loaded], set(table.columns) - set(loaded)
         )
-    return Frame(tables, US_SCHEMA, {"household": whole.weights_for("household")})
+    return Frame.adopt(tables, US_SCHEMA, {"household": whole.weights_for("household")})
 
 
 class LegacyCalibratedUSH5Households:
@@ -1446,7 +1444,7 @@ class LegacyCalibratedUSH5Households:
                 .pop(_HOUSEHOLD_WEIGHT_COLUMN)
                 .to_numpy(dtype=np.float64)
             )
-            whole_structure = Frame(
+            whole_structure = Frame.adopt(
                 structure,
                 US_SCHEMA,
                 {"household": Weights(weights, WeightKind.CALIBRATED)},

@@ -124,7 +124,7 @@ from microcosm.build.us_runtime.ssi_take_up import (
     _normalize_targets,
     _stable_source_draw,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -709,20 +709,6 @@ def _assignment_sha256(
     return hashlib.sha256(hashed.tobytes()).hexdigest()
 
 
-def _with_person(frame: Frame, person: pd.DataFrame) -> Frame:
-    return Frame(
-        {
-            entity: person if entity == "person" else frame.table(entity)
-            for entity in frame.entities
-        },
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
-
-
 def with_acs_local_ssi_medicaid_take_up(
     frame: Frame,
     *,
@@ -911,10 +897,10 @@ def with_acs_local_ssi_medicaid_take_up(
         full_ssi[acs] = ssi_assigned
         full_medicaid = np.zeros(len(person), dtype=bool)
         full_medicaid[acs] = medicaid_assigned
-        updated = person.copy()
+        updated = copy_for_pandas_writes(person)
         updated[_SSI] = _filled(person[_SSI], ssi_missing, full_ssi)
         updated[_MEDICAID] = _filled(person[_MEDICAID], medicaid_missing, full_medicaid)
-        result = _with_person(frame, updated)
+        result = frame.replace_tables(person=updated)
 
     final = result.table("person").loc[acs]
     final_ssi, final_ssi_present, _ = _boolean_cells(final[_SSI])
@@ -1032,7 +1018,7 @@ def with_recorded_acs_local_ssi_medicaid_take_up(
             "The recorded ACS SSI/Medicaid take-up does not cover this frame's "
             "ACS persons in order."
         )
-    updated = person.copy()
+    updated = copy_for_pandas_writes(person)
     final: dict[str, np.ndarray] = {}
     for column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS:
         values = np.asarray(recorded[column].to_numpy(), dtype=bool)
@@ -1053,7 +1039,7 @@ def with_recorded_acs_local_ssi_medicaid_take_up(
         raise ValueError(
             "The recorded ACS SSI/Medicaid take-up does not reproduce its digest."
         )
-    return _with_person(frame, updated)
+    return frame.replace_tables(person=updated)
 
 
 def _residual_failure(

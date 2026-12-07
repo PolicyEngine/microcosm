@@ -103,7 +103,7 @@ from microcosm.build.us_runtime.immigration import (
     _packaged_controls,
     us_immigration_composition_gate,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, fragmentation_warnings_silenced
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -821,6 +821,7 @@ def require_acs_local_immigration_donor(base: Frame, *, time_period: int) -> Non
     _donor_status_masks(person)
 
 
+@fragmentation_warnings_silenced()
 def with_acs_local_immigration_inputs(
     frame: Frame, *, seed: int, time_period: int
 ) -> tuple[Frame, dict[str, object]]:
@@ -956,17 +957,7 @@ def with_acs_local_immigration_inputs(
         updated[YEARS_SINCE_US_ENTRY_COLUMN] = pd.Series(
             stored_years, index=person.index, dtype=np.float64
         )
-        result = Frame(
-            {
-                entity: updated if entity == "person" else frame.table(entity)
-                for entity in frame.entities
-            },
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
-        )
+        result = frame.replace_tables(person=updated)
 
     final = result.table("person")
     acs_weights = weights[acs]
