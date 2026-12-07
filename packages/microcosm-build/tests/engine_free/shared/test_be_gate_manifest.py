@@ -82,10 +82,10 @@ def test_fit_tolerances_wait_for_d1902_in_both_places(spec) -> None:
     # reference's fit_tolerance and in these rows, so a ruling moves both:
     # the per-family row takes parameters (its notes give them) when BE-MC6
     # stops being pending. The card lets d1902 rule its rows one by one, so
-    # this reads the BE-MC6 references' status only. The generator writes one
-    # status for every card row today (METHOD_CARD_STATUS in
-    # tools/generate_be_target_references.py); ruling BE-MC6 alone needs
-    # per-row statuses there first.
+    # this reads the BE-MC6 references' status only. The generator writes
+    # each card row's status (RULED_CARD_ROWS in
+    # tools/generate_be_target_references.py), so ruling BE-MC6 adds its row
+    # there.
     statuses = {
         reference.metadata["method_card_status"]
         for reference in spec.target_references
