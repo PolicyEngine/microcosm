@@ -157,6 +157,7 @@ import subprocess
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
@@ -166,6 +167,13 @@ import pandas as pd
 from microcosm.build import host_resources
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
+from microcosm.build.resource_plan import (
+    BatchSize,
+    InvocationPlans,
+    invocation_plans,
+    read_invocation_plans,
+    resource_plan,
+)
 from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -763,6 +771,10 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
+        # ACS local's declared family allowlist ({snap, medicaid, soi}) omits
+        # cms_aca, so dropping SOI PTC rows here would leave ACS local with no
+        # state ACA fiscal controls (d3800 applies to the national build).
+        supersede_stale_soi_ptc_with_cms_aca=False,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
 
@@ -5777,6 +5789,47 @@ def _donor_build_id(donor_release: dict) -> str | None:
     return donor_release.get("release_id") or donor_release.get("build")
 
 
+def _withheld_partner_flag_limitation(staging_summary: dict) -> dict | None:
+    """Disclose withheld unmarried-partner input when staged on a pre-#38 base."""
+
+    orchestration = staging_summary.get("orchestration") or {}
+    provenance = orchestration.get("provenance") or {}
+    withheld = (
+        staging_summary.get("withheld_native_inputs")
+        or orchestration.get("withheld_native_inputs")
+        or provenance.get("withheld_native_inputs")
+        or {}
+    )
+    if (
+        not isinstance(withheld, dict)
+        or "is_unmarried_partner_of_household_head" not in withheld
+    ):
+        return None
+    return {
+        "id": "acs_unmarried_partner_flag_withheld",
+        "status": "reviewed_inherited_absence",
+        "issue": "microcosm#38",
+        "column": "is_unmarried_partner_of_household_head",
+        "affected_spines": ["asec_puf", "acs_2024_1yr"],
+        "withheld_native_inputs": dict(withheld),
+        "reason": (
+            "The staging donor base lacked "
+            "is_unmarried_partner_of_household_head (built before "
+            "microcosm#38), so staging withheld the ACS native RELSHIPP 22/24 "
+            "flag and left the column off both spines. Packaged simulations "
+            "therefore evaluate at the engine default False across both "
+            "spines, affecting spm_unit_head_spouse_earned_cap and other "
+            "unmarried-partner head/spouse logic."
+        ),
+        "treatment": (
+            "Recorded in us_source_coverage.json (withheld_native_inputs). "
+            "Rebuild staging against a post-#38 donor base carrying Census "
+            "PERRP to populate both spines."
+        ),
+        "calibration_blocker": False,
+    }
+
+
 def _social_security_erasure_limitation(donor_release: dict) -> dict | None:
     """The inherited microcosm#1178 erasure, unless the donor is verified free."""
 
@@ -6459,6 +6512,9 @@ def finalize_reviewed_limitations(
     acs_wic = _acs_wic_takeup_limitation(consumer_export)
     if acs_wic is not None:
         limitations.append(acs_wic)
+    withheld_partner = _withheld_partner_flag_limitation(staging_summary)
+    if withheld_partner is not None:
+        limitations.append(withheld_partner)
     deduped: dict[str, dict] = {}
     for limitation in limitations:
         deduped[limitation["id"]] = limitation
@@ -8165,7 +8221,16 @@ def _new_release_dir(args) -> Path:
     return release_dir
 
 
-def do_package(args) -> dict:
+def do_package(
+    args, *, resource_plans: Sequence[Mapping[str, object]] | None = None
+) -> dict:
+    """Write the release directory and its manifests.
+
+    ``resource_plans`` are the invocations' resource plans the manifests
+    record (tracker task 1.8 · 4): the command hands this stage the
+    checkpoint directory's entries with its own added, which the plans file
+    takes only once this stage returns; without them, the file's entries.
+    """
     release_dir = _new_release_dir(args)
     diagnostics = _load_json(args.checkpoint_dir / "calibration_summary.json")
     diagnostics_status = diagnostics.get("calibration_diagnostics")
@@ -8540,6 +8605,11 @@ def do_package(args) -> dict:
 
     # Both manifests are written in the tagged shape and rewritten into the
     # build-folder layout below, by rewrite_release_dir.
+    resource_plans = invocation_plans(
+        read_invocation_plans(args.checkpoint_dir / RESOURCE_PLANS_FILENAME)
+        if resource_plans is None
+        else resource_plans
+    )
     stage_resource_use = stage_resource_use_block(
         _stage_resource_entries(args.checkpoint_dir)
     )
@@ -8556,6 +8626,9 @@ def do_package(args) -> dict:
             "policyengine_us": _version("policyengine-us"),
             "python": sys.version.split()[0],
         },
+        # Each invocation's resource plan, with the stages it finished: run
+        # metadata (tracker task 1.8 · 4).
+        "resource_plan": resource_plans,
         # Each stage's memory footprint and CPU time, run metadata: the
         # stages that ended before this one (microcosm.build.stage_resource_use).
         "stage_resource_use": stage_resource_use,
@@ -8627,6 +8700,14 @@ def do_package(args) -> dict:
             county_solver_profile=county_profile,
         )
 
+    staging_withheld = (
+        staging_summary.get("withheld_native_inputs")
+        or (staging_summary.get("orchestration") or {}).get("withheld_native_inputs")
+        or ((staging_summary.get("orchestration") or {}).get("provenance") or {}).get(
+            "withheld_native_inputs"
+        )
+        or {}
+    )
     source_coverage = {
         "schema_version": 1,
         "note": "ACS local-area artifact coverage summary.",
@@ -8634,6 +8715,9 @@ def do_package(args) -> dict:
         "geography_ladder": staging_summary.get("geography_ladder"),
         "transfer_coverage": staging_summary.get("transfer_coverage"),
         "donor_release": donor_release,
+        "withheld_native_inputs": dict(staging_withheld)
+        if isinstance(staging_withheld, dict)
+        else {},
         "input_coverage_gate": gate_report.get("gates", {}).get("input_coverage"),
     }
 
@@ -8741,6 +8825,7 @@ def do_package(args) -> dict:
                 "name": "policyengine-us",
                 "version": _version("policyengine-us"),
             },
+            "resource_plan": resource_plans,
             "stage_resource_use": stage_resource_use,
         },
         "calibration_diagnostics": diagnostics_status,
@@ -9170,6 +9255,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 #: The telemetry pipeline this tool reports under.
 TELEMETRY_PIPELINE = "us_acs_local_release"
+#: Each invocation's resource plan, with the stages it finished, in the checkpoint
+#: directory: stages can run in separate invocations on machines of their
+#: own, and the package stage writes every plan into the manifests (tracker
+#: task 1.8 · 4).
+RESOURCE_PLANS_FILENAME = "resource_plans.json"
 #: The checkpoint file that keeps each ended stage's memory footprint and CPU
 #: time (microcosm.build.stage_resource_use) until ``package`` writes them to
 #: the manifests: the stages may run in separate invocations.
@@ -9383,15 +9473,30 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    host_resources.report_resource_budget(args)
+    # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
+    # run's first event carries it, and the checkpoint directory keeps it,
+    # with the stages this invocation finished, beside the other invocations'
+    # for the package stage's manifests.
+    plan = resource_plan(
+        host_resources.report_resource_budget(args),
+        options=args,
+        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
+    )
     with program_telemetry(
-        pipeline=TELEMETRY_PIPELINE, record_stage_resources=True
+        pipeline=TELEMETRY_PIPELINE,
+        resource_plan=plan,
+        record_stage_resources=True,
     ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         if telemetry.stage_resources is not None:
             telemetry.stage_resources.add_stage_end_listener(
                 functools.partial(_add_stage_resource_entry, args.checkpoint_dir)
             )
+        invocation = InvocationPlans(
+            args.checkpoint_dir / RESOURCE_PLANS_FILENAME,
+            plan,
+            telemetry_run_id=telemetry.run.run_id,
+        )
         sampler = RssSampler()
         sampler.start()
         started = time.time()
@@ -9400,22 +9505,32 @@ def main(argv: list[str] | None = None) -> int:
                 _start_local_stage(telemetry, args, "materialize")
                 with _local_gate_shadow_stage(args, "materialize"):
                     do_materialize(args)
+                invocation.add(["materialize"])
             if "calibrate" in args.stages:
                 _start_local_stage(telemetry, args, "calibrate")
                 with _local_gate_shadow_stage(args, "calibrate"):
                     do_calibrate(args)
+                invocation.add(["calibrate"])
             if "qa" in args.stages:
                 _start_local_stage(telemetry, args, "qa")
                 with _local_gate_shadow_stage(args, "qa"):
                     do_qa(args)
+                invocation.add(["qa"])
             if "finalize" in args.stages:
                 _start_local_stage(telemetry, args, "finalize")
                 with _local_gate_shadow_stage(args, "finalize"):
                     do_finalize(args)
+                invocation.add(["finalize"])
             if "package" in args.stages:
                 _start_local_stage(telemetry, args, "package")
+                # The manifests it writes hold its own plan with the others';
+                # the plans file takes the stage once it returns, so a package
+                # run refused before writing anything takes nothing.
                 with _local_gate_shadow_stage(args, "package"):
-                    do_package(args)
+                    do_package(
+                        args, resource_plans=invocation.entries_after(["package"])
+                    )
+                invocation.add(["package"])
         finally:
             sampler.stop()
             sampler.join(timeout=5)

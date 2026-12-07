@@ -322,6 +322,7 @@ def _real_pre_clone_source_frame() -> Frame:
             "PH_SEQ": [10, 10, 20, 20],
             "P_SEQ": [1, 2, 1, 2],
             "A_MARITL": [7, 7, 7, 7],
+            "PERRP": [40, 48, 41, 48],
             "A_LINENO": [1, 2, 1, 2],
             "PEPAR1": [-1, 1, -1, 1],
             "PEPAR2": [-1, -1, -1, -1],
@@ -389,10 +390,8 @@ def _rent_donor() -> pd.DataFrame:
         np.array(["NONE", "OWNED_WITH_MORTGAGE", "RENTED"]),
         len(donor),
     )
-    donor["state_code_str"] = np.resize(
-        np.array(["06", "36", "48"]),
-        len(donor),
-    )
+    states = np.array(["06", "36", "48"])
+    donor["state_code_str"] = states[(np.arange(len(donor)) // 3) % len(states)]
     rented = donor["tenure_type"].eq("RENTED")
     donor["rent"] = np.where(rented, 12_000.0, 0.0)
     donor["rent_is_allocated"] = False
@@ -754,6 +753,7 @@ def _producer_dtype_acs_source_frame() -> Frame:
     person = tables["person"]
     person["is_female"] = [True, False]
     person["is_household_head"] = [True, True]
+    person["is_unmarried_partner_of_household_head"] = [False, False]
     # Each ACS person heads a one-person tax unit; production ACS spines carry
     # the role from assign_us_unit_structure, and the PUF demographic
     # predictors refuse a person without one (microcosm#982).

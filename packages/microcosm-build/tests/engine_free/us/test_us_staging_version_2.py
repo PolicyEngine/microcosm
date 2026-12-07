@@ -517,7 +517,7 @@ def test_every_result_file_the_build_attaches_is_reviewed(builder) -> None:
     attached = _attached_result_file_names(builder)
     reviewed = getattr(builder, "US_STAGING_RESULT_FILES", {})
 
-    assert len(attached) == 20
+    assert len(attached) == 21
     assert attached == set(reviewed)
 
 
@@ -602,8 +602,10 @@ _EXACT_COUNT_ARGV = [
     "incumbent.json",
     "--incumbent-diagnostics-sha256",
     "d" * 64,
-    "--frozen-target-surface-sha256",
+    "--frozen-target-names-sha256",
     "e" * 64,
+    "--frozen-target-values-sha256",
+    "f" * 64,
     "--out",
     "out",
     "--release-id",

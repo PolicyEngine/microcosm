@@ -336,7 +336,7 @@ def test_normative_owner_mutations_name_the_legacy_fields_they_change() -> None:
     )
 
     aca = copy.deepcopy(take_up)
-    _program(aca, "aca")["pipeline"][1]["rate_review"]["value"] = 0.673
+    _program(aca, "aca")["pipeline"][2]["rate_review"]["value"] = 0.673
     assert (
         _legacy_program(
             _project(aca, sources),
