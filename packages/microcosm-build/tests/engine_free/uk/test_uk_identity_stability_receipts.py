@@ -61,6 +61,7 @@ from test_support.microcosm_build.uk_cgt_support import (
     support_frame,
 )
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
+from test_support.microcosm_build.uk_sub_pool_engine import SubPoolByOwnMaterialize
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -3884,7 +3885,7 @@ class _E4UniversalCreditContract(_E4Contract):
         self.rates = {**_E4Contract.rates, "universal_credit": universal_credit}
 
 
-class _LHAEngine:
+class _LHAEngine(SubPoolByOwnMaterialize):
     """LHA_category by whether the benefit unit claims Universal Credit."""
 
     country = "uk"

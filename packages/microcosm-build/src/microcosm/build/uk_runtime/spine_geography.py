@@ -224,7 +224,7 @@ from microcosm.build.uk_runtime.rfdr_area_layer import (
 from microcosm.build.uk_runtime.rfdr_area_layer import (
     SYSTEMS as RFDR_SYSTEMS,
 )
-from microcosm.frame import Frame, MassChangeRecord, Weights
+from microcosm.frame import Frame, Weights
 from microcosm.frame.rules import assert_rules_engine_country
 from microcosm.graph.canonical import canonical_json
 
@@ -1482,23 +1482,15 @@ _COPY_STAGE_BRANCHES = (SUPPORT_CHANNEL_BRANCH, GEOGRAPHIC_SUPPORT_BRANCH)
 #: copies alone (C-9).
 _ENGINE_HOUSEHOLDS = "northern_ireland_copies"
 #: How many simulations that call runs: one, over every clone's Northern
-#: Ireland copies together. The scratch frame carries no clone index, so the
-#: UK adapter, which batches a call by clone and refuses a frame holding
-#: fewer clones than the spine's, takes it as one simulation over the rows it
-#: holds, as it does at one clone.
+#: Ireland copies together, as a declared sub-pool read of the frame
+#: (``engine.materialize_sub_pool``), which the UK adapter runs as a batch of
+#: the whole pool under its population guard (microcosm#1815).
 _ENGINE_SIMULATIONS = "one"
 #: The outcome the copy stage's evidence gives its draw's validation and the
 #: RFDR layer's roster check: passed where it drew copies, not run where the
 #: frame holds none.
 _CHECKS_PASSED = "pass"
 _CHECKS_NOT_RUN = "not_run"
-#: The mass record on the engine call's scratch frame, which holds the copies'
-#: households alone and is discarded once ``LHA_category`` is read.
-_SCRATCH_MASS_REASON = (
-    "copy-area engine call: a scratch subset of the frame holding the "
-    "Northern Ireland copies' households, read for LHA_category only and "
-    "discarded"
-)
 
 
 def spi_copy_areas_operation_parameters() -> tuple[tuple[str, dict[str, object]], ...]:
@@ -1690,49 +1682,6 @@ def _rewrite(
     return rewritten
 
 
-def _scratch_frame(frame: Frame, household_ids: np.ndarray) -> Frame:
-    """The frame's rows of ``household_ids``' households, for one engine call.
-
-    Every column and the frame's metadata as the frame holds them, but the
-    household clone index, with a mass record for the subset's weight, so
-    the scratch frame is a valid UK frame of its own; it is read for the
-    engine call and discarded. Without the clone index the UK adapter runs
-    one simulation over the rows the frame holds, at every clone count: with
-    it, a spine built with ``clones=K`` would refuse the subset whenever some
-    clone holds no Northern Ireland copy, since it refuses a call over part
-    of its pool (:data:`_ENGINE_SIMULATIONS`, C-9).
-    """
-
-    person = frame.table("person")
-    selected = frame.select(
-        person["person_household_id"].isin(household_ids).to_numpy(dtype=bool)
-    )
-    old_total = float(frame.weights_for("household").total)
-    new_total = float(selected.weights_for("household").total)
-    record = MassChangeRecord(
-        entity="household",
-        old_total=old_total,
-        new_total=new_total,
-        declared_factor=new_total / old_total if old_total else None,
-        reason=_SCRATCH_MASS_REASON,
-    )
-    weights: Weights = selected.weights_for("household")
-    tables = {entity: selected.table(entity) for entity in selected.entities}
-    tables["household"] = tables["household"].drop(
-        columns=[_CLONE_INDEX_COLUMN], errors="ignore"
-    )
-    scratch = Frame(
-        tables,
-        selected.schema,
-        {"household": weights},
-        selected.strata,
-        mass_log=(*selected.mass_log, record),
-        metadata=selected.metadata,
-    )
-    validate_uk_national_frame(scratch)
-    return scratch
-
-
 def _copy_brmas(
     frame: Frame,
     rows: np.ndarray,
@@ -1748,9 +1697,14 @@ def _copy_brmas(
     BRMA off its area through the layer; Northern Ireland's copies take one
     engine call over their households alone for ``LHA_category``, which reads
     only a household's own bedroom entitlement and shared-rate status, one
-    simulation over every clone's copies (:func:`_scratch_frame`), and then
-    draw on their own benefit units with ``frs_brma``'s seed and salts, each
-    copy a draw of its own (C-9). No call runs without such a copy.
+    simulation over every clone's copies, and then draw on their own benefit
+    units with ``frs_brma``'s seed and salts, each copy a draw of its own
+    (C-9). The call is a declared sub-pool read
+    (``engine.materialize_sub_pool``): the engine runs it as a batch of the
+    whole frame, under the guard that judges every batched call, so it would
+    refuse a read of anything only the pool defines (microcosm#1815). Where
+    every household of the frame is such a copy the call is one over the
+    frame. No call runs without such a copy.
     """
 
     household = frame.table("household")
@@ -1762,10 +1716,16 @@ def _copy_brmas(
     northern_ireland = systems == NI_SYSTEM
     if northern_ireland.any():
         ids = copies.loc[northern_ireland, "household_id"].to_numpy()
-        scratch = _scratch_frame(frame, ids)
-        materialized = engine.materialize(
-            scratch, UK_BRMA_PREDICTORS, uk_time_period(frame)
-        )
+        marked = household["household_id"].isin(ids).to_numpy(dtype=bool)
+        if marked.all():
+            scratch = frame
+            materialized = engine.materialize(
+                frame, UK_BRMA_PREDICTORS, uk_time_period(frame)
+            )
+        else:
+            scratch, materialized = engine.materialize_sub_pool(
+                frame, marked, UK_BRMA_PREDICTORS, uk_time_period(frame)
+            )
         lha_category = materialized[UK_BRMA_PREDICTORS[0]]
         scratch_benunit = scratch.table("benunit")
         if len(lha_category) != len(scratch_benunit):
@@ -2010,7 +1970,7 @@ def assign_uk_spi_copy_areas(
     :func:`uk_spi_copy_keys`, repeated keys, a copy drawn at a level that
     reads a decile (L0 or L1), engine values not aligned to the Northern
     Ireland copies' benefit
-    units or a scratch frame without one of their households, and every
+    units or a sub-pool frame without one of their households, and every
     refusal of :func:`draw_uk_spine_areas`,
     :func:`uk_local_authorities`, :func:`uk_area_brmas` and
     :func:`uk_rfdr_flags`.
@@ -2389,7 +2349,7 @@ def assign_uk_high_value_copy_areas(
     Refused, naming columns and declared constants only: a frame without a
     column the placement rewrites or reads, every refusal of
     :func:`uk_high_value_copy_keys`, repeated keys, engine values not aligned
-    to the Northern Ireland copies' benefit units or a scratch frame without
+    to the Northern Ireland copies' benefit units or a sub-pool frame without
     one of their households, and every refusal of
     :func:`draw_uk_spine_areas`, :func:`uk_local_authorities`,
     :func:`uk_area_brmas` and :func:`uk_rfdr_flags`.

@@ -153,6 +153,7 @@ from test_support.microcosm_build.uk_conditioned_support_fixtures import (
     toy_spine_frame,
     with_invented_support_channel,
 )
+from test_support.microcosm_build.uk_sub_pool_engine import SubPoolByOwnMaterialize
 
 _STRING = pd.StringDtype(storage="python")
 _CLONE = ladder_clone_index_column("household")
@@ -889,7 +890,7 @@ _SUPPORT_CHANNEL = "household_support_channel"
 _SUPPORT_ORDINAL = "household_support_clone_index"
 
 
-class _RecordingEngine:
+class _RecordingEngine(SubPoolByOwnMaterialize):
     """A stand-in for the UK rules engine that keeps every call.
 
     Each benefit unit's ``LHA_category`` is invented from its own id, modulo
@@ -1460,8 +1461,9 @@ def test_northern_ireland_copies_draw_their_own_brma_on_their_own_benefit_units(
         seen, variables, period = call
         assert (variables, period) == (("LHA_category",), uk_time_period(frame))
         assert seen.table("household")["household_id"].tolist() == ids.tolist()
-        # One simulation over every clone's copies: no clone index to batch by.
-        assert _CLONE not in seen.table("household").columns
+        # One simulation over every clone's copies, as a declared sub-pool
+        # read of the frame: the rows keep their clone index (microcosm#1815).
+        assert _CLONE in seen.table("household").columns
         members = person.loc[person["person_household_id"].isin(ids)]
         assert sorted(seen.table("person")["person_id"]) == sorted(members["person_id"])
         units = benunit.loc[benunit["benunit_id"].isin(members["person_benunit_id"])]
@@ -1525,15 +1527,29 @@ class _GuardedEngine(_RecordingEngine):
         self.simulations.append(self.adapter.simulation_batches(frame))
         return super().materialize(frame, variables, period)
 
+    def materialize_sub_pool(self, frame, households, variables, period):
+        # A declared sub-pool read: the adapter holds the frame it is part
+        # of to the spine's whole pool, and runs one simulation over the
+        # marked households, whatever clones they belong to.
+        self.adapter.simulation_batches(frame)
+        self.simulations.append(1)
+        marked = np.asarray(households, dtype=bool)
+        ids = frame.table("household")["household_id"].to_numpy()[marked]
+        sub_pool = frame.select(
+            frame.table("person")["person_household_id"].isin(ids).to_numpy(dtype=bool)
+        )
+        return sub_pool, _RecordingEngine.materialize(self, sub_pool, variables, period)
+
 
 @pytest.mark.parametrize("clones", [2, 3])
 def test_the_copy_stages_engine_call_is_one_simulation_at_every_clone_count(
     payloads, runs, clones
 ) -> None:
     """spi_support_channel draws its SPI share per clone, so a later clone may hold no
-    Northern Ireland copy. The adapter refuses a call over part of its pool,
-    so the call over the copies alone carries no clone index and runs as one
-    simulation over every clone's copies, as at one clone (C-9)."""
+    Northern Ireland copy. The adapter refuses a plain call over part of its
+    pool, so the call over the copies alone is a declared sub-pool read of
+    the whole frame (``materialize_sub_pool``, microcosm#1815), which runs
+    as one simulation over every clone's copies, as at one clone (C-9)."""
 
     base = runs[clones]["frames"]["g5"]
     household = base.table("household")
@@ -1556,8 +1572,8 @@ def test_the_copy_stages_engine_call_is_one_simulation_at_every_clone_count(
         & (copies[_CLONE] == 0).to_numpy()
     )
     assert in_clone_zero.any()
-    # Kept, the clone index would put the copies of clone 0 alone before an
-    # engine built for ``clones`` clones, which refuses them.
+    # A plain call over the copies of clone 0 alone is refused by an engine
+    # built for ``clones`` clones: only the declared read may run over them.
     subset = copied.select(
         copied.table("person")["person_household_id"]
         .isin(copies.loc[in_clone_zero, "household_id"])

@@ -114,6 +114,7 @@ from test_support.microcosm_build.uk_council_tax_fixtures import (
     invented_band_d,
     toy_area_draw_definition,
 )
+from test_support.microcosm_build.uk_sub_pool_engine import SubPoolByOwnMaterialize
 
 _CLONE = ladder_clone_index_column("household")
 _REDUCTION = "council_tax_benefit_reported"
@@ -130,7 +131,7 @@ _MINTED = {
 }
 
 
-class _Engine:
+class _Engine(SubPoolByOwnMaterialize):
     """A stand-in for the UK rules engine that keeps every call; each benefit
     unit's ``LHA_category`` is invented from its own id, modulo five."""
 

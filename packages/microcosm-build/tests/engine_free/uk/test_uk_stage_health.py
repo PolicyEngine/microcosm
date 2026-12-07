@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+from test_support.microcosm_build.uk_sub_pool_engine import SubPoolByOwnMaterialize
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -4567,7 +4568,7 @@ def _mapping_gate(evidence: dict, *, frame, geography, supports, **extra):
     )
 
 
-class _InventedLHAEngine:
+class _InventedLHAEngine(SubPoolByOwnMaterialize):
     """A stand-in for the UK rules engine: each benefit unit's
     ``LHA_category`` is invented from its own id, modulo five, so a copy,
     whose ids add whole multiples of the copy-id table's radices, takes its
