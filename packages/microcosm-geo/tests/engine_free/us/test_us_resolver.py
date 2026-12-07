@@ -265,3 +265,13 @@ def test_round29_unpopulated_zcta_and_multistate_prefix_guards():
     assert ut_cbsa.attributes["cbsa_code"] == "39340"
     ut_scf_cbsa = resolve("us", {"three_digit_zip_code": "840", "cbsa_code": "39340"})
     assert ut_scf_cbsa.attributes["state_code"] == "UT"
+
+    # Round-31: Populated cross-state ZCTA (02861) paired with its own 3-digit prefix 028 succeeds
+    ri_ma_02861 = resolve("us", {"zip_code": "02861"})
+    ri_ma_02861_both = resolve(
+        "us", {"zip_code": "02861", "three_digit_zip_code": "028"}
+    )
+    assert ri_ma_02861_both.anchor == ri_ma_02861.anchor
+    assert ri_ma_02861_both.attributes["three_digit_zip_code"] == "028"
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"zip_code": "02861", "three_digit_zip_code": "029"})

@@ -1154,9 +1154,27 @@ def _resolve_us_canonical_cached(
     ]
     formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
 
+    has_exact_zip_or_zcta = any(
+        k == "zcta"
+        or (
+            k == "zip_code"
+            and (
+                (known_zctas is not None and int(v) in known_zctas)
+                or (
+                    unpop_zcta_jurisdictions is not None
+                    and int(v) in unpop_zcta_jurisdictions
+                )
+            )
+        )
+        for k, v in canonical
+    )
     has_prefix_constraint = False
     for key, val in canonical:
-        if key == "three_digit_zip_code" and not skip_proxy_zip3:
+        if (
+            key == "three_digit_zip_code"
+            and not skip_proxy_zip3
+            and not has_exact_zip_or_zcta
+        ):
             has_prefix_constraint = True
             break
         if key == "zip_code":
