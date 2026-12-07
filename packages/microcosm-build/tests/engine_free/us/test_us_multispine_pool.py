@@ -1041,10 +1041,11 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
             "seed_stage_program_contract": 21,
             "declared_deferred_null_input": 3,
             "assembled_native_engine_input": 7,
+            "pre_clone_source_and_acs_native_engine_input": 1,
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1163,
+            "declared_absent_engine_input": 1162,
             "unprovisioned_source_input": 1,
         }
     )
@@ -2184,7 +2185,11 @@ def test_every_source_operator_output_has_a_pool_owner() -> None:
     }
     native = {
         column
-        for columns in multispine_pool_module._POOL_NATIVE_COMPLETE_OUTPUTS.values()
+        for mapping in (
+            multispine_pool_module._POOL_NATIVE_COMPLETE_OUTPUTS,
+            multispine_pool_module._POOL_PRE_CLONE_NATIVE_COMPLETE_OUTPUTS,
+        )
+        for columns in mapping.values()
         for column in columns
     }
     formula_owned = {
@@ -2206,6 +2211,27 @@ def test_every_source_operator_output_has_a_pool_owner() -> None:
                 if column not in transferred | native | formula_owned | seeded:
                     unowned.append(f"{family}.{column}")
     assert not unowned
+
+
+def test_partner_flag_manifest_entry_uses_pre_clone_enriched_boundary() -> None:
+    transferred = {
+        column
+        for families in pool_transfer_target_families().values()
+        for columns in families.values()
+        for column in columns
+    }
+    assert "is_unmarried_partner_of_household_head" not in transferred
+    manifest = pool_remaining_stage_input_manifest(_installed_variable_metadata_index())
+    partner_entries = [
+        entry
+        for entry in manifest
+        if entry.entity == "person"
+        and entry.variable == "is_unmarried_partner_of_household_head"
+        and entry.consumer == "_simulation_projection"
+    ]
+    assert len(partner_entries) == 1
+    assert partner_entries[0].provision == "pre_clone_source_and_acs_native_engine_input"
+    assert partner_entries[0].available_by == "pre_clone_enriched"
 
 
 @pytest.mark.parametrize(

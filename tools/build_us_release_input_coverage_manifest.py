@@ -357,6 +357,7 @@ RELATIONSHIP_INPUTS = (
     "is_household_head",
     "is_separated",
     "is_surviving_spouse",
+    "is_unmarried_partner_of_household_head",
 )
 
 HOUSING_INPUTS = (

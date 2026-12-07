@@ -486,6 +486,9 @@ def fill_asec_pension_source(
             )
         aligned = year_donor.reindex(keys.to_numpy())
         aligned.index = result.index[year_mask]
+        s1 = _validated_pension_codes(aligned, _SC1)
+        s2 = _validated_pension_codes(aligned, _SC2)
+        validated_sidecar_codes = {_SC1: s1, _SC2: s2}
         identity_pairs = [
             (
                 "PH_SEQ",
@@ -500,15 +503,24 @@ def fill_asec_pension_source(
         for donor_column, frame_column in identity_pairs:
             if frame_column not in result:
                 continue
-            observed = pd.to_numeric(
-                result.loc[year_mask, frame_column], errors="coerce"
-            ).to_numpy(dtype=np.float64)
-            expected = pd.to_numeric(aligned[donor_column], errors="coerce").to_numpy(
-                dtype=np.float64
-            )
-            mismatch = (
-                ~np.isfinite(observed) | ~np.isfinite(expected) | (observed != expected)
-            )
+            if donor_column in validated_sidecar_codes:
+                observed = _validated_pension_codes(
+                    result.loc[year_mask], frame_column
+                )
+                expected = validated_sidecar_codes[donor_column]
+                mismatch = observed != expected
+            else:
+                observed = pd.to_numeric(
+                    result.loc[year_mask, frame_column], errors="coerce"
+                ).to_numpy(dtype=np.float64)
+                expected = pd.to_numeric(
+                    aligned[donor_column], errors="coerce"
+                ).to_numpy(dtype=np.float64)
+                mismatch = (
+                    ~np.isfinite(observed)
+                    | ~np.isfinite(expected)
+                    | (observed != expected)
+                )
             if mismatch.any():
                 rows = result.index[year_mask].to_numpy()[mismatch][:5].tolist()
                 raise ValueError(
@@ -518,8 +530,6 @@ def fill_asec_pension_source(
                 )
         v1 = pd.to_numeric(aligned[_VAL1], errors="coerce").to_numpy(dtype=np.float64)
         v2 = pd.to_numeric(aligned[_VAL2], errors="coerce").to_numpy(dtype=np.float64)
-        s1 = _validated_pension_codes(aligned, _SC1)
-        s2 = _validated_pension_codes(aligned, _SC2)
         if not (
             np.isfinite(v1).all()
             and (v1 >= 0.0).all()

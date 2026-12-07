@@ -1320,9 +1320,19 @@ class TestBaseStageSourceClosure:
     #: Census person columns asec_census_person_columns restores into every
     #: pooled vintage, by exact PERIDNUM identity, that NO frozen input carries
     #: (microcosm #454): the meps_esi_premiums stage's coverage, employment
-    #: and employer-size fields.
+    #: and employer-size fields; and PERRP (microcosm #38), the
+    #: relationship_inputs stage's expanded relationship to the reference
+    #: person.
     CENSUS_PERSON_RESTORED_COLUMNS = frozenset(
-        {"NOW_OWNGRP", "NOW_HIPAID", "NOW_GRPFTYP", "NOW_GRPFTYP2", "PEMLR", "NOEMP"}
+        {
+            "NOW_OWNGRP",
+            "NOW_HIPAID",
+            "NOW_GRPFTYP",
+            "NOW_GRPFTYP2",
+            "PEMLR",
+            "NOEMP",
+            "PERRP",
+        }
     )
 
     #: Release-time stage constants whose inputs are produced inside the

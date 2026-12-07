@@ -167,6 +167,7 @@ def _raw_us_frame(*, id_offset: int = 0) -> Frame:
     tables["person"]["ED_VAL"] = [0.0, 500.0]
     tables["person"]["LKWEEKS"] = [-1, 12]
     tables["person"]["PAW_TYP"] = np.asarray([0, 1], dtype=np.int64)
+    tables["person"]["PERRP"] = np.asarray([40, 43], dtype=np.int64)
     tables["person"]["PNSN_VAL"] = [0.0, 12_000.0]
     tables["person"]["PEN_SC1"] = np.asarray([0, 4], dtype=np.int64)
     tables["person"]["PEN_SC2"] = np.asarray([0, 0], dtype=np.int64)
@@ -263,6 +264,7 @@ def test_loads_operator_untouched_raw_stage_checkpoint(tmp_path: Path) -> None:
         "PEN_VAL1",
         "PEN_VAL2",
         "PERIDNUM",
+        "PERRP",
         "source_year",
     ),
 )
@@ -300,6 +302,8 @@ def test_raw_loader_rejects_missing_input_complete_source_column(
         ("PEN_SC2", [0, -1], "PEN_SC2 must be complete integers"),
         ("PNSN_VAL", [0.0, 10_000.0], "PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"),
         ("PNSN_VAL", [0.0, 12_001.0], "PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"),
+        ("PERRP", [40, 39], "PERRP must be complete integers"),
+        ("PERRP", [40.0, np.nan], "PERRP must be complete integers"),
     ),
 )
 def test_raw_loader_rejects_invalid_input_complete_source_values(

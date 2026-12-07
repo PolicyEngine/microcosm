@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 7b2c4bd8fc743a261babd34288fb6774cc4f228e72b514f8fba14cc226728776
+  sha256: 63aa8a8cdaf86d5d8ec5c28de8bc2a33e927ce33634f272e2248874bcee7a409
 stage_manifest:
   version: 1
   country: us
@@ -2398,7 +2398,8 @@ stages:
     format: census_asec
     vintage: build_year
     locator: Census CPS ASEC person household sequence (PH_SEQ), within-household person sequence (P_SEQ),
-      and marital status (A_MARITL)
+      marital status (A_MARITL), and expanded relationship to the reference person (PERRP, restored from
+      the pinned Census person file)
   operations:
   - kind: read_table
     table: person
@@ -2407,10 +2408,15 @@ stages:
   - is_household_head
   - is_separated
   - is_surviving_spouse
+  - is_unmarried_partner_of_household_head
   notes: 'Exact measured ASEC mappings from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py
     lines 1069-1075 and 1209-1221: is_household_head <- P_SEQ == 1; is_separated <- A_MARITL == 6; is_surviving_spouse
-    <- A_MARITL == 4. Nothing is imputed. The stage fails unless every frame household has exactly one
-    P_SEQ == 1 record (PH_SEQ before support cloning, person_household_id after cloning).'
+    <- A_MARITL == 4; is_unmarried_partner_of_household_head <- PERRP in {43, 44, 46, 47} (opposite-sex
+    and same-sex unmarried partner of the reference person, with and without relatives; microcosm #38).
+    Nothing is imputed. The stage fails unless every frame household has exactly one P_SEQ == 1 record
+    (PH_SEQ before support cloning, person_household_id after cloning), PERRP reference-person codes 40
+    and 41 fall on exactly those records, and no household has more than one unmarried partner. A missing
+    PERRP is refused, never read as no partner.'
 - stage: spm_independence_role
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html

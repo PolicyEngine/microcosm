@@ -2415,8 +2415,9 @@ US_DONORS: Mapping[str, DonorSpec] = {
         survey="Census CPS ASEC",
         source="https://www.census.gov/programs-surveys/cps.html",
         notes=(
-            "Measured household-head and marital-status flags mapped exactly "
-            "from P_SEQ and A_MARITL; nothing is imputed."
+            "Measured household-head, marital-status and unmarried-partner "
+            "flags mapped exactly from P_SEQ, A_MARITL and PERRP (restored "
+            "from the pinned Census person file); nothing is imputed."
         ),
     ),
     US_SPM_INDEPENDENCE_ROLE_STAGE_NAME: DonorSpec(

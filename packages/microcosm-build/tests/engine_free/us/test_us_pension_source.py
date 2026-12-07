@@ -640,3 +640,9 @@ def test_split_rejects_invalid_source_codes_and_large_total_dollar_mismatch() ->
     )
     with pytest.raises(ValueError, match="non-integer PEN_SC1"):
         fill_asec_pension_source(person_without_codes, bad_sidecar)
+
+    # Also when PEN_SC1/PEN_SC2 already exist on person, sidecar validation runs
+    # before identity comparison without emitting ComplexWarning.
+    person_with_codes = person_without_codes.assign(PEN_SC1=[4], PEN_SC2=[0])
+    with pytest.raises(ValueError, match="non-integer PEN_SC1"):
+        fill_asec_pension_source(person_with_codes, bad_sidecar)
