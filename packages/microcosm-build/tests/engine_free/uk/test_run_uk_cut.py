@@ -343,6 +343,19 @@ def test_certify_and_assemble_argv_parse(tmp_path):
     assert certify.release_id == cut.RELEASE_ID
     assert certify.reference_record == paths.reference_record
     assert certify.score_receipt == paths.score_receipt
+    # The build folder's layout: the dataset in artifacts/, the build record at
+    # the top, and the build's other files and certification's outputs in
+    # build/.
+    dataset = paths.cut / "artifacts" / f"{cut.CANDIDATE_NAME}.h5"
+    files = paths.cut / "build"
+    certification = files / f"{cut.CANDIDATE_NAME}.release_certification.json"
+    checks = files / f"{cut.CANDIDATE_NAME}.release_cut_gates.json"
+    assert certify.candidate_h5 == dataset
+    assert certify.build_record_json == paths.cut / "build_record.json"
+    assert certify.diagnostics_json == files / "calibration_diagnostics.json"
+    assert certify.score_receipt == files / "score_vs_reference.json"
+    assert certify.certification_json == certification
+    assert certify.release_cut_gate_json == checks
     # The certifier recomputes the spine's area definition from the
     # conditioned supports the spine read, from the cut's inputs (microcosm#931).
     from microcosm.build.uk_runtime import spine_build
@@ -356,7 +369,32 @@ def test_certify_and_assemble_argv_parse(tmp_path):
     assemble = _tool("assemble_uk_release_dir")._parse_args(
         cut.assemble_argv(paths, python="py")[2:]
     )
-    assert str(assemble.out_dir) == "releases"
+    assert assemble.out_dir == paths.cut / "releases"
+    assert assemble.candidate_h5 == dataset
+    assert assemble.build_record_json == paths.cut / "build_record.json"
+    assert assemble.certification_json == certification
+    assert assemble.release_cut_gate_json == checks
+
+
+def test_the_national_step_builds_into_the_folder_with_the_us_layout(tmp_path):
+    """The national step's ``--out`` is ``paths.cut`` itself: the build record
+    at its top, the dataset in ``artifacts/``, every other file in ``build/``
+    and the assembled release in ``releases/<release>/``."""
+
+    sources = {s.key: s for s in cut.load_input_sources()}
+    paths = _paths(tmp_path)
+    argv = cut.national_argv(
+        paths,
+        python="py",
+        spine_sha256="b" * 64,
+        sources=sources,
+        reference=_reference(paths),
+        dry_run=False,
+    )
+    assert argv[argv.index("--out") + 1] == str(paths.cut)
+    assert paths.candidate_h5 == paths.cut / "artifacts" / f"{cut.CANDIDATE_NAME}.h5"
+    assert paths.score_receipt == paths.cut / "build" / "score_vs_reference.json"
+    assert paths.release_dir == paths.cut / "releases" / cut.RELEASE_ID
 
 
 def test_score_argv_names_only_flags_the_scorer_declares(tmp_path, capsys):
@@ -384,9 +422,9 @@ def test_publication_hands_the_build_to_the_emitter_without_making_it_current(
     args = release_publication._parser().parse_args(argv[3:])
     assert args.release_dir == paths.release_dir
     assert args.repo_id == cut.PUBLISH_REPO
-    # The assembler leaves the dataset and its calibration beside the
-    # candidate, outside the release directory.
-    assert args.artifact_root == paths.candidate_h5.parent
+    # The assembler leaves the dataset and its calibration in the build
+    # folder's artifacts/, outside the release directory.
+    assert args.artifact_root == paths.cut / "artifacts"
     assert args.preflight_only is preflight
     assert not args.make_current and not args.promote
 
@@ -687,21 +725,27 @@ class FakeBuild:
         log_path.write_text('{"dry_run": true}')
 
     def national(self, log_path):
-        run = self.paths.run_dir
-        run.mkdir(parents=True)
-        self.paths.candidate_h5.write_bytes(b"candidate")
+        # The build folder the national step is given as --out: the dataset
+        # in artifacts/, the build record at the top, every other file in
+        # build/.
+        argv = self.argv["national"]
+        folder = Path(argv[argv.index("--out") + 1])
+        files = folder / "build"
+        (folder / "artifacts").mkdir(parents=True)
+        files.mkdir(parents=True)
+        (folder / "artifacts" / f"{cut.CANDIDATE_NAME}.h5").write_bytes(b"candidate")
         for name in (
             "calibration_diagnostics.json",
             "national_target_registry.json",
             "national_contract_registry.json",
         ):
-            (run / name).write_text("{}")
-        (run / f"{cut.CANDIDATE_NAME}.terminal_gates.json").write_text(self._report())
-        (run / "build_record.json").write_text(
+            (files / name).write_text("{}")
+        (files / f"{cut.CANDIDATE_NAME}.terminal_gates.json").write_text(self._report())
+        (folder / "build_record.json").write_text(
             json.dumps({"artifacts": {"staging_h5": {"sha256": _sha(b"candidate")}}})
         )
-        (run / "logbook-spool").mkdir()
-        (run / "logbook-spool" / f"{BUILD_ROW}.json").write_text("{}")
+        (files / "logbook-spool").mkdir()
+        (files / "logbook-spool" / f"{BUILD_ROW}.json").write_text("{}")
 
     def _reference(self) -> dict:
         record = json.loads(self.paths.reference_record.read_text())
@@ -719,11 +763,20 @@ class FakeBuild:
         )
 
     def certify(self, log_path):
-        run = self.paths.run_dir
-        (run / f"{cut.CANDIDATE_NAME}.release_cut_gates.json").write_text(
+        # The certifier writes its two outputs where it is told, or beside
+        # the candidate.
+        argv = self.argv["certify"]
+        beside = Path(argv[argv.index("--candidate-h5") + 1]).parent
+
+        def output(flag: str, suffix: str) -> Path:
+            if flag in argv:
+                return Path(argv[argv.index(flag) + 1])
+            return beside / f"{cut.CANDIDATE_NAME}.{suffix}"
+
+        output("--release-cut-gate-json", "release_cut_gates.json").write_text(
             self._report(shippable=True)
         )
-        (run / f"{cut.CANDIDATE_NAME}.release_certification.json").write_text(
+        output("--certification-json", "release_certification.json").write_text(
             self._report(
                 shippable=True,
                 candidate={"sha256": _sha(b"candidate")},
@@ -801,7 +854,7 @@ def test_certification_needs_exactly_one_build_row(tmp_path, rows):
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_score(runner)
-    spool = runner.paths.run_dir / "logbook-spool"
+    spool = runner.paths.cut / "build" / "logbook-spool"
     for row in spool.glob("*.json"):
         row.unlink()
     for index in range(rows):
@@ -881,7 +934,7 @@ def test_a_failed_step_stops_the_run_and_a_rerun_resumes_there(tmp_path, failing
     if failing == "national":
         # The tool refuses an occupied --out; the runner moves the failed
         # attempt aside only when asked.
-        runner.paths.run_dir.mkdir(parents=True, exist_ok=True)
+        (runner.paths.cut / "build").mkdir(parents=True, exist_ok=True)
         with pytest.raises(cut.CutError, match="--retry-national"):
             _all(runner)
         cut.run_national(runner, retry=True, logbook_prev_row_digest=None)
@@ -905,11 +958,28 @@ def test_an_incomplete_spine_is_never_rebuilt_over(tmp_path):
 def test_retrying_the_national_run_keeps_the_failed_attempt(tmp_path):
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)
-    runner.paths.run_dir.mkdir(parents=True)
-    (runner.paths.run_dir / "evidence.json").write_text("kept")
+    folder = runner.paths.cut
+    (folder / "artifacts").mkdir()
+    (folder / "artifacts" / f"{cut.CANDIDATE_NAME}.h5").write_bytes(b"half")
+    (folder / "build").mkdir()
+    (folder / "build" / "evidence.json").write_text("kept")
+    (folder / "build_record.json").write_text("{}")
+    with pytest.raises(cut.CutError, match="--retry-national"):
+        cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_national(runner, retry=True, logbook_prev_row_digest=None)
-    aside = list(runner.paths.cut.glob("national.failed-*"))
-    assert len(aside) == 1 and (aside[0] / "evidence.json").read_text() == "kept"
+    aside = list(folder.glob("national.failed-*"))
+    assert len(aside) == 1
+    assert (aside[0] / "build" / "evidence.json").read_text() == "kept"
+    assert (aside[0] / "artifacts" / f"{cut.CANDIDATE_NAME}.h5").read_bytes() == (
+        b"half"
+    )
+    assert (aside[0] / "build_record.json").read_text() == "{}"
+    # The spine and the reference stay; the fresh run fills the folder again.
+    assert cut.spine_done(runner.paths)[0]
+    assert runner.paths.reference_record.is_file()
+    assert (folder / "artifacts" / f"{cut.CANDIDATE_NAME}.h5").read_bytes() == (
+        b"candidate"
+    )
 
 
 def test_a_candidate_that_fits_worse_than_its_reference_is_certified(tmp_path):
@@ -1048,14 +1118,13 @@ def test_retried_score_and_certification_keep_the_earlier_evidence(tmp_path):
     receipt = runner.paths.score_receipt
     receipt.write_text('{"evaluation": {"schema_version": 1, "verdict": "failed"}}')
     cut.run_score(runner)
-    kept = list(runner.paths.run_dir.glob("score_vs_reference.json.superseded-*"))
+    files = runner.paths.cut / "build"
+    kept = list(files.glob("score_vs_reference.json.superseded-*"))
     assert len(kept) == 1 and "failed" in kept[0].read_text()
-    certification = (
-        runner.paths.run_dir / f"{cut.CANDIDATE_NAME}.release_certification.json"
-    )
+    certification = files / f"{cut.CANDIDATE_NAME}.release_certification.json"
     certification.write_text('{"shippable": false}')
     cut.run_certify(runner)
-    kept = list(runner.paths.run_dir.glob(f"{certification.name}.superseded-*"))
+    kept = list(files.glob(f"{certification.name}.superseded-*"))
     assert len(kept) == 1 and "false" in kept[0].read_text()
     assert cut.certify_done(runner.paths)[0]
 
@@ -1602,9 +1671,9 @@ def test_the_receipt_says_when_the_build_time_evaluation_is_superseded(tmp_path)
     runner, _ = _runner(tmp_path)
     paths = runner.paths
     assert cut._build_time_evaluation(paths) is None
-    paths.run_dir.mkdir(parents=True)
+    (paths.cut / "build").mkdir(parents=True)
     recorded = cut.read_uk_cut_reference(paths.reference_record).label
-    manifest = paths.run_dir / "rowwise_candidate_manifest.json"
+    manifest = paths.cut / "build" / "rowwise_candidate_manifest.json"
     manifest.write_text(json.dumps({"evaluation": {"reference": recorded}}))
     assert cut._build_time_evaluation(paths) == {
         "reference": recorded,
