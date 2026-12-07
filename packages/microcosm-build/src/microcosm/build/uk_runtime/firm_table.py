@@ -130,7 +130,9 @@ from microcosm.calibrate.geography_constants import (
 #: Share of a firm's input costs charged as VAT. A data assumption, not VAT
 #: law: every purchase is taken to be standard-rated at 20%. Replace it with
 #: sector purchase mixes (zero-rated, reduced-rated and exempt purchases) once
-#: a sourced split exists (the Supply and Use Tables composition in a later PR).
+#: a sourced split is wired in. ``firm_vat_composition.py`` carries each
+#: section's recoverable input VAT rate as a report-only column but does not
+#: replace this rate.
 ASSUMED_INPUT_VAT_RATE = 0.20
 
 #: policyengine-uk's ``SICSection`` member for a firm whose SIC 2007 division
