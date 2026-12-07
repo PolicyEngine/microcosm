@@ -8,9 +8,12 @@ measured on the literals at ``904a46d86``, before the move. A digest covers
 the keys, the values, their Python types (a tuple is not a list) and the entry
 order, so an equal digest is the same register.
 
-The pinned-feed tests compile the pinned ``41b2fb2`` feed under four flag sets
-and pin the full registry JSON, and pin the exclusion receipt. They run only
-when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed.
+The pinned-feed tests compile the pinned feed under four flag sets and pin
+the full registry JSON, and pin the exclusion receipt. They run only when
+``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed. The pins were measured
+on the ``41b2fb2`` feed. The ``e86a83b`` feed adds the Census Vintage 2025
+state age rows to it (microcosm#1528); none of the four compiles reads them,
+and the pins hold on it.
 """
 
 from __future__ import annotations
@@ -192,7 +195,7 @@ def test_the_file_declares_exactly_the_registers_the_code_reads() -> None:
 def _pinned_feed() -> str:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 41b2fb2 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
     return feed
 
 

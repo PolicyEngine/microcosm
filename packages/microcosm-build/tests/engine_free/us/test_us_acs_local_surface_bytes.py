@@ -52,7 +52,8 @@ PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
 
-#: The tool's defaults: ``--families`` and ``--geographies``.
+#: The families before microcosm#1528 (``--families`` now adds ``age`` by
+#: default, which these pins do not cover), and the default ``--geographies``.
 FAMILIES = ("snap", "medicaid", "soi")
 GEOGRAPHIES = ("state", "cd")
 
@@ -136,7 +137,7 @@ def _load_tool(name: str):
 def _pinned_inputs() -> tuple[str, Path]:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 41b2fb2 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
     ladder = os.environ.get("MICROCOSM_US_PUMA_LADDER_ARTIFACT", "")
     if not ladder or not Path(ladder).exists():
         pytest.skip("set MICROCOSM_US_PUMA_LADDER_ARTIFACT to the PUMA ladder")

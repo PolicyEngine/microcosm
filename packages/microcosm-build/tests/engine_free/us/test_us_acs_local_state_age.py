@@ -118,6 +118,8 @@ def _fact(
         universe_constraints=constraints,
     )
     fact["layout"]["record_set_spec_id"] = spec_id
+    # The package counts people: the helper's default unit is dollars.
+    fact["observed_measure"]["unit"] = "count"
     return fact
 
 
@@ -681,6 +683,90 @@ def test_the_district_marginal_limitation_says_where_levels_come_from() -> None:
     assert "Vintage 2025" not in ladder["reason"]
 
 
+# --- The age groups in the target-loss rule ----------------------------------
+
+
+def _age_loss_surface():
+    """Two states' compiled age groups, then their population targets."""
+
+    module = _tool()
+    facts = [*_state_facts("06", _values(0)), *_state_facts("18", _values(1))]
+    registry = _compile(facts, state_age_band_targets=True)
+    groups = tuple(spec for spec in registry.specs if _is_age_spec(spec))
+    totals = us_state_age_band_population_totals(facts, period=2024)
+    population = module.population_target_specs(
+        ["pop_state_06", "pop_state_18", "pop_cd_0601", "pop_cd_0602", "pop_cd_1801"],
+        [
+            totals["06"],
+            totals["18"],
+            0.4 * totals["06"],
+            0.6 * totals["06"],
+            totals["18"],
+        ],
+        census_state_totals=True,
+    )
+    return groups, population
+
+
+def test_the_loss_rows_read_an_age_group_as_a_count_with_its_own_budget() -> None:
+    """The local target-loss rows (microcosm#1735) classify every row or stop.
+
+    A compiled age group takes the ledger path: a count, and a concept group
+    of its own, as each state row of the other families is and as the
+    national release's Census age rows are. So under ``concept_budget``, the
+    default rule, the age groups and the population totals share the count
+    half of the loss in proportion to the square root of their values.
+    """
+
+    from microcosm.build.us_runtime import target_loss_weights as lw
+
+    groups, population = _age_loss_surface()
+    surface = (*groups, *population)
+    assert len(groups) == 2 * len(AGE_GROUPS)
+
+    for spec in groups:
+        assert lw.acs_local_population_geography(spec) is None
+        assert spec.metadata["ledger_measure_unit"] == "count"
+    assert {lw.acs_local_target_value_basis(spec) for spec in surface} == {"count"}
+    keys = [lw.acs_local_target_concept_budget_key(spec) for spec in surface]
+    age_keys = keys[: len(groups)]
+    assert len(set(age_keys)) == len(groups)
+    assert set(age_keys).isdisjoint(keys[len(groups) :])
+
+    weights = lw.us_acs_local_target_loss_weights(surface)
+    assert lw.US_ACS_LOCAL_TARGET_WEIGHT_RULE == "concept_budget"
+    by_name = dict(zip((spec.name for spec in surface), weights, strict=True))
+    state_total = next(spec for spec in population if spec.name == "pop_state_06")
+    for spec in groups:
+        if spec.metadata["state_fips"] != "06":
+            continue
+        assert by_name[spec.name] / by_name["pop_state_06"] == pytest.approx(
+            math.sqrt(spec.value / state_total.value), rel=1e-12
+        )
+
+
+def test_the_level_and_family_rule_keeps_the_cell_budget_with_the_age_groups() -> None:
+    """Under ``level_family_equal_sqrt_count`` the age groups join the cell of
+    the state population totals (level state, family ``census_population``),
+    and the cell's share of the loss is the same with them as without."""
+
+    from microcosm.build.us_runtime import target_loss_weights as lw
+
+    groups, population = _age_loss_surface()
+    rule = "level_family_equal_sqrt_count"
+
+    def state_share(surface) -> float:
+        weights = lw.us_acs_local_target_loss_weights(surface, rule=rule)
+        in_cell = np.asarray(
+            [lw.target_geography_level(spec) == "state" for spec in surface]
+        )
+        return float(weights[in_cell].sum() / weights.sum())
+
+    assert {spec.family for spec in (*groups, *population)} == {"census_population"}
+    assert state_share(population) == pytest.approx(0.5, rel=1e-12)
+    assert state_share((*groups, *population)) == pytest.approx(0.5, rel=1e-12)
+
+
 # --- The materialize stage ---------------------------------------------------
 
 
@@ -849,7 +935,7 @@ def test_materialize_binds_age_groups_and_census_state_totals(
         "log",
     ):
         monkeypatch.setattr(module, name, lambda *_a, **_k: None)
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_: frame)
+    monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
     monkeypatch.setattr(
         module,
         "_with_local_take_up",

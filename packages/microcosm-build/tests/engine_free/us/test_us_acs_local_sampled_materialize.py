@@ -388,19 +388,16 @@ def _run_materialize(
             str(fraction),
         ]
     )
-    surface = SimpleNamespace(
-        registry=TargetRegistry(list(_SPECS), country="us"),
-        ri_substitutions=[],
-        soi_receipt={},
-        levels_left_out=[],
-    )
+    surface = module.AdminSurface(TargetRegistry(list(_SPECS), country="us"), [], {})
     populations = {
         "state": {6: 3_000.0, 36: 3_000.0},
         "cd": {601: 3_000.0, 3601: 3_000.0},
     }
     monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
     monkeypatch.setattr(module, "ladder_population", lambda *_a, **_k: populations)
-    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *_a: None)
+    monkeypatch.setattr(
+        module, "require_one_label_per_geography", lambda *_a, **_k: None
+    )
     # The staging summary's receipts of earlier staging steps are not what
     # these tests check.
     for check in (
