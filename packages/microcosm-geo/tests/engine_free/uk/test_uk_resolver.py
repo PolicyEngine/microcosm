@@ -201,12 +201,12 @@ def test_uk_conflicts_raise(bad):
 
 
 def test_uk_glengormley_newtownabbey_maps_to_lough_neagh_upper():
-    # Glengormley Library (BT36 6HP) sits in Data Zone N20000237 (Antrim & Newtownabbey)
-    # which is in the Lough Neagh Upper BRMA (BT36/BT37), not Belfast.
-    res = resolve("uk", {"oa_code": "N20000237"})
-    assert res.anchor == "N20000237"
-    attrs = lookup("uk", ["N20000237"])
-    assert attrs.brma[0] == "LOUGH_NEAGH_UPPER"
-    # Compatible OA + BRMA resolves cleanly without conflict
-    res_pair = resolve("uk", {"oa_code": "N20000237", "brma": "LOUGH_NEAGH_UPPER"})
-    assert res_pair.anchor == "N20000237"
+    # Glengormley Library (BT36 6HP, N20000237) and neighboring BT36 Data Zone
+    # N20000791 (BT36 7AZ, Belfast LGD border) both sit in LOUGH_NEAGH_UPPER BRMA.
+    for dz in ("N20000237", "N20000791"):
+        res = resolve("uk", {"oa_code": dz})
+        assert res.anchor == dz
+        attrs = lookup("uk", [dz])
+        assert attrs.brma[0] == "LOUGH_NEAGH_UPPER"
+        res_pair = resolve("uk", {"oa_code": dz, "brma": "LOUGH_NEAGH_UPPER"})
+        assert res_pair.anchor == dz

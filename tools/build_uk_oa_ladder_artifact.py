@@ -673,6 +673,69 @@ _NI_DEA_TO_BRMA = {
     "N10000204": "SOUTH_NI",  # Cusher
 }
 
+#: Official NIHE Broad Rental Market Area mapping by Northern Ireland postcode
+#: district (BT1–BT94), published in NIHE / Housing Rights LHA crosswalk.
+_NI_BT_TO_BRMA: dict[str, str] = {
+    **{f"BT{i}": "BELFAST" for i in range(1, 17)},
+    **{
+        f"BT{i}": "LOUGH_NEAGH_UPPER"
+        for i in (29, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 80)
+    },
+    **{f"BT{i}": "LOUGH_NEAGH_LOWER" for i in (25, 62, 63, 64, 65, 66, 67, 69, 70, 71)},
+    **{f"BT{i}": "NORTH_NI" for i in (51, 52, 53, 54, 55, 56, 57)},
+    **{f"BT{i}": "NORTH_WEST_NI" for i in (47, 48, 49, 82)},
+    **{f"BT{i}": "SOUTH_NI" for i in (32, 34, 35, 60, 61, 68)},
+    **{
+        f"BT{i}": "SOUTH_EAST_NI"
+        for i in (17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 28, 30, 31, 33)
+    },
+    **{f"BT{i}": "SOUTH_WEST_NI" for i in (74, 75, 76, 77, 78, 79, 81, 92, 93, 94)},
+}
+
+_ONS_PCD_OA21_MAY25_URL = (
+    "https://www.arcgis.com/sharing/rest/content/items/"
+    "7fc55d71a09d4dcfa1fd6473138aacc3/data"
+)
+
+
+def _load_ni_dz_to_brma(cache_dir: Path | None) -> dict[str, str]:
+    """Derive NI Data Zone -> BRMA by majority vote of active ONS May 2025 postcodes.
+
+    No postcode data is written to the output artifact; only the derived BRMA
+    label per NISRA 2021 Data Zone is retained.
+    """
+    import csv
+    import io
+    import zipfile
+    from collections import Counter, defaultdict
+
+    if cache_dir is None:
+        return {}
+    zip_path = _download(_ONS_PCD_OA21_MAY25_URL, cache_dir, "ons_pcd_oa21_may25.zip")
+    dz_counts: dict[str, Counter[str]] = defaultdict(Counter)
+    with zipfile.ZipFile(zip_path) as zf:
+        csv_name = next(n for n in zf.namelist() if n.lower().endswith(".csv"))
+        with zf.open(csv_name) as raw:
+            reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig"))
+            for row in reader:
+                oa = (row.get("oa21cd") or "").strip()
+                if not oa.startswith("N20"):
+                    continue
+                if (row.get("doterm") or "").strip():
+                    continue
+                pcd = (row.get("pcds") or "").strip().upper()
+                if not pcd:
+                    continue
+                outward = pcd.split()[0]
+                brma = _NI_BT_TO_BRMA.get(outward)
+                if brma:
+                    dz_counts[oa][brma] += 1
+    return {
+        oa: sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        for oa, cnt in dz_counts.items()
+    }
+
+
 _NI_LGD_TO_BRMA = {
     "N09000001": "LOUGH_NEAGH_UPPER",  # Antrim and Newtownabbey
     "N09000002": "LOUGH_NEAGH_LOWER",  # Armagh City, Banbridge and Craigavon
@@ -853,6 +916,8 @@ def _export_uk_geo_spine(
     ward_list = ladder.ward_code.tolist()
     msoa_list = ladder.msoa_code.tolist()
 
+    ni_dz_to_brma = _load_ni_dz_to_brma(cache_dir)
+
     brmas: list[str] = []
     for oa, lsoa, msoa, lad, rc, ward in zip(
         oa_list,
@@ -867,7 +932,8 @@ def _export_uk_geo_spine(
             brma = scot_oa_to_brma.get(oa, "")
         elif rc == "N99999999":
             brma = (
-                _NI_SDZ_TO_BRMA.get(msoa)
+                ni_dz_to_brma.get(oa)
+                or _NI_SDZ_TO_BRMA.get(msoa)
                 or _NI_DEA_TO_BRMA.get(ward)
                 or _NI_LGD_TO_BRMA[lad]
             )
