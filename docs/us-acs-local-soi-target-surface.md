@@ -624,10 +624,14 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   the take-up columns are the serial step's, byte for byte.
 - **Errors.** A batch the engine refuses with `ValueError` (an engine that
   computed a population-wide sum, for example) comes back as the batch's
-  result; the materialize process raises it, so the step ends with the
-  serial step's message, and the batch is not retried. Any other error in a
-  worker stops the run as the pool's `WorkerPoolUnitError`, after one retry
-  of the batch, and can name a later batch than a serial run would.
+  result; the materialize process raises it when it reaches that batch in
+  batch order, so the step ends with the serial step's message. Any other
+  exception in a worker (a changed batch file, an engine crash) stops the
+  run at once as the pool's `WorkerPoolUnitError`; only a batch whose worker
+  exits (a crash, the memory cap) or raises `MemoryError` runs again, once,
+  in a fresh worker. So where batches fail at the same time, a pooled run
+  can end with a later batch's error where a serial run reports an earlier
+  batch's refusal; neither writes outputs.
 - **How many workers** (`plan_local_take_up_workers` in
   `microcosm.build.us_runtime.local_take_up_pool`), planned for each run once
   its view is prepared, before its batch files are written. A number of
@@ -650,7 +654,11 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   pool's report, each batch's worker process, its footprint when the batch
   ended and the largest footprint it reached while the batch ran (read every
   half second), and under `worker_peak_gb` each worker's peak, the largest
-  over its batches: run metadata, from which a full-size run measures W.
+  over its batches: run metadata, from which a full-size run measures W. A
+  worker that hands no batch back (one stopped over its memory cap) has no
+  entry there; the pool's report counts it (`workers_stopped_over_cap`),
+  holds its reading in `failed_attempts` and includes it in
+  `peak_worker_memory_bytes`, the largest footprint of any worker.
   `engine_prepass.peak_rss_gb` is the materialize process's own peak; in a
   pooled run it leaves out the workers.
 

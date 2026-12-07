@@ -235,11 +235,13 @@ class LocalTakeUpWorkerPlan:
         # The formula's plan is within the budget; an operator's count of
         # workers can plan above it, as materialize's plan says too.
         against = "above" if planned > self.memory_budget_bytes else "within"
-        runs = (
-            "engine runs of a size not known"
-            if self.batch_size is None
-            else f"engine runs of up to {self.batch_size:,} households"
-        )
+        if self.batch_size is None:
+            runs = "engine runs of a size not known"
+        elif self.batch_size <= 0:
+            # household_position_batches: one batch of every household.
+            runs = "engine runs of every household"
+        else:
+            runs = f"engine runs of up to {self.batch_size:,} households"
         return (
             f"{work}: up to {self.workers} pool worker"
             f"{'' if self.workers == 1 else 's'} ({self.chosen_by}). Planned "
