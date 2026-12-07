@@ -187,9 +187,10 @@ class InputRunWorkerPlan:
         parent_margin_bytes: :data:`INPUT_RUN_PARENT_MARGIN_BYTES`.
         room_bytes: The budget less the two above; ``None`` without a
             footprint.
-        maximum_batch_size: The largest household batch
-            (``--maximum-microsim-batch-size``; ``None`` or ``0`` for one
-            batch of every household).
+        maximum_batch_size: The number of households in the run's largest
+            batch, which sets ``worker_peak_bytes`` (the release tool passes
+            the batch plan's largest batch, not
+            ``--maximum-microsim-batch-size``).
         worker_peak_bytes: One worker's planned peak: post-export scoring's
             figure for that batch size, until a build measures the input
             runs' own (Anthony, 7 December).
@@ -260,16 +261,24 @@ class InputRunWorkerPlan:
         if self.budget.max_cores is not None:
             cores += f", {host_resources.MAX_CORES_OPTION} {self.budget.max_cores}"
         machine = f"{cores}, {_gib(self.budget.total_memory_bytes)} of memory"
+        if self.footprint_bytes is None:
+            room = (
+                "This process's footprint cannot be read, so no room within the "
+                f"budget of {_gib(self.budget.memory_budget_bytes)} is planned"
+            )
+        else:
+            room = (
+                f"This process's footprint {_gib(self.footprint_bytes)} and "
+                f"{_gib(self.parent_margin_bytes)} for its results leave "
+                f"{_gib(self.room_bytes)} of the budget of "
+                f"{_gib(self.budget.memory_budget_bytes)} "
+                f"({self.budget.memory_budget.describe()})"
+            )
         return (
             f"The {label} run: {self.batches} household batches on up to "
             f"{self.workers} pool worker{'' if self.workers == 1 else 's'} "
             f"({self.chosen_by}; {machine}). "
-            f"This process's footprint {_gib(self.footprint_bytes or 0)} and "
-            f"{_gib(self.parent_margin_bytes)} for its results leave "
-            f"{_gib(self.room_bytes or 0)} of the budget of "
-            f"{_gib(self.budget.memory_budget_bytes)} "
-            f"({self.budget.memory_budget.describe()}); "
-            f"{_gib(self.worker_peak_bytes)} per worker for "
+            f"{room}; {_gib(self.worker_peak_bytes)} per worker for "
             f"{self._batch_size_text()}, each capped at "
             f"{_gib(self.memory_cap_bytes)}."
         )

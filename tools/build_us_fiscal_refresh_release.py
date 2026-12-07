@@ -5372,17 +5372,24 @@ def _input_run_pooling(release_root: Path, *, telemetry) -> _InputRunPooling:
     """The release build's request to run its input runs in the pool, with
     the batch files under the build's ``--out`` (``release_root``). Each
     run's plan reaches ``telemetry`` at the run's stage
-    (:data:`_INPUT_RUN_TELEMETRY_STAGES`) as its details; a telemetry failure
-    is printed as a warning and the run goes on."""
+    (:data:`_INPUT_RUN_TELEMETRY_STAGES`) as its details, and a pooled run's
+    plan and pool report again once its pool has closed (the run's stage is
+    still the current one, so that is progress within it); a telemetry
+    failure is printed as a warning and the run goes on."""
 
     report = None
     if telemetry is not None:
 
         def report(record_name: str, record: dict[str, object]) -> None:
+            message = (
+                f"Planned the {record_name} run's pool workers."
+                if record.get("pool") is None
+                else f"The {record_name} run's pool finished."
+            )
             try:
                 telemetry.stage(
                     _INPUT_RUN_TELEMETRY_STAGES[record_name],
-                    message=f"Planned the {record_name} run's pool workers.",
+                    message=message,
                     input_run_workers={record_name: record},
                 )
             except Exception as error:
@@ -5406,7 +5413,7 @@ def _plan_input_run(
     plan: HouseholdBatchPlan,
 ) -> InputRunWorkerPlan:
     """The run's worker plan, from this process's memory footprint now;
-    printed and reported before any batch runs."""
+    printed and reported (as ``{"plan": ...}``) before any batch runs."""
     try:
         worker_plan = plan_input_run_workers(
             input_run_workers.environment,
@@ -5421,7 +5428,7 @@ def _plan_input_run(
     print(worker_plan.describe(run), flush=True)
     if input_run_workers.report is not None:
         input_run_workers.report(
-            run + input_run_workers.record_suffix, worker_plan.record()
+            run + input_run_workers.record_suffix, {"plan": worker_plan.record()}
         )
     return worker_plan
 
@@ -5616,8 +5623,10 @@ def _run_input_batches(
     them. With it, batch files a killed attempt left in the build's ``--out``
     are removed, the run's worker plan is made (:func:`_plan_input_run`), and
     the batches run in a pool of their own
-    (:func:`_run_input_batches_in_pool`) unless the plan keeps them here; the
-    plan, and the pool's report, are kept in the request's ``records``.
+    (:func:`_run_input_batches_in_pool`) unless the plan keeps them here. The
+    request's ``records`` keep ``{"plan": ..., "pool": ...}`` for the run,
+    ``"pool"`` being ``None`` when the batches ran here; a pooled run's record
+    is reported once more when its pool has closed.
     ``arguments`` go to every call of ``batch_function``, which must be the
     run's own (:func:`_input_run_batch_function`), since a worker looks it
     up by the run's name.
@@ -5643,7 +5652,10 @@ def _run_input_batches(
     record_name = run + input_run_workers.record_suffix
     if worker_plan.serial:
         run_input_batches_here(frame, plan, batch_function, place, **arguments)
-        input_run_workers.records[record_name] = {"plan": worker_plan.record()}
+        input_run_workers.records[record_name] = {
+            "plan": worker_plan.record(),
+            "pool": None,
+        }
         return
     report = _run_input_batches_in_pool(
         frame,
@@ -5654,10 +5666,10 @@ def _run_input_batches(
         worker_plan=worker_plan,
         arguments=arguments,
     )
-    input_run_workers.records[record_name] = {
-        "plan": worker_plan.record(),
-        "pool": pool_report_record(report),
-    }
+    record = {"plan": worker_plan.record(), "pool": pool_report_record(report)}
+    input_run_workers.records[record_name] = record
+    if input_run_workers.report is not None:
+        input_run_workers.report(record_name, record)
 
 
 # The input-stage passes below run policyengine-us over household batches
@@ -20607,7 +20619,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # 2.3 · 1), and its five population-wide input runs and their whole-frame
     # reruns after calibration (2.3 · 2), run in the shared worker pool when
     # MICROCOSM_BUILD_ENGINE_WORKERS and the machine allow, with batch files
-    # under --out. A value that is not a setting stops the build here.
+    # under --out. A value that is not a setting stops the build here. A dry
+    # run creates nothing under --out, and it stops before target compilation
+    # and the reruns, so its input runs get no request and run in this
+    # process, as before.
     target_compilation_pooling = _target_compilation_pooling(
         release_root, telemetry=telemetry, stage="target_compilation"
     )
@@ -20615,6 +20630,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         release_root, telemetry=telemetry, stage="post_export_audit"
     )
     input_run_pooling = _input_run_pooling(release_root, telemetry=telemetry)
+    first_input_run_request = None if dry_run is not None else input_run_pooling
     if telemetry is not None:
         telemetry.stage(
             "target_registry",
@@ -21918,7 +21934,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     ssi_uncapped_amount = _ssi_person_uncapped_amount(
         base_frame,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-        input_run_workers=input_run_pooling,
+        input_run_workers=first_input_run_request,
     )
     # The post-calibration measurement reuses these values for every
     # household whose December SSI inputs are unchanged on the export frame.
@@ -22214,7 +22230,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-        input_run_workers=input_run_pooling,
+        input_run_workers=first_input_run_request,
     )
     health_input_gate = _shadow_frame_gate(
         "us_national_health_input",
@@ -22253,7 +22269,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         substitutions=medicaid_enrollment_substitutions,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-        input_run_workers=input_run_pooling,
+        input_run_workers=first_input_run_request,
         eligibility_recorder=(
             None
             if dry_run is not None
@@ -22303,7 +22319,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-        input_run_workers=input_run_pooling,
+        input_run_workers=first_input_run_request,
     )
     snap_state_take_up_gate = shadow_gate(
         "us_national_snap_state_take_up",
@@ -22340,10 +22356,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         time_period=PERIOD,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-        run_batches=partial(
-            _run_input_batches,
-            run=OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
-            input_run_workers=input_run_pooling,
+        run_batches=(
+            None
+            if first_input_run_request is None
+            else partial(
+                _run_input_batches,
+                run=OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+                input_run_workers=first_input_run_request,
+            )
         ),
     )
     other_health_insurance_gate = _shadow_frame_gate(

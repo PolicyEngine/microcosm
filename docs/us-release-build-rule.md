@@ -578,8 +578,9 @@ check fails, the run goes again over the whole export frame. The build runs
 each of these runs, and each whole-frame rerun, in the shared worker pool
 (tracker task 2.3 · 2) when the machine has room. Reruns over the
 households whose inputs changed, which the reuse hands over at most one
-batch at a time, and every other caller (the local-area build among them)
-run the batches in their own process, as before.
+batch at a time, a dry run (`--dry-run-gates-report`, which creates
+nothing under `--out`), and every other caller (the local-area build among
+them) run the batches in their own process, as before.
 
 - Each run's per-batch work is one function of the batch frame (in the
   release tool, and `modeled_premium_batch` in
@@ -602,7 +603,8 @@ run the batches in their own process, as before.
   the first one in batch order with the class and message the run in the
   build process would have raised, chained to the worker's traceback. A
   worker that runs out of memory raises `MemoryError`, and its batch runs
-  again in a fresh worker. Workers inherit the build process's environment
+  again in a fresh worker; a batch that fails on every attempt raises
+  `WorkerPoolUnitError`. Workers inherit the build process's environment
   and get its policyengine-us lock-check record, as compilation's do, and
   are replaced only when over their cap.
 - `MICROCOSM_BUILD_ENGINE_WORKERS` sets each run's workers
@@ -626,8 +628,10 @@ run the batches in their own process, as before.
   stage (`ssi_take_up`, `source_inputs`, `medicaid_take_up`,
   `snap_state_take_up`, `other_health_insurance_inputs`, and
   `take_up_final_diagnostics` and `medicaid_final_diagnostics` for the
-  reruns). `calibration_diagnostics.json` records every run's plan, and
-  what its pool did, under `build.input_run_workers`, keyed by the run's
+  reruns) before any batch runs, and a pooled run's plan and what its pool
+  did once the pool has closed. `calibration_diagnostics.json` records
+  every run's `{"plan": ..., "pool": ...}` (`"pool"` is `null` for a run in
+  the build process) under `build.input_run_workers`, keyed by the run's
   name (a rerun's with `_after_calibration` added).
   `tools/compare_us_sample_builds.py` ignores that block as run metadata.
 
