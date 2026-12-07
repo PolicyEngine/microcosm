@@ -421,10 +421,15 @@ in-memory client (`client.release_requests`), which applies them to
 release, dry-run it with `tools/dry_run_us_release_gates.py` (or the release
 tool's `--dry-run-gates-report`). It replays the release's own input stages and
 grades every waiver register on the staged frame before the solve; see README
-"Dry-running the release's registers". Publication also refuses a
-release whose build recorded staging telemetry that never reached its repo
-(`--allow-missing-staging` overrides); a build that declared `--no-staging`
-publishes without the flag. `tools/run_uk_cut.py`
+"Dry-running the release's registers". The step that finishes a build
+(US certification, or the UK assemblers) refuses a build that recorded staging
+telemetry that never reached its repo (that step's `--allow-missing-staging`
+overrides, and the build manifest records it); a build that declared
+`--no-staging` needs no flag. Upload takes `--allow-missing-staging` and
+`--allow-incomplete-reform-validation` only for a build without that record
+(one made before builds recorded their checks, or a US certification whose
+final checks refused it after scoring, which keeps its manifests).
+`tools/run_uk_cut.py`
 ([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
 order from one checkout, each skipped once its outputs exist and verify. It
 fetches each input by its pin; the three conditioned atomic-area supports
@@ -432,11 +437,9 @@ come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
 `sources.yaml` pins. Its `dense-spine` command builds only the dense line's
 15-clone spine, with its memory profile, and prints the upload that hands the
 spine to a dense build elsewhere.
-It hands the signing key, which must be registered in
-`microcosm.data.gate_signing_keys`, only to the steps that sign or verify, and
-its `--publish` publishes the build through the emitter
-(`microcosm-publish-release-build`) without making it current. It does not
-complete a cut today: the national step refuses until the degenerate-surface
+It needs no signing key, and its `--publish` publishes the build through the
+emitter (`microcosm-publish-release-build`) without making it current. It does
+not complete a cut today: the national step refuses until the degenerate-surface
 register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A
 UK rowwise run's **staged** bundle

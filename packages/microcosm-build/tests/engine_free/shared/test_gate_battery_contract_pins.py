@@ -4,14 +4,12 @@ microcosm-data deliberately does not import microcosm-build, so every
 expectation its schema-4 checker enforces is a hand-mirrored constant.
 These tests are the lockstep: they import both shards (tests may) and hold
 each mirror equal to the live producer — the executor's constants, the
-committed UK spec's digests, and the canonical-JSON signature scheme.
+committed UK spec's digests, and the canonical JSON the outcome digest covers.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import hmac
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -29,7 +27,6 @@ from microcosm.build.gate_battery import (
     GateBatteryRun,
     GateOutcome,
     GateStatus,
-    gate_signing_key_env,
 )
 from microcosm.build.gates import GateResult
 from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
@@ -41,8 +38,6 @@ from microcosm.data import contract as data_contract
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
-
-KEY = base64.b64encode(b"\x07" * 32).decode("ascii")
 
 
 def _green_uk_details() -> dict[str, dict[str, object]]:
@@ -242,9 +237,6 @@ class TestMirrorConstants:
             == GATE_BATTERY_ATTESTATION_SCHEMA_VERSION
         )
         assert data_contract._UK_GATE_BATTERY_PRODUCER == GATE_BATTERY_PRODUCER
-        assert data_contract._UK_GATE_BATTERY_SIGNING_KEY_ENV == (
-            gate_signing_key_env("uk")
-        )
 
     def test_vintage_pins_mirror_the_committed_spec(self, tmp_path) -> None:
         run = _uk_run(tmp_path)
@@ -422,8 +414,8 @@ class TestProducerRoundTrip:
     """A real executor report against the real verifier.
 
     The report is produced unarmed (no build evidence), so verdict-driven
-    refusals are expected; what must NOT appear is any identity, pin, or
-    signature failure — those would mean a mirror drifted from the producer.
+    refusals are expected; what must NOT appear is any identity or pin
+    failure — those would mean a mirror drifted from the producer.
     """
 
     MIRROR_DRIFT_NEEDLES = (
@@ -431,18 +423,15 @@ class TestProducerRoundTrip:
         "gates_manifest_sha256 does not match",
         "spec_fingerprint does not match",
         "producer must name",
-        "signature does not authenticate",
-        "signing_key_sha256 does not identify",
         "gate_outcomes_sha256 does not match",
         "exactly the declared UK entry ids",
         "(schema 4) must contain exactly",
         "attestation must contain exactly",
     )
 
-    def test_signature_scheme_is_verifiable_across_the_shards(
-        self, tmp_path, monkeypatch
+    def test_the_outcome_digest_is_reproducible_across_the_shards(
+        self, tmp_path
     ) -> None:
-        monkeypatch.setenv(gate_signing_key_env("uk"), KEY)
         run = _uk_run(tmp_path)
         run.run_phase("preflight", EvidenceContext())
         run.run_phase("assembled", EvidenceContext())
@@ -450,22 +439,15 @@ class TestProducerRoundTrip:
         run.run_phase("terminal", EvidenceContext())
         report = json.loads((tmp_path / "terminal_gates.json").read_text())
 
-        signature = report["attestation"]["signature"]
-        assert signature is not None
-        report["attestation"]["signature"] = None
-        recomputed = hmac.new(
-            base64.b64decode(KEY),
-            data_contract._canonical_json_bytes(report),
-            hashlib.sha256,
+        recomputed = hashlib.sha256(
+            data_contract._canonical_json_bytes(report["gates"])
         ).hexdigest()
-        assert recomputed == signature, (
-            "the data shard's canonical JSON must reproduce the producer's signed bytes"
+        assert recomputed == report["attestation"]["gate_outcomes_sha256"], (
+            "the data shard's canonical JSON must reproduce the producer's "
+            "outcome digest"
         )
 
-    def test_a_real_report_survives_every_mirror_check(
-        self, tmp_path, monkeypatch
-    ) -> None:
-        monkeypatch.setenv(gate_signing_key_env("uk"), KEY)
+    def test_a_real_report_survives_every_mirror_check(self, tmp_path) -> None:
         run = _uk_run(
             tmp_path,
             release_candidate=True,
@@ -497,7 +479,7 @@ class TestProducerRoundTrip:
         assert drifted == [], drifted
 
     def test_a_green_report_from_the_executor_passes_the_checker(
-        self, tmp_path, monkeypatch
+        self, tmp_path
     ) -> None:
         """The checker accepts, with no failure at all, what the executor writes.
 
@@ -507,7 +489,6 @@ class TestProducerRoundTrip:
         test above missed.
         """
 
-        monkeypatch.setenv(gate_signing_key_env("uk"), KEY)
         gates = load_country_spec("uk").gates
         run = _uk_run(
             tmp_path,
@@ -677,22 +658,17 @@ class TestDenseLineMirrors:
             assert mirrored == live[field], field
 
 
-class TestResignCanonicalForm:
-    """A re-signed scoped report authenticates under the contract (#762 R17)."""
+class TestScopedReportCanonicalForm:
+    """A finalized scoped report verifies under the contract (#762 R17)."""
 
-    def test_resigned_report_with_integral_float_verifies(self, monkeypatch) -> None:
-        import base64
+    def test_finalized_report_with_integral_float_verifies(self) -> None:
         import copy
-        import hashlib
-        import json
 
         from microcosm.build.gate_battery import _canonical_sha256
         from microcosm.build.uk_runtime.calibration_run import (
             finalize_uk_scoped_gate_report,
         )
 
-        key = base64.b64encode(b"\x05" * 32).decode()
-        monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", key)
         gates = {}
         for entry_id in sorted(data_contract._UK_DENSE_GATE_ENTRY_IDS):
             blocking = entry_id in data_contract._UK_DENSE_RELEASE_BLOCKING_IDS
@@ -726,10 +702,6 @@ class TestResignCanonicalForm:
             "release_evidence": {},
             "evidence_sha256": {},
             "gate_outcomes_sha256": _canonical_sha256(gates),
-            "signature_algorithm": "hmac-sha256",
-            "signing_key_sha256": None,
-            "signature": None,
-            "signing_error": "unsigned at battery time",
         }
         payload = {
             "schema_version": data_contract._UK_GATE_BATTERY_SCHEMA_VERSION,
@@ -756,18 +728,17 @@ class TestResignCanonicalForm:
         )
         # Round-trip through JSON exactly as the driver persists it.
         persisted = json.loads(json.dumps(payload, sort_keys=True))
-        assert (
-            persisted["attestation"]["signing_key_sha256"]
-            == hashlib.sha256(base64.b64decode(key)).hexdigest()
-        )
+        assert persisted["posture"] == "local_candidate"
         failures: list[str] = []
         data_contract._check_uk_dense_gate_report(persisted, failures=failures)
         assert failures == [], failures
         tampered = copy.deepcopy(persisted)
-        tampered["posture"] = "edited"
+        next(iter(tampered["gates"].values()))["details"]["floors"][
+            "minimum_effective_sample_size"
+        ] = 49.0
         failures = []
         data_contract._check_uk_dense_gate_report(tampered, failures=failures)
-        assert any("signature does not authenticate" in f for f in failures)
+        assert any("gate_outcomes_sha256 does not match" in f for f in failures)
 
 
 def test_dense_incumbent_surface_inventory_and_limits_match_build_sources():

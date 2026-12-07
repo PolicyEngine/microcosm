@@ -91,9 +91,10 @@ _ANNUAL_METADATA_FIELDS = frozenset(
         "annual_projection_base",
     }
 )
-#: The build-manifest fields an annual build writes itself; it carries every
-#: other field of its base build's build manifest unchanged.
-_ANNUAL_BUILD_FIELDS = frozenset({"release", "build", "migrated_from"})
+#: The build-manifest fields an annual build writes itself (``build_checks``
+#: is the record of its own checks, :mod:`microcosm.data.build_checks`); it
+#: carries every other field of its base build's build manifest unchanged.
+_ANNUAL_BUILD_FIELDS = frozenset({"release", "build", "migrated_from", "build_checks"})
 
 
 @dataclass(frozen=True)

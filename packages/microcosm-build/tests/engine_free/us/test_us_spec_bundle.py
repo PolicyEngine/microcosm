@@ -167,11 +167,11 @@ def test_constant_derived_domain_counts_are_complete(
     assert len(compiled_schedule["waves"]) == 6
     assert (
         compiled_schedule["schedule_sha256"]
-        == "c9225891a5ce3522460d805ea047b96082f3befb704e4b8e886d27a4b73ea889"
+        == "9f06e7710b13fa858aa73f5ac1af4424bc6bc5bd579e6a9e22933c4281207bbb"
     )
     assert (
         compiled_schedule["payload_sha256"]
-        == "edab6fccc230b5a3c772de5da2c84a72c4d7f4ce77bebafb510beede672e3649"
+        == "7528964c40f6be7fd987690df60775fc7d76e3ef1d7684aa0247dc5396e99a53"
     )
 
     assert len(take_up["programs"]) == 21
@@ -192,8 +192,8 @@ def test_constant_derived_domain_counts_are_complete(
             )
     assert len(take_up_steps) == 32
     assert Counter(step["kind"] for step in take_up_steps) == {
-        "assignment": 5,
-        "count_calibration": 5,
+        "assignment": 6,
+        "count_calibration": 4,
         "probability_seed": 5,
         "engine_default": 11,
         "measured_map": 3,
@@ -281,21 +281,21 @@ def test_legacy_seed_vintage_and_publication_grammars_are_pinned(
         "country": "us",
         "dataset_run": {"target_period": 2024},
         "identity_generation": 1,
-        "seed_protocol": LEGACY_V1_PROTOCOL.id,
+        "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
     }
-    assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_PROTOCOL.streams) == 14
-    assert LEGACY_V1_PROTOCOL.site("survey_sample_asec").default == 578
-    assert LEGACY_V1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert len(LEGACY_V1_1_PROTOCOL.streams) == 14
+    assert LEGACY_V1_1_PROTOCOL.site("survey_sample_asec").default == 578
+    assert LEGACY_V1_1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0
     assert (
-        LEGACY_V1_PROTOCOL.site("puf_archived_aggregate_disaggregation").default == 42
+        LEGACY_V1_1_PROTOCOL.site("puf_archived_aggregate_disaggregation").default == 42
     )
     assert (
-        LEGACY_V1_PROTOCOL.site("ssi_weighted_replacement_training").default
+        LEGACY_V1_1_PROTOCOL.site("ssi_weighted_replacement_training").default
         == 8_386_123_572_872_638_692
     )
     assert (
-        LEGACY_V1_PROTOCOL.site("sipp_tip_training_cap").default
+        LEGACY_V1_1_PROTOCOL.site("sipp_tip_training_cap").default
         == 5_559_651_045_748_063_828
     )
     assert geography["phase"] == "legacy"

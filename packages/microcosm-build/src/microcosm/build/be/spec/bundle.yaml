@@ -6,10 +6,14 @@ dataset_run:
 status: Inactive Belgian donor-transport specification. Donor period 2024 uses the exact US
   Build P artifact NZ pins (BE-MC2); target and policy period 2026 is METHOD-CARD-BE row
   BE-MC0, adopted by Max under d1902. Geography uses NIS 2025 communes. chronicle_feed.json pins
-  the Chronicle consumer artifact; the rulespec-be tree pin remains a declared placeholder in
-  spec/sources.yaml. B3's separated calibration, pre-calibration and holdout references carry
-  selectors only, roll 2023-2025 facts to 2026 by declared FPB ratio pairs, and stay parked
-  where a producer or ruling is missing. When Belgium's graph first selects a donor profile, its
+  the Chronicle consumer artifact, and axiom_rules_bindings.json pins the rulespec-be commit
+  and the engine. B3's separated calibration, pre-calibration and holdout references carry
+  selectors only. Demography targets the 1 January 2026 population directly, calibration
+  and holdout rows with a declared FPB ratio pair roll a 2023-2025 fact to 2026 by it, and
+  pre-calibration rows stay unaged. Each parked row names its reason in parking_reason.
+  Separately, every row whose card row awaits Max's ruling says proposed_pending_d1902 in
+  method_card_status, whether it is active or parked. No row runs until Belgium's graph
+  exists. When Belgium's graph first selects a donor profile, its
   CREATE node takes populace-us-cps-asec version 1 with rented_public_authority, read_false
   (this donor only) and tenure_wins, METHOD-CARD-BE row BE-MC8, adopted by Max under d1902; no
   Belgian file sets a profile yet. Unit declarations, engine bindings and the commune geography
