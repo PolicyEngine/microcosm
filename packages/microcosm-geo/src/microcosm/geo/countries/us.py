@@ -1090,10 +1090,26 @@ def _resolve_us_canonical_cached(
     spine_path: str | None,
 ) -> tuple[int, str]:
     spine = load_us_spine(spine_path)
-    has_zip_code = any(k == "zip_code" for k, _ in canonical)
+    zip_vals = [int(v) for k, v in canonical if k == "zip_code"]
+    zip3_vals = [int(v) for k, v in canonical if k == "three_digit_zip_code"]
+    has_zip_code = bool(zip_vals)
     known_zctas = _known_zcta_set(spine_path) if has_zip_code else None
     unpop_zcta_jurisdictions = (
         _unpopulated_zcta_jurisdictions(spine_path) if has_zip_code else None
+    )
+    if zip_vals and zip3_vals:
+        for zv in zip_vals:
+            for z3v in zip3_vals:
+                if zv // 100 != z3v:
+                    raise GeographyConflictError(
+                        f"Conflicting zip_code={zv:05d} and "
+                        f"three_digit_zip_code={z3v:03d}."
+                    )
+    skip_proxy_zip3 = bool(
+        zip_vals
+        and zip3_vals
+        and unpop_zcta_jurisdictions is not None
+        and any(zv in unpop_zcta_jurisdictions for zv in zip_vals)
     )
 
     block_vals = [v for k, v in canonical if k == "block_geoid"]
@@ -1110,6 +1126,8 @@ def _resolve_us_canonical_cached(
             )
         for key, val in canonical:
             if key == "block_geoid":
+                continue
+            if skip_proxy_zip3 and key == "three_digit_zip_code":
                 continue
             if not _single_row_matches_us(
                 spine,
@@ -1132,12 +1150,13 @@ def _resolve_us_canonical_cached(
             unpop_zcta_jurisdictions=unpop_zcta_jurisdictions,
         )
         for k, v in canonical
+        if not (skip_proxy_zip3 and k == "three_digit_zip_code")
     ]
     formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
 
     has_prefix_constraint = False
     for key, val in canonical:
-        if key == "three_digit_zip_code":
+        if key == "three_digit_zip_code" and not skip_proxy_zip3:
             has_prefix_constraint = True
             break
         if key == "zip_code":

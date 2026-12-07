@@ -230,8 +230,31 @@ def test_round29_unpopulated_zcta_and_multistate_prefix_guards():
         "us", {"zip_code": "32899", "block_geoid": fl_32899.anchor}
     )
     assert fl_32899_block.anchor == fl_32899.anchor
-    with pytest.raises(GeographyConflictError):
-        resolve("us", {"zip_code": "32899", "county_fips": "12095"})
+    # Round-30: Resubmitting 32899 with its own returned 3-digit prefix 328 succeeds
+    # (with or without block_geoid), while a mismatched prefix 327 raises.
+    fl_32899_zip3 = resolve("us", {"zip_code": "32899", "three_digit_zip_code": "328"})
+    assert fl_32899_zip3.anchor == fl_32899.anchor
+    assert fl_32899_zip3.attributes["three_digit_zip_code"] == "328"
+    fl_32899_zip3_blk = resolve(
+        "us",
+        {
+            "zip_code": "32899",
+            "three_digit_zip_code": "328",
+            "block_geoid": fl_32899.anchor,
+        },
+    )
+    assert fl_32899_zip3_blk.anchor == fl_32899.anchor
+    for bad_32899 in (
+        {"zip_code": "32899", "three_digit_zip_code": "327"},
+        {
+            "zip_code": "32899",
+            "three_digit_zip_code": "327",
+            "block_geoid": fl_32899.anchor,
+        },
+        {"zip_code": "32899", "county_fips": "12095"},
+    ):
+        with pytest.raises(GeographyConflictError):
+            resolve("us", bad_32899)
 
     # Multi-state 3-digit prefix 840 alone is ambiguous; CBSA 39340 disambiguates 84048 to Utah
     with pytest.raises(GeographyConflictError):
