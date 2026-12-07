@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -25,7 +26,6 @@ from microcosm.build.uk_runtime.cgt_support import (
     HOUSEHOLD_IS_CGT_SUPPORT_COPY,
 )
 from microcosm.build.uk_runtime.content_identity import uk_frame_content_identity
-from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.geographic_expand import expand_uk_geographic_clones
 from microcosm.build.uk_runtime.high_value_home_support import (
     HIGH_VALUE_SUPPORT_COPIES_COLUMN,
@@ -44,14 +44,12 @@ from microcosm.build.uk_runtime.salary_sacrifice import (
 from microcosm.build.uk_runtime.spi_band_donors import (
     HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR,
     PERSON_IS_SPI_INCOME_BAND_CARRIER,
-    SPI_INCOME_BAND_CAPPED_SEATING,
     SPI_INCOME_BAND_DONOR_CLONE_INDEX,
     SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN,
     SPI_INCOME_BAND_DONOR_LOWER_BOUNDS,
     SPI_INCOME_BAND_DONOR_MASS_CHANGE_REASON,
     SPI_INCOME_BAND_DONOR_SEED,
     SPI_INCOME_BAND_DONOR_TAPE_SEED,
-    SPI_INCOME_BAND_FULL_SEATING,
     SPI_INCOME_BAND_MAXIMUM_DONOR_WEIGHT,
     SPI_INCOME_BAND_MINIMUM_DONORS,
     UKSPIIncomeBandDonorStageTransform,
@@ -2036,39 +2034,44 @@ def test_the_stage_gate_reads_a_receipt_by_its_clone_count() -> None:
     assert "do not split evenly across the geographic clones" in failures
     failures = " ".join(_small_gate({**evidence, "clone_count": 4}).failures)
     assert "exceeds the maximum divided by the geographic clone count" in failures
-    # The gate spells the receipt's two seating forms itself.
-    from microcosm.build.uk_runtime import stage_health
 
-    assert stage_health._BAND_DONOR_SEATINGS == (
-        SPI_INCOME_BAND_FULL_SEATING,
-        SPI_INCOME_BAND_CAPPED_SEATING,
+
+def test_the_gate_reads_the_stages_names_and_tolerances_from_one_definition() -> None:
+    # The stage-health gate imports no stage module. It reads the band donor
+    # stage's columns, seatings and copy-id field from the names module the
+    # stage reads, and the stage's funding booleans compare at the float
+    # tolerance the gate reads, where each side spelled them before
+    # (microcosm#931, microcosm#1815).
+    from microcosm.build.uk_runtime import (
+        float_tolerance,
+        spi_support,
+        stage_health,
+        support_channel_names,
     )
 
-
-def test_the_gate_spells_the_stages_columns_and_tolerances_as_the_stage_does() -> None:
-    # The stage-health gate imports no stage module, so it spells the band
-    # donor stage's columns, its copy-id field and the fields minted after it
-    # itself; and the stage's funding booleans compare at the gate's own
-    # tolerances (microcosm#931).
-    from microcosm.build.uk_runtime import spi_support, stage_health
-
+    for name in (
+        "HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR",
+        "SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN",
+        "PERSON_IS_SPI_INCOME_BAND_CARRIER",
+        "SPI_INCOME_BAND_FULL_SEATING",
+        "SPI_INCOME_BAND_CAPPED_SEATING",
+        "SPI_INCOME_BAND_DONOR_CLONE_INDEX",
+    ):
+        assert getattr(spi_band_donors, name) is getattr(support_channel_names, name)
+        assert f"\n{name} = " not in Path(spi_band_donors.__file__).read_text()
     assert (
-        stage_health._BAND_DONOR_FLAG_COLUMN,
-        stage_health._BAND_DONOR_BAND_COLUMN,
-        stage_health._BAND_CARRIER_FLAG_COLUMN,
-        stage_health._BAND_DONOR_CLONE_INDEX_COLUMN,
-        stage_health._BAND_DONOR_COPY_ID_FIELD,
-    ) == (
-        HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR,
-        SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN,
-        PERSON_IS_SPI_INCOME_BAND_CARRIER,
-        ladder_clone_index_column("household"),
-        spi_support.SPI_SUPPORT_COPY_ID_FIELD,
+        spi_support.SPI_SUPPORT_COPY_ID_FIELD
+        is stage_health._BAND_DONOR_COPY_ID_FIELD
+        is support_channel_names.SPI_SUPPORT_COPY_ID_FIELD
     )
+    assert stage_health._BAND_DONOR_FLAG_COLUMN is HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR
     assert stage_health._COPY_ID_FIELDS_AFTER_BAND_DONORS == _LATER_FIELDS
     assert (
-        spi_band_donors.SPI_INCOME_BAND_FUNDING_RELATIVE_TOLERANCE
-        == stage_health._FLOAT_RELATIVE_TOLERANCE
+        stage_health._FLOAT_RELATIVE_TOLERANCE
+        is float_tolerance.UK_FLOAT_RELATIVE_TOLERANCE
+    )
+    assert spi_band_donors.SPI_INCOME_BAND_FUNDING_RELATIVE_TOLERANCE == float(
+        float_tolerance.UK_FLOAT_RELATIVE_TOLERANCE
     )
     (entry,) = [
         entry

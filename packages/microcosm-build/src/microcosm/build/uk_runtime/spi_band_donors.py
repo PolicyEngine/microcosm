@@ -52,6 +52,7 @@ import pandas as pd
 
 from microcosm.build.source_manifest import SourceOperationSpec, SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.uk_runtime.float_tolerance import UK_FLOAT_RELATIVE_TOLERANCE
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.ledger_fact_vendoring import vendored_rows
 from microcosm.build.uk_runtime.national_frame import (
@@ -86,6 +87,14 @@ from microcosm.build.uk_runtime.spi_support import (
     _exact_total_correction,
     support_channel_column,
     support_source_id_column,
+)
+from microcosm.build.uk_runtime.support_channel_names import (
+    HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR,
+    PERSON_IS_SPI_INCOME_BAND_CARRIER,
+    SPI_INCOME_BAND_CAPPED_SEATING,
+    SPI_INCOME_BAND_DONOR_CLONE_INDEX,
+    SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN,
+    SPI_INCOME_BAND_FULL_SEATING,
 )
 from microcosm.frame import Frame, MassChangeRecord, WeightKind, engine_tables
 
@@ -129,18 +138,15 @@ SPI_INCOME_BAND_DONOR_TAPE_PREPARATION = (
     "draw_spi_donor_ages_by_population"
 )
 SPI_INCOME_BAND_DONOR_DRAW_SALT = "spi_income_band_donor_draw"
-#: The support channel copies at clone index 1; the reserved copies sit at 2,
-#: the ordinal they take in the copy-id table's spi_support_channel field.
-SPI_INCOME_BAND_DONOR_CLONE_INDEX = 2
+#: The support channel copies at clone index 1; the reserved copies sit at
+#: ``SPI_INCOME_BAND_DONOR_CLONE_INDEX``, 2, the ordinal they take in the
+#: copy-id table's spi_support_channel field (``support_channel_names``).
 #: The id rule the stage manifest restates (microcosm#931).
 SPI_INCOME_BAND_DONOR_ID_REMAPPING = (
     "copy-id table field spi_support_channel; a donor takes every entity id + "
     "2 x the field's radix (10**11), and its source is read from its source-id "
     "columns, never from the id"
 )
-HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR = "household_is_spi_income_band_donor"
-SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN = "spi_income_band_donor_lower_bound"
-PERSON_IS_SPI_INCOME_BAND_CARRIER = "person_is_spi_income_band_carrier"
 SPI_INCOME_BAND_TAXPAYER_RESOURCE = "hmrc_itl_taxpayer_counts.json"
 SPI_INCOME_BAND_TAXPAYER_MEASURE = "total_taxpayer_count"
 SPI_INCOME_BAND_TAXPAYER_PERIOD = "build_period_tax_year"
@@ -211,12 +217,10 @@ UK_SPI_INCOME_BAND_DONOR_OUTPUT_COLUMNS = (
 #: How the receipt records the seating scale: an exact scale below one gives
 #: back the eligible count, so the receipt says only whether the household
 #: share's cap bound (UKDS disclosure control).
-SPI_INCOME_BAND_FULL_SEATING = "full"
-SPI_INCOME_BAND_CAPPED_SEATING = "capped"
 #: The relative tolerance ``funding_within_share`` holds every funding factor
-#: to: the stage gate's float tolerance, eight units in the last place
-#: (``stage_health._FLOAT_RELATIVE_TOLERANCE``; a test holds the two equal).
-SPI_INCOME_BAND_FUNDING_RELATIVE_TOLERANCE = 8.0 * float(np.finfo(np.float64).eps)
+#: to: the stage gates' float tolerance, eight units in the last place
+#: (``float_tolerance``, which ``stage_health`` reads too; microcosm#1815).
+SPI_INCOME_BAND_FUNDING_RELATIVE_TOLERANCE = float(UK_FLOAT_RELATIVE_TOLERANCE)
 #: How far, relative to the reallocated mass, ``funding_matches_bands`` lets
 #: the funding strata's and the bands' donor mass each sit from it: the stage
 #: gate's declared ``maximum_relative_mass_deviation`` (a test holds the two

@@ -15,14 +15,24 @@ from microcosm.build.copy_agreement import rows_agree_with_parents
 from microcosm.build.gates import GateResult
 from microcosm.build.stochastic_assignment import binomial_share_tolerance
 from microcosm.build.uk_runtime import copy_id_table
+from microcosm.build.uk_runtime.float_tolerance import UK_FLOAT_RELATIVE_TOLERANCE
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.receipt_counts import (
     UK_BELOW_TEN_BAND,
     UK_DISCLOSURE_FLOOR,
     UK_WITHHELD,
 )
+from microcosm.build.uk_runtime.support_channel_names import (
+    HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR,
+    PERSON_IS_SPI_INCOME_BAND_CARRIER,
+    SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN,
+    SPI_INCOME_BAND_FULL_SEATING,
+    SPI_INCOME_BAND_SEATINGS,
+    SPI_SUPPORT_COPY_ID_FIELD,
+)
 
 _UK_PACKAGE = "microcosm.build.uk"
-_FLOAT_RELATIVE_TOLERANCE = 8.0 * np.finfo(np.float64).eps
+_FLOAT_RELATIVE_TOLERANCE = UK_FLOAT_RELATIVE_TOLERANCE
 
 
 def uk_stage_health_gate(
@@ -2170,23 +2180,21 @@ def _cgt_support_split_gate(
     )
 
 
-#: The two forms the band donor receipt records its seating scale in:
-#: ``spi_band_donors.SPI_INCOME_BAND_FULL_SEATING`` and ``..._CAPPED_SEATING``.
-_BAND_DONOR_SEATINGS = ("full", "capped")
-#: The band donor stage's columns, spelled here so the gate imports no stage
-#: module (``spi_band_donors``' names; a test holds the spellings equal): its
-#: donor flag and band on the household, its carrier flag on the person, and
-#: the geographic clone index every household of a clone-first spine carries.
-_BAND_DONOR_FLAG_COLUMN = "household_is_spi_income_band_donor"
-_BAND_DONOR_BAND_COLUMN = "spi_income_band_donor_lower_bound"
-_BAND_CARRIER_FLAG_COLUMN = "person_is_spi_income_band_carrier"
-_BAND_DONOR_CLONE_INDEX_COLUMN = "household_clone_index"
-#: The copy-id field the band donors take (``spi_support.
-#: SPI_SUPPORT_COPY_ID_FIELD``), and the fields minted after it. Every later
-#: layer keeps each row it copies at its own id and mints the copies at
-#: ordinals from one, so a band donor's seat is its row whose id holds no
-#: ordinal in any later field (microcosm#931).
-_BAND_DONOR_COPY_ID_FIELD = "spi_support_channel"
+#: The two forms the band donor receipt records its seating scale in.
+_BAND_DONOR_SEATINGS = SPI_INCOME_BAND_SEATINGS
+#: The band donor stage's columns, read from ``support_channel_names`` so
+#: the gate imports no stage module (microcosm#1815): its donor flag and
+#: band on the household, its carrier flag on the person, and the geographic
+#: clone index every household of a clone-first spine carries.
+_BAND_DONOR_FLAG_COLUMN = HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR
+_BAND_DONOR_BAND_COLUMN = SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN
+_BAND_CARRIER_FLAG_COLUMN = PERSON_IS_SPI_INCOME_BAND_CARRIER
+_BAND_DONOR_CLONE_INDEX_COLUMN = ladder_clone_index_column("household")
+#: The copy-id field the band donors take, and the fields minted after it.
+#: Every later layer keeps each row it copies at its own id and mints the
+#: copies at ordinals from one, so a band donor's seat is its row whose id
+#: holds no ordinal in any later field (microcosm#931).
+_BAND_DONOR_COPY_ID_FIELD = SPI_SUPPORT_COPY_ID_FIELD
 _COPY_ID_FIELDS_AFTER_BAND_DONORS = tuple(
     field.name
     for field in copy_id_table.UK_COPY_ID_FIELDS
@@ -2299,7 +2307,7 @@ def _spi_income_band_donor_support_gate(
         failures.append(
             f"{stage}: mass_scale is not a share above zero and at most one."
         )
-    full_seating = seating == "full"
+    full_seating = seating == SPI_INCOME_BAND_FULL_SEATING
     full_scale = full_seating and mass_scale == 1.0
     sample_fraction = _finite_number(
         evidence.get("sample_fraction"), label=f"{stage}.sample_fraction"

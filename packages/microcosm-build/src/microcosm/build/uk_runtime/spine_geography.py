@@ -224,6 +224,9 @@ from microcosm.build.uk_runtime.rfdr_area_layer import (
 from microcosm.build.uk_runtime.rfdr_area_layer import (
     SYSTEMS as RFDR_SYSTEMS,
 )
+from microcosm.build.uk_runtime.support_channel_names import (
+    SUPPORT_CHANNEL_COPY_KINDS,
+)
 from microcosm.frame import Frame, Weights
 from microcosm.frame.rules import assert_rules_engine_country
 from microcosm.graph.canonical import canonical_json
@@ -1472,9 +1475,10 @@ _COPY_LEVELS = tuple(level.name for level in UK_ATOMIC_FALLBACK_LEVELS[2:])
 #: The two copies the support channel makes, by their ordinal on its branch
 #: (the copy-id table's ``spi_support_channel`` field): the SPI copy
 #: (``spi_support_channel``) and the income band donor
-#: (``spi_income_band_donors``). Spelled here, so that an edit to those
-#: stages' modules does not re-key this one; a test holds them equal.
-_COPY_KINDS = MappingProxyType({1: "spi_support_copy", 2: "income_band_donor"})
+#: (``spi_income_band_donors``). The names are ``support_channel_names``',
+#: which those stages read too, so an edit to their modules does not re-key
+#: this one (microcosm#1815).
+_COPY_KINDS = SUPPORT_CHANNEL_COPY_KINDS
 #: The branches a copy's path may take at this stage's place: the support
 #: channel's and the geographic clones'.
 _COPY_STAGE_BRANCHES = (SUPPORT_CHANNEL_BRANCH, GEOGRAPHIC_SUPPORT_BRANCH)

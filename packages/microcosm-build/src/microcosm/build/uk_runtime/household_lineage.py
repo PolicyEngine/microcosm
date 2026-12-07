@@ -28,6 +28,7 @@ from microcosm.build.source_lineage import (
     replica_keys,
 )
 from microcosm.build.uk_runtime.geographic_clones import (
+    GEOGRAPHIC_COPY_ID_FIELD,
     geographic_clone_count,
     ladder_clone_index_column,
 )
@@ -67,7 +68,7 @@ UK_HOUSEHOLD_LINEAGE_COLUMNS: tuple[str, ...] = (
     "cgt_residential_clone_index",
     ladder_clone_index_column("household"),
 )
-GEOGRAPHIC_SUPPORT_BRANCH = "geographic_support"
+GEOGRAPHIC_SUPPORT_BRANCH = GEOGRAPHIC_COPY_ID_FIELD
 #: The evidence key under which a stage whose fit folds geographic clones
 #: records the fold (:func:`geographic_fold_receipt`), on a frame of more
 #: than one clone only.

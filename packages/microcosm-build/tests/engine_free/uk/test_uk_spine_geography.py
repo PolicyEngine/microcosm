@@ -1040,10 +1040,17 @@ def test_the_g4_and_copy_stage_operations_are_declarative_and_agree() -> None:
     assert copy["rewrites"] == list(UK_SPI_COPY_AREAS_REWRITE_COLUMNS)
 
 
-def test_the_copy_kinds_match_their_owners() -> None:
-    """The ordinals the copy stage spells for itself."""
+def test_the_copy_kinds_are_the_support_channels_own() -> None:
+    """The copy stage reads the support channel's ordinals and kinds from
+    the names its two copy stages read, where it spelled them before
+    (microcosm#1815); they fill the copy-id field's ordinals above the
+    root's."""
 
-    bound = copy_id_table.ordinal_bound("spi_support_channel")
+    from microcosm.build.uk_runtime import support_channel_names as names
+
+    assert _COPY_KINDS is names.SUPPORT_CHANNEL_COPY_KINDS
+    assert SPI_INCOME_BAND_DONOR_CLONE_INDEX is names.SPI_INCOME_BAND_DONOR_CLONE_INDEX
+    bound = copy_id_table.ordinal_bound(names.SPI_SUPPORT_COPY_ID_FIELD)
     assert set(_COPY_KINDS) == set(range(1, bound))
     assert _COPY_KINDS[SPI_INCOME_BAND_DONOR_CLONE_INDEX] == "income_band_donor"
 
