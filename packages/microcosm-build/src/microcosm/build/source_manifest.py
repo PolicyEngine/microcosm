@@ -42,6 +42,8 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
     {
         "aggregate_person_to_household",
         "aggregate_person_to_tax_unit",
+        # microcosm#168/#232 (d3800): CMS 2024 OEP FPL-band propensity fill draws.
+        "prepare_aca_fpl_fill_draws",
         "assign_by_plan_type",
         "assign_binary_from_banded_rates",
         "assign_binary_from_rate",

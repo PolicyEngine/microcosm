@@ -25,6 +25,7 @@ from microcosm.build.uk_runtime.terminal_gates import (
     uk_degenerate_release_surface_gate,
     uk_export_surface_gate,
     uk_input_mass_parity_gate,
+    uk_named_target_fit_gate,
     uk_target_fit_gate,
     uk_target_surface_gate,
     uk_weight_ess_gate,
@@ -920,6 +921,73 @@ def test_target_fit_out_of_force_exclusion_fails_even_without_a_breach() -> None
 
     assert not fit.passed
     assert fit.details["expired_exclusions"] == ["dwp.uc.households_children_2@2025"]
+
+
+UC_TARGETS = ["dwp.uc.households", "obr.universal_credit"]
+
+
+def test_named_target_fit_fails_a_row_whose_error_is_not_finite() -> None:
+    result = uk_named_target_fit_gate(
+        {"dwp.uc.households@2025": math.nan, "obr.universal_credit@2025": 0.0},
+        targets=UC_TARGETS,
+        max_abs_relative_error=0.1,
+    )
+    assert not result.passed
+    assert list(result.details["failing_targets"]) == ["dwp.uc.households@2025"]
+    assert result.failures[0].endswith("relative error is not finite (nan).")
+
+
+def test_named_target_fit_reads_only_rows_of_exactly_the_named_targets() -> None:
+    result = uk_named_target_fit_gate(
+        {
+            "dwp.uc.households@2025": 0.05,
+            "dwp.uc.households_housing_element@2025": 0.9,
+            "obr.universal_credit@2025": -0.02,
+            "ons/population": 0.5,
+        },
+        targets=UC_TARGETS,
+        max_abs_relative_error=0.1,
+    )
+    assert result.passed, result.failures
+    assert result.details["relative_errors"] == {
+        "dwp.uc.households@2025": 0.05,
+        "obr.universal_credit@2025": -0.02,
+    }
+
+
+def test_named_target_fit_checks_every_period_row_of_a_named_target() -> None:
+    result = uk_named_target_fit_gate(
+        {
+            "dwp.uc.households@2025": 0.0,
+            "dwp.uc.households@2026": 0.2,
+            "obr.universal_credit@2025": 0.0,
+        },
+        targets=UC_TARGETS,
+        max_abs_relative_error=0.1,
+    )
+    assert not result.passed
+    assert result.details["targets_checked"] == 3
+    assert result.details["failing_targets"] == {"dwp.uc.households@2026": 0.2}
+
+
+@pytest.mark.parametrize(
+    ("targets", "max_abs_relative_error"),
+    [
+        ([], 0.1),
+        ("dwp.uc.households", 0.1),
+        (["dwp.uc.households", "dwp.uc.households"], 0.1),
+        (["dwp.uc.households@2025"], 0.1),
+        (UC_TARGETS, -0.1),
+        (UC_TARGETS, math.inf),
+    ],
+)
+def test_named_target_fit_refuses_malformed_parameters(
+    targets, max_abs_relative_error
+) -> None:
+    with pytest.raises(ValueError):
+        uk_named_target_fit_gate(
+            {}, targets=targets, max_abs_relative_error=max_abs_relative_error
+        )
 
 
 def test_committed_target_fit_register_retains_only_live_deferrals() -> None:
