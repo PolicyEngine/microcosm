@@ -1116,7 +1116,7 @@ def do_partcheck(args) -> None:
         shown = "none finite" if largest is None else f"{largest:.2e}"
         log(f"partcheck {args.source} {path.name}: {len(pick)} hh, max scaled diff {shown}, "
             f"{len(bad)} columns failing ({int((~finite).sum())} nonfinite, tolerance {args.tolerance:g})")
-        del frame, household
+        del frame, household, target_rows
         gc.collect()
     receipt = {
         "source": args.source, "shards": str(shards_dir), "source_h5_sha256": shard_sha,
