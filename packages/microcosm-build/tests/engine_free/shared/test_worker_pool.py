@@ -542,6 +542,10 @@ def _fake_proc_for_a_reaped_process(
     monkeypatch.setattr(Path, "read_text", read_text)
 
 
+def test_a_live_process_is_running() -> None:
+    assert _process_running(os.getpid()) is True
+
+
 def test_a_process_reaped_while_its_stat_file_is_read_is_not_running(
     monkeypatch,
 ) -> None:
