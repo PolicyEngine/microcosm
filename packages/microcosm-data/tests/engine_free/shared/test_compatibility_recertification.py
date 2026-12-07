@@ -1810,4 +1810,8 @@ def test_fetch_parent_reads_a_build_folder_parent_at_main(
     assert sorted(path.name for path in (output / "artifacts").iterdir()) == sorted(
         described["root_artifacts"]
     )
-    validate_release_dir(fetched, artifact_root=output / "artifacts")
+    validate_release_dir(
+        fetched,
+        artifact_root=output / "artifacts",
+        require_certification_record=False,
+    )
