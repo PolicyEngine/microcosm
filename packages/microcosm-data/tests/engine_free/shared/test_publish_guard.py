@@ -30,6 +30,9 @@ def test_not_skipped_when_no_reform_validation(tmp_path):
 
 
 def test_publication_refused_when_out_of_sample_skipped(tmp_path):
+    """A build without a record of its own checks (one made before builds ran
+    them, or a certification its final checks refused, which keeps its
+    manifests) is refused here, unless upload is told to go on."""
     _write_rv(tmp_path, out_of_sample_simulated=False)
 
     refusal = publication_refusal(tmp_path)
@@ -37,9 +40,39 @@ def test_publication_refused_when_out_of_sample_skipped(tmp_path):
     assert refusal is not None
     assert refusal.startswith("refusing to publish")
     assert "out_of_sample_simulated=false" in refusal
-    # Upload takes no override, so its refusal tells no one to pass one.
-    assert "--allow-" not in refusal
-    assert "upload takes no override" in refusal
+    assert "--allow-incomplete-reform-validation" in refusal
+    assert (
+        publication_refusal(tmp_path, allow_incomplete_reform_validation=True) is None
+    )
+
+
+def test_publication_refused_when_staging_never_arrived(tmp_path):
+    """A US certification whose own progress uploads failed keeps its
+    manifests without the record of its checks; upload publishes it when
+    told to go on, without certifying or scoring it again."""
+    _write_bm(
+        tmp_path,
+        {
+            "build": "x",
+            "staging": {
+                "enabled": True,
+                "uploads_succeeded": 0,
+                "build": {"enabled": False, "reason": "--no-staging"},
+            },
+        },
+    )
+
+    refusal = publication_refusal(tmp_path)
+
+    assert refusal is not None
+    assert "staging" in refusal
+    assert "--allow-missing-staging" in refusal
+    assert publication_refusal(tmp_path, allow_missing_staging=True) is None
+    # Each override lifts its own refusal only.
+    assert (
+        publication_refusal(tmp_path, allow_incomplete_reform_validation=True)
+        is not None
+    )
 
 
 def _write_bm(release_dir: Path, manifest: dict) -> None:
@@ -66,7 +99,7 @@ def test_a_build_whose_own_checks_ran_is_not_refused_for_its_reform_validation(
     tmp_path,
 ):
     """Its reform validation was refused, or its override recorded, when the
-    build finished; upload takes no override of its own."""
+    build finished; upload does not check it again."""
     _write_rv(tmp_path, out_of_sample_simulated=False)
     _write_bm(tmp_path, _checked({"staging": {"enabled": False, "reason": "x"}}))
 
@@ -80,8 +113,8 @@ def test_a_recertification_is_not_refused_for_its_parent_s_reform_validation(
     byte for byte, reform_validation.json among them, and records no checks
     of its own. Its parent passed these refusals, or recorded the override it
     was given, before it was published, and upload publishes a recertification
-    only of a published parent; upload, which takes no override, must not
-    refuse the child for the parent's file."""
+    only of a published parent; upload must not refuse the child for the
+    parent's file."""
     from microcosm.data.compatibility_recertification import (
         RECERTIFICATION_RELEASE_TYPE,
     )
@@ -96,6 +129,44 @@ def test_a_recertification_is_not_refused_for_its_parent_s_reform_validation(
     )
 
     assert publication_refusal(tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    "override",
+    ["allow_incomplete_reform_validation", "allow_missing_staging"],
+)
+@pytest.mark.parametrize("build", ["checked", "recertification"])
+def test_upload_refuses_an_override_of_a_check_it_does_not_run(
+    tmp_path, override, build
+):
+    """Upload runs these checks only for a build without a record of its
+    own. A build whose checks ran when it finished recorded its overrides
+    there, and a recertification carries its published parent's files, so
+    an override given to upload for either would lift nothing."""
+    if build == "checked":
+        _write_bm(tmp_path, _checked({"staging": {"enabled": False, "reason": "x"}}))
+        reason = "build_checks"
+    else:
+        from microcosm.data.compatibility_recertification import (
+            RECERTIFICATION_RELEASE_TYPE,
+        )
+
+        (tmp_path / "release_manifest.json").write_text(
+            json.dumps({"release_type": RECERTIFICATION_RELEASE_TYPE, "build": "x"})
+        )
+        _write_bm(
+            tmp_path,
+            {"build": "x", "staging": {"enabled": False, "reason": "x"}},
+        )
+        reason = "recertification"
+    assert publication_refusal(tmp_path) is None
+
+    refusal = publication_refusal(tmp_path, **{override: True})
+
+    assert refusal is not None
+    assert refusal.startswith("refusing to publish")
+    assert "--" + override.replace("_", "-") in refusal
+    assert reason in refusal
 
 
 def test_publication_refuses_non_release_smoke_even_after_its_own_checks(
@@ -359,8 +430,8 @@ def test_publication_refuses_a_certified_build_whose_own_staging_never_arrived(
 
     assert refusal is not None
     assert "for the build itself under staging.build" in refusal
-    assert "--allow-" not in refusal
-    assert "upload takes no override" in refusal
+    assert "--allow-missing-staging" in refusal
+    assert publication_refusal(tmp_path, allow_missing_staging=True) is None
 
 
 def test_publication_refused_when_staging_never_delivered(tmp_path):
@@ -408,7 +479,7 @@ def test_publication_allowed_when_the_builder_has_no_staging_path(tmp_path):
 
 def test_a_build_whose_own_checks_ran_is_not_refused_for_its_staging(tmp_path):
     """Its progress uploads were refused, or its override recorded, when the
-    build finished; upload takes no override of its own."""
+    build finished; upload does not check them again."""
     _write_bm(tmp_path, _checked({"build_id": "x", "staging": None}))
 
     assert publication_refusal(tmp_path) is None

@@ -651,20 +651,74 @@ def test_a_hub_that_could_not_be_asked_is_not_read_as_an_unpublished_base(
 
 
 @pytest.mark.parametrize(
-    "override", ["--allow-incomplete-reform-validation", "--allow-missing-staging"]
+    ("override", "refused_file", "refused_payload"),
+    [
+        (
+            "--allow-incomplete-reform-validation",
+            "reform_validation.json",
+            {"out_of_sample_simulated": False},
+        ),
+        (
+            "--allow-missing-staging",
+            "build_manifest.json",
+            {
+                "build": "populace-us-2024-x",
+                "staging": {
+                    "enabled": True,
+                    "uploads_succeeded": 0,
+                    "build": {"enabled": False, "reason": "--no-staging"},
+                },
+            },
+        ),
+    ],
+    ids=["reform-validation", "staging"],
 )
-def test_the_command_takes_no_override_of_the_build_s_own_checks(
-    tmp_path, override
+@pytest.mark.parametrize("checked", [False, True])
+def test_the_command_takes_each_override_only_for_a_build_without_its_own_checks(
+    tmp_path, monkeypatch, capsys, override, refused_file, refused_payload, checked
 ) -> None:
-    """A build's last step refuses an incomplete reform validation and progress
-    uploads that never arrived, and takes the overrides; upload takes neither."""
+    """A build without a record of its own checks (one made before builds ran
+    them, or a certification its final checks refused) is refused for an
+    incomplete reform validation or progress uploads that never arrived, and
+    publishes when upload is told to go on, without new scoring. A build whose
+    checks ran when it finished recorded its overrides there; upload refuses
+    an override that would lift nothing."""
     release_dir = tmp_path / "microcosm-us-2024-national"
     release_dir.mkdir()
+    (release_dir / refused_file).write_text(json.dumps(refused_payload))
+    if checked:
+        manifest_path = release_dir / "build_manifest.json"
+        manifest = (
+            json.loads(manifest_path.read_text())
+            if manifest_path.is_file()
+            else {"build": "populace-us-2024-x"}
+        )
+        manifest["build_checks"] = {
+            "schema_version": 1,
+            "build": "populace-us-2024-x",
+            "command": "tools/certify_us_national_build.py",
+            "overrides": [override],
+        }
+        manifest_path.write_text(json.dumps(manifest))
+    monkeypatch.setattr(
+        release_publication,
+        "prepare_build_folder_release",
+        lambda path, **_kwargs: _prepared(path),
+    )
 
-    with pytest.raises(SystemExit) as rejected:
-        release_publication.main([str(release_dir), "--preflight-only", override])
+    exit_code = release_publication.main(
+        [str(release_dir), "--preflight-only", override]
+    )
 
-    assert rejected.value.code == 2
+    error_output = capsys.readouterr().err
+    if checked:
+        assert exit_code == 1
+        assert override in error_output
+        assert "build_checks" in error_output
+    else:
+        assert exit_code == 0
+        assert release_publication.main([str(release_dir), "--preflight-only"]) == 1
+        assert override in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("checked", [False, True])

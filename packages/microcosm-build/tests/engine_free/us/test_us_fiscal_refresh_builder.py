@@ -7215,6 +7215,42 @@ def _run_dry_run_release(
         assert degenerate.passed is True
 
 
+def _assert_a_refused_certification_keeps_its_manifests(
+    builder, monkeypatch, *, captured, out: Path, release_dir: Path
+) -> None:
+    """Certification's final checks refuse the build it scored: here its
+    release contract does. Both manifests stay, without the record that the
+    build's checks ran, so upload runs those checks again for it and takes
+    the overrides: a fix to a file or to the contract, or an override, then
+    publishes the build without certifying or scoring it again (review of
+    #1882). A second certification is refused, as for any certified build.
+    """
+    from microcosm.data import contract
+
+    def refusing_contract(directory, *, artifact_root=None):
+        raise contract.ReleaseContractError(
+            Path(directory), ["a critical target missed its tolerance"]
+        )
+
+    monkeypatch.setattr(contract, "validate_release_dir", refusing_contract)
+
+    with pytest.raises(SystemExit) as refused:
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+
+    message = str(refused.value)
+    assert "a critical target missed its tolerance" in message
+    assert "microcosm-publish-release-build" in message
+    assert "--allow-missing-staging" in message
+    assert "--allow-incomplete-reform-validation" in message
+    # The build was scored before its final checks ran.
+    assert captured["scorer_opened_on"] == captured["written_dataset"]
+    assert (release_dir / "release_manifest.json").is_file()
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert "build_checks" not in build_manifest
+    with pytest.raises(RuntimeError, match="already carries a certified release"):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+
+
 def _run_green_register_release(
     builder,
     monkeypatch,
@@ -7227,6 +7263,7 @@ def _run_green_register_release(
     skipped_smoke: bool,
     stored_input_mode: str | None = None,
     evidence_failure: str | None = None,
+    checks_refused: bool = False,
 ) -> None:
     """Drive the harness's green register run through main() and check that
     both manifests bind the run's gate evidence (route A remediation PR-3).
@@ -7235,7 +7272,9 @@ def _run_green_register_release(
     into that otherwise green run; see :func:`_assert_stored_input_abort`.
     ``evidence_failure`` is the run's one release-gate failure, which an
     evidence-tier certification ships; see
-    :func:`_certify_a_failed_build_as_evidence`.
+    :func:`_certify_a_failed_build_as_evidence`. ``checks_refused`` has
+    certification's final checks refuse the scored build; see
+    :func:`_assert_a_refused_certification_keeps_its_manifests`.
     """
     from microcosm.data.contract import (
         _check_build_manifest,
@@ -7479,6 +7518,11 @@ def _run_green_register_release(
     with pytest.raises(SystemExit, match="--allow-incomplete-reform-validation"):
         builder.certify_main([str(out)])
     assert "scorer_opened_on" not in captured
+    if checks_refused:
+        _assert_a_refused_certification_keeps_its_manifests(
+            builder, monkeypatch, captured=captured, out=out, release_dir=release_dir
+        )
+        return
     builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
 
     assert validated == [(release_dir, out / "artifacts")]
@@ -7819,6 +7863,7 @@ def _run_green_register_release(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         "stored_input_refused",
         "stored_input_premise",
         "dry_run",
@@ -7917,6 +7962,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         *stored_input_modes,
     }
     qrf_tail_register_modes = {
@@ -7925,6 +7971,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         *stored_input_modes,
     }
     clean_run = terminal_mode == "qrf_tail_register_clean" or green_run
@@ -8305,6 +8352,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         *stored_input_modes,
     }:
 
@@ -10057,6 +10105,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "qrf_tail_register_green",
             "qrf_tail_register_green_skipped_smoke",
             "evidence_certification",
+            "certification_checks_refused",
             *stored_input_modes,
         }
         return builder.GateResult(
@@ -10182,6 +10231,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 if terminal_mode == "evidence_certification"
                 else None
             ),
+            checks_refused=terminal_mode == "certification_checks_refused",
         )
         return
 
