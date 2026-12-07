@@ -2368,3 +2368,192 @@ def test_regime_gated_qrf_farm_net_flips_and_calibration_restores_the_source_sig
     assert final_neg == pytest.approx(donor_neg, rel=1e-6)
     assert final_pos + final_neg == pytest.approx(donor_net, rel=1e-6)
     assert final_pos + final_neg < 0.0
+
+
+def _tenure_puf_frame(
+    *,
+    spm_tenures: list[object] | None = None,
+    household_tenures: list[object] | None = None,
+) -> Frame:
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000, 3000, 4000], dtype="int64"),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000], dtype="int64"
+            ),
+            "age": np.asarray([40, 50, 35, 30], dtype="int64"),
+            "employment_income_before_lsr": np.asarray(
+                [90_000.0, 80_000.0, 70_000.0, 60_000.0], dtype="float64"
+            ),
+        }
+    )
+    household_table: dict[str, object] = {
+        "household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+        "state_fips": np.asarray([6, 6, 36, 36], dtype="int64"),
+    }
+    if household_tenures is not None:
+        household_table["tenure_type"] = household_tenures
+    spm_table: dict[str, object] = {
+        "spm_unit_id": np.asarray([100, 200, 300, 400], dtype="int64"),
+    }
+    if spm_tenures is not None:
+        spm_table["spm_unit_tenure_type"] = spm_tenures
+    tables = {
+        "person": person,
+        "household": pd.DataFrame(household_table),
+        "tax_unit": pd.DataFrame(
+            {"tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64")}
+        ),
+        "spm_unit": pd.DataFrame(spm_table),
+        "family": pd.DataFrame(
+            {"family_id": np.asarray([1000, 2000, 3000, 4000], dtype="int64")}
+        ),
+        "marital_unit": pd.DataFrame(
+            {"marital_unit_id": np.asarray([10000, 20000, 30000, 40000], dtype="int64")}
+        ),
+    }
+    return clone_us_frame_for_puf_support(
+        Frame(
+            tables,
+            US_SCHEMA,
+            {"household": Weights(np.full(4, 100.0), WeightKind.DESIGN)},
+        )
+    )
+
+
+def test_puf_housing_deductions_respect_spm_and_household_tenure() -> None:
+    expanded = _tenure_puf_frame(
+        spm_tenures=[
+            "OWNER_WITH_MORTGAGE",
+            "OWNER_WITHOUT_MORTGAGE",
+            "RENTER",
+            "RENTER",
+        ],
+        household_tenures=[
+            "OWNED_WITH_MORTGAGE",
+            "OWNED_WITH_MORTGAGE",
+            "RENTED",
+            "NONE",
+        ],
+    )
+    puf_tu = expanded.table("tax_unit").loc[
+        puf_support_module.puf_tax_detail_clone_mask(
+            expanded.table("tax_unit"), entity="tax_unit"
+        )
+    ]
+    donor = pd.DataFrame(
+        {
+            "real_estate_taxes": [5_000.0, 6_000.0, 7_000.0],
+            "home_mortgage_interest": [12_000.0, 14_000.0, 16_000.0],
+            "first_home_mortgage_balance": [300_000.0, 350_000.0, 400_000.0],
+            "first_home_mortgage_origination_year": [2018.0, 2020.0, 2022.0],
+            "weight": [1.0, 1.0, 1.0],
+        }
+    )
+    predictions = pd.DataFrame(
+        {
+            "real_estate_taxes": [5_500.0, 6_500.0, 7_000.0, 5_000.0],
+            "home_mortgage_interest": [13_000.0, 14_000.0, 15_000.0, 12_000.0],
+            "first_home_mortgage_balance": [310_000.0, 320_000.0, 330_000.0, 340_000.0],
+            "first_home_mortgage_origination_year": [2020.0, 2020.0, 2020.0, 2020.0],
+        },
+        index=puf_tu.index,
+    )
+
+    result = puf_support_module.finalize_us_puf_tax_detail_predictions(
+        expanded,
+        donor,
+        predictions,
+        person_outputs=("real_estate_taxes", "home_mortgage_interest"),
+        tax_unit_outputs=(
+            "first_home_mortgage_balance",
+            "first_home_mortgage_origination_year",
+        ),
+        tail_bound_diagnostics=[],
+    )
+
+    person = result.table("person")
+    puf_person = person.loc[
+        puf_support_module.puf_tax_detail_clone_mask(person, entity="person")
+    ]
+    # Both owners keep real_estate_taxes; renter and no-cash-rent are zeroed.
+    assert puf_person["real_estate_taxes"].tolist() == [5_500.0, 6_500.0, 0.0, 0.0]
+    # Only the mortgaged owner keeps home_mortgage_interest; outright owner and
+    # renters are zeroed.
+    assert puf_person["home_mortgage_interest"].tolist() == [13_000.0, 0.0, 0.0, 0.0]
+
+    tu = result.table("tax_unit")
+    puf_tu_out = tu.loc[
+        puf_support_module.puf_tax_detail_clone_mask(tu, entity="tax_unit")
+    ]
+    assert puf_tu_out["first_home_mortgage_balance"].tolist() == [
+        310_000.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    assert puf_tu_out["first_home_mortgage_origination_year"].tolist() == [
+        2020.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+
+
+def test_puf_housing_deductions_fall_back_to_household_tenure_and_fail_closed() -> None:
+    expanded = _tenure_puf_frame(
+        spm_tenures=None,
+        household_tenures=["OWNED_WITH_MORTGAGE", "OWNED_OUTRIGHT", "RENTED", "NONE"],
+    )
+    puf_tu = expanded.table("tax_unit").loc[
+        puf_support_module.puf_tax_detail_clone_mask(
+            expanded.table("tax_unit"), entity="tax_unit"
+        )
+    ]
+    donor = pd.DataFrame(
+        {
+            "real_estate_taxes": [4_000.0, 8_000.0],
+            "home_mortgage_interest": [10_000.0, 20_000.0],
+            "weight": [1.0, 1.0],
+        }
+    )
+    predictions = pd.DataFrame(
+        {
+            "real_estate_taxes": [4_500.0, 5_500.0, 6_000.0, 7_000.0],
+            "home_mortgage_interest": [11_000.0, 12_000.0, 13_000.0, 14_000.0],
+        },
+        index=puf_tu.index,
+    )
+
+    result = puf_support_module.finalize_us_puf_tax_detail_predictions(
+        expanded,
+        donor,
+        predictions,
+        person_outputs=("real_estate_taxes", "home_mortgage_interest"),
+        tax_unit_outputs=(),
+        tail_bound_diagnostics=[],
+    )
+    person = result.table("person")
+    puf_person = person.loc[
+        puf_support_module.puf_tax_detail_clone_mask(person, entity="person")
+    ]
+    assert puf_person["real_estate_taxes"].tolist() == [4_500.0, 5_500.0, 0.0, 0.0]
+    assert puf_person["home_mortgage_interest"].tolist() == [11_000.0, 0.0, 0.0, 0.0]
+
+    broken = _tenure_puf_frame(
+        spm_tenures=["OWNER_WITH_MORTGAGE", "BOGUS", "RENTER", "RENTER"],
+        household_tenures=None,
+    )
+    with pytest.raises(ValueError, match="unsupported spm_unit.spm_unit_tenure_type"):
+        puf_support_module.finalize_us_puf_tax_detail_predictions(
+            broken,
+            donor,
+            predictions[["real_estate_taxes"]],
+            person_outputs=("real_estate_taxes",),
+            tax_unit_outputs=(),
+            tail_bound_diagnostics=[],
+        )

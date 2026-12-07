@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8
+  sha256: e78e92a20f2a14fc3ba2495cb094138f302acf70ab91b79f75dd34caa9199802
 stage_manifest:
   version: 1
   country: us
@@ -2860,22 +2860,15 @@ stages:
     - is_household_head
     - age
     - is_male
-    - tenure_type
     - employment_income
     - self_employment_income
     - social_security
     - pension_income
     - state_code_str
     - household_size
+    tenure_filter: RENTED
     target: rent
-    shared_sample_targets:
-    - rent
-    - real_estate_taxes
-    target_allocation_flags:
-      rent: rent_is_allocated
-      real_estate_taxes: real_estate_taxes_is_allocated
-    per_target_initial_cap: 5000
-    sample_fill_salt: fill
+    allocation_flag: rent_is_allocated
     weight: household_weight
     max_train_samples: 10000
     n_estimators: 100

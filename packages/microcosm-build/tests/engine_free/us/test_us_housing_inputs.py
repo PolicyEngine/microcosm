@@ -20,12 +20,10 @@ def test_stage_manifest_pins_exact_archived_sources_and_two_qrfs() -> None:
     ]
     rent_fit = spec.operations[2]
     assert tuple(rent_fit.parameters["predictors"]) == module.ACS_RENT_PREDICTORS
+    assert "tenure_type" not in module.ACS_RENT_PREDICTORS
+    assert rent_fit.parameters["tenure_filter"] == "RENTED"
+    assert rent_fit.parameters["allocation_flag"] == "rent_is_allocated"
     assert rent_fit.parameters["max_train_samples"] == 10_000
-    assert rent_fit.parameters["shared_sample_targets"] == [
-        "rent",
-        "real_estate_taxes",
-    ]
-    assert rent_fit.parameters["per_target_initial_cap"] == 5_000
     assert rent_fit.parameters["weight"] == "household_weight"
     puf_fit = spec.operations[3]
     assert puf_fit.parameters["max_train_samples"] == 5_000
@@ -122,18 +120,24 @@ def test_materialization_places_rent_only_on_renter_heads(
     assert gate.passed, gate.failures
 
 
-def test_rent_fit_replays_archived_joint_target_sample(
+def test_rent_fit_conditions_training_and_prediction_strictly_on_renters(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    donor = _donor(12_000)
-    positions = np.arange(len(donor))
-    donor["rent_is_allocated"] = positions >= 6_000
-    donor["real_estate_taxes_is_allocated"] = positions < 6_000
+    donor = _donor(18_000)
+    # 6,000 RENTED rows (every 3rd row); mark half of renters allocated -> 3,000
+    # unallocated renters. Owners are unallocated and must never enter training.
+    renter_positions = np.flatnonzero(donor["tenure_type"].eq("RENTED").to_numpy())
+    donor["rent_is_allocated"] = False
+    donor.loc[renter_positions[3_000:], "rent_is_allocated"] = True
     captured: dict[str, object] = {}
 
     class Fitted:
         def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
-            return pd.DataFrame({"rent": np.zeros(len(test))}, index=test.index)
+            captured["predict_rows"] = len(test)
+            captured["predict_index"] = test.index.tolist()
+            return pd.DataFrame(
+                {"rent": np.full(len(test), 12_000.0)}, index=test.index
+            )
 
     class QRF:
         def __init__(self, **_kwargs: object) -> None:
@@ -154,14 +158,46 @@ def test_rent_fit_replays_archived_joint_target_sample(
             return Fitted()
 
     monkeypatch.setattr(module, "QRF", QRF)
-    module.impute_us_pre_subsidy_rent(derive_us_housing_inputs(_frame()), donor, seed=0)
+    frame = derive_us_housing_inputs(_frame())
+    rent = module.impute_us_pre_subsidy_rent(frame, donor, seed=0)
 
-    # The retired shared cap first draws 5,000 rent rows and 5,000 disjoint
-    # real-estate-tax rows.  Only the rent-filtered half trains this first
-    # chained target; sampling 10,000 rent rows directly would violate parity.
-    assert len(captured["training"]) == 5_000
+    # Only unallocated RENTED donor rows enter training (no owner rows).
+    assert len(captured["training"]) == 3_000
+    assert (captured["training"]["rent"] > 0.0).all()
+    assert not any(col.startswith("tenure_type") for col in captured["predictors"])
     assert captured["targets"] == ["rent"]
     assert captured["weights"] == "household_weight"
+    # Only the 4 CPS renter heads enter predict(); owners never reach the QRF.
+    assert captured["predict_rows"] == 4
+    assert captured["predict_index"] == [1, 2, 3, 4]
+    assert rent[:4].tolist() == [12_000.0] * 4
+    assert (rent[4:] == 0.0).all()
+
+
+def test_rent_fit_caps_renter_training_sample_at_max_train_samples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    donor = _donor(45_000)  # 15,000 unallocated RENTED rows
+    captured: dict[str, int] = {}
+
+    class Fitted:
+        def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"rent": np.full(len(test), 12_000.0)}, index=test.index
+            )
+
+    class QRF:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def fit(self, training: pd.DataFrame, **_kwargs: object) -> Fitted:
+            captured["n_train"] = len(training)
+            return Fitted()
+
+    monkeypatch.setattr(module, "QRF", QRF)
+    module.impute_us_pre_subsidy_rent(derive_us_housing_inputs(_frame()), donor, seed=0)
+
+    assert captured["n_train"] == 10_000
 
 
 def test_signal_gate_fails_rent_outside_renter_household(
@@ -527,8 +563,10 @@ def test_each_renter_head_holds_its_households_draw_under_any_person_order(
     person = frame.table("person")
     household = frame.table("household")
     renter = household["tenure_type"].eq("RENTED").to_numpy()
+    expected = np.zeros(frame.n("household"), dtype=np.float64)
+    expected[renter] = 1_000.0 * np.arange(1, int(renter.sum()) + 1)
     draws = pd.Series(
-        np.where(renter, 1_000.0 * np.arange(1, frame.n("household") + 1), 0.0),
+        expected,
         index=household["household_id"].to_numpy(),
     )
     is_head = person["is_household_head"].to_numpy()
