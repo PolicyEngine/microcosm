@@ -980,7 +980,9 @@ def test_a_copy_still_dominant_after_the_last_try_keeps_its_best_draw() -> None:
 
 
 @pytest.mark.parametrize("seed", range(6))
-def test_no_judged_copy_dominates_its_clone_after_the_rule(seed: int) -> None:
+def test_the_rule_moves_only_dominant_clones_and_counts_what_still_dominates(
+    seed: int,
+) -> None:
     rng = np.random.default_rng(seed)
     n_clones = int(rng.integers(1, 4))
     frame = _dominance_frame(
