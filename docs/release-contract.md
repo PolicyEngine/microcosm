@@ -360,9 +360,13 @@ file it names, each with the SHA-256 the record records, and each such file
 must be in the release directory with those bytes. The record's
 `dataset.sha256` and `dataset.filename` must equal the SHA-256 and the path
 the release manifest records for the national dataset
-(`default_datasets.national`). The record's `dataset.size_bytes` and
-`build_record.sha256` get only the shape check: no release manifest records
-the dataset's size, and no release ships the build record.
+(`default_datasets.national`). The record's `build_record.sha256` is the
+SHA-256 of the build record file's bytes (`build_record.json`) for both
+countries; a US build record also carries a digest of itself,
+`record_sha256`, which the record does not use. The record's
+`dataset.size_bytes` and `build_record.sha256` get only the shape check: no
+release manifest records the dataset's size, and no release ships the build
+record.
 A US record must also name, under its artifact key, every check report of the
 US check set (`RELEASE_CERTIFICATION_US_CHECK_FILES`) that the release
 manifest lists, and name `reform_validation.json` in `reform_validation`
