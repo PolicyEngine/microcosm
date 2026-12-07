@@ -181,6 +181,15 @@ rows, with their source, in `added_rows.json`):
   manifest counts 32 compiled families and 65 reviewed exclusions. The feed's
   label variants do not change (only `age` = `age_20` and `age_21`).
 
+Measured again on main `1aecd41eb` on 2026-12-07, where the compile has moved:
+a feed rebuilt at `e86a83bb` from the scope has the pinned bytes, and the
+release pins measured on the `41b2fb2` feed hold on it (31,697 targets,
+`4df6b4c2b982`; `national_state` 6,051, `3158ca832ba8`), as do the four
+compiles and the exclusion receipt of `test_us_fiscal_target_registers.py`.
+`state_age_band_targets=True` still adds the 765 age groups and changes no
+other target (31,801 to 32,566 with the district crosswalk), and the parity
+generator writes the same two resources.
+
 The schema stamp stays v3: every row, old and new, carries
 `chronicle.consumer_fact.v3`, and Chronicle's
 `policyengine_chronicle/schemas/consumer_fact.v3.schema.json` keeps the same

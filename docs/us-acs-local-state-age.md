@@ -36,13 +36,43 @@ Census counts directly, and the 12-to-17 and 18-to-24 groups split at 18.
 one `census_population` target per age-group fact and none for the all-ages
 rows. Without the flag, the default, the compile drops every Vintage 2025
 age-group fact before it builds targets, so every other build keeps its
-targets: on the e86a83bb feed, the release's compile (`age_targets=True` with
-the congressional district crosswalk, then
-`apply_us_medicaid_enrollment_substitutions`) gives the same 33,250 targets as
-the previous feed, and opening the fence adds the 765 age groups (51 x 15) and
-changes no other target. Only the ACS local release opens it.
-The target-parity manifest declares the `census_pep.v2025` family an
-`off_by_default` reviewed exclusion.
+targets. On the e86a83bb feed and main `1aecd41eb` (7 December 2026):
+
+- the national release's compile gives 31,697 targets (`4df6b4c2b982`) and
+  its `national_state` surface 6,051 (`3158ca832ba8`), which are main's pins
+  for the previous feed;
+- the ACS local release's compile gives 31,801 targets without the flag and
+  32,566 with it: the 765 age groups (51 x 15) join, and no other target and
+  no order changes.
+
+`test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
+release opens the fence. The target-parity manifest declares the
+`census_pep.v2025` family an `off_by_default` reviewed exclusion.
+
+## The declared clause
+
+Each mode of the `local` product in `us/spec/target_sets.yaml` declares the
+family as the compiled clause `age`, after `snap`, `medicaid` and `soi`
+([US target sets](us-target-sets.md), microcosm#1728):
+
+- it keeps the `census_population` targets at state level whose record set
+  spec is `census_pep.v2025.state_resident_population_age_bands.v1`. The
+  compile's other `census_population` state rows, the 918 Vintage 2024
+  five-year groups that the national build calibrates to, are not of that
+  record set and stay out;
+- it leaves out the compile's 18 national age rows on purpose (level
+  `country`), and `materialize_rss.json` counts them under
+  `target_levels_left_out`;
+- it states no district or county level. A later feed with age rows at one of
+  those levels stops the build at the selection, before the staging frame is
+  read, until the clause keeps the level or leaves it out.
+
+`--families` turns the clause on by its id. `state_age_predicate` in
+`tools/build_us_acs_local_release.py` is the clause as a test on one target,
+and `state_age_surface` uses it to take the groups.
+
+Each mode also declares the built rows `state_population`: with the clause
+on, the feed's all-ages rows give the 51 state totals.
 
 Each age-group target counts, in each household of the target's state, the
 persons at least as old as the group's lower bound and younger than its upper
@@ -94,6 +124,58 @@ In `--soi-mode state`, the default, on the e86a83bb feed:
 The age family changes the population marginals' levels, not their number.
 Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
+
+The other modes gain the same 765 targets. Their compiled surfaces go from 255
+to 1,020 (`totals`), from 29,977 to 30,742 (`full`) and from 26,425 to 27,190
+(`state_cd`); `state_county` has the compiled surface of `state`.
+`test_us_target_sets.py` pins the count and the registry version of each,
+and that each starts with the surface without the family, row for row.
+
+## Loss weights
+
+The calibration weighs each target's miss by the release's target weight rule
+(`--target-weight-rule`, [local-area machinery](calibration-local-area-machinery.md)).
+The rows of the rule (`us_runtime/target_loss_weights.py`) read an age group as
+they read any compiled state row:
+
+- **Basis.** A count: its ledger unit is `count` and its measure mode
+  `indicator_sum`.
+- **Concept group.** One group for each age group of each state, as for each
+  state row of the other families, and as the national release's Census age
+  rows have. No age group shares a budget with its state's total or with a
+  district.
+
+Under `concept_budget`, the default, counts and amounts each carry half of the
+loss, and a count row's part of its half grows with the square root of its
+value. So the age groups take their weight from the other count rows, and
+from no amount row. On the default surface (`--soi-mode state`, e86a83bb
+feed), by family, level and basis:
+
+| Rows | Targets | Share of the loss without `age` | With `age` |
+|---|---:|---:|---:|
+| State age groups | 765 | — | 11.5% |
+| State population totals | 51 | 4.3% | 3.3% |
+| District population totals | 436 | 1.6% | 1.3% |
+| `irs_soi` state counts | 2,088 | 41.1% | 31.6% |
+| `cms_medicaid` state enrollment | 51 | 1.9% | 1.5% |
+| `usda_snap` state counts | 51 | 1.1% | 0.8% |
+| `irs_soi` state amounts | 2,139 | 49.5% | 49.5% |
+| `usda_snap` state amounts | 51 | 0.5% | 0.5% |
+
+The compiled rows are the pinned feed's. The 487 population totals come from
+the PUMA ladder, and this measurement had no ladder: each state total is the
+Vintage 2025 total in both columns, and each district has an equal share of
+its state. A state's district rows share one budget, the largest district's
+value weight, and a state's districts have nearly equal populations, so the
+stand-in moves the shares above very little.
+
+Under `level_family_equal_sqrt_count` the age groups join the cell of the
+state population totals (level `state`, family `census_population`). The
+cell's share of the loss is the same with them as without, 12.5% on the same
+surface, and inside it the age groups take 9.7 points and the 51 totals 2.8.
+
+`test_us_acs_local_state_age.py` holds the basis, the groups and the cell
+budget on compiled age groups.
 
 ## Refusals
 
