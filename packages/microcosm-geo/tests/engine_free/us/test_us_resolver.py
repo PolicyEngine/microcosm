@@ -107,6 +107,9 @@ def test_us_coarse_and_exact_resolution():
         {"state_code": "GU", "block_geoid": "100010401003015"},
         {"state_code": "GU", "zip_code": "10001"},
         {"state_code": "GU", "in_nyc": True},
+        {"zip_code": "00000"},
+        {"zcta": "00000"},
+        {"three_digit_zip_code": "000"},
         {"unknown_geo_field": "foo"},
     ],
 )

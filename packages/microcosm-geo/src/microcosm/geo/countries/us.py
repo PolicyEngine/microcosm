@@ -648,7 +648,10 @@ def _normalize_us_constraints(
                 ):
                     text = lead
             if len(text) <= 5 and _is_ascii_digits(text):
-                items.append(("zcta", int(text)))
+                zcta_int = int(text)
+                if zcta_int == 0:
+                    raise GeographyConflictError(f"Unknown {key}={raw!r}.")
+                items.append(("zcta", zcta_int))
             else:
                 raise GeographyConflictError(f"Invalid {key}={raw!r}.")
         elif key == "three_digit_zip_code":
@@ -656,7 +659,12 @@ def _normalize_us_constraints(
             if not text or text.upper() == "UNKNOWN":
                 continue
             if len(text) <= 3 and _is_ascii_digits(text):
-                items.append(("three_digit_zip_code", int(text)))
+                zip3_int = int(text)
+                if zip3_int == 0:
+                    raise GeographyConflictError(
+                        f"Unknown three_digit_zip_code={raw!r}."
+                    )
+                items.append(("three_digit_zip_code", zip3_int))
             else:
                 raise GeographyConflictError(f"Invalid three_digit_zip_code={raw!r}.")
         elif key == "congressional_district_geoid":
