@@ -30,6 +30,8 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import threading
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -37,12 +39,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import local_take_up_pool
 from microcosm.build.us_runtime.local_materialize_pool import (
     LOCAL_MATERIALIZE_WORKERS_VARIABLE,
     MaterializeChunkFiles,
     plan_local_materialize_workers,
 )
 from microcosm.build.us_runtime.local_take_up_pool import (
+    FootprintPeakSampler,
     LocalTakeUpWorkerPlan,
     plan_local_take_up_workers,
     take_up_worker_peak_bytes,
@@ -200,7 +204,8 @@ def test_a_footprint_that_cannot_be_read_is_planned_at_six_gib() -> None:
 def test_the_printed_plan_says_whether_its_planned_peak_is_within_the_budget() -> None:
     """An operator's count can plan above the budget, and the printed plan
     says so, as materialize's does; the formula's plan is within it. A run
-    size that is not known is printed as such."""
+    size that is not known is printed as such, and a size of 0 or below, one
+    batch of every household, as that."""
 
     operator = plan_local_take_up_workers(
         _materialize_plan("3", memory_gib=32),
@@ -220,6 +225,48 @@ def test_the_printed_plan_says_whether_its_planned_peak_is_within_the_budget() -
     assert "of a size not known" in size_not_known.describe(
         "Engine pre-pass uncapped_ssi"
     )
+    for every_household in (0, -1):
+        one_batch = plan_local_take_up_workers(
+            _materialize_plan(),
+            parent_footprint_bytes=20 * _GIB,
+            batch_size=every_household,
+        )
+        assert "engine runs of every household" in one_batch.describe(
+            "Engine pre-pass uncapped_ssi"
+        ), every_household
+
+
+def test_the_footprint_sampler_reads_while_entered_and_stops_its_thread(
+    monkeypatch,
+) -> None:
+    """It reads on entry, from its thread while the batch runs, and on exit;
+    its thread stops when the batch raises; with no reading it has no peak."""
+
+    readings = iter(range(1, 1_000_000))
+    monkeypatch.setattr(
+        local_take_up_pool, "process_memory_bytes", lambda _pid: next(readings)
+    )
+    with pytest.raises(RuntimeError, match="the batch failed"):
+        with FootprintPeakSampler(interval_seconds=0.01) as sampler:
+            deadline = time.monotonic() + 30
+            while sampler.peak_bytes < 3 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            during = sampler.peak_bytes
+            raise RuntimeError("the batch failed")
+    # The entry reading is 1; the thread's readings came after it.
+    assert during >= 3
+    # Each reading is larger than the one before, so the exit reading, the
+    # last, is the peak.
+    assert sampler.peak_bytes > during
+    assert not [
+        thread
+        for thread in threading.enumerate()
+        if thread.name == "take-up-footprint-reader"
+    ]
+    monkeypatch.setattr(local_take_up_pool, "process_memory_bytes", lambda _pid: None)
+    with FootprintPeakSampler(interval_seconds=0.01) as unreadable:
+        time.sleep(0.05)
+    assert unreadable.peak_bytes is None
 
 
 def test_the_pool_starts_no_more_workers_than_batches_and_hands_on_the_lock_check(
