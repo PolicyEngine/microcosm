@@ -159,6 +159,8 @@ class UsBlockLadder:
     place_fips: np.ndarray
     cbsa_code: np.ndarray
     metadata: Mapping[str, Any]
+    zcta: np.ndarray | None = None
+    school_district: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.block_geoid)
@@ -171,6 +173,10 @@ class UsBlockLadder:
             layer: str(layers[layer]["vintage"])
             for layer in US_BLOCK_LADDER_DERIVED_LAYERS
         }
+        if self.zcta is not None and "zcta" in layers:
+            vintages["zcta"] = str(layers["zcta"]["vintage"])
+        if self.school_district is not None and "school_district" in layers:
+            vintages["school_district"] = str(layers["school_district"]["vintage"])
         vintages["block"] = str(self.metadata["block_vintage"])
         return vintages
 
@@ -198,6 +204,11 @@ def load_us_block_ladder(path: str | Path) -> UsBlockLadder:
                 "US block ladder artifact is missing required key 'metadata_json'."
             )
         arrays = {key: np.asarray(payload[key]) for key in _REQUIRED_ARRAY_KEYS}
+        optional_arrays = {
+            key: np.asarray(payload[key])
+            for key in ("zcta", "school_district")
+            if key in payload.files
+        }
         metadata = _metadata_from_scalar(payload["metadata_json"])
 
     _validate_ladder_metadata(metadata)
@@ -209,6 +220,12 @@ def load_us_block_ladder(path: str | Path) -> UsBlockLadder:
         if len(arrays[key]) != n:
             raise ValueError(
                 f"US block ladder array {key!r} has length {len(arrays[key])}, "
+                f"expected {n} (aligned to block_geoid)."
+            )
+    for key, arr in optional_arrays.items():
+        if len(arr) != n:
+            raise ValueError(
+                f"US block ladder array {key!r} has length {len(arr)}, "
                 f"expected {n} (aligned to block_geoid)."
             )
 
@@ -262,6 +279,20 @@ def load_us_block_ladder(path: str | Path) -> UsBlockLadder:
     sldl = _sld_array(arrays["sldl"], label="sldl")
     place = _code_array(arrays["place_fips"], label="place_fips", upper=99999)
     cbsa = _code_array(arrays["cbsa_code"], label="cbsa_code", upper=99999)
+    zcta = (
+        _code_array(optional_arrays["zcta"], label="zcta", upper=99999)
+        if "zcta" in optional_arrays
+        else None
+    )
+    school_district = (
+        _code_array(
+            optional_arrays["school_district"],
+            label="school_district",
+            upper=9999999,
+        )
+        if "school_district" in optional_arrays
+        else None
+    )
 
     return UsBlockLadder(
         block_geoid=block,
@@ -272,6 +303,8 @@ def load_us_block_ladder(path: str | Path) -> UsBlockLadder:
         place_fips=place,
         cbsa_code=cbsa,
         metadata=metadata,
+        zcta=zcta,
+        school_district=school_district,
     )
 
 
@@ -374,6 +407,12 @@ def assign_us_geography_ladder(
     assigned["sldu"] = ladder.sldu[assigned_index].astype(object)
     assigned["sldl"] = ladder.sldl[assigned_index].astype(object)
     assigned["cbsa_code"] = _fips_strings(ladder.cbsa_code[assigned_index], width=5)
+    if ladder.zcta is not None:
+        assigned["zcta"] = _fips_strings(ladder.zcta[assigned_index], width=5)
+    if ladder.school_district is not None:
+        assigned["school_district"] = _fips_strings(
+            ladder.school_district[assigned_index], width=7
+        )
     return assigned
 
 

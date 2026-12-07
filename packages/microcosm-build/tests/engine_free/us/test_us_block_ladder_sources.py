@@ -9,14 +9,18 @@ from microcosm.build.us_runtime.block_ladder_sources import (
     US_STATES,
     assemble_us_block_ladder,
     cbsa_delineated_states,
+    collapse_block_ladder_to_spine,
     ct_planning_region_by_block,
+    merge_school_district_layers,
     parse_baf_county_subdivision_file,
     parse_baf_district_file,
     parse_baf_place_file,
+    parse_baf_school_district_file,
     parse_cbsa_delineations,
     parse_ct_planning_region_crosswalk,
     parse_national_cd_bef,
     parse_pl_geo_blocks,
+    parse_zcta_block_relationship,
     us_block_ladder_cbsa_coverage_failures,
 )
 
@@ -983,3 +987,78 @@ def test_block_ladder_puma_matches_the_puma_ladder_built_from_the_same_sources()
             puma_payload[f"{layer}_overlap_{layer}"].tolist()
         )
         assert overlap.tolist() == puma_payload[f"{layer}_overlap_population"].tolist()
+
+
+def test_parse_baf_school_district_and_merge_precedence() -> None:
+    sduni = parse_baf_school_district_file(
+        [
+            "BLOCKID|DISTRICT\n",
+            "100010401001000|01620\n",
+            "100010401001001|99999\n",
+            "100010401001002|\n",
+        ],
+        label="test SDUNI",
+    )
+    sdelm = parse_baf_school_district_file(
+        ["BLOCKID|DISTRICT\n", "100010401001001|00200\n"],
+        label="test SDELM",
+    )
+    sdsec = parse_baf_school_district_file(
+        [
+            "BLOCKID|DISTRICT\n",
+            "100010401001001|00300\n",
+            "100010401001002|00400\n",
+        ],
+        label="test SDSEC",
+    )
+    merged = merge_school_district_layers(sduni, sdelm, sdsec)
+    assert merged == {
+        100010401001000: 1001620,  # SDUNI wins
+        100010401001001: 1000200,  # SDELM over SDSEC
+        100010401001002: 1000400,  # SDSEC fallback
+    }
+
+
+def test_parse_zcta_block_relationship_streams_and_tiebreaks() -> None:
+    lines = [
+        "\ufeffOID_ZCTA5_20|GEOID_ZCTA5_20|GEOID_TABBLOCK_20|AREALAND_PART|AREAWATER_PART\n",
+        "| |010010201001000|100|0\n",
+        "1|10001|360610099001000|500|0\n",
+        "2|10002|360610099001000|800|0\n",
+        "3|19901|100010401001000|400|0\n",
+    ]
+    result = parse_zcta_block_relationship(lines, allowed_state_fips={"36"})
+    assert result == {360610099001000: 10002}
+
+
+def test_collapse_block_ladder_to_spine_merges_runs_and_tracks_first_populated() -> (
+    None
+):
+    blocks = np.array(
+        [
+            100010401001000,  # unpopulated
+            100010401001001,  # populated (same attrs -> merges with 1000)
+            100010401001002,  # populated (same attrs -> merges)
+            100010401001003,  # different ZCTA -> new run (unpopulated only)
+            100010401001004,  # same as 1003 -> merges (unpopulated)
+        ],
+        dtype=np.int64,
+    )
+    spine = collapse_block_ladder_to_spine(
+        block_geoid=blocks,
+        population=np.array([0, 12, 5, 0, 0], dtype=np.int64),
+        congressional_district_geoid=np.array([1000] * 5, dtype=np.int16),
+        sldu=np.array(["001"] * 5, dtype="U3"),
+        sldl=np.array(["010"] * 5, dtype="U3"),
+        place_fips=np.array([77580] * 5, dtype=np.int32),
+        cbsa_code=np.array([20100] * 5, dtype=np.int32),
+        zcta=np.array([19901, 19901, 19901, 19902, 19902], dtype=np.int32),
+        puma=np.array([1000100] * 5, dtype=np.int32),
+        school_district=np.array([1001620] * 5, dtype=np.int32),
+        metadata={"kind": "us_block_spine_rle"},
+    )
+    starts = np.cumsum(spine["start_block_deltas"])
+    assert starts.tolist() == [100010401001000, 100010401001003]
+    assert spine["block_span"].tolist() == [2, 1]
+    assert spine["first_populated_offset"].tolist() == [1, -1]
+    assert spine["zcta"].tolist() == [19901, 19902]

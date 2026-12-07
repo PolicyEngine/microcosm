@@ -115,6 +115,8 @@ US_BLOCK_LOCATION_GEOGRAPHY_COLUMNS = (
     "sldu",
     "sldl",
     "cbsa_code",
+    "zcta",
+    "school_district",
     "puma",
     CONGRESSIONAL_DISTRICT_GEOID_COLUMN,
 )
@@ -364,7 +366,9 @@ def location_geography_columns(ladder: UsLocationLadder) -> tuple[str, ...]:
     base = tuple(
         column
         for column in US_BLOCK_LOCATION_GEOGRAPHY_COLUMNS
-        if column != "puma" or ladder.puma is not None
+        if (column != "puma" or ladder.puma is not None)
+        and (column != "zcta" or ladder.blocks.zcta is not None)
+        and (column != "school_district" or ladder.blocks.school_district is not None)
     )
     extra = tuple(
         plan_column(plan, ladder)
@@ -699,6 +703,12 @@ def derive_us_block_geography(
         "sldl": blocks.sldl[index].astype(object),
         "cbsa_code": _fips_strings(blocks.cbsa_code[index], width=5),
     }
+    if blocks.zcta is not None:
+        columns["zcta"] = _fips_strings(blocks.zcta[index], width=5)
+    if blocks.school_district is not None:
+        columns["school_district"] = _fips_strings(
+            blocks.school_district[index], width=7
+        )
     if ladder.puma is not None:
         columns["puma"] = np.array(
             [f"{value:07d}" for value in ladder.puma[index].tolist()], dtype=object

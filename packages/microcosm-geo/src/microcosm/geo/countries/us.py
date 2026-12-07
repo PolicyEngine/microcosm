@@ -1,0 +1,830 @@
+"""US 2020 Census block geography spine and set-intersection resolver.
+
+Pure-NumPy implementation with zero dependency on ``policyengine-core`` or
+Axiom. Resolves any compatible subset of US geographic constraints to the
+lexicographically first populated 15-digit 2020 Census block GEOID and
+materializes every derived geographic attribute deterministically.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from functools import lru_cache
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from microcosm.geo.spine import (
+    GeographyConflictError,
+    GeographySpine,
+    ResolvedGeography,
+)
+
+US_SPINE_ENV_VARS = (
+    "MICROCOSM_GEO_US_SPINE_PATH",
+    "POLICYENGINE_US_BLOCK_SPINE_PATH",
+)
+US_SPINE_FILENAME = "us_block_spine_2020.npz"
+US_SPINE_PACKAGE = "microcosm.geo.data"
+
+#: Outlying US territories outside the 50-state + DC + PR Census block spine.
+OUTLYING_TERRITORY_STATE_FIPS = frozenset({60, 66, 69, 78})
+
+#: Valid territory county/pseudo-county FIPS codes outside the 50+DC+PR spine.
+OUTLYING_TERRITORY_COUNTY_FIPS = frozenset(
+    {
+        "60010",
+        "60020",
+        "60030",
+        "60040",
+        "60050",
+        "66010",
+        "69085",
+        "69100",
+        "69110",
+        "69120",
+        "78010",
+        "78020",
+        "78030",
+    }
+)
+
+STATE_FIPS_TO_CODE: dict[int, str] = {
+    1: "AL",
+    2: "AK",
+    4: "AZ",
+    5: "AR",
+    6: "CA",
+    8: "CO",
+    9: "CT",
+    10: "DE",
+    11: "DC",
+    12: "FL",
+    13: "GA",
+    15: "HI",
+    16: "ID",
+    17: "IL",
+    18: "IN",
+    19: "IA",
+    20: "KS",
+    21: "KY",
+    22: "LA",
+    23: "ME",
+    24: "MD",
+    25: "MA",
+    26: "MI",
+    27: "MN",
+    28: "MS",
+    29: "MO",
+    30: "MT",
+    31: "NE",
+    32: "NV",
+    33: "NH",
+    34: "NJ",
+    35: "NM",
+    36: "NY",
+    37: "NC",
+    38: "ND",
+    39: "OH",
+    40: "OK",
+    41: "OR",
+    42: "PA",
+    44: "RI",
+    45: "SC",
+    46: "SD",
+    47: "TN",
+    48: "TX",
+    49: "UT",
+    50: "VT",
+    51: "VA",
+    53: "WA",
+    54: "WV",
+    55: "WI",
+    56: "WY",
+    60: "AS",
+    66: "GU",
+    69: "MP",
+    72: "PR",
+    78: "VI",
+}
+STATE_CODE_TO_FIPS: dict[str, int] = {
+    code: fips for fips, code in STATE_FIPS_TO_CODE.items()
+}
+
+STATE_FULL_NAME_TO_FIPS: dict[str, int] = {
+    "ALABAMA": 1,
+    "ALASKA": 2,
+    "ARIZONA": 4,
+    "ARKANSAS": 5,
+    "CALIFORNIA": 6,
+    "COLORADO": 8,
+    "CONNECTICUT": 9,
+    "DELAWARE": 10,
+    "DISTRICT OF COLUMBIA": 11,
+    "FLORIDA": 12,
+    "GEORGIA": 13,
+    "HAWAII": 15,
+    "IDAHO": 16,
+    "ILLINOIS": 17,
+    "INDIANA": 18,
+    "IOWA": 19,
+    "KANSAS": 20,
+    "KENTUCKY": 21,
+    "LOUISIANA": 22,
+    "MAINE": 23,
+    "MARYLAND": 24,
+    "MASSACHUSETTS": 25,
+    "MICHIGAN": 26,
+    "MINNESOTA": 27,
+    "MISSISSIPPI": 28,
+    "MISSOURI": 29,
+    "MONTANA": 30,
+    "NEBRASKA": 31,
+    "NEVADA": 32,
+    "NEW HAMPSHIRE": 33,
+    "NEW JERSEY": 34,
+    "NEW MEXICO": 35,
+    "NEW YORK": 36,
+    "NORTH CAROLINA": 37,
+    "NORTH DAKOTA": 38,
+    "OHIO": 39,
+    "OKLAHOMA": 40,
+    "OREGON": 41,
+    "PENNSYLVANIA": 42,
+    "RHODE ISLAND": 44,
+    "SOUTH CAROLINA": 45,
+    "SOUTH DAKOTA": 46,
+    "TENNESSEE": 47,
+    "TEXAS": 48,
+    "UTAH": 49,
+    "VERMONT": 50,
+    "VIRGINIA": 51,
+    "WASHINGTON": 53,
+    "WEST VIRGINIA": 54,
+    "WISCONSIN": 55,
+    "WYOMING": 56,
+    "AMERICAN SAMOA": 60,
+    "GUAM": 66,
+    "NORTHERN MARIANA ISLANDS": 69,
+    "PUERTO RICO": 72,
+    "VIRGIN ISLANDS": 78,
+}
+
+#: Boolean place indicators: variable name -> (state_fips, 5-digit place_fips int).
+PLACE_FLAG_CONDITIONS: dict[str, tuple[int, int]] = {
+    "in_nyc": (36, 51000),
+    "in_yonkers": (36, 84000),
+    "in_wilmington": (10, 77580),
+}
+
+#: Boolean county indicators: variable name -> 5-digit county_fips int.
+COUNTY_FLAG_CONDITIONS: dict[str, int] = {
+    "in_ala": 6001,
+    "in_cc": 6013,
+    "in_la": 6037,
+    "in_marin": 6041,
+    "in_oc": 6059,
+    "in_riv": 6065,
+    "in_sbd": 6071,
+    "in_san_francisco": 6075,
+    "in_smc": 6081,
+    "in_scc": 6085,
+    "in_denver": 8031,
+    "in_multnomah_county_or": 41051,
+    "in_harris_county_tx": 48201,
+}
+
+#: 50-state + DC boolean indicators: ``in_ca`` -> 6, etc.
+STATE_FLAG_CONDITIONS: dict[str, int] = {
+    f"in_{code.lower()}": fips
+    for fips, code in STATE_FIPS_TO_CODE.items()
+    if fips <= 56
+}
+
+US_CONSTRAINT_VARIABLES: frozenset[str] = frozenset(
+    {
+        "block_geoid",
+        "tract_geoid",
+        "county_fips",
+        "county",
+        "county_str",
+        "state_fips",
+        "state_name",
+        "state_code",
+        "state_code_str",
+        "place_fips",
+        "cbsa_code",
+        "zcta",
+        "zip_code",
+        "three_digit_zip_code",
+        "congressional_district_geoid",
+        "sldu",
+        "sldl",
+        "puma",
+        "school_district",
+        *PLACE_FLAG_CONDITIONS,
+        *COUNTY_FLAG_CONDITIONS,
+        *STATE_FLAG_CONDITIONS,
+    }
+)
+
+US_DERIVED_VARIABLES: frozenset[str] = frozenset(
+    US_CONSTRAINT_VARIABLES - {"block_geoid"}
+)
+
+
+@dataclass(frozen=True)
+class USBlockAttributes:
+    """Vectorized derived attributes looked up from a batch of ``block_geoid``s."""
+
+    matched: np.ndarray
+    place_fips: np.ndarray
+    cbsa_code: np.ndarray
+    zcta: np.ndarray
+    congressional_district_geoid: np.ndarray
+    sldu: np.ndarray
+    sldl: np.ndarray
+    puma: np.ndarray
+    school_district: np.ndarray
+
+
+def _resolve_us_spine_path(path: str | Path | None = None) -> Path:
+    if path is not None:
+        return Path(path)
+    for env_var in US_SPINE_ENV_VARS:
+        env_path = os.environ.get(env_var)
+        if env_path:
+            return Path(env_path)
+    return Path(str(resources.files(US_SPINE_PACKAGE) / US_SPINE_FILENAME))
+
+
+def _load_us_rle_spine(path: Path) -> GeographySpine:
+    if not path.exists():
+        raise FileNotFoundError(
+            f"US 2020 Census block spine artifact not found at {path}. "
+            f"Set {US_SPINE_ENV_VARS[0]} or reinstall microcosm-geo."
+        )
+    with np.load(path, allow_pickle=False) as payload:
+        start_block = np.cumsum(
+            np.asarray(payload["start_block_deltas"], dtype=np.int64)
+        )
+        block_span = np.asarray(payload["block_span"], dtype=np.int64)
+        end_block = start_block + block_span
+        first_pop_offset = np.asarray(payload["first_populated_offset"], dtype=np.int64)
+        populated_mask = first_pop_offset >= 0
+        first_pop_block = np.where(populated_mask, start_block + first_pop_offset, 0)
+        tract_geoid = start_block // 10_000
+        county_fips = (start_block // 10_000_000_000).astype(np.int32)
+        state_fips = (start_block // 10_000_000_000_000).astype(np.int16)
+
+        place_fips = np.asarray(payload["place_fips"], dtype=np.int32)
+        cbsa_code = np.asarray(payload["cbsa_code"], dtype=np.int32)
+        zcta = np.asarray(payload["zcta"], dtype=np.int32)
+        three_digit_zcta = np.where(zcta > 0, zcta // 100, -1).astype(np.int16)
+        cd_geoid = np.asarray(payload["congressional_district_geoid"], dtype=np.int16)
+        sldu_id = np.asarray(payload["sldu_id"], dtype=np.int16)
+        sldl_id = np.asarray(payload["sldl_id"], dtype=np.int16)
+        sld_vocab = np.asarray(payload["sld_vocab"], dtype="U3")
+        sld_to_id = {str(code): idx for idx, code in enumerate(sld_vocab.tolist())}
+        puma = np.asarray(payload["puma"], dtype=np.int32)
+        puma5 = np.where(puma > 0, puma % 100_000, 0).astype(np.int32)
+        school_district = np.asarray(payload["school_district"], dtype=np.int32)
+        if "metadata_json" in payload.files:
+            raw_meta = payload["metadata_json"].item()
+            if isinstance(raw_meta, bytes):
+                raw_meta = raw_meta.decode("utf-8")
+            metadata = json.loads(raw_meta)
+        else:
+            metadata = {}
+
+    return GeographySpine(
+        mode="rle_int",
+        anchor_name="block_geoid",
+        populated_mask=populated_mask,
+        int_columns={
+            "tract_geoid": tract_geoid,
+            "county_fips": county_fips,
+            "state_fips": state_fips,
+            "place_fips": place_fips,
+            "cbsa_code": cbsa_code,
+            "zcta": zcta,
+            "three_digit_zip_code": three_digit_zcta,
+            "congressional_district_geoid": cd_geoid,
+            "puma": puma,
+            "puma5": puma5,
+            "school_district": school_district,
+        },
+        cat_columns={
+            "sldu": (sldu_id, sld_vocab, sld_to_id),
+            "sldl": (sldl_id, sld_vocab, sld_to_id),
+        },
+        metadata=metadata,
+        start_anchor=start_block,
+        end_anchor=end_block,
+        first_populated_anchor=first_pop_block,
+        anchor_width=15,
+    )
+
+
+@lru_cache(maxsize=4)
+def load_us_spine(path: str | Path | None = None) -> GeographySpine:
+    """Load and cache the US 2020 Census block spine."""
+    return _load_us_rle_spine(_resolve_us_spine_path(path))
+
+
+def _as_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8").strip()
+    if hasattr(value, "name") and hasattr(value, "value"):
+        return str(value.name).strip()
+    return str(value).strip()
+
+
+def _format_int_str(value: int, width: int) -> str:
+    return f"{value:0{width}d}" if value > 0 else ""
+
+
+def _format_int_array_str(
+    values: np.ndarray,
+    *,
+    matched: np.ndarray,
+    width: int,
+) -> np.ndarray:
+    n = len(values)
+    out = np.empty(n, dtype=f"<U{width}")
+    out[:] = ""
+    pos = matched & (values > 0)
+    if pos.any():
+        fmt = f"{{:0{width}d}}"
+        out[pos] = [fmt.format(int(v)) for v in values[pos].tolist()]
+    return out
+
+
+def _normalize_state_fips(var_name: str, raw: Any) -> int | None:
+    if raw is None:
+        return None
+    if isinstance(raw, (int, np.integer)) and not isinstance(raw, bool):
+        val = int(raw)
+        if val in STATE_FIPS_TO_CODE:
+            return val
+        raise GeographyConflictError(f"Unknown {var_name}={raw!r}.")
+    text = _as_text(raw)
+    if not text:
+        return None
+    upper = text.upper()
+    if upper.isdigit():
+        val = int(upper)
+        if val in STATE_FIPS_TO_CODE:
+            return val
+        raise GeographyConflictError(f"Unknown {var_name}={raw!r}.")
+    if upper in STATE_CODE_TO_FIPS:
+        return STATE_CODE_TO_FIPS[upper]
+    if upper in STATE_FULL_NAME_TO_FIPS:
+        return STATE_FULL_NAME_TO_FIPS[upper]
+    if hasattr(raw, "value"):
+        val_upper = str(raw.value).strip().upper()
+        if val_upper in STATE_CODE_TO_FIPS:
+            return STATE_CODE_TO_FIPS[val_upper]
+        if val_upper in STATE_FULL_NAME_TO_FIPS:
+            return STATE_FULL_NAME_TO_FIPS[val_upper]
+    raise GeographyConflictError(f"Unknown {var_name}={raw!r}.")
+
+
+def _normalize_county_fips(
+    var_name: str,
+    raw: Any,
+    *,
+    county_resolver: Callable[[str, Any], str | None] | None = None,
+) -> str | None:
+    if raw is None:
+        return None
+    if var_name == "county_fips":
+        if isinstance(raw, bool):
+            raise GeographyConflictError(f"Invalid county_fips={raw!r}.")
+        if isinstance(raw, (int, np.integer)):
+            return f"{int(raw):05d}"
+        text = _as_text(raw)
+        if not text:
+            return None
+        if text.isdigit() and len(text) <= 5:
+            return text.zfill(5)
+        raise GeographyConflictError(
+            f"Invalid county_fips={raw!r}: expected 5-digit FIPS string."
+        )
+    if county_resolver is not None:
+        return county_resolver(var_name, raw)
+    # Fallback when no external County enum mapper is registered: accept 5-digit FIPS.
+    text = _as_text(raw)
+    if not text or text.upper() == "UNKNOWN":
+        return None
+    if text.isdigit() and len(text) <= 5:
+        return text.zfill(5)
+    raise GeographyConflictError(
+        f"Cannot resolve {var_name}={raw!r} without a county name mapper; "
+        "pass 5-digit county_fips or register a county_resolver."
+    )
+
+
+def _normalize_us_constraints(
+    constraints: Mapping[str, Any],
+    *,
+    county_resolver: Callable[[str, Any], str | None] | None = None,
+) -> tuple[tuple[str, Any], ...]:
+    items: list[tuple[str, Any]] = []
+    for key in sorted(constraints):
+        raw = constraints[key]
+        if raw is None:
+            continue
+        if key == "block_geoid":
+            text = _as_text(raw)
+            if not text:
+                continue
+            if not (len(text) == 15 and text.isdigit()):
+                raise GeographyConflictError(
+                    f"Invalid block_geoid={raw!r}: expected 15-digit 2020 Census block GEOID."
+                )
+            items.append(("block_geoid", text))
+        elif key == "tract_geoid":
+            text = _as_text(raw)
+            if not text:
+                continue
+            if not (len(text) == 11 and text.isdigit()):
+                raise GeographyConflictError(
+                    f"Invalid tract_geoid={raw!r}: expected 11-digit Census tract GEOID."
+                )
+            items.append(("tract_geoid", int(text)))
+        elif key in ("state_fips", "state_name", "state_code", "state_code_str"):
+            sf = _normalize_state_fips(key, raw)
+            if sf is not None:
+                items.append(("state_fips", sf))
+        elif key in ("county_fips", "county", "county_str"):
+            cf = _normalize_county_fips(key, raw, county_resolver=county_resolver)
+            if cf is not None:
+                items.append(("county_fips", cf))
+        elif key == "place_fips":
+            text = _as_text(raw)
+            if not text or text == "00000":
+                continue
+            if len(text) == 7 and text.isdigit():
+                items.append(("state_fips", int(text[:2])))
+                items.append(("place_fips", int(text[2:])))
+            elif len(text) <= 5 and text.isdigit():
+                items.append(("place_fips", int(text)))
+            else:
+                raise GeographyConflictError(f"Invalid place_fips={raw!r}.")
+        elif key == "cbsa_code":
+            text = _as_text(raw)
+            if not text or text == "00000":
+                continue
+            if len(text) <= 5 and text.isdigit():
+                items.append(("cbsa_code", int(text)))
+            else:
+                raise GeographyConflictError(f"Invalid cbsa_code={raw!r}.")
+        elif key in ("zcta", "zip_code"):
+            text = _as_text(raw)
+            if not text or text.upper() == "UNKNOWN":
+                continue
+            if "-" in text:
+                lead, _, tail = text.partition("-")
+                if (
+                    len(lead) == 5
+                    and lead.isdigit()
+                    and len(tail) == 4
+                    and tail.isdigit()
+                ):
+                    text = lead
+            if len(text) <= 5 and text.isdigit():
+                items.append(("zcta", int(text)))
+            else:
+                raise GeographyConflictError(f"Invalid {key}={raw!r}.")
+        elif key == "three_digit_zip_code":
+            text = _as_text(raw)
+            if not text or text.upper() == "UNKNOWN":
+                continue
+            if len(text) <= 3 and text.isdigit():
+                items.append(("three_digit_zip_code", int(text)))
+            else:
+                raise GeographyConflictError(f"Invalid three_digit_zip_code={raw!r}.")
+        elif key == "congressional_district_geoid":
+            if isinstance(raw, bool):
+                raise GeographyConflictError(
+                    f"Invalid congressional_district_geoid={raw!r}."
+                )
+            text = _as_text(raw)
+            if not text:
+                continue
+            if not text.isdigit():
+                raise GeographyConflictError(
+                    f"Invalid congressional_district_geoid={raw!r}."
+                )
+            val = int(text)
+            if val == 0:
+                continue
+            items.append(("congressional_district_geoid", val))
+        elif key in ("sldu", "sldl"):
+            text = _as_text(raw)
+            if not text:
+                continue
+            if len(text) != 3:
+                raise GeographyConflictError(
+                    f"Invalid {key}={raw!r}: expected 3-character district code."
+                )
+            items.append((key, text))
+        elif key == "puma":
+            text = _as_text(raw)
+            if not text or text == "00000":
+                continue
+            if len(text) == 7 and text.isdigit():
+                items.append(("puma", int(text)))
+            elif len(text) <= 5 and text.isdigit():
+                items.append(("puma5", int(text)))
+            else:
+                raise GeographyConflictError(f"Invalid puma={raw!r}.")
+        elif key == "school_district":
+            text = _as_text(raw)
+            if not text or text == "0000000":
+                continue
+            if len(text) == 7 and text.isdigit():
+                items.append(("school_district", int(text)))
+            else:
+                raise GeographyConflictError(
+                    f"Invalid school_district={raw!r}: expected 7-digit NCES LEAID."
+                )
+        elif key in PLACE_FLAG_CONDITIONS:
+            items.append((f"place_flag:{key}", bool(raw)))
+        elif key in COUNTY_FLAG_CONDITIONS:
+            items.append((f"county_flag:{key}", bool(raw)))
+        elif key in STATE_FLAG_CONDITIONS:
+            items.append((f"state_flag:{key}", bool(raw)))
+    return tuple(items)
+
+
+def _resolve_outlying_territory(
+    canonical: tuple[tuple[str, Any], ...],
+    raw_constraints: Mapping[str, Any],
+) -> ResolvedGeography | None:
+    state_values = {v for k, v in canonical if k == "state_fips"}
+    county_values = {v for k, v in canonical if k == "county_fips"}
+    territory_states = state_values & OUTLYING_TERRITORY_STATE_FIPS
+    territory_county_states = {
+        int(c[:2]) for c in county_values if int(c[:2]) in OUTLYING_TERRITORY_STATE_FIPS
+    }
+    if not territory_states and not territory_county_states:
+        return None
+
+    all_states = state_values | {int(c[:2]) for c in county_values}
+    if len(all_states) > 1:
+        raise GeographyConflictError(
+            f"Conflicting geographic constraints: {dict(raw_constraints)}."
+        )
+    if len(county_values) > 1:
+        raise GeographyConflictError(
+            f"Conflicting county constraints: {dict(raw_constraints)}."
+        )
+    for cf in county_values:
+        if cf not in OUTLYING_TERRITORY_COUNTY_FIPS:
+            raise GeographyConflictError(
+                f"Unknown territory county_fips={cf!r} in {dict(raw_constraints)}."
+            )
+    state_fips = next(iter(all_states))
+    county_fips = next(iter(county_values), "")
+    return ResolvedGeography(
+        country="us",
+        anchor_name="block_geoid",
+        anchor="",
+        attributes={
+            "block_geoid": "",
+            "state_fips": state_fips,
+            "state_code": STATE_FIPS_TO_CODE[state_fips],
+            "county_fips": county_fips,
+        },
+        is_passthrough=True,
+    )
+
+
+def _materialize_us_row(
+    spine: GeographySpine, idx: int, block_str: str
+) -> dict[str, Any]:
+    sf = int(block_str[:2])
+    cf = block_str[:5]
+    place_int = spine.get_value_at(idx, "place_fips")
+    cbsa_int = spine.get_value_at(idx, "cbsa_code")
+    zcta_int = spine.get_value_at(idx, "zcta")
+    cd_int = spine.get_value_at(idx, "congressional_district_geoid")
+    puma_int = spine.get_value_at(idx, "puma")
+    sd_int = spine.get_value_at(idx, "school_district")
+    zcta_str = _format_int_str(zcta_int, 5)
+    return {
+        "block_geoid": block_str,
+        "state_fips": sf,
+        "state_code": STATE_FIPS_TO_CODE[sf],
+        "county_fips": cf,
+        "tract_geoid": block_str[:11],
+        "place_fips": _format_int_str(place_int, 5),
+        "cbsa_code": _format_int_str(cbsa_int, 5),
+        "zcta": zcta_str,
+        "zip_code": zcta_str,
+        "three_digit_zip_code": zcta_str[:3] if zcta_str else "",
+        "congressional_district_geoid": cd_int,
+        "sldu": spine.get_value_at(idx, "sldu"),
+        "sldl": spine.get_value_at(idx, "sldl"),
+        "puma": _format_int_str(puma_int % 100_000, 5) if puma_int > 0 else "",
+        "puma_geoid": _format_int_str(puma_int, 7),
+        "school_district": _format_int_str(sd_int, 7),
+        "in_nyc": sf == 36 and place_int == 51000,
+        "in_yonkers": sf == 36 and place_int == 84000,
+        "in_wilmington": sf == 10 and place_int == 77580,
+    }
+
+
+def _single_row_matches_us(spine: GeographySpine, idx: int, key: str, val: Any) -> bool:
+    if key == "county_fips":
+        return spine.row_matches(idx, "county_fips", int(val))
+    if key.startswith("place_flag:"):
+        sf, pf = PLACE_FLAG_CONDITIONS[key.split(":", 1)[1]]
+        actual = spine.row_matches(idx, "state_fips", sf) and spine.row_matches(
+            idx, "place_fips", pf
+        )
+        return actual is bool(val)
+    if key.startswith("county_flag:"):
+        cf = COUNTY_FLAG_CONDITIONS[key.split(":", 1)[1]]
+        return spine.row_matches(idx, "county_fips", cf) is bool(val)
+    if key.startswith("state_flag:"):
+        sf = STATE_FLAG_CONDITIONS[key.split(":", 1)[1]]
+        return spine.row_matches(idx, "state_fips", sf) is bool(val)
+    return spine.row_matches(idx, key, val)
+
+
+def _predicate_for_us(key: str, val: Any) -> Callable[[GeographySpine], np.ndarray]:
+    if key == "county_fips":
+        cf_int = int(val)
+        return lambda s: s.column_mask("county_fips", cf_int)
+    if key.startswith("place_flag:"):
+        sf, pf = PLACE_FLAG_CONDITIONS[key.split(":", 1)[1]]
+        flag_val = bool(val)
+        return lambda s: (
+            (s.column_mask("state_fips", sf) & s.column_mask("place_fips", pf))
+            if flag_val
+            else ~(s.column_mask("state_fips", sf) & s.column_mask("place_fips", pf))
+        )
+    if key.startswith("county_flag:"):
+        cf_int = COUNTY_FLAG_CONDITIONS[key.split(":", 1)[1]]
+        flag_val = bool(val)
+        return lambda s: (
+            s.column_mask("county_fips", cf_int)
+            if flag_val
+            else ~s.column_mask("county_fips", cf_int)
+        )
+    if key.startswith("state_flag:"):
+        sf = STATE_FLAG_CONDITIONS[key.split(":", 1)[1]]
+        flag_val = bool(val)
+        return lambda s: (
+            s.column_mask("state_fips", sf)
+            if flag_val
+            else ~s.column_mask("state_fips", sf)
+        )
+    return lambda s: s.column_mask(key, val)
+
+
+@lru_cache(maxsize=8192)
+def _resolve_us_canonical_cached(
+    canonical: tuple[tuple[str, Any], ...],
+    spine_path: str | None,
+) -> tuple[int, str]:
+    spine = load_us_spine(spine_path)
+
+    block_vals = [v for k, v in canonical if k == "block_geoid"]
+    if block_vals:
+        if len(set(block_vals)) > 1:
+            raise GeographyConflictError(
+                f"Conflicting block_geoid values: {sorted(set(block_vals))}."
+            )
+        block_str = block_vals[0]
+        idx = spine.find_anchor_index(block_str)
+        if idx is None:
+            raise GeographyConflictError(
+                f"Unknown 2020 Census block_geoid={block_str}."
+            )
+        for key, val in canonical:
+            if key == "block_geoid":
+                continue
+            if not _single_row_matches_us(spine, idx, key, val):
+                raise GeographyConflictError(
+                    f"block_geoid={block_str} conflicts with {key}={val!r}."
+                )
+        return idx, block_str
+
+    predicates = [_predicate_for_us(k, v) for k, v in canonical]
+    formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
+    return spine.resolve_mask(predicates, error_context=f"[{formatted}]")
+
+
+class USGeographyResolver:
+    """US 2020 Census block resolver over ``us_block_spine_2020.npz``."""
+
+    country = "us"
+    anchor_name = "block_geoid"
+    constraint_variables = US_CONSTRAINT_VARIABLES
+    derived_variables = US_DERIVED_VARIABLES
+
+    def __init__(
+        self,
+        *,
+        spine_path: str | Path | None = None,
+        county_resolver: Callable[[str, Any], str | None] | None = None,
+    ) -> None:
+        self._spine_path = str(spine_path) if spine_path is not None else None
+        self._county_resolver = county_resolver
+
+    def load_spine(self) -> GeographySpine:
+        return load_us_spine(self._spine_path)
+
+    def default_anchor(self) -> str:
+        """Default populated CA block (consistent with California default state)."""
+        return self.resolve({"state_fips": 6}).anchor
+
+    def first_county_fips_for_state(self, state_fips: int) -> str:
+        """Return the 5-digit county FIPS of the first populated block in ``state_fips``."""
+        if state_fips in OUTLYING_TERRITORY_STATE_FIPS:
+            return ""
+        return self.resolve({"state_fips": state_fips}).attributes["county_fips"]
+
+    def resolve(
+        self,
+        constraints: Mapping[str, Any],
+        *,
+        county_resolver: Callable[[str, Any], str | None] | None = None,
+    ) -> ResolvedGeography:
+        """Resolve any compatible subset of US geographic inputs to one block."""
+        effective_county_resolver = county_resolver or self._county_resolver
+        canonical = _normalize_us_constraints(
+            constraints, county_resolver=effective_county_resolver
+        )
+        if not canonical:
+            idx, block_str = _resolve_us_canonical_cached(
+                (("state_fips", 6),), self._spine_path
+            )
+            spine = self.load_spine()
+            return ResolvedGeography(
+                country="us",
+                anchor_name="block_geoid",
+                anchor=block_str,
+                attributes=_materialize_us_row(spine, idx, block_str),
+            )
+
+        territory = _resolve_outlying_territory(canonical, constraints)
+        if territory is not None:
+            return territory
+
+        try:
+            idx, block_str = _resolve_us_canonical_cached(canonical, self._spine_path)
+        except GeographyConflictError as exc:
+            raise GeographyConflictError(
+                f"Incompatible or unknown geographic inputs {dict(constraints)}: {exc}"
+            ) from exc
+
+        spine = self.load_spine()
+        return ResolvedGeography(
+            country="us",
+            anchor_name="block_geoid",
+            anchor=block_str,
+            attributes=_materialize_us_row(spine, idx, block_str),
+        )
+
+    def lookup(self, block_geoids: Sequence[Any] | np.ndarray) -> USBlockAttributes:
+        """Vectorized lookup of all crosswalk columns for an array of block GEOIDs."""
+        spine = self.load_spine()
+        indices = spine.find_anchor_indices(block_geoids)
+        matched = indices >= 0
+        return USBlockAttributes(
+            matched=matched,
+            place_fips=_format_int_array_str(
+                spine.lookup_column(indices, "place_fips"), matched=matched, width=5
+            ),
+            cbsa_code=_format_int_array_str(
+                spine.lookup_column(indices, "cbsa_code"), matched=matched, width=5
+            ),
+            zcta=_format_int_array_str(
+                spine.lookup_column(indices, "zcta"), matched=matched, width=5
+            ),
+            congressional_district_geoid=spine.lookup_column(
+                indices, "congressional_district_geoid", missing_int=0
+            ).astype(np.int64),
+            sldu=spine.lookup_column(indices, "sldu", missing_str=""),
+            sldl=spine.lookup_column(indices, "sldl", missing_str=""),
+            puma=_format_int_array_str(
+                spine.lookup_column(indices, "puma5"), matched=matched, width=5
+            ),
+            school_district=_format_int_array_str(
+                spine.lookup_column(indices, "school_district"),
+                matched=matched,
+                width=7,
+            ),
+        )

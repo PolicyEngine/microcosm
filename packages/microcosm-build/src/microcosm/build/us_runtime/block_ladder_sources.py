@@ -72,6 +72,7 @@ _PL_STATE_SUMMARY_LEVEL = "040"
 #: Census "assigned to no district" markers, by source convention.
 _CD_UNASSIGNED = "ZZ"
 _SLD_UNASSIGNED_MARKERS = frozenset({"ZZZ", "ZZ"})
+_SD_UNASSIGNED_MARKERS = frozenset({"99997", "99998", "99999", "ZZZZZ"})
 #: Non-voting delegate districts (DC) are the district-00 rung of the
 #: Microcosm at-large convention ``state_fips * 100 + 00``.
 _CD_DELEGATE = "98"
@@ -275,10 +276,171 @@ def parse_baf_county_subdivision_file(
     return result
 
 
-def parse_pl_geo_blocks(lines: Iterable[str], *, state_fips: str) -> dict[int, int]:
-    """Parse a P.L. 94-171 geo header into populated block geoid → POP100.
+def parse_baf_school_district_file(
+    lines: Iterable[str], *, label: str
+) -> dict[int, int]:
+    """Parse a BAF SDUNI/SDELM/SDSEC file into block geoid → 7-digit NCES LEAID.
 
-    Zero-population blocks are excluded — they cannot host households.
+    Header is ``BLOCKID|DISTRICT`` where ``DISTRICT`` is a 5-digit state-local
+    school district code (combined with the block's 2-digit state FIPS to form
+    the 7-digit ``SSDDDDD`` NCES/Census LEAID). Blank or Census unassigned
+    markers (``99997``/``99998``/``99999``/``ZZZZZ``) map to ``0``.
+    """
+
+    iterator = iter(lines)
+    header = _required_header(iterator, source=label)
+    if [part.strip().upper() for part in header.split("|")] != [
+        "BLOCKID",
+        "DISTRICT",
+    ]:
+        raise ValueError(f"{label} header must be 'BLOCKID|DISTRICT', got {header!r}.")
+    result: dict[int, int] = {}
+    for line_number, line in enumerate(iterator, start=2):
+        stripped = line.rstrip("\n")
+        if not stripped.strip():
+            continue
+        parts = stripped.split("|")
+        if len(parts) != 2:
+            raise ValueError(
+                f"{label} line {line_number} must have two fields, got {stripped!r}."
+            )
+        block_raw = parts[0].strip()
+        block = _block_geoid(block_raw, source=f"{label} line {line_number}")
+        district_raw = parts[1].strip()
+        if not district_raw or district_raw in _SD_UNASSIGNED_MARKERS:
+            result[block] = 0
+            continue
+        if not (district_raw.isdigit() and len(district_raw) == 5):
+            raise ValueError(
+                f"{label} line {line_number} has DISTRICT {district_raw!r}; "
+                "expected 5 digits, blank, or an unassigned marker."
+            )
+        state_fips = block // 10**13
+        result[block] = state_fips * 100_000 + int(district_raw)
+    return result
+
+
+def merge_school_district_layers(
+    sduni_by_block: Mapping[int, int],
+    sdelm_by_block: Mapping[int, int],
+    sdsec_by_block: Mapping[int, int],
+) -> dict[int, int]:
+    """Combine unified, elementary, and secondary BAF layers into one code.
+
+    Census assigns each block to either a unified school district (``SDUNI``)
+    or a split elementary/secondary pair (``SDELM``/``SDSEC``). Preference is
+    ``SDUNI`` → ``SDELM`` → ``SDSEC``; unassigned blocks map to ``0``.
+    """
+
+    merged: dict[int, int] = {}
+    for layer in (sdsec_by_block, sdelm_by_block, sduni_by_block):
+        for block, code in layer.items():
+            if code > 0:
+                merged[block] = code
+            elif block not in merged:
+                merged[block] = 0
+    return merged
+
+
+def parse_zcta_block_relationship(
+    lines: Iterable[str],
+    *,
+    allowed_state_fips: Iterable[str] | None = None,
+) -> dict[int, int]:
+    """Parse Census 2020 ZCTA5-to-TABBLOCK20 relationship file into block → ZCTA.
+
+    Reads ``tab20_zcta520_tabblock20_natl.txt`` (pipe-delimited, optional UTF-8
+    BOM) streaming line by line. Unassigned blocks (blank ``GEOID_ZCTA5_20``)
+    are omitted (default ``0``). If a block ever appears on multiple rows, the
+    row with the largest ``AREALAND_PART`` (then ``AREAWATER_PART``, then lowest
+    ZCTA) wins deterministically.
+    """
+
+    allowed = (
+        frozenset(int(fips) for fips in allowed_state_fips)
+        if allowed_state_fips is not None
+        else None
+    )
+    iterator = iter(lines)
+    header_raw = _required_header(iterator, source="ZCTA520-TABBLOCK20 relationship")
+    header = [part.strip().lstrip("\ufeff").upper() for part in header_raw.split("|")]
+    if "GEOID_ZCTA5_20" not in header or "GEOID_TABBLOCK_20" not in header:
+        raise ValueError(
+            "ZCTA520-TABBLOCK20 relationship header must contain "
+            f"'GEOID_ZCTA5_20' and 'GEOID_TABBLOCK_20', got {header_raw!r}."
+        )
+    zcta_idx = header.index("GEOID_ZCTA5_20")
+    block_idx = header.index("GEOID_TABBLOCK_20")
+    land_idx = header.index("AREALAND_PART") if "AREALAND_PART" in header else None
+    water_idx = header.index("AREAWATER_PART") if "AREAWATER_PART" in header else None
+    min_fields = max(
+        idx for idx in (zcta_idx, block_idx, land_idx, water_idx) if idx is not None
+    )
+
+    result: dict[int, int] = {}
+    best_area: dict[int, tuple[int, int]] = {}
+    for line_number, line in enumerate(iterator, start=2):
+        stripped = line.rstrip("\r\n")
+        if not stripped:
+            continue
+        parts = stripped.split("|")
+        if len(parts) <= min_fields:
+            raise ValueError(
+                f"ZCTA520-TABBLOCK20 line {line_number} has too few fields: {stripped!r}."
+            )
+        zcta_raw = parts[zcta_idx].strip()
+        if not zcta_raw:
+            continue
+        block_raw = parts[block_idx].strip()
+        if not (block_raw.isdigit() and len(block_raw) == 15):
+            raise ValueError(
+                f"ZCTA520-TABBLOCK20 line {line_number}: invalid block {block_raw!r}."
+            )
+        block = int(block_raw)
+        if allowed is not None and (block // 10**13) not in allowed:
+            continue
+        if not (zcta_raw.isdigit() and len(zcta_raw) == 5):
+            raise ValueError(
+                f"ZCTA520-TABBLOCK20 line {line_number}: invalid ZCTA {zcta_raw!r}."
+            )
+        zcta_int = int(zcta_raw)
+        if block not in result:
+            result[block] = zcta_int
+            if land_idx is not None:
+                land = int(parts[land_idx].strip() or "0")
+                water = (
+                    int(parts[water_idx].strip() or "0") if water_idx is not None else 0
+                )
+                best_area[block] = (land, water)
+        else:
+            if land_idx is not None:
+                land = int(parts[land_idx].strip() or "0")
+                water = (
+                    int(parts[water_idx].strip() or "0") if water_idx is not None else 0
+                )
+                prev = best_area[block]
+                if (land, water) > prev or (
+                    (land, water) == prev and zcta_int < result[block]
+                ):
+                    result[block] = zcta_int
+                    best_area[block] = (land, water)
+            elif zcta_int < result[block]:
+                result[block] = zcta_int
+    return result
+
+
+def parse_pl_geo_blocks(
+    lines: Iterable[str],
+    *,
+    state_fips: str,
+    include_zero_population: bool = False,
+) -> dict[int, int]:
+    """Parse a P.L. 94-171 geo header into block geoid → POP100.
+
+    By default zero-population blocks are excluded — they cannot host
+    households. Set ``include_zero_population=True`` to retain all 2020
+    tabulation blocks (e.g. when exporting the compact block spine for exact
+    lookup of post-2020 newly populated blocks).
     The per-state population is validated against the state's own
     summary-level 040 row, so a field-position drift in the fixed layout
     fails loudly instead of shipping nonsense weights.
@@ -312,7 +474,7 @@ def parse_pl_geo_blocks(lines: Iterable[str], *, state_fips: str) -> dict[int, i
             if block in blocks:
                 raise ValueError(f"P.L. 94-171 geo file repeats block {geocode}.")
             population = int(fields[_PL_GEO_POP100_FIELD])
-            if population > 0:
+            if include_zero_population or population > 0:
                 blocks[block] = population
     if state_population is None:
         raise ValueError(
@@ -576,6 +738,8 @@ def assemble_us_block_ladder(
     metadata: Mapping[str, Any],
     cbsa_county_by_block: Mapping[int, str] | None = None,
     tract_to_puma: Mapping[int, int] | None = None,
+    zcta_by_block: Mapping[int, int] | None = None,
+    school_district_by_block: Mapping[int, int] | None = None,
 ) -> dict[str, np.ndarray]:
     """Join the parsed sources into the ladder artifact's NPZ payload.
 
@@ -667,7 +831,136 @@ def assemble_us_block_ladder(
             [tract_to_puma[block // 10**4] for block in blocks.tolist()],
             dtype=np.int64,
         )
+    if zcta_by_block is not None:
+        payload["zcta"] = np.asarray(
+            [zcta_by_block.get(block, 0) for block in blocks.tolist()],
+            dtype=np.int32,
+        )
+    if school_district_by_block is not None:
+        payload["school_district"] = np.asarray(
+            [school_district_by_block.get(block, 0) for block in blocks.tolist()],
+            dtype=np.int32,
+        )
     return payload
+
+
+def collapse_block_ladder_to_spine(
+    *,
+    block_geoid: np.ndarray,
+    population: np.ndarray,
+    congressional_district_geoid: np.ndarray,
+    sldu: np.ndarray,
+    sldl: np.ndarray,
+    place_fips: np.ndarray,
+    cbsa_code: np.ndarray,
+    zcta: np.ndarray,
+    puma: np.ndarray,
+    school_district: np.ndarray,
+    metadata: Mapping[str, Any],
+) -> dict[str, np.ndarray]:
+    """Collapse sorted 2020 blocks into a compact RLE interval spine.
+
+    Consecutive blocks (in ascending ``block_geoid`` order) that share the
+    exact same ``(tract_geoid, cd, sldu, sldl, place_fips, cbsa_code, zcta,
+    puma, school_district)`` collapse into one interval row recording:
+    - ``start_block_deltas`` (``int64`` first block + delta-encoded starts)
+    - ``block_span`` (``int32``: ``end_block - start_block``)
+    - ``first_populated_offset`` (``int32``: ``first_populated_block -
+      start_block``, or ``-1`` if no block in the run has ``population > 0``)
+    - the shared attribute arrays (with ``sldu``/``sldl`` dictionary-encoded).
+
+    Because runs only merge blocks within the same tract with identical
+    attributes, the spine simultaneously supports:
+    1. Exact coarse-input set-intersection + ``min(populated block_geoid)``
+       (identical to scanning every populated block individually).
+    2. Exact O(log N) ``block_geoid`` -> derived attributes lookup for every
+       block in the input.
+    """
+
+    blocks = np.asarray(block_geoid, dtype=np.int64)
+    n = len(blocks)
+    if n == 0:
+        raise ValueError("Cannot collapse an empty block ladder.")
+    if n > 1 and (np.diff(blocks) <= 0).any():
+        raise ValueError("block_geoid must be strictly ascending before collapsing.")
+
+    pop = np.asarray(population, dtype=np.int64)
+    cd = np.asarray(congressional_district_geoid, dtype=np.int16)
+    sldu_arr = np.asarray(sldu, dtype="U3")
+    sldl_arr = np.asarray(sldl, dtype="U3")
+    place = np.asarray(place_fips, dtype=np.int32)
+    cbsa = np.asarray(cbsa_code, dtype=np.int32)
+    zcta_arr = np.asarray(zcta, dtype=np.int32)
+    puma_arr = np.asarray(puma, dtype=np.int32)
+    sd_arr = np.asarray(school_district, dtype=np.int32)
+    tract = blocks // 10_000
+
+    # Dictionary-encode SLDU/SLDL so every attribute column is integer-typed.
+    sld_vocab, inv = np.unique(
+        np.concatenate([sldu_arr, sldl_arr]), return_inverse=True
+    )
+    sldu_id = inv[:n].astype(np.int16)
+    sldl_id = inv[n:].astype(np.int16)
+
+    if n == 1:
+        starts = np.array([0], dtype=np.int64)
+    else:
+        changed = (
+            (tract[1:] != tract[:-1])
+            | (cd[1:] != cd[:-1])
+            | (sldu_id[1:] != sldu_id[:-1])
+            | (sldl_id[1:] != sldl_id[:-1])
+            | (place[1:] != place[:-1])
+            | (cbsa[1:] != cbsa[:-1])
+            | (zcta_arr[1:] != zcta_arr[:-1])
+            | (puma_arr[1:] != puma_arr[:-1])
+            | (sd_arr[1:] != sd_arr[:-1])
+        )
+        starts = np.empty(int(changed.sum()) + 1, dtype=np.int64)
+        starts[0] = 0
+        starts[1:] = np.flatnonzero(changed) + 1
+
+    ends = np.empty_like(starts)
+    ends[:-1] = starts[1:] - 1
+    ends[-1] = n - 1
+
+    start_blocks = blocks[starts]
+    end_blocks = blocks[ends]
+    block_span = (end_blocks - start_blocks).astype(np.int32)
+
+    # First populated block within each run (vectorized via segmented minimum).
+    pop_mask = pop > 0
+    # Index of next populated block at or after each position, or n if none.
+    pos = np.arange(n, dtype=np.int64)
+    pop_idx = np.where(pop_mask, pos, n)
+    next_pop = np.minimum.accumulate(pop_idx[::-1])[::-1]
+    first_pop_pos = next_pop[starts]
+    has_pop = first_pop_pos <= ends
+    first_pop_offset = np.full(len(starts), -1, dtype=np.int32)
+    first_pop_offset[has_pop] = (
+        blocks[first_pop_pos[has_pop]] - start_blocks[has_pop]
+    ).astype(np.int32)
+
+    start_deltas = np.empty_like(start_blocks)
+    start_deltas[0] = start_blocks[0]
+    if len(start_blocks) > 1:
+        start_deltas[1:] = np.diff(start_blocks)
+
+    return {
+        "start_block_deltas": start_deltas,
+        "block_span": block_span,
+        "first_populated_offset": first_pop_offset,
+        "congressional_district_geoid": cd[starts],
+        "sldu_id": sldu_id[starts],
+        "sldl_id": sldl_id[starts],
+        "sld_vocab": sld_vocab,
+        "place_fips": place[starts],
+        "cbsa_code": cbsa[starts],
+        "zcta": zcta_arr[starts],
+        "puma": puma_arr[starts],
+        "school_district": sd_arr[starts],
+        "metadata_json": np.asarray(json.dumps(dict(metadata), sort_keys=True)),
+    }
 
 
 def _cbsa_county_equivalents(
@@ -755,13 +1048,17 @@ __all__ = [
     "US_STATES",
     "assemble_us_block_ladder",
     "cbsa_delineated_states",
+    "collapse_block_ladder_to_spine",
     "ct_planning_region_by_block",
+    "merge_school_district_layers",
     "parse_baf_county_subdivision_file",
     "parse_baf_district_file",
     "parse_baf_place_file",
+    "parse_baf_school_district_file",
     "parse_cbsa_delineations",
     "parse_ct_planning_region_crosswalk",
     "parse_national_cd_bef",
     "parse_pl_geo_blocks",
+    "parse_zcta_block_relationship",
     "us_block_ladder_cbsa_coverage_failures",
 ]
