@@ -437,11 +437,9 @@ come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
 `sources.yaml` pins. Its `dense-spine` command builds only the dense line's
 15-clone spine, with its memory profile, and prints the upload that hands the
 spine to a dense build elsewhere.
-It hands the signing key, which must be registered in
-`microcosm.data.gate_signing_keys`, only to the steps that sign or verify, and
-its `--publish` publishes the build through the emitter
-(`microcosm-publish-release-build`) without making it current. It does not
-complete a cut today: the national step refuses until the degenerate-surface
+It needs no signing key, and its `--publish` publishes the build through the
+emitter (`microcosm-publish-release-build`) without making it current. It does
+not complete a cut today: the national step refuses until the degenerate-surface
 register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A
 UK rowwise run's **staged** bundle

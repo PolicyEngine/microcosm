@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 32815
+EXPECTED_AUTHORED_FIELD_COUNT = 32826
 EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18187
-EXPECTED_CONFIGURATION_FIELD_COUNT = 51002
+EXPECTED_CONFIGURATION_FIELD_COUNT = 51013
 
 
 class FieldUsageError(AssertionError):
@@ -417,8 +417,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "e1dd7dc5123ab0f39d08ea4939d98dd09a6fdb8e7449a7ca3125fb1ddbd5b4e9",
     ),
     "imputation_producer_graph": (
-        24486,
-        "3eaf79ed1ef14337fa2b585a532d10dfb68dae9a07d9fc9d91b6456633d0e90e",
+        24502,
+        "3178a0146c1979e8bc76c4c43e046b743fe9b8dea37382d698473e33be18f18d",
     ),
     "imputation_transfer_execution": (
         110,
@@ -481,8 +481,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
     "source_stages": (
-        1928,
-        "1e500b4878658917e7a3147ed5e6870c144a106cbdcce6d35c57a27dbce37ece",
+        1923,
+        "96f05253aa9472a1c868acd5b71307847f2a461430c4c91a1a6ca4107b088ed6",
     ),
     "spine_assembly_household_mass_shares": (
         2,

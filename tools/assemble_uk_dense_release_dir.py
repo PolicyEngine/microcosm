@@ -3,7 +3,7 @@
 Mirrors ``assemble_uk_release_dir.py`` for the ``microcosm-uk-2024-25-dense``
 release: verify the complete hash join over a finished
 ``--release-candidate`` run of ``build_uk_rowwise_candidate.py`` (its
-manifest, its signed ``local_gate_report`` and ``full_gate_report`` outputs
+manifest, its ``local_gate_report`` and ``full_gate_report`` outputs
 and its diagnostics, plus the spine, ladder and Ledger artifact it stood
 on), run the release-candidate
 pre-flight, stage the bundle under the non-default local-area role with UK
@@ -581,7 +581,7 @@ def _area_support_block(solve: Mapping[str, object]) -> dict[str, object]:
 
     The support gate blocks release, so an area of a released file sits below
     a floor only under a reviewed exclusion the gate stood on, and those
-    entries name the areas. Their support figures are in the signed gate
+    entries name the areas. Their support figures are in the local gate
     report's reviewed exclusions (María's ruling of 2026-10-26 dropped their
     withholding, microcosm#1301).
     """
@@ -934,7 +934,7 @@ def _stage_and_finalize(
             ),
             # The names the manifest's reviewed_exclusion limitations restate
             # (microcosm#1301); the contract checks the local target-fit names
-            # against the signed report.
+            # against the local report.
             "reviewed_exclusions": _signed_exclusion_names(full_report),
         },
         "holdout": _holdout_coverage(fit),

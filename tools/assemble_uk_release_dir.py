@@ -2,7 +2,7 @@
 
 This derivative packaging step closes the certification/build-record identity
 join, mints the calibration weight bundle, writes the two release manifests,
-copies the signed evidence byte-for-byte, and runs the build checks on the
+copies the certified evidence byte-for-byte, and runs the build checks on the
 finished release directory before printing its publication and promotion
 commands: a run whose progress uploads never reached the staging repository
 is refused unless ``--allow-missing-staging`` says to go on, the release
@@ -65,7 +65,7 @@ _RUNTIME_PACKAGES = (
     "microcosm-build",
     "microcosm-calibrate",
 )
-#: The signed evidence a national release ships beside its manifests, in
+#: The evidence a national release ships beside its manifests, in
 #: release-manifest order: the artifact key, the release-directory filename, and
 #: the name ``_assemble`` measures its digest under.
 _EVIDENCE = (
@@ -258,26 +258,26 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             "error: certification.shippable must be true before release assembly"
         )
 
-    # Release identity comes only from the signed diagnostics build block
+    # Release identity comes only from the certified diagnostics build block
     # (its bytes are pinned by certification.diagnostics_sha256). The
     # separately supplied build record is convenience input and must agree
-    # with the authenticated fields, never substitute for them.
+    # with the certified fields, never substitute for them.
     build_block = _mapping(diagnostics.get("build"), "diagnostics.build")
     attempt_id = build_block.get("build_id")
     if not isinstance(attempt_id, str) or not attempt_id:
         raise SystemExit("error: diagnostics.build.build_id must be a non-empty string")
     _require_equal(
-        "build_record.build_id vs signed diagnostics.build.build_id",
+        "build_record.build_id vs certified diagnostics.build.build_id",
         build_record.get("build_id"),
         attempt_id,
     )
-    signed_input_posture = _mapping(
+    certified_input_posture = _mapping(
         build_block.get("input_posture"), "diagnostics.build.input_posture"
     )
     _require_equal(
-        "spine H5 vs signed diagnostics.build.input_posture.sha256",
+        "spine H5 vs certified diagnostics.build.input_posture.sha256",
         measured["spine H5"],
-        signed_input_posture.get("sha256"),
+        certified_input_posture.get("sha256"),
     )
     spi_marker = _spi_public_use_tape_marker(build_block)
     runtime = _runtime_versions(build_block, dict(args.runtime_version))
@@ -447,9 +447,9 @@ def uk_national_release_manifests(
                 "n_specs": target_registry.get("n_specs"),
             },
         },
-        # Signed sources only: the certification's part statuses. The build
-        # record's gate summary is unsigned convenience input and deliberately
-        # does not reach the manifest.
+        # Certified sources only: the certification's part statuses. The
+        # build record's gate summary is uncertified convenience input and
+        # deliberately does not reach the manifest.
         "gates": {
             "spine": spine_part.get("statuses"),
             "calibration_seam": seam_part.get("statuses"),
@@ -731,9 +731,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 def _spi_public_use_tape_marker(
     build_block: Mapping[str, object],
 ) -> dict[str, object]:
-    """The SPI Public Use Tape marker, rederived from the signed stage list.
+    """The SPI Public Use Tape marker, rederived from the certified stage list.
 
-    The spine provenance in the signed diagnostics names the stages the spine
+    The spine provenance in the certified diagnostics names the stages the spine
     ran; the packaged spec says which of them read the tape. A provenance that
     also records a marker must agree with the rederived one (microcosm#1095).
     """
@@ -765,19 +765,22 @@ def _runtime_version(value: str) -> tuple[str, str]:
 def _runtime_versions(
     build_block: Mapping[str, object], overrides: dict[str, str]
 ) -> dict[str, str]:
-    """Runtime pins from the signed diagnostics build block, and only there.
+    """Runtime pins from the certified diagnostics build block, and only there.
 
     The seam captures the calibrating environment's versions at solve time
-    (``diagnostics.build.runtime``), signed with the diagnostics bytes. An
-    override may re-assert an authenticated value but never replace it: a
-    manifest pin that contradicts the signed provenance is an invented
-    environment, which is exactly what the release contract cannot detect.
+    (``diagnostics.build.runtime``), pinned with the diagnostics bytes by
+    ``certification.diagnostics_sha256``. An override may re-assert a
+    certified value but never replace it: a manifest pin that contradicts the
+    certified provenance is an invented environment, which is exactly what the
+    release contract cannot detect.
     """
 
-    signed_runtime = _mapping(build_block.get("runtime"), "diagnostics.build.runtime")
+    certified_runtime = _mapping(
+        build_block.get("runtime"), "diagnostics.build.runtime"
+    )
     runtime: dict[str, str] = {}
     for package in _RUNTIME_PACKAGES:
-        value = signed_runtime.get(package)
+        value = certified_runtime.get(package)
         if not isinstance(value, str) or not value or value == "unavailable":
             raise SystemExit(
                 f"error: diagnostics.build.runtime.{package!r} is missing or "
@@ -788,7 +791,7 @@ def _runtime_versions(
         if override is not None and override != value:
             raise SystemExit(
                 f"error: --runtime-version {package}={override} contradicts "
-                f"the signed provenance {value}"
+                f"the certified provenance {value}"
             )
         runtime[package] = value
     return runtime
