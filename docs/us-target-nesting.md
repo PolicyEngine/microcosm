@@ -194,6 +194,28 @@ step joins, and a part of the quantity would drop:
 - **The fill of one-seat states** matches a state total to the district rows
   of its quantity.
 
+Those steps read rows before a target exists, and the same rule holds for
+their rows, through one shared function (`one_row_per_cell` of
+`microcosm.build.ledger_cells`). A step that adds rows, or that keeps one of
+them, says which rows are one row for it: one quantity at one source place
+and period, from one source. Rows that give one value are copies of one row.
+They count one time, and the row of the smallest fact id stands for them.
+Rows that give different values refuse the compile
+(`LedgerRowConflictError`). The result is the same with and without a
+crosswalk, and with and without a published total of the file:
+
+- **The district crosswalk** reads the rows of one quantity at one source
+  district as one row before it adds them, and the translated fact names the
+  copies in its lineage. Before, it added each of them: a copy of a row
+  under a second fact id gave its current districts two times the value, and
+  a file with a published total takes no check of its district rows that
+  could see it.
+- **The latest-vintage selection** held to the rule already
+  (`ConflictingLatestFactsError` is a `LedgerRowConflictError`).
+- **A sum of a district file's rows** reads the rows of one district as one
+  row. Before, it refused a district with two rows, also when they gave one
+  value.
+
 On the pinned feed the rule finds no cell of two values. Table 1.2 gives the
 TY2023 national return count and adjusted gross income with the values of
 Table 1.1, so the Table 1.1 targets stay and the Table 1.2 copies stop
@@ -243,15 +265,18 @@ every concept that the district file's bound rows measure.
   not hide another source's gap. A state total never fills the seat where its
   own file gives the seat's row: that would be a second copy of the file's
   row. The state rows stay and bind at their own level. One file at
-  two tax years is one source: selection keeps its latest year. A sum must hold
-  each district one time, or the compile refuses. When
+  two tax years is one source: selection keeps its latest year. The rows of
+  one district are one row
+  ([above](#one-target-for-each-calibration-cell)): copies count one time,
+  and two values refuse the compile. A sum must hold each district of the
+  plan, or the compile refuses. When
   the compile translates the district facts onto the current plan, the check
   runs on both plans. Before the crosswalk, the rows hold each source district
-  of the crosswalk one time, the state-total proxies included, as the lineage
+  of the crosswalk, the state-total proxies included, as the lineage
   of each translated row records them. After it, they hold each district of
-  the current plan one time. The crosswalk adds every source row of one
-  district into one row, so a source row twice, or a missing one whose current
-  districts also take other source districts, cannot be seen after it. The
+  the current plan. The crosswalk adds the source rows of one current
+  district into one row, so a missing source row whose current
+  districts also take other source districts cannot be seen after it. The
   nesting then divides the Historic Table 2 state row among the district rows.
 - **Row 4 is retired.** It scaled the district rows to the district file's
   own state row, which is gone. Its completeness check is the members check

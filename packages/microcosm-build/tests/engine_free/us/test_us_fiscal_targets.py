@@ -2,9 +2,11 @@
 
 # ruff: noqa: F403, F405
 import dataclasses
-import itertools
 
-from microcosm.build.ledger_cells import LedgerCellConflictError
+from microcosm.build.ledger_cells import (
+    LedgerCellConflictError,
+    LedgerRowConflictError,
+)
 from microcosm.build.us_runtime import (
     congressional_district_vintage,
     source_vintage,
@@ -7203,7 +7205,8 @@ class _ToyRows:
     ``hi[i]`` holds the values of the rows of Hawaii seat ``_TOY_SEATS[i]``:
     none, one, or two (one source row twice, under two fact ids). ``dc`` is
     how the file gives the D.C. seat: ``"district"`` (a row at seat 98),
-    ``"state"`` (the state total), ``"both"`` or ``"none"``. ``us`` is the
+    ``"state"`` (the state total), ``"both"`` or ``"none"``. With
+    ``dc_twin`` each D.C. row has a copy under a second fact id. ``us`` is the
     file's own US row, or ``None``. ``bare`` says which rows leave
     ``income_range`` out of their dimensions, which the compile reads as
     ``all``: every row (``True``), none, or the rows that it names
@@ -7213,6 +7216,7 @@ class _ToyRows:
     hi: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
     dc: str = "none"
     dc_value: int = 1
+    dc_twin: bool = False
     us: int | None = None
     bare: bool | frozenset[str] = False
 
@@ -7225,8 +7229,7 @@ class _ToyRows:
 #: The rows that a toy file can hold, as ``_ToyRows.bare`` names them.
 _TOY_ROWS = (
     *(f"hi_{seat}{twin}" for seat in _TOY_SEATS for twin in ("", ".twin")),
-    "dc_98",
-    "dc_total",
+    *(f"{row}{twin}" for row in ("dc_98", "dc_total") for twin in ("", ".twin")),
     "us",
 )
 
@@ -7294,28 +7297,23 @@ def _toy_district_feed(entries, *, ht2_dc: bool) -> list[dict[str, object]]:
                 )
                 for copy, value in enumerate(values)
             ]
-        if rows.dc in ("district", "both"):
-            facts.append(
-                _toy_fact(
-                    entry,
-                    "dc_98",
-                    rows.dc_value,
-                    "congressional_district",
-                    "5001700US1198",
-                    bare=rows.leaves_out("dc_98"),
-                )
-            )
-        if rows.dc in ("state", "both"):
-            facts.append(
-                _toy_fact(
-                    entry,
-                    "dc_total",
-                    rows.dc_value,
-                    "state",
-                    "0400000US11",
-                    bare=rows.leaves_out("dc_total"),
-                )
-            )
+        for row, kinds, level, place in (
+            ("dc_98", ("district", "both"), "congressional_district", "5001700US1198"),
+            ("dc_total", ("state", "both"), "state", "0400000US11"),
+        ):
+            if rows.dc in kinds:
+                facts += [
+                    _toy_fact(
+                        entry,
+                        row,
+                        rows.dc_value,
+                        level,
+                        place,
+                        copy=copy,
+                        bare=rows.leaves_out(row + ".twin" * copy),
+                    )
+                    for copy in range(1 + rows.dc_twin)
+                ]
         if rows.us is not None:
             facts.append(
                 _toy_fact(
@@ -7352,22 +7350,26 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
     ``{(measure, district): (value, denominators)}``, with the denominator
     names that the kept target may carry. The rule, in the compile's order:
 
+    0. A file's rows of one seat at one tax year are one row. Rows that give
+       one value are copies and count one time; rows that give two values
+       refuse (``LedgerRowConflictError``). Each step that reads the rows
+       holds to it: the crosswalk, the selection, and a sum of the file's
+       district rows. So a copy of a row changes no target, and the rule
+       does not read ``_ToyRows.dc_twin``: the copy of a D.C. row (the seat
+       row, or the state total that fills the seat) is the same row.
     1. The crosswalk fills the D.C. seat for each source of district rows (a
        file at one tax year) that gives no row there: from each D.C. state
        total of a measure that the source gives district rows of, whichever
        file or table holds that total, but never from a file at a tax year
        that gives the D.C. seat row itself. It adds the rows of a quantity
-       that it sends to one current district.
-    2. Each source keeps the latest tax year of its row at each place. Two
-       rows of one place at that year refuse when they give two values
-       (``ConflictingLatestFactsError``) and are one row when they give one.
-       With a crosswalk the two rows of a seat are one sum by then.
+       that it sends to one current district, one row for each source seat.
+    2. Each source keeps the latest tax year of its row at each place.
     3. A file's row at a tax year is its share of the file's own total at
        that year, times the Table 1.4 control: the file's US row, or else
-       the sum of its district rows, which must hold each district one time,
-       and with a crosswalk each source district of the plan
-       (``IncompleteSoiDistrictFileError``). A row with no total does not
-       bind. A Historic Table 2 row is its share of the HT2 US row.
+       the sum of its district rows, which with a crosswalk must hold each
+       source district of the plan (``IncompleteSoiDistrictFileError``). A
+       row with no total does not bind. A Historic Table 2 row is its share
+       of the HT2 US row.
     4. One target for each cell, a measure at a place: targets of two values
        refuse (``LedgerCellConflictError``), and targets of one value are one
        target, one that the solve filters keep where there is one (a
@@ -7384,17 +7386,9 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
             shares.setdefault(row["source_geography_id"], []).append(
                 row["target_geography_id"]
             )
-    if shares is None:
-        # Step 2, before any total is read.
-        for file, measure in itertools.product(_TOY_FILES, _CG_MEASURES):
-            for index in range(len(_TOY_SEATS)):
-                years = [
-                    year
-                    for (f, year, m), rows in entries.items()
-                    if (f, m) == (file, measure) and rows.hi[index]
-                ]
-                if years and len({*entries[(file, max(years), measure)].hi[index]}) > 1:
-                    return fiscal_targets.ConflictingLatestFactsError
+    # Step 0, before any row is added, chosen or divided.
+    if any(len({*values}) > 1 for rows in entries.values() for values in rows.hi):
+        return LedgerRowConflictError
     with_seat = {
         (file, year)
         for (file, year, _), rows in entries.items()
@@ -7418,26 +7412,19 @@ def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
     rows_of: dict[tuple, dict[str, float]] = {}
     total_of: dict[tuple, tuple[float, str]] = {}
     for (file, year, measure), rows in entries.items():
-        # With a US row there is no roster check. With no crosswalk the two
-        # rows of a seat are then one row (step 2). With a crosswalk they
-        # would add, so that case is not drawn.
-        one_row = rows.us is not None
-        assert not one_row or shares is None or all(len(v) < 2 for v in rows.hi)
+        # The rows of a seat are one row (step 0).
         sources = [
             (f"5001700US15{seat}", value)
             for seat, values in zip(_TOY_SEATS, rows.hi, strict=True)
-            for value in (values[:1] if one_row else values)
+            for value in values[:1]
         ]
         if rows.dc in ("district", "both") or (
             rows.dc == "state" and measure in filled and (file, year) not in with_seat
         ):
             sources.append((_TOY_DC_SOURCE, rows.dc_value))
         ids = [source for source, _ in sources]
-        if rows.us is None and ids:
-            if len(set(ids)) < len(ids) or (
-                shares is not None and set(ids) != _TOY_PLAN
-            ):
-                return fiscal_targets.IncompleteSoiDistrictFileError
+        if rows.us is None and ids and shares is not None and set(ids) != _TOY_PLAN:
+            return fiscal_targets.IncompleteSoiDistrictFileError
         districts: dict[str, float] = {}
         for source, value in sources:
             seats = places(source)
@@ -7557,9 +7544,15 @@ _TOY_REVIEW_CASES = {
             (_F24, 2022, _R): _ToyRows(hi=((), (3,))),
         },
     },
-    "a source seat twice (round 1, C2)": {
+    "a source seat twice with one value is one row (round 1, C2)": {
         "entries": {
             (_F22, 2022, _R): _ToyRows(hi=((2, 2), (3,)), dc="district", dc_value=5)
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a source seat twice with two values (round 1, C2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2, 4), (3,)), dc="district", dc_value=5)
         },
         "crosswalk": "one_to_one",
     },
@@ -7672,40 +7665,90 @@ _TOY_REVIEW_CASES = {
             )
         },
     },
+    "a copy of a source seat under a published total (round 7, C8)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2, 2), (3,)),
+                dc="district",
+                dc_value=5,
+                us=10,
+                bare=frozenset({"hi_01.twin"}),
+            )
+        },
+        "crosswalk": "one_to_one",
+    },
+    "two values of a source seat under a published total (round 7)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2, 4), (3,)), dc="district", dc_value=5, us=10
+            )
+        },
+        "crosswalk": "even_split",
+    },
+    "a copy of the state total that fills the D.C. seat (round 7)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((1,), (3,)),
+                dc="state",
+                dc_value=4,
+                dc_twin=True,
+                us=10,
+                bare=frozenset({"dc_total.twin"}),
+            )
+        },
+        "crosswalk": "one_to_one",
+    },
+    "an older year with two values of a seat (round 7)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2, 4), (3,)), us=10),
+            (_F22, 2023, _R): _ToyRows(hi=((2,), (3,)), us=10),
+        },
+    },
 }
 
 
 def test_district_capital_gains_give_each_cell_one_target() -> None:
     """Property: one or two district files, at one or two tax years, with
-    either measure; each gives Hawaii's two seats none, one or two rows, the
-    D.C. seat as a district row, a state total, both or nothing, and a US row
-    or none; each row states ``income_range=all`` or leaves it out; Historic
-    Table 2 may give a D.C. state total. The compile runs with no crosswalk or with
-    one of two, read from a list or a one-shot iterator. It gives one target
-    for each measure and place, with the values, or the refusal, that
+    either measure; each gives Hawaii's two seats none, one or two rows (the
+    second row under another fact id: a copy, or another value), the D.C.
+    seat as a district row, a state total, both or nothing, each with or
+    without a copy, and a US row or none; each row states
+    ``income_range=all`` or leaves it out; Historic
+    Table 2 may give a D.C. state total. The compile runs with no crosswalk
+    or with one of two, read from a list or a one-shot iterator. It gives one
+    target for each measure and place, with the values, or the refusal, that
     ``_toy_district_outcome`` states, and the loss of the local release
-    takes the district targets of each share total. A seat is drawn twice
-    only for a file with no US row: a published total takes no roster check.
-    The examples are the cases of the reviews of microcosm#1791."""
+    takes the district targets of each share total. A copy of a row changes
+    no target, and two values of one row refuse, with or without a crosswalk
+    and with or without a published total. The examples are the cases of the
+    reviews of microcosm#1791."""
 
     pytest.importorskip("hypothesis")
     from hypothesis import example, given, settings
     from hypothesis import strategies as st
 
     values = st.integers(min_value=1, max_value=1_000)
+    # The rows of a seat: none, one, a row and its copy, or two values (less
+    # often, since two values refuse the compile).
+    seat = st.builds(
+        lambda kind, value, other: {
+            "none": (),
+            "one": (value,),
+            "copy": (value, value),
+            "two": (value, other),
+        }[kind],
+        st.sampled_from(("none", "one", "one", "copy", "copy", "two")),
+        values,
+        values,
+    )
     rows = st.builds(
         _ToyRows,
-        hi=st.tuples(*(st.lists(values, max_size=2).map(tuple) for _ in _TOY_SEATS)),
+        hi=st.tuples(*(seat for _ in _TOY_SEATS)),
         dc=st.sampled_from(("none", "district", "state", "both")),
         dc_value=values,
+        dc_twin=st.booleans(),
         us=st.none() | values,
         bare=st.booleans() | st.frozensets(st.sampled_from(_TOY_ROWS)),
-    ).map(
-        lambda drawn: (
-            drawn
-            if drawn.us is None
-            else dataclasses.replace(drawn, hi=tuple(seat[:1] for seat in drawn.hi))
-        )
     )
     keys = st.tuples(
         st.sampled_from(_TOY_FILES),

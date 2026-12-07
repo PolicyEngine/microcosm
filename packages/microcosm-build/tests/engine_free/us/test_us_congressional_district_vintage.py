@@ -3,13 +3,19 @@
 import json
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
+from microcosm.build.ledger_cells import LedgerRowConflictError
 from microcosm.build.us_runtime import (
     SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
     compile_us_fiscal_target_registry,
     congressional_district_distribution_from_ledger_facts,
     load_congressional_district_vintage_crosswalk,
     translate_congressional_district_facts_to_current_vintage,
+)
+from microcosm.build.us_runtime.congressional_district_vintage import (
+    congressional_district_vintage_sources,
 )
 from microcosm.build.us_runtime.fiscal_targets import US_FISCAL_TARGET_REFERENCES
 
@@ -80,6 +86,128 @@ def test_translate_cd_facts_conserves_values_and_records_lineage() -> None:
     assert by_geography["5001900US0602"]["lineage"]["source_record_id"].startswith(
         f"{SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID}.current_cd.0602."
     )
+
+
+_COPY_SOURCES = ("5001700US0601", "5001700US0602", "5001700US0653")
+_COPY_TARGETS = ("5001900US0601", "5001900US0602", "5001900US0603")
+#: The copies of a source row: for each, whether it leaves ``income_range`` out.
+_copies = st.lists(st.booleans(), max_size=2)
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    values=st.fixed_dictionaries(
+        {}, optional=dict.fromkeys(_COPY_SOURCES, st.integers(1, 1_000))
+    ).filter(bool),
+    weights=st.fixed_dictionaries(
+        {
+            source: st.lists(st.integers(0, 3), min_size=3, max_size=3).filter(any)
+            for source in _COPY_SOURCES
+        }
+    ),
+    copies=st.fixed_dictionaries(dict.fromkeys(_COPY_SOURCES, _copies)),
+    first_row_bare=st.booleans(),
+    data=st.data(),
+)
+# A copy of one source district that leaves income_range out, and a split
+# crosswalk (the seventh review of microcosm#1791).
+@example(
+    values={"5001700US0601": 2, "5001700US0602": 3},
+    weights=dict.fromkeys(_COPY_SOURCES, [1, 1, 0]),
+    copies={"5001700US0601": [True], "5001700US0602": [], "5001700US0653": []},
+    first_row_bare=False,
+    data=None,
+)
+def test_translation_counts_a_source_district_one_time(
+    values, weights, copies, first_row_bare, data
+) -> None:
+    """Property: up to three source districts with one row each, a crosswalk
+    that splits and merges them, and copies of any row under other fact ids,
+    each with ``income_range=all`` or without it, at any place in the feed.
+    The translation gives each current district the value that it gives
+    without the copies, the values add to the sum of the source rows, each
+    translated fact names each of its source districts one time and every
+    fact that gives one of them, and feed order changes nothing. A second row
+    of a source district with another value refuses the translation."""
+
+    crosswalk = [
+        {
+            "source_geography_id": source,
+            "target_geography_id": target,
+            "weight": float(weight),
+        }
+        for source in _COPY_SOURCES
+        for target, weight in zip(_COPY_TARGETS, weights[source], strict=True)
+        if weight
+    ]
+
+    def row(source: str, name: str, *, bare: bool, value: float | None = None):
+        fact = _soi_cd_fact(
+            "adjusted_gross_income",
+            float(values[source] if value is None else value),
+            geography_id=source,
+            source_row_id=f"{source[-4:]}{name}",
+        )
+        if bare:
+            del fact["dimensions"]["income_range"]
+        return fact
+
+    alone = [row(source, "", bare=first_row_bare) for source in values]
+    twins = [
+        row(source, f".copy{number}", bare=bare)
+        for source in values
+        for number, bare in enumerate(copies[source])
+    ]
+    feed = [*alone, *twins]
+    if data is not None:
+        feed = data.draw(st.permutations(feed))
+
+    def by_district(facts):
+        translated = translate_congressional_district_facts_to_current_vintage(
+            facts, crosswalk
+        )
+        districts = {fact["geography"]["id"]: fact for fact in translated}
+        assert len(districts) == len(translated)
+        return districts
+
+    expected = by_district(alone)
+    found = by_district(feed)
+    assert found.keys() == expected.keys()
+    for district, fact in found.items():
+        assert fact["value"] == pytest.approx(expected[district]["value"])
+        sources = congressional_district_vintage_sources(fact)
+        assert sorted(sources) == sorted(
+            source
+            for source in values
+            if weights[source][_COPY_TARGETS.index(district)]
+        )
+        assert set(fact["lineage"]["source_record_ids"]) == {
+            given["lineage"]["source_record_id"]
+            for given in feed
+            if given["geography"]["id"] in sources
+        }
+    assert sum(fact["value"] for fact in found.values()) == pytest.approx(
+        sum(values.values())
+    )
+    reversed_feed = by_district(feed[::-1])
+    assert {
+        district: (fact["source_record_id"], fact["value"])
+        for district, fact in reversed_feed.items()
+    } == {
+        district: (fact["source_record_id"], pytest.approx(fact["value"]))
+        for district, fact in found.items()
+    }
+
+    source = next(iter(values))
+    other_value = row(
+        source, ".other", bare=not first_row_bare, value=values[source] + 1
+    )
+    with pytest.raises(
+        LedgerRowConflictError, match="congressional district crosswalk"
+    ):
+        translate_congressional_district_facts_to_current_vintage(
+            [*feed, other_value], crosswalk
+        )
 
 
 def test_translate_cd_facts_requires_crosswalk_for_old_vintage_rows() -> None:

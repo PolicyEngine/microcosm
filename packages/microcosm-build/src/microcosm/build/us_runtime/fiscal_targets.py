@@ -12,7 +12,6 @@ from __future__ import annotations
 import enum
 import json
 import math
-from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
@@ -22,6 +21,8 @@ from typing import Any, Literal, assert_never
 from microcosm.build.cross_grain import cross_grain_metadata
 from microcosm.build.gates import TargetCoverageRequirement
 from microcosm.build.ledger_cells import (
+    LedgerRowConflictError,
+    one_row_per_cell,
     one_target_per_ledger_cell,
     restricting,
     values_agree,
@@ -2229,7 +2230,7 @@ class AmbiguousSoiCapitalGainsShareTotalError(ValueError):
 
 
 class IncompleteSoiDistrictFileError(ValueError):
-    """A district file's rows of a quantity do not hold each district one time."""
+    """A district file's rows of a quantity do not hold each district of the plan."""
 
 
 def _soi_capital_gains_share_scope(record_set_id: str) -> str | None:
@@ -2335,7 +2336,8 @@ class _SoiDistrictRow:
     ``sources`` holds the source districts that the crosswalk added into the
     row, one entry for each source row
     (:func:`congressional_district_vintage_sources`). It is empty when the
-    row did not come through the crosswalk.
+    row did not come through the crosswalk. Copies of a row are one row
+    (:func:`_soi_capital_gains_district_rows`).
     """
 
     district: str
@@ -2351,10 +2353,11 @@ def _soi_capital_gains_share_denominators(
     """The share denominators of the capital-gains pass: published, then summed.
 
     A district file's sum is built only for a quantity where the file has no
-    national row of its own, and only from that file's rows. The sum must
-    hold each district one time, or the compile refuses: a district counted
-    twice, or a missing one, would give every share of the file a wrong
-    denominator (:func:`_require_soi_district_file_roster`).
+    national row of its own, and only from that file's rows. The rows hold
+    each district one time (:func:`_soi_capital_gains_district_rows`), and
+    the sum must hold each district of the plan, or the compile refuses: a
+    missing district would give every share of the file a wrong denominator
+    (:func:`_require_soi_district_file_roster`).
     """
 
     published = _soi_capital_gains_share_national_totals(facts)
@@ -2381,32 +2384,27 @@ def _require_soi_district_file_roster(
     rows: Sequence[_SoiDistrictRow],
     district_plans: CongressionalDistrictPlans | None,
 ) -> None:
-    """Refuse district rows that do not hold each district one time.
+    """Refuse district rows that do not hold each district of the plan.
 
-    With ``district_plans`` (when the compile put the district facts on the
-    current plan), the check runs on both plans. First the source rows, as
-    the lineage of the translated rows records them, the state-total proxies
-    included: each source district of the crosswalk one time. The crosswalk
-    adds every source row of one district into one translated row, so a
-    source row twice, or a missing one whose current districts take other
-    source districts too, cannot be seen after it. Then the translated rows:
-    each district of the current plan one time. Without the plans, each
-    district one time.
+    The rows hold each district one time, and each translated row names each
+    of its source districts one time: the crosswalk and
+    :func:`_soi_capital_gains_district_rows` read the copies of a row as one
+    row and refuse two values of one. So the check is of the districts that
+    are there. With ``district_plans`` (when the compile put the district
+    facts on the current plan), it runs on both plans. First the source
+    rows, as the lineage of the translated rows records them, the
+    state-total proxies included: each source district of the crosswalk. The
+    crosswalk adds every source row of one district into one translated row,
+    so a missing source row whose current districts take other source
+    districts too cannot be seen after it. Then the translated rows: each
+    district of the current plan. Without the plans there is no roster to
+    hold the rows to.
     """
 
+    if district_plans is None:
+        return
     translated = [row for row in rows if row.sources]
-    if district_plans is not None and translated:
-        for row in translated:
-            twice = sorted(
-                source for source, count in Counter(row.sources).items() if count > 1
-            )
-            if twice:
-                raise IncompleteSoiDistrictFileError(
-                    f"District file {record_set} gives source district {twice[0]} "
-                    f"two rows of {quantity}, and the crosswalk adds both into "
-                    f"{row.district}; a sum of the file's district rows counts each "
-                    "district one time."
-                )
+    if translated:
         _require_soi_district_plan(
             record_set,
             quantity,
@@ -2414,25 +2412,13 @@ def _require_soi_district_file_roster(
             district_plans.source,
             plan_name="source districts of the crosswalk",
         )
-    twice = sorted(
-        district
-        for district, count in Counter(row.district for row in rows).items()
-        if count > 1
+    _require_soi_district_plan(
+        record_set,
+        quantity,
+        {row.district for row in rows},
+        district_plans.current,
+        plan_name="districts of the current plan",
     )
-    if twice:
-        raise IncompleteSoiDistrictFileError(
-            f"District file {record_set} gives district {twice[0]} two rows of "
-            f"{quantity}; a sum of the file's district rows counts each district "
-            "one time."
-        )
-    if district_plans is not None:
-        _require_soi_district_plan(
-            record_set,
-            quantity,
-            {row.district for row in rows},
-            district_plans.current,
-            plan_name="districts of the current plan",
-        )
 
 
 def _require_soi_district_plan(
@@ -2509,9 +2495,19 @@ def _soi_capital_gains_district_rows(
     file is the record set id without its period (the file's share scope).
     Only full-AGI-range rows of the ``congressional_district`` share family
     count.
+
+    Each district is there one time, as at the crosswalk
+    (:func:`microcosm.build.ledger_cells.one_row_per_cell`): the rows of one
+    district that give one value are copies and are one row, with the source
+    districts of each of them, and rows that give different values refuse
+    the compile. A sum of the rows then counts no district two times.
+
+    Raises:
+        LedgerRowConflictError: If the rows of a file's quantity at one
+            district give different values.
     """
 
-    rows: dict[tuple[str, str, str, str, str], list[_SoiDistrictRow]] = {}
+    read: dict[tuple[str, str, str, str, str], list[tuple[str, _SoiDistrictRow]]] = {}
     for fact in facts:
         if _source_name(fact) != "irs_soi" or _geography_level(fact) != (
             "congressional_district"
@@ -2536,13 +2532,35 @@ def _soi_capital_gains_district_rows(
             _soi_return_universe_from_fact(fact),
             str(_period_value(fact)),
         )
-        rows.setdefault(key, []).append(
-            _SoiDistrictRow(
-                district=_str_at(fact, "geography", "id"),
-                value=_numeric_value(fact),
-                sources=congressional_district_vintage_sources(fact),
+        read.setdefault(key, []).append(
+            (
+                _source_record_id(fact),
+                _SoiDistrictRow(
+                    district=_str_at(fact, "geography", "id"),
+                    value=_numeric_value(fact),
+                    sources=congressional_district_vintage_sources(fact),
+                ),
             )
         )
+    rows: dict[tuple[str, str, str, str, str], list[_SoiDistrictRow]] = {}
+    for key, entries in read.items():
+        rows[key] = [
+            replace(
+                row,
+                sources=tuple(
+                    sorted({*row.sources, *(s for _, c in copies for s in c.sources)})
+                ),
+            )
+            if copies
+            else row
+            for (_, row), copies in one_row_per_cell(
+                entries,
+                cell=lambda entry: entry[1].district,
+                row_id=lambda entry: entry[0],
+                value=lambda entry: entry[1].value,
+                step=f"the district rows of {key[0]} ({', '.join(key[1:])})",
+            )
+        ]
     return rows
 
 
@@ -4367,8 +4385,12 @@ def _latest_dynamic_target_references(
     )
 
 
-class ConflictingLatestFactsError(ValueError):
-    """Facts of one target shape at its latest period give different values."""
+class ConflictingLatestFactsError(LedgerRowConflictError):
+    """Facts of one target shape at its latest period give different values.
+
+    The selection's case of the shared rule for the rows that a step reads
+    as one row (:func:`microcosm.build.ledger_cells.one_row_per_cell`).
+    """
 
 
 #: How many target shapes a refusal of the selection names in full.
