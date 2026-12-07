@@ -7276,6 +7276,41 @@ def _assert_a_refused_certification_keeps_its_manifests(
     assert last_attempt["step"] == "build_checks"
     assert "the disk filled" in " ".join(last_attempt["failures"])
 
+    # A SIGTERM while they run is recorded too, and the command still exits
+    # 143, as for a SIGTERM anywhere else.
+    from microcosm.build.termination import BuildTerminatedError
+
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (release_dir / name).unlink()
+
+    def terminated_contract(directory, *, artifact_root=None):
+        raise BuildTerminatedError()
+
+    monkeypatch.setattr(contract, "validate_release_dir", terminated_contract)
+    with pytest.raises(SystemExit) as terminated:
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert terminated.value.code == BuildTerminatedError.exit_code
+    last_attempt = json.loads(failures_path.read_text())["attempts"][-1]
+    assert last_attempt["step"] == "build_checks"
+    assert "BuildTerminatedError" in " ".join(last_attempt["failures"])
+
+    # Kept manifests without that attempt would read as a finished
+    # certification, so when the attempt cannot be written the release
+    # manifest goes: the certification is unfinished, certifies nothing, and
+    # may run again (review round 5 of #1882).
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (release_dir / name).unlink()
+
+    def unwritable_register(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(contract, "validate_release_dir", refusing_contract)
+    monkeypatch.setattr(builder, "_record_certification_failures", unwritable_register)
+    with pytest.raises(contract.ReleaseContractError):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert not (release_dir / "release_manifest.json").exists()
+    assert builder._finished_release_manifest(release_dir) is None
+
 
 def _run_green_register_release(
     builder,
