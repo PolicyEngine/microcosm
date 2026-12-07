@@ -343,3 +343,18 @@ def test_unpopulated_zip_block_and_tract_monotonicity():
         )
     with pytest.raises(GeographyConflictError):
         resolve("us", {"zip_code": "35249", "block_geoid": "010730100011000"})
+
+
+def test_military_and_usvi_zip3_only_passthrough():
+    """Round 41 #1: exclusive military (090) and USVI (008) 3-digit ZIP prefixes resolve cleanly."""
+    res_ae = resolve("us", {"three_digit_zip_code": "090"})
+    assert res_ae.is_passthrough is True
+    assert res_ae.attributes["state_code"] == "AE"
+    assert res_ae.attributes["state_fips"] == 0
+    assert res_ae.attributes["three_digit_zip_code"] == "090"
+
+    res_vi = resolve("us", {"three_digit_zip_code": "008"})
+    assert res_vi.is_passthrough is True
+    assert res_vi.attributes["state_code"] == "VI"
+    assert res_vi.attributes["state_fips"] == 78
+    assert res_vi.attributes["three_digit_zip_code"] == "008"

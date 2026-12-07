@@ -869,7 +869,13 @@ def _resolve_military_postal(
     mil_zip_codes = {
         mc for z in zip_values if (mc := _military_state_for_zip(z)) is not None
     }
-    if not mil_codes and not mil_zip_codes:
+    mil_zip3_codes = {
+        mc
+        for z3 in zip3_values
+        for mc, prefixes in MILITARY_POSTAL_ZIP3.items()
+        if z3 in prefixes
+    }
+    if not mil_codes and not mil_zip_codes and not mil_zip3_codes:
         return None
 
     for key, val in canonical:
@@ -886,7 +892,7 @@ def _resolve_military_postal(
             f"postal geography in {dict(raw_constraints)}."
         )
 
-    all_codes = mil_codes | mil_zip_codes
+    all_codes = mil_codes | mil_zip_codes | mil_zip3_codes
     if len(all_codes) > 1:
         raise GeographyConflictError(
             f"Conflicting geographic constraints: {dict(raw_constraints)}."
@@ -960,10 +966,19 @@ def _resolve_outlying_territory(
     territory_zip_states = {
         sf for z in zip_values if (sf := _territory_state_for_zip(z)) is not None
     }
+    # Exclusive outlying-territory 3-digit ZIP prefixes (e.g. 008 -> USVI;
+    # excludes 967 shared with Hawaii and 969 shared across GU/MP/PW).
+    _exclusive_territory_zip3 = {8: 78}
+    territory_zip3_states = {
+        _exclusive_territory_zip3[z3]
+        for z3 in zip3_values
+        if z3 in _exclusive_territory_zip3
+    }
     if (
         not territory_states
         and not territory_county_states
         and not territory_zip_states
+        and not territory_zip3_states
     ):
         return None
 
@@ -985,7 +1000,10 @@ def _resolve_outlying_territory(
         )
 
     all_states = (
-        state_values | {int(c[:2]) for c in county_values} | territory_zip_states
+        state_values
+        | {int(c[:2]) for c in county_values}
+        | territory_zip_states
+        | territory_zip3_states
     )
     if len(all_states) > 1:
         raise GeographyConflictError(
