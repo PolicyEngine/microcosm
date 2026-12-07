@@ -72,9 +72,9 @@ permit the artifact, this phase does not evaluate: its entries are
 ``unreached``, except those declared ``not_applicable``, which keep that status
 as the battery's own report does (``GateBatteryRun.outcomes``).
 
-Report signing (``gate_battery.py`` attestation) needs a key and a release
-id; both belong to the outer command that materializes a release, never to a
-cached kernel.
+The report's attestation (``gate_battery.py``) needs a release id, which
+belongs to the outer command that materializes a release, never to a cached
+kernel.
 """
 
 from __future__ import annotations

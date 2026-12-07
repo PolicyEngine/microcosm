@@ -15,10 +15,6 @@ publication consume licensed data and operator credentials.
 
 Before starting, export:
 
-- `MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY`, containing the stable release key
-  as base64-encoded 32 bytes. Certification signs with it, and assembly and
-  the publication command's release-contract check use it to re-verify the
-  copied certification.
 - `HF_TOKEN` (or `HUGGINGFACE_TOKEN`, or a token saved by `hf auth login`),
   with write access to `policyengine/populace-uk-private`. The publication
   command starts the separately installed `microcosm-emitter` (0.17.0 or
@@ -26,9 +22,10 @@ Before starting, export:
   for the release commit and for submitting the build's calibration
   diagnostics to the collector.
 
-These come from your shell: the publication command does not read
-`tools/release.env`, so if you keep the values there, `source
-tools/release.env` first.
+The token comes from your shell. No step needs a signing key: the gate
+reports and the certification carry no signature, and are tied to the build
+by the SHA-256 digests the certification and the release manifest record
+(see [3. Assemble the release directory](#3-assemble-the-release-directory)).
 
 The publication command sends no Slack alert. The calibration diagnostics
 dashboard announces new and current builds, comparing `releases.json` before
@@ -138,7 +135,7 @@ uv run --no-sync python tools/validate_uk_reforms.py \
   --output-json <candidate-dir>/reform_validation.json
 ```
 
-Then run the release checks and compose the signed certification. The
+Then run the release-cut battery and compose the certification. The
 certifier refuses, before any check runs, a reform validation that is
 missing, was scored on another file, names another release, or lacks a
 configured change or a finite effect; the certification records the file's
@@ -190,7 +187,7 @@ exclusions). The certifier refuses an input-mass reference or a surface that
 names another build than `--reference-record`, and the certification records
 the reference in its `reference` block.
 
-The spine is stage evidence for the family build-state gates, so `--spine-sha256` must be the parent the calibration recorded (`build_record.input_posture.sha256`, `source_pins.input_h5.sha256`, the signed diagnostics' `build.input_posture`); a spine that pins correctly but is not that parent is refused before any gate runs, and the certification records it as `parent_spine`.
+The spine is stage evidence for the family build-state gates, so `--spine-sha256` must be the parent the calibration recorded (`build_record.input_posture.sha256`, `source_pins.input_h5.sha256`, the diagnostics' `build.input_posture`); a spine that pins correctly but is not that parent is refused before any gate runs, and the certification records it as `parent_spine`.
 
 The certifier also requires the spine's build sidecar to be the one the build
 record names. Before any gate runs, it checks that sidecar's geography binding
@@ -226,8 +223,8 @@ suppresses carrier counts below 10.
 ## 3. Assemble the release directory
 
 Assembly verifies the complete hash join before writing, mints the calibration
-NPZ from the candidate and spine weights, copies signed evidence byte-for-byte,
-and validates the finished directory:
+NPZ from the candidate and spine weights, copies the certified evidence
+byte-for-byte, and validates the finished directory:
 
 ```bash
 uv run --no-sync python tools/assemble_uk_release_dir.py \
@@ -252,12 +249,22 @@ top level and each file's `role` (`dataset`, `calibration_weights`,
 pins a revision. The JSON summary records every digest, the release and the
 build, and the exact publication and promotion commands.
 
+The release manifest lists `release_certification.json`, `spine_gates.json`,
+`terminal_gates.json`, `release_cut_gates.json` and `score_vs_reference.json`
+with their SHA-256 digests. Validation refuses a manifest that omits one, a
+file whose bytes differ from the digest the manifest lists or the
+certification records for it (`parts.<name>.sha256`, `score_receipt.sha256`,
+`reform_validation.sha256`), and a certification whose `candidate.sha256` differs from the SHA-256 the
+manifest records for the national dataset (`default_datasets.national`). A
+candidate certified before signatures were removed (certification schema 2)
+fails this validation and must be built again.
+
 Assembly stages into a private directory, validates there, and atomically
 renames into empty destinations: re-assembling a cut requires removing the
 previous `releases/microcosm-uk-2024-25-national/` directory and the
 previously minted calibration NPZ first. Release identity — the attempt id,
-spine digest, and every runtime pin — comes only from the signed diagnostics
-build block; `--runtime-version PACKAGE=VERSION` may re-assert a signed value
+spine digest, and every runtime pin — comes only from the diagnostics
+build block; `--runtime-version PACKAGE=VERSION` may re-assert a recorded value
 as an operator cross-check but refuses to replace one.
 
 ## 4. Publish for inspection

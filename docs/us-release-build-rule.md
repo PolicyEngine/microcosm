@@ -224,6 +224,31 @@ A US national build and its certification are two steps (microcosm#1585 item
   certification.
 - **Timing.** Both manifests' `timing` blocks carry `build_seconds` and
   `certify_seconds`; `total_build_seconds` is their sum.
+- **Each stage's memory and CPU time.** The build run and certification each
+  record, for every telemetry stage, the memory footprint of the tool's
+  process and all its descendants (worker-pool processes, child interpreters
+  and the emitter), read every 0.5 seconds: the largest total
+  (`tree_peak_footprint_bytes`), the tool's own process's largest
+  (`main_process_peak_footprint_bytes`) and the largest any one descendant
+  reached (`largest_child_peak_footprint_bytes`). They also record the tree's
+  CPU time during the stage (`tree_cpu_user_seconds`,
+  `tree_cpu_system_seconds`), the number of footprint readings
+  (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). The
+  event that ends each stage carries these figures, and a running stage sends
+  them so far every 60 seconds. The tool ends each stage itself to attach
+  them, so the emitter records every stage end's `stage_span.closed_by` as
+  null (the build ended the stage) rather than naming what ended it. The build
+  record keeps the build run's stages,
+  and both manifests' `stage_resource_use` block lists the build run's stages
+  and then certification's. The build run's last stage (`write_calibration_npz`,
+  open while the record is written) and certification's `manifests` stage end
+  after what they write, so their figures are in telemetry only. The
+  local-area tool (`tools/build_us_acs_local_release.py`) records its stages
+  the same way, keeps them in its checkpoint's `stage_resource_use.json`, and
+  `package` writes them to both manifests. They are run metadata, like
+  `timing`: no data output and no digest of one changes with them.
+  `microcosm.build.stage_resource_use` says how each figure is read on macOS
+  and Linux.
 - **Drivers.** Route A (`tools/route_a/route_a.sh`) stops after the build with
   `ROUTE_A_BUILT.json`; `route_a.sh --certify` on the same `RUN_ROOT` certifies
   that build at the tier `ROUTE_A_CERTIFY_TIER` chooses (`certified` or
@@ -564,9 +589,13 @@ one Microsimulation over the whole file.
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
   - Certification prints the plan: the workers, the batch size and W, the
-    planned peak beside the budget, and each worker's cap; the manifests'
-    `execution` record holds the same. `tools/probe_us_post_export.py` reads
-    the same setting the same way, with W for its `--batch-size`.
+    planned peak beside the budget, and each worker's cap. Both manifests
+    hold the same in certification's resource plan
+    (`resource_plan.certification.post_export_workers`, with the machine,
+    the budget and the core limit beside it, tracker task 1.8 · 4), and the
+    `execution` record holds what the pool did. `tools/probe_us_post_export.py`
+    reads the same setting the same way, with W for its `--batch-size`, and
+    its report holds its resource plan.
   - Every baseline pass runs in the certifying process, with the serial
     scorer's own code, when the first stage opens and before any worker
     starts (Anthony's decision of 27 November). First the shared baseline
@@ -900,6 +929,147 @@ does), compares each smoke effect with the full-size one, and checks two
 things that do not depend on the data: the probe's baseline plans and reform
 pass counts equal the build manifest's, and the source export's QRF tail
 result equals the release's `qrf_tail_concentration.json`.
+
+## Sampling a base H5 for the 5% national run
+
+The 5% national run runs the national release on a sample of a full base H5
+(`tools/build_us_puf_support_base.py`'s output) instead of the whole base, so
+a change can be run, and compared with the release before it, in hours.
+`tools/sample_us_base_households.py` writes that sample and its receipt:
+
+```bash
+uv run --no-sync python tools/sample_us_base_households.py \
+  --base /path/to/base-out/base_populace_us_2024_puf_support.h5 \
+  --out /path/to/base-sample
+```
+
+It defaults to `--fraction 0.05` and `--seed 0`, keeps the base's file name
+unless `--dataset-filename` gives another, and writes `sample_receipt.json`
+beside the sample (receipt `kind` `us_base_source_household_sample`). It reuses
+the export sampler's reader, rules, draw and post-write check, with these
+differences:
+
+- A base holds each source household in two or three copies sharing
+  `household_source_id`: the ASEC record, its PUF tax-detail copy and, on
+  some, the capital-gains copy, told apart by `household_support_clone_index`.
+  The draw's unit is the source household, which enters with every copy.
+- Source households are grouped by `source_year` and by whether they have a
+  capital-gains copy. Every copy of a drawn source household is scaled by its
+  group's one factor, so each group's weight total is kept and the weight
+  ratios between its copies are unchanged.
+- The export sampler's two rules keep source households whole at their source
+  weights: every carrier of a probe expecting fewer than 30 sampled carriers,
+  and every carrier holding at least twice the weighted amount one sampled
+  carrier stands for. A copy's amount counts at that copy's own weight. The
+  second rule also checks `long_term_capital_gains_before_response` and
+  `short_term_capital_gains` together.
+- The base's root attributes are copied onto the sample. The release checks
+  the congressional-district crosswalk attributes on every run (against the
+  packaged crosswalk unless `--congressional-district-vintage-crosswalk`
+  names another) and refuses a base without them, and the writer sets none.
+- The receipt keeps the export sampler's layout where the meaning is the
+  same: `strata` holds the groups and `certainty` the kept source households.
+  A count named `source_households` counts source households, and one named
+  `households` counts base households.
+
+The sample is diagnostic input, not a base to publish from.
+
+## Running the release on a base sample
+
+`--sample-receipt` runs the national release on that sample. Pass the
+sample as `--base-h5` and its receipt beside it:
+
+```bash
+uv run --no-sync python tools/build_us_fiscal_refresh_release.py \
+  --base-h5 /path/to/base-sample/base_populace_us_2024_puf_support.h5 \
+  --sample-receipt /path/to/base-sample/sample_receipt.json \
+  --ledger-facts /path/to/facts.jsonl \
+  --out /path/to/sample-build \
+  --no-staging
+```
+
+The build reads the receipt before it starts and refuses a receipt of another
+kind or schema, and an H5 whose SHA-256 is not the receipt's sampled H5.
+After loading the H5 it refuses a household count other than the receipt's.
+It differs from a full build in these ways:
+
+- Targets. The target surface is `national_state`, and another
+  `--target-surface` is refused. After the targets are materialized, a state
+  target is kept only when at least 30 sampled source households hold a
+  nonzero value of its measure inside its filter. A source household counts
+  once, whatever number of its copies hold the value. National targets are
+  all kept. `--audit-export-targets` checks the targets the build calibrated,
+  so it leaves out the dropped state targets.
+- Batch size. `--maximum-microsim-batch-size` defaults to the smaller of the
+  full build's default and a third of the sampled households, so every
+  batched step runs in at least three batches. An explicit value above that
+  third, or `0`, is refused.
+- Checks. 35 checks are recorded as information instead of failing the
+  build: the 25 whose verdict can change with about twenty times fewer
+  households, and the 10 whose dependence on the household count the code
+  does not settle (the full-file value that decides them is not recorded).
+  `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
+  its reason. Every other check fails a sample build as it fails a full one.
+  Each recorded check's verdict and failure lines go to the build record,
+  not to `terminal_gate_failures`, and a check before the solve does not stop
+  the build. The second evaluation of the checks from `us/gates.json` still
+  evaluates every entry, and its files name `--sample-receipt` beside each
+  entry a recorded check belongs to, as they name an `--allow-*` option.
+- Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,
+  and a `--release-id` must contain `-sample-`. No build without the flag may
+  use an ID containing `-sample-`. Telemetry run IDs begin
+  `populace-us-sample-build-`.
+- Dry run. `--dry-run-gates-report`, which
+  `tools/dry_run_us_release_gates.py` adds to the release's own arguments,
+  runs on a sample build. It grades every check as for a full build, but
+  marks each group of recorded checks `SKIPPED`, keeping its failure and
+  at-risk text and its graded status (`details.sample_build`), so its exit
+  code reflects only the checks that fail a sample build. Six groups
+  (`qrf_tail_register`, `export_input_mass`, `degenerate_input_register`,
+  `ecps_parity_register`, `input_coverage_register` and
+  `zero_support_preview`) hold only recorded checks. The recorded
+  reported-coverage vintage and input-mass reference results leave
+  `pre_solve_battery` for `pre_solve_battery_recorded_on_sample`, and the
+  export re-grade of the reported-coverage vintage leaves
+  `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
+  A check the dry run could not evaluate, or a QRF tail register it could
+  not read, still fails it, as either fails the build. The report's
+  `inputs.sample` names the sample and the checks the build recorded before
+  the dry run stopped, with their results; those include recorded checks no
+  group grades.
+- Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
+  (the staging contract records full runs only), and refuses
+  `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a
+  sample build) and `--incumbent-diagnostics` (after the solve, an
+  incumbent's calibrated targets must equal the build's, and a sample build
+  keeps only the state targets its sample holds). A build
+  without the flag refuses a `--base-h5` with the base sampler's receipt for
+  it in the same directory, so a sample never runs as a full build.
+
+The build record's `sample` section names the receipt (path and SHA-256),
+the sampled and full bases' SHA-256, the fraction and seed, the sampled
+households and source households, the batch size, the state targets it kept
+and dropped (each dropped target with its source-household count), and the
+recorded checks: each one's verdict, failure lines and reason, the ones that
+failed, and the ones the build did not reach. A build without the flag writes
+no `sample` key, and its outputs are unchanged.
+
+No tier certifies a sample build: `tools/certify_us_national_build.py`
+refuses it with or without `--evidence-release`. Its files start no later
+build and are no check's reference, since a later build would otherwise
+calibrate a sample under an ID that claims none. The release refuses any
+file under its `--out` as `--base-h5` (even beside
+`--export-input-mass-reference-h5`), `--selection-source-h5`,
+`--selection-source-manifest`, `--warm-start-calibration-npz`,
+`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5`,
+`--export-input-mass-reference-h5` or `--incumbent-diagnostics`. The
+preflight (`tools/preflight_us_release_gates.py`) refuses its H5 as
+`--export-input-mass-reference-h5`, and the probe
+(`tools/probe_us_post_export.py`) refuses its directories and files as the
+reference. A sample build that stopped before writing its record is known by
+the ID in its `build_incomplete.json`, which is read before any earlier
+build's record in the same `--out`. Its `--out` awaits no certification, so a
+later build may write into it.
 
 ## Measured stage times
 

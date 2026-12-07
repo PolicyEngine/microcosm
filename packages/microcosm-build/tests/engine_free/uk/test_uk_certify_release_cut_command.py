@@ -143,7 +143,7 @@ def test_certifier_refuses_a_spine_that_is_not_the_candidates_recorded_parent(
     monkeypatch, tmp_path: Path
 ) -> None:
     """Review C1: the supplied spine pins fine on its own hash but is not the
-    parent the build record and the signed diagnostics name; the certifier
+    parent the build record and the certified diagnostics name; the certifier
     refuses before any gate reads its receipts."""
     candidate = tmp_path / "microcosm_uk_2024_25.h5"
     candidate.write_bytes(b"candidate bytes")
@@ -515,7 +515,7 @@ def test_certifier_refuses_an_incomplete_reform_validation_before_any_gate(
 ) -> None:
     """A reform validation that is missing a configured reform, was scored
     on another file or names another release is refused with the inputs,
-    before the Ledger read: no release check runs and no signed report is
+    before the Ledger read: no release check runs and no check report is
     written."""
     with pytest.raises(SystemExit) as refused:
         _certify_bound_inputs(

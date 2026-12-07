@@ -28,6 +28,7 @@ __all__ = [
     "CPS_CARRIED_PERSON_INPUTS",
     "CPS_CARRIED_SPM_UNIT_INPUTS",
     "CPS_REPORTED_SNAP_RAW_COLUMN",
+    "CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN",
     "CPS_REPORTED_TANF_AMOUNT_RAW_COLUMN",
     "CPS_REPORTED_TANF_TYPE_RAW_COLUMN",
     "CPS_REPORTED_WIC_RAW_COLUMN",
@@ -36,6 +37,7 @@ __all__ = [
     "WIC_CARRIER_ADJUDICATION_URL",
     "derive_us_cps_carried_inputs",
     "reported_snap_receipt_by_spm_unit",
+    "reported_subsidized_marketplace_coverage_at_interview",
     "reported_tanf_enrollment_by_spm_unit",
     "reported_wic_receipt_carrier",
 ]
@@ -45,6 +47,7 @@ QUALIFIED_DIVIDEND_FRACTION = 0.448
 TAXABLE_PENSION_FRACTION = 0.590
 LONG_TERM_CAPITAL_GAIN_FRACTION = 0.880
 CPS_REPORTED_SNAP_RAW_COLUMN = "SPM_SNAPSUB"
+CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN = "NOW_MRKS"
 CPS_REPORTED_TANF_AMOUNT_RAW_COLUMN = "PAW_VAL"
 CPS_REPORTED_TANF_TYPE_RAW_COLUMN = "PAW_TYP"
 CPS_REPORTED_WIC_RAW_COLUMN = "WICYN"
@@ -363,6 +366,60 @@ def reported_wic_receipt_carrier(person: pd.DataFrame) -> np.ndarray:
     """
 
     return _integer_source(person, CPS_REPORTED_WIC_RAW_COLUMN) == 1
+
+
+def reported_subsidized_marketplace_coverage_at_interview(
+    person: pd.DataFrame,
+) -> np.ndarray:
+    """Return reported subsidized Marketplace coverage at interview from ``NOW_MRKS``.
+
+    Census CPS ASEC ``NOW_MRKS`` identifies subsidized Marketplace coverage
+    at interview (``NOW_MRKS == 1``), a strict subset of broader Marketplace
+    coverage (``NOW_MRK == 1``) which also includes unsubsidized enrollees.
+    Reading ``NOW_MRKS == 1`` gives the ACA Marketplace take-up stage its
+    narrower APTC anchor without freezing unsubsidized Marketplace enrollees
+    (``NOW_MRK == 1``, ``NOW_MRKS == 2``) as APTC recipients (microcosm#74).
+
+    When ``NOW_MRKS`` is absent (for example on synthetic frames or non-ASEC
+    rows) or carries missing/non-integer values, this returns ``False`` rather
+    than falling back to broader Marketplace coverage ``NOW_MRK``.
+    """
+
+    if CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN not in person.columns:
+        return np.zeros(len(person), dtype=bool)
+    raw = person[CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN]
+    if (
+        pd.api.types.is_bool_dtype(raw)
+        or pd.api.types.is_datetime64_any_dtype(raw)
+        or pd.api.types.is_timedelta64_dtype(raw)
+    ):
+        raise ValueError(
+            f"{CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN} must carry "
+            "Census ASEC yes/no codes (1=yes, 2=no), not boolean or "
+            "datetime/timedelta values."
+        )
+    if raw.dtype == object or isinstance(raw.dtype, pd.CategoricalDtype):
+        if any(
+            isinstance(
+                value,
+                (
+                    bool,
+                    np.bool_,
+                    pd.Timestamp,
+                    pd.Timedelta,
+                    np.datetime64,
+                    np.timedelta64,
+                ),
+            )
+            for value in raw
+        ):
+            raise ValueError(
+                f"{CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN} must carry "
+                "Census ASEC yes/no codes (1=yes, 2=no), not boolean or "
+                "datetime/timedelta values."
+            )
+    numeric = pd.to_numeric(raw, errors="coerce")
+    return numeric.eq(1).fillna(False).to_numpy(dtype=bool)
 
 
 def _fill_missing(table: pd.DataFrame, column: str, values: np.ndarray) -> None:

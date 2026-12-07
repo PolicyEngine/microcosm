@@ -15,7 +15,6 @@
     },
     "reform_validation_file": "reform_validation.json",
     "required_fields": [
-      "attestation",
       "candidate",
       "country",
       "diagnostics_sha256",
@@ -33,9 +32,8 @@
       "since_baseline",
       "spec"
     ],
-    "schema_version": 3,
-    "score_receipt_file": "score_vs_reference.json",
-    "signing_key_env": "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
+    "schema_version": 4,
+    "score_receipt_file": "score_vs_reference.json"
   },
   "dataset_role": "national_default",
   "publishes_to_build_folder": true,

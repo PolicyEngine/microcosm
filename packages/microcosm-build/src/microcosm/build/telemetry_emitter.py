@@ -40,6 +40,19 @@ It reads the version first, through the interface's ``emitter_version``
 (which runs ``microcosm-emitter version``), because the emitter's telemetry
 module records the run's start as soon as the emitter starts, before its
 ``hello`` answer can name its release.
+
+A build that asks for it (``record_stage_resources``) has the adapter record
+each stage's memory footprint and CPU time over the build's process tree
+(:mod:`microcosm.build.stage_resource_use`). The adapter then ends every stage
+itself before the next one starts, or before the run's outcome, so that the
+event ending the stage carries the stage's figures; the emitter would
+otherwise end it without them. The emitter then records every such end's
+``stage_span.closed_by`` as null, its value for a stage the build ended,
+where it would have named what ended the stage (``next_stage_started``,
+``run_completed``, ``run_failed`` and so on). A failing stage's end carries the
+failure's text and details, as the emitter's own end of it would. The figures
+are recorded whether or not an emitter runs, so the build's manifests have
+them either way.
 """
 
 from __future__ import annotations
@@ -48,7 +61,8 @@ import json
 import os
 import re
 import sys
-from collections.abc import Mapping, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from importlib import resources as importlib_resources
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -81,6 +95,7 @@ from microcosm_emitter_interface.telemetry import (
 )
 
 from microcosm.build.collector_submissions import CollectorReceipts
+from microcosm.build.stage_resource_use import StageResourceRecorder
 from microcosm.build.telemetry_identity import runtime_identity
 
 __all__ = [
@@ -649,6 +664,12 @@ class LocalTelemetryEmitter:
     Recording the run's outcome (``complete``, ``fail`` or ``block``) shuts
     the emitter down unless ``close_service_on_finish`` is false; a build that
     still hands work over afterwards passes false and calls ``close``.
+
+    ``stage_resources``, when given, records each stage's memory footprint and
+    CPU time (see the module's description): every stage change, calibration's
+    first epoch and the run's outcome end the open stage with its figures. The
+    adapter sends one request at a time, so a stage's report from the
+    recorder's thread never reaches the emitter after the stage has ended.
     """
 
     def __init__(
@@ -657,11 +678,14 @@ class LocalTelemetryEmitter:
         run: TelemetryRun,
         client: EmitterClient | None,
         close_service_on_finish: bool = True,
+        stage_resources: StageResourceRecorder | None = None,
     ) -> None:
         self.run = run
         self.client = client
+        self.stage_resources = stage_resources
         self._close_service_on_finish = close_service_on_finish
         self._closed = False
+        self._requests = threading.RLock()
 
     @classmethod
     def start(
@@ -678,6 +702,8 @@ class LocalTelemetryEmitter:
         startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
         spool_path: Path | str | None = None,
         close_service_on_finish: bool = True,
+        resource_plan: Mapping[str, Any] | None = None,
+        record_stage_resources: bool = False,
     ) -> LocalTelemetryEmitter:
         """Start the installed emitter; a failure leaves an unavailable adapter.
 
@@ -693,6 +719,13 @@ class LocalTelemetryEmitter:
         is refused too. Whether the emitter later authenticates to the
         collector is not visible here: the interface has no call that reports
         it. Any value other than ``1``, ``0`` or unset raises ``ValueError``.
+
+        ``resource_plan`` is the run's resource plan, which the run's first
+        event carries in its identity (tracker task 1.8 · 4).
+
+        With ``record_stage_resources`` the adapter records each stage's
+        memory footprint and CPU time, and its recorder's thread starts, also
+        when the emitter could not be used.
         """
         required = _telemetry_required()
         run = TelemetryRun(
@@ -706,7 +739,7 @@ class LocalTelemetryEmitter:
         setup_error: str | None = None
         try:
             path = Path(spool_path) if spool_path else default_spool_path()
-            identity = runtime_identity()
+            identity = runtime_identity(resource_plan=resource_plan)
         except Exception as error:
             # Only the type: the message can name private paths.
             setup_error = type(error).__name__
@@ -719,7 +752,7 @@ class LocalTelemetryEmitter:
             print(SETUP_WARNING.format(error_type=setup_error), file=sys.stderr)
             return cls(
                 run=run, client=None, close_service_on_finish=close_service_on_finish
-            )
+            )._recording_stage_resources(record_stage_resources)
         client = _start_emitter(
             required=required,
             telemetry=TelemetrySettings(
@@ -734,7 +767,16 @@ class LocalTelemetryEmitter:
         )
         return cls(
             run=run, client=client, close_service_on_finish=close_service_on_finish
-        )
+        )._recording_stage_resources(record_stage_resources)
+
+    def _recording_stage_resources(self, record: bool) -> LocalTelemetryEmitter:
+        """Give this adapter a recorder whose thread runs, when ``record``."""
+        if record:
+            self.stage_resources = StageResourceRecorder(run_id=self.run.run_id)
+            self.stage_resources.start_background_readings(
+                report=self._report_stage_progress
+            )
+        return self
 
     @property
     def available(self) -> bool:
@@ -753,14 +795,15 @@ class LocalTelemetryEmitter:
         message: str | None = None,
         details: Mapping[str, Any] | None = None,
     ) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.emit(
-                event_type=event_type,
-                status=status,
-                stage_id=stage_id,
-                message=message,
-                details=details,
-            )
+        with self._requests:
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.emit(
+                    event_type=event_type,
+                    status=status,
+                    stage_id=stage_id,
+                    message=message,
+                    details=details,
+                )
 
     def stage(
         self,
@@ -770,8 +813,9 @@ class LocalTelemetryEmitter:
         message: str | None = None,
         **details: Any,
     ) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.stage(stage_id, status=status, message=message, **details)
+        with self._requests:
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.stage(stage_id, status=status, message=message, **details)
 
     def transition_stage(
         self,
@@ -781,10 +825,34 @@ class LocalTelemetryEmitter:
         message: str | None = None,
         **details: Any,
     ) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.transition_stage(
-                stage_id, status=status, message=message, **details
-            )
+        """Change or end the run's current stage, as the emitter's rules say.
+
+        ``running`` or ``started`` makes ``stage_id`` current; ``completed``,
+        ``passed`` or ``failed`` ends it when it is current; any other status
+        is progress. Recording stage resources, the adapter first ends a
+        current stage other than ``stage_id`` itself, with its figures, as the
+        emitter would end it, and attaches the figures to the build's own end
+        of the current stage.
+        """
+        with self._requests:
+            recorder = self.stage_resources
+            if recorder is not None:
+                current = recorder.current_stage
+                if current is not None and current != stage_id:
+                    self._end_recorded_stage("completed")
+                elif current == stage_id and status in _STAGE_END_STATUSES:
+                    figures = self._recorded_stage_end(_STAGE_END_STATUSES[status])
+                    details = {**figures, **details}
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.transition_stage(
+                    stage_id, status=status, message=message, **details
+                )
+            if (
+                recorder is not None
+                and status in _STAGE_START_STATUSES
+                and recorder.current_stage != stage_id
+            ):
+                self._record(lambda: recorder.start_stage(stage_id))
 
     def progress(
         self,
@@ -801,18 +869,36 @@ class LocalTelemetryEmitter:
         ``outer`` is the counter one level above, such as the reform pass a
         scoring batch belongs to; the emitter sends it only when given.
         """
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.progress(
-                stage_id, done=done, total=total, unit=unit, outer=outer, **details
-            )
+        with self._requests:
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.progress(
+                    stage_id, done=done, total=total, unit=unit, outer=outer, **details
+                )
 
     def calibration_progress(self, event: Mapping[str, Any]) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.calibration_progress(event)
+        with self._requests:
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.calibration_progress(event)
 
     def transition_calibration_progress(self, event: Mapping[str, Any]) -> None:
-        if (telemetry := self._telemetry()) is not None:
-            telemetry.transition_calibration_progress(event)
+        """Send a calibration epoch, the first of which makes calibrating current.
+
+        Recording stage resources, the stage current before the first epoch
+        ends with its figures and ``calibrating`` opens.
+        """
+        with self._requests:
+            recorder = self.stage_resources
+            opens = (
+                recorder is not None
+                and event.get("kind") == _CALIBRATION_EPOCH_KIND
+                and recorder.current_stage != _CALIBRATING_STAGE
+            )
+            if opens:
+                self._end_recorded_stage("completed")
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.transition_calibration_progress(event)
+            if opens:
+                self._record(lambda: recorder.start_stage(_CALIBRATING_STAGE))
 
     def fail(
         self,
@@ -823,13 +909,40 @@ class LocalTelemetryEmitter:
         error_code: str | None = None,
     ) -> None:
         try:
-            if (telemetry := self._telemetry()) is not None:
-                telemetry.fail(
-                    error,
-                    failed_during=failed_during,
-                    failure_class=failure_class,
-                    error_code=error_code,
+            with self._requests:
+                # The failure's text and details, which the emitter attaches
+                # to the stage it ends when the run fails.
+                current = (
+                    None
+                    if self.stage_resources is None
+                    else self.stage_resources.current_stage
                 )
+                try:
+                    self._end_recorded_stage(
+                        "failed",
+                        message=_error_text(error),
+                        details={
+                            "error_type": type(error).__name__,
+                            "failure_class": failure_class,
+                            "failed_during": failed_during or current,
+                            **(
+                                {"error_code": error_code}
+                                if error_code is not None
+                                else {}
+                            ),
+                        },
+                    )
+                finally:
+                    # An interrupt while the stage ends must not cost the run
+                    # its failure; the emitter then names the failing stage
+                    # itself, whether or not the stage's end went out.
+                    if (telemetry := self._telemetry()) is not None:
+                        telemetry.fail(
+                            error,
+                            failed_during=failed_during,
+                            failure_class=failure_class,
+                            error_code=error_code,
+                        )
         finally:
             self._finish()
 
@@ -843,34 +956,137 @@ class LocalTelemetryEmitter:
     ) -> None:
         """Record that the build's validation checks refused its candidate."""
         try:
-            if (telemetry := self._telemetry()) is not None:
-                telemetry.refuse(
-                    phase=phase,
-                    refusing_check_ids=list(blocking_gate_ids),
-                    refusing_check_count=blocking_failure_count,
-                    check_statuses=gate_statuses,
-                )
+            with self._requests:
+                # The emitter ends the stage of a refused run as completed.
+                self._end_recorded_stage("completed")
+                if (telemetry := self._telemetry()) is not None:
+                    telemetry.refuse(
+                        phase=phase,
+                        refusing_check_ids=list(blocking_gate_ids),
+                        refusing_check_count=blocking_failure_count,
+                        check_statuses=gate_statuses,
+                    )
         finally:
             self._finish()
 
     def complete(self) -> None:
         try:
-            if (telemetry := self._telemetry()) is not None:
-                telemetry.complete()
+            with self._requests:
+                self._end_recorded_stage("completed")
+                if (telemetry := self._telemetry()) is not None:
+                    telemetry.complete()
         finally:
             self._finish()
 
+    def completed_stage_resource_use(self) -> list[dict[str, Any]]:
+        """Each ended stage's memory and CPU entry; none unless recording."""
+        if self.stage_resources is None:
+            return []
+        return self.stage_resources.completed_stages()
+
+    def _record(self, action: Callable[[], Any]) -> Any:
+        """Run a recorder ``action``; an error in it warns and never stops the build."""
+        try:
+            return action()
+        except Exception as error:
+            print(
+                "warning: a stage's memory and CPU use could not be recorded "
+                f"({type(error).__name__}: {error}); the build goes on.",
+                file=sys.stderr,
+            )
+            return None
+
+    def _recorded_stage_end(self, status: str) -> dict[str, Any]:
+        """End the recorder's open stage: its figures, or none."""
+        recorder = self.stage_resources
+        if recorder is None:
+            return {}
+        return self._record(lambda: recorder.end_stage(status)) or {}
+
+    def _end_recorded_stage(
+        self,
+        status: str,
+        *,
+        message: str | None = None,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        """End the open stage with ``status``, sending its figures and ``details``.
+
+        The caller holds the request lock. Nothing is sent without a
+        recorder or an open stage.
+        """
+        recorder = self.stage_resources
+        stage_id = None if recorder is None else recorder.current_stage
+        if stage_id is None:
+            return
+        figures = self._recorded_stage_end(status)
+        if (telemetry := self._telemetry()) is not None:
+            telemetry.transition_stage(
+                stage_id, status=status, message=message, **figures, **(details or {})
+            )
+
+    def _report_stage_progress(
+        self, stage_id: str, serial: int, figures: Mapping[str, Any]
+    ) -> None:
+        """Send a running stage's figures so far, if it is still the open stage.
+
+        The recorder's thread calls this; under the request lock, a stage that
+        ended while the figures were read is never reported, since a report
+        for a stage that is not current would end the stage that is.
+        """
+        with self._requests:
+            recorder = self.stage_resources
+            if recorder is None or not recorder.is_current(serial):
+                return
+            if (telemetry := self._telemetry()) is not None:
+                telemetry.transition_stage(stage_id, status="progress", **figures)
+
     def _finish(self) -> None:
+        self._stop_recording()
         if self._close_service_on_finish:
             self.close()
 
+    def _stop_recording(self) -> None:
+        """Open no more stages and stop the recorder's thread.
+
+        Called without the request lock held: the thread may be waiting for
+        it to send a report.
+        """
+        if self.stage_resources is not None:
+            self.stage_resources.stop()
+
     def close(self) -> None:
         """Ask the emitter to finish its hand-overs and stop; repeats do nothing."""
+        self._stop_recording()
         if self._closed:
             return
         self._closed = True
         if self.client is not None:
             self.client.close()
+
+
+def _error_text(error: BaseException) -> str | None:
+    """``error``'s text as the interface sends a failure's, ``None`` if ``str`` raises."""
+    try:
+        return str(error)
+    except Exception:
+        return None
+
+
+#: How the emitter reads a transition's status: these end the current stage,
+#: with the status its end records.
+_STAGE_END_STATUSES = {
+    "completed": "completed",
+    "passed": "completed",
+    "failed": "failed",
+}
+#: These make the stage named current.
+_STAGE_START_STATUSES = frozenset({"running", "started"})
+#: The stage the emitter moves to at calibration's first epoch, and the kind
+#: of event that is (the emitter's ``STAGE_CALIBRATING`` and
+#: ``CALIBRATION_EVENT_KIND``).
+_CALIBRATING_STAGE = "calibrating"
+_CALIBRATION_EPOCH_KIND = "calibration_epoch"
 
 
 #: Whether the emitters a build starts submit described staged bundles,

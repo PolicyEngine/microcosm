@@ -103,6 +103,10 @@ package; each is separately resumable):
 Telemetry: after parsing its arguments the tool starts the emitter
 (``microcosm.build.program_telemetry``, pipeline ``us_acs_local_release``),
 records each stage it runs and then completion, or failure with the error.
+The event that ends each stage carries the stage's memory footprint and CPU
+time over the tool's process tree (``microcosm.build.stage_resource_use``),
+which the checkpoint's ``stage_resource_use.json`` keeps until ``package``
+writes them to both manifests.
 With ``MICROCOSM_TELEMETRY_REQUIRED=1``, which the Modal stage runner sets, an
 emitter that cannot be used stops the tool before any stage. The runner also
 names the telemetry run (``MICROCOSM_TELEMETRY_RUN_ID``); run by hand, the tool
@@ -143,6 +147,7 @@ if __name__ == "__main__":
     set_build_thread_environment(capped_default_count=release_default_thread_count())
 
 import argparse
+import functools
 import gc
 import hashlib
 import json
@@ -152,6 +157,7 @@ import subprocess
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
@@ -161,6 +167,14 @@ import pandas as pd
 from microcosm.build import host_resources
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
+from microcosm.build.resource_plan import (
+    BatchSize,
+    InvocationPlans,
+    invocation_plans,
+    read_invocation_plans,
+    resource_plan,
+)
+from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_hours import acs_local_hours_signal_gate
@@ -757,6 +771,10 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
+        # ACS local's declared family allowlist ({snap, medicaid, soi}) omits
+        # cms_aca, so dropping SOI PTC rows here would leave ACS local with no
+        # state ACA fiscal controls (d3800 applies to the national build).
+        supersede_stale_soi_ptc_with_cms_aca=False,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
 
@@ -8157,7 +8175,16 @@ def _new_release_dir(args) -> Path:
     return release_dir
 
 
-def do_package(args) -> dict:
+def do_package(
+    args, *, resource_plans: Sequence[Mapping[str, object]] | None = None
+) -> dict:
+    """Write the release directory and its manifests.
+
+    ``resource_plans`` are the invocations' resource plans the manifests
+    record (tracker task 1.8 · 4): the command hands this stage the
+    checkpoint directory's entries with its own added, which the plans file
+    takes only once this stage returns; without them, the file's entries.
+    """
     release_dir = _new_release_dir(args)
     diagnostics = _load_json(args.checkpoint_dir / "calibration_summary.json")
     diagnostics_status = diagnostics.get("calibration_diagnostics")
@@ -8532,6 +8559,14 @@ def do_package(args) -> dict:
 
     # Both manifests are written in the tagged shape and rewritten into the
     # build-folder layout below, by rewrite_release_dir.
+    resource_plans = invocation_plans(
+        read_invocation_plans(args.checkpoint_dir / RESOURCE_PLANS_FILENAME)
+        if resource_plans is None
+        else resource_plans
+    )
+    stage_resource_use = stage_resource_use_block(
+        _stage_resource_entries(args.checkpoint_dir)
+    )
     build_manifest = {
         "build_id": build_id,
         "build_sha": code["sha"],
@@ -8545,6 +8580,12 @@ def do_package(args) -> dict:
             "policyengine_us": _version("policyengine-us"),
             "python": sys.version.split()[0],
         },
+        # Each invocation's resource plan, with the stages it finished: run
+        # metadata (tracker task 1.8 · 4).
+        "resource_plan": resource_plans,
+        # Each stage's memory footprint and CPU time, run metadata: the
+        # stages that ended before this one (microcosm.build.stage_resource_use).
+        "stage_resource_use": stage_resource_use,
         "dataset": {
             "kind": "acs_local_area_multispine",
             "staging_h5_sha256": (staging_summary.get("output", {}) or {}).get(
@@ -8727,6 +8768,8 @@ def do_package(args) -> dict:
                 "name": "policyengine-us",
                 "version": _version("policyengine-us"),
             },
+            "resource_plan": resource_plans,
+            "stage_resource_use": stage_resource_use,
         },
         "calibration_diagnostics": diagnostics_status,
         "artifacts": artifacts,
@@ -9155,6 +9198,77 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 #: The telemetry pipeline this tool reports under.
 TELEMETRY_PIPELINE = "us_acs_local_release"
+#: Each invocation's resource plan, with the stages it finished, in the checkpoint
+#: directory: stages can run in separate invocations on machines of their
+#: own, and the package stage writes every plan into the manifests (tracker
+#: task 1.8 · 4).
+RESOURCE_PLANS_FILENAME = "resource_plans.json"
+#: The checkpoint file that keeps each ended stage's memory footprint and CPU
+#: time (microcosm.build.stage_resource_use) until ``package`` writes them to
+#: the manifests: the stages may run in separate invocations.
+STAGE_RESOURCE_USE_FILENAME = "stage_resource_use.json"
+#: The stages in the order they run.
+_STAGES_IN_ORDER = ("materialize", "calibrate", "qa", "finalize", "package")
+
+
+def _stage_resource_entries(checkpoint_dir: Path) -> list[dict]:
+    """The checkpoint's stage entries, in the order the stages ended.
+
+    They are run metadata: a file that can't be read, or holds anything but
+    a list of entries, warns and counts as none, and no stage stops for it.
+    """
+    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
+    if not path.is_file():
+        return []
+    try:
+        entries = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        entries = error
+    if isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries):
+        return entries
+    print(
+        f"warning: {path} holds no list of stage entries "
+        f"({type(entries).__name__}: {entries}); the stages ended before this "
+        "run are not recorded.",
+        file=sys.stderr,
+    )
+    return []
+
+
+def _write_stage_resource_entries(checkpoint_dir: Path, entries: list[dict]) -> None:
+    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
+    staged = path.with_name(f".{path.name}.tmp")
+    staged.write_text(json.dumps(entries, indent=1))
+    staged.replace(path)
+
+
+def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
+    """Keep an ended stage's entry in the checkpoint."""
+    _write_stage_resource_entries(
+        checkpoint_dir, [*_stage_resource_entries(checkpoint_dir), entry]
+    )
+
+
+def _start_local_stage(telemetry, args, stage: str) -> None:
+    """Start ``stage`` in the telemetry run.
+
+    The checkpoint describes the stages that made its current files, so the
+    entries of ``stage`` and of every stage after it, which this run replaces,
+    are dropped first.
+    """
+    replaced = set(_STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :])
+    entries = _stage_resource_entries(args.checkpoint_dir)
+    kept = [entry for entry in entries if entry.get("stage_id") not in replaced]
+    if kept != entries:
+        try:
+            _write_stage_resource_entries(args.checkpoint_dir, kept)
+        except OSError as error:
+            print(
+                f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
+                f"({type(error).__name__}: {error}); the stage runs.",
+                file=sys.stderr,
+            )
+    telemetry.transition_stage(stage)
 
 
 #: This tool's scope of us/gates.json, evaluated in shadow beside today's
@@ -9302,33 +9416,64 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    host_resources.report_resource_budget(args)
-    with program_telemetry(pipeline=TELEMETRY_PIPELINE) as telemetry:
+    # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
+    # run's first event carries it, and the checkpoint directory keeps it,
+    # with the stages this invocation finished, beside the other invocations'
+    # for the package stage's manifests.
+    plan = resource_plan(
+        host_resources.report_resource_budget(args),
+        options=args,
+        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
+    )
+    with program_telemetry(
+        pipeline=TELEMETRY_PIPELINE,
+        resource_plan=plan,
+        record_stage_resources=True,
+    ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        if telemetry.stage_resources is not None:
+            telemetry.stage_resources.add_stage_end_listener(
+                functools.partial(_add_stage_resource_entry, args.checkpoint_dir)
+            )
+        invocation = InvocationPlans(
+            args.checkpoint_dir / RESOURCE_PLANS_FILENAME,
+            plan,
+            telemetry_run_id=telemetry.run.run_id,
+        )
         sampler = RssSampler()
         sampler.start()
         started = time.time()
         try:
             if "materialize" in args.stages:
-                telemetry.transition_stage("materialize")
+                _start_local_stage(telemetry, args, "materialize")
                 with _local_gate_shadow_stage(args, "materialize"):
                     do_materialize(args)
+                invocation.add(["materialize"])
             if "calibrate" in args.stages:
-                telemetry.transition_stage("calibrate")
+                _start_local_stage(telemetry, args, "calibrate")
                 with _local_gate_shadow_stage(args, "calibrate"):
                     do_calibrate(args)
+                invocation.add(["calibrate"])
             if "qa" in args.stages:
-                telemetry.transition_stage("qa")
+                _start_local_stage(telemetry, args, "qa")
                 with _local_gate_shadow_stage(args, "qa"):
                     do_qa(args)
+                invocation.add(["qa"])
             if "finalize" in args.stages:
-                telemetry.transition_stage("finalize")
+                _start_local_stage(telemetry, args, "finalize")
                 with _local_gate_shadow_stage(args, "finalize"):
                     do_finalize(args)
+                invocation.add(["finalize"])
             if "package" in args.stages:
-                telemetry.transition_stage("package")
+                _start_local_stage(telemetry, args, "package")
+                # The manifests it writes hold its own plan with the others';
+                # the plans file takes the stage once it returns, so a package
+                # run refused before writing anything takes nothing.
                 with _local_gate_shadow_stage(args, "package"):
-                    do_package(args)
+                    do_package(
+                        args, resource_plans=invocation.entries_after(["package"])
+                    )
+                invocation.add(["package"])
         finally:
             sampler.stop()
             sampler.join(timeout=5)

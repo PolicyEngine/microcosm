@@ -12,7 +12,6 @@ import pandas as pd
 import pytest
 
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.uk_runtime.calibration_run import resign_uk_gate_report
 from microcosm.build.uk_runtime.local_targets import load_uk_population_contract
 from microcosm.build.uk_runtime.national_frame import (
     uk_national_frame,
@@ -49,15 +48,11 @@ def _load_fixture_module():
 
 _FIXTURES = _load_fixture_module()
 _green_certification_inputs_fixture = _FIXTURES.green_certification_inputs
-_signing_key_fixture = _FIXTURES.signing_key
 sha256 = _FIXTURES.sha256
 
-_SHARED_FIXTURES = (
-    _green_certification_inputs_fixture,
-    _signing_key_fixture,
-)
+_SHARED_FIXTURES = (_green_certification_inputs_fixture,)
 _CODE_PIN = "5fa48f07436a806ad75ff76fd22cfb8613bddbe0"
-#: The stages a national spine runs: the signed provenance names them, and the
+#: The stages a national spine runs: the certified provenance names them, and the
 #: assembler rederives the SPI Public Use Tape marker from them.
 _SPINE_STAGES = tuple(stage.stage for stage in load_country_spec("uk").sources.stages)
 _ATTEMPT_ID = "uk-frs-calibration-attempt-20260828T101112Z-1a2b3c4d"
@@ -267,7 +262,6 @@ def _build_assembler_inputs(
         report["release_evidence"]["calibration_diagnostics_sha256"] = diagnostics_sha
         if report_name == "release_cut_report_path":
             report["release_id"] = UK_NATIONAL_RELEASE_ID
-        resign_uk_gate_report(report)
         report_path.write_text(
             json.dumps(report, indent=2, sort_keys=True), encoding="utf-8"
         )
@@ -783,8 +777,8 @@ def test_assemble_takes_no_cut_tag(assembler_inputs, capsys) -> None:
 
 
 def test_assemble_refuses_substituted_spine(assembler_inputs) -> None:
-    # A same-shape spine with different weights, with only the unsigned build
-    # record's digest updated to match: the signed diagnostics pin must catch
+    # A same-shape spine with different weights, with only the uncertified build
+    # record's digest updated to match: the certified diagnostics pin must catch
     # the substitution before any NPZ pairing happens.
     write_uk_national_frame(
         _frame([9.0, 9.0], weight_kind=WeightKind.DESIGN),
@@ -794,7 +788,7 @@ def test_assemble_refuses_substituted_spine(assembler_inputs) -> None:
     record = json.loads(record_path.read_text(encoding="utf-8"))
     record["input_posture"]["sha256"] = sha256(assembler_inputs["spine"])
     record_path.write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(SystemExit, match="signed diagnostics.build.input_posture"):
+    with pytest.raises(SystemExit, match="certified diagnostics.build.input_posture"):
         _load_driver_module().main(assembler_inputs["argv"])
 
 
@@ -803,7 +797,7 @@ def test_assemble_refuses_build_record_attempt_id_tamper(assembler_inputs) -> No
     record = json.loads(record_path.read_text(encoding="utf-8"))
     record["build_id"] = "uk-frs-calibration-attempt-20260901T000000Z-deadbeef"
     record_path.write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(SystemExit, match="signed diagnostics.build.build_id"):
+    with pytest.raises(SystemExit, match="certified diagnostics.build.build_id"):
         _load_driver_module().main(assembler_inputs["argv"])
 
 
@@ -920,7 +914,7 @@ def test_assemble_refuses_spine_with_different_household_ids(
 def test_assemble_refuses_runtime_override_contradicting_provenance(
     assembler_inputs,
 ) -> None:
-    with pytest.raises(SystemExit, match="contradicts the signed provenance"):
+    with pytest.raises(SystemExit, match="contradicts the certified provenance"):
         _load_driver_module().main(
             [
                 *assembler_inputs["argv"],

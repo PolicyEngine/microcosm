@@ -1,8 +1,7 @@
-"""Shared signed green-certification fixtures for UK release tests."""
+"""Shared green-certification fixtures for UK release tests."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 from datetime import date
@@ -16,14 +15,12 @@ from microcosm.build.gate_battery import (
     EvidenceContext,
     FunctionBinding,
     GateBatteryRun,
-    gate_signing_key_env,
 )
 from microcosm.build.gates import GateResult
 from microcosm.build.uk_runtime.calibration_run import (
     UK_CALIBRATION_GATE_SCOPE,
     UK_NATIONAL_GATE_SCOPE,
     UK_SPINE_GATE_SCOPE,
-    resign_uk_gate_report,
     uk_scoped_gate_manifest,
 )
 from microcosm.build.uk_runtime.release_certification import (
@@ -37,16 +34,10 @@ from test_support.microcosm_build.uk_reform_validation import (
     write_complete_uk_reform_validation,
 )
 
-TEST_KEY = base64.b64encode(bytes(range(32))).decode("ascii")
 #: The projection source the stub seam records on its fence: the certifier
 #: requires an installed engine there. The version matches the runtime the
-#: assembler fixture signs into its diagnostics.
+#: assembler fixture writes into its diagnostics.
 STUB_PROJECTION_ENGINE = "policyengine-uk==2.89.0"
-
-
-@pytest.fixture(name="uk_certification_signing_key", autouse=True)
-def signing_key(monkeypatch):
-    monkeypatch.setenv(gate_signing_key_env("uk"), TEST_KEY)
 
 
 GREEN_SINCE_BASELINE_MASS = {
@@ -136,7 +127,6 @@ def write_part(
     payload = battery.report_payload()
     if augment:
         payload.update(augment)
-        resign_uk_gate_report(payload)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     return payload
 
@@ -240,7 +230,7 @@ def green_score_receipt(candidate_sha: str) -> dict:
 
 @pytest.fixture(name="green_certification_inputs")
 def green_certification_inputs(tmp_path: Path, monkeypatch):
-    """Three green signed parts plus a closed identity join.
+    """Three green parts plus a closed identity join.
 
     The spine sidecar describes a spine of one geographic clone whose
     geography binding is a release's (microcosm#931): the stand-in spine's

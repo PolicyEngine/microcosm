@@ -44,6 +44,10 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from test_support.microcosm_build.published_target_surfaces import (
+    published_national_build_ids,
+    published_national_target_surfaces,
+)
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
     published_json_schema_errors,
@@ -254,6 +258,7 @@ def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
             staging_run_id="observed-run",
             release_id="release-id",
             dry_run_gates_report=None,
+            maximum_microsim_batch_size=None,
         ),
     )
     monkeypatch.setattr(builder._ReleaseDryRun, "start", lambda args, argv: None)
@@ -2604,8 +2609,10 @@ def _exact_k_builder_argv(k: str, *, seed: int | None = 17) -> list[str]:
         "incumbent.json",
         "--incumbent-diagnostics-sha256",
         "d" * 64,
-        "--frozen-target-surface-sha256",
+        "--frozen-target-names-sha256",
         "e" * 64,
+        "--frozen-target-values-sha256",
+        "f" * 64,
         "--out",
         "out",
         "--release-id",
@@ -2632,6 +2639,52 @@ def test_builder_exact_k_parser_enforces_charter_and_explicit_seed(capsys) -> No
     assert parsed.exact_k == "N"
     assert parsed.seed == 17
     assert parsed.no_staging is True
+
+
+def test_builder_exact_k_parser_takes_the_recorded_target_name_and_value_hashes(
+    capsys,
+) -> None:
+    builder = _load_builder_module()
+
+    try:
+        parsed = builder._parse_args(_exact_k_builder_argv("20000"))
+    except SystemExit:
+        pytest.fail(
+            "the parser refused the recorded target name and value hashes: "
+            f"{capsys.readouterr().err}"
+        )
+
+    assert parsed.frozen_target_names_sha256 == "e" * 64
+    assert parsed.frozen_target_values_sha256 == "f" * 64
+
+
+@pytest.mark.parametrize(
+    ("flag", "replacement"),
+    (
+        ("--frozen-target-names-sha256", None),
+        ("--frozen-target-values-sha256", None),
+        ("--frozen-target-names-sha256", "E" * 64),
+        ("--frozen-target-values-sha256", "f" * 63),
+    ),
+)
+def test_builder_exact_k_parser_refuses_a_missing_or_malformed_target_hash(
+    capsys, flag: str, replacement: str | None
+) -> None:
+    builder = _load_builder_module()
+    argv = _exact_k_builder_argv("20000")
+    flag_position = argv.index(flag)
+    if replacement is None:
+        del argv[flag_position : flag_position + 2]
+    else:
+        argv[flag_position + 1] = replacement
+
+    with pytest.raises(SystemExit):
+        builder._parse_args(argv)
+
+    assert (
+        f"{flag} must be exactly 64 lowercase hexadecimal characters"
+        in capsys.readouterr().err
+    )
 
 
 def test_scf_education_debt_stage_is_opt_in_and_follows_auto_loans() -> None:
@@ -7979,7 +8032,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         incumbent.write_text(
             json.dumps(
                 {
-                    "target_surface": {"sha256": "e" * 64, "n_targets": 0},
+                    # The earlier release's full hash differs from this
+                    # build's: only target names and values are compared.
+                    "target_surface": {
+                        "sha256": "0" * 64,
+                        "names_sha256": "e" * 64,
+                        "values_sha256": "f" * 64,
+                        "n_targets": 0,
+                    },
                     "build": {"target_loss_basis": loss_basis},
                     "targets": [],
                 }
@@ -8013,8 +8073,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             str(incumbent),
             "--incumbent-diagnostics-sha256",
             incumbent_sha256,
-            "--frozen-target-surface-sha256",
+            "--frozen-target-names-sha256",
             "e" * 64,
+            "--frozen-target-values-sha256",
+            "f" * 64,
             "--out",
             str(out),
             "--release-id",
@@ -9561,6 +9623,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         *,
         seed,
         maximum_microsim_batch_size=None,
+        diagnostics_out=None,
     ):
         captured["health_stage_events"].append("aca")
         return frame
@@ -9854,7 +9917,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "target_surface_payload",
         lambda result: {
-            "sha256": "e" * 64,
+            # A full hash unlike both the incumbent's and the recorded names
+            # and values hashes, so only the names and values can match.
+            "sha256": "d" * 64,
+            "names_sha256": "e" * 64,
+            "values_sha256": "f" * 64,
             "n_targets": 0 if prepared_pool else 1,
         },
     )
@@ -10430,6 +10497,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "failures": ["fixture PUF own-tail donor missing"],
                 "details": {"status": "failed"},
             }
+            # The run accepted the recorded target names and values and
+            # records them as the exact-k fingerprint.
+            frozen_register = captured["diagnostics"]["exact_k_ladder"][
+                "frozen_target_register"
+            ]
+            assert frozen_register["target_names_sha256"] == "e" * 64
+            assert frozen_register["target_values_sha256"] == "f" * 64
             return
     else:
         # Corridor order: SSI delivery + basis note, health-input crash
@@ -10931,24 +11005,168 @@ def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
     )
 
 
-def test_incumbent_diagnostics_must_match_current_target_surface(tmp_path) -> None:
-    builder = _load_builder_module()
-    incumbent_path = tmp_path / "calibration_diagnostics.json"
-    current_surface = {"sha256": "a" * 64, "n_targets": 33_127}
-    incumbent_payload = {
-        "target_surface": {"sha256": "b" * 64, "n_targets": 6_877},
-        "targets": [],
+def _target_set_block(
+    *, full_sha256: str, names_sha256: str, values_sha256: str
+) -> dict[str, object]:
+    """A diagnostics file's ``target_surface`` block with its three hashes."""
+
+    return {
+        "sha256": full_sha256,
+        "names_sha256": names_sha256,
+        "values_sha256": values_sha256,
+        "n_targets": 3,
     }
 
-    with pytest.raises(
-        RuntimeError,
-        match="Score the incumbent on the current target surface",
-    ):
+
+def test_incumbent_comparison_accepts_equal_target_names_and_values_under_a_new_full_hash(
+    tmp_path,
+) -> None:
+    """The full hash may change while target names and values stay equal
+    (decision 1.1 · 1 as amended on 2026-11-17)."""
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    incumbent_surface = _target_set_block(
+        full_sha256="b" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+
+    try:
         builder._assert_incumbent_target_surface_matches(
             current_surface,
+            {"target_surface": incumbent_surface, "targets": []},
+            path=tmp_path / "calibration_diagnostics.json",
+        )
+    except RuntimeError as refusal:
+        pytest.fail(f"refused equal target names and values: {refusal}")
+
+
+@pytest.mark.parametrize("differing_hash", ("names_sha256", "values_sha256"))
+def test_incumbent_comparison_refuses_different_target_names_or_values(
+    tmp_path, differing_hash: str
+) -> None:
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    incumbent_surface = {**current_surface, differing_hash: "e" * 64}
+
+    with pytest.raises(RuntimeError) as refusal:
+        builder._assert_incumbent_target_surface_matches(
+            current_surface,
+            {"target_surface": incumbent_surface, "targets": []},
+            path=tmp_path / "calibration_diagnostics.json",
+        )
+
+    message = str(refusal.value)
+    assert f"{differing_hash} differs" in message
+    assert f"current {current_surface[differing_hash]}" in message
+    assert f"incumbent {'e' * 64}" in message
+    assert "Score the incumbent on the current targets" in message
+
+
+@pytest.mark.parametrize(
+    ("hash_field", "stored_value"),
+    (
+        ("names_sha256", None),
+        ("values_sha256", None),
+        ("values_sha256", "D" * 64),
+    ),
+)
+def test_incumbent_comparison_refuses_diagnostics_without_name_and_value_hashes(
+    tmp_path, hash_field: str, stored_value: str | None
+) -> None:
+    builder = _load_builder_module()
+    incumbent_path = tmp_path / "calibration_diagnostics.json"
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    incumbent_surface = dict(current_surface)
+    if stored_value is None:
+        del incumbent_surface[hash_field]
+    else:
+        incumbent_surface[hash_field] = stored_value
+
+    with pytest.raises(ValueError) as refusal:
+        builder._assert_incumbent_target_surface_matches(
+            current_surface,
+            {"target_surface": incumbent_surface, "targets": []},
+            path=incumbent_path,
+        )
+
+    message = str(refusal.value)
+    assert str(incumbent_path) in message
+    assert f"target_surface.{hash_field}" in message
+
+
+@pytest.mark.parametrize("build", published_national_build_ids())
+def test_published_national_diagnostics_compare_by_target_names_and_values(
+    tmp_path, build: str
+) -> None:
+    """Every published national diagnostics file can still be an earlier
+    release: a build with its target names and values passes whatever its
+    full hash, and a build with other target values is refused."""
+    builder = _load_builder_module()
+    published_surface = published_national_target_surfaces()[build]
+    incumbent_payload = {"target_surface": dict(published_surface), "targets": []}
+    incumbent_path = tmp_path / "calibration_diagnostics.json"
+    current_surface = {**published_surface, "sha256": "0" * 64}
+
+    try:
+        builder._assert_incumbent_target_surface_matches(
+            current_surface, incumbent_payload, path=incumbent_path
+        )
+    except (RuntimeError, ValueError) as refusal:
+        pytest.fail(f"refused published build {build}: {refusal}")
+
+    with pytest.raises(RuntimeError, match="values_sha256 differs"):
+        builder._assert_incumbent_target_surface_matches(
+            {**published_surface, "values_sha256": "0" * 64},
             incumbent_payload,
             path=incumbent_path,
         )
+
+
+def test_exact_k_check_accepts_the_recorded_names_and_values_under_a_new_full_hash() -> (
+    None
+):
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+
+    builder._assert_exact_k_target_names_and_values_match(
+        current_surface,
+        recorded_names_sha256="c" * 64,
+        recorded_values_sha256="d" * 64,
+    )
+
+
+@pytest.mark.parametrize("differing_hash", ("names_sha256", "values_sha256"))
+def test_exact_k_check_refuses_target_names_or_values_other_than_the_recorded(
+    differing_hash: str,
+) -> None:
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    recorded = {"names_sha256": "c" * 64, "values_sha256": "d" * 64}
+    recorded[differing_hash] = "e" * 64
+
+    with pytest.raises(ValueError) as refusal:
+        builder._assert_exact_k_target_names_and_values_match(
+            current_surface,
+            recorded_names_sha256=recorded["names_sha256"],
+            recorded_values_sha256=recorded["values_sha256"],
+        )
+
+    message = str(refusal.value)
+    assert f"{differing_hash} differs" in message
+    assert f"current {current_surface[differing_hash]}" in message
+    assert f"recorded {'e' * 64}" in message
+    # The refusal names the flags that hold the recorded fingerprint.
+    assert "--frozen-target-names-sha256" in message
+    assert "--frozen-target-values-sha256" in message
 
 
 def test_exact_k_gate_requires_strict_weighted_loss_improvement() -> None:
@@ -11587,7 +11805,8 @@ def test_aca_source_runtime_refreshes_degenerate_release_inputs(monkeypatch) -> 
             [400.0, 1200.0]
         ),
         "assigned_aca_ptc": np.asarray([0.0, 0.0]),
-        "aca_ptc": np.asarray([100.0, 0.0]),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 0.0]),
+        "aca_magi_fraction": np.asarray([1.25, 2.0]),
         "slcsp": np.asarray([1000.0, 1000.0]),
     }
 
@@ -11624,6 +11843,399 @@ def test_aca_source_runtime_refreshes_degenerate_release_inputs(monkeypatch) -> 
         frame.table("tax_unit")["selected_marketplace_plan_benchmark_ratio"].nunique()
         == 1
     )
+
+
+def test_aca_source_person_table_derives_subsidized_anchor_from_now_mrks() -> None:
+    builder = _load_builder_module()
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000, 3000, 4000], dtype="int64"),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000], dtype="int64"
+            ),
+            # 1: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1) -> True
+            # 2: unsubsidized Marketplace (NOW_MRK=1, NOW_MRKS=2) -> False
+            # 3: no Marketplace (NOW_MRK=2, NOW_MRKS=2) -> False
+            # 4: missing NOW_MRKS (e.g. non-ASEC arm) -> False
+            "has_marketplace_health_coverage_at_interview": [
+                True,
+                True,
+                False,
+                False,
+            ],
+            "NOW_MRKS": [1.0, 2.0, 2.0, np.nan],
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+                    "state_fips": np.asarray([1, 1, 1, 1]),
+                }
+            ),
+            "tax_unit": pd.DataFrame({"tax_unit_id": [10, 20, 30, 40]}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200, 300, 400]}),
+            "family": pd.DataFrame({"family_id": [1000, 2000, 3000, 4000]}),
+            "marital_unit": pd.DataFrame(
+                {"marital_unit_id": [10000, 20000, 30000, 40000]}
+            ),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([1.0, 1.0, 1.0, 1.0]),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+
+    aca_person = builder._aca_source_person_table(frame)
+    anchor = aca_person[builder.US_ACA_REPORTED_SUBSIDIZED_ANCHOR].tolist()
+    assert anchor == [True, False, False, False]
+
+    # Pre-existing explicit anchor column takes precedence over NOW_MRKS.
+    person_with_explicit = person.assign(
+        **{
+            builder.US_ACA_REPORTED_SUBSIDIZED_ANCHOR: [
+                False,
+                True,
+                False,
+                False,
+            ]
+        }
+    )
+    explicit_frame = Frame(
+        {**{e: frame.table(e) for e in frame.entities}, "person": person_with_explicit},
+        builder.US_SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+    assert builder._aca_source_person_table(explicit_frame)[
+        builder.US_ACA_REPORTED_SUBSIDIZED_ANCHOR
+    ].tolist() == [False, True, False, False]
+
+
+def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    # Four eligible/ineligible single-person tax units in AL (weight 1 each),
+    # target = 2 APTC recipients:
+    # - unit 10: unsubsidized Marketplace (NOW_MRK=1, NOW_MRKS=2), high draw 0.90 -> NOT anchored, False
+    # - unit 20: no Marketplace (NOW_MRK=2, NOW_MRKS=2), low draw 0.05 -> filled by draw, True
+    # - unit 30: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), high draw 0.95 -> anchored, True!
+    # - unit 40: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), ineligible (aca_ptc_before_filing_gate=0) -> stays False!
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000, 3000, 4000], dtype="int64"),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000], dtype="int64"
+            ),
+            "has_marketplace_health_coverage_at_interview": [
+                True,
+                False,
+                True,
+                True,
+            ],
+            "NOW_MRKS": np.asarray([2, 2, 1, 1], dtype="int64"),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+                    "state_fips": np.asarray([1, 1, 1, 1]),
+                }
+            ),
+            "tax_unit": pd.DataFrame(
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+                    "stable_tax_unit_draw": [0.90, 0.05, 0.95, 0.01],
+                    "takes_up_aca_if_eligible": [False, False, False, False],
+                    "selected_marketplace_plan_benchmark_ratio": [1.0, 1.0, 1.0, 1.0],
+                }
+            ),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200, 300, 400]}),
+            "family": pd.DataFrame({"family_id": [1000, 2000, 3000, 4000]}),
+            "marital_unit": pd.DataFrame(
+                {"marital_unit_id": [10000, 20000, 30000, 40000]}
+            ),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([1.0, 1.0, 1.0, 1.0]),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.al.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=2.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+    values = {
+        "is_aca_ptc_eligible": np.asarray([1.0, 1.0, 1.0, 0.0]),
+        "is_aca_ptc_eligible:person": np.asarray([1.0, 1.0, 1.0, 0.0]),
+        "health_insurance_premiums_without_medicare_part_b": np.asarray(
+            [400.0, 500.0, 600.0, 700.0]
+        ),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 150.0, 200.0, 0.0]),
+        "aca_magi_fraction": np.asarray([1.5, 1.5, 1.5, 1.5]),
+        "slcsp": np.asarray([1000.0, 1000.0, 1000.0, 1000.0]),
+    }
+
+    def fake_calculate_array(simulation, variable, *, map_to=None):
+        assert map_to in {"tax_unit", "person"}
+        if map_to == "person":
+            return values[f"{variable}:person"]
+        return values[variable]
+
+    monkeypatch.setattr(builder, "_calculate_array", fake_calculate_array)
+
+    refreshed = builder._with_aca_marketplace_source_outputs(
+        frame,
+        specs,
+        seed=42,
+        simulation=object(),
+    )
+    assigned = refreshed.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    assert bool(assigned.loc[10]) is False
+    assert bool(assigned.loc[20]) is True
+    assert bool(assigned.loc[30]) is True
+    assert bool(assigned.loc[40]) is False
+
+    # Also verify stale IRS SOI PTC specs (returns + amount targets) do NOT
+    # override CMS 2024 OEP APTC recipient calibration or alter the NOW_MRKS
+    # anchor / propensity-adjusted fill order (decision d3800, #168/#232).
+    joint_specs = (
+        *specs,
+        TargetSpec(
+            name="irs_soi.ty2022.historic_table_2.al.all.premium_tax_credit_returns",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=1.0,
+            source="IRS SOI",
+            family="irs_soi",
+            metadata={
+                "target_role": "aca_ptc_returns",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="irs_soi.ty2022.historic_table_2.al.all.premium_tax_credit_amount",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=100.0,
+            source="IRS SOI",
+            family="irs_soi",
+            metadata={
+                "target_role": "aca_spending",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+    joint_values = {
+        **values,
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 500.0, 200.0, 0.0]),
+    }
+
+    def fake_joint_calculate_array(simulation, variable, *, map_to=None):
+        assert map_to in {"tax_unit", "person"}
+        if map_to == "person":
+            return joint_values[f"{variable}:person"]
+        return joint_values[variable]
+
+    monkeypatch.setattr(builder, "_calculate_array", fake_joint_calculate_array)
+    joint_refreshed = builder._with_aca_marketplace_source_outputs(
+        frame,
+        joint_specs,
+        seed=42,
+        simulation=object(),
+    )
+    joint_assigned = joint_refreshed.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    assert bool(joint_assigned.loc[10]) is False
+    assert bool(joint_assigned.loc[20]) is True
+    assert bool(joint_assigned.loc[30]) is True
+    assert bool(joint_assigned.loc[40]) is False
+
+
+def test_aca_source_runtime_applies_cms_fpl_propensity_and_diagnostics(
+    monkeypatch,
+) -> None:
+    """CMS 2024 OEP FPL-band propensity concentrates fill in 100-150% FPL over
+    >400% FPL, stays identical across microsim batch sizes, and populates
+    us_aca_take_up diagnostics (microcosm#168/#232, decision d3800)."""
+    builder = _load_builder_module()
+    # Two eligible unanchored single-person units in AL (FIPS 01):
+    # - unit 10: 125% FPL (100_150 band; AL CMS OEP share ~61%), draw = 0.50
+    # - unit 20: 450% FPL (400_plus band; AL CMS OEP share ~1.5%), draw = 0.15
+    # With equal eligible mass (0.5 each), propensities are ~1.22 vs ~0.03,
+    # so aca_fill_draw = u / propensity is ~0.41 for unit 10 vs ~5.0 for unit 20:
+    # unit 10 wins the single CMS APTC recipient slot despite higher raw draw.
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2], dtype="int64"),
+            "person_household_id": np.asarray([1, 2], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000], dtype="int64"),
+            "person_marital_unit_id": np.asarray([10000, 20000], dtype="int64"),
+            "has_marketplace_health_coverage_at_interview": [False, False],
+            "NOW_MRKS": np.asarray([2, 2], dtype="int64"),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2], dtype="int64"),
+                    "state_fips": np.asarray([1, 1]),
+                }
+            ),
+            "tax_unit": pd.DataFrame(
+                {
+                    "tax_unit_id": np.asarray([10, 20], dtype="int64"),
+                    "stable_tax_unit_draw": [0.50, 0.15],
+                    "takes_up_aca_if_eligible": [False, False],
+                    "selected_marketplace_plan_benchmark_ratio": [1.0, 1.0],
+                }
+            ),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200]}),
+            "family": pd.DataFrame({"family_id": [1000, 2000]}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": [10000, 20000]}),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([1.0, 1.0]),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.al.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=1.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+    tax_values = {
+        10: {
+            "is_aca_ptc_eligible": 1.0,
+            "aca_ptc_before_filing_gate": 6000.0,
+            "aca_magi_fraction": 1.25,
+            "health_insurance_premiums_without_medicare_part_b": 100.0,
+            "slcsp": 6000.0,
+        },
+        20: {
+            "is_aca_ptc_eligible": 1.0,
+            "aca_ptc_before_filing_gate": 1500.0,
+            "aca_magi_fraction": 4.50,
+            "health_insurance_premiums_without_medicare_part_b": 4000.0,
+            "slcsp": 6000.0,
+        },
+    }
+
+    class FakeMicrosimulation:
+        def __init__(self, *, dataset):
+            self.dataset = dataset
+
+        def _invalidate_all_caches(self):
+            pass
+
+        def get_holder(self, variable):
+            return SimpleNamespace(get_known_periods=lambda: [])
+
+    def fake_calculate_array(simulation, variable, *, map_to=None):
+        if map_to == "person":
+            n = len(simulation.dataset.table("person"))
+            return np.ones(n, dtype=np.float64)
+        return np.asarray(
+            [
+                tax_values[int(tax_unit_id)][variable]
+                for tax_unit_id in simulation.dataset.table("tax_unit")["tax_unit_id"]
+            ],
+            dtype=np.float64,
+        )
+
+    monkeypatch.setattr(builder, "_assert_no_formula_owned_columns", lambda _f: None)
+    monkeypatch.setattr(builder, "_dataset_from_frame", lambda f, **kw: f)
+    monkeypatch.setattr(builder, "_calculate_array", fake_calculate_array)
+
+    diagnostics: dict[str, object] = {}
+    single_pass = builder._with_aca_marketplace_source_outputs(
+        frame,
+        specs,
+        seed=42,
+        simulation=FakeMicrosimulation(dataset=frame),
+        diagnostics_out=diagnostics,
+    )
+    batched_diagnostics: dict[str, object] = {}
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_us",
+        SimpleNamespace(Microsimulation=FakeMicrosimulation),
+    )
+    batched = builder._with_aca_marketplace_source_outputs(
+        frame,
+        specs,
+        seed=42,
+        simulation=None,
+        maximum_microsim_batch_size=1,
+        diagnostics_out=batched_diagnostics,
+    )
+
+    single_assigned = single_pass.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    batched_assigned = batched.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    assert single_assigned.to_dict() == {10: True, 20: False}
+    assert batched_assigned.to_dict() == single_assigned.to_dict()
+    assert diagnostics == batched_diagnostics
+    assert "fpl_propensity" in diagnostics
+    assert diagnostics["national"]["taker_people"] == 1.0
+    assert diagnostics["national"]["assigned_aca_ptc_total"] == 6000.0
+    assert diagnostics["national"]["fpl_bands"]["100_150"]["taker_people"] == 1.0
+    assert diagnostics["national"]["fpl_bands"]["400_500"]["taker_people"] == 0.0
 
 
 def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> None:
@@ -11678,19 +12290,22 @@ def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> N
     tax_values = {
         10: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 100.0,
+            "aca_ptc_before_filing_gate": 100.0,
+            "aca_magi_fraction": 1.25,
             "health_insurance_premiums_without_medicare_part_b": 400.0,
             "slcsp": 1000.0,
         },
         20: {
             "is_aca_ptc_eligible": 0.0,
-            "aca_ptc": 200.0,
+            "aca_ptc_before_filing_gate": 200.0,
+            "aca_magi_fraction": 2.25,
             "health_insurance_premiums_without_medicare_part_b": 500.0,
             "slcsp": 1100.0,
         },
         30: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 300.0,
+            "aca_ptc_before_filing_gate": 300.0,
+            "aca_magi_fraction": 3.25,
             "health_insurance_premiums_without_medicare_part_b": 600.0,
             "slcsp": 1200.0,
         },
@@ -11917,13 +12532,37 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
 
     specs = (
         TargetSpec(
-            name="irs_soi.ty2022.historic_table_2.state_broad.ca.all."
-            "premium_tax_credit_amount",
+            name="cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
             entity="household",
             measure="assigned_aca_ptc",
             value=100.0,
-            source="SOI",
-            family="irs_soi",
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.us.aptc_recipients",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=19_743_689.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "ledger_geography_level": "country",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=9_000_000_000.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
             metadata={
                 "target_role": "aca_spending",
                 "state_fips": "06",
@@ -11931,15 +12570,14 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
             },
         ),
         TargetSpec(
-            name="irs_soi.ty2023.congressional_district_2022.all_returns."
-            "ca_01.premium_tax_credit_amount",
+            name="cms_aca.oep2024.congressional_district.ca_01.aptc_recipients",
             entity="household",
             measure="assigned_aca_ptc",
             value=75.0,
-            source="SOI",
-            family="irs_soi",
+            source="CMS Marketplace OEP",
+            family="cms_aca",
             metadata={
-                "target_role": "aca_spending",
+                "target_role": "aca_ptc_recipients",
                 "state_fips": "06",
                 "ledger_geography_level": "congressional_district",
                 "congressional_district_geoid": "0601",
@@ -11947,14 +12585,14 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
         ),
         TargetSpec(
             name="irs_soi.ty2023.congressional_district_2022.all_returns."
-            "ca_total.premium_tax_credit_amount",
+            "ca_total.aptc_recipients",
             entity="household",
             measure="assigned_aca_ptc",
             value=125.0,
             source="SOI",
             family="irs_soi",
             metadata={
-                "target_role": "aca_spending",
+                "target_role": "aca_ptc_recipients",
                 "state_fips": "06",
                 "ledger_geography_level": "state",
                 "ledger_layout_groupby_dimension": ("irs_soi.congressional_district"),
@@ -11965,17 +12603,51 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
 
     tables = builder._aca_source_target_tables(specs)
 
-    amount_table = tables["irs_soi_premium_tax_credit_amount_by_state"]
-    assert amount_table.to_dict("records") == [
+    assert set(tables) == {builder.US_ACA_APTC_TARGET_TABLE}
+    aptc_table = tables[builder.US_ACA_APTC_TARGET_TABLE]
+    assert aptc_table.to_dict("records") == [
         {
             "state_fips": "06",
             "target": 100.0,
-            "source_record_id": (
-                "irs_soi.ty2022.historic_table_2.state_broad.ca.all."
-                "premium_tax_credit_amount"
-            ),
+            "source_record_id": "cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
         }
     ]
+
+
+def test_aca_source_target_tables_refuse_duplicate_state_targets() -> None:
+    builder = _load_builder_module()
+
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2023.state_marketplace.ca.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=90.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=100.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="received duplicate state target"):
+        builder._aca_source_target_tables(specs)
 
 
 def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
@@ -13342,6 +14014,25 @@ def _finish_with_recorded_contract(
     return commands, validated
 
 
+#: A build run's resource plan as its record carries it (tracker task 1.8 · 4).
+BUILD_RESOURCE_PLAN = {
+    "schema_version": 1,
+    "cores": 6,
+    "batch_size": {"option": "--maximum-microsim-batch-size", "value": 2},
+}
+
+
+#: The two runs' resource plans certification hands the manifests.
+RELEASE_RESOURCE_PLANS = {
+    "build": BUILD_RESOURCE_PLAN,
+    "certification": {
+        "schema_version": 1,
+        "cores": 4,
+        "post_export_workers": {"mode": "serial"},
+    },
+}
+
+
 def test_build_manifests_emits_policyengine_certifiable_release_manifest(
     monkeypatch, tmp_path
 ) -> None:
@@ -13471,6 +14162,7 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
             "crosswalk": {"sha256": "c" * 64},
             "join": {"acs_source_people": 856_626},
         },
+        resource_plan=RELEASE_RESOURCE_PLANS,
     )
     commands, validated = _finish_with_recorded_contract(
         builder,
@@ -13560,6 +14252,11 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
         "total_build_seconds": 7.0,
     }
     assert manifest["default_dataset"] == build_manifest["dataset"]["default"]
+    # Both runs' resource plans are run metadata beside the timing (tracker
+    # task 1.8 · 4); the release manifest's build details, the plan among
+    # them, move to its top level in the build-folder layout.
+    assert build_manifest.get("resource_plan") == RELEASE_RESOURCE_PLANS
+    assert manifest.get("resource_plan") == RELEASE_RESOURCE_PLANS
     assert manifest["base_population_scale"]["details"]["mass_repair"]["factor"] == 5.87
     assert manifest["compatible_core_packages"] == [
         {"name": "policyengine-core", "specifier": "==3.26.11"}
@@ -13739,7 +14436,11 @@ def _gate_failed_exact_k_inputs(builder):
         "pool_manifest": pool_manifest,
         "authenticated_pool_h5": authenticated_pool_h5,
         "ledger_artifact": {"facts_sha256": "3" * 64},
-        "target_surface": {"sha256": "4" * 64},
+        "target_surface": {
+            "sha256": "4" * 64,
+            "names_sha256": "6" * 64,
+            "values_sha256": "7" * 64,
+        },
         "target_loss_basis": {"method": "fixture"},
         "incumbent_diagnostics_sha256": "5" * 64,
         "incumbent_fit_gate": builder.GateResult("incumbent_fit", True),
@@ -13782,6 +14483,28 @@ def test_exact_k_receipt_carries_current_worker_authentication() -> None:
     receipt = builder._exact_k_ladder_manifest_payload(**inputs)
 
     assert receipt["pool"]["worker_execution_authentication"] == (worker_authentication)
+
+
+@pytest.mark.parametrize("missing_hash", ("names_sha256", "values_sha256"))
+def test_exact_k_record_refuses_a_target_set_without_name_and_value_hashes(
+    missing_hash: str,
+) -> None:
+    """The exact-k record never writes a missing fingerprint hash as null."""
+    builder = _load_builder_module()
+    inputs = _gate_failed_exact_k_inputs(builder)
+    inputs["pool_manifest"] = {
+        **inputs["pool_manifest"],
+        "agreement_gate": {"passed": True},
+    }
+    target_surface = dict(inputs["target_surface"])
+    del target_surface[missing_hash]
+    inputs["target_surface"] = target_surface
+
+    with pytest.raises(
+        ValueError,
+        match=rf"target_surface\.{missing_hash} must be 64 lowercase hexadecimal",
+    ):
+        builder._exact_k_ladder_manifest_payload(**inputs)
 
 
 def _gate_failed_base_pool_receipt() -> dict[str, object]:
@@ -13945,7 +14668,8 @@ def test_build_manifests_uses_loadable_paths_and_round_trips_exact_count_receipt
             "diagnostics_sha256": "e" * 64,
         },
         "frozen_target_register": {
-            "target_surface_sha256": "b" * 64,
+            "target_names_sha256": "b" * 64,
+            "target_values_sha256": "a" * 64,
             "incumbent_diagnostics_sha256": "f" * 64,
             "incumbent_fit": {
                 "passed": True,
@@ -14179,6 +14903,56 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
+    assert failures == []
+
+
+def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
+    monkeypatch, tmp_path
+) -> None:
+    from microcosm.data.contract import (
+        _check_local_artifact_hashes,
+        _check_release_manifest,
+    )
+
+    builder = _load_builder_module()
+    assert "us_aca_take_up" in builder.US_STAGING_RESULT_FILES
+    assert "us_aca_take_up.json" in builder.US_CERTIFICATION_OUTPUT_FILES
+
+    # When us_aca_take_up.json is absent (e.g. legacy build record without
+    # take_up.aca), _build_manifests succeeds and omits the artifact cleanly.
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path / "without_aca", coverage={}
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
+    )
+    manifest_without = json.loads((release_dir / "release_manifest.json").read_text())
+    assert "us_aca_take_up" not in manifest_without["artifacts"]
+
+    # When us_aca_take_up.json is written during certification, _build_manifests
+    # pins its SHA-256 and contract/publication helpers recognize it.
+    release_id2, release_dir2, artifact_root2 = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path / "with_aca", coverage={}
+    )
+    aca_path = release_dir2 / "us_aca_take_up.json"
+    aca_path.write_text(
+        '{"schema_version": 1, "variable": "takes_up_aca_if_eligible"}\n'
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id2, release_dir2, artifact_root2)
+    )
+    manifest_with = json.loads((release_dir2 / "release_manifest.json").read_text())
+    assert manifest_with["artifacts"]["us_aca_take_up"] == {
+        "kind": "diagnostics",
+        "path": "us_aca_take_up.json",
+        "repo_id": builder.REPO_ID,
+        "revision": release_id2,
+        "sha256": hashlib.sha256(aca_path.read_bytes()).hexdigest(),
+    }
+    assert "us_aca_take_up.json" in _declared_artifacts_in_build_directory(release_dir2)
+    failures: list[str] = []
+    _check_release_manifest(manifest_with, release_id2, failures)
+    _check_local_artifact_hashes(release_dir2, manifest_with, failures)
     assert failures == []
 
 
@@ -21011,6 +21785,7 @@ def test_a_build_that_must_send_telemetry_stops_before_any_input_without_an_emit
             release_id="release-id",
             dry_run_gates_report=None,
             out=output,
+            maximum_microsim_batch_size=None,
         ),
     )
 
@@ -21063,11 +21838,15 @@ def _build_record_fixture(
     terminal_gate_failures=(),
     staging=None,
     staging_settings=None,
+    stage_resource_use=None,
+    sample=None,
 ) -> tuple[Path, dict]:
     """A minimal finished build: the files certification reads, and its record.
 
     Its gate evidence is two of the build's files; the build wrote no ESI
     premium evidence, and the smoke's is certification's to write.
+    ``stage_resource_use``, when given, is what the build run recorded of its
+    stages' memory and CPU use.
     """
 
     release_root = tmp_path / "build"
@@ -21163,12 +21942,19 @@ def _build_record_fixture(
         medicaid_take_up_diagnostics={"states": []},
         snap_state_take_up_diagnostics={"states": []},
         timing={"calibration_seconds": 1.0, "build_seconds": 3.0},
+        resource_plan=BUILD_RESOURCE_PLAN,
         staging=staging or disabled_staging_delivery("--no-staging"),
         staging_settings=staging_settings
         or {
             "no_staging": True,
             "repo_id": None,
         },
+        **(
+            {"stage_resource_use": stage_resource_use}
+            if stage_resource_use is not None
+            else {}
+        ),
+        **({"sample": sample} if sample is not None else {}),
     )
     path = builder._write_us_build_record(release_root, payload)
     return path, payload
@@ -21191,6 +21977,9 @@ class _CertifyTelemetry:
 
     def fail(self, error) -> None:
         self.events.append(("fail", error))
+
+    def completed_stage_resource_use(self) -> list[dict]:
+        return []
 
 
 def _stub_certify_telemetry(builder, monkeypatch) -> dict[str, object]:
@@ -21249,7 +22038,11 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
+    # Schema 4 carries the build run's resource plan (tracker task 1.8 · 4),
+    # which certification puts in the manifests beside its own.
+    assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
+    assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert "release" not in payload
     assert "evidence_failure_owner_patterns" not in payload
     assert "evidence_release" not in payload["settings"]
@@ -21337,6 +22130,25 @@ def test_certification_refuses_a_record_it_cannot_read(tmp_path: Path) -> None:
         builder._read_us_build_record(path)
 
 
+def test_certification_refuses_a_record_without_a_resource_plan(
+    tmp_path: Path,
+) -> None:
+    """Schema 3 records carry no resource plan: certification refuses them
+    and names the code that built them (tracker task 1.8 · 4)."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    older = {
+        key: value
+        for key, value in payload.items()
+        if key not in ("resource_plan", "record_sha256")
+    }
+    older["schema_version"] = 3
+    older["record_sha256"] = builder._us_build_record_digest(older)
+    path.write_text(json.dumps(older))
+    with pytest.raises(RuntimeError, match=r"schema 3.*built with \(c{40}\)"):
+        builder._read_us_build_record(path)
+
+
 def test_certification_refuses_a_changed_scoring_plan(tmp_path: Path) -> None:
     builder = _load_builder_module()
     path, payload = _build_record_fixture(builder, tmp_path)
@@ -21346,6 +22158,62 @@ def test_certification_refuses_a_changed_scoring_plan(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="differs from the one the build recorded"):
         record.post_export_scoring_plan(args, result=record.calibration_result())
+
+
+def test_the_build_run_sends_and_records_its_resource_plan() -> None:
+    """Tracker task 1.8 · 4: the build run makes one plan from the budget it
+    reports, sends it in its telemetry run's first event and records it for
+    certification."""
+    import ast
+    import inspect
+    import textwrap
+
+    builder = _load_builder_module()
+    tree = ast.parse(textwrap.dedent(inspect.getsource(builder._main)))
+
+    def keyword(function_name: str, name: str) -> list[str]:
+        return [
+            ast.unparse(item.value)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and getattr(node.func, "id", None) == function_name
+            for item in node.keywords
+            if item.arg == name
+        ]
+
+    assert keyword("start_local_telemetry_emitter_service", "resource_plan") == [
+        "build_resource_plan"
+    ]
+    assert keyword("_us_build_record", "resource_plan") == ["build_resource_plan"]
+    (assignment,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["build_resource_plan"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "_release_resource_plan(host_resources.report_resource_budget(args), "
+        "options=args, "
+        "maximum_microsim_batch_size=args.maximum_microsim_batch_size)"
+    )
+
+
+def test_a_release_resource_plan_names_the_microsimulation_batch_size(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    budget = builder.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    plan = builder._release_resource_plan(
+        budget, options=None, maximum_microsim_batch_size=2_000
+    )
+    assert plan.get("batch_size") == {
+        "option": "--maximum-microsim-batch-size",
+        "value": 2_000,
+    }
+    assert plan["cores"] == 6
+    assert "post_export_workers" not in plan
 
 
 def test_certify_main_refuses_another_commit_and_a_certified_build(
@@ -21426,17 +22294,67 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
     assert certification.changed_since_build == ()
     # Certification runs in a telemetry run of its own, named after the
     # build's, and hands its progress handle to the post-export stages.
-    assert seen_telemetry["emitter_run"] == {
+    assert {
+        name: value
+        for name, value in seen_telemetry["emitter_run"].items()
+        if name != "resource_plan"
+    } == {
         "run_id": "populace-us-2024-test-build-certify",
         "country_code": "US",
         "pipeline": "us_fiscal_refresh",
         "candidate_id": "populace-us-2024-test-build",
         "release_id": "populace-us-2024-test-build",
         "run_kind": "certification",
+        # Certification records each stage's memory and CPU time.
+        "record_stage_resources": True,
     }
     assert seen_telemetry["progress_run_id"] == "populace-us-2024-test-build-certify"
     assert seen_telemetry["progress_build"] == "populace-us-2024-test-build"
     assert telemetry is seen_telemetry["telemetry"]
+
+
+def test_certification_records_its_resource_plan_beside_the_build_s(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Tracker task 1.8 · 4: certification sends its own resource plan in its
+    telemetry run's first event, and hands the manifests both runs' plans:
+    the build's, from its record, and its own, with the post-export workers
+    it chose."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(builder, tmp_path)
+    monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
+    monkeypatch.setenv("MICROCOSM_POST_EXPORT_WORKERS", "serial")
+    seen_telemetry = _stub_certify_telemetry(builder, monkeypatch)
+    handed: list[dict] = []
+    monkeypatch.setattr(
+        builder,
+        "_certify_us_build",
+        lambda record, **options: handed.append(options),
+    )
+    builder.certify_main([str(path.parent)])
+    (options,) = handed
+    plans = options.get("resource_plan")
+    assert isinstance(plans, dict)
+    assert set(plans) == {"build", "certification"}
+    assert plans["build"] == BUILD_RESOURCE_PLAN
+    certification_plan = plans["certification"]
+    assert seen_telemetry["emitter_run"].get("resource_plan") == certification_plan
+    # The batch size the build recorded, which certification scores with.
+    assert certification_plan["batch_size"] == {
+        "option": "--maximum-microsim-batch-size",
+        "value": 2,
+    }
+    assert certification_plan["machine"]["total_memory_bytes"] > 0
+    assert certification_plan["memory_budget"]["source"] == "default"
+    # The workers' figures alone; the machine and budget are recorded once.
+    workers = certification_plan["post_export_workers"]
+    assert (workers["mode"], workers["chosen_by"]) == (
+        "serial",
+        "MICROCOSM_POST_EXPORT_WORKERS=serial",
+    )
+    assert "total_memory_bytes" not in workers
+    assert "budget_bytes" not in workers
 
 
 def test_certification_chooses_the_tier_of_a_failed_build(
@@ -22640,3 +23558,1003 @@ def test_certification_and_the_build_refuse_another_checkouts_packages(
         )
     assert calls == [("stage", "preflight"), ("failed", "SystemExit")]
     assert not out.exists()
+
+
+# ---------------------------------------------------------------------------
+# Each stage's memory footprint and CPU time (microcosm.build.stage_resource_use)
+# ---------------------------------------------------------------------------
+
+_BUILD_STAGE_ENTRY = {
+    "run_id": "us-fiscal-refresh-build-1",
+    "stage_id": "preflight",
+    "status": "completed",
+    "tree_peak_footprint_bytes": 2_000,
+    "main_process_peak_footprint_bytes": 1_500,
+    "largest_child_peak_footprint_bytes": 500,
+    "tree_cpu_user_seconds": 3.0,
+    "tree_cpu_system_seconds": 0.5,
+    "footprint_readings": 4,
+    "wall_seconds": 2.25,
+}
+_CERTIFICATION_STAGE_ENTRY = {
+    **_BUILD_STAGE_ENTRY,
+    "run_id": "us-fiscal-refresh-build-1-certify",
+    "stage_id": "reform_coverage_smoke",
+}
+
+
+def test_both_runs_of_the_release_tool_record_each_stage_s_resource_use() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    calls = [
+        *_calls_named(
+            _builder_function(builder, "_main"), "start_local_telemetry_emitter_service"
+        ),
+        *_calls_named(
+            _builder_function(builder, "_certify_main_with_close_out"),
+            "start_local_telemetry_emitter_service",
+        ),
+    ]
+
+    assert len(calls) == 2
+    for call in calls:
+        keywords = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+        assert keywords.get("record_stage_resources") == "True"
+
+
+def test_the_build_hands_its_completed_stages_to_its_record() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    [call] = _calls_named(_builder_function(builder, "_main"), "_us_build_record")
+    keywords = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+
+    assert (
+        keywords.get("stage_resource_use")
+        == "_ACTIVE_EMITTER.completed_stage_resource_use()"
+    )
+
+
+def test_the_build_record_carries_the_build_run_s_stage_resource_use(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(
+        builder, tmp_path, stage_resource_use=[_BUILD_STAGE_ENTRY]
+    )
+
+    assert payload.get("stage_resource_use") == [_BUILD_STAGE_ENTRY]
+    record = builder._read_us_build_record(path)
+    assert record.stage_resource_use == [_BUILD_STAGE_ENTRY]
+
+
+def test_a_record_written_before_stage_resource_use_was_recorded_has_none(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(builder, tmp_path)
+    payload = json.loads(path.read_text())
+    payload.pop("stage_resource_use", None)
+    builder._write_us_build_record(path.parent, payload)
+
+    record = builder._read_us_build_record(path)
+
+    assert record.stage_resource_use == []
+
+
+def test_certification_lists_the_build_s_stages_then_its_own(tmp_path: Path) -> None:
+    import ast
+
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path, stage_resource_use=[_BUILD_STAGE_ENTRY]
+    )
+    record = builder._read_us_build_record(path)
+    telemetry = SimpleNamespace(
+        completed_stage_resource_use=lambda: [_CERTIFICATION_STAGE_ENTRY]
+    )
+
+    block = builder._certified_stage_resource_use(record, telemetry)
+
+    assert block == {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": [_BUILD_STAGE_ENTRY, _CERTIFICATION_STAGE_ENTRY],
+    }
+    assert builder._certified_stage_resource_use(record, None)["stages"] == [
+        _BUILD_STAGE_ENTRY
+    ]
+    keywords = {
+        kw.arg: ast.unparse(kw.value) for kw in _manifest_call(builder).keywords
+    }
+    assert (
+        keywords.get("stage_resource_use")
+        == "_certified_stage_resource_use(record, telemetry)"
+    )
+
+
+def test_both_manifests_record_each_stage_s_resource_use(monkeypatch, tmp_path) -> None:
+    builder = _load_builder_module()
+    release_id = "populace-us-2024-stage-resource-use"
+    release_dir = tmp_path / "release" / release_id
+    release_dir.mkdir(parents=True)
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    (artifact_root / builder.DATASET_FILENAME).write_bytes(b"h5")
+    (artifact_root / builder.CALIBRATION_FILENAME).write_bytes(b"npz")
+    (release_dir / "us_source_coverage.json").write_text("{}")
+    (release_dir / "us_ssi_take_up.json").write_text("{}")
+    monkeypatch.setattr(
+        builder,
+        "_runtime_versions",
+        lambda: {
+            "python": "3.14.0",
+            "microcosm-data": "0.1.0",
+            "policyengine-core": "3.32.5",
+            "policyengine-us": "2.2.1",
+        },
+    )
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "a" * 40)
+    block = {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": [_BUILD_STAGE_ENTRY, _CERTIFICATION_STAGE_ENTRY],
+    }
+
+    builder._build_manifests(
+        diagnostics_outcome=SimpleNamespace(
+            status="failed",
+            expected_schema_version=8,
+            error_code="validation_error",
+            message="Target hierarchy is incomplete.",
+        ),
+        stage_resource_use=block,
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root),
+    )
+
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("stage_resource_use") == block
+    assert release_manifest["build"].get("stage_resource_use") == block
+
+
+def test_build_progress_hands_over_its_emitter_s_completed_stages() -> None:
+    from microcosm.build.stage_resource_use import StageResourceRecorder
+    from microcosm.build.telemetry_emitter import TelemetryRun
+    from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+
+    builder = _load_builder_module()
+    emitter = FakeTelemetryEmitter(
+        TelemetryRun("rel-1", "US", "us_fiscal_refresh"),
+        stage_resources=StageResourceRecorder(run_id="rel-1"),
+    )
+    progress = builder._BuildProgress(
+        run_id="rel-1", emitter=emitter, staging_bundle=None
+    )
+
+    progress.stage("target_registry")
+    progress.stage("load_base_frame")
+
+    assert [entry["stage_id"] for entry in progress.completed_stage_resource_use()] == [
+        "target_registry"
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Sample builds (--sample-receipt): the release run on a sample of a base H5
+# that tools/sample_us_base_households.py wrote, for the 5% national run. The
+# build record names the sample and no tier certifies it.
+# ---------------------------------------------------------------------------
+
+_SAMPLED_BASE_BYTES = b"sampled base"
+_SAMPLED_HOUSEHOLDS = 9_000
+
+#: The checks a sample build records as information (tracker task 1.9 · 2):
+#: the 25 whose verdict depends on the number of households and the 10 whose
+#: dependence the code does not settle, less the two exact-k checks (a sample
+#: build cannot run --exact-k) and the reform-coverage smoke (certification's,
+#: which refuses a sample build).
+_SAMPLE_SIZE_DEPENDENT_CHECKS = (
+    "us_national_farm_business_income",
+    "us_national_domestic_production_ald",
+    "us_national_child_support",
+    "us_national_form_4952_election",
+    "us_national_capital_gain_details",
+    "us_national_casualty_loss",
+    "us_national_retirement_distributions",
+    "us_national_reported_coverage_vintage",
+    "us_national_ssi_take_up",
+    "us_national_medicaid_take_up",
+    "us_national_snap_state_take_up",
+    "us_national_input_mass_reference",
+    "us_national_degenerate_input",
+    "us_national_ecps_parity",
+    "us_national_ssi_take_up_final",
+    "us_national_ssi_take_up_delivery",
+    "medicaid_final_diagnostics_not_evaluated",
+    "us_national_reported_coverage_vintage_export",
+    "us_national_release_gates.zero_support_targets",
+    "us_national_release_gates.critical_target_fit",
+    "us_national_release_gates.soi_table_1_4_national_dollar_fit",
+    "us_national_release_input_coverage",
+    "us_national_export_input_mass",
+    "us_national_qrf_tail_concentration",
+    "us_national_qrf_tail_concentration.register_mismatch",
+)
+_SAMPLE_UNSETTLED_CHECKS = (
+    "us_national_qbi_inputs",
+    "us_national_disability_benefits",
+    "us_national_workers_compensation",
+    "us_national_educator_expense",
+    "us_national_energy_subsidy",
+    "us_national_misc_itemized",
+    "us_national_spm_independence_role",
+    "us_national_prior_year_income",
+    "us_national_scf_wealth",
+    "us_national_esi_premiums_anchor",
+)
+
+
+def _sample_receipt_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """A sampled base H5 (its bytes only) and the base sampler's receipt."""
+
+    sampled_h5 = tmp_path / "base-sample" / "base_populace_us_2024_puf_support.h5"
+    sampled_h5.parent.mkdir(parents=True)
+    sampled_h5.write_bytes(_SAMPLED_BASE_BYTES)
+    receipt = sampled_h5.parent / "sample_receipt.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "kind": "us_base_source_household_sample",
+                "schema_version": 1,
+                "source": {"path": "/bases/full.h5", "sha256": "b" * 64},
+                "design": {"unit": "source_household", "fraction": 0.05, "seed": 0},
+                "selection": {
+                    "households": _SAMPLED_HOUSEHOLDS,
+                    "source_households": _SAMPLED_HOUSEHOLDS // 2,
+                },
+                "output": {
+                    "path": str(sampled_h5),
+                    "sha256": hashlib.sha256(_SAMPLED_BASE_BYTES).hexdigest(),
+                },
+            }
+        )
+    )
+    return sampled_h5, receipt
+
+
+def _sample_build_argv(
+    sampled_h5: Path, receipt: Path, out: Path, *extra: str
+) -> list[str]:
+    return [
+        "--base-h5",
+        str(sampled_h5),
+        "--sample-receipt",
+        str(receipt),
+        "--ledger-facts",
+        "facts.jsonl",
+        "--out",
+        str(out),
+        "--no-staging",
+        *extra,
+    ]
+
+
+def test_a_sample_build_reads_the_base_samplers_receipt_for_its_own_h5(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    sampler_path = _TEST_PATHS.repository / "tools" / "sample_us_base_households.py"
+    spec = importlib.util.spec_from_file_location(
+        "sample_us_base_households", sampler_path
+    )
+    sampler = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(sampler)
+    assert builder.US_SAMPLE_RECEIPT_KIND == sampler.RECEIPT_KIND
+    assert builder.US_SAMPLE_RECEIPT_SCHEMA_VERSION == sampler.RECEIPT_SCHEMA_VERSION
+    sampled_h5, receipt = _sample_receipt_fixture(tmp_path)
+
+    sample = builder._read_sample_receipt(receipt, base_h5=sampled_h5)
+
+    assert sample == {
+        "receipt": {
+            "path": str(receipt.resolve()),
+            "sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        },
+        "sampled_h5_sha256": hashlib.sha256(_SAMPLED_BASE_BYTES).hexdigest(),
+        "full_base_sha256": "b" * 64,
+        "fraction": 0.05,
+        "seed": 0,
+        "households": _SAMPLED_HOUSEHOLDS,
+        "source_households": _SAMPLED_HOUSEHOLDS // 2,
+    }
+    # The receipt of another H5: the release would run on households the
+    # receipt does not describe.
+    other_h5 = tmp_path / "other.h5"
+    other_h5.write_bytes(b"another base")
+    with pytest.raises(ValueError, match="not the H5 the receipt"):
+        builder._read_sample_receipt(receipt, base_h5=other_h5)
+    original = json.loads(receipt.read_text())
+    for changed in (
+        {"kind": "us_export_household_sample"},
+        {"schema_version": 2},
+        {"kind": None},
+    ):
+        receipt.write_text(
+            json.dumps(
+                {
+                    key: value
+                    for key, value in {**original, **changed}.items()
+                    if value is not None
+                }
+            )
+        )
+        with pytest.raises(ValueError, match="base sample receipt"):
+            builder._read_sample_receipt(receipt, base_h5=sampled_h5)
+    receipt.write_text("not json")
+    with pytest.raises(ValueError, match="does not read"):
+        builder._read_sample_receipt(receipt, base_h5=sampled_h5)
+
+
+def test_a_sample_build_is_configured_for_its_sample_before_it_starts(
+    tmp_path: Path, capsys
+) -> None:
+    builder = _load_builder_module()
+    sampled_h5, receipt = _sample_receipt_fixture(tmp_path)
+    out = tmp_path / "out"
+
+    args = builder._parse_args(_sample_build_argv(sampled_h5, receipt, out))
+
+    assert args.sample == builder._read_sample_receipt(receipt, base_h5=sampled_h5)
+    assert args.target_surface == "national_state"
+    assert args.maximum_microsim_batch_size == _SAMPLED_HOUSEHOLDS // 3
+    explicit = builder._parse_args(
+        _sample_build_argv(
+            sampled_h5, receipt, out, "--maximum-microsim-batch-size", "2500"
+        )
+    )
+    assert explicit.maximum_microsim_batch_size == 2500
+    # route_a.sh's sample mode dry-runs the release's own arguments, which
+    # carry --sample-receipt, before it builds.
+    report = str(tmp_path / "report.json")
+    dry_run_argv = _sample_build_argv(
+        sampled_h5, receipt, out, "--dry-run-gates-report", report
+    )
+    assert _parse_refusal(builder, dry_run_argv, capsys) == ""
+    dry_run = builder._parse_args(dry_run_argv)
+    assert dry_run.sample == args.sample
+    assert dry_run.dry_run_gates_report == Path(report)
+    assert dry_run.target_surface == "national_state"
+    refusals = (
+        (("--maximum-microsim-batch-size", "3001"), "at most a third"),
+        (("--maximum-microsim-batch-size", "0"), "at most a third"),
+        (("--target-surface", "full"), "national_state"),
+        (("--release-id", "populace-us-2024-candidate"), "'-sample-'"),
+        (
+            ("--dry-run-gates-report", report, "--evidence-release"),
+            "no tier certifies a sample build",
+        ),
+    )
+    for extra, message in refusals:
+        with pytest.raises(SystemExit):
+            builder._parse_args(_sample_build_argv(sampled_h5, receipt, out, *extra))
+        assert message in capsys.readouterr().err, extra
+    # The staging contract records only full runs (staging_v2 _SAMPLE_SCHEMA).
+    staged = [
+        argument
+        for argument in _sample_build_argv(sampled_h5, receipt, out)
+        if argument != "--no-staging"
+    ]
+    with pytest.raises(SystemExit):
+        builder._parse_args([*staged, "--staging-dir", str(tmp_path / "staging")])
+    assert "--no-staging" in capsys.readouterr().err
+    # Without --base-h5 the build would download the published base.
+    unsampled = _sample_build_argv(sampled_h5, receipt, out)[2:]
+    with pytest.raises(SystemExit):
+        builder._parse_args(unsampled)
+    assert "requires --base-h5" in capsys.readouterr().err
+    # A build without the flag keeps its defaults, and its ID claims no sample.
+    full_h5 = tmp_path / "full" / "base_populace_us_2024_puf_support.h5"
+    full_h5.parent.mkdir()
+    full_h5.write_bytes(b"full base")
+    plain_argv = [
+        "--base-h5",
+        str(full_h5),
+        "--ledger-facts",
+        "facts.jsonl",
+        "--out",
+        str(out),
+        "--no-staging",
+    ]
+    plain = builder._parse_args(plain_argv)
+    assert plain.sample is None
+    assert plain.target_surface == "full"
+    assert plain.maximum_microsim_batch_size == (
+        builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
+    )
+    with pytest.raises(SystemExit):
+        builder._parse_args([*plain_argv, "--release-id", "populace-us-2024-sample-x"])
+    assert "'-sample-'" in capsys.readouterr().err
+
+
+def test_a_sample_builds_ids_say_it_is_a_sample() -> None:
+    builder = _load_builder_module()
+    started = datetime(2026, 12, 3, 12, 0, 0, tzinfo=UTC)
+    sample_args = SimpleNamespace(
+        exact_k=None,
+        sample_receipt=Path("sample_receipt.json"),
+        staging_run_id=None,
+        release_id=None,
+    )
+    plain_args = SimpleNamespace(
+        exact_k=None, sample_receipt=None, staging_run_id=None, release_id=None
+    )
+
+    assert (
+        builder._default_release_id(
+            sample_args, digest="abc1234", commit="c0ffee", build_timestamp=started
+        )
+        == "populace-us-2024-sample-abc1234-c0ffee-20261203T120000Z"
+    )
+    assert (
+        builder._default_release_id(
+            plain_args, digest="abc1234", commit="c0ffee", build_timestamp=started
+        )
+        == "populace-us-2024-abc1234-c0ffee-20261203T120000Z"
+    )
+    assert re.fullmatch(
+        r"populace-us-sample-build-20261203T120000Z-[0-9a-f]{8}",
+        builder._telemetry_run_id(sample_args, timestamp=started),
+    )
+    assert re.fullmatch(
+        r"populace-us-build-20261203T120000Z-[0-9a-f]{8}",
+        builder._telemetry_run_id(plain_args, timestamp=started),
+    )
+    builder._assert_sample_release_id("populace-us-2024-sample-abc", sample=True)
+    builder._assert_sample_release_id("populace-us-2024-abc", sample=False)
+    with pytest.raises(ValueError, match="'-sample-'"):
+        builder._assert_sample_release_id("populace-us-2024-abc", sample=True)
+    with pytest.raises(ValueError, match="'-sample-'"):
+        builder._assert_sample_release_id("populace-us-2024-sample-abc", sample=False)
+
+
+def test_a_sample_runs_every_batched_step_in_at_least_three_batches() -> None:
+    builder = _load_builder_module()
+
+    assert builder._sample_batch_size(None, sampled_households=17_600) == 5_000
+    assert builder._sample_batch_size(None, sampled_households=3_500) == 1_166
+    assert builder._sample_batch_size(1_000, sampled_households=3_500) == 1_000
+    assert builder._sample_batch_size(1_166, sampled_households=3_500) == 1_166
+    for requested in (1_167, 0):
+        with pytest.raises(ValueError, match="at most a third"):
+            builder._sample_batch_size(requested, sampled_households=3_500)
+    with pytest.raises(ValueError, match="fewer than 3 households"):
+        builder._sample_batch_size(None, sampled_households=2)
+
+
+def test_a_sample_run_keeps_the_state_targets_thirty_source_households_support() -> (
+    None
+):
+    builder = _load_builder_module()
+    # Forty source households in two copies each.
+    source_ids = np.repeat(np.arange(1, 41), 2)
+    copy_index = np.tile([0, 1], 40)
+    household = pd.DataFrame(
+        {
+            "household_source_id": source_ids,
+            # Held on one copy of each of 30 source households: 30, not 60.
+            "snap": np.where((source_ids <= 30) & (copy_index == 0), 100.0, 0.0),
+            "eitc": np.where(source_ids <= 35, 50.0, 0.0),
+            "in_ca": np.ones(80, dtype=bool),
+            "in_ny": source_ids <= 29,
+            "in_tx": source_ids <= 10,
+        }
+    )
+
+    def target(name, measure, level, filter_column=None):
+        return TargetSpec(
+            name=name,
+            entity="household",
+            value=1.0,
+            measure=measure,
+            filter=filter_column,
+            period=2024,
+            source="test",
+            metadata={"ledger_geography_level": level},
+        )
+
+    specs = (
+        target("eitc_us_tx", "eitc", "country", "in_tx"),
+        target("snap_ca", "snap", "state", "in_ca"),
+        target("snap_ny", "snap", "state", "in_ny"),
+        target("eitc_tx", "eitc", "state", "in_tx"),
+    )
+
+    kept, record = builder._sample_supported_targets(specs, household)
+
+    assert [spec.name for spec in kept] == ["eitc_us_tx", "snap_ca"]
+    assert record["minimum_source_households"] == 30
+    assert record["state_targets"] == 3
+    assert record["kept_state_targets"] == 1
+    assert record["dropped_state_targets"] == [
+        {"target": "eitc_tx@2024", "source_households": 10},
+        {"target": "snap_ny@2024", "source_households": 29},
+    ]
+    with pytest.raises(ValueError, match="household_source_id"):
+        builder._sample_supported_targets(
+            specs, household.drop(columns="household_source_id")
+        )
+
+
+def test_a_sample_run_records_its_household_count_checks_instead_of_failing() -> None:
+    builder = _load_builder_module()
+    farm = builder.GateResult(
+        name="farm_business_income_signal",
+        passed=False,
+        failures=("no negative farm rent record",),
+        details={},
+    )
+    casualty = builder.GateResult(
+        name="casualty_loss_signal", passed=True, failures=(), details={}
+    )
+    pregnancy = builder.GateResult(
+        name="pregnancy_signal", passed=False, failures=("share 0.1",), details={}
+    )
+    zero_support = ["2 positive fiscal targets have zero materialized support."]
+
+    checks = builder._SampleInformationalChecks(enabled=True)
+
+    assert checks.fails("us_national_farm_business_income", farm) is False
+    assert checks.fails("us_national_casualty_loss", casualty) is False
+    assert checks.fails("us_national_pregnancy", pregnancy) is True
+    assert (
+        checks.enforced("us_national_release_gates.zero_support_targets", zero_support)
+        == []
+    )
+    assert checks.enforced("us_national_pregnancy", ["share 0.1"]) == ["share 0.1"]
+    assert checks.is_informational("us_national_input_mass_reference") is True
+    assert checks.is_informational("us_national_pregnancy") is False
+    record = checks.record()
+    farm_reason = builder.US_SAMPLE_INFORMATIONAL_CHECKS[
+        "us_national_farm_business_income"
+    ].reason
+    assert record["checks"]["us_national_farm_business_income"] == {
+        "passed": False,
+        "failures": ["no negative farm rent record"],
+        "reason": farm_reason,
+    }
+    assert record["checks"]["us_national_casualty_loss"]["passed"] is True
+    assert "us_national_pregnancy" not in record["checks"]
+    assert record["failed"] == [
+        "us_national_farm_business_income",
+        "us_national_release_gates.zero_support_targets",
+    ]
+    assert "us_national_qbi_inputs" in record["not_run"]
+    assert "us_national_farm_business_income" not in record["not_run"]
+    with pytest.raises(RuntimeError, match="recorded twice"):
+        checks.fails("us_national_farm_business_income", farm)
+    # Without the flag every check fails the build as before.
+    plain = builder._SampleInformationalChecks(enabled=False)
+    assert plain.fails("us_national_farm_business_income", farm) is True
+    assert (
+        plain.enforced("us_national_release_gates.zero_support_targets", zero_support)
+        == zero_support
+    )
+    assert plain.is_informational("us_national_input_mass_reference") is False
+    assert plain.record() is None
+
+
+def test_a_sample_run_records_the_checks_the_survey_found_size_dependent() -> None:
+    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+
+    builder = _load_builder_module()
+    declared = {entry.id for entry in us_scoped_gate_manifest("us_national").gates}
+    checks = builder.US_SAMPLE_INFORMATIONAL_CHECKS
+
+    assert sorted(checks) == sorted(
+        (*_SAMPLE_SIZE_DEPENDENT_CHECKS, *_SAMPLE_UNSETTLED_CHECKS)
+    )
+    assert sorted(
+        key for key, check in checks.items() if check.classification == "size_dependent"
+    ) == sorted(_SAMPLE_SIZE_DEPENDENT_CHECKS)
+    assert sorted(
+        key for key, check in checks.items() if check.classification == "unclear"
+    ) == sorted(_SAMPLE_UNSETTLED_CHECKS)
+    for key, check in checks.items():
+        assert check.reason.strip(), key
+        if check.entry is not None:
+            assert check.entry in declared, key
+            assert key == check.entry or key.startswith(f"{check.entry}."), key
+    # Every one is routed through the sample record where the build runs it.
+    source = (
+        _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
+    ).read_text()
+    for key in checks:
+        assert re.search(
+            r"sample_checks\.(?:fails|enforced)\(\s*" + re.escape(f'"{key}"'), source
+        ), key
+
+
+def test_the_release_gates_target_fit_part_is_what_the_release_gates_report() -> None:
+    builder = _load_builder_module()
+    result = SimpleNamespace(
+        initial_loss=2.0,
+        final_loss=1.0,
+        diagnostics=[
+            SimpleNamespace(
+                name="snap_ak@2024",
+                target=5.0,
+                initial_estimate=0.0,
+                final_estimate=0.0,
+                relative_error=-1.0,
+            )
+        ],
+        problem=None,
+        skipped=(),
+    )
+    compilation = {
+        "dropped_target_names": [],
+        "gate_congressional_district_targets": False,
+        "diagnostic_only_dropped_target_names": [],
+    }
+
+    parts = builder._release_gate_target_fit_failures(result, compilation)
+
+    assert list(parts) == [
+        "zero_support_targets",
+        "critical_target_fit",
+        "soi_table_1_4_national_dollar_fit",
+    ]
+    assert parts["zero_support_targets"] == [
+        "1 positive fiscal targets have zero materialized support "
+        "(examples: snap_ak@2024)."
+    ]
+    reported = builder._release_gate_failures(result, compilation)
+    in_order = [line for lines in parts.values() for line in lines]
+    start = reported.index(in_order[0])
+    assert reported[start : start + len(in_order)] == in_order
+
+
+def test_the_gate_shadow_names_the_sample_receipt_beside_each_entry_it_waives(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    entries = {
+        check.entry
+        for check in builder.US_SAMPLE_INFORMATIONAL_CHECKS.values()
+        if check.entry is not None
+    }
+
+    waivers = builder._national_gate_waivers(
+        SimpleNamespace(sample_receipt=tmp_path / "sample_receipt.json")
+    )
+
+    assert entries and set(waivers) == entries
+    assert all(flags == ["--sample-receipt"] for flags in waivers.values())
+    assert builder._national_gate_waivers(SimpleNamespace(sample_receipt=None)) == {}
+
+
+def test_a_sample_builds_record_names_its_sample_and_no_tier_certifies_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    builder = _load_builder_module()
+    sample = {
+        "receipt": {"path": "/samples/sample_receipt.json", "sha256": "e" * 64},
+        "households": _SAMPLED_HOUSEHOLDS,
+    }
+    path, payload = _build_record_fixture(builder, tmp_path, sample=sample)
+    assert payload.get("sample") == sample
+    assert builder._read_us_build_record(path).sample == sample
+    monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
+    _stub_certify_telemetry(builder, monkeypatch)
+    certified: list[object] = []
+    monkeypatch.setattr(
+        builder,
+        "_certify_us_build",
+        lambda record, **options: certified.append(record),
+    )
+
+    for tier in ([], ["--evidence-release"]):
+        with pytest.raises(SystemExit, match="sample build"):
+            builder.certify_main([str(path.parent), *tier])
+
+    assert certified == []
+    assert not (path.parent / "releases").exists()
+    # A build without the flag records no sample at all.
+    _, plain = _build_record_fixture(builder, tmp_path / "plain")
+    assert "sample" not in plain
+
+
+def test_a_sample_builds_files_start_no_later_build_and_judge_none(
+    tmp_path: Path, capsys
+) -> None:
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path, sample={"households": _SAMPLED_HOUSEHOLDS}
+    )
+    sample_h5 = path.parent / "artifacts" / builder.DATASET_FILENAME
+    diagnostics = (
+        path.parent / builder.US_BUILD_FILES_DIRECTORY / "calibration_diagnostics.json"
+    )
+    assert "sample build" in (builder._sample_build_holding(sample_h5) or "")
+    base = [
+        "--ledger-facts",
+        "facts.jsonl",
+        "--out",
+        str(tmp_path / "next"),
+        "--no-staging",
+    ]
+    refusals = (
+        # Even beside an export input-mass reference: its households are a sample.
+        [
+            "--base-h5",
+            str(sample_h5),
+            "--export-input-mass-reference-h5",
+            str(tmp_path / "reference.h5"),
+        ],
+        ["--input-mass-reference-h5", str(sample_h5)],
+        ["--export-input-mass-reference-h5", str(sample_h5)],
+        ["--incumbent-diagnostics", str(diagnostics)],
+    )
+    for extra in refusals:
+        with pytest.raises(SystemExit):
+            builder._parse_args([*base, *extra])
+        assert "sample build" in capsys.readouterr().err, extra
+    plain_path, _ = _build_record_fixture(builder, tmp_path / "plain")
+    assert (
+        builder._sample_build_holding(
+            plain_path.parent / "artifacts" / builder.DATASET_FILENAME
+        )
+        is None
+    )
+
+
+def test_a_sample_builds_out_awaits_no_certification(tmp_path: Path) -> None:
+    """No tier certifies a sample build, so its --out awaits no certification
+    and a rerun may build into it; a plain build's --out is still refused."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path / "sample", sample={"households": _SAMPLED_HOUSEHOLDS}
+    )
+    try:
+        builder._refuse_overwriting_a_build_awaiting_certification(path.parent)
+    except RuntimeError as error:
+        refusal = str(error)
+    else:
+        refusal = None
+
+    assert refusal is None
+    plain_path, _ = _build_record_fixture(builder, tmp_path / "plain")
+    with pytest.raises(RuntimeError, match="awaiting certification"):
+        builder._refuse_overwriting_a_build_awaiting_certification(plain_path.parent)
+
+
+def test_a_sample_build_prints_no_command_to_certify_it(capsys, tmp_path: Path) -> None:
+    builder = _load_builder_module()
+
+    builder._print_built_result(
+        build="populace-us-2024-sample-fixture-build",
+        release_root=tmp_path,
+        build_dir=tmp_path / "build",
+        artifact_root=tmp_path / "artifacts",
+        build_record=tmp_path / builder.US_BUILD_RECORD_FILENAME,
+        sample=True,
+    )
+
+    printed = json.loads(capsys.readouterr().out)
+    assert printed.get("sample") is True
+    assert printed["certifiable_as_certified"] is False
+    assert "certify_command" not in printed
+    assert "evidence_certify_command" not in printed
+    assert "sample build" in printed["next"]
+
+
+def test_a_sample_builds_files_start_no_later_build_from_its_support(
+    tmp_path: Path, capsys
+) -> None:
+    """A later build given a sample build's H5 as its frozen support, its
+    selection manifest or its weights as a warm start would calibrate a
+    sample of households under an ID that claims no sample, which
+    certification would accept."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path, sample={"households": _SAMPLED_HOUSEHOLDS}
+    )
+    base = [
+        "--ledger-facts",
+        "facts.jsonl",
+        "--out",
+        str(tmp_path / "next"),
+        "--no-staging",
+    ]
+    for flag, held in (
+        ("--selection-source-h5", path.parent / "artifacts" / "sample.h5"),
+        ("--selection-source-manifest", path.parent / "build_manifest.json"),
+        ("--warm-start-calibration-npz", path.parent / "artifacts" / "weights.npz"),
+    ):
+        try:
+            builder._parse_args([*base, flag, str(held)])
+        except SystemExit:
+            refusal = capsys.readouterr().err
+        else:
+            refusal = ""
+        assert f"{flag} {held} belongs to sample build" in refusal, flag
+
+
+def _parse_refusal(builder, argv: list[str], capsys) -> str:
+    """The parser's error output for ``argv``, or "" when it parses."""
+
+    try:
+        builder._parse_args(argv)
+    except SystemExit:
+        return capsys.readouterr().err
+    return ""
+
+
+def test_a_base_sample_runs_only_as_a_sample_build(tmp_path: Path, capsys) -> None:
+    """The base sampler's H5, with its receipt beside it, given to a build
+    without --sample-receipt would run as a full build under an ID that claims
+    no sample, which certification would accept."""
+    builder = _load_builder_module()
+    sampled_h5, receipt = _sample_receipt_fixture(tmp_path)
+
+    refusal = _parse_refusal(
+        builder,
+        [
+            "--base-h5",
+            str(sampled_h5),
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            str(tmp_path / "out"),
+            "--no-staging",
+        ],
+        capsys,
+    )
+
+    assert "--sample-receipt" in refusal
+    assert str(receipt) in refusal
+
+
+def test_a_sample_builds_ssi_take_up_diagnostics_seed_no_later_build(
+    tmp_path: Path, capsys
+) -> None:
+    """--ssi-take-up-prior-weight-basis sets a build's SSI take-up thresholds
+    from an earlier build's weighted candidate counts; a sample build's are a
+    sample's."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder, tmp_path, sample={"households": _SAMPLED_HOUSEHOLDS}
+    )
+    held = path.parent / builder.US_BUILD_FILES_DIRECTORY / "us_ssi_take_up.json"
+
+    refusal = _parse_refusal(
+        builder,
+        [
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            str(tmp_path / "next"),
+            "--no-staging",
+            "--ssi-take-up-prior-weight-basis",
+            str(held),
+            "--ssi-take-up-prior-weight-basis-sha256",
+            "a" * 64,
+        ],
+        capsys,
+    )
+
+    assert f"--ssi-take-up-prior-weight-basis {held} belongs to sample build" in (
+        refusal
+    )
+
+
+def test_an_unfinished_sample_build_over_a_failed_build_is_a_sample_build(
+    tmp_path: Path,
+) -> None:
+    """A sample build may write into a failed build's --out, whose record
+    stays until the sample build writes its own: until then its
+    build_incomplete.json names it."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    payload["terminal_gate_failures"] = ["Input coverage failed: x"]
+    builder._write_us_build_record(path.parent, payload)
+    builder._mark_build_incomplete(
+        path.parent, build="populace-us-2024-sample-abc1234-c0ffee-20261203T120000Z"
+    )
+
+    held = builder._sample_build_holding(
+        path.parent / "artifacts" / builder.DATASET_FILENAME
+    )
+
+    assert "sample build populace-us-2024-sample-abc1234" in (held or "")
+
+
+def test_a_sample_builds_export_audit_reads_the_targets_it_calibrated() -> None:
+    """--audit-export-targets checks every target the build calibrated, so a
+    sample build's audit leaves out the state targets it dropped."""
+    builder = _load_builder_module()
+
+    def target(name: str, level: str) -> TargetSpec:
+        return TargetSpec(
+            name=name,
+            entity="household",
+            value=1.0,
+            measure="snap",
+            period=2024,
+            source="test",
+            metadata={"ledger_geography_level": level},
+        )
+
+    specs = (
+        target("snap_us", "country"),
+        target("snap_ca", "state"),
+        target("snap_ny", "state"),
+    )
+    state_targets = {
+        "dropped_state_targets": [{"target": "snap_ny@2024", "source_households": 3}]
+    }
+
+    audited = builder._sample_audited_target_specs(specs, state_targets)
+
+    assert [spec.name for spec in audited] == ["snap_us", "snap_ca"]
+    assert builder._sample_audited_target_specs(specs, None) == specs
+
+
+def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
+    tmp_path: Path,
+) -> None:
+    """--allow-qrf-tail-concentration keeps the tail check's failure off the
+    build's failures; the sample record still names its verdict."""
+    builder = _load_builder_module()
+    frame = _qrf_export_frame(builder, _qrf_build_m_values())
+
+    for allow in (False, True):
+        checks = builder._SampleInformationalChecks(enabled=True)
+        failures: list[str] = []
+        builder._record_qrf_tail_concentration_gate(
+            frame,
+            base_frame=frame,
+            exclusions_path=None,
+            allow_concentration=allow,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
+            sample_checks=checks,
+        )
+        recorded = checks.record()["checks"]["us_national_qrf_tail_concentration"]
+
+        assert failures == [], allow
+        assert recorded["passed"] is False, allow
+        assert recorded["failures"], allow
+
+
+def test_a_sample_build_has_no_incumbent_to_compare_against(
+    tmp_path: Path, capsys
+) -> None:
+    """--incumbent-diagnostics is compared after the solve with the calibrated
+    target set, which a sample build narrows to the state targets its sample
+    holds, so no incumbent matches it: refused before the build starts."""
+    builder = _load_builder_module()
+    sampled_h5, receipt = _sample_receipt_fixture(tmp_path)
+    incumbent = tmp_path / "incumbent" / "calibration_diagnostics.json"
+    incumbent.parent.mkdir()
+    incumbent.write_text("{}")
+
+    refusal = _parse_refusal(
+        builder,
+        _sample_build_argv(
+            sampled_h5,
+            receipt,
+            tmp_path / "out",
+            "--incumbent-diagnostics",
+            str(incumbent),
+        ),
+        capsys,
+    )
+
+    assert "--sample-receipt" in refusal
+    assert "--incumbent-diagnostics" in refusal
