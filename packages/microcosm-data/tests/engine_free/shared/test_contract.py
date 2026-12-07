@@ -3001,6 +3001,7 @@ def test_uk_national_certification_names_the_manifest_dataset(
         "terminal_gates.json",
         "release_cut_gates.json",
         "score_vs_reference.json",
+        "reform_validation.json",
     ],
 )
 def test_uk_national_manifest_lists_each_certified_file(
