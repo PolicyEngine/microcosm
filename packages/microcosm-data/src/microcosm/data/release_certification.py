@@ -38,6 +38,7 @@ __all__ = [
     "RELEASE_CERTIFICATION_OVERRIDES",
     "RELEASE_CERTIFICATION_SCHEMA_VERSION",
     "RELEASE_CERTIFICATION_TIERS",
+    "RELEASE_CERTIFICATION_US_CHECK_FILES",
     "ReleaseCertificationError",
     "compose_release_certification",
     "release_certification_shape_failures",
@@ -86,6 +87,28 @@ _BUILD_CHECKS_OVERRIDES = (
 RELEASE_CERTIFICATION_OVERRIDES: Mapping[str, tuple[str, ...]] = {
     "us": _BUILD_CHECKS_OVERRIDES,
     "uk": ("--allow-missing-staging",),
+}
+#: The US check set: the check reports a US record names in ``checks``,
+#: each keyed by its release-manifest artifact key, when the build wrote it.
+#: First the reports certification writes, then the build's check evidence
+#: (``US_RELEASE_GATE_EVIDENCE_FILES`` in the US builder,
+#: ``tools/build_us_fiscal_refresh_release.py``). The release contract
+#: requires a US record to name each one the release manifest lists. Reform
+#: validation is the record's own ``reform_validation`` field, and
+#: diagnostics the release manifest does not list are left out.
+RELEASE_CERTIFICATION_US_CHECK_FILES: Mapping[str, str] = {
+    "demographics": "demographics.json",
+    "us_ssi_social_security_holdout": "us_ssi_social_security_holdout.json",
+    "us_medicare_irmaa_holdout": "us_medicare_irmaa_holdout.json",
+    "us_population_structure_holdout": "us_population_structure_holdout.json",
+    "us_source_coverage": "us_source_coverage.json",
+    "us_aca_take_up": "us_aca_take_up.json",
+    "esi_premiums": "esi_premiums.json",
+    "input_coverage": "input_coverage.json",
+    "input_mass_parity": "input_mass_parity.json",
+    "qrf_tail_concentration": "qrf_tail_concentration.json",
+    "reform_coverage_smoke": "reform_coverage_smoke.json",
+    "stored_inputs": "stored_inputs.json",
 }
 #: Each country's part, the record's last field, and that part's fields.
 RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS: Mapping[str, tuple[str, ...]] = {

@@ -89,7 +89,7 @@ import json
 import math
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -396,12 +396,24 @@ def _bundle_directories(run_dir: Path) -> tuple[Path, tuple[Path, ...]]:
     return run_dir, ()
 
 
-def _located(name: str, run_dir: Path, elsewhere: tuple[Path, ...]) -> Path:
+def _located(
+    name: str,
+    run_dir: Path,
+    elsewhere: tuple[Path, ...],
+    *,
+    in_receipt: Callable[[Path], bool] = lambda location: False,
+) -> Path:
     """Where an output named ``name`` is: the first of the bundle's
-    directories that holds it, else the manifest's own directory."""
+    directories that holds it; else the first whose file ``in_receipt``
+    accepts, which a copy-back check passes to accept the paths its receipt
+    lists or marks as not copied back; else the manifest's own directory."""
 
-    for directory in (run_dir, *elsewhere):
+    directories = (run_dir, *elsewhere)
+    for directory in directories:
         if (directory / name).is_file():
+            return directory / name
+    for directory in directories:
+        if in_receipt(directory / name):
             return directory / name
     return run_dir / name
 
@@ -709,7 +721,16 @@ def _copied_back_stage(
         name = PurePosixPath(str(recorded or "")).name
         if not name:
             continue  # The bundle refuses it.
-        location = _located(name, run_dir, elsewhere)
+        # A file no directory holds is named where the receipt records it:
+        # a national build's dataset in artifacts/, not beside the manifest.
+        location = _located(
+            name,
+            run_dir,
+            elsewhere,
+            in_receipt=lambda candidate: (
+                stage.path(candidate) in listed or stage.path(candidate) in not_mirrored
+            ),
+        )
         path = stage.path(location)
         if path in not_mirrored and not location.is_file():
             problems.append(
@@ -719,6 +740,11 @@ def _copied_back_stage(
             )
         elif path not in listed:
             problems.append(f"the receipt lists no {path}")
+        elif not location.is_file():
+            problems.append(
+                f"the receipt lists {path}, which the copy-back does not hold: "
+                f"{location} is missing"
+            )
     if problems:
         raise _copy_back_refusal(run_dir, problems)
     return stage

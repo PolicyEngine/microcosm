@@ -607,6 +607,7 @@ from microcosm.data.release_certification import (
     RELEASE_CERTIFICATION_ARTIFACT_KEY,
     RELEASE_CERTIFICATION_ARTIFACT_KIND,
     RELEASE_CERTIFICATION_FILENAME,
+    RELEASE_CERTIFICATION_US_CHECK_FILES,
     compose_release_certification,
 )
 from microcosm.data.stored_inputs import (
@@ -18003,21 +18004,16 @@ US_CERTIFICATION_OUTPUT_FILES = (
 )
 #: The check reports certification's record names, keyed by their
 #: release-manifest artifact key (tracker task 7b · 6): the reports
-#: certification writes, then the build's check evidence. Each is named only
-#: when present. Of the files above, the manifests, the record and reform
+#: certification writes, then the build's check evidence
+#: (:data:`US_RELEASE_GATE_EVIDENCE_FILES`; a test holds them within it).
+#: Each is named only when present. The release contract requires the record
+#: to name each one the release manifest lists, so the set is the shared
+#: record module's. Of the files above, the manifests, the record and reform
 #: validation (the record's own ``reform_validation`` field) are not check
 #: reports; and the take-up participation, Medicaid take-up and SNAP state
 #: take-up diagnostics are left out because the release manifest does not
 #: list them, so they have no artifact key and do not ship.
-US_CERTIFICATION_CHECK_FILES: dict[str, str] = {
-    "demographics": "demographics.json",
-    "us_ssi_social_security_holdout": "us_ssi_social_security_holdout.json",
-    "us_medicare_irmaa_holdout": "us_medicare_irmaa_holdout.json",
-    "us_population_structure_holdout": "us_population_structure_holdout.json",
-    "us_source_coverage": "us_source_coverage.json",
-    "us_aca_take_up": "us_aca_take_up.json",
-    **US_RELEASE_GATE_EVIDENCE_FILES,
-}
+US_CERTIFICATION_CHECK_FILES: Mapping[str, str] = RELEASE_CERTIFICATION_US_CHECK_FILES
 
 
 def _certify_parser() -> argparse.ArgumentParser:

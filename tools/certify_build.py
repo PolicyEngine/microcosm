@@ -386,7 +386,8 @@ def certify_uk_build(
 
     Raises:
         SystemExit: Naming what refused the build. An existing release
-            folder, and without ``allow_missing_staging`` a build whose
+            folder, calibration weights left in ``artifacts/`` by an earlier
+            assembly, and without ``allow_missing_staging`` a build whose
             progress uploads never arrived, are refused before certification
             runs, since assembly refuses them. A build certification refuses
             is not assembled, and the command fails if the assembly refuses
@@ -398,6 +399,18 @@ def certify_uk_build(
         raise SystemExit(
             f"error: {paths.release_dir} already exists; certification assembles "
             "the release folder and refuses to write over one."
+        )
+    # tools/assemble_uk_release_dir.py writes the weights beside the dataset
+    # as <dataset key>_calibration.npz and refuses a file or link there.
+    weights = paths.candidate_h5.with_name(
+        f"{_cut_tool().CANDIDATE_NAME}_calibration.npz"
+    )
+    if weights.exists() or weights.is_symlink():
+        raise SystemExit(
+            f"error: {weights} already exists; the assembly writes the "
+            "calibration weights there and refuses to write over one, so move "
+            "it aside, with assemble_summary.json and any earlier release "
+            "folder, to certify the build again."
         )
     if not allow_missing_staging:
         _refuse_undelivered_staging(paths)

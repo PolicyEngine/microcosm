@@ -50,6 +50,7 @@ from microcosm.data.registry import REGISTRY
 from microcosm.data.release_certification import (
     RELEASE_CERTIFICATION_FILENAME,
     RELEASE_CERTIFICATION_KIND,
+    RELEASE_CERTIFICATION_US_CHECK_FILES,
     release_certification_shape_failures,
 )
 from microcosm.data.stored_inputs import is_model_named
@@ -4046,6 +4047,20 @@ def _check_certification_listing(
             )
 
 
+def _national_dataset_artifact(
+    release_manifest: Mapping,
+) -> tuple[object, Mapping | None]:
+    """The release manifest's national dataset key and its artifact entry,
+    or ``None`` for an entry the manifest does not have."""
+
+    artifacts = release_manifest.get("artifacts")
+    artifacts = artifacts if isinstance(artifacts, Mapping) else {}
+    defaults = release_manifest.get("default_datasets")
+    dataset_key = defaults.get("national") if isinstance(defaults, Mapping) else None
+    dataset = artifacts.get(dataset_key) if isinstance(dataset_key, str) else None
+    return dataset_key, dataset if isinstance(dataset, Mapping) else None
+
+
 def _check_certification_dataset(
     certified_sha: object,
     release_manifest: Mapping,
@@ -4055,12 +4070,8 @@ def _check_certification_dataset(
 ) -> None:
     """The certified dataset is the release manifest's national dataset."""
 
-    artifacts = release_manifest.get("artifacts")
-    artifacts = artifacts if isinstance(artifacts, Mapping) else {}
-    defaults = release_manifest.get("default_datasets")
-    dataset_key = defaults.get("national") if isinstance(defaults, Mapping) else None
-    dataset = artifacts.get(dataset_key) if isinstance(dataset_key, str) else None
-    if not isinstance(dataset, Mapping) or certified_sha != dataset.get("sha256"):
+    dataset_key, dataset = _national_dataset_artifact(release_manifest)
+    if dataset is None or certified_sha != dataset.get("sha256"):
         failures.append(
             f"{_UK_RELEASE_CERTIFICATION_FILE} {field} must equal the release "
             f"manifest's national dataset ({dataset_key!r}) sha256: the "
@@ -4185,13 +4196,54 @@ def _artifact_key_by_path(release_manifest: Mapping, path: str) -> str | None:
     return None
 
 
+#: The reform validation a US record names in its own ``reform_validation``
+#: field, never in ``checks``.
+_US_REFORM_VALIDATION_FILE = "reform_validation.json"
+
+
 def _check_us_part_of_release_certification(
     record: Mapping, release_manifest: Mapping, failures: list[str]
 ) -> None:
     """A US record keys each check report by its release-manifest artifact
-    key. The shape check holds the evidence failure owners to the tier."""
+    key, and names each check report of the US check set
+    (:data:`microcosm.data.release_certification.RELEASE_CERTIFICATION_US_CHECK_FILES`)
+    and the reform validation that the release manifest lists. The listing
+    check in :func:`_check_release_certification` holds each named file to
+    the manifest's SHA-256. The shape check holds the evidence failure
+    owners to the tier."""
 
-    for name, entry in record["checks"].items():
+    file = RELEASE_CERTIFICATION_FILENAME
+    artifacts = release_manifest.get("artifacts")
+    artifacts = artifacts if isinstance(artifacts, Mapping) else {}
+    checks = record["checks"]
+    for key in RELEASE_CERTIFICATION_US_CHECK_FILES:
+        listed = artifacts.get(key)
+        if not isinstance(listed, Mapping):
+            continue
+        entry = checks.get(key)
+        if entry is None:
+            failures.append(
+                f"{file} checks must name {key!r}, the check report "
+                f"release_manifest.json lists as {listed.get('path')!r}: a US "
+                "record names every check report of the US check set that the "
+                "release ships."
+            )
+        elif entry["filename"] != listed.get("path"):
+            failures.append(
+                f"{file} checks.{key} must name {listed.get('path')!r}, the file "
+                f"release_manifest.json lists under {key!r}; got "
+                f"{entry['filename']!r}."
+            )
+    if _artifact_by_path(release_manifest, _US_REFORM_VALIDATION_FILE) is not None:
+        named = record["reform_validation"]
+        named_file = None if named is None else named["filename"]
+        if named_file != _US_REFORM_VALIDATION_FILE:
+            failures.append(
+                f"{file} reform_validation must name "
+                f"{_US_REFORM_VALIDATION_FILE!r}, which release_manifest.json "
+                f"lists; got {named_file!r}."
+            )
+    for name, entry in checks.items():
         listed_under = _artifact_key_by_path(release_manifest, entry["filename"])
         if listed_under is not None and listed_under != name:
             failures.append(
@@ -4294,6 +4346,28 @@ def _check_uk_part_of_release_certification(
     )
 
 
+def _check_certified_dataset_filename(
+    certified_filename: str, release_manifest: Mapping, failures: list[str]
+) -> None:
+    """The record names the release manifest's national dataset by its file
+    name. A manifest without a national dataset fails the SHA-256 check.
+
+    The record's other dataset and build record fields get only the shape
+    check: no release manifest records the dataset's size, and no release
+    ships the build record (a US build keeps it in its output folder, a UK
+    build at the top of its build folder), so neither has a counterpart
+    here.
+    """
+
+    dataset_key, dataset = _national_dataset_artifact(release_manifest)
+    if dataset is not None and certified_filename != dataset.get("path"):
+        failures.append(
+            f"{RELEASE_CERTIFICATION_FILENAME} dataset.filename must name "
+            f"{dataset.get('path')!r}, the release manifest's national dataset "
+            f"({dataset_key!r}); got {certified_filename!r}."
+        )
+
+
 def _check_release_certification(
     record: Mapping,
     *,
@@ -4315,7 +4389,8 @@ def _check_release_certification(
     the manifest must list the record and every file the record names, each
     with the digest the record records; each such file must be in the
     release directory with those bytes. Then the country's part gets its own
-    checks.
+    checks: a US record names every check report of the US check set and
+    the reform validation that the manifest lists.
     """
 
     file = RELEASE_CERTIFICATION_FILENAME
@@ -4395,6 +4470,9 @@ def _check_release_certification(
             release_manifest,
             field="dataset.sha256",
             failures=failures,
+        )
+        _check_certified_dataset_filename(
+            record["dataset"]["filename"], release_manifest, failures
         )
     if record["country"] != release_country:
         return
