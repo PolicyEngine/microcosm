@@ -51,7 +51,9 @@ __all__ = [
     "TargetRowAssembler",
     "TargetRows",
     "constraint_matrix_for_targets",
+    "read_target_rows",
     "target_rows_from_household_columns",
+    "write_target_rows",
 ]
 
 #: The type of every stored value.
@@ -466,4 +468,38 @@ def constraint_matrix_for_targets(
             offsets.astype(ROW_INDEX_DTYPE),
         ),
         shape=(len(row_lengths), len(rows.household_ids)),
+    )
+
+
+def write_target_rows(group, rows: TargetRows) -> None:
+    """Placeholder for the HDF5 writer: stores the arrays unchecked."""
+
+    import h5py
+
+    group.create_dataset(
+        "names",
+        data=np.asarray(rows.names, dtype=object),
+        dtype=h5py.string_dtype("utf-8"),
+    )
+    group.create_dataset("household_ids", data=rows.household_ids)
+    group.create_dataset("data", data=rows.matrix.data)
+    group.create_dataset("indices", data=rows.matrix.indices)
+    group.create_dataset("indptr", data=rows.matrix.indptr)
+
+
+def read_target_rows(group) -> TargetRows:
+    """Placeholder for the HDF5 reader: returns no rows."""
+
+    household_ids = np.asarray(group["household_ids"][()])
+    return TargetRows(
+        (),
+        household_ids,
+        sparse.csr_array(
+            (
+                np.empty(0, dtype=ROW_VALUE_DTYPE),
+                np.empty(0, dtype=ROW_INDEX_DTYPE),
+                np.zeros(1, dtype=ROW_INDEX_DTYPE),
+            ),
+            shape=(0, len(household_ids)),
+        ),
     )

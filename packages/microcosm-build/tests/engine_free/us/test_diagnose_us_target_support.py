@@ -7,6 +7,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime.target_rows import (
+    target_rows_from_household_columns,
+    write_target_rows,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -31,6 +35,25 @@ FINAL_ESTIMATE = float((FINAL_WEIGHTS * COMPILED).sum())  # 51,000
 TARGET_VALUE = 20_000.0
 
 
+def _write_rows_layout(
+    checkpoint: h5py.File,
+    *,
+    household_ids: np.ndarray,
+    compiled: np.ndarray,
+    design_weights: np.ndarray,
+    stored_row_name: str,
+) -> None:
+    rows = target_rows_from_household_columns(
+        pd.DataFrame({"household_id": household_ids, stored_row_name: compiled}),
+        (stored_row_name,),
+    )
+    checkpoint.attrs["schema_version"] = 3
+    write_target_rows(checkpoint.create_group("rows"), rows)
+    weights = checkpoint.create_group("weights")
+    weights.attrs["kind"] = "importance"
+    weights.create_dataset("values", data=design_weights)
+
+
 def _write_fixture(
     tmp_path: Path,
     *,
@@ -41,7 +64,16 @@ def _write_fixture(
     recorded_final: float | None = None,
     target_value: float = TARGET_VALUE,
     drop_provenance: tuple[str, ...] = (),
+    layout: str = "columns",
+    stored_row_name: str = TARGET_NAME,
 ) -> dict[str, Path]:
+    """Write a release's diagnostics, target cache file and dataset.
+
+    ``layout`` is the cache file's: ``"columns"`` as schemas 1 and 2 store
+    the target frame's household columns, or ``"rows"`` as schema 3 stores
+    the target rows, under ``stored_row_name``, and the pre-solve household
+    weights.
+    """
     pytest.importorskip("tables")  # pandas HDF backend
     tmp_path.mkdir(parents=True, exist_ok=True)
     if recorded_final is None:
@@ -68,14 +100,24 @@ def _write_fixture(
 
     checkpoint_path = tmp_path / "target_frame_checkpoint.h5"
     with h5py.File(checkpoint_path, "w") as checkpoint:
-        for key, name, values in (
-            ("00000", "household_id", checkpoint_ids),
-            ("00001", TARGET_NAME, compiled),
-        ):
-            group = checkpoint.create_group(f"tables/household/columns/{key}")
-            group.attrs["name"] = name
-            group.create_dataset("values", data=values)
-        checkpoint.create_dataset("weights/household/values", data=design_weights)
+        if layout == "rows":
+            _write_rows_layout(
+                checkpoint,
+                household_ids=checkpoint_ids,
+                compiled=compiled,
+                design_weights=design_weights,
+                stored_row_name=stored_row_name,
+            )
+        else:
+            assert layout == "columns", layout
+            for key, name, values in (
+                ("00000", "household_id", checkpoint_ids),
+                ("00001", TARGET_NAME, compiled),
+            ):
+                group = checkpoint.create_group(f"tables/household/columns/{key}")
+                group.attrs["name"] = name
+                group.create_dataset("values", data=values)
+            checkpoint.create_dataset("weights/household/values", data=design_weights)
 
     dataset_path = tmp_path / "populace_us_2024.h5"
     household = pd.DataFrame(
@@ -476,3 +518,76 @@ def test__given_fresh_json_output__then_main_writes_payload(
     payload = json.loads(out.read_text())
     assert payload["targets"][0]["carrier_count"] == 2
     assert "hh 15" in capsys.readouterr().out
+
+
+def _reports_without_paths(payload: dict) -> dict:
+    paths = {"diagnostics", "checkpoint", "dataset"}
+    return {key: value for key, value in payload.items() if key not in paths}
+
+
+@pytest.mark.parametrize(
+    "compiled",
+    [COMPILED, np.array([-1000.0, 0.0, -0.0, 0.0, 10.0])],
+    ids=["positive carriers", "signed carriers"],
+)
+def test__given_rows_layout__then_reports_what_the_columns_layout_reports(
+    tmp_path, compiled
+) -> None:
+    """A target cache file that stores target rows (schema 3) gives the
+    report a file that stores the household columns (schemas 1 and 2) gives
+    for the same release."""
+
+    module = _load_tool_module()
+    from_columns = _diagnose(
+        module,
+        _write_fixture(tmp_path / "columns", compiled=compiled),
+        [TARGET_NAME],
+    )
+    from_rows = _diagnose(
+        module,
+        _write_fixture(tmp_path / "rows", compiled=compiled, layout="rows"),
+        [TARGET_NAME],
+    )
+
+    assert from_rows["targets"][0]["carrier_count"] == 2
+    assert _reports_without_paths(from_rows) == _reports_without_paths(from_columns)
+
+
+def test__given_rows_layout_without_the_targets_row__then_refuses(tmp_path) -> None:
+    module = _load_tool_module()
+    paths = _write_fixture(tmp_path, layout="rows", stored_row_name="other_measure")
+
+    with pytest.raises(module.TargetSupportError, match="no target row named"):
+        _diagnose(module, paths, [TARGET_NAME])
+
+
+def test__given_rows_layout_with_misaligned_household_ids__then_refuses(
+    tmp_path,
+) -> None:
+    module = _load_tool_module()
+    paths = _write_fixture(
+        tmp_path, checkpoint_ids=HOUSEHOLD_IDS[::-1].copy(), layout="rows"
+    )
+
+    with pytest.raises(module.TargetSupportError, match="household_id order"):
+        _diagnose(module, paths, [TARGET_NAME])
+
+
+def test__given_rows_layout_with_wrong_length_design_weights__then_refuses(
+    tmp_path,
+) -> None:
+    module = _load_tool_module()
+    paths = _write_fixture(tmp_path, design_weights=np.array([10.0]), layout="rows")
+
+    with pytest.raises(module.TargetSupportError, match="design weights"):
+        _diagnose(module, paths, [TARGET_NAME])
+
+
+def test__given_a_file_in_neither_layout__then_refuses(tmp_path) -> None:
+    module = _load_tool_module()
+    paths = _write_fixture(tmp_path)
+    with h5py.File(paths["checkpoint"], "w") as checkpoint:
+        checkpoint.create_dataset("unrelated", data=np.zeros(5))
+
+    with pytest.raises(module.TargetSupportError, match="neither"):
+        _diagnose(module, paths, [TARGET_NAME])

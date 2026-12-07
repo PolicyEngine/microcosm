@@ -550,6 +550,7 @@ from microcosm.build.us_runtime.target_rows import (
     TargetRowAssembler,
     TargetRows,
     target_rows_from_household_columns,
+    write_target_rows,
 )
 from microcosm.build.us_runtime.warm_start_selection import (
     DEFAULT_SELECTION_JOIN_KEY,
@@ -4097,14 +4098,14 @@ def _target_frame_checkpoint_digest(identity: Mapping[str, object]) -> str:
 def _write_target_frame_checkpoint(
     path: Path,
     *,
-    frame: Frame,
+    rows: TargetRows,
+    household_weights: Weights,
     identity: Mapping[str, object],
     compilation: Mapping[str, object],
     build_commit: str,
 ) -> dict[str, object]:
     import h5py
 
-    frame.check_shared_columns()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f"{path.name}.tmp")
     if tmp_path.exists():
@@ -4115,27 +4116,14 @@ def _write_target_frame_checkpoint(
         h5.attrs["identity_sha256"] = _target_frame_checkpoint_digest(identity)
         h5.attrs["compilation_json"] = _strict_json_text(compilation)
         # Provenance only, never identity: a hit reports which build wrote
-        # the frame it reuses (microcosm#956).
+        # the file it reuses (microcosm#956).
         h5.attrs["build_commit"] = str(build_commit)
-        tables_group = h5.create_group("tables")
-        for entity in frame.entities:
-            _write_checkpoint_dataframe(
-                tables_group.create_group(entity), frame.table(entity)
-            )
+        write_target_rows(h5.create_group("rows"), rows)
         weights_group = h5.create_group("weights")
-        weights_group.attrs["entities_json"] = _strict_json_text(
-            frame.weighted_entities
+        weights_group.attrs["kind"] = household_weights.kind.value
+        weights_group.create_dataset(
+            "values", data=np.asarray(household_weights.values, dtype=np.float64)
         )
-        for entity in frame.weighted_entities:
-            weights = frame.weights_for(entity)
-            entity_group = weights_group.create_group(entity)
-            entity_group.attrs["kind"] = weights.kind.value
-            entity_group.create_dataset(
-                "values",
-                data=np.asarray(weights.values, dtype=np.float64),
-                compression="gzip",
-            )
-        _write_checkpoint_series(h5.create_group("strata"), frame.strata)
     os.replace(tmp_path, path)
     return {
         "enabled": True,
@@ -4148,84 +4136,23 @@ def _write_target_frame_checkpoint(
     }
 
 
+def _stored_target_frame_checkpoint_schema_version(path: Path) -> int | None:
+    """Placeholder: the schema version the file at ``path`` records."""
+
+    return None
+
+
 def _read_target_frame_checkpoint(
     path: Path,
     *,
+    base_frame: Frame,
     identity: Mapping[str, object],
     target_specs: tuple,
     gate_congressional_district_targets: bool = True,
-) -> tuple[Frame, TargetRegistry, dict[str, object]] | None:
-    if not path.exists():
-        return None
-    import h5py
+) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]] | None:
+    """Placeholder: every file is a miss."""
 
-    with h5py.File(path, "r") as h5:
-        schema_version = int(h5.attrs.get("schema_version", -1))
-        if schema_version != TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION:
-            raise RuntimeError(
-                "Target-frame checkpoint schema mismatch for "
-                f"{path}: got {schema_version}, expected "
-                f"{TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION}."
-            )
-        stored_identity = json.loads(str(h5.attrs["identity_json"]))
-        if stored_identity != dict(identity):
-            return None
-        stored_digest = str(h5.attrs.get("identity_sha256", ""))
-        expected_digest = _target_frame_checkpoint_digest(identity)
-        if stored_digest != expected_digest:
-            raise RuntimeError(
-                "Target-frame checkpoint identity hash mismatch for "
-                f"{path}: got {stored_digest}, expected {expected_digest}."
-            )
-        tables_group = h5["tables"]
-        tables = {
-            entity: _read_checkpoint_dataframe(tables_group[entity])
-            for entity in US_SCHEMA.entities
-        }
-        weights_group = h5["weights"]
-        weighted_entities = json.loads(str(weights_group.attrs["entities_json"]))
-        weights = {}
-        for entity in weighted_entities:
-            entity_group = weights_group[entity]
-            kind = WeightKind(str(entity_group.attrs["kind"]))
-            values = np.asarray(entity_group["values"], dtype=np.float64)
-            weights[str(entity)] = Weights(values, kind)
-        strata = _read_checkpoint_series(h5["strata"])
-        stored_compilation = json.loads(str(h5.attrs.get("compilation_json", "{}")))
-        stored_build_commit = h5.attrs.get("build_commit")
-    frame = Frame(tables, US_SCHEMA, weights, strata)
-    registry, compilation = _compile_materialized_target_registry(
-        frame,
-        target_specs,
-        gate_congressional_district_targets=gate_congressional_district_targets,
-    )
-    compilation = {
-        **compilation,
-        "target_frame_checkpoint": {
-            "enabled": True,
-            "status": "hit",
-            "path": str(path),
-            "identity_sha256": _target_frame_checkpoint_digest(identity),
-            "schema_version": TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION,
-            "staged_frame_sha256": identity.get("staged_frame_sha256"),
-            # The build that wrote the reused frame, which may differ from
-            # this one: the identity deliberately excludes the commit.
-            "source_build_commit": (
-                None if stored_build_commit is None else str(stored_build_commit)
-            ),
-            "stored_compilation": stored_compilation,
-        },
-        "target_materialization_cache": {
-            "enabled": False,
-            "status": "skipped_target_frame_checkpoint_hit",
-        },
-        # A hit runs no engine; the writing run's receipt is in
-        # ``stored_compilation``.
-        "target_materialization_batching": {
-            "status": "skipped_target_frame_checkpoint_hit",
-        },
-    }
-    return frame, registry, compilation
+    return None
 
 
 def _write_checkpoint_dataframe(group, frame: pd.DataFrame) -> None:
@@ -9689,24 +9616,24 @@ def _load_or_materialize_target_frame(
             "target_frame_checkpoint_build_commit is required when "
             "target_frame_checkpoint_path is set."
         )
+    replaced_file_schema_version: int | None = None
     if (
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is not None
+        and target_frame_checkpoint_path.exists()
     ):
+        replaced_file_schema_version = _stored_target_frame_checkpoint_schema_version(
+            target_frame_checkpoint_path
+        )
         loaded = _read_target_frame_checkpoint(
             target_frame_checkpoint_path,
+            base_frame=base_frame,
             identity=target_frame_checkpoint_identity,
             target_specs=target_specs,
             gate_congressional_district_targets=gate_congressional_district_targets,
         )
         if loaded is not None:
-            target_frame, registry, compilation = loaded
-            return (
-                target_frame,
-                _target_rows_for_registry(target_frame, registry),
-                registry,
-                compilation,
-            )
+            return loaded
 
     target_frame, target_rows, registry, compilation = (
         _materialize_target_frame_and_rows(
@@ -9722,13 +9649,17 @@ def _load_or_materialize_target_frame(
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is not None
     ):
-        checkpoint_payload = _write_target_frame_checkpoint(
-            target_frame_checkpoint_path,
-            frame=target_frame,
-            identity=target_frame_checkpoint_identity,
-            compilation=compilation,
-            build_commit=str(target_frame_checkpoint_build_commit),
-        )
+        checkpoint_payload = {
+            **_write_target_frame_checkpoint(
+                target_frame_checkpoint_path,
+                rows=target_rows,
+                household_weights=target_frame.weights_for("household"),
+                identity=target_frame_checkpoint_identity,
+                compilation=compilation,
+                build_commit=str(target_frame_checkpoint_build_commit),
+            ),
+            "replaced_file_schema_version": replaced_file_schema_version,
+        }
     else:
         checkpoint_payload = {
             "enabled": False,
