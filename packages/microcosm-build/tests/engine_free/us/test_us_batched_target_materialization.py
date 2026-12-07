@@ -1219,29 +1219,6 @@ def test_target_rows_give_the_kernels_constraint_matrix(
     assert stored.data.tobytes() == kernel.matrix.data.tobytes()
 
 
-# Values that policyengine-us could return for one household: (column,
-# household ID, value). Household 4 is in the second batch at batch size 3.
-_NON_FINITE_VALUES = (
-    ("agi_amount", 1, np.nan),
-    ("ny_snap", 2, np.inf),
-    ("ctc_amount", 4, -np.inf),
-    ("tanf", 5, -0.0),
-)
-
-
-def _with_non_finite_values(real):
-    def household_columns(frame, target_specs, **kwargs):
-        columns = real(frame, target_specs, **kwargs)
-        household_ids = frame.table("household")["household_id"].to_numpy()
-        for name, household_id, value in _NON_FINITE_VALUES:
-            columns[name] = np.where(
-                household_ids == household_id, value, columns[name]
-            )
-        return columns
-
-    return household_columns
-
-
 @pytest.mark.parametrize("batch_size", [1, 3, 0])
 def test_target_rows_keep_nan_and_infinite_values_the_kernel_skips(
     monkeypatch, batch_size

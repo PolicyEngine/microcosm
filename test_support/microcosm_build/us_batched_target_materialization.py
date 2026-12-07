@@ -641,6 +641,29 @@ class _ComputedColumns:
         )
 
 
+# Values that policyengine-us could return for one household: (column,
+# household ID, value). Household 4 is in the second batch at batch size 3.
+_NON_FINITE_VALUES = (
+    ("agi_amount", 1, np.nan),
+    ("ny_snap", 2, np.inf),
+    ("ctc_amount", 4, -np.inf),
+    ("tanf", 5, -0.0),
+)
+
+
+def _with_non_finite_values(real):
+    def household_columns(frame, target_specs, **kwargs):
+        columns = real(frame, target_specs, **kwargs)
+        household_ids = frame.table("household")["household_id"].to_numpy()
+        for name, household_id, value in _NON_FINITE_VALUES:
+            columns[name] = np.where(
+                household_ids == household_id, value, columns[name]
+            )
+        return columns
+
+    return household_columns
+
+
 def _record_computed_columns(builder, monkeypatch) -> _ComputedColumns:
     """Record every column target compilation computes from here on."""
 
