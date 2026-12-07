@@ -553,7 +553,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
 from microcosm.build.us_runtime.target_rows import (
     TargetRowAssembler,
     TargetRows,
-    constraint_matrix_for_targets,
+    household_values,
     read_target_rows,
     write_target_rows,
 )
@@ -14147,30 +14147,40 @@ def _state_income_tax_target_sum(result) -> float:
 
 
 def _exported_target_values(
-    target_rows: TargetRows,
-    household: pd.DataFrame,
-    targets: Sequence,
-    household_weights: np.ndarray,
+    target_rows: TargetRows, target_frame: Frame, targets: Sequence
 ) -> tuple[float, ...]:
-    """Each target's weighted household total, from its stored row.
+    """Each target's weighted total, as calibration compiles the target.
 
-    Each row is laid out over every household, zeros included, and summed
-    with the weights exactly as ``Target.achieved_value`` sums a household
-    column, so the totals are the bytes the columns gave. One row is laid out
-    at a time. A target whose measure is a household input column, which no
-    row stores, reads that column of ``household``
-    (:func:`~microcosm.build.us_runtime.target_rows.constraint_matrix_for_targets`).
-    A NaN or infinite value is kept, as the column held it.
+    A target whose measure is a stored row reads that row, laid out over
+    every household one row at a time and summed with the household weights
+    exactly as ``Target.achieved_value`` sums a household column, so the
+    total is the bytes the column gave; a NaN or infinite value is kept, as
+    the column held it. Such a target must be measured on households without
+    a filter, as calibration requires. Every other target is evaluated by
+    ``Target.achieved_value`` on ``target_frame``, which holds the staged
+    columns, as calibration compiles it from the frame.
     """
 
-    matrix = constraint_matrix_for_targets(target_rows, targets, household=household)
-    weights = np.asarray(household_weights, dtype=np.float64)
+    household_weights = np.asarray(
+        target_frame.weights_for("household").values, dtype=np.float64
+    )
     values: list[float] = []
-    for position in range(matrix.shape[0]):
-        start, stop = matrix.indptr[position], matrix.indptr[position + 1]
-        row = np.zeros(matrix.shape[1], dtype=np.float64)
-        row[matrix.indices[start:stop]] = matrix.data[start:stop]
-        values.append(float((row * weights).sum()))
+    for target in targets:
+        if isinstance(target.measure, str) and target.measure in target_rows:
+            if target.entity != "household" or target.filter is not None:
+                raise ValueError(
+                    f"{target.row_name} reads the target row {target.measure!r} "
+                    "but is measured on another entity or has a filter; "
+                    "calibration refuses such a target."
+                )
+            row = household_values(target_rows, target.measure)
+            values.append(float((row * household_weights).sum()))
+        else:
+            values.append(
+                target.achieved_value(
+                    target_frame, target_frame.weights_for(target.entity).values
+                )
+            )
     return tuple(values)
 
 
@@ -14198,12 +14208,7 @@ def _assert_export_matches_calibration(
         diagnostic.name: diagnostic for diagnostic in result.diagnostics
     }
     targets = tuple(registry.to_target_set())
-    exported_values = _exported_target_values(
-        target_rows,
-        target_frame.table("household"),
-        targets,
-        target_frame.weights_for("household").values,
-    )
+    exported_values = _exported_target_values(target_rows, target_frame, targets)
     del target_rows
     failures = []
     for target, observed in zip(targets, exported_values, strict=True):
