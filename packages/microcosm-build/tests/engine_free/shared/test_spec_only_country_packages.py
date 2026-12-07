@@ -248,6 +248,40 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
     assert (f"{location}.module" in offenders) is refused
 
 
+@pytest.mark.parametrize(
+    ("location", "key", "value", "refused"),
+    [
+        (
+            "pkg/nz/gates.json.gates[9].parameters.exemptions",
+            "social_security_only_temporary_entry_class_visa_holder",
+            "Axiom input closure default (False): not observed.",
+            False,
+        ),
+        (
+            "pkg/nz/gates.json.gates[9].parameters.exemptions",
+            "social_security_only_temporary_entry_class_visa_holder",
+            "pkg.mod:callable",
+            True,
+        ),
+        (
+            "pkg/nz/gates.json.gates[9].parameters",
+            "social_security_only_temporary_entry_class_visa_holder",
+            "Axiom input closure default (False): not observed.",
+            True,
+        ),
+    ],
+)
+def test__given_a_gate_exemption_column__then_only_plain_rationale_strings_are_data(
+    location,
+    key,
+    value,
+    refused,
+) -> None:
+    offenders = []
+    _collect_executable_content({key: value}, location, offenders)
+    assert (f"{location}.{key}" in offenders) is refused
+
+
 def _partition_fact_key_roster() -> dict:
     keys = [
         "ledger.aggregate_fact.v2:" + "a" * 24,
@@ -654,9 +688,22 @@ def _is_compiler_identity_field(*, key: str, value: object, location: str) -> bo
         is not None
         and re.search(r"/concept_mapping\.json\.bindings\[\d+\]$", location) is not None
     )
+    # A gate's ``parameters.exemptions`` maps exported column names to plain
+    # rationale strings (e.g. NZ's ``social_security_only_temporary_entry_class_visa_holder``
+    # contains the statutory word ``entry``). Admit only identifier keys with
+    # non-empty plain-text rationales that do not look like Python entrypoints.
+    gate_exemption_column = (
+        re.fullmatch(r"[a-z][a-z0-9_]*", key) is not None
+        and isinstance(value, str)
+        and bool(value)
+        and not _looks_like_python_entrypoint(value)
+        and re.search(r"/gates\.json\.gates\[\d+\]\.parameters\.exemptions$", location)
+        is not None
+    )
     return (
         virtual_resource_label
         or generated_lock_count
         or ledger_fact_identity
         or concept_mapping_module
+        or gate_exemption_column
     )
