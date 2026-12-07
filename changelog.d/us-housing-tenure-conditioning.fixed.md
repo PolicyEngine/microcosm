@@ -1,0 +1,1 @@
+Condition US ACS rent imputation strictly on renter households (`tenure_type == "RENTED"`) for both training and prediction (dropping `tenure_type` from the renter-only QRF predictors), and condition PUF `real_estate_taxes` on homeowner tenure and `home_mortgage_interest` / `first_home_mortgage_*` on mortgaged-homeowner tenure.
