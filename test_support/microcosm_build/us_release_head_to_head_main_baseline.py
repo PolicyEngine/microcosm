@@ -35,21 +35,24 @@ from microcosm.build.us_runtime.household_batches import (
     household_position_batches,
     select_households_by_position,
 )
-from microcosm.build.us_runtime.target_rows import TargetRows, household_values
+from microcosm.build.us_runtime.target_rows import TargetRows
 from microcosm.calibrate import score_targets
 from microcosm.frame import Frame
+from test_support.microcosm_build.us_batched_target_materialization import (
+    _household_with_target_rows,
+)
 
 
 def _with_target_row_columns(target_frame: Frame, target_rows: TargetRows) -> Frame:
     """``target_frame`` with each target row written out as a household column.
 
     A row replaces any household column of its name, as target compilation's
-    computed columns did. Every household the row leaves out gets 0.0.
+    computed columns did. Every household the row leaves out gets 0.0. The
+    columns come from the rows' own positions and values, not from
+    ``household_values``, which the production scorer's readers use.
     """
 
-    household = target_frame.table("household").copy()
-    for name in target_rows.names:
-        household[name] = household_values(target_rows, name, household=household)
+    household = _household_with_target_rows(target_frame, target_rows)
     return Frame(
         {
             entity: household if entity == "household" else target_frame.table(entity)
