@@ -38,6 +38,7 @@ from microcosm.build.stage_cost_model import (
     BATCH_BANDS,
     LARGE_BATCHES,
     SMALL_BATCHES,
+    batch_band,
     load_stage_cost_model,
     read_stage_cost_model_document,
 )
@@ -392,7 +393,10 @@ def test_a_stage_whose_parent_and_one_worker_do_not_fit_is_refused() -> None:
             _plan(24 * GIB, 8, model=model, environment=environment)
         message = str(refused.value)
         assert "post-export scoring" in message
-        assert "10.00 GiB, measured" in message
+        # Each figure says what the run measured and what the margin added,
+        # as the plan's printed line does (review round 1).
+        assert message.count("10.00 GiB: 8.00 GiB measured plus 25%") == 2
+        assert "GiB, measured" not in message
         assert "20.00 GiB" in message and "18.00 GiB" in message
         assert SETTING in message and SERIAL in message
         assert "--memory-budget" in message
@@ -553,7 +557,7 @@ OTHER_STAGE = PooledStage(
     workers_setting="MICROCOSM_FIXTURE_WORKERS",
     max_units_per_worker=None,
     interim_parent_peak_bytes=2 * GIB,
-    interim_worker_peak_bytes={SMALL_BATCHES: 40 * GIB, LARGE_BATCHES: 40 * GIB},
+    interim_worker_peak_bytes={SMALL_BATCHES: 40 * GIB, LARGE_BATCHES: 44 * GIB},
     interim_source="the fixture",
 )
 
@@ -583,10 +587,47 @@ def test_a_command_plans_every_pooled_stage_before_it_refuses() -> None:
     assert "the fixture's pooled stage" in str(both.value)
 
 
-def test_a_stage_the_model_has_no_entry_for_is_refused() -> None:
+def test_a_stage_the_model_has_no_entry_for_plans_with_its_interim_figures() -> None:
+    """Anthony, 7 December: a figure no run has measured is the stage's
+    interim figure. A stage the cost model has no entry for yet is planned
+    the same way, for the batch band the model would read, and a count or
+    serial setting runs it (review round 1)."""
     model = _model()
-    with pytest.raises(PoolPlanError, match="no entry for the fixture's pooled stage"):
-        plan_pooled_stage(OTHER_STAGE, budget=_budget(128 * GIB, 18), model=model)
+    budget = _budget(128 * GIB, 18)
+    for size in (None, 0, 1, 2_000, 2_001, 5_000):
+        try:
+            plan = plan_pooled_stage(
+                OTHER_STAGE,
+                budget=budget,
+                model=model,
+                environment={},
+                maximum_batch_size=size,
+            )
+        except PoolPlanError as error:
+            pytest.fail(f"the stage was refused at batch size {size}: {error}")
+        per_worker = OTHER_STAGE.interim_worker_peak_bytes[batch_band(size)]
+        assert (plan.parent_peak.bytes, plan.worker_peak.bytes) == (
+            2 * GIB,
+            per_worker,
+        )
+        assert (plan.parent_peak.source, plan.worker_peak.source) == (
+            INTERIM,
+            INTERIM,
+        )
+        assert "no entry" in plan.worker_peak.reason
+        # 96 GiB less this process's 2 GiB: two workers of 40 or 44 GiB.
+        assert plan.workers == 2
+    for value in ("1", SERIAL):
+        try:
+            named = plan_pooled_stage(
+                OTHER_STAGE,
+                budget=_budget(8 * GIB, 4),
+                model=model,
+                environment={OTHER_STAGE.workers_setting: value},
+            )
+        except PoolPlanError as error:
+            pytest.fail(f"the stage was refused with {value}: {error}")
+        assert named.chosen_by == f"{OTHER_STAGE.workers_setting}={value}"
 
 
 def test_the_environment_supplies_the_budget_the_setting_and_the_model() -> None:
