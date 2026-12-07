@@ -58,7 +58,7 @@ from test_support.microcosm_build.worker_pool_identity import (
     canonical_result_bytes,
 )
 
-VARIABLE = "MICROCOSM_TARGET_COMPILATION_WORKERS"
+VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 BATCH_SIZE = 1  # five batches of the five fixture households
 
 

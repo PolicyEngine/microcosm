@@ -746,6 +746,13 @@ IGNORED_CASES = (
         DIAGNOSTICS_PATH,
     ),
     IgnoredCase(
+        "build.input_run_workers",
+        "diagnostics_changes",
+        ("build", "input_run_workers", "december_ssi", "workers"),
+        "build.input_run_workers",
+        DIAGNOSTICS_PATH,
+    ),
+    IgnoredCase(
         "manifest.dropped.target_compilation_workers",
         "build_record_changes",
         ("manifest", "dropped", "target_compilation_workers", "pool"),

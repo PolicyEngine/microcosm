@@ -6,7 +6,8 @@ amounts, SNAP eligibility and the other-health-insurance modeled premiums.
 Each must write exactly what main wrote, refuse a batch engine that computed a
 population-aggregate variable (as target compilation does), refuse a frame
 that household batches would split, and release every batch engine before the
-next one is built, also when a batch fails.
+next one is built, also when a batch fails. Run in the shared worker pool
+(tracker task 2.3 · 2), each must still write exactly what main wrote.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from test_support.microcosm_build.us_input_batch_loops import (
     input_loop_identity_frame,
     load_builder_module,
     medicaid_claim_outside_household_frame,
+    pooled_run_options,
     real_engine_frame,
     spm_unit_spanning_households_frame,
 )
@@ -66,6 +68,34 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
         assert len(recorder.engines) == expected_engines
         assert all(recorder.earlier_engines_released_at_build)
         assert all(engine_released(engine) for engine in recorder.engines)
+
+
+@pytest.mark.parametrize("loop", LOOP_PARAMETERS)
+def test_input_loop_in_the_pool_writes_mains_bytes(builder, loop, tmp_path) -> None:
+    """Batches of two households on two pool workers, each of which loads the
+    release tool and policyengine-us itself: the same arrays, dtypes and
+    column order as main's loop, and no batch file left behind."""
+
+    frame = input_loop_identity_frame()
+    expected = loop.run_main(builder, frame, maximum_microsim_batch_size=2)
+    batch_parent = tmp_path / "input_run_batches"
+    pooling = builder._InputRunPooling(
+        batch_parent, environment={"MICROCOSM_BUILD_ENGINE_WORKERS": "2"}
+    )
+    actual = loop.run(
+        builder,
+        frame,
+        maximum_microsim_batch_size=2,
+        **pooled_run_options(builder, loop, pooling),
+    )
+
+    assert_same_bytes(actual, expected, label=f"{loop.name} on two pool workers")
+    record = pooling.records[loop.name]
+    assert record["plan"]["mode"] == "pooled"
+    assert record["plan"]["workers"] == 2
+    assert record["pool"]["units_completed"] == 3
+    assert record["pool"]["failed_attempts"] == []
+    assert list(batch_parent.glob("*")) == []
 
 
 @pytest.mark.parametrize("loop", LOOP_PARAMETERS)
