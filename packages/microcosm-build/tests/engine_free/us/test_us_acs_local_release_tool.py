@@ -765,7 +765,7 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     # microcosm#1720: the tip, overtime and car-loan inputs the donor's own
     # functions write on ACS rows; each is a never-default column on its
     # own entity, and the Florida School Readiness double count and the
-    # car-loan share's pending basis are stated.
+    # car-loan share's basis on each kind of row are stated.
     for entity, columns in (
         ("person", module.ACS_LOCAL_TIPS_COLUMNS),
         ("person", module.ACS_LOCAL_OVERTIME_COLUMNS),
@@ -785,7 +785,7 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "counts tips twice",
         "known bias, understates",
         "own design weights",
-        "awaits a ruling",
+        "donor rows keep the donor release's own share",
         "start in tax year 2025",
     ):
         assert fragment in staged["reason"], fragment

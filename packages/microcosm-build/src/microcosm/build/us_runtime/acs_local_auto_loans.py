@@ -23,9 +23,10 @@ the ACS-only frame before pooling:
   scales the drawn interest by one share: 6 million qualifying loans a year
   over the weighted households with positive interest, capped at 1. Here the
   share is computed on the ACS rows' own design weights (WGTP, the ACS-only
-  frame at national scale before pooling). The other basis, the donor
-  release's own share, awaits a ruling; when the donor release is given, the
-  receipt records its share and what it would give beside the applied one.
+  frame at national scale before pooling; María's ruling of 2026-12-07),
+  while donor rows keep the donor release's own share. When the donor release
+  is given, the receipt records its share and what it would give beside the
+  applied one.
 - **Null cells only.** A stored ACS value stands; donor rows are never seen.
 
 The stage records a receipt and refuses only inputs the functions cannot
@@ -90,11 +91,12 @@ ACS_LOCAL_AUTO_LOANS_METHOD = (
 #: "qualified_passenger_vehicle_loan_interest")``, household columns.
 ACS_LOCAL_AUTO_LOANS_COLUMNS: tuple[str, ...] = US_SCF_AUTO_LOAN_OUTPUT_COLUMNS
 _BALANCE, _INTEREST, _QUALIFIED = ACS_LOCAL_AUTO_LOANS_COLUMNS
-#: Where the qualified-interest share is computed (pending a ruling).
+#: Where the qualified-interest share is computed (María's ruling of
+#: 2026-12-07).
 ACS_LOCAL_AUTO_LOANS_SHARE_BASIS = "acs_rows_own_design_weights"
 _SHARE_RULING = (
-    "pending: the ACS rows' own design weights (implemented) or the donor "
-    "release's share"
+    "María's ruling of 2026-12-07: the ACS rows' own design weights, not the "
+    "donor release's share, which the receipt records beside it"
 )
 _WAGES = "employment_income_before_lsr"
 #: ACS asks WAGP from age 15.
@@ -116,7 +118,8 @@ _INCOME_COMPONENTS: tuple[str, ...] = (
 )
 #: ACS group quarters (TYPEHUGQ 2 institutional, 3 noninstitutional).
 _GROUP_QUARTERS_TYPES = (2, 3)
-#: The donor's own default, which the national build uses.
+#: The donor's own default, which the national build uses, whatever R1's
+#: ``--n-estimators`` (the transfer passes' count): María's ruling of 2026-12-07.
 _DEFAULT_N_ESTIMATORS = 100
 
 

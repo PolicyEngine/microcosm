@@ -86,7 +86,8 @@ _WAGES = "employment_income_before_lsr"
 _WAGE_MINIMUM_AGE = 15
 #: The CPS not-in-universe occupation code the crosswalk gives a blank OCCP.
 _OCCUPATION_NIU = -1
-#: The donor's own default, which the national build uses.
+#: The donor's own default, which the national build uses, whatever R1's
+#: ``--n-estimators`` (the transfer passes' count): María's ruling of 2026-12-07.
 _DEFAULT_N_ESTIMATORS = 100
 
 

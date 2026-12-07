@@ -162,7 +162,7 @@ def test_acs_households_get_the_donors_model_and_their_own_share() -> None:
     qualified_share = receipt["qualified_share"]
     assert qualified_share["basis"] == ACS_LOCAL_AUTO_LOANS_SHARE_BASIS
     assert ACS_LOCAL_AUTO_LOANS_SHARE_BASIS == "acs_rows_own_design_weights"
-    assert qualified_share["ruling"].startswith("pending")
+    assert qualified_share["ruling"].startswith("María's ruling of 2026-12-07")
     assert qualified_share["annual_issuance_target"] == (
         QUALIFIED_AUTO_LOAN_ANNUAL_ISSUANCE_TARGET
     )

@@ -126,7 +126,8 @@ _POLICY_FIELDS = (
     "hours_threshold",
     "rate_multiplier",
 )
-#: The donor's own default, which the national build uses.
+#: The donor's own default, which the national build uses, whatever R1's
+#: ``--n-estimators`` (the transfer passes' count): María's ruling of 2026-12-07.
 _DEFAULT_N_ESTIMATORS = 100
 
 
