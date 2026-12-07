@@ -230,3 +230,9 @@ def test_uk_glengormley_newtownabbey_maps_to_lough_neagh_upper():
     ni_belfast = resolve("uk", {"region": "NORTHERN_IRELAND", "brma": "BELFAST"})
     assert ni_belfast.attributes["brma"] == "BELFAST"
     assert lookup("uk", [ni_belfast.anchor]).brma[0] == "BELFAST"
+
+    # Plumbridge (N20001993, SDZ N21000453, Sperrin DEA / Derry & Strabane) is in SOUTH_WEST_NI
+    res_plum = resolve("uk", {"oa_code": "N20001993", "brma": "SOUTH_WEST_NI"})
+    assert res_plum.anchor == "N20001993"
+    assert res_plum.attributes["brma"] == "SOUTH_WEST_NI"
+    assert lookup("uk", ["N20001993"]).brma[0] == "SOUTH_WEST_NI"

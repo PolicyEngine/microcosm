@@ -643,6 +643,8 @@ _NI_SDZ_TO_BRMA = {
     "N21000339": "NORTH_WEST_NI",  # Benbradagh_D (Claudy/Feeny border)
     "N21000356": "LOUGH_NEAGH_UPPER",  # Bann_G (Garvagh)
     "N21000357": "LOUGH_NEAGH_UPPER",  # Bann_H (Kilrea)
+    # Derry City and Strabane (N09000005): southern Sperrin (Plumbridge) in South West NI
+    "N21000453": "SOUTH_WEST_NI",  # Sperrin_G (Plumbridge)
     # Mid Ulster (N09000009): Clogher/Fivemiletown in South West NI;
     # Aughnacloy/Benburb/Moy border in South NI
     "N21000691": "SOUTH_WEST_NI",  # Clogher_Valley_F (Clogher)
