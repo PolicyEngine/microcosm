@@ -1159,7 +1159,17 @@ def _single_row_matches_us(
         if unpop_zcta_jurisdictions is not None and zip_int in unpop_zcta_jurisdictions:
             exact_cfs, _exact_sfs = unpop_zcta_jurisdictions[zip_int]
             row_cf = int(spine.int_columns["county_fips"][idx])
-            return row_cf in exact_cfs
+            if row_cf not in exact_cfs:
+                return False
+            scf = zip_int // 100
+            cf_m = np.isin(spine.int_columns["county_fips"], exact_cfs)
+            if (
+                spine.column_mask("three_digit_zip_code", scf)
+                & cf_m
+                & spine.populated_mask
+            ).any():
+                return spine.row_matches(idx, "three_digit_zip_code", scf)
+            return True
         if 1 <= zip_int <= _MAX_USPS_ZIP_INT:
             return spine.row_matches(idx, "three_digit_zip_code", zip_int // 100)
         return False

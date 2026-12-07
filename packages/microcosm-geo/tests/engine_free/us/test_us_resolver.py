@@ -326,3 +326,20 @@ def test_us_palau_and_armed_forces_passthrough():
     ):
         with pytest.raises(GeographyConflictError):
             resolve("us", bad)
+
+
+def test_unpopulated_zip_block_and_tract_monotonicity():
+    """Round 39 #1: narrowing tract+unpopulated ZIP with an exact block stays rejected."""
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"zip_code": "35249", "tract_geoid": "01073010001"})
+    with pytest.raises(GeographyConflictError):
+        resolve(
+            "us",
+            {
+                "zip_code": "35249",
+                "tract_geoid": "01073010001",
+                "block_geoid": "010730100011000",
+            },
+        )
+    with pytest.raises(GeographyConflictError):
+        resolve("us", {"zip_code": "35249", "block_geoid": "010730100011000"})
