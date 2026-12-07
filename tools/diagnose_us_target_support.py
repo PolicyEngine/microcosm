@@ -1,12 +1,13 @@
 """Per-target carrier/support forensics for a published US release.
 
 Given a release's ``calibration_diagnostics.json``, its
-``target_frame_checkpoint.h5`` (the compiled per-household target columns and
-pre-solve design weights), and the published ``populace_us_2024.h5``, report
-for each requested target: the target/design/final aggregates, the carrier
-count, top-carrier concentration shares, per-carrier weight pressure against
-the solver's weight-ratio cap, and household provenance (support channel,
-clone index, source id, state FIPS) for the top carriers.
+``target_frame_checkpoint.h5`` (the target cache file: each target's household
+values and the pre-solve design weights), and the published
+``populace_us_2024.h5``, report for each requested target: the
+target/design/final aggregates, the carrier count, top-carrier concentration
+shares, per-carrier weight pressure against the solver's weight-ratio cap, and
+household provenance (support channel, clone index, source id, state FIPS) for
+the top carriers.
 
 This is the read-only receipts tool behind the microcosm#462 / microcosm#451
 support forensics (tips carrier deficit, six-state medical blowout). It never
@@ -14,7 +15,14 @@ modifies any artifact, never runs PolicyEngine, and never touches calibration:
 it decomposes what a shipped solve already saw, so support defects can be
 adjudicated to their owning stage with named records.
 
-The checkpoint's compiled columns are verified consistent with the release
+The cache file is read in either layout: schema 3 stores each target's
+values as a sparse row named by the target (``rows``) and the pre-solve
+household weights (``weights/values``); schemas 1 and 2 store the target
+frame's household columns (``tables/household/columns``) and weights
+(``weights/household/values``). A target's row is read as the column it was
+built from, with zeros where the row stores no value.
+
+The checkpoint's compiled values are verified consistent with the release
 before any decomposition is reported: household ids must be integral, match
 the published dataset's order exactly (compared losslessly as integers), every
 vector must be household-length, and the recomputed final-weight aggregate
@@ -34,6 +42,8 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pandas as pd
+
+from microcosm.build.us_runtime.target_rows import TargetRows, read_target_rows
 
 #: Refusal bounds for the recomputed-vs-recorded final aggregate. Measured
 #: float64 re-summation noise on the Build N release is <= 7e-15 relative /
@@ -119,34 +129,89 @@ def _match_targets(rows: dict[str, dict], patterns: list[str]) -> list[str]:
     return matched
 
 
-def _checkpoint_household_columns(checkpoint: h5py.File) -> dict[str, str]:
-    group = checkpoint["tables/household/columns"]
-    return {
-        str(group[key].attrs["name"]): f"tables/household/columns/{key}/values"
-        for key in group
-    }
+class _HouseholdColumnsLayout:
+    """A cache file in schemas 1 and 2: the target frame's household columns."""
 
+    def __init__(self, checkpoint: h5py.File, *, n_households: int) -> None:
+        group = checkpoint["tables/household/columns"]
+        self._checkpoint = checkpoint
+        self._n_households = n_households
+        self._paths = {
+            str(group[key].attrs["name"]): f"tables/household/columns/{key}/values"
+            for key in group
+        }
 
-def _read_checkpoint_column(
-    checkpoint: h5py.File,
-    columns: dict[str, str],
-    name: str,
-    *,
-    n_households: int,
-) -> np.ndarray:
-    try:
-        path = columns[name]
-    except KeyError as error:
-        raise TargetSupportError(
-            f"Checkpoint has no compiled household column named {name!r}."
-        ) from error
-    values = np.asarray(checkpoint[path][:])
-    if values.ndim != 1 or values.shape[0] != n_households:
-        raise TargetSupportError(
-            f"Checkpoint column {name!r} has shape {values.shape}; expected "
-            f"({n_households},) to match the dataset's household count."
+    def household_ids(self) -> np.ndarray:
+        return self.column("household_id")
+
+    def design_weights(self) -> np.ndarray:
+        return np.asarray(
+            self._checkpoint["weights/household/values"][:], dtype=np.float64
         )
-    return values
+
+    def column(self, name: str) -> np.ndarray:
+        try:
+            path = self._paths[name]
+        except KeyError as error:
+            raise TargetSupportError(
+                f"Checkpoint has no compiled household column named {name!r}."
+            ) from error
+        values = np.asarray(self._checkpoint[path][:])
+        if values.ndim != 1 or values.shape[0] != self._n_households:
+            raise TargetSupportError(
+                f"Checkpoint column {name!r} has shape {values.shape}; expected "
+                f"({self._n_households},) to match the dataset's household count."
+            )
+        return values
+
+
+class _TargetRowsLayout:
+    """A cache file in schema 3: target rows and the pre-solve household weights."""
+
+    def __init__(self, checkpoint: h5py.File, *, n_households: int) -> None:
+        try:
+            self._rows: TargetRows = read_target_rows(checkpoint["rows"])
+        except (TypeError, ValueError) as error:
+            raise TargetSupportError(
+                f"Checkpoint target rows cannot be read: {error}"
+            ) from error
+        self._checkpoint = checkpoint
+        if self._rows.household_ids.shape != (n_households,):
+            raise TargetSupportError(
+                "Checkpoint target rows have household ids of shape "
+                f"{self._rows.household_ids.shape}; expected ({n_households},) "
+                "to match the dataset's household count."
+            )
+
+    def household_ids(self) -> np.ndarray:
+        return self._rows.household_ids
+
+    def design_weights(self) -> np.ndarray:
+        return np.asarray(self._checkpoint["weights/values"][:], dtype=np.float64)
+
+    def column(self, name: str) -> np.ndarray:
+        if name not in self._rows:
+            raise TargetSupportError(
+                f"Checkpoint has no target row named {name!r}; a target whose "
+                "measure is a staged input column has no stored row."
+            )
+        positions, values = self._rows.row(name)
+        column = np.zeros(len(self._rows.household_ids), dtype=np.float64)
+        column[positions] = values
+        return column
+
+
+def _checkpoint_layout(
+    checkpoint: h5py.File, *, n_households: int
+) -> _HouseholdColumnsLayout | _TargetRowsLayout:
+    if "rows" in checkpoint:
+        return _TargetRowsLayout(checkpoint, n_households=n_households)
+    if "tables/household/columns" in checkpoint:
+        return _HouseholdColumnsLayout(checkpoint, n_households=n_households)
+    raise TargetSupportError(
+        "Checkpoint holds neither target rows (schema 3) nor the target frame's "
+        "household columns (schemas 1 and 2)."
+    )
 
 
 def _integral_ids(values: np.ndarray, *, source: str) -> np.ndarray:
@@ -220,13 +285,8 @@ def diagnose_target_support(
 
     reports: list[dict[str, object]] = []
     with h5py.File(checkpoint_path, "r") as checkpoint:
-        columns = _checkpoint_household_columns(checkpoint)
-        checkpoint_ids = _integral_ids(
-            _read_checkpoint_column(
-                checkpoint, columns, "household_id", n_households=n_households
-            ),
-            source="Checkpoint",
-        )
+        layout = _checkpoint_layout(checkpoint, n_households=n_households)
+        checkpoint_ids = _integral_ids(layout.household_ids(), source="Checkpoint")
         dataset_ids = _integral_ids(
             household["household_id"].to_numpy(), source="Dataset"
         )
@@ -235,9 +295,7 @@ def diagnose_target_support(
                 "Checkpoint household_id order does not match the dataset; "
                 "refusing to decompose against misaligned rows."
             )
-        design_weights = np.asarray(
-            checkpoint["weights/household/values"][:], dtype=np.float64
-        )
+        design_weights = layout.design_weights()
         if design_weights.ndim != 1 or design_weights.shape[0] != n_households:
             raise TargetSupportError(
                 f"Checkpoint design weights have shape {design_weights.shape}; "
@@ -249,13 +307,7 @@ def diagnose_target_support(
         for name in matched:
             row = rows[name]
             compiled = np.asarray(
-                _read_checkpoint_column(
-                    checkpoint,
-                    columns,
-                    name.split("@", 1)[0],
-                    n_households=n_households,
-                ),
-                dtype=np.float64,
+                layout.column(name.split("@", 1)[0]), dtype=np.float64
             )
             reports.append(
                 _diagnose_one(

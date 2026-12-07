@@ -155,17 +155,6 @@ FRAME_TABLE_SERIALIZERS = (
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
     ),
     FrameSerializerSpec(
-        serializer_id="fiscal_target_frame_checkpoint",
-        writer=HdfWriteSite(
-            "tools/build_us_fiscal_refresh_release.py",
-            "_write_target_frame_checkpoint",
-        ),
-        backend="h5py",
-        routes=("US fiscal-refresh target-frame checkpoint",),
-        version_owner="TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION",
-        nullable_boolean_storage="bool_values_optional_uint8_mask",
-    ),
-    FrameSerializerSpec(
         serializer_id="spm_role_derivation_projection",
         writer=HdfWriteSite(
             "packages/microcosm-build/src/microcosm/build/us_runtime/"
@@ -217,6 +206,19 @@ HDF_WRITE_EXCLUSIONS = (
             "copy_microcosm_root_attrs",
         ),
         reason="Copies Microcosm-owned root attributes only.",
+    ),
+    HdfWriteExclusion(
+        exclusion_id="us_target_cache_rows",
+        writer=HdfWriteSite(
+            "tools/build_us_fiscal_refresh_release.py",
+            "_write_target_frame_checkpoint",
+        ),
+        reason=(
+            "Writes the US target cache file: target rows as float64 values "
+            "with int32 household positions and row offsets, their names and "
+            "household IDs, and the household weights; accepts no "
+            "Frame or table collection (decision 1.1 · 3)."
+        ),
     ),
     HdfWriteExclusion(
         exclusion_id="us_release_location_root_attrs",
