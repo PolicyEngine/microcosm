@@ -25,6 +25,28 @@
           "national"
         ]
       }
+    },
+    "microcosm-uk-2024-25-dense@uk-local-candidate-f100-s42-20261123T075147Z-7081d968": {
+      "child_tax_credit_reported": {
+        "reason": "microcosm#1765 pools the 2022-23, 2023-24 and 2024-25 FRS years on the local line. The two older years were surveyed before most legacy tax-credit claims moved to Universal Credit under managed migration, so they carry most of the pooled reported Child Tax Credit mass, where this one-year 2024-25 reference build carries little. PolicyEngine UK moves these families onto Universal Credit for the build year (legacy_benefits_closed), so the inputs are right and only the single-year reference differs. The entry goes dormant when the local line's reference is a pooled build.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-07 (D2 of the pooled-years blocker plan), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-07",
+        "expires_on": "2027-06-07",
+        "release_lines": [
+          "local"
+        ]
+      },
+      "working_tax_credit_reported": {
+        "reason": "microcosm#1765 pools the 2022-23, 2023-24 and 2024-25 FRS years on the local line. The two older years were surveyed before most legacy tax-credit claims moved to Universal Credit under managed migration, so they carry most of the pooled reported Working Tax Credit mass, where this one-year 2024-25 reference build carries little. PolicyEngine UK moves these families onto Universal Credit for the build year (legacy_benefits_closed), so the inputs are right and only the single-year reference differs. The entry goes dormant when the local line's reference is a pooled build.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#1765: María's ruling in session, 2026-12-07 (D2 of the pooled-years blocker plan), on the PR that pools FRS years (microcosm#1838)",
+        "approved_on": "2026-12-07",
+        "expires_on": "2027-06-07",
+        "release_lines": [
+          "local"
+        ]
+      }
     }
   }
 }

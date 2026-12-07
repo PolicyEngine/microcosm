@@ -515,6 +515,11 @@ def test_committed_exclusion_registers_load() -> None:
         "microcosm-uk-2024-25-national@uk-frs-calibration-attempt-20261107T020434Z-eeb6093e": {
             "self_employment_gross_receipts"
         },
+        # microcosm#1765: the pooled local line's reported tax credits.
+        "microcosm-uk-2024-25-dense@uk-local-candidate-f100-s42-20261123T075147Z-7081d968": {
+            "child_tax_credit_reported",
+            "working_tax_credit_reported",
+        },
     }
     assert uk_default_input_mass_reviewed_exclusions() is (
         uk_default_input_mass_reviewed_exclusions()

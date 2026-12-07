@@ -1791,12 +1791,27 @@ def test_the_gross_receipts_exclusions_are_signed_for_the_current_builds() -> No
             "local",
         ),
     }
-    assert set(register) == set(lines)
+    pooled_local_reference = (
+        "microcosm-uk-2024-25-dense@uk-local-candidate-f100-s42-20261123T075147Z-7081d968"
+    )
+    assert set(register) == set(lines) | {pooled_local_reference}
     for label, line in lines.items():
         entry = register[label]["self_employment_gross_receipts"]
         assert entry.approved_by == "juaristi22"
         assert entry.approved_on == "2026-11-10"
         assert entry.release_lines == line
+    # microcosm#1765 (D2, María, 2026-12-07): the pooled local line's older FRS
+    # years carry the reported tax credits the one-year reference lacks.
+    credits = register[pooled_local_reference]
+    assert set(credits) == {
+        "child_tax_credit_reported",
+        "working_tax_credit_reported",
+    }
+    for entry in credits.values():
+        assert entry.approved_by == "juaristi22"
+        assert entry.approved_on == "2026-12-07"
+        assert entry.expires_on == "2027-06-07"
+        assert entry.release_lines == ("local",)
     assert "person.self_employment_gross_receipts" in UK_REVIEWED_EXPORT_EXCLUSIONS
     gate = uk_export_surface_gate(
         {"person.age", "person.self_employment_gross_receipts"},
