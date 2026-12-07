@@ -1,7 +1,7 @@
 {
   "version": 1,
   "country": "nz",
-  "status": "Updated after nz-v0-20261206-r3 measured weight collapse under US Build P donor weights (75.8% of households < 1.0, max/median = 3,390,011x, b12 Kish ESS 16.3/14.1). Switching nz.create to uniform_source_household initial weights with max_weight_ratio = 4 restores max/median = 4.94 (<= 5.0), ESS = 39,649 (>= 16,000), and b12 Kish ESS = 178.3/83.3 (>= 30).",
+  "status": "Updated after nz-v0-20261206-r3 measured weight collapse under US Build P donor weights (75.8% of households < 1.0, max/median = 3,390,011x, b12 Kish ESS 16.3/14.1). Replaying the saved nz-v0-20261206-r3 calibration problem with uniform initial weights and max_weight_ratio = 4 gave max/median = 4.94 (<= 5.0), ESS = 39,649 (>= 16,000), and b12 Kish ESS = 178.3/83.3 (>= 30); end-to-end graph execution with uniform_source_household design weights feeding upstream take-up remains to be verified on the next candidate run.",
   "epochs": 3000,
   "learning_rate": 0.15,
   "mass": "free",
@@ -11,10 +11,10 @@
     "epochs": "Allow 3000 fixed Adam epochs, matching the existing US build budget and exceeding the UK local budget of 2000; no NZ trajectory yet establishes convergence.",
     "learning_rate": "Start Adam at 0.15, the existing UK and US operational setting; no NZ candidate supplies evidence yet.",
     "mass": "Let calibration fit independently published target margins after CREATE scales the design population to June 2025 ERP; free mass avoids an additional conservation constraint.",
-    "max_weight_ratio": "Limit each final household weight to four times its uniform source-household design weight so source-household max/median stays within MC15's 5.0 cap even under free mass (measured 4.94 on nz-v0-20261206-r3).",
+    "max_weight_ratio": "Limit each final household weight to four times its uniform source-household design weight to tighten upper-tail weights relative to w0 under free mass (a replay of the saved nz-v0-20261206-r3 problem measured max/median = 4.94; free mass leaves the fitted median unconstrained so MC15 still verifies the final ratio independently).",
     "weight_anchor": "Anchor the solver cap to design weights because calibrate.ordered_adam@1 requires that anchor whenever a cap exists."
   },
-  "cap_disclosure": "The solver limits each row relative to its design weight. MC15 independently tests final weights after source-household aggregation and compares their maximum with their positive median; a design-weight cap of 5 does not establish MC15's ratio threshold of 5.",
+  "cap_disclosure": "The solver limits each row relative to its design weight. MC15 independently tests final weights after source-household aggregation and compares their maximum with their positive median; a design-weight cap of 4 does not algebraically guarantee MC15's ratio threshold of 5 under free mass.",
   "execution_requirements": [
     "The operator must measure memory and capacity before a candidate and account for two CREATE executions on a cold run: the inventory probe and graph execution.",
     "The operator must retain the local graph store and plan resume before execution. The graph, solver settings and checkpoint identities govern replay.",

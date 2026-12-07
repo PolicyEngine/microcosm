@@ -125,6 +125,23 @@ def _column_result(
     return KernelResult(columns=columns)
 
 
+_WEIGHT_INITIALIZATIONS = frozenset({"donor", "uniform_source_household"})
+
+
+def validate_weight_initialization(ref: str, value: object) -> str:
+    """Validate CREATE's optional ``weight_initialization`` parameter."""
+    if not isinstance(value, str) or not value:
+        raise TypeError(
+            f"{ref} parameter 'weight_initialization' must be a non-empty string."
+        )
+    if value not in _WEIGHT_INITIALIZATIONS:
+        raise ValueError(
+            f"{ref} parameter 'weight_initialization' must be 'donor' or "
+            f"'uniform_source_household', got {value!r}."
+        )
+    return value
+
+
 class TransportCreateKernel(KernelBase):
     """``transport.create@1``: verified support records at destination mass."""
 
@@ -193,15 +210,12 @@ class TransportCreateKernel(KernelBase):
             else None
         )
         weight_init = (
-            string_param(context, self.ref, "weight_initialization")
+            validate_weight_initialization(
+                self.ref, context.params["weight_initialization"]
+            )
             if "weight_initialization" in context.params
             else "donor"
         )
-        if weight_init not in {"donor", "uniform_source_household"}:
-            raise ValueError(
-                f"{self.ref} parameter 'weight_initialization' must be 'donor' or "
-                f"'uniform_source_household', got {weight_init!r}."
-            )
         donor_source = string_param(context, self.ref, "donor_source")
         facts_source = string_param(context, self.ref, "facts_source")
         if (

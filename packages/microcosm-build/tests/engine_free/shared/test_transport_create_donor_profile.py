@@ -540,7 +540,8 @@ def test_uniform_source_household_weight_initialization_equalizes_source_househo
 ):
     """Uniform source-household initialization gives every original source
     household identical total design weight regardless of donor L0 weights or
-    cloning, while conserving destination person mass exactly."""
+    cloning, while conserving destination person mass within float64 rounding
+    (``rtol=1e-12``)."""
 
     def _skew_and_clone(tables):
         hh = tables["household"].copy()
@@ -619,15 +620,51 @@ def test_uniform_source_household_weight_initialization_equalizes_source_househo
     )
 
 
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
 @pytest.mark.parametrize("bad_value", ["", "uniform", "equal", 1])
 def test_invalid_weight_initialization_refuses_before_reading_sources(
-    tmp_path, bad_value
+    tmp_path, kernel, bad_value
 ):
     sources = write_population_sources(tmp_path / "sources")
-    params = {**create_params(sources), "weight_initialization": bad_value}
+    params = {**_params_for_kernel(kernel, sources), "weight_initialization": bad_value}
     absent = {"donor": tmp_path / "absent-donor", "facts": tmp_path / "absent-facts"}
     expected_error = (
         TypeError if not isinstance(bad_value, str) or not bad_value else ValueError
     )
     with pytest.raises(expected_error):
-        run_create(TRANSPORT_CREATE.ref, params, absent)
+        run_create(kernel.ref, params, absent)
+
+
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+@pytest.mark.parametrize("corruption", ["null", "missing"])
+def test_uniform_source_household_refuses_null_or_missing_source_household_id(
+    tmp_path, monkeypatch, kernel, corruption
+):
+    sources = write_population_sources(tmp_path)
+    params = {
+        **_params_for_kernel(kernel, sources),
+        "weight_initialization": "uniform_source_household",
+    }
+    orig_split = population_kernels_module.split_for_transport
+
+    def _corrupt_split(tables):
+        out, dropped = orig_split(tables)
+        hh = out["household"].copy()
+        if corruption == "null":
+            hh["source_household_id"] = hh["source_household_id"].astype("object")
+            hh.loc[hh.index[0], "source_household_id"] = None
+        else:
+            hh = hh.drop(columns=["source_household_id"])
+        out["household"] = hh
+        return out, dropped
+
+    monkeypatch.setattr(
+        population_kernels_module, "split_for_transport", _corrupt_split
+    )
+    expected_match = (
+        "non-null source_household_id"
+        if corruption == "null"
+        else "requires a source_household_id column"
+    )
+    with pytest.raises(ValueError, match=expected_match):
+        run_create(kernel.ref, params, _paths(sources))
