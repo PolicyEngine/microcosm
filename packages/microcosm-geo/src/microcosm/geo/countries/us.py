@@ -824,7 +824,7 @@ _MAX_USPS_ZIP_INT = 99950
 @lru_cache(maxsize=8)
 def _known_zcta_set(spine_path: str | None) -> frozenset[int]:
     spine = load_us_spine(spine_path)
-    vals = np.unique(spine.int_columns["zcta"])
+    vals = np.unique(spine.int_columns["zcta"][spine.populated_mask])
     return frozenset(int(v) for v in vals.tolist() if int(v) > 0)
 
 
@@ -1072,20 +1072,35 @@ class USGeographyResolver:
 
         spine = self.load_spine()
         attrs = _materialize_us_row(spine, idx, block_str)
+        known_zctas = (
+            _known_zcta_set(self._spine_path)
+            if any(k == "zip_code" for k, _ in canonical)
+            else None
+        )
+        used_zip_scf_fallback = False
         for k, v in canonical:
             if k == "ct_planning_region":
                 aliases_applied["county_fips"] = f"{v}->{attrs['county_fips']}"
-            elif k == "zip_code" and int(v) not in _known_zcta_set(self._spine_path):
+            elif (
+                k == "zip_code"
+                and known_zctas is not None
+                and int(v) not in known_zctas
+            ):
+                zip_str = f"{int(v):05d}"
+                attrs["zip_code"] = zip_str
+                attrs["three_digit_zip_code"] = zip_str[:3]
                 aliases_applied["zip_code_scf_fallback"] = (
-                    f"{int(v):05d}->{int(v) // 100:03d}"
+                    f"{zip_str}->{int(v) // 100:03d}"
                 )
+                used_zip_scf_fallback = True
         supplied_set = set(supplied_keys)
         if "state_fips" in supplied_set:
             supplied_set.add("state_code")
         if "zcta" in supplied_set:
             supplied_set.add("zip_code")
         if "zip_code" in supplied_set:
-            supplied_set.add("zcta")
+            if not used_zip_scf_fallback:
+                supplied_set.add("zcta")
             supplied_set.add("three_digit_zip_code")
         inferred = tuple(sorted(k for k in attrs if k not in supplied_set))
         return ResolvedGeography(

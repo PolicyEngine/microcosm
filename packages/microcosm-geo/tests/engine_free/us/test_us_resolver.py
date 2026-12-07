@@ -144,8 +144,21 @@ def test_post_2020_usps_zip_falls_back_to_scf_while_rejecting_conflicts_and_sent
     )
     assert res.attributes["state_code"] == "OR"
     assert res.attributes["county_fips"] == "41067"
+    assert res.attributes["zip_code"] == "97129"
     assert res.attributes["three_digit_zip_code"] == "971"
     assert res.aliases_applied.get("zip_code_scf_fallback") == "97129->971"
+
+    # HUD SAFMR non-ZCTA ZIP 66036 (KS) preserves supplied zip_code="66036" while anchoring in KS 660xx.
+    ks = resolve("us", {"state_code": "KS", "zip_code": "66036"})
+    assert ks.attributes["state_code"] == "KS"
+    assert ks.attributes["zip_code"] == "66036"
+    assert ks.attributes["zcta"] != "66036"
+    assert "zcta" in ks.inferred_fields
+
+    # Unpopulated-only 2020 ZCTA (89437) resolves via SCF 894 (matching App v2 populated ZCTA table).
+    ca_894 = resolve("us", {"state_code": "CA", "zip_code": "89437"})
+    assert ca_894.attributes["state_code"] == "CA"
+    assert ca_894.attributes["zip_code"] == "89437"
 
     # Wrong state for 971xx SCF still conflicts, strict zcta rejects non-2020 ZCTA,
     # and unassigned 99999 / sentinel 00000 still raise.
