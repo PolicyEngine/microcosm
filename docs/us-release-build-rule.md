@@ -64,7 +64,7 @@ The SSI take-up delivery gate holds the 18-64 and 65+ recipient bands within
 `--fence-ssi-adult-bands`, and the `--exact-k` arm never does. A fenced band's
 miss ships in the SSI scorecard and does not fail the build. The L0+refit fence
 was decided on 7 December 2026 for the sparse cut of build 12693b9db
-(`tools/route_a/sparse_cut.sh`). Until the child disability stage lands
+(microcosm#1928, `tools/route_a/sparse_cut.sh`). Until the child disability stage lands
 (microcosm#453), the build cannot deliver most under-18 recipients. A solve
 that hits the 51 state SSI recipient totals, which count children, fills that
 gap with adult recipients. The current default, `populace-us-2024-spm-20260915`,
