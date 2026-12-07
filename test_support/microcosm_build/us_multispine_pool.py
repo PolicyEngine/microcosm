@@ -102,6 +102,7 @@ from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSEngine,
     PolicyEngineUSVariableMetadataIndex,
 )
+from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
 
 _FIXTURE_SEED_PERSON_COLUMN = "takes_up_medicaid_if_eligible"
 
@@ -388,10 +389,8 @@ def _rent_donor() -> pd.DataFrame:
         np.array(["NONE", "OWNED_WITH_MORTGAGE", "RENTED"]),
         len(donor),
     )
-    donor["state_code_str"] = np.resize(
-        np.array(["06", "36", "48"]),
-        len(donor),
-    )
+    states = np.array(["06", "36", "48"])
+    donor["state_code_str"] = states[(np.arange(len(donor)) // 3) % len(states)]
     rented = donor["tenure_type"].eq("RENTED")
     donor["rent"] = np.where(rented, 12_000.0, 0.0)
     donor["rent_is_allocated"] = False
@@ -610,7 +609,7 @@ class _ProducerDtypeFittedQRF:
         return predictions
 
 
-class _ProducerDtypeQRF:
+class _ProducerDtypeQRF(FitPredictChainDouble):
     """Tiny deterministic model beneath the real source-producer wrappers."""
 
     def __init__(
@@ -960,7 +959,7 @@ def _assert_pool_transfer_produced_encodings(
     # (microcosm#982).
     assert primary_predictors == puf_support_module.PUF_TAX_DETAIL_DEFAULT_PREDICTORS
     assert len(primary_predictors) == 8
-    assert len(primary_targets) == 66
+    assert len(primary_targets) == 64
 
     primary_qrf_observations = [
         observation

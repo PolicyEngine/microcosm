@@ -68,9 +68,19 @@ FRAME_TABLE_SERIALIZERS = (
         routes=(
             "stacked terminal pool publication",
             "current legacy two-spine publication facade",
-            "US ACS calibrated release",
             "US L0 refit export",
         ),
+        version_owner="US_MULTISPINE_POOL_H5_MATERIALIZER_VERSION",
+        nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
+    ),
+    FrameSerializerSpec(
+        serializer_id="streamed_nullable_us_h5",
+        writer=HdfWriteSite(
+            "packages/microcosm-build/src/microcosm/build/us_runtime/h5_io.py",
+            "write_streamed_nullable_us_h5",
+        ),
+        backend="pandas.HDFStore fixed, written in row ranges",
+        routes=("US ACS calibrated release",),
         version_owner="US_MULTISPINE_POOL_H5_MATERIALIZER_VERSION",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
     ),
@@ -170,6 +180,20 @@ FRAME_TABLE_SERIALIZERS = (
         version_owner="derive_spm_role_source parent person/spm_unit contract",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
     ),
+    FrameSerializerSpec(
+        serializer_id="us_acs_donor_column_patch",
+        writer=HdfWriteSite(
+            "tools/patch_us_acs_donor_columns.py",
+            "_rewrite_entity_tables",
+        ),
+        backend="pandas.HDFStore in the input table's own format",
+        routes=(
+            "County Files proof-of-concept donor copy for the ACS staging "
+            "(microcosm#922): entity tables that gain reviewed columns",
+        ),
+        version_owner="RECEIPT_VERSION in tools/patch_us_acs_donor_columns.py",
+        nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
+    ),
 )
 
 
@@ -193,6 +217,17 @@ HDF_WRITE_EXCLUSIONS = (
             "copy_microcosm_root_attrs",
         ),
         reason="Copies Microcosm-owned root attributes only.",
+    ),
+    HdfWriteExclusion(
+        exclusion_id="us_release_location_root_attrs",
+        writer=HdfWriteSite(
+            "tools/build_us_fiscal_refresh_release.py",
+            "_write_release_location_attributes",
+        ),
+        reason=(
+            "Copies the base's household-location rule root attributes onto "
+            "the release H5 only (microcosm#1047, microcosm#1647)."
+        ),
     ),
     HdfWriteExclusion(
         exclusion_id="acs_transfer_raw_draw_bank",
@@ -282,6 +317,17 @@ HDF_WRITE_EXCLUSIONS = (
             "_export_staged_result",
         ),
         reason="Adds geography provenance root attributes only.",
+    ),
+    HdfWriteExclusion(
+        exclusion_id="us_base_sample_root_attrs",
+        writer=HdfWriteSite(
+            "tools/sample_us_base_households.py",
+            "write_root_attributes",
+        ),
+        reason=(
+            "Copies the base H5's root attributes onto its seeded sample only "
+            "(microcosm#1859)."
+        ),
     ),
     HdfWriteExclusion(
         exclusion_id="acs_donor_receipt_qualification_raw_append",

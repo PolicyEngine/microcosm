@@ -27,7 +27,10 @@ from microcosm.build.spec_engine import (
 )
 from microcosm.build.spec_engine.model import thaw_json
 from microcosm.build.spec_engine.resolver import resolve_cross_references
-from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+from microcosm.build.spec_engine.seeds import (
+    LEGACY_V1_1_PROTOCOL,
+    LEGACY_V1_PROTOCOL,
+)
 from microcosm.build.spec_engine.yaml12 import load_yaml12_file
 from microcosm.build.us_runtime.take_up_contract import take_up_contract_identity
 from test_support.paths import paths_for
@@ -64,7 +67,8 @@ def _load_generator_module():
 
 generator = _load_generator_module()
 
-TYPED_DOMAIN_KINDS = frozenset(
+#: The typed domains that the generator builds from the constants-era code.
+GENERATED_DOMAIN_KINDS = frozenset(
     {
         "battery",
         "bundle",
@@ -80,6 +84,9 @@ TYPED_DOMAIN_KINDS = frozenset(
         "vintages",
     }
 )
+#: The typed domains that are written by hand (the declared target sets).
+AUTHORED_DOMAIN_KINDS = frozenset({"target_sets"})
+TYPED_DOMAIN_KINDS = GENERATED_DOMAIN_KINDS | AUTHORED_DOMAIN_KINDS
 
 F_P_WAIVED_TARGETS = frozenset(
     {
@@ -195,13 +202,13 @@ EXPECTED_RUNGS = [
 
 LEGACY_COMPATIBILITY_SHA256 = {
     "source_stages.json": (
-        "959214c437bfa59d43e32279b82f29a0987649cd7579ff87567c70f084eae66c"
+        "70fb110a4ba3c73328a4f5d792ddcc6b26d66d960649c62d883d654986a57d37"
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
     ),
     "take_up_contract.json": (
-        "282dbc4c31e30134d008152138a95dd1a84f4355b44ac83607760dcaeef35db5"
+        "d9e63334b57cb1a1f46c868b5649bf40ebab2da9c83745bb71f21f1b75f46eda"
     ),
 }
 

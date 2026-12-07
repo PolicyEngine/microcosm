@@ -106,7 +106,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 72,
+            "target_count": 71,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -353,7 +353,36 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # The opt-in cross-fitted gate calibration in microcosm.fit.qrf moves it.
             # microcosm#1073's scf_wealth education-debt declaration moves it
             # through the bundle's source stages.
-            "spec_sha256": "3dabec5cdccf3531f63b1196fb147892c4e15f06cae8fac1d2a58b68eccd7b4a",
+            # The hierarchy value ranks move it through medicaid_take_up's
+            # attested bytes.
+            # microcosm#1096's exact softmax cap projection in solve moves it.
+            # microcosm#1387's SEMP-covered partnership step moves it through
+            # acs_transfer's attested bytes.
+            # microcosm#922's county facts pin, two declared legacy resources,
+            # moves it.
+            # microcosm#1543's fit input checks in microcosm.fit.qrf move it again.
+            # microcosm#1641 moves it again: docstring and comment wording in
+            # solve and ssi_take_up, and the calibration contract's renamed modes.
+            # microcosm#1585's us/gates.json row in country_package.json moves it.
+            # The in-place QRF leaf array in microcosm.fit.qrf moves it again.
+            # The ACS transfer fitting and drawing one QRF target at a time
+            # moves it again (acs_transfer's attested bytes; no draw changes).
+            # The QRF draw's default thread count, joblib.cpu_count() in
+            # microcosm.fit.qrf, moves it again.
+            # calibrate's return_frame option in solve moves it again.
+            # microcosm#1686's shared SIPP person-file read moves it again.
+            # The SIPP 2023 donor download tag and the financial-asset cache lookup
+            # move it again.
+            # Importing torch inside the solve functions that use it, and the
+            # QRF chain passing its workers a lock-file check record, move it
+            # again.
+            # #931's additions to stochastic_assignment move it again through
+            # the seed protocol.
+            # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+            # microcosm#1728's three declared US resources (target sets, local
+            # target construction and compile registers) move it again.
+            # microcosm#1883's two exact-k target-set inputs move it again.
+            "spec_sha256": "f07aab8f88b332c2584e330660d7a291abf01c5ff4630aa6979d916b2144cf01",
         },
     }
 

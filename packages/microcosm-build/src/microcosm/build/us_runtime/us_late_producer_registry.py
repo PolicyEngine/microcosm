@@ -67,6 +67,8 @@ from microcosm.build.us_runtime.us_late_overlap_ownership import (
 __all__ = [
     "CANONICAL_US_LATE_PRODUCER_REGISTRY",
     "CANONICAL_US_LATE_PRODUCER_SCHEDULE",
+    "LEGACY_US_LATE_PRODUCER_REGISTRY",
+    "LEGACY_US_LATE_PRODUCER_SCHEDULE",
     "CANONICAL_US_LATE_SOURCE_OUTPUTS",
     "CANONICAL_US_LATE_TRANSFER_GROUPS",
     "EffectiveInputRequirement",
@@ -1122,6 +1124,20 @@ US_LATE_PRIMARY_PUF_INPUT_INVENTORY = _inventory(
         optional=True,
         value_kind="finite_numeric",
     ),
+    _single(
+        "housing_tenure_household",
+        "household",
+        "tenure_type",
+        optional=True,
+        value_kind="column_present",
+    ),
+    _single(
+        "housing_tenure_spm_unit",
+        "spm_unit",
+        "spm_unit_tenure_type",
+        optional=True,
+        value_kind="column_present",
+    ),
     _single("puf_donor", "tax_unit", "@puf_donor_tax_units"),
     _single("primary_qrf_bank", "tax_unit", "@primary_qrf_checkpoint"),
     _single(
@@ -1414,11 +1430,13 @@ CANONICAL_US_LATE_TRANSFER_GROUPS = _bounded_transfer_groups(
 )
 if (
     len(CANONICAL_US_LATE_TRANSFER_GROUPS) != 19
-    or sum(len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS) != 72
+    or sum(len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS) != 71
 ):
+    # 71 since policyengine-us removed the second-home mortgage interest leg
+    # (policyengine-us#9605), one of the PUF QRF's late transfer targets.
     raise RuntimeError(
         "Canonical US late transfer must contain exactly 19 bounded groups "
-        "and 72 ordered targets."
+        "and 71 ordered targets."
     )
 _canonical_late_targets = {
     target for group in CANONICAL_US_LATE_TRANSFER_GROUPS for target in group.targets
@@ -1427,11 +1445,11 @@ if (
     len(_BOOLEAN_LATE_TARGETS) != 17
     or len(_STRING_LATE_TARGETS) != 2
     or not (_BOOLEAN_LATE_TARGETS | _STRING_LATE_TARGETS) <= _canonical_late_targets
-    or len(_canonical_late_targets - _BOOLEAN_LATE_TARGETS - _STRING_LATE_TARGETS) != 53
+    or len(_canonical_late_targets - _BOOLEAN_LATE_TARGETS - _STRING_LATE_TARGETS) != 52
 ):
     raise RuntimeError(
-        "Canonical US late target kinds must partition 72 targets into "
-        "53 numeric, 17 boolean, and 2 string inputs."
+        "Canonical US late target kinds must partition 71 targets into "
+        "52 numeric, 17 boolean, and 2 string inputs."
     )
 US_LATE_TRANSFER_INPUT_INVENTORIES: Mapping[str, SourceInputInventory] = (
     MappingProxyType(
@@ -1612,7 +1630,10 @@ def _inventory_contract_inputs(
     return tuple(inputs)
 
 
-def _build_registry() -> dict[str, ProducerContract]:
+def _build_registry(
+    *,
+    primary_puf_input_inventory: SourceInputInventory = US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
+) -> dict[str, ProducerContract]:
     late_surface = pool_post_puf_transfer_target_families()
     late_keys = _target_key_rows(late_surface)
     puf_keys = _target_key_rows(pool_post_puf_puf_producer_target_families())
@@ -1703,7 +1724,7 @@ def _build_registry() -> dict[str, ProducerContract]:
         inputs=(
             *_inventory_contract_inputs(
                 US_LATE_PRIMARY_PUF_STAGE,
-                US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
+                primary_puf_input_inventory,
                 required_scope=_WHOLE_POOL_SCOPE,
             ),
             *(
@@ -2027,6 +2048,29 @@ CANONICAL_US_LATE_PRODUCER_SCHEDULE: ProducerSchedule = derive_producer_schedule
     CANONICAL_US_LATE_PRODUCER_REGISTRY,
     external_stages=US_LATE_EXTERNAL_STAGES,
 )
+_LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS = frozenset(
+    {
+        "housing_tenure_household",
+        "housing_tenure_spm_unit",
+    }
+)
+_LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY = SourceInputInventory(
+    operator=US_LATE_PRIMARY_PUF_INPUT_INVENTORY.operator,
+    requirements=tuple(
+        requirement
+        for requirement in US_LATE_PRIMARY_PUF_INPUT_INVENTORY.requirements
+        if requirement.label not in _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS
+    ),
+)
+LEGACY_US_LATE_PRODUCER_REGISTRY: Mapping[str, ProducerContract] = MappingProxyType(
+    _build_registry(
+        primary_puf_input_inventory=_LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY,
+    )
+)
+LEGACY_US_LATE_PRODUCER_SCHEDULE: ProducerSchedule = derive_producer_schedule(
+    LEGACY_US_LATE_PRODUCER_REGISTRY,
+    external_stages=US_LATE_EXTERNAL_STAGES,
+)
 
 
 def _inventory_payload(inventory: SourceInputInventory) -> dict[str, object]:
@@ -2146,6 +2190,13 @@ def legacy_us_late_producer_schedule_receipt() -> Mapping[str, object]:
     contract = receipt["execution_receipt_contract"]
     contract["version"] = 3
     contract["transition_authority"]["version"] = 1
+    receipt["schedule_sha256"] = LEGACY_US_LATE_PRODUCER_SCHEDULE.sha256
+    receipt["order"] = list(LEGACY_US_LATE_PRODUCER_SCHEDULE.order)
+    receipt["waves"] = [list(wave) for wave in LEGACY_US_LATE_PRODUCER_SCHEDULE.waves]
+    receipt["edges"] = [list(edge) for edge in LEGACY_US_LATE_PRODUCER_SCHEDULE.edges]
+    receipt["primary_puf_input_inventory"] = _inventory_payload(
+        _LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY
+    )
     payload = {
         key: value
         for key, value in receipt.items()

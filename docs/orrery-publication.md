@@ -1,88 +1,149 @@
-# UK graph publication
+# UK graph inputs
 
-UK full, dense, size and national builds export `graph.orrery.json` from the
-saved graph schema and recorded execution evidence. They preserve the explicit
-allowlisted file inventory in the attempt directory, attempt publication before
-Hugging Face artifact staging when `--publish-orrery` asks for it, and register
-graph/evidence files and an `orrery.publication.json` receipt snapshot in the
-artifact manifest.
+UK full, dense, size and national builds save their graph's compiler schema
+(`graph.schema.json`) and, when execution was recorded, its native execution
+evidence (`execution.evidence.json` and the `evidence-*.json` files it
+indexes). The build's graph step
+(`microcosm.build.uk_runtime.orrery_inputs.finalize_graph`) then writes the
+execution overlay, `graph.execution.json`, beside the schema, and registers
+the collector's inputs under `orrery/` in the build's artifact manifest.
+Microcosm makes no Orrery document. The collector
+(PolicyEngine/microcosm-collector) builds the Orrery graph files from these
+inputs with its own copy of the projection, and staff view a build's graph
+through the run viewer (microcosm-runs), which reads it from the collector.
+[Orrery inputs](orrery-adapter.md) describes what each file holds.
 
-When execution was recorded, they also write the execution overlay that
-`graph.orrery.json` embeds as `graph.execution.json` and register it in the
-same manifest. A failed build's bundle carries it too. It is not copied to the
-preserved `orrery-publication/` directory or listed in `orrery.upload.json`:
-the emitter's file roles and the runs service's contract do not admit it yet.
-Its content is already inside `graph.orrery.json`, so registering it discloses
-nothing new.
+The graph step registers:
+
+| File | Role in the hand-over | Collector role |
+| --- | --- | --- |
+| `graph.schema.json` | `orrery_schema` | `schema` |
+| `graph.execution.json` | `execution_overlay` | `execution_overlay` |
+| each `upstream-<sha256>.json` the schema's extensions or the overlay link | `orrery_upstream` | `upstream` |
+| `execution.evidence.json` and each recorded run's graph, manifest, binding and summaries files | named after its key, such as `orrery_execution_evidence_json` | not submitted |
+
+The step finds the upstream files by scanning every `url` field in the
+schema's `extensions` and in the overlay for an `upstream-<sha256>.json` name,
+and checks each file's bytes against the digest in its name. A build that
+recorded no execution registers the schema and its upstream files only, with
+no overlay. A failed or refused build has no dataset manifest, so the step
+registers the same files by name in the build's own evidence manifest,
+`orrery.evidence-manifest.json` (`build_kind` `uk_graph_evidence`,
+`releasable` false). When the step registers nothing, it writes no such
+record and removes one an earlier attempt left in a reused output directory,
+so staging never takes that attempt's files for this one's.
+
+`microcosm.build.staging_dataset.output_role` gives the roles above to the
+three kinds of input, registered under `orrery/` in a dataset bundle or by
+name in a failed build's evidence bundle. The hand-over names the build for
+the collector (see [UK staging operations](uk-staging-operations.md#staged-datasets)),
+so the emitter submits the inputs as one `orrery-inputs` submission once the
+bundle's Hugging Face commit lands. This is unchanged since microcosm#1590.
+Every emitter a build or the re-stage command starts has its collector
+submissions on (`telemetry_emitter.COLLECTOR_SUBMISSIONS`, from emitter
+0.15.0), and the build waits for the collector to accept the bundle's
+submissions, its calibration diagnostics and its Orrery inputs alike, as that
+section describes. The collector projects the Orrery document from the
+schema and the overlay, validates it, and keeps the graph of a build that
+used licensed microdata, as every UK build does, private.
+
+A build submits its Orrery inputs only with remote staging: with
+`--staging-local-only`, `--no-staging` or `--no-staged-dataset`, or with
+`HF_HUB_OFFLINE` set, its graph files stay on disk. Nothing is projected
+locally, so a build staged only locally, or interrupted, has no Orrery
+document until its inputs are submitted. The re-stage command
+(`tools/stage_uk_rowwise_candidate.py`) can stage a finished run's dataset
+bundle kept on disk later, Orrery inputs included; it does not stage a failed
+build's evidence bundle. For a build whose files exist only on one machine,
+`python -m microcosm.build.uk_runtime.orrery_inputs` writes the same inputs
+into a new directory and uploads nothing (see
+[Writing inputs for a saved build](orrery-adapter.md#writing-inputs-for-a-saved-build));
+the emitter's `microcosm-emitter backfill-orrery <dir>` command runs it on
+that machine, or `python -m microcosm.build.uk_runtime.orrery_reconstruction`
+for a build made before #1144
+([Reconstructed declarations](orrery-adapter.md#reconstructed-declarations)),
+and submits the result to the collector with no Hugging Face location (see
+[Submitting a saved build's inputs](orrery-adapter.md#submitting-a-saved-builds-inputs)).
+
+Builds have no `--publish-orrery` or `--no-publish-orrery` option any more.
+The first asked for an upload to the public Orrery (María's ruling of
+2026-10-26 made that upload opt-in), and both changed nothing once builds
+stopped uploading their graph; a build given either now stops with an
+unrecognized-argument error.
 
 Microcosm's build adapter (`microcosm.build.telemetry_emitter`) starts the
 separately installed `microcosm-emitter` command as the build's child process
-through `microcosm-emitter-interface`, with independent telemetry, graph
-publication and Hugging Face hand-over modules. The emitter owns sockets,
-authentication, persistence, retries and resource sampling. Microcosm retains
-graph generation and public-file selection; the staged dataset bundle, including
-a failed build's graph evidence, goes to the same emitter's Hugging Face module.
-Slow uploads cannot delay socket acknowledgement or telemetry delivery. A
-command that started no emitter of its own starts a short-lived one with only
-the graph module to measure and queue the files.
+through `microcosm-emitter-interface`, with two independent modules:
+telemetry and the Hugging Face hand-over. It starts no Orrery graph
+publication module. The emitter owns sockets, authentication, persistence,
+retries and resource sampling. Microcosm keeps the graph's schema, evidence
+capture, the overlay and the choice of files to hand over; the staged dataset
+bundle, including a failed build's graph evidence, goes to the same emitter's
+Hugging Face module.
 
-UK full-build commands explicitly defer process shutdown when recording a completed,
-validation-refused or failed telemetry outcome. Their final cleanup closes the combined
-process after graph inventory and enqueue requests, so failure evidence uses the same
-graph socket. Other callers close the process automatically when reporting their outcome.
+UK full-build commands keep the emitter running after they record a
+completed, validation-refused or failed telemetry outcome
+(`close_service_on_finish=False`), so the attempt's later hand-overs reach
+the same emitter, and close it in their final cleanup. Other callers close
+the emitter when they report their outcome.
 
-Publication IDs do not depend on telemetry run IDs. Jobs use SQLAlchemy ORM and
-Alembic inside the emitter service's existing local SQLite database. Pending jobs survive missing or
-rejected credentials, process restarts and telemetry event pruning. Retry
-leases prevent a stale worker from replacing another worker's result.
-The exact source bytes must remain available until delivery completes.
-
-The authenticated API creates upload permissions, receives exact files using
-scoped signed URLs, then finalizes an immutable publication. Signed uploads
-never receive the collector bearer credential. The API rejects different bytes
-under an existing publication ID. No population H5 or content-store arrays are
-included; only allowlisted graph declarations, execution receipts and reviewed
-aggregate summaries can be published publicly.
+Population files and content-store payloads are never among the graph files:
+only the graph declaration and schema, digest-bound native evidence and
+reviewed aggregate summaries are registered.
 
 ## Status
 
-No upload is published today. The runs application accepts an upload only
-after the collector authorizes it, and the collector has no authorization
-endpoint: PolicyEngine/calibration-diagnostics#208, which would have added
-one, was closed unmerged. A build run with `--publish-orrery` still queues an
-upload as described above when it can start the separately installed emitter
-(see [the emitter dependency](#emitter-dependency)). Without the emitter, the
-build preserves the files but writes no `orrery.upload.json`, its receipt
-snapshot records `local_service_unavailable`, and nothing is queued. A build
-run without `--publish-orrery`, the default, queues none. A queued job stays
-pending in the emitter's local queue, its files stay in the preserved
-directory, and no retry can succeed.
+From 2026-10-12 (microcosm#1151) until microcosm#1590, the UK full-build
+command (dense and national roles) queued an upload of the build's graph to the
+runs application in the emitter's local queue, with the upload's files in the
+attempt's preserved `orrery-publication/` directory. Its graph step queued the
+upload before staging began, so an attempt that failed or was interrupted after
+writing its schema queued one too. Until 2026-10-26 it did so unless the build
+was given `--no-staging`, `--staging-local-only`, `--no-staged-dataset` or
+`--no-publish-orrery` (`--publish-orrery` queued one even with the first
+three); after that, only when the build was given `--publish-orrery`. The runs
+application accepts an upload only after the collector authorizes it, and the
+collector has no authorization endpoint
+(PolicyEngine/calibration-diagnostics#208, which would have added one, was
+closed unmerged), so none of them succeeded.
 
-The collector will build the Orrery graph files itself instead. Builds will
-submit the graph's inputs to the collector's artifact intake
-(PolicyEngine/microcosm-collector#12): `graph.schema.json`,
-`graph.execution.json`, the `upstream-<sha256>.json` files and the native
-evidence files, which the collector keeps private. They will not submit
-`graph.orrery.json`: the collector's Orrery worker will build it from the
-schema and the execution overlay. The worker keeps the graph of a build that
-used licensed microdata, as UK builds do, private; it becomes public only
-after output clearance. The direct upload to the runs application will then
-be removed.
+From microcosm-emitter 0.20.0 the emitter uploads nothing to the runs
+application: it has no Orrery module and no `microcosm-emitter-publish-graph`
+command. On a machine whose queue holds such uploads, run:
 
-When a build queues an upload with remote staging enabled, it then hands its
-artifact bundle to its emitter, which uploads it to Hugging Face under
-`staged/<run_id>/`. That bundle holds every file of the queued upload, plus
-`graph.execution.json` when execution was recorded, so the Orrery graph files
-can be rebuilt from it later. This does not hold for:
+```bash
+microcosm-emitter resubmit-queued-graphs --python <checkout>/.venv/bin/python
+```
 
-- an interrupted build;
-- a build run with `--publish-orrery` while staging is local-only or disabled;
-- a build whose Hugging Face staging failed or did not complete;
-- a build whose hand-over the emitter still held when the build's wait ended
-  (`UPLOAD_PENDING`, or the emitter's last error code while it retries): the
-  bundle may land later, and a re-stage records it;
-- a build refused remote staging before it began, because no usable emitter
-  was installed.
+The command re-submits each upload to the collector as an `orrery-inputs`
+submission with no Hugging Face location. The preserved directory never holds
+an execution overlay (the overlay is in the build's staged bundle,
+`graph.execution.json`, where the collector's rebuild of past builds reads
+it), so the command computes one by running
+`python -m microcosm.build.uk_runtime.orrery_inputs` with `--python`, the
+interpreter of the environment of a Microcosm checkout that includes
+microcosm#1748 (2026-11-26) or later, such as current `main`; an older
+checkout has no such module, and the uploads stay pending. That needs the
+preserved directory with the files the upload listed, including the schema
+and the evidence index; the attempt's `request.json` beside it, naming the
+build; and the build's content store, the graph store three directories above
+the preserved directory. Keep all three until the upload is re-submitted.
+
+The command records each upload in the event queue file as re-submitted, with
+the collector's submission ID, or as not re-submitted, with a reason such as
+missing or changed files, no recorded execution or no content store. It
+changes or removes none of the preserved files, and an upload whose failure
+may pass, such as an unreachable collector, stays pending for a later run.
+`--dry-run` shows what it would send and records nothing. The command does not
+check whether the collector already has a document for the build: a
+re-submitted build whose staged bundle the collector rebuilt gets a second
+document, which becomes the current one. The emitter's README, "Graph uploads
+queued before 0.20.0", lists the command's options, reasons and exit codes.
+
+Builds made before microcosm#1745 also wrote `graph.orrery.json`, the
+publication inventory `orrery.upload.json` and the receipt snapshot
+`orrery.publication.json`, and registered them in their manifests; none of
+them is submitted to the collector.
 
 ## Configuration
 
@@ -91,70 +152,66 @@ can be rebuilt from it later. This does not hold for:
 | `HF_TOKEN` / `HUGGINGFACE_TOKEN` | Existing operator credential, read by the emitter from the environment it inherits from the build and exchanged for a short-lived collector session | Existing environment or Hugging Face login; never committed |
 | `MICROCOSM_EMITTER_COMMAND` | Optional path of the `microcosm-emitter` command, read by the interface in the build; without it the interface searches `PATH` | Operator's shell; the Modal image sets it |
 | Collector origin | Built into the installed emitter; the build sends no address unless a caller passes a loopback development address in the module settings | No producer variable or destination override |
-| Runs origin | Tracked `DEFAULT_GRAPH_PUBLICATION_ORIGIN` | No new producer variable |
 | `XDG_CACHE_HOME` | Optional existing cache-location setting, read by the interface in the build; the build passes the path of the emitter's event queue file (`microcosm/telemetry/events.sqlite3`) and the hand-over database beside it (`events.handovers.sqlite3`) to the emitter on its standard input. On Modal, the stage runner's `microcosm-emitter status` reads it, with `HOME`, in the tool's environment after the tool, so it reads the file the build's emitter used | Defaults to the user's cache directory; on Modal, the container's defaults (the runner sets neither variable, and a plan may not) |
 | `MICROCOSM_TELEMETRY_REQUIRED` | Optional, read by the build adapter (`microcosm.build.telemetry_emitter`) each time a build starts its emitter; only builds that start the adapter read it. `1`: the build stops with `TelemetryRequiredError` if the emitter cannot be prepared or is missing, its `version` times out or fails, it is older than `MINIMUM_EMITTER_VERSION`, it lists no protocol version 1, its `hello` fails, it exits or times out before it is ready, or it starts without its telemetry module (for a failure the interface reports, its line saying the build will continue does not apply); unset or `0`: it continues without the emitter; any other value: `ValueError` | Whoever starts the build. The Modal stage runner sets `1` unless the plan sets `0`; workstations: the operator's shell. Leaving it off (unset or `0`) exists only for people outside PolicyEngine who run Microcosm without access to the collector; PolicyEngine's own builds keep telemetry required. Not a credential |
 | `MICROCOSM_TELEMETRY_RUN_ID` | Optional, read by the US build programs that open a run through `microcosm.build.program_telemetry`: the telemetry run ID they report under; the part before its last `.` becomes the run's candidate ID. Unset, each attempt makes its own ID (`<pipeline>-<UTC time>-<8 hex digits>`); a value the collector would refuse stops the program with `ValueError` before any work | The Modal stage runner sets `<plan run_id>.<stage>`, and a plan may not set it; workstations: the operator's shell, usually unset. Not a credential |
 | `MICROCOSM_TELEMETRY_PARENT_PID` | Read by the same programs: when it equals the process's parent's ID, the process is a child stage whose parent records its telemetry, and it starts no emitter | Set by `build_us_puf_support_base.py --stage all` for the child interpreters it starts; a plan may not set it. Not a credential |
+| `MICROCOSM_US_BASE_STEP_REPORT` | Read by the step processes of `build_us_puf_support_base.py`. When it names the process's parent and the process's `--stage` is one of the 16 steps from `capital_gains_tail_transfer` to `education_inputs_post_clone`, the process runs those steps from its `--stage` on and writes each step's name to the pipe the variable names as the step starts; the parent then records that step's telemetry stage. Otherwise the process runs its one step. A malformed value stops any step process that finds it, and one naming a descriptor that is not an open pipe stops a process it would take effect in. The process-ID comparison does not identify the run: a copy used where process IDs repeat (a fresh container) can match | Set by `build_us_puf_support_base.py --stage all` for the child it starts when two or more of those steps remain, and removed from the environment of its other children. Not a credential |
 
-The separately deployed runs application retains its Vercel Blob configuration.
-Producer tests do not contact the runs application or the collector.
+Producer tests contact neither the runs application nor the collector.
 
 No new secret is required. Tests isolate ambient credentials and caches,
 replace the interface's emitter client with an in-memory one, and refuse to
 start the installed command.
 
-A build exports locally without remote submission unless `--publish-orrery`
-enables it (María's ruling of 2026-10-26), whatever its staging:
-`--no-publish-orrery` states the default, and `--publish-orrery` submits even
-when dataset staging is local-only. A publication failure does not replace
-the dataset's validation result or prevent HF artifact staging.
+A graph-step failure does not replace the dataset's validation result or
+prevent Hugging Face staging of the dataset bundle. The step registers no
+graph file and prints a warning naming the error's type but not its text,
+which could carry a path to raw input data.
 
-Since the same ruling the build no longer withholds the figures of target rows
+Since María's ruling the build no longer withholds the figures of target rows
 resting on fewer than ten source households, or the per-area support figures
-in the gates' failure lines, so the summaries never carry them:
+in the validation checks' failure lines, so the summaries never carry them:
 
 - a calibration summary keeps each target row's target, tolerance and source,
   but no row's estimates or errors, and the size summary keeps the losses but
   not the largest change in one row;
-- a gate summary keeps each gate's verdict and its count of failure lines, but
-  not the lines.
+- a validation-check summary keeps each check's verdict and its count of
+  failure lines, but not the lines.
 
-The build's private diagnostics and gate reports keep all of them. Before it
-preserves anything for publication, the export checks the summaries and stops,
-with the `unpublishable_summary` error code, if one carries a row's estimates
-or a failure line. With no `orrery.upload.json` inventory written, neither the
-build nor the retry command below can submit them (Vahid's review of
-microcosm#1396).
+The build's private diagnostics and validation-check reports keep all of
+them. Before it writes the overlay, the graph step checks the recorded
+summaries (`orrery_contract.public_summary_findings`). If one carries a target
+row's figures or a check's failure lines, the step writes no overlay and
+registers no graph file, so the bundle hands the collector no Orrery inputs,
+and the build prints a warning that it "hands the collector no Orrery inputs"
+(Vahid's review of microcosm#1396). The step also checks the schema's
+presentation contract (`validate_presentation`), which the collector's
+projection would refuse; any failure other than unpublishable summaries
+registers no graph file and prints the error's type.
 
 Failed builds preserve recorded graph evidence before temporary-file cleanup.
 They publish it, with an `orrery.failure.json` marker, to `orrery-failure/` in
 the attempt evidence directory named by `failure.json`, and leave the output
-directory, including an earlier successful bundle, unchanged. An interrupted
-build preserves the same local evidence and queue entry but does not wait for
-an upload or stage to Hugging Face.
-
-## Retry
-
-```bash
-microcosm-emitter-publish-graph --publication-id PUBLICATION_ID \
-  --directory /path/to/attempt/orrery-publication
-```
-
-The preserved directory contains `orrery.upload.json` and the exact files.
-Retries update a separate `publication.status.json`, never the original
-HF receipt snapshot. Pending jobs also resume when a subsequent emitter
-starts. The retry command is installed with the emitter; Microcosm does not
-retain a second delivery implementation or a compatibility wrapper.
+directory, including an earlier successful bundle, unchanged. Its evidence
+bundle is staged as a dataset bundle is, naming the build for the collector
+with no release, so its Orrery inputs are submitted the same way. An
+interrupted build preserves the same local evidence but does not stage to
+Hugging Face.
 
 ## Emitter dependency
 
 `packages/microcosm-build` depends on `microcosm-emitter-interface`
-(`>=0.14.0,<1`), the dependency-free package of typed calls, which `uv.lock`
+(`>=0.18.0,<1`), the dependency-free package of typed calls, which `uv.lock`
 records with its hashes. The emitter itself, `microcosm-emitter`, is not a
 workspace dependency: each machine installs it on its own with
-`uv tool install microcosm-emitter`, and the Modal image installs the newest
-release when it is built for a plan commit. A running build keeps the
+`uv tool install microcosm-emitter`. The US Modal stage runner's image
+installs the newest release when it is built for a plan commit; the UK
+launcher's image (`tools/modal_uk_cut.py`), which clones its commit only at
+run time, installs the newest release when Modal first builds that step and
+keeps it until the minimum below rises or Modal rebuilds the layer, as it
+does when an earlier step of the image or Modal's image builder version
+changes. A running build keeps the
 emitter it started; the next build uses whichever release is installed then.
 So an emitter release needs no Microcosm change. The socket protocol carries
 its own version (`PROTOCOL_VERSION`), every emitter release accepts the
@@ -162,45 +219,67 @@ versions interfaces still send, and an emitter that lacks a module the build
 asks for starts without it.
 
 A build does not start an emitter older than `MINIMUM_EMITTER_VERSION` in
-`microcosm.build.telemetry_emitter`, now 0.14.0, and the Modal image installs
-at least the same release (`image_emitter_requirement()` in
-`tools/modal_us_stage_plan.py`, `microcosm-emitter>=0.14.0`). The release is
+`microcosm.build.telemetry_emitter`, now 0.17.0, and both Modal images install
+at least the same release (`microcosm-emitter>=0.17.0`): the US stage
+runner's through `image_emitter_requirement()` in
+`tools/modal_us_stage_plan.py`, the UK launcher's through
+`emitter_requirement()` in `tools/modal_uk_cut.py`. The release is
 written once, in microcosm-build's package data,
 `packages/microcosm-build/src/microcosm/build/minimum_emitter_version.json`:
-the adapter reads it as package data, and the runner, which imports nothing
-from the workspace, reads it by its path in the checkout that launches the
-app. The image adds that checkout's file beside the runner's copy of the
-plan module, so the check, which runs in the container, reads the same
-file. At a Modal launch the install step therefore comes from the launching
-checkout and the minimum from the commit the plan pins (see the
-[US Modal stage runbook](us-modal-stage-runbook.md)). Releases
+the adapter reads it as package data, and both launchers, which import
+nothing from the workspace, read it by its path in the checkout that
+launches the app. At a Modal launch the install step therefore comes from
+the launching checkout and the minimum from the commit the build runs. The
+US runner's image adds the launching checkout's file beside its copy of the
+plan module, so its check, which runs in the container, reads the same file
+(see the [US Modal stage runbook](us-modal-stage-runbook.md)). The UK
+launcher's plan reads the commit's file with `git show` and refuses a
+commit whose minimum is higher than the launching checkout's. Releases
 before 0.10.0 send telemetry to the collector's Cloud Run address, which
 changes when the collector moves to another Google Cloud project. From 0.10.0
 on, the emitter's default collector address is the collector's hostname,
 which stays the same. Microcosm passes the emitter no collector address: the
 adapter's `development_collector_url` parameter, which no build command sets,
-accepts only a loopback address.
+accepts only a loopback address, and reaches telemetry and the Hugging Face
+module's collector submissions alike.
 
-The minimum is 0.14.0, the newest release on 2026-11-09. 0.14.0 adds the
-build machine's readings to each heartbeat, the sleeps the machine took, a
-description of the machine in the run's first event, each stage's awake and
-asleep time at its end, and a counter one level above a stage's progress,
-which the US fiscal refresh's post-export scoring sends as the reform pass
-each scoring batch belongs to (the interface's `OuterProgress`, from 0.14.0).
-The minimum before it, 0.13.0, added `microcosm-emitter status`, which the
-US Modal stage runner runs after each stage to record how many telemetry
+The minimum is 0.17.0, the newest release on 2026-11-19. 0.17.0 includes
+`parent_build_manifest.json` and `reform_validation.json`, which a release
+publication hands over under the roles `parent_build_manifest` and
+`reform_validation` when the release has them (only some US releases do), in
+the build's `calibration-diagnostics` submission to the collector, so the
+collector receives them for a build whose calibration tree it first builds
+from that submission. 0.16.0 leaves both out. The minimum before it, 0.16.0,
+from 2026-11-16, added collector provenance on a promotion or withdrawal: once
+the change lands, it submits `releases.json` at the commit its receipt reports
+(for a change that writes nothing, the commit that last changed the file), and
+the collector points the country's latest calibration tree at its default
+release's current build when it has that build's tree. 0.15.0 accepts that
+provenance but drops it, so it would submit no `releases.json`. The minimum
+before that, 0.15.0, from 2026-11-13, added the Hugging Face module's setting
+that switches collector submissions on, which every emitter a build starts
+sets (`telemetry_emitter.COLLECTOR_SUBMISSIONS`), collector provenance on a
+release publication, which it submits after the release commit, and a
+`skipped` collector receipt with an error code when it refuses its collector
+settings. An emitter before 0.15.0 accepts the setting but drops a
+publication's provenance, so it would submit no release. The minimum before
+that, 0.14.0, added the build machine's readings to each heartbeat, the sleeps
+the machine took, a description of the machine in the run's first event, each
+stage's awake and asleep time at its end, and a counter one level above a
+stage's progress, which the US fiscal refresh's post-export scoring sends as
+the reform pass each scoring batch belongs to (the interface's
+`OuterProgress`, from 0.14.0). 0.13.0 added `microcosm-emitter status`, which
+the US Modal stage runner runs after each stage to record how many telemetry
 events the stage's emitter left undelivered; builds require the same release
-as the Modal image so that it is written once. Practically no machine ran
-the separately installed emitter on either date, so refusing 0.11.9 to
-0.13.0 cost nothing; the minimum before those, 0.11.9, came from the
+as the Modal image so that it is written once. Practically no machine ran the
+separately installed emitter on any of these dates, so refusing 0.11.9 to
+0.16.0 cost nothing; the minimum before those, 0.11.9, came from the
 collector's hostname, for which 0.10.0 would have been enough. A refused
 emitter does cost the build:
 
-- no hosted telemetry, and no staging hand-overs (the staging run files are
+- no hosted telemetry, and no staging hand-overs, including the Orrery inputs
+  in a UK build's staged bundle (the staging run files and the graph files are
   still written locally);
-- the UK graph step records a failed receipt (`local_service_unavailable`)
-  and queues no Orrery job, so the emitter's retry command has nothing to
-  deliver later;
 - a UK build given `--staging-read-back` fails at the read-back;
 - a UK build that asks for remote staging of its dataset bundle, as UK builds
   do by default, is refused before it starts, and the refusal gives the
@@ -219,20 +298,23 @@ the new lockfile digest and rerun the tests and wheel checks.
 
 ## Migrating an existing workstation
 
-Install the emitter once with `uv tool install microcosm-emitter` (0.13.0 or
+Install the emitter once with `uv tool install microcosm-emitter` (0.17.0 or
 later; a build does not start an older emitter, says how to upgrade it and
-continues without it). It keeps using the existing spool database,
-`$XDG_CACHE_HOME/microcosm/telemetry/events.sqlite3`, at the same Alembic
-revision the pinned 0.2.1 release used, so queued telemetry and graph jobs
-keep their IDs and eligibility; do not delete a queue to migrate. The
-Hugging Face module keeps its hand-overs in its own SQLite file beside it,
-`events.handovers.sqlite3`, so emitters of every release can share the spool
-database on one machine. The emitter rejects unversioned databases without
-modification. The emitter's README describes the repair for a machine that
-ran an earlier, unreleased build of the hand-over queue. No new credential,
-hosted service or infrastructure is required by this migration.
+continues without it). It keeps using the emitter's existing event queue
+file, `$XDG_CACHE_HOME/microcosm/telemetry/events.sqlite3`, at the same
+Alembic revision the pinned 0.2.1 release used, so queued telemetry events,
+and the graph uploads that builds before microcosm#1590 queued, keep their
+IDs and eligibility, and `microcosm-emitter resubmit-queued-graphs` (0.20.0
+or later; see [Status](#status)) re-submits those uploads from the same
+file; do not delete a queue to migrate. The Hugging Face module keeps its
+hand-overs in its own SQLite file beside it, `events.handovers.sqlite3`, so
+emitters of every release can share the event queue file on one machine. The
+emitter rejects unversioned databases without modification. The emitter's
+README describes the repair for a machine that ran an earlier, unreleased build
+of the hand-over queue. No new credential, hosted service or infrastructure is
+required by this migration.
 
-To upgrade a machine whose emitter is older than 0.13.0, run
-`uv tool install --upgrade 'microcosm-emitter>=0.13.0'`; it also replaces a
+To upgrade a machine whose emitter is older than 0.17.0, run
+`uv tool install --upgrade 'microcosm-emitter>=0.17.0'`; it also replaces a
 version constraint given at install time, which `uv tool upgrade` keeps.
 `microcosm-emitter version` prints the installed release.

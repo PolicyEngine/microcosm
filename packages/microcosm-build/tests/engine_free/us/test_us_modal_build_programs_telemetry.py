@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import json
 import os
 import signal
 from collections.abc import Callable
@@ -29,6 +30,10 @@ from microcosm.build.telemetry_emitter import (
     TelemetryRequiredError,
 )
 from test_support.microcosm_build.telemetry import ADAPTER_START
+from test_support.microcosm_build.us_base_step_processes import (
+    replace_step_processes,
+    report_steps,
+)
 from test_support.paths import paths_for
 
 _TOOLS = paths_for("microcosm-build").repository / "tools"
@@ -94,13 +99,15 @@ def _run_acs_release(
 ) -> tuple[Callable[[], object], list]:
     module = _acs_release()
     ran: list[str] = []
-    args = SimpleNamespace(stages=list(stages), checkpoint_dir=tmp_path / "checkpoints")
+    args = SimpleNamespace(
+        stages=list(stages), checkpoint_dir=tmp_path / "checkpoints", hh_chunk=40_000
+    )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for stage in ACS_RELEASE_STAGES:
         monkeypatch.setattr(
             module,
             f"do_{stage}",
-            lambda parsed, stage=stage: ran.append(stage),
+            lambda parsed, stage=stage, **options: ran.append(stage),
         )
     return (lambda: module.main([])), ran
 
@@ -110,7 +117,7 @@ def _run_puf_support_base_compatibility_path(
 ) -> tuple[Callable[[], object], list]:
     module = _puf_support_base()
     ran: list[str] = []
-    args = SimpleNamespace(stage="all", checkpoint_dir=None)
+    args = SimpleNamespace(stage="all", checkpoint_dir=None, out=tmp_path / "base-out")
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     monkeypatch.setattr(module, "_run_all", lambda parsed: ran.append("all"))
     return (lambda: module.main([])), ran
@@ -121,7 +128,9 @@ def _run_acs_staging_builder(
 ) -> tuple[Callable[[], object], list]:
     module = _acs_staging_builder()
     ran: list[str] = []
-    args = SimpleNamespace()
+    args = SimpleNamespace(
+        out_h5=tmp_path / "staging" / "staging.h5", summary=None, chunksize=100_000
+    )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
 
     def build(parsed, telemetry) -> int:
@@ -202,6 +211,312 @@ def test_each_program_whose_plan_opts_out_runs_its_work_without_an_emitter(
         pytest.fail(f"the program stopped without an emitter: {error}")
     assert ran
     assert "command_not_found" in capfd.readouterr().err
+
+
+# --------------------------------------------------------------------------- #
+# Each program's resource plan (tracker task 1.8 · 4)                          #
+# --------------------------------------------------------------------------- #
+
+#: Where each program keeps its plans: the local-area release in its
+#: checkpoint directory, for its package stage; the others beside their
+#: summary, which their resume checks hash and so must not hold the plan.
+PLAN_FILES = {
+    "us_acs_local_release": Path("checkpoints") / "resource_plans.json",
+    "us_puf_support_base": Path("base-out") / "resource_plan.json",
+    "us_acs_multispine_staging": Path("staging") / "resource_plan.json",
+}
+STAGES_RUN = {
+    "us_acs_local_release": list(ACS_RELEASE_STAGES),
+    "us_puf_support_base": ["all"],
+    "us_acs_multispine_staging": ["all"],
+}
+BATCH_SIZES = {
+    "us_acs_local_release": {"option": "--hh-chunk", "value": 40_000},
+    "us_puf_support_base": None,
+    "us_acs_multispine_staging": {"option": "--chunksize", "value": 100_000},
+}
+
+
+@pytest.mark.parametrize("pipeline", PROGRAMS)
+def test_each_program_sends_and_keeps_its_resource_plan(
+    monkeypatch, tmp_path, fake_telemetry_emitters, pipeline: str
+) -> None:
+    run, _ran = PROGRAMS[pipeline](monkeypatch, tmp_path)
+    monkeypatch.setenv(RUN_ID_VARIABLE, "plan-run.all")
+    run()
+    [emitter] = fake_telemetry_emitters
+    plan = emitter.start_options.get("resource_plan")
+    assert isinstance(plan, dict)
+    assert plan["batch_size"] == BATCH_SIZES[pipeline]
+    assert plan["memory_budget"]["source"] == "default"
+    path = tmp_path / PLAN_FILES[pipeline]
+    assert path.exists()
+    document = json.loads(path.read_text())
+    assert document["schema_version"] == 1
+    [entry] = document["invocations"]
+    assert entry["stages"] == STAGES_RUN[pipeline]
+    assert entry["telemetry_run_id"] == "plan-run.all"
+    assert entry["plan"] == plan
+
+
+def test_the_acs_local_release_keeps_each_invocation_s_plan_for_package(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    """Stages run in separate invocations, on machines of their own, each
+    keep their plan in the checkpoint directory (Anthony, 3 December: "Save
+    and collect"); a stage run again keeps only its latest plan."""
+    for stages in (
+        ("materialize", "calibrate"),
+        ("calibrate",),
+        ("qa", "finalize", "package"),
+    ):
+        run, _ran = _run_acs_release(monkeypatch, tmp_path, stages=stages)
+        run()
+    path = tmp_path / PLAN_FILES["us_acs_local_release"]
+    assert path.exists()
+    entries = json.loads(path.read_text())["invocations"]
+    assert [entry["stages"] for entry in entries] == [
+        ["materialize"],
+        ["calibrate"],
+        ["qa", "finalize", "package"],
+    ]
+    assert [entry["telemetry_run_id"] for entry in entries] == [
+        emitter.run.run_id for emitter in fake_telemetry_emitters
+    ]
+
+
+def test_a_base_child_stage_leaves_the_plan_to_its_parent(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    module = _puf_support_base()
+    run, _ran = _run_puf_support_base_compatibility_path(monkeypatch, tmp_path)
+    dispatched: list[object] = []
+    monkeypatch.setattr(
+        module, "_dispatch", lambda args, telemetry: dispatched.append(telemetry)
+    )
+    monkeypatch.setenv(PARENT_PID_VARIABLE, str(os.getppid()))
+    run()
+    assert dispatched == [None]
+    assert fake_telemetry_emitters == []
+    assert not (tmp_path / PLAN_FILES["us_puf_support_base"]).exists()
+
+
+def test_a_refused_local_area_stage_keeps_the_plan_of_the_run_that_finished_it(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    """A stage's plan is the one of the invocation that finished it: a later
+    invocation refused by the stage's own checks takes nothing (review round
+    1 of tracker task 1.8 · 4)."""
+    module = _acs_release()
+    run, _ran = _run_acs_release(
+        monkeypatch, tmp_path, stages=("materialize", "calibrate")
+    )
+    run()
+    run_again, _ran = _run_acs_release(monkeypatch, tmp_path, stages=("calibrate",))
+
+    def refuse(parsed) -> None:
+        raise SystemExit("calibrate refused its inputs")
+
+    monkeypatch.setattr(module, "do_calibrate", refuse)
+    with pytest.raises(SystemExit, match="refused"):
+        run_again()
+    path = tmp_path / PLAN_FILES["us_acs_local_release"]
+    entries = json.loads(path.read_text())["invocations"]
+    assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
+        (fake_telemetry_emitters[0].run.run_id, ["materialize", "calibrate"])
+    ]
+
+
+def test_the_package_stage_writes_its_own_plan_with_the_others(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    """The package stage's manifests hold its own plan, which it is handed;
+    the plans file takes the stage only once it returns (review round 2 of
+    tracker task 1.8 · 4)."""
+    module = _acs_release()
+    run, _ran = _run_acs_release(monkeypatch, tmp_path, stages=("finalize", "package"))
+    path = tmp_path / PLAN_FILES["us_acs_local_release"]
+    handed: list[object] = []
+    on_file: list[list[str]] = []
+
+    def package(parsed, **options) -> None:
+        handed.append(options.get("resource_plans"))
+        on_file.append(
+            [
+                stage
+                for entry in json.loads(path.read_text())["invocations"]
+                for stage in entry["stages"]
+            ]
+        )
+
+    monkeypatch.setattr(module, "do_package", package)
+    run()
+    [entries] = handed
+    [emitter] = fake_telemetry_emitters
+    assert entries is not None
+    assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
+        (emitter.run.run_id, ["finalize", "package"])
+    ]
+    assert on_file == [["finalize"]]
+    final = json.loads(path.read_text())["invocations"]
+    assert [entry["stages"] for entry in final] == [["finalize", "package"]]
+
+
+def test_a_refused_package_stage_takes_nothing_from_the_run_that_packaged(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    module = _acs_release()
+    run, _ran = _run_acs_release(monkeypatch, tmp_path)
+    run()
+    run_again, _ran = _run_acs_release(monkeypatch, tmp_path, stages=("package",))
+
+    def refuse(parsed, **options) -> None:
+        raise SystemExit("the release directory already exists")
+
+    monkeypatch.setattr(module, "do_package", refuse)
+    with pytest.raises(SystemExit, match="already exists"):
+        run_again()
+    path = tmp_path / PLAN_FILES["us_acs_local_release"]
+    entries = json.loads(path.read_text())["invocations"]
+    assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
+        (fake_telemetry_emitters[0].run.run_id, list(ACS_RELEASE_STAGES))
+    ]
+
+
+def _write_finished_steps(checkpoints: Path, steps: list[str]) -> None:
+    """The steps the base's checkpoint run context lists as finished."""
+    checkpoints.mkdir(parents=True, exist_ok=True)
+    (checkpoints / "stage_run_context.json").write_text(
+        json.dumps({"completed": steps})
+    )
+
+
+def test_each_base_run_keeps_the_plan_of_the_steps_it_finished(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    """A resumed ``--stage all`` run skips the steps an earlier run finished,
+    so each run's entry lists the steps it added to the checkpoint run
+    context, a failed run's included, and a refused run adds none (review
+    round 1 of tracker task 1.8 · 4)."""
+    module = _puf_support_base()
+    checkpoints = tmp_path / "checkpoints"
+    args = SimpleNamespace(
+        stage="all", checkpoint_dir=checkpoints, out=tmp_path / "base-out"
+    )
+    monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    # A step finished before plans were recorded.
+    _write_finished_steps(checkpoints, ["source_construction"])
+    outcomes = iter(
+        [
+            (["source_construction", "acs_enrichment", "puf_imputation"], None),
+            (
+                [
+                    "source_construction",
+                    "acs_enrichment",
+                    "puf_imputation",
+                    "household_location",
+                ],
+                SystemExit("Checkpointed stage 'final_export' failed"),
+            ),
+            (None, SystemExit("ASEC source digests differ")),
+        ]
+    )
+
+    def dispatch(parsed, telemetry) -> None:
+        finished, error = next(outcomes)
+        if finished is not None:
+            _write_finished_steps(checkpoints, finished)
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr(module, "_dispatch", dispatch)
+    module.main([])
+    for _attempt in range(2):
+        with pytest.raises(SystemExit):
+            module.main([])
+    path = tmp_path / PLAN_FILES["us_puf_support_base"]
+    entries = json.loads(path.read_text())["invocations"]
+    assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
+        (fake_telemetry_emitters[0].run.run_id, ["acs_enrichment", "puf_imputation"]),
+        (fake_telemetry_emitters[1].run.run_id, ["household_location"]),
+    ]
+
+
+def test_a_new_base_build_replaces_the_earlier_build_s_entries(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    """A run that starts with nothing finished, in a new checkpoint
+    directory or on the compatibility path, builds anew: once it finishes a
+    step, the entries of the build before it go. One refused before any step
+    leaves them (review round 2 of tracker task 1.8 · 4)."""
+    module = _puf_support_base()
+    out = tmp_path / "base-out"
+    runs = iter(
+        [
+            (tmp_path / "first", ["source_construction", "acs_enrichment"], None),
+            (None, None, None),
+            (tmp_path / "second", ["source_construction"], None),
+            (tmp_path / "third", None, SystemExit("ASEC source digests differ")),
+        ]
+    )
+    current: dict[str, object] = {}
+
+    def parse(argv):
+        checkpoints, finished, error = next(runs)
+        current.update(checkpoints=checkpoints, finished=finished, error=error)
+        return SimpleNamespace(stage="all", checkpoint_dir=checkpoints, out=out)
+
+    def dispatch(parsed, telemetry) -> None:
+        if current["finished"] is not None:
+            _write_finished_steps(current["checkpoints"], current["finished"])
+        if current["error"] is not None:
+            raise current["error"]
+
+    monkeypatch.setattr(module, "_parse_args", parse)
+    monkeypatch.setattr(module, "_dispatch", dispatch)
+    path = out / "resource_plan.json"
+    module.main([])
+    module.main([])
+    assert [
+        entry["stages"] for entry in json.loads(path.read_text())["invocations"]
+    ] == [["all"]]
+    module.main([])
+    with pytest.raises(SystemExit, match="digests"):
+        module.main([])
+    entries = json.loads(path.read_text())["invocations"]
+    assert [(entry["telemetry_run_id"], entry["stages"]) for entry in entries] == [
+        (fake_telemetry_emitters[2].run.run_id, ["source_construction"])
+    ]
+
+
+def test_a_base_compatibility_run_that_fails_records_no_plan(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    module = _puf_support_base()
+    run, _ran = _run_puf_support_base_compatibility_path(monkeypatch, tmp_path)
+
+    def fail(parsed) -> None:
+        raise RuntimeError("export failed")
+
+    monkeypatch.setattr(module, "_run_all", fail)
+    with pytest.raises(RuntimeError, match="export failed"):
+        run()
+    assert not (tmp_path / PLAN_FILES["us_puf_support_base"]).exists()
+
+
+def test_a_refused_acs_staging_run_records_no_plan(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    module = _acs_staging_builder()
+    run, _ran = _run_acs_staging_builder(monkeypatch, tmp_path)
+
+    def refuse(parsed, telemetry) -> int:
+        raise SystemExit("--out-h5 must end with .h5")
+
+    monkeypatch.setattr(module, "_build", refuse)
+    with pytest.raises(SystemExit, match="out-h5"):
+        run()
+    assert not (tmp_path / PLAN_FILES["us_acs_multispine_staging"]).exists()
 
 
 # --------------------------------------------------------------------------- #
@@ -310,11 +625,19 @@ def test_the_acs_local_release_records_only_the_stage_a_plan_names(
 def _arrange_staged_parent(
     monkeypatch, tmp_path: Path, *, failing_stage: str | None = None
 ) -> tuple[ModuleType, list[tuple[str, dict[str, str]]]]:
-    """``--stage all`` with a checkpoint directory and stand-in children."""
+    """``--stage all`` with a checkpoint directory and stand-in children.
+
+    The parent starts each step's child with ``subprocess.run``, except the
+    one child for the 16 steps of ``ONE_PROCESS_STEPS``, which it starts
+    with ``subprocess.Popen``; that stand-in reports each of its steps on
+    the pipe the parent opened, as the real child does.
+    """
 
     module = _puf_support_base()
     children: list[tuple[str, dict[str, str]]] = []
-    args = SimpleNamespace(stage="all", checkpoint_dir=tmp_path / "checkpoints")
+    args = SimpleNamespace(
+        stage="all", checkpoint_dir=tmp_path / "checkpoints", out=tmp_path / "base-out"
+    )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
 
     class FreshRuntime:
@@ -332,7 +655,28 @@ def _arrange_staged_parent(
         children.append((stage, env))
         return SimpleNamespace(returncode=3 if stage == failing_stage else 0)
 
-    monkeypatch.setattr(module.subprocess, "run", run_child)
+    class ChildForSeveralSteps:
+        def __init__(self, command, *, env, pass_fds):
+            stage = command[-1]
+            children.append((stage, env))
+            report_steps(module, stage, env, pass_fds)
+            self.returncode = 3 if stage == failing_stage else 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info) -> bool:
+            return False
+
+        def wait(self, timeout: float | None = None) -> int:
+            return self.returncode
+
+        def kill(self) -> None:
+            raise AssertionError("the parent stopped its child")
+
+    replace_step_processes(
+        module, monkeypatch, run=run_child, popen=ChildForSeveralSteps
+    )
     return module, children
 
 
@@ -343,7 +687,12 @@ def test_the_staged_puf_support_base_parent_records_each_child_stage(
     monkeypatch.setenv(RUN_ID_VARIABLE, "route-a-base.all")
     module.main([])
 
-    assert [stage for stage, _env in children] == list(module.PIPELINE_STEPS)
+    # One child per step, except one for the 16 of ONE_PROCESS_STEPS.
+    assert [stage for stage, _env in children] == [
+        stage
+        for stage in module.PIPELINE_STEPS
+        if stage not in module.ONE_PROCESS_STEPS[1:]
+    ]
     # Each child is told its parent records its telemetry, and keeps the
     # parent's run ID and hash seed default.
     for _stage, env in children:
@@ -384,10 +733,14 @@ def test_the_staged_puf_support_base_parent_records_a_failing_child(
     assert emitter.events[-1]["details"]["failed_during"] == failing
 
 
-def _arrange_named_stage(monkeypatch) -> tuple[ModuleType, list[str]]:
+def _arrange_named_stage(monkeypatch, tmp_path: Path) -> tuple[ModuleType, list[str]]:
     module = _puf_support_base()
     ran: list[str] = []
-    args = SimpleNamespace(stage="source_construction", checkpoint_dir=Path("cp"))
+    args = SimpleNamespace(
+        stage="source_construction",
+        checkpoint_dir=tmp_path / "cp",
+        out=tmp_path / "base-out",
+    )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     monkeypatch.setattr(
         module, "_run_configured_stage", lambda parsed: ran.append(parsed.stage)
@@ -397,9 +750,9 @@ def _arrange_named_stage(monkeypatch) -> tuple[ModuleType, list[str]]:
 
 
 def test_a_child_stage_of_the_puf_support_base_starts_no_emitter(
-    monkeypatch, fake_telemetry_emitters
+    monkeypatch, tmp_path, fake_telemetry_emitters
 ) -> None:
-    module, ran = _arrange_named_stage(monkeypatch)
+    module, ran = _arrange_named_stage(monkeypatch, tmp_path)
     monkeypatch.setenv(PARENT_PID_VARIABLE, str(os.getppid()))
     module.main([])
     assert ran == ["source_construction"]
@@ -407,9 +760,9 @@ def test_a_child_stage_of_the_puf_support_base_starts_no_emitter(
 
 
 def test_a_puf_support_base_stage_run_by_hand_records_its_own_telemetry(
-    monkeypatch, fake_telemetry_emitters
+    monkeypatch, tmp_path, fake_telemetry_emitters
 ) -> None:
-    module, ran = _arrange_named_stage(monkeypatch)
+    module, ran = _arrange_named_stage(monkeypatch, tmp_path)
     # A value left in the shell names no parent of this process.
     monkeypatch.setenv(PARENT_PID_VARIABLE, str(os.getpid()))
     module.main([])
@@ -462,6 +815,7 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
 ) -> None:
     module = _acs_staging_builder()
     args = SimpleNamespace(
+        chunksize=100_000,
         summary=tmp_path / "staging.summary.json",
         out_h5=tmp_path / "staging.h5",
         source_manifest=None,
@@ -472,6 +826,13 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
         period=2024,
         puma_ladder=tmp_path / "ladder.npz",
         inputs_dir=tmp_path / "acs-pums",
+        # The parser's household-location defaults (#696).
+        location_rule="legacy",
+        location_seed=0,
+        location_clones=1,
+        block_ladder=None,
+        # The parser's default: no default-valued donor column is allowed (#922).
+        allow_default_donor_column=None,
     )
     base = SimpleNamespace(weights_for=lambda unit: SimpleNamespace(total=1.0))
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)

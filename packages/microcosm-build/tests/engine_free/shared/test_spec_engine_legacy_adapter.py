@@ -112,8 +112,9 @@ def test_legacy_payload_diff_is_type_exact() -> None:
 
 def test_equal_payload_has_no_differences() -> None:
     payload = {"ordered": [1, {"value": None}], "finite": 2.5}
-    assert diff_legacy_payloads(payload, payload) == ()
-    assert_legacy_payload_equal(payload, payload)
+    same_content = {"finite": 2.5, "ordered": [1, {"value": None}]}
+    assert diff_legacy_payloads(payload, same_content) == ()
+    assert_legacy_payload_equal(payload, same_content)
 
 
 def test_compiler_adapter_covers_all_named_legacy_surfaces(
@@ -197,14 +198,14 @@ def test_adapter_preserves_generation_zero_identity_components(
     imputation = legacy_payload["imputation"]
     assert isinstance(imputation, dict)
     assert legacy_payload["stacked_authority_receipt"]["sha256"] == (
-        "bf681aedc859fd6398ef72da68f584069b7d25b3085c549bf99f82e8324c4eef"
+        "fcb0cd21ab97af6db8bfa41dbbcbfc72f5d0ceddc7a11d7e686c0cb927d8bf06"
     )
     assert imputation["late_producer_schedule_receipt"]["schedule_sha256"] == (
-        "f1fb754e6ade602be394837bc0d7d091f2fba4b4b83fb00f59a0258fe56eb5da"
+        "9f06e7710b13fa858aa73f5ac1af4424bc6bc5bd579e6a9e22933c4281207bbb"
     )
     assert imputation["overlap_ownership"]["sha256"] == (
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
     )
     assert legacy_payload["take_up_contract_identity"]["resource_sha256"] == (
-        "9522ce40f7dea569312dd7a7beb474e5a5afadd2f1e10cb5876534c3ef623d35"
+        "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c"
     )

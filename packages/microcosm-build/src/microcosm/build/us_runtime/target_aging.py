@@ -148,7 +148,9 @@ _TARGET_ROLE_TO_CBO_INCOME_SOURCE: dict[str, str] = {
     "nipa_proprietors_income": "net_business_income",
     # W-2 Box 7 social security tips (microcosm#451 item 3): tips are a wage
     # component, and the fact's TY2020 vintage predates the CBO projection
-    # span, so the wages series' SOI actuals provide the chained bridge.
+    # span, so the wages series' SOI actuals provide the chained bridge. The
+    # feed's ty2023 tips row is the same TY2020 cell restamped; source_vintage
+    # sets its source_period back to 2020 so it takes this chain too.
     "w2_social_security_tips_total": "wages_and_salaries",
 }
 
@@ -696,15 +698,27 @@ def _period_year(value: object) -> int | None:
     if isinstance(value, int):
         return value if 1900 <= value <= 2100 else None
     label = str(value).strip().lower().replace("-", "_")
-    for prefix in ("month", "tax_year_", "calendar_year_", "fiscal_year_"):
+    for prefix in (
+        "month",
+        "tax_year",
+        "calendar_year",
+        "fiscal_year",
+        "academic_year",
+    ):
         if label.startswith(prefix):
-            label = label[len(prefix) :]
-            break
-    if label[:2] in {"ty", "cy", "fy"}:
-        label = label[2:]
+            suffix = label[len(prefix) :].lstrip("_")
+            if suffix[:1].isdigit():
+                label = suffix
+                break
+    else:
+        if label[:2] in {"ty", "cy", "fy", "ay"}:
+            suffix = label[2:].lstrip("_")
+            if suffix[:1].isdigit():
+                label = suffix
     head = label.split("_", maxsplit=1)[0]
     if head.isdigit() and len(head) == 4:
-        return int(head)
+        year = int(head)
+        return year if 1900 <= year <= 2100 else None
     return None
 
 

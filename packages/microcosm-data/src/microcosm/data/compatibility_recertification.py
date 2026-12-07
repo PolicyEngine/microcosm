@@ -918,8 +918,9 @@ def _publishable_parent_path(path: str) -> bool:
     """Whether the publisher wrote a parent artifact at ``path``.
 
     A release file is uploaded to the parent's directory and a root artifact
-    to its own path; neither publisher writes into another release's
-    directory, or outside the repository.
+    to its own path; neither ``microcosm-publish-release-build`` nor the
+    removed tagged publisher, which published older parents, writes into
+    another release's directory, or outside the repository.
     """
 
     return not (
@@ -1538,10 +1539,10 @@ STATISTICS = (STATISTIC_SUM, STATISTIC_POSITIVE_SUM, STATISTIC_POSITIVE_COUNT)
 #: of whole states (for the Medicaid state sums below).
 BATCHING_HOUSEHOLD = "household"
 BATCHING_STATE = "state"
-#: Formulas that aggregate over the simulation's whole population. Copied from
-#: ``tools/build_us_fiscal_refresh_release.py``'s
-#: ``US_POPULATION_AGGREGATE_VARIABLES`` (a build test holds them equal). A
-#: household-batch engine refuses to have computed any of them.
+#: Formulas that aggregate over the simulation's whole population. The release
+#: tool (``tools/build_us_fiscal_refresh_release.py``) reads this tuple as its
+#: ``US_POPULATION_AGGREGATE_VARIABLES``. A household-batch engine refuses to
+#: have computed any of them.
 POPULATION_AGGREGATE_VARIABLES = (
     "household_income_decile",
     "medicaid_slcsp_state_average_cost_index",
@@ -1557,6 +1558,50 @@ STATE_AGGREGATE_VARIABLES = (
 )
 
 
+def engine_known_periods(
+    simulation,
+    variables: Sequence[str],
+    *,
+    walk_branches: bool = True,
+    skip_unknown: bool = False,
+) -> set[tuple[str, str]]:
+    """The ``(variable, period)`` values an engine, or any engine it reaches, holds.
+
+    The release tool reads it with the defaults: the walk covers live
+    branches, the ``_target_materialization_branches`` its target
+    materialization records, and a ``reform=`` engine's ``baseline``, each
+    engine once, and an undefined variable raises from ``get_holder``. The
+    recertification tool reads the root engine alone (``walk_branches=False``)
+    and skips an undefined variable (``skip_unknown=True``).
+    """
+
+    known: set[tuple[str, str]] = set()
+    stack = [simulation]
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        for variable in variables:
+            if skip_unknown and variable not in current.tax_benefit_system.variables:
+                continue
+            known.update(
+                (variable, str(period))
+                for period in current.get_holder(variable).get_known_periods()
+            )
+        if not walk_branches:
+            continue
+        branches = getattr(current, "branches", None)
+        if isinstance(branches, dict):
+            stack.extend(branches.values())
+        stack.extend(getattr(current, "_target_materialization_branches", ()))
+        baseline = getattr(current, "baseline", None)
+        if baseline is not None:
+            stack.append(baseline)
+    return known
+
+
 @dataclass(frozen=True)
 class DriftMetric:
     """One scored quantity, defined over engine variables of one entity.
@@ -1564,12 +1609,16 @@ class DriftMetric:
     ``variables`` are summed per unit of ``entity`` (a person variable over a
     tax-unit metric is first summed to the tax unit), except ``combine =
     "nonrefundable_ctc"``, which is ``max(min(ctc, ctc_limiting_tax_liability),
-    0)`` as the release tool scores the SOI CTC rows, and ``combine =
+    0)`` as the release tool scores the SOI CTC rows, ``combine =
     "part_b_irmaa"``, which is ``(gross_medicare_part_b_premium_if_enrolled -
-    base_part_b_premium) * medicare_enrolled``. ``entity =
-    "household_members"`` sums a person variable over each household, as the
-    release tool's ``policyengine_variable`` rows do. ``itemizers_only`` masks
-    by ``tax_unit_itemizes``. The weight is the H5's household weight of the
+    base_part_b_premium) * medicare_enrolled``, and ``combine =
+    "filtered_positive"``, which masks the summed base variables to ``0``
+    wherever the trailing filter variable is not positive (used for
+    person-mapped filtered ``indicator_sum`` rows such as CMS 2024 OEP national
+    APTC recipients). ``entity = "household_members"`` sums a person or group
+    variable over each household, as the release tool's
+    ``policyengine_variable`` rows do. ``itemizers_only`` masks by
+    ``tax_unit_itemizes``. The weight is the H5's household weight of the
     unit's household, so both engines weigh the same rows identically.
     """
 
@@ -1718,8 +1767,8 @@ HEADLINE_METRICS = (
 
 #: The SOI ``source_variable`` names the release tool scores by identity, by
 #: negative-part magnitude, or as ``max(value, 0)``; every other one by its
-#: positive part (``tools/build_us_fiscal_refresh_release.py``'s
-#: ``_signed_component``; a build test holds the two equal).
+#: positive part. The release tool's ``_signed_component`` is
+#: :func:`signed_component`.
 _SIGNED_IDENTITY = frozenset({"adjusted_gross_income", "rent_and_royalty_net_income"})
 _LOSS_SOURCES = frozenset(
     {
@@ -1766,12 +1815,11 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
     variables = tuple(part for part in base.split(",") if part)
     mode = metadata.get("measure_mode", "sum")
     if materializer == "policyengine_variable":
-        if mode != "sum" or any(
+        if any(
             metadata.get(key)
             for key in (
-                "indicator_map_to",
-                "indicator_filter_variable",
                 "less_than",
+                "indicator_less_than",
                 "age_lower_bound",
                 "age_upper_bound",
                 "state_fips",
@@ -1779,16 +1827,43 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
             )
         ):
             return None
-        return DriftMetric(
-            f"target:{name}",
-            str(metadata.get("diagnostic_target_label") or name),
-            "household_members",
-            variables,
-            STATISTIC_SUM,
-            str(metadata.get("ledger_measure_unit") or "usd"),
-            requirement_id=requirement_id,
-            target_name=name,
-        )
+        if mode == "sum":
+            if any(
+                metadata.get(key)
+                for key in ("indicator_map_to", "indicator_filter_variable")
+            ):
+                return None
+            return DriftMetric(
+                f"target:{name}",
+                str(metadata.get("diagnostic_target_label") or name),
+                "household_members",
+                variables,
+                STATISTIC_SUM,
+                str(metadata.get("ledger_measure_unit") or "usd"),
+                requirement_id=requirement_id,
+                target_name=name,
+            )
+        if mode == "indicator_sum" and metadata.get("indicator_map_to") == "person":
+            filter_variable = metadata.get("indicator_filter_variable")
+            if filter_variable is not None and not isinstance(filter_variable, str):
+                return None
+            if filter_variable is None and len(variables) != 1:
+                return None
+            metric_variables = (
+                (*variables, filter_variable) if filter_variable else variables
+            )
+            return DriftMetric(
+                f"target:{name}",
+                str(metadata.get("diagnostic_target_label") or name),
+                "person",
+                metric_variables,
+                STATISTIC_POSITIVE_COUNT,
+                str(metadata.get("ledger_measure_unit") or "count"),
+                combine="filtered_positive" if filter_variable else "add",
+                requirement_id=requirement_id,
+                target_name=name,
+            )
+        return None
     if materializer != "irs_soi_slice":
         return None
     if (
@@ -3092,7 +3167,7 @@ def require_parent_publication(
     :func:`microcosm.data.build_folder_manifests.referenced_build` says: at
     ``main`` from its build folder ``releases/<release>/<build>/``, which
     never changes, or at its immutable tag from ``releases/<id>/`` for a
-    parent that keeps only its tag. Two checks, both there:
+    parent that keeps only its tag. Three checks:
 
     - the carried ``release_manifest.json`` and ``build_manifest.json`` are
       byte for byte the parent's published ones. The release manifest pins
@@ -3106,6 +3181,8 @@ def require_parent_publication(
       locally; at a tag this is what stops a root artifact moved into the
       release directory from publishing as a release file. The child's copy
       of the H5 is read from ``artifact_root`` under its own name.
+    - last, a build-folder parent is listed in ``releases.json`` and not
+      withdrawn.
 
     ``api`` needs ``hf_hub_download`` and ``get_paths_info``. Absence and
     difference both refuse. A transient Hub failure propagates.
@@ -3222,6 +3299,19 @@ def require_parent_publication(
                 f"{path_in_repo} {where} is not the artifact the child "
                 "carries; refusing to publish it there"
             )
+    if build_folder:
+        # A recertification republishes its parent's data under a wider
+        # claim, so a parent its repository withdrew, or no longer lists, is
+        # refused.
+        from microcosm.data.build_folder_manifests import require_offered_build
+
+        require_offered_build(
+            api,
+            repo_id=repo_id,
+            release=str(parent.get("release")),
+            build=str(parent.get("build")),
+            label="the parent build",
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ import copy
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -33,14 +34,15 @@ from microcosm.data.contract import (
     US_STORED_INPUTS_EVIDENCE_KEY,
     ReleaseContractError,
     release_dataset_role,
+    validate_evidence_release_dir,
     validate_release_dir,
 )
-from microcosm.data.release import prepare_release, publish_release
 from microcosm.data.stored_inputs import register_sha256
 from test_support.microcosm_data.build_folders import (
     UK_LOCAL_BUILD,
     build_folder_build_manifest,
     build_folder_release_manifest,
+    register_uk_local_release,
 )
 from test_support.paths import REPOSITORY_ROOT
 
@@ -372,6 +374,18 @@ def _as_uk_build_folder(manifest: dict, *, release_id: str) -> dict:
     )
 
 
+@pytest.fixture
+def uk_local_k_registered(monkeypatch) -> None:
+    """Name ``UK_LOCAL_RELEASE_ID`` in the registry for one test.
+
+    The contract gives a UK local-area release the build-folder layout only
+    once a registry entry names it (microcosm#1586), and the shipped registry
+    names none, so each test of that layout registers its release first.
+    """
+    register_uk_local_release(monkeypatch, UK_LOCAL_RELEASE_ID)
+
+
+@pytest.mark.usefixtures("uk_local_k_registered")
 def test_uk_local_area_bundle_publishes_in_the_build_folder_layout(
     tmp_path: Path,
 ) -> None:
@@ -390,6 +404,7 @@ def test_uk_local_area_bundle_publishes_in_the_build_folder_layout(
     validate_release_dir(release_dir)
 
 
+@pytest.mark.usefixtures("uk_local_k_registered")
 def test_uk_local_area_bundle_refuses_the_tagged_layout(tmp_path: Path) -> None:
     release_dir = _write_local_bundle(tmp_path, release_id=UK_LOCAL_RELEASE_ID)
     build_manifest_path = release_dir / "build_manifest.json"
@@ -403,6 +418,63 @@ def test_uk_local_area_bundle_refuses_the_tagged_layout(tmp_path: Path) -> None:
     )
 
 
+def _write_tagged_uk_local_bundle(root: Path, monkeypatch) -> Path:
+    """A UK local-area bundle in the tagged layout: the build is the release
+    id, and each artifact is pinned to that id as its revision."""
+
+    def keep_tagged(manifest: dict, *, release_id: str) -> dict:
+        for artifact in manifest["artifacts"].values():
+            artifact["repo_id"] = "policyengine/populace-uk-private"
+        return manifest
+
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "_as_uk_build_folder", keep_tagged)
+    monkeypatch.setattr(
+        module,
+        "build_folder_build_manifest",
+        lambda manifest, *, release, build: manifest,
+    )
+    return _write_local_bundle(root, release_id=UK_LOCAL_RELEASE_ID)
+
+
+@pytest.mark.parametrize("layout", ["build-folder", "tagged"])
+def test_no_layout_of_an_unregistered_uk_local_area_release_validates(
+    tmp_path: Path, monkeypatch, layout: str
+) -> None:
+    """The registry names no UK local-area release, so the contract refuses
+    the name itself, in either layout and at either tier. Without that
+    refusal the tagged layout would validate (microcosm#1586)."""
+    if layout == "tagged":
+        release_dir = _write_tagged_uk_local_bundle(tmp_path, monkeypatch)
+    else:
+        release_dir = _write_local_bundle(tmp_path, release_id=UK_LOCAL_RELEASE_ID)
+
+    failures = _failures(release_dir)
+
+    assert len(failures) == 1, failures
+    assert "the dataset registry" in failures[0]
+    assert "no layout of it validates" in failures[0]
+    with pytest.raises(ReleaseContractError, match="no layout of it validates"):
+        validate_evidence_release_dir(release_dir)
+
+
+def test_a_registered_uk_local_area_release_refuses_the_tagged_bundle(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The tagged bundle above is a real tagged layout: once the registry
+    names the release, the contract refuses it for its layout."""
+    release_dir = _write_tagged_uk_local_bundle(tmp_path, monkeypatch)
+    register_uk_local_release(monkeypatch, UK_LOCAL_RELEASE_ID)
+
+    failures = _failures(release_dir)
+
+    assert any(
+        "build_manifest.json carries 'build_id'" in failure for failure in failures
+    )
+    assert not any("no layout of it validates" in failure for failure in failures)
+
+
+@pytest.mark.usefixtures("uk_local_k_registered")
 def test_uk_local_area_bundle_refuses_a_tagged_release_manifest(
     tmp_path: Path,
 ) -> None:
@@ -564,14 +636,6 @@ def test_explicit_diagnostics_failure_does_not_block_local_release(
     )
 
     validate_release_dir(release_dir)
-    with pytest.warns(UserWarning, match="generation failed"):
-        prepared = prepare_release(
-            release_dir,
-            artifact_root=tmp_path,
-            update_latest=False,
-        )
-    assert prepared.calibration_diagnostics_available is False
-    assert "calibration_diagnostics.json" not in prepared.filenames
 
 
 def test_local_area_dispatch_does_not_bypass_uk_tier_identity(tmp_path: Path) -> None:
@@ -665,47 +729,6 @@ def test_tampered_diagnostics_artifact_hash_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ReleaseContractError, match="observed"):
         validate_release_dir(release_dir)
-
-
-def test_publish_refuses_pointer_update_for_local_area_role(
-    tmp_path: Path, monkeypatch
-) -> None:
-    from microcosm.data import release as release_module
-    from microcosm.data.publish_cli import main
-
-    release_dir = _write_local_bundle(tmp_path)
-    validate_release_dir(release_dir)
-    monkeypatch.setattr(
-        release_module, "_hf_api", lambda: pytest.fail("unexpected Hub construction")
-    )
-
-    with pytest.raises(ValueError, match="never update latest.json") as publication:
-        publish_release(
-            release_dir,
-            "policyengine/populace-us",
-            api=object(),
-            update_latest=True,
-        )
-
-    with pytest.raises(type(publication.value)) as preflight:
-        main([str(release_dir), "--preflight-only"])
-    assert str(preflight.value) == str(publication.value)
-
-
-def test_publish_without_pointer_passes_the_role_guard(tmp_path: Path) -> None:
-    release_dir = _write_local_bundle(tmp_path)
-
-    # A dummy backend fails the atomic-publication capability check — which
-    # sits AFTER the role guard and the artifact verification, proving
-    # --no-latest publishes proceed to the Hub surface.
-    with pytest.raises(TypeError, match="Hub backend|create_tag"):
-        publish_release(
-            release_dir,
-            "policyengine/populace-us",
-            api=object(),
-            artifact_root=tmp_path,
-            update_latest=False,
-        )
 
 
 def test_empty_checksum_ledger_is_rejected(tmp_path: Path) -> None:
@@ -887,6 +910,7 @@ def test_the_gate_is_graded_against_a_recorded_built_with_engine(
     assert "build.built_with_model_package" in failures[0]
 
 
+@pytest.mark.usefixtures("uk_local_k_registered")
 def test_uk_local_k_bundle_needs_no_stored_input_gate(tmp_path: Path) -> None:
     """The requirement is scoped to US ids: UK local-k (and UK dense, which
     shares _check_local_area_gates) releases have no stored-input seam."""
@@ -978,6 +1002,7 @@ def test_the_build_manifest_copy_of_the_spm_gate_must_match(tmp_path: Path) -> N
     ), failures
 
 
+@pytest.mark.usefixtures("uk_local_k_registered")
 def test_uk_local_k_bundle_needs_no_spm_measurement_gate(tmp_path: Path) -> None:
     release_dir = _write_local_bundle(tmp_path, release_id=UK_LOCAL_RELEASE_ID)
     gate_summary = json.loads((release_dir / "gate_summary.json").read_text())
@@ -1177,6 +1202,7 @@ def test_property_the_requirement_only_adds_failures(tmp_path_factory) -> None:
     check()
 
 
+@pytest.mark.usefixtures("uk_local_k_registered")
 def test_property_uk_local_k_verdicts_ignore_the_stored_input_gate(
     tmp_path_factory,
 ) -> None:

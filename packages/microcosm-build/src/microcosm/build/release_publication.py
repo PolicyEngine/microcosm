@@ -1,7 +1,8 @@
 """Publish a release build into its own folder through the emitter.
 
-A release whose builds can publish into their own folders (the UK
-national, dense and local-area releases and the US releases, which
+A release whose builds can publish into their own folders (the UK national
+and dense releases, each UK local-area release that the dataset registry
+names, the US releases and BE's releases, which
 ``microcosm.data.contract.publishes_to_build_folder`` names) is handed to the
 separately installed emitter with the interface's ``publish_release`` call.
 Microcosm decides what the build contains and checks it with the release
@@ -11,20 +12,58 @@ contract; the emitter's release writer puts the files in
 rules in ``microcosm_emitter_interface.releases``. Nothing here commits,
 tags or writes a pointer file.
 
-A repository's switch to ``releases.json`` deletes its ``latest*.json``
-pointer files in the same commit, and the emitter changes no current build
-while one exists. So the command lists the repository's files first and
-refuses, before any emitter starts, while any pointer file is there: in a
-repository without ``releases.json`` it says the switch has not run, since
-the loader follows those files and the switch reads them, and in one with
-it, that the file appeared after the switch and should be removed. The
-tagged publisher refuses these releases, and any repository that has
-``releases.json``.
+Each repository's switch to ``releases.json`` deleted its ``latest*.json``
+pointer files, and Microcosm neither reads nor writes them; the emitter
+writes none and changes no current build while one exists. So the command
+lists the repository's files first and refuses, before any emitter starts,
+while any pointer file is there, whether or not the repository has
+``releases.json`` yet, and says to remove it. No other command publishes a
+release: the tagged publisher, which committed, tagged and wrote pointer
+files on the Hub directly, is gone.
+
+``microcosm-withdraw-release-build`` (:func:`withdraw_release_build`) names a
+published build by its repository, release and build and hands its
+withdrawal to the same writer, which sets the build's ``withdrawn`` flag in
+``releases.json`` and leaves its folder as published. The writer refuses the
+current build (make another build current first) and a build the record does
+not list, and never makes a withdrawn build current. The loader loads a
+withdrawn build only when ``build=`` pins it, with a warning.
 
 A build is current only when the emitter's receipt says so: ``status`` is
 ``published`` and ``current`` is the build. A publication with
 ``make_current`` can land without making its build current, when a change to
 the release's current build requested after it landed first.
+
+A publication names its build for the collector (:func:`collector_provenance`),
+so the emitter, whose collector submissions are on, submits the build's
+calibration diagnostics, with its build and release manifests and, when the
+release has them, its ``parent_build_manifest.json`` and
+``reform_validation.json`` (emitter 0.17.0 and later), to the collector after
+the release commit, under the build's folder
+``releases/<release>/<build>``. Once the publication has landed, the command
+waits for the collector to accept them before it closes its emitter, which
+starts no new submission once it is closing, and prints the collector's
+status; a collector that receives nothing or turns them down is a warning,
+and never fails the publication.
+
+A promotion (``--promote``) and a withdrawal name their own release and
+build for the collector too, as the interface requires. Once the change has
+landed, the emitter submits ``releases.json`` at the commit its receipt
+reports (for a change that writes nothing, such as a promotion of the build
+already current or a withdrawal of a withdrawn build, the commit that last
+changed it) to the collector as a
+``releases-record`` submission naming the release's current build after the
+change: the promoted build, or, for a withdrawal, the current build it left
+in place. The collector then reads ``releases.json`` at the repository's
+head and points the country's latest calibration tree at its default
+release's current build, an older build as well as a newer one, when it has
+that build's tree. The command waits for the collector to accept the
+submission, as for a publication, and says nothing of the collector for a
+change that has not landed: a refused change submits nothing, and a pending
+one is submitted by the emitter that lands it later. A release with
+no current build after the change sends nothing (``NO_CURRENT_BUILD``). A
+publication with ``make_current`` needs no record of its own: its
+calibration diagnostics submission already names the build it made current.
 
 The emitter finds its Hugging Face credential the way a build's emitter
 does: it is this command's child process and inherits its environment
@@ -44,13 +83,21 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from microcosm_emitter_interface import PromoteBuild, PublishRelease, ReleaseFile
+from microcosm_emitter_interface import (
+    CollectorProvenance,
+    PromoteBuild,
+    PublishRelease,
+    ReleaseFile,
+    WithdrawBuild,
+)
 from microcosm_emitter_interface.publication import (
     ReleaseChange,
     ReleaseReceipt,
@@ -58,30 +105,48 @@ from microcosm_emitter_interface.publication import (
 )
 from microcosm_emitter_interface.releases import is_pointer_file
 
+from microcosm.build.collector_submissions import (
+    BE_COLLECTOR_COUNTRY_CODE,
+    COLLECTOR_RECEIPT_POLL_SECONDS,
+    COLLECTOR_SUBMISSION_WAIT_SECONDS,
+    UK_COLLECTOR_COUNTRY_CODE,
+    US_COLLECTOR_COUNTRY_CODE,
+    CollectorReceipts,
+    follow_collector_submissions,
+)
 from microcosm.build.staging_dataset import hub_offline, write_access_problem
 from microcosm.build.telemetry_emitter import start_bundle_emitter
-from microcosm.data.contract import publishes_to_build_folder
-from microcosm.data.publish_cli import publication_refusal
+from microcosm.data.contract import (
+    US_RELEASES,
+    is_be_release,
+    publishes_to_build_folder,
+)
 from microcosm.data.release import (
     TAGGED_RELEASE_ADVICE,
     BuildFolderRelease,
     build_folder_identity,
+    not_a_build_folder_release_reason,
     prepare_build_folder_release,
+    publication_refusal,
 )
-from microcosm.data.releases_record import RELEASES_RECORD_PATH
 
 if TYPE_CHECKING:
     from microcosm_emitter_interface import EmitterStartupError, RequestFailure
     from microcosm_emitter_interface.bundles import WriteAccess
+    from microcosm_emitter_interface.submissions import CollectorSubmissionReceipt
 
 __all__ = [
     "PROMOTION_WAIT_SECONDS",
     "PUBLICATION_WAIT_SECONDS",
     "ReleaseEmitter",
     "ReleasePublication",
+    "collector_provenance",
     "main",
     "promote_release_build",
+    "publication_request",
     "publish_release_build",
+    "withdraw_main",
+    "withdraw_release_build",
 ]
 
 #: How long the command waits for a publication to land or be refused. The
@@ -95,6 +160,11 @@ PUBLICATION_WAIT_SECONDS = 3 * 3600.0
 #: How long the command waits for a promotion, which changes only
 #: ``releases.json``.
 PROMOTION_WAIT_SECONDS = 300.0
+#: How long the withdraw command waits; a withdrawal also changes only
+#: ``releases.json``.
+WITHDRAWAL_WAIT_SECONDS = PROMOTION_WAIT_SECONDS
+#: The three release changes a command hands to the emitter.
+type ReleaseChangeKind = Literal["publish", "promote", "withdraw"]
 #: What the emitter's refusal codes mean for the operator, where its own
 #: message does not say what to do next.
 _REFUSAL_ADVICE = {
@@ -114,9 +184,30 @@ _REFUSAL_ADVICE = {
         "landed first; run the command again if this build should still be "
         "current."
     ),
+    "WITHDRAWING_CURRENT_BUILD": (
+        "A release's current build cannot be withdrawn: make another build "
+        "current first (microcosm-publish-release-build <that build's release "
+        "directory> --promote), then withdraw this one."
+    ),
+    "CURRENT_WITHDRAWN": (
+        "The build has been withdrawn, so it cannot be made current."
+    ),
     "REQUEST_EXPIRED": (
         "The change was still waiting an hour after it was handed over, so "
         "the emitter dropped it; run the command again."
+    ),
+}
+#: Advice that depends on the change as well as the code.
+_CHANGE_ADVICE: dict[tuple[str, str], str] = {
+    ("withdraw", "BUILD_NOT_LISTED"): (
+        "The repository's releases.json does not list that build of that "
+        "release; check the names, which are its folder releases/<release>/"
+        "<build>/."
+    ),
+    ("promote", "BUILD_NOT_LISTED"): (
+        "The repository's releases.json does not list this build: it has not "
+        "been published, or its publication has not landed yet. Publish it "
+        "first, or run the publish command again to see whether it landed."
     ),
 }
 #: Why the command refuses with ``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE``
@@ -129,8 +220,11 @@ _OFFLINE_REFUSAL = (
 )
 
 
-class ReleaseEmitter(Protocol):
-    """The interface ``EmitterClient``'s release calls and state."""
+class ReleaseEmitter(CollectorReceipts, Protocol):
+    """The interface ``EmitterClient``'s release calls and state.
+
+    Its collector receipts come from ``CollectorReceipts``.
+    """
 
     startup_error: EmitterStartupError | None
     last_failure: RequestFailure | None
@@ -151,12 +245,57 @@ class ReleaseEmitter(Protocol):
         self, request: PromoteBuild, *, wait_seconds: float = 60.0
     ) -> ReleaseReceipt: ...
 
+    def withdraw_build(
+        self, request: WithdrawBuild, *, wait_seconds: float = 60.0
+    ) -> ReleaseReceipt: ...
+
     def close(self) -> None: ...
 
 
+#: The shape of an emitter's hand-over ID.
+_HANDOVER_ID = re.compile(r"^[0-9a-f]{32}$")
 #: Starts the short-lived emitter a publication uses (only its Hugging Face
 #: module); tests replace it.
 _start_release_emitter = start_bundle_emitter
+#: The clock and sleep of the wait for the collector; tests replace them.
+_clock = time.monotonic
+_sleep = time.sleep
+
+
+def collector_provenance(release: str, build: str) -> CollectorProvenance | None:
+    """The collector's provenance of a build of ``release``, or None.
+
+    It names the publication's, promotion's or withdrawal's own release and
+    build, as the interface requires, since the collector refuses a build
+    folder whose provenance names another. A UK build (the national and
+    dense releases, and each local-area release that the dataset registry
+    names) used licensed microdata, so the collector keeps its Orrery outputs
+    private; a US build is published in the public US repository, so it used
+    none whose licence keeps its outputs private. A BE build is named with
+    BE's own country code. Its inputs carry no restricting licence, but it
+    is published in BE's private repository and making any of it public is
+    Max's decision, so it too is reported with ``licensed_data`` true: here
+    the flag keeps the collector's Orrery outputs of the build private, as
+    for a UK build. Under the collector's rules a build's calibration tree
+    may be public either way. None for a release whose builds do not publish into
+    their own folders, a UK local-area release that the registry does not
+    name among them. The interface raises ``ValueError`` for a build ID it
+    does not accept.
+    """
+    if not publishes_to_build_folder(release):
+        return None
+    if release in US_RELEASES:
+        country_code, licensed_data = US_COLLECTOR_COUNTRY_CODE, False
+    elif is_be_release(release):
+        country_code, licensed_data = BE_COLLECTOR_COUNTRY_CODE, True
+    else:
+        country_code, licensed_data = UK_COLLECTOR_COUNTRY_CODE, True
+    return CollectorProvenance(
+        country_code=country_code,
+        build_id=build,
+        licensed_data=licensed_data,
+        release=release,
+    )
 
 
 @dataclass(frozen=True)
@@ -164,9 +303,15 @@ class ReleasePublication:
     """What became of one release change: the emitter's receipt, read.
 
     ``wanted_current`` says whether the change asked for the build to become
-    current: a promotion, or a publication with ``make_current``.
-    ``problem`` says why nothing was handed over, when the emitter could not
-    take the change or its write-access check refused it.
+    current: a promotion, or a publication with ``make_current``. ``change``
+    is ``publish``, ``promote`` or ``withdraw``. ``problem`` says why nothing
+    was handed over, when the emitter could not take the change or its
+    write-access check refused it.
+    ``collector_receipt`` is the emitter's last collector receipt of the
+    change (a publication's calibration diagnostics, or the ``releases.json``
+    a promotion or withdrawal submits), or None for a change handed nothing,
+    one that names no build for the collector, a promotion or withdrawal that
+    has not landed, or one the emitter has no collector row for.
     """
 
     repository: str
@@ -175,6 +320,17 @@ class ReleasePublication:
     wanted_current: bool
     receipt: ReleaseReceipt
     problem: str | None = None
+    change: ReleaseChangeKind = "publish"
+    collector_receipt: CollectorSubmissionReceipt | None = None
+
+    @property
+    def withdrawn(self) -> bool:
+        """Whether this change was a withdrawal that landed.
+
+        A publication or promotion says nothing about whether the build was
+        withdrawn since; :meth:`as_json` reports that as unknown.
+        """
+        return self.change == "withdraw" and self.published
 
     @property
     def published(self) -> bool:
@@ -205,10 +361,18 @@ class ReleasePublication:
                 "again later to see whether it landed."
             )
         if status == "refused":
-            advice = _REFUSAL_ADVICE.get(str(code))
+            advice = _CHANGE_ADVICE.get(
+                (self.change, str(code)), _REFUSAL_ADVICE.get(str(code))
+            )
             reason = self.receipt.get("message") or code
             return f"The emitter refused it ({code}): {reason}" + (
                 f" {advice}" if advice else ""
+            )
+        if self.withdrawn:
+            return (
+                f"Build {self.build} of {self.release} is withdrawn: its folder "
+                "stays, it can no longer be made current, and it loads only "
+                "when build= pins it."
             )
         if self.wanted_current and not self.current:
             current = self.receipt.get("current")
@@ -224,16 +388,26 @@ class ReleasePublication:
     def as_json(self) -> dict[str, Any]:
         """The outcome as the command prints it."""
         return {
+            "change": self.change,
             "repository": self.repository,
             "release": self.release,
             "build": self.build,
             "status": self.receipt["status"],
+            "withdrawn": self.withdrawn if self.change == "withdraw" else None,
             "current": self.current,
             "current_build": self.receipt.get("current"),
             "error_code": self.receipt.get("error_code"),
             "message": self.receipt.get("message"),
             "commit": self.receipt.get("commit"),
             "handover_id": self.receipt.get("handover_id"),
+            "collector_submission": (
+                None
+                if self.collector_receipt is None
+                else {
+                    "status": self.collector_receipt.get("status"),
+                    "error_code": self.collector_receipt.get("error_code"),
+                }
+            ),
         }
 
 
@@ -243,9 +417,11 @@ def _hand_over(
     client: ReleaseEmitter | None,
     wait_seconds: float,
     wanted_current: bool,
+    collector_wait_seconds: float = COLLECTOR_SUBMISSION_WAIT_SECONDS,
 ) -> ReleasePublication:
     owned = client is None
     emitter: ReleaseEmitter = _start_release_emitter() if owned else client
+    collector_receipt: CollectorSubmissionReceipt | None = None
     try:
         # The staged-bundle hand-over's check: the emitter is running with its
         # Hugging Face module, and its credential can write the repository.
@@ -256,12 +432,48 @@ def _hand_over(
             emitter_task="the emitter, which commits it",
             proof="the change itself",
         )
+        kind: ReleaseChangeKind
+        if isinstance(change, PublishRelease):
+            kind = "publish"
+        elif isinstance(change, WithdrawBuild):
+            kind = "withdraw"
+        else:
+            kind = "promote"
         if problem is not None:
             receipt = unavailable_release_receipt(change)
-        elif isinstance(change, PublishRelease):
-            receipt = emitter.publish_release(change, wait_seconds=wait_seconds)
         else:
-            receipt = emitter.promote_build(change, wait_seconds=wait_seconds)
+            if isinstance(change, PublishRelease):
+                receipt = emitter.publish_release(change, wait_seconds=wait_seconds)
+            elif isinstance(change, WithdrawBuild):
+                receipt = emitter.withdraw_build(change, wait_seconds=wait_seconds)
+            else:
+                receipt = emitter.promote_build(change, wait_seconds=wait_seconds)
+            landed = receipt["status"] == "published"
+            # A publication is asked about once even before it lands, so a
+            # collector that will receive nothing is said at once. A promotion
+            # or withdrawal is asked about only once it has landed: a refused
+            # one submits nothing, a pending one is submitted by the emitter
+            # that lands it after this command ends, and before it lands a
+            # warning would name a releases.json change the writer may never
+            # make. The emitter's own startup warning still says when it
+            # refused its collector settings.
+            asks_collector = (
+                receipt["status"] != "unavailable" if kind == "publish" else landed
+            )
+            if change.collector is not None and asks_collector:
+                # Before the emitter closes: a closing emitter starts no new
+                # submission. The emitter keeps the collector row under the
+                # hand-over ID its receipt names.
+                collector_receipt = follow_collector_submissions(
+                    emitter,
+                    _receipt_handover_id(receipt) or change.handover_id(),
+                    subject=_collector_subject(kind, change.release, change.build),
+                    wait_seconds=collector_wait_seconds if landed else None,
+                    poll_seconds=COLLECTOR_RECEIPT_POLL_SECONDS,
+                    clock=_clock,
+                    sleep=_sleep,
+                    reads_local_files=kind == "publish",
+                )
     finally:
         if owned:
             emitter.close()
@@ -272,6 +484,39 @@ def _hand_over(
         wanted_current=wanted_current,
         receipt=receipt,
         problem=problem,
+        change=kind,
+        collector_receipt=collector_receipt,
+    )
+
+
+def _collector_subject(kind: ReleaseChangeKind, release: str, build: str) -> str:
+    """What the command calls a change's collector submission in its messages."""
+    if kind == "promote":
+        return f"releases.json with build {build} current in {release}"
+    if kind == "withdraw":
+        return f"releases.json with build {build} of {release} withdrawn"
+    return f"build {build} of {release}"
+
+
+def _described[RecordChange: (PromoteBuild, WithdrawBuild)](
+    change: RecordChange,
+) -> RecordChange:
+    """``change`` naming its own release and build for the collector.
+
+    The change is built first without it, so a name the interface refuses is
+    reported as the change's own (``build``), not the provenance's
+    (``build_id``).
+    """
+    return replace(change, collector=collector_provenance(change.release, change.build))
+
+
+def _receipt_handover_id(receipt: ReleaseReceipt) -> str | None:
+    """The hand-over ID a release receipt names, when it has the emitter's shape."""
+    handover_id = receipt.get("handover_id")
+    return (
+        handover_id
+        if isinstance(handover_id, str) and _HANDOVER_ID.fullmatch(handover_id)
+        else None
     )
 
 
@@ -321,13 +566,13 @@ def _refuse_pointer_files(repository: str) -> None:
     """Refuse a repository that has any ``latest*.json`` pointer file.
 
     The interface's ``is_pointer_file`` rule says which files those are, and
-    the emitter applies it too. A repository's switch to ``releases.json``
-    deletes them, and nothing writes them after it. Without ``releases.json``
-    the repository has not switched: the loader follows its pointer files
-    and the switch reads them, so the refusal says to run the switch and
-    keeps them. With it, a pointer file appeared after the switch, and the
-    refusal says to remove it. A repository whose files cannot be listed is
-    refused too.
+    the emitter applies it too. Each repository's switch to ``releases.json``
+    deleted them, and Microcosm neither reads nor writes them, so a pointer
+    file in any repository, with ``releases.json`` or without it, appeared
+    later, and the refusal says to remove it. The emitter refuses only a
+    change of a release's current build while one exists, so this is the one
+    refusal of a publication without ``--make-current``. A repository whose
+    files cannot be listed is refused too.
     """
     try:
         paths = _repository_files(repository)
@@ -339,21 +584,11 @@ def _refuse_pointer_files(repository: str) -> None:
             "and run the command again"
         ) from error
     pointer_files = sorted(path for path in paths if is_pointer_file(path))
-    if pointer_files and RELEASES_RECORD_PATH not in paths:
-        raise ValueError(
-            f"{repository} has not switched to releases.json: it has no "
-            f"releases.json and has the pointer file(s) {', '.join(pointer_files)}, "
-            "which the loader follows and the switch reads. Its builds publish "
-            "here only after the switch, which the `copy` and then `switch` "
-            "steps of `python -m microcosm.build.build_folder_switch` make with "
-            "--write; keep the files in place and run the command again once "
-            "the switch has run"
-        )
     if pointer_files:
         raise ValueError(
             f"{repository} has the pointer file(s) {', '.join(pointer_files)}. "
-            "Its builds publish here only once its switch to releases.json has "
-            "deleted them, and nothing writes them after it, so remove the "
+            "Microcosm neither reads nor writes latest*.json pointer files, and "
+            "builds publish only into a repository without them, so remove the "
             "file(s) that appeared, then run the command again"
         )
 
@@ -361,7 +596,10 @@ def _refuse_pointer_files(repository: str) -> None:
 def publication_request(
     prepared: BuildFolderRelease, *, make_current: bool
 ) -> PublishRelease:
-    """The ``publish_release`` request for a checked build."""
+    """The ``publish_release`` request for a checked build.
+
+    It names the build for the collector (:func:`collector_provenance`).
+    """
     return PublishRelease(
         repository=prepared.repository,
         release=prepared.release,
@@ -378,6 +616,7 @@ def publication_request(
             )
             for item in prepared.files
         ],
+        collector=collector_provenance(prepared.release, prepared.build),
     )
 
 
@@ -385,8 +624,7 @@ def _refuse_recertification_as_current(release_dir: Path | str) -> None:
     """Refuse to make a compatibility recertification its release's current build.
 
     A recertification republishes its parent's data under a wider
-    compatibility claim. As with the tagged publisher, which never moved
-    ``latest.json`` to one, it is published without becoming current, and
+    compatibility claim, so it is published without becoming current, and
     consumers load it with ``build=``.
     """
     from microcosm.data import compatibility_recertification
@@ -409,6 +647,7 @@ def publish_release_build(
     wait_seconds: float = PUBLICATION_WAIT_SECONDS,
     parent_h5: Path | str | None = None,
     compatibility_wheels: tuple[Path | str, ...] = (),
+    collector_wait_seconds: float = COLLECTOR_SUBMISSION_WAIT_SECONDS,
 ) -> ReleasePublication:
     """Check a build and hand it to the emitter to publish into its folder.
 
@@ -422,8 +661,10 @@ def publish_release_build(
     emitter starts, when the repository still has ``latest*.json`` pointer
     files; it hands nothing over unless the emitter's write-access check
     passes. A recertification is handed over only once the Hub shows its
-    parent published with the manifest it carries, as the tagged publisher
-    required, and never with ``make_current``.
+    parent published with the manifest it carries, and never with
+    ``make_current``. Once the publication has
+    landed, it waits at most ``collector_wait_seconds`` for the collector to
+    accept the build's submissions.
     """
     if client is None:
         _refuse_offline()
@@ -450,17 +691,22 @@ def publish_release_build(
     from microcosm.data import annual_projections
 
     if annual_projections.is_annual_build(prepared.release_dir):
-        # An annual build projects a published national build: the Hub must
-        # show that build with the same base-year H5 before anything is
-        # handed over.
+        # An annual build projects a published national build, and a
+        # local-annual build a published local-area build: the Hub must show
+        # that build with the same base-year H5 before anything is handed
+        # over.
         annual_projections.require_base_publication(
-            _hub_api(), prepared.release_dir, repo_id=prepared.repository
+            _hub_api(),
+            prepared.release_dir,
+            repo_id=prepared.repository,
+            artifact_root=artifact_root,
         )
     return _hand_over(
         publication_request(prepared, make_current=make_current),
         client=client,
         wait_seconds=wait_seconds,
         wanted_current=make_current,
+        collector_wait_seconds=collector_wait_seconds,
     )
 
 
@@ -470,11 +716,15 @@ def promote_release_build(
     repository: str | None = None,
     client: ReleaseEmitter | None = None,
     wait_seconds: float = PROMOTION_WAIT_SECONDS,
+    collector_wait_seconds: float = COLLECTOR_SUBMISSION_WAIT_SECONDS,
 ) -> ReleasePublication:
     """Make a published build, named by its local manifest, the current build.
 
     It refuses and checks write access as :func:`publish_release_build` does,
-    and refuses a compatibility recertification, which is never current.
+    and refuses a compatibility recertification, which is never current. The
+    promotion names the build for the collector, so the emitter submits
+    ``releases.json`` once the promotion has landed; it then waits at most
+    ``collector_wait_seconds`` for the collector to accept it.
     """
     if client is None:
         _refuse_offline()
@@ -487,11 +737,100 @@ def promote_release_build(
         )
     _refuse_pointer_files(named_repository)
     return _hand_over(
-        PromoteBuild(repository=named_repository, release=release, build=build),
+        _described(
+            PromoteBuild(repository=named_repository, release=release, build=build)
+        ),
         client=client,
         wait_seconds=wait_seconds,
         wanted_current=True,
+        collector_wait_seconds=collector_wait_seconds,
     )
+
+
+def withdraw_release_build(
+    repository: str,
+    release: str,
+    build: str,
+    *,
+    client: ReleaseEmitter | None = None,
+    wait_seconds: float = WITHDRAWAL_WAIT_SECONDS,
+    collector_wait_seconds: float = COLLECTOR_SUBMISSION_WAIT_SECONDS,
+) -> ReleasePublication:
+    """Withdraw a published build: set its ``withdrawn`` flag in ``releases.json``.
+
+    The emitter's release writer makes the change and runs its checks: it
+    refuses the release's current build (``WITHDRAWING_CURRENT_BUILD``) and a
+    build the record does not list (``BUILD_NOT_LISTED``). The build's folder
+    and files stay as published. It refuses (``ValueError``) offline and while
+    the repository has ``latest*.json`` pointer files, before any emitter
+    starts, and hands nothing over unless the emitter's write-access check
+    passes, as :func:`publish_release_build` does. The withdrawal names the
+    build for the collector, so the emitter submits ``releases.json``, naming
+    the release's current build, once the withdrawal has landed; it then
+    waits at most ``collector_wait_seconds`` for the collector to accept it.
+    """
+    request = _described(
+        WithdrawBuild(repository=repository, release=release, build=build)
+    )
+    if client is None:
+        _refuse_offline()
+    _refuse_pointer_files(repository)
+    return _hand_over(
+        request,
+        client=client,
+        wait_seconds=wait_seconds,
+        wanted_current=False,
+        collector_wait_seconds=collector_wait_seconds,
+    )
+
+
+def _withdraw_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="microcosm-withdraw-release-build",
+        description=(
+            "Withdraw a published build of a release through the emitter: set "
+            "its withdrawn flag in the repository's releases.json. Its folder "
+            "stays; it can no longer be made current, and the loader loads it "
+            "only when build= pins it. The current build cannot be withdrawn: "
+            "make another build current first."
+        ),
+    )
+    parser.add_argument("repository", help="The Hugging Face dataset repository.")
+    parser.add_argument("release", help="The release, as releases.json names it.")
+    parser.add_argument("build", help="The build to withdraw: its folder's name.")
+    parser.add_argument(
+        "--wait-seconds",
+        type=float,
+        default=WITHDRAWAL_WAIT_SECONDS,
+        help=(
+            "How long to wait for the change to land or be refused (default "
+            f"{WITHDRAWAL_WAIT_SECONDS:.0f})."
+        ),
+    )
+    return parser
+
+
+def withdraw_main(argv: list[str] | None = None) -> int:
+    """``microcosm-withdraw-release-build``: 0 when the build is withdrawn.
+
+    A withdrawal refused before any emitter starts (offline, pointer files,
+    a name the interface refuses) prints the reason and returns 1, as does
+    one the write-access check or the release writer refuses.
+    """
+    args = _withdraw_parser().parse_args(argv)
+    try:
+        outcome = withdraw_release_build(
+            args.repository,
+            args.release,
+            args.build,
+            wait_seconds=args.wait_seconds,
+        )
+    except (ValueError, FileNotFoundError) as error:
+        print(f"refusing to withdraw: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(outcome.as_json(), indent=2))
+    print(outcome.explanation(), file=sys.stderr)
+    return 0 if outcome.withdrawn else 1
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -499,7 +838,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="microcosm-publish-release-build",
         description=(
             "Publish a build of a release whose builds publish into their own "
-            "folders (the UK national, dense and local-area releases and the US "
+            "folders (the UK national and dense releases, each UK local-area "
+            "release the dataset registry names, the US releases and BE's "
             "releases) through the emitter, or make a published build current. "
             + TAGGED_RELEASE_ADVICE
         ),
@@ -596,10 +936,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     release_dir: Path = args.release_dir
     if not publishes_to_build_folder(release_dir.name):
-        parser.error(
-            f"release {release_dir.name!r} does not publish into build folders. "
-            + TAGGED_RELEASE_ADVICE
-        )
+        parser.error(not_a_build_folder_release_reason(release_dir.name))
     try:
         return _run(args)
     except (ValueError, FileNotFoundError) as error:
@@ -632,9 +969,9 @@ def _claim_records(release_dir: Path) -> dict[str, Any]:
 
 
 def _print_claim_records(records: Mapping[str, Any]) -> None:
-    """Say a build's compatibility records on stderr, as the tagged command
-    did, on the preflight and on publication, which needs no preflight
-    first; the preflight's verdict on stdout carries them too."""
+    """Say a build's compatibility records on stderr, on the preflight and
+    on publication, which needs no preflight first; the preflight's verdict
+    on stdout carries them too."""
     if "narrowed_claims" in records:
         print(
             "note: this build records a compatibility narrowing from an "

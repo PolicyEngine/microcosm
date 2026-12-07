@@ -1,4 +1,4 @@
-"""The DfE spring-term measures on hand-built households (policyengine-uk 2.177.7)."""
+"""The DfE spring-term measures on hand-built households (policyengine-uk 2.180.0)."""
 
 from __future__ import annotations
 

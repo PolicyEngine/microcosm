@@ -2,7 +2,7 @@
 
 **Status:** accepted for the concept schema, the per-engine mappings and their
 coverage reports. `microcosm.frame.transport` adds a reader for local
-populace-US donor files pinned by size and SHA-256, source-ID seeds, a
+Microcosm US donor files pinned by size and SHA-256, source-ID seeds, a
 currency bridge and weighted quantile mapping. The reader selects the donor's
 `is_household_head` as the reference person and repairs two-person parent
 cycles under the age rule below, following the NZ hub's 2026-10-07 defaults
@@ -417,14 +417,51 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   nonmissing ages in completed years, from 0 through 130.
   `DonorBank.dropped_parent_cycle_edges` exposes the number of dropped edges.
   Longer cycles and other inconsistent relationships still fail validation.
+- A graph selects a donor-decoding profile through CREATE's optional
+  `donor_profile` parameter. The value is a canonical JSON document with the
+  fields `format` (`microcosm.donor-profile/1`), `profile`, `version`,
+  `donor_sha256` and `choices`. `parse_donor_profile` refuses an unknown or
+  missing field and any choice outside the closed sets in
+  `DONOR_PROFILE_CHOICES`, and a profile has no defaults: the document states
+  every choice. The one profile, `populace-us-cps-asec` version 1, stages
+  household `tenure` from `tenure_type`, `H_TENURE` and the SPM units'
+  tenure and housing assistance, person `legal_marital_status` from
+  `A_MARITL`, and person `enrolled_full_time` from `A_ENRLW` and `A_FTPT`.
+  The reader refuses a document whose `donor_sha256` names other bytes
+  before it opens the file. It checks the raw codes, in their own integer or
+  float storage, and the SPM joins before decoding. It checks each rent and
+  mortgage cost against its own concept's contract, then reconciles the
+  costs with the staged tenure, and then validates the whole frame. CREATE's
+  receipt records the document's digest, its choices and the staging counts
+  under `donor_profile`. A graph that sets no profile reads what it read
+  before (the person and household tables and the `_time_period` series)
+  and never the `spm_unit` table, and its CREATE frame and receipt keep the
+  bytes captured at the commit before this change. No graph selects a
+  profile when the parameter lands. The parameter still moves seven kernel
+  refs once, because it edits the reader's module and CREATE's module:
+  `transport.create@1` and `@2`, `transport.currency@1`,
+  `transport.quantile_map@1` and `@2`, `transport.support_bounds@1` and
+  `transport.boundary@1`. The node records of these kernels and of every node
+  downstream of them re-key. A stored CREATE inventory stops matching,
+  because its store key includes CREATE's implementation hash. The battery
+  refuses support-bounds evidence that records the old implementation hash
+  when that evidence is supplied to it. An ordinary graph run does not
+  supply it: the producer's node key includes the new hash, so the executor
+  misses its cache and runs the producer again. `gates.battery@1` does not
+  move, and no committed digest moves. A choice value the closed sets do not
+  offer needs a further edit to the reader's module, which moves every one
+  of these refs again except `transport.boundary@1`, whose hash reads
+  CREATE's module but not the reader's.
 - The consuming builder supplies the destination frame declaration after
   transport. New Zealand's group bindings now execute on benefit units built
-  from the concept pointers. Belgium's group bindings (46 of its 105 module
-  bindings), and the take-up and housing bindings on US and UK group entities,
-  still wait for a step that builds those engines' units from the pointers, so
-  they stay deferred. Transport also still needs a country pack with
-  geography, targets and an engine adapter. The schema was the one piece that
-  belongs in the core from the start.
+  from the concept pointers. Belgium's 39 `person_role` bindings on `Child`
+  need no units: `encode` runs them on the person table
+  (`ConceptMapping.is_executable`). Belgium's 11 other group bindings (of
+  its 109 module bindings), and the take-up and housing bindings on US and UK
+  group entities, still wait for a step that builds those engines' units from
+  the pointers, so they stay deferred. Transport also still needs a country
+  pack with geography, targets and an engine adapter. The schema was the one
+  piece that belongs in the core from the start.
 - Open questions this does not settle: whether take-up propensities persist or
   are chosen at simulation time (#360), and how the Belgian population-input
   boundary treats `takes_up_*` names (#824). The Axiom concept-coverage

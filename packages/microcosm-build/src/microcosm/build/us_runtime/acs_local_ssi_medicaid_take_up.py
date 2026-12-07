@@ -95,6 +95,7 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
@@ -359,12 +360,7 @@ def _group_sums(
 def _keyed_uniform(key: str, *, seed: int, stream: str) -> float:
     """A seeded blake2b uniform on ``stream`` for one ACS draw key."""
 
-    value = int.from_bytes(
-        hashlib.blake2b(f"{seed}:{stream}:{key}".encode(), digest_size=8).digest(),
-        byteorder="big",
-        signed=False,
-    )
-    return value / float(2**64)
+    return float(stable_identity_uniforms((key,), seed=seed, salt=stream)[0])
 
 
 def _donor_contribution(
@@ -857,9 +853,10 @@ def with_acs_local_ssi_medicaid_take_up(
         medicaid_eligibility=medicaid_eligibility,
     )
 
-    # Engine pre-pass over the ACS households only. ``select`` copied every
-    # table, so the view is this stage's own: its missing take-up cells read
-    # True, as the engine default would, and neither variable reads its flag.
+    # Engine pre-pass over the ACS households only. ``select`` gives the view
+    # its own DataFrame objects, so columns assigned here stay on it: its
+    # missing take-up cells read True, as the engine default would, and
+    # neither variable reads its flag.
     view = frame.select(acs)
     view_person = view.table("person")
     if not np.array_equal(view_person["person_id"].to_numpy(), person_ids):

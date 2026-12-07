@@ -24,6 +24,16 @@ from pathlib import Path
 
 import psutil
 
+# Free memory is read the build's one way (microcosm.build.host_resources),
+# loaded from its file rather than through the microcosm.build package, which
+# would load numpy and pandas into a process that runs beside every stage
+# (tools/load_host_resources.py).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from load_host_resources import load_host_resources  # noqa: E402
+
+del sys.path[0]
+host_resources = load_host_resources()
+
 
 def _tree_size(root: Path) -> int:
     total = 0
@@ -42,7 +52,7 @@ def main() -> int:
     limits = config["limits"]
     out.mkdir(parents=True, exist_ok=False)
 
-    available = psutil.virtual_memory().available
+    available = host_resources.available_memory_bytes()
     free = shutil.disk_usage(out).free
     admitted = (
         available >= limits["available_ram_admission_bytes"]

@@ -14,12 +14,16 @@ the PEP 420 namespace `microcosm.<x>`: `frame`, `fit`, `calibrate`, `build`,
 
 ## Commands
 
-UK build completion exports and stages Orrery graph evidence. Publication uses
-an independent module of the separately installed `microcosm-emitter`, which the
-build starts through `microcosm-emitter-interface`, and a durable queue; see
-[configuration and retry](orrery-publication.md). Staging run files and staged
-dataset bundles go through the same emitter. No new producer secret is required. Keep graph export/publication tests independent
-of the hosted runs app and collector; use synthetic files and fake HTTP.
+UK builds write and stage their graph's Orrery inputs (the compiler schema,
+the execution overlay and linked upstream files); Microcosm makes no Orrery
+document and no build uploads its graph. The staged bundle submits the inputs
+to the collector, which builds the Orrery graph files, through the separately
+installed `microcosm-emitter`, which the build starts through
+`microcosm-emitter-interface`; see [UK graph inputs](orrery-publication.md).
+Staging run files and staged dataset bundles go through the same emitter. No
+new producer secret is required. Keep graph-input and staging tests
+independent of the run viewer and the collector; use synthetic files and
+fake HTTP.
 
 ```bash
 uv sync --all-packages   # set up the whole workspace
@@ -31,27 +35,31 @@ uv run ruff check .      # lint
 ```
 
 Each country keeps its own policyengine-core pin (#1086). The extras that
-install policyengine-us pin the core the certified US default was built with,
-and the extras that install policyengine-uk follow policyengine-uk's own core
-floor. So no environment can hold both engines: uv refuses any sync that asks
-for an extra that installs policyengine-us (`microcosm-build[us]`,
-`microcosm-data[us]` or `microcosm-frame[policyengine]`) together with one that
-installs policyengine-uk, such as `uv sync --all-packages --extra us --extra uk`
+install policyengine-us pin the engine and core the next certified US build is
+built with (policyengine-us 2.145.3 on core 3.36.1), and the extras that install
+policyengine-uk pin core 3.34.10, the core the UK builds run on; without that
+pin uv would lock both sides to the US side's core. No environment can hold both
+engines: uv refuses any sync that asks for an extra that installs
+policyengine-us (`microcosm-build[us]`, `microcosm-data[us]` or
+`microcosm-frame[policyengine]`) together with one that installs
+policyengine-uk, such as `uv sync --all-packages --extra us --extra uk`
 or `uv sync --all-packages --all-extras`. To keep both countries set up, point
 `UV_PROJECT_ENVIRONMENT` at a separate directory outside the checkout for each.
 
 PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 `engine-uk`, `integration-uk`, `wheels`, and `installed-emitter` jobs, plus the
-`select-countries` orchestration job and the `ci` job.
+`select-countries` orchestration job and the `ci` job. The same workflow's
+`engine-uk-after-merge` job runs on pushes to `main` only, after merge.
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
 unless every other job passed, or skipped because `select-countries` succeeded
-and reported `false` for its country. A skipped matrix job reports under its
-unexpanded name, so a ruleset cannot require `engine-us` or `engine-uk` by
-name. The ruleset also names each other check that runs on every pull
-request: `lint`, `wheels`, `select-countries`, `installed-emitter` and both
-`engine-free` legs. When `engine-free`'s matrix changes, change the ruleset
-too, because a leg's check name holds its Python version.
+and reported `false` for its country, or skipped because it runs after merge
+and the run's event (`GITHUB_EVENT_NAME`) is not a push. A skipped matrix job
+reports under its unexpanded name, so a ruleset cannot require `engine-us` or
+`engine-uk` by name. The ruleset also names each other check that runs on
+every pull request: `lint`, `wheels`, `select-countries`, `installed-emitter`
+and both `engine-free` legs. When `engine-free`'s matrix changes, change the
+ruleset too, because a leg's check name holds its Python version.
 
 The workflow runs on a pull request only when it targets `main`. Retargeting a
 pull request to `main` starts no run, because GitHub reports a base change as
@@ -60,7 +68,11 @@ request retargets, push a commit or close and reopen it, then merge once its
 checks pass.
 
 The plan names the jobs the selection may leave out: each job whose test
-groups all need the same country's engine. The lint job runs
+groups all need the same country's engine. It also names the jobs that run
+after merge: each job whose test groups are all marked `after_merge`. Such a
+job's `if` is `github.event_name == 'push'` and it needs no selection; `ci`
+needs it, so a push must run it, and `require-results` passes its skip on any
+other event. The lint job runs
 `tools/ci_test_plan.py verify-workflow`, which parses the workflow with PyYAML
 and refuses:
 
@@ -71,6 +83,7 @@ and refuses:
 - a job the selection may leave out that doesn't need `select-countries`, and
   a job that needs one the selection may leave out, unless both follow the
   same country's selection;
+- a job that needs an after-merge job, unless it runs after merge too;
 - a `ci` job that lacks `if: always()`, omits a job from `needs`, or does
   anything but check out the repository and run `require-results` on its
   `needs` context;
@@ -101,8 +114,8 @@ or country mapping.
 
 Each ordinary behavioral job has a Python 3.13/3.14 matrix and reports the 25
 slowest tests. The engine-free job installs no country extra, always runs every
-engine-free test, installs its locked JavaScript test dependencies, and
-distributes files across two pytest workers with `--dist loadfile`.
+engine-free test, and distributes files across two pytest workers with
+`--dist loadfile`.
 Changed-file selection only controls the more resource-intensive country jobs.
 A documentation-only pull request selects neither country; a US-only or UK-only
 pull request selects that country; shared, mixed, unknown, or empty changed-path
@@ -142,16 +155,13 @@ aggregate-result jobs. Add a test category to `TEST_GROUPS` before its
 executor; do not create a separate selection system, test workflow, or
 single-purpose behavioral test job.
 
-The Orrery parser compatibility assertion lives in
-`packages/microcosm-graph/tests/engine_free/shared/test_graph_orrery.py`. The
-engine-free runner installs the supported public Orrery range and locked Node
-dependency set under `tools/orrery-contract/`; the pytest test generates a
-document through Microcosm's public Python API and requires Orrery's public
-parser to accept it. The recorded-evidence assertion in `test_graph_evidence.py`
-uses the same pinned parser for groups, statuses, activities and artifacts, and
-the one in `test_graph_reconstruction.py` uses it for the reconstruction marker
-of a declaration-only document.
-These CI tests perform no browser rendering.
+Microcosm makes no Orrery document, so no test runs Orrery's parser and the
+engine-free job installs no JavaScript dependencies; the collector validates
+the documents it projects.
+`packages/microcosm-graph/tests/engine_free/shared/test_graph_no_orrery_projection.py`
+checks that the graph package keeps no projection module or export, and
+`packages/microcosm-build/tests/engine_free/uk/test_uk_orrery_inputs.py`
+checks the files a UK build registers and hands to the collector.
 
 Workspace tests use an in-memory emitter client by default
 (`test_support/microcosm_build/emitter.py`), and the shared fixture refuses to
@@ -181,6 +191,9 @@ start the installed command with `start_bundle_emitter()`, as the UK re-stage
 command does (the Hugging Face module only), and send its Hugging Face Hub
 requests through `HF_ENDPOINT` to a loopback stand-in server
 (`test_support/microcosm_build/stand_in_hub.py`), so the job needs no secret.
+Builds switch the emitter's collector submissions on, so the tests' fixture
+sends them to a closed loopback port: nothing reaches a collector, and a
+build's wait for the collector ends at the first failed attempt.
 With Xet turned off, the stand-in takes the dataset through the LFS upload a
 real Hub requires for it, with the single-part `basic` transfer. It does not
 model Xet, which machines with `hf_xet` use, or the multipart transfer a real
@@ -265,6 +278,9 @@ of these directories below its package's `tests/` directory:
   aging, fiscal refresh, release preparation, scoring, or another complete data
   workflow. Every module in this category runs in a fresh pytest process.
 - `engine/uk/`: imports or executes the UK engine.
+- `engine_after_merge/uk/`: imports or executes the UK engine but is too slow for
+  every pull request; runs through the `engine-uk-after-merge` job on pushes to
+  main only, after merge.
 - `integration/uk/`: runs serially through the `integration-uk` job with the
   explicit `--run-integration` option.
 - `installed_emitter/shared/`: starts the separately installed
@@ -346,14 +362,17 @@ validator, the publication commands and the loaders enforce today, and what
 version 1 (ARCH-1, cos d1160) asks of every country's releases. Change it, its
 golden fixtures (`tools/generate_release_contract_fixtures.py`) and the code
 that enforces it in the same pull request. The US national golden freezes the
-manifests that the US fiscal-refresh tool's `_build_manifests` writes when it
-gets only its required arguments and a staging block: an empty `timing`, a null
-`ledger_artifact` and only the four gate entries that the function always
-writes. A real build adds its own timing, its ledger provenance and the
-optional gate blocks its run produces, and the golden freezes none of them. A
-pull request that changes what `_build_manifests` always writes, such as
-`US_RELEASE_GATE_EVIDENCE_FILES` or `US_DOCUMENTED_ABSENT_INPUTS`, or the
-layout that `rewrite_release_dir` gives it, regenerates the fixtures too.
+manifests that the US fiscal-refresh tool's `_build_manifests` writes when the
+generator replaces four of the builder's globals and passes only the required
+arguments and a staging block: an empty `timing`, a null `ledger_artifact` and
+only the four gate entries that the function always writes. A real build adds
+its own timing, its ledger provenance, the optional gate blocks and the other
+optional blocks its run passes (`base_pool` and `post_export_scoring`, for
+example), and the blocks that its gate-evidence files bind, and the golden
+freezes none of them. A pull request that changes what
+`_build_manifests` always writes, such as `US_RELEASE_GATE_EVIDENCE_FILES` or
+`US_DOCUMENTED_ABSENT_INPUTS`, or the layout that `rewrite_release_dir` gives
+it, regenerates the fixtures too.
 
 PR CI never receives external writer credentials or touches restricted
 microdata. Same-repository runs may receive the optional read-only
@@ -362,27 +381,40 @@ no secret. Green PR checks mean the code contracts hold — they do **not**
 certify data artifacts.
 Builds, calibrations, and releases run outside PR CI, need gated Hugging Face
 data and credentials, and cannot run from forks. Release publication is a
-deliberate human step. The UK national, dense and local-area releases and the
-US releases (`microcosm-us-2024-national`, the US default, `-local`,
-`-receipt-donor`, `-evidence` and `-annual`) publish each build into its own folder
+deliberate human step. The UK national and dense releases, each UK local-area
+release that the dataset registry names, the US releases
+(`microcosm-us-2024-national`, the US default, `-local`,
+`-receipt-donor`, `-evidence`, `-annual` and `-local-annual`) and BE's
+releases (`microcosm-be-2025-national` and `microcosm-be-2026-national`)
+publish each build into its own folder
 through the emitter (`microcosm-publish-release-build`, from
 `microcosm.build.release_publication`), which records it in the repository's
 `releases.json`; making a published build current is a separate deliberate
-call to the same command with `--promote`. Each US builder writes its build to
-`releases/<release>/`; the national builder and the ACS package stage also
-print both commands.
+call to the same command with `--promote`, and withdrawing one is
+`microcosm-withdraw-release-build <repository> <release> <build>`, which sets
+its `withdrawn` flag through the same release writer. Each US builder writes its build to
+`releases/<release>/`, except the national builder, whose build has no tier:
+it builds into `<out>/build/` and stops at `<out>/build_record.json`, printing
+the commands that certify the build. `tools/certify_us_national_build.py`
+chooses the tier (certified, or `--evidence-release`), runs the release's
+post-export checks, places the build in that tier's release directory, writes
+the manifests and prints both commands (microcosm#1585 item 11). The ACS
+package stage prints both commands itself.
+A spec country's transport build (BE's releases) goes through
+`tools/assemble_spec_release_dir.py`, which reads the build's `--out` folder,
+writes the release directory with the files the country's release contract
+lists and prints both commands (microcosm#1800).
 `tools/preflight_us_release_gates.py` runs the US national release checks that
 need no calibration on the base before a build, and again with the finished
 build's `--release-manifest`. The emitter changes
-no current build while any `latest*.json` pointer file exists; the UK and US
-repositories' switches to `releases.json` deleted them. The tagged publisher
-(`tools/publish_release.sh` → `microcosm-publish-release`) refuses every one of
-these releases and any repository that has `releases.json`, so no UK or US
-release publishes with tags. The UK repository's switch moved the June 2023 UK
-build into release `populace-uk-2023`, which takes no new builds, and
-`populace-uk-<year>-<tier>-k<N>` releases have no publication path there. This
-holds for the US from its repository's switch commit; Microcosm's US change
-(microcosm#1570) merges straight after it. Tests hand release changes to the
+no current build while any `latest*.json` pointer file exists; each
+repository's switch to `releases.json` deleted them, and Microcosm neither
+reads nor writes them. No release publishes with tags: the tagged publisher
+(`microcosm-publish-release`) has been removed, and
+`microcosm-publish-release-build` takes only the releases that
+`publishes_to_build_folder` names. The UK repository's switch moved the June
+2023 UK build into release `populace-uk-2023`, which takes no new builds, and
+`populace-uk-<year>-<tier>-k<N>` releases have no publication path. Tests hand release changes to the
 in-memory client (`client.release_requests`), which applies them to
 `hub_files` with the interface's shared `releases.json` checks. See README
 "Releasing & alerts". Before launching a US
@@ -392,14 +424,25 @@ grades every waiver register on the staged frame before the solve; see README
 "Dry-running the release's registers". Publication also refuses a
 release whose build recorded staging telemetry that never reached its repo
 (`--allow-missing-staging` overrides); a build that declared `--no-staging`
-publishes without the flag. A UK national cut runs end to end with
-`tools/run_uk_cut.py` ([uk-cut-anyone.md](uk-cut-anyone.md)): inputs fetched
-by pin, a signing key registered in `microcosm.data.gate_signing_keys`, and
-an inspection-only `--publish`. Never publish or promote artifacts as a side
-effect of another task. A UK rowwise run's **staged** bundle
+publishes without the flag. `tools/run_uk_cut.py`
+([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
+order from one checkout, each skipped once its outputs exist and verify. It
+fetches each input by its pin; the three conditioned atomic-area supports
+come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
+`sources.yaml` pins. Its `dense-spine` command builds only the dense line's
+15-clone spine, with its memory profile, and prints the upload that hands the
+spine to a dense build elsewhere.
+It hands the signing key, which must be registered in
+`microcosm.data.gate_signing_keys`, only to the steps that sign or verify, and
+its `--publish` publishes the build through the emitter
+(`microcosm-publish-release-build`) without making it current. It does not
+complete a cut today: the national step refuses until the degenerate-surface
+register's `household.atomic_area_basis` exclusion applies on the national
+line. Never publish or promote artifacts as a side effect of another task. A
+UK rowwise run's **staged** bundle
 (`staged/<run_id>/` in the private repository, written by the build itself)
-is inspection evidence, not a release: it never moves `releases/` or
-`latest.json` and is not loadable through the certified loader. The build's
+is inspection evidence, not a release: it never changes `releases/` or
+`releases.json` and is not loadable through the certified loader. The build's
 default is to upload that bundle (hundreds of megabytes of licensed microdata)
 to the private repository; when you run `microcosm-build-uk`
 (`tools/build_uk_full.py`, or its stub `tools/build_uk_rowwise_candidate.py`)
@@ -410,12 +453,28 @@ The versioned Route A driver is `tools/route_a/route_a.sh`; see its
 [runbook](../tools/route_a/README.md) for configuration, preserved admission
 and release gates, and the Modal-base hand-off. Its release stage enables
 staging telemetry by default, obtains the HF credential only in a runtime
-wrapper, and accepts `ROUTE_A_STAGING=0` as the opt-out. It looks for the
-build in `releases/microcosm-us-2024-national/`, runs only
+wrapper, and accepts `ROUTE_A_STAGING=0` as the opt-out. It certifies the
+build at the tier `ROUTE_A_CERTIFY_TIER` chooses and looks for it in that
+tier's `releases/<release>/`, runs only
 `microcosm-publish-release-build --preflight-only`, which checks the build
 offline, and leaves publication to Max.
+`route_a.sh --sample` builds no base: it draws a household sample of the base
+H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
+on it with `--sample-receipt`, without staging and with every stage stopped
+above 28 GiB of memory, then stops at the build record with
+`ROUTE_A_SAMPLED.json`. The build's ID begins `populace-us-2024-sample-`, as
+the release requires of a sample build. Certification refuses such a build.
+To check that a change leaves the 5% national run's outputs byte-identical,
+run `tools/run_us_before_after.py run` at the commits before and after it:
+it runs both on one sample with one thread count and compares their builds
+with `tools/compare_us_sample_builds.py`. Running it starts two data builds,
+so it needs the operator's go-ahead; see the runbook's "Comparing two
+commits".
 
-The US fiscal-refresh builder scores its written H5 in household batches.
+The US fiscal-refresh builder scores its written H5 in household batches,
+with the reform passes in the shared worker pool unless
+`MICROCOSM_POST_EXPORT_WORKERS=serial`
+(see [the release build rule](us-release-build-rule.md#post-export-scoring)).
 Alongside its out-of-sample reports, it writes
 `us_ssi_social_security_holdout.json`: the household-weighted share of SSI
 recipients also receiving Social Security at ages 18–64 and 65+, compared with
@@ -433,13 +492,14 @@ base premium is defined for every eligible person. Part D is
 `income_adjusted_part_d_premium_surcharge`, which policyengine-us charges every
 Medicare enrollee above the thresholds until PolicyEngine/policyengine-us#10115
 gates it on Part D enrollment. IRMAA rests on income from two years before
-the period. The locked policyengine-us 2.2.1 reads that year's inputs, and a
-single-year release H5 has none, so a 2024 release on that engine reports
-`status: no_payers` (the batched scorer gives exactly that on the certified
-`populace-us-2024-spm-20260915` file) until the engine includes
-PolicyEngine/policyengine-us#10106. A Part with no weighted payer never reports
-a Trustees comparison. It is held out the same way: no calibration row, no
-release refusal.
+the period. policyengine-us 2.2.1 read that year's inputs, and a single-year
+release H5 has none, so a 2024 release on that engine reported
+`status: no_payers` (the batched scorer gave exactly that on the certified
+`populace-us-2024-spm-20260915` file). The locked policyengine-us 2.145.3
+includes PolicyEngine/policyengine-us#10106, which falls back to the earliest
+input year, so the holdout now reports payers. A Part with no weighted payer
+never reports a Trustees comparison. It is held out the same way: no
+calibration row, no release refusal.
 It also writes `us_population_structure_holdout.json` from the written H5
 alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
@@ -454,12 +514,29 @@ Before a release rerun, run the small-H5 guard sweep described in
 [the release build rule](us-release-build-rule.md#post-export-scoring).
 That fixture check is separate from full-export timing and release
 certification.
-To check the post-export stages on a written export without a full rerun,
+A US national build stops before its post-export checks; certify it with
+`tools/certify_us_national_build.py <out>` only when it is to be published
+(the release build rule's
+[Build, then certify](us-release-build-rule.md#build-then-certify)). A build
+has no tier: certification chooses it, and `--evidence-release` with an owner
+for every failure certifies a build whose release gates failed. It may run at
+a later commit than the build's only when that commit changes nothing but
+tests and their helpers (the root `conftest.py` included), docs (`docs/`,
+`LICENSE`, and Markdown or reStructuredText outside the packages' sources),
+changelog fragments and the standing evidence owners register
+(`us_runtime/data/evidence_failure_owners.json`). To check
+the post-export stages on a written export without certifying it,
 subsample it and probe it as
 [the release build rule](us-release-build-rule.md#probing-an-export-on-a-household-subsample)
 describes (`tools/sample_us_export_households.py`,
 `tools/probe_us_post_export.py`). The probe's verdicts are diagnostics, not
-certification. Its sampler tests must stay off `microcosm.build.us_runtime`:
+certification. To run the release on a 5% sample of a base H5 instead, sample
+the base with `tools/sample_us_base_households.py`
+([Sampling a base H5](us-release-build-rule.md#sampling-a-base-h5-for-the-5-national-run))
+and run the release with `--sample-receipt`
+([Running the release on a base sample](us-release-build-rule.md#running-the-release-on-a-base-sample)).
+No tier certifies such a build.
+Both samplers' tests must stay off `microcosm.build.us_runtime`:
 importing that package builds the policyengine-us tax-benefit system wherever
 the engine is installed.
 
@@ -532,6 +609,17 @@ worked-last-year inputs on every final person row and binds that verdict to
 the H5 hash. ACS staging checks its preserved ASEC donor before acquisition;
 historical donors and staging files missing these inputs must be rebuilt
 through the exact ASEC restoration/fiscal carry and native ACS mapping.
+The one reviewed exception is the County Files proof of concept
+(microcosm#922): `tools/patch_us_acs_donor_columns.py` writes a patched copy of
+766b7c7's donor, with the three work columns restored from the pinned ASEC
+person files by source year and `PERIDNUM`, and a receipt (and, when asked, a
+build-folder release manifest for the copy, for `--donor-release-manifest`),
+and the staging builder's
+`--allow-default-donor-column COLUMN=REASON` accepts named all-default donor
+columns and records each one in the staging summary. Neither changes a
+default. Both are temporary for the County Files proof of concept
+(microcosm#1647; removal tracked in microcosm#1661): do not use them for the
+final County Files build, whose donor is a new national build.
 US household ladders carry both `county_fips` (2020 counties for the locked
 policyengine-us rules) and `county_fips_2023` (3,144 county-equivalents for
 calibration, including Connecticut's nine planning regions). The latter is
@@ -572,14 +660,21 @@ The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
-`--geographies state,cd,county --soi-mode state_county`, a county-inclusive
-Ledger feed, and matching county boundaries. Full runs require all 3,144
+`--geographies state,cd,county --soi-mode state_county`, the separately
+pinned county facts (`--county-facts` and `--county-facts-sha256`;
+`us/chronicle_county_facts.json`, microcosm#922) beside the main feed, and
+matching county boundaries. County materialize runs are local: the Modal stage
+runner cannot pass `--county-facts`. Full runs require all 3,144
 county-equivalents and write `county_reliability.json`; the base year is 2024.
 County solves use a run-level loss cap of 10 and a per-record weight cap of 5,
 configurable with `--county-target-loss-cap` and `--county-max-weight-ratio`
 (the pilot also tested 20). Later calibration stages resolve this profile from
 the checkpoint's recorded county surface. Ordinary runs retain their historical
 solver settings. County grades use source-household ESS; row ESS is diagnostic.
+Each delivered County Files year also gets a household measures sidecar
+(`tools/us_household_measures.py`) and a schema manifest
+(`tools/us_release_schema_manifest.py`); see
+[the County Files schema note](us-county-files-schema.md).
 
 The independent US annual static-aging candidate builder lives in
 `microcosm.build.us_annual_static_aging`; it consumes a pinned published parent
@@ -587,12 +682,14 @@ and writes local annual H5 files without running the base graph or publishing.
 See [the annual candidate guide](us-annual-static-aging.md). Its completion
 manifest is build evidence, not release certification.
 Optional annual release metadata invokes additional artifact, identity, and
-acceptance checks alongside the normal release checks. Annual builds pin every file
-to one `<base_release>-annual-<YYYYMMDDTHHMMSSZ>-<hex8>` tag, and a build folder
-pins no revision, so an annual build has no publication path in the US
-repository since its switch to `releases.json`: the tagged publisher refuses
-that repository. Qualify source-enrichment bases before adding annual metadata,
-in the candidate guide's qualification order.
+acceptance checks alongside the normal release checks. An annual build of the
+tagged layout pins every file to one
+`<base_release>-annual-<YYYYMMDDTHHMMSSZ>-<hex8>` tag, so it has no publication
+path: a build folder pins no revision, and the tagged publisher, which took
+such builds, has been removed. A new annual build is a build of
+`microcosm-us-2024-annual` in its own folder, pins no revision and publishes
+with `microcosm-publish-release-build`. Qualify source-enrichment bases before
+adding annual metadata, in the candidate guide's qualification order.
 
 ## Concept schema and engine mappings
 
@@ -661,7 +758,10 @@ The transport build driver (`tools/build_transport.py`, a shim over
 `microcosm.build.transport.cli`) composes a country's graph from its
 `transport_graph.json` spec resource and runs it locally: every file it
 writes, including its `.graph-store`, lies under `--out`, and it has no
-upload or staging path. Before it opens the store it refuses any link in an
+upload or staging path. Its `build-status.json` records the Microcosm
+commit, whether a tracked file differed from it, the Python and package
+versions and the digest of each JSON spec resource the build ran on, which the
+release step reads. Before it opens the store it refuses any link in an
 existing store tree (the root, `objects`, `tmp` or a shard), because the
 store creates those directories by following links; it does not guard
 against links planted while a build is running. Activation checks run before

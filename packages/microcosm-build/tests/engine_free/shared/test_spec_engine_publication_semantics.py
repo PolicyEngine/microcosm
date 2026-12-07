@@ -76,17 +76,18 @@ def test_publication_projections_survive_resolved_normalization(
     publication: dict[str, object],
     spine: dict[str, object],
 ) -> None:
+    authored_publication = build_publication()
     assert project_publication_legacy_release(publication) == (
-        project_publication_legacy_release(build_publication())
+        project_publication_legacy_release(authored_publication)
     )
-    assert project_spine_legacy_sampling(
-        spine, publication=publication
-    ) == project_spine_legacy_sampling(build_spine(), publication=build_publication())
-    assert isinstance(
-        project_spine_legacy_sampling(spine, publication=publication)["fraction"][
-            "default"
-        ],
-        float,
+    sampling = project_spine_legacy_sampling(spine, publication=publication)
+    assert sampling == project_spine_legacy_sampling(
+        build_spine(), publication=authored_publication
+    )
+    fraction = sampling["fraction"]
+    assert isinstance(fraction["default"], float)
+    assert [(row["fraction"], row["token"]) for row in fraction["rungs"]] == list(
+        _STACKED_SAMPLE_RUNG_TOKENS.items()
     )
 
 

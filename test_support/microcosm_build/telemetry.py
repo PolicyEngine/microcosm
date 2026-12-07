@@ -21,24 +21,14 @@ cover both.
 from __future__ import annotations
 
 import sys
-import uuid
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
-from typing import Any
-
-from microcosm_emitter_interface.orrery import (
-    PublicationFileRole,
-    PublicationInventory,
-    PublicationReceipt,
-)
+from typing import TYPE_CHECKING, Any
 
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter, TelemetryRun
-from test_support.microcosm_build.emitter import (
-    FakeEmitterClient,
-)
-from test_support.microcosm_build.emitter import (
-    fake_publication_inventory as _measured_inventory,
-)
+from test_support.microcosm_build.emitter import FakeEmitterClient
+
+if TYPE_CHECKING:
+    from microcosm.build.stage_resource_use import StageResourceRecorder
 
 BUILD_COMPLETED_MESSAGE = "Microcosm build completed."
 BUILD_BLOCKED_MESSAGE = "Validation checks refused the candidate at {phase}."
@@ -58,28 +48,6 @@ _TRANSITION_STATUSES = {
 #: and stopping a build that must send telemetry) puts it back with
 #: ``monkeypatch.setattr(LocalTelemetryEmitter, "start", classmethod(ADAPTER_START))``.
 ADAPTER_START = LocalTelemetryEmitter.start.__func__
-
-
-def fake_publication_inventory(
-    directory: Path, roles: Mapping[str, PublicationFileRole]
-) -> PublicationInventory:
-    """Measure only synthetic test files without starting an emitter."""
-    return _measured_inventory(directory, roles, uuid.uuid4().hex)
-
-
-def fake_publish_graph(
-    directory: Path,
-    inventory: PublicationInventory,
-    *,
-    wait_seconds: float = 30.0,
-) -> PublicationReceipt:
-    """Return an in-memory receipt without persistence, credentials or HTTP."""
-    return {
-        "version": 1,
-        "publication_id": inventory["publication_id"],
-        "status": "pending",
-        "error_code": None,
-    }
 
 
 class _Lifecycle:
@@ -272,12 +240,14 @@ class FakeTelemetryEmitter(LocalTelemetryEmitter):
         *,
         close_service_on_finish: bool = True,
         client: FakeEmitterClient | None = None,
+        stage_resources: StageResourceRecorder | None = None,
     ) -> None:
         super().__init__(
             run=run,
             client=client if client is not None else client_factory(),
             close_service_on_finish=close_service_on_finish,
         )
+        self.stage_resources = stage_resources
 
     @property
     def events(self) -> list[dict[str, Any]]:

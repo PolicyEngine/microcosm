@@ -31,7 +31,11 @@ database or network request:
   ``hub_files`` as the emitter's release writer documents it: the build
   folder and ``releases.json`` in one commit, after the interface's shared
   checks, or a ``refused`` receipt naming the first broken rule.
-  ``release_receipts`` scripts the answers instead.
+  ``release_receipts`` scripts the answers instead;
+- ``collector_submission_receipt`` answers ``None``, as an emitter does
+  whose collector submissions are off, unless ``collector_receipts`` scripts
+  the answers for every hand-over (each ask takes the next one; the last one
+  repeats; ``None`` stands for an emitter that does not answer).
 
 The emitter's own tests cover the process, its queues and the Hub.
 """
@@ -96,8 +100,6 @@ from microcosm_emitter_interface.telemetry import (
 )
 
 ALL_MODULES = frozenset({"telemetry", "orrery", "huggingface"})
-LATEST_POINTER_PATH = "latest_staging.json"
-RUNS_INDEX_PATH = "runs.json"
 #: The emitter copies a bundle's smallest files, each of at most 32 MiB and
 #: together at most 64 MiB, before it answers the hand-over.
 MAX_COPIED_FILE_BYTES = 32 * 1024 * 1024
@@ -178,7 +180,7 @@ class FakeEmitterClient:
     as the interface does after a timeout.
     """
 
-    emitter_version = "0.14.0"
+    emitter_version = "0.17.0"
 
     def __init__(
         self,
@@ -194,6 +196,7 @@ class FakeEmitterClient:
         deliver: bool = True,
         answer_receipts: bool = True,
         release_receipts: Sequence[Mapping[str, Any]] | None = None,
+        collector_receipts: Sequence[Mapping[str, Any] | None] | None = None,
     ) -> None:
         self._modules = frozenset(modules)
         self.accept_run_files = accept_run_files
@@ -229,6 +232,8 @@ class FakeEmitterClient:
         self.hub_files = hub_files if hub_files is not None else {}
         #: Override for ``read_back_run_files``, when a test needs one.
         self.read_back_answer: ReadBackResult | None = None
+        #: The ``wait_seconds`` of each ``read_back_run_files`` call, in order.
+        self.read_back_waits: list[float] = []
         #: Scripted release receipts: the change's answer, then each receipt
         #: asked for (the last one repeats).
         self.release_receipts = (
@@ -237,6 +242,13 @@ class FakeEmitterClient:
         #: Each release change handed over, and its latest receipt by ID.
         self.release_requests: list[ReleaseChange] = []
         self._release_answers: dict[str, list[dict[str, Any]]] = {}
+        #: Scripted collector receipts, each hand-over's in turn (the last one
+        #: repeats), and the hand-over ID of every collector receipt asked for.
+        self.collector_receipts = (
+            None if collector_receipts is None else list(collector_receipts)
+        )
+        self.collector_receipt_requests: list[str] = []
+        self._collector_answers: dict[str, list[dict[str, Any]]] = {}
         self._committed: dict[tuple[str, str], tuple[str, str]] = {}
         self._deliveries: dict[tuple[str, str], dict[str, Any]] = {}
         self.telemetry = TelemetryRecorder(self)
@@ -298,14 +310,16 @@ class FakeEmitterClient:
     def stage_run_files(self, request: StageRunFiles) -> RunFilesReceipt:
         self.calls.append("stage_run_files")
         self.run_file_requests.append(request)
+        # Version 2 runs are found by their folders: Microcosm hands over no
+        # pointer file and no runs index entry.
+        assert request.latest_pointer is None, "a staging pointer file was handed over"
+        assert request.run_index_entry is None, "a runs index entry was handed over"
         if "huggingface" not in self.modules or not self.accept_run_files:
             return unavailable_run_files_receipt(request.repository, request.run_id)
         targets = [
             (f"{request.prefix}/{request.run_id}/{item.relative_path}", item.local_path)
             for item in request.files
         ]
-        if request.latest_pointer is not None:
-            targets.append((LATEST_POINTER_PATH, request.latest_pointer))
         for path_in_repo, local_path in targets:
             content = Path(local_path).read_bytes()
             self.hub_files[(request.repository, path_in_repo)] = content
@@ -314,9 +328,6 @@ class FakeEmitterClient:
                 hashlib.sha256(content).hexdigest(),
             )
         committed = len(targets)
-        if request.run_index_entry is not None:
-            self._merge_runs_index(request.repository, dict(request.run_index_entry))
-            committed += 1
         delivery = self._delivery(request.repository, request.run_id)
         if committed:
             delivery["files_attempted"] += committed
@@ -328,22 +339,6 @@ class FakeEmitterClient:
             ).hexdigest()
         return self._receipt(request.repository, request.run_id)
 
-    def _merge_runs_index(self, repository: str, entry: dict[str, Any]) -> None:
-        existing = self.hub_files.get((repository, RUNS_INDEX_PATH))
-        runs = [] if existing is None else json.loads(existing).get("runs", [])
-        runs = [run for run in runs if run.get("run_id") != entry["run_id"]]
-        runs.append(entry)
-        runs.sort(
-            key=lambda run: str(
-                run.get("updated_at") or run.get("started_at") or run.get("run_id")
-            ),
-            reverse=True,
-        )
-        self.hub_files[(repository, RUNS_INDEX_PATH)] = json.dumps(
-            {"schema_version": 1, "updated_at": entry.get("updated_at"), "runs": runs},
-            indent=1,
-        ).encode()
-
     def run_files_receipt(self, repository: str, run_id: str) -> RunFilesReceipt:
         self.calls.append("run_files_receipt")
         if "huggingface" not in self.modules:
@@ -354,6 +349,7 @@ class FakeEmitterClient:
         self, repository: str, run_id: str, *, wait_seconds: float = 30.0
     ) -> ReadBackResult:
         self.calls.append("read_back_run_files")
+        self.read_back_waits.append(wait_seconds)
         if "huggingface" not in self.modules:
             return unavailable_read_back()
         if self.read_back_answer is not None:
@@ -756,6 +752,33 @@ class FakeEmitterClient:
         self.hub_files[(repository, RELEASES_RECORD_PATH)] = after.serialize()
         commit = hashlib.sha1(str(len(self.release_requests)).encode()).hexdigest()
         return {"commit": commit, "current": after.releases[request.release].current}
+
+    # Collector submissions -----------------------------------------------------
+
+    def collector_submission_receipt(self, handover_id: str) -> dict[str, Any] | None:
+        self.calls.append("collector_submission_receipt")
+        self.collector_receipt_requests.append(handover_id)
+        if "huggingface" not in self.modules or self.collector_receipts is None:
+            return None
+        answers = self._collector_answers.setdefault(
+            handover_id,
+            [
+                None
+                if receipt is None
+                else {
+                    "handover_id": handover_id,
+                    "destination": "collector",
+                    "status": "pending",
+                    "error_code": None,
+                    "attempts": 0,
+                    "submissions": [],
+                    **dict(receipt),
+                }
+                for receipt in self.collector_receipts
+            ],
+        )
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        return None if answer is None else dict(answer)
 
     def close(self) -> None:
         self.calls.append("close")

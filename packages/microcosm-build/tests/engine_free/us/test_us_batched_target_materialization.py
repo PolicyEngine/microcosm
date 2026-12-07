@@ -325,7 +325,7 @@ def test_batched_base_simulation_refuses_an_aggregate_first_reached_in_last_batc
 
 
 @pytest.mark.parametrize("branch_depth", [1, 2])
-@pytest.mark.parametrize("clone_branches", [False, True])
+@pytest.mark.parametrize("clone_branches", [False, True, "rebind"])
 def test_batched_base_simulation_reads_aggregates_held_by_live_branches(
     monkeypatch, branch_depth, clone_branches
 ) -> None:
@@ -344,7 +344,7 @@ def test_batched_base_simulation_reads_aggregates_held_by_live_branches(
         )
 
 
-@pytest.mark.parametrize("clone_branches", [False, True])
+@pytest.mark.parametrize("clone_branches", [False, True, "rebind"])
 def test_batched_base_simulation_reads_aggregates_held_by_deleted_branches(
     monkeypatch, clone_branches
 ) -> None:
@@ -386,9 +386,49 @@ def test_batched_base_simulation_refuses_a_stored_aggregate_input(
     assert all(simulation.dataset is None for simulation in ledger.simulations)
 
 
-@pytest.mark.parametrize("aggregate_in_baseline", [False, True])
+@pytest.mark.parametrize("clone_branches", [True, "rebind"])
+def test_branch_hook_retains_branches_under_both_core_clone_behaviours(
+    clone_branches,
+) -> None:
+    """Core 3.32's clone copies the parent's bound get_branch wrapper; core
+    3.36's binds it to the copy (microcosm#1676). Either way every branch is
+    retained, each branch's own branches are too, and the originals return."""
+
+    builder = _load_builder_module()
+    simulation = _FakeHolders()
+    simulation.clone_branches = clone_branches
+    with builder.record_engine_branches(simulation):
+        child = simulation.get_branch("child")
+        grandchild = child.get_branch("grandchild")
+        retained = simulation._target_materialization_branches
+        assert [id(item) for item in retained] == [
+            id(simulation),
+            id(child),
+            id(grandchild),
+        ]
+        assert child.get_branch.__self__ is child
+    assert "get_branch" not in vars(simulation)
+    assert "get_branch" not in vars(child)
+    assert "_target_materialization_branches" not in vars(simulation)
+
+
+def test_branch_hook_refuses_a_simulation_copied_outside_get_branch() -> None:
+    """A copy made outside get_branch carries the wrapper, bound to the copy
+    as core 3.36's clone binds it, but was never recorded: its get_branch
+    refuses rather than make a branch nothing retains."""
+
+    builder = _load_builder_module()
+    simulation = _FakeHolders()
+    with builder.record_engine_branches(simulation):
+        stray = _rebinding_copy(simulation)
+        with pytest.raises(RuntimeError, match=r"was not recorded"):
+            stray.get_branch("branch")
+    assert "get_branch" not in vars(simulation)
+
+
+@pytest.mark.parametrize("clone_branches", [True, "rebind"])
 def test_batched_reform_simulation_refuses_population_aggregates(
-    monkeypatch, aggregate_in_baseline
+    monkeypatch, clone_branches
 ) -> None:
     builder = _load_builder_module()
     ledger = _install_fake_engine(
@@ -396,13 +436,20 @@ def test_batched_reform_simulation_refuses_population_aggregates(
         monkeypatch,
         reform_specs=_REFORMS,
         aggregate_reads={"income_tax": ("medicaid_slcsp_state_denominator",)},
-        aggregate_branch="baseline/temporary",
+        aggregate_branch="temporary_parent/temporary_child",
         aggregate_delete_branch=True,
         aggregate_reform_only=True,
-        aggregate_in_baseline=aggregate_in_baseline,
-        clone_branches=True,
+        clone_branches=clone_branches,
     )
-    with pytest.raises(ValueError, match=r"computed medicaid_slcsp_state_denominator@"):
+    # The Medicaid denominator is also a baseline-branch reader; this matches
+    # the population-aggregate refusal's own message, which comes first.
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"is not batch-invariant: the engine for household batch \d+/\d+ "
+            r"computed medicaid_slcsp_state_denominator@"
+        ),
+    ):
         builder._materialize_target_frame(
             _nested_frame(), _TARGETS, maximum_microsim_batch_size=2
         )
@@ -411,11 +458,121 @@ def test_batched_reform_simulation_refuses_population_aggregates(
     assert all(simulation.dataset is None for simulation in ledger.simulations)
 
 
+@pytest.mark.parametrize("batch_size", [None, 2])
+def test_jct_reform_engines_get_the_family_system_alone(
+    monkeypatch, batch_size
+) -> None:
+    """Each JCT batch engine gets the family's reform system and no ``reform=``.
+
+    Given both, policyengine-us 2.2.1 clones the supplied system for every
+    batch and adds a ``baseline`` branch. The family system's
+    behavioral-response parameters are compared once, before its first
+    engine, with the engine's shared baseline system."""
+
+    builder = _load_builder_module()
+    _, _, _, ledger = _materialize(builder, monkeypatch, _nested_frame(), batch_size)
+
+    family_system = ledger.reform_systems[1]
+    assert family_system.reform == "mock_credit"
+    reform_constructions = [
+        entry for entry in ledger.constructions if entry["reform"] is not None
+    ]
+    assert len(reform_constructions) == (1 if batch_size is None else 3)
+    for entry in reform_constructions:
+        assert entry["reform_argument"] is None
+        assert entry["tax_benefit_system"] is family_system
+    assert not any(entry["baseline_branch"] for entry in ledger.constructions)
+    assert ledger.behavioral_response_checks == [
+        (family_system, ledger.shared_baseline_system, builder.PERIOD)
+    ]
+
+
+@pytest.mark.parametrize("batch_size", [None, 2])
+@pytest.mark.parametrize(
+    ("branch", "delete_branch"),
+    [
+        pytest.param(None, False, id="root-engine"),
+        pytest.param("temporary_parent/temporary_child", True, id="deleted-branch"),
+    ],
+)
+def test_jct_reform_batches_refuse_baseline_branch_readers(
+    monkeypatch, batch_size, branch, delete_branch
+) -> None:
+    """A JCT batch engine refuses a formula that reads the ``baseline`` branch.
+
+    It carries none, at every batch count, so the refusal does not depend on
+    the population-aggregate refusal being on, and it reads branches a formula
+    created and deleted again. The first reform engine refuses, and every
+    engine is released."""
+
+    builder = _load_builder_module()
+    for reader in builder.POST_EXPORT_BASELINE_BRANCH_READERS:
+        ledger = _install_fake_engine(
+            builder,
+            monkeypatch,
+            reform_specs=_REFORMS,
+            aggregate_reads={"income_tax": (reader,)},
+            aggregate_branch=branch,
+            aggregate_delete_branch=delete_branch,
+            aggregate_reform_only=True,
+        )
+        with pytest.raises(
+            ValueError, match=rf"computed {reader}@{builder.PERIOD}"
+        ) as raised:
+            builder._materialize_target_frame(
+                _nested_frame(), _TARGETS, maximum_microsim_batch_size=batch_size
+            )
+        if (
+            batch_size is None
+            or reader not in builder.US_POPULATION_AGGREGATE_VARIABLES
+        ):
+            # Otherwise the population-aggregate refusal names it first.
+            assert "jct_mock_credit" in str(raised.value), reader
+            assert "baseline branch" in str(raised.value), reader
+        reform_engines = [
+            simulation for simulation in ledger.simulations if simulation.reform
+        ]
+        assert len(reform_engines) == 1, reader
+        assert all(simulation.dataset is None for simulation in ledger.simulations), (
+            reader
+        )
+
+
+def test_jct_reform_refuses_moved_behavioral_responses_before_its_engines(
+    monkeypatch,
+) -> None:
+    """A JCT reform system that sets a behavioral-response parameter off
+    baseline is refused before any of its batch engines is built: those
+    engines carry no ``baseline`` branch, so policyengine-us would score the
+    response as zero."""
+
+    builder = _load_builder_module()
+    moved = "gov.simulation.labor_supply_responses.elasticities.income"
+    ledger = _install_fake_engine(
+        builder,
+        monkeypatch,
+        reform_specs=_REFORMS,
+        moved_behavioral_response_parameters=(moved,),
+    )
+    with pytest.raises(
+        ValueError,
+        match=rf"jct_mock_credit.* off baseline at {builder.PERIOD}: {re.escape(moved)}\.",
+    ):
+        builder._materialize_target_frame(
+            _nested_frame(), _TARGETS, maximum_microsim_batch_size=2
+        )
+    assert [entry for entry in ledger.constructions if entry["reform"]] == []
+    assert ledger.behavioral_response_checks == [
+        (ledger.reform_systems[1], ledger.shared_baseline_system, builder.PERIOD)
+    ]
+    assert all(simulation.dataset is None for simulation in ledger.simulations)
+
+
 @pytest.mark.parametrize(
     ("target", "wrap", "message"),
     [
         (
-            "_select_households_by_position",
+            "select_households_by_position",
             # Each batch is handed the next batch's households.
             lambda real: lambda frame, positions: real(frame, positions + 1),
             "does not carry exactly its households in pool order",
@@ -582,6 +739,10 @@ def test_refusal_reads_a_value_held_only_on_baseline() -> None:
     with pytest.raises(
         ValueError, match=r"computed medicaid_slcsp_state_denominator@2024"
     ):
-        builder._refuse_batch_population_aggregates(
-            root, batch=1, batches=3, n_households=6
+        builder.refuse_batch_population_aggregates(
+            root,
+            batch=1,
+            batches=3,
+            work=builder.TARGET_MATERIALIZATION_PASS,
+            remedy=builder.TARGET_POPULATION_AGGREGATE_REMEDY,
         )

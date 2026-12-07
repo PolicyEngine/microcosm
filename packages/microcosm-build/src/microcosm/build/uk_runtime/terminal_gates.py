@@ -64,6 +64,7 @@ __all__ = [
     "uk_export_candidate_columns",
     "uk_export_surface_gate",
     "uk_input_mass_parity_gate",
+    "uk_named_target_fit_gate",
     "uk_target_fit_gate",
     "uk_target_surface_gate",
     "uk_weight_ess_gate",
@@ -219,6 +220,32 @@ UK_ALLOWED_EXTRA_EXPORT_COLUMNS: tuple[str, ...] = (
     # carer cares for a severely disabled person, policyengine-uk's input
     # (2.177.3, pe-uk#2860), which frs_disability writes from the FRS care tab.
     "person.cares_for_severely_disabled_person",
+    # microcosm#1095: Universal Credit's new-claimant health element draw,
+    # policyengine-uk's stored input (2.179.0, pe-uk#2877), which the
+    # uc_new_claimant_draw stage orders by claim recency.
+    "benunit.uc_new_claimant_health_element_draw",
+    # B1 of microcosm#1710: whether a Universal Credit award includes the
+    # housing costs element, policyengine-uk's input (2.180.0, pe-uk#2951),
+    # which the uc_housing_costs_claim stage sets from DWP's award statement.
+    "benunit.would_claim_uc_housing_costs_element",
+    # microcosm#1095 (PolicyEngine/microcosm#1687): the UK totals of the
+    # components of policyengine-uk's two share keys (2.178.0,
+    # pe-uk#2901), which the release boundary writes at the file's weights
+    # (national_frame.uk_household_totals).
+    "household.uk_total_corporate_wealth",
+    "household.uk_total_private_pension_wealth",
+    "household.uk_total_food_and_non_alcoholic_beverages_consumption",
+    "household.uk_total_alcohol_and_tobacco_consumption",
+    "household.uk_total_clothing_and_footwear_consumption",
+    "household.uk_total_housing_water_and_electricity_consumption",
+    "household.uk_total_household_furnishings_consumption",
+    "household.uk_total_health_consumption",
+    "household.uk_total_transport_consumption",
+    "household.uk_total_communication_consumption",
+    "household.uk_total_recreation_consumption",
+    "household.uk_total_education_consumption",
+    "household.uk_total_restaurants_and_hotels_consumption",
+    "household.uk_total_miscellaneous_consumption",
 )
 
 UK_KNOWN_MISSING_REFERENCE_EXPORT_COLUMNS: tuple[str, ...] = (
@@ -1013,6 +1040,84 @@ def uk_target_fit_gate(
             "expired_exclusions": expired,
             "premature_exclusions": premature,
             "exclusions_evaluated_on": evaluated_on.isoformat(),
+        },
+    )
+
+
+def uk_named_target_fit_gate(
+    target_relative_errors: Mapping[str, float],
+    *,
+    targets: Sequence[str],
+    max_abs_relative_error: float,
+) -> GateResult:
+    """Fail a UK build whose named calibration targets miss their figures.
+
+    ``targets`` names calibration targets by their register name
+    (``dwp.uc.households``). Every calibration row of a named target, the
+    ``<name>@<period>`` key in ``target_relative_errors``, must be within
+    ``max_abs_relative_error`` of the figure the build calibrates to, and a
+    non-finite relative error fails its row. A named target with no row
+    fails: a build that does not calibrate to a figure cannot show that it
+    meets it. Unlike :func:`uk_target_fit_gate`, no reviewed exclusion
+    applies; the bound changes only by a reviewed edit to the entry that
+    declares it.
+    """
+
+    maximum = float(max_abs_relative_error)
+    if not math.isfinite(maximum) or maximum < 0.0:
+        raise ValueError("max_abs_relative_error must be finite and non-negative.")
+    if isinstance(targets, str) or not targets:
+        raise ValueError("targets must name at least one calibration target.")
+    names = [str(name) for name in targets]
+    if len(set(names)) != len(names) or any(not name or "@" in name for name in names):
+        raise ValueError(
+            f"targets must be distinct register names without a period: {names}."
+        )
+    rows_by_target: dict[str, dict[str, float]] = {name: {} for name in names}
+    for row_name, error in target_relative_errors.items():
+        target_name = str(row_name).rpartition("@")[0]
+        if target_name in rows_by_target:
+            rows_by_target[target_name][str(row_name)] = float(error)
+    checked = {
+        row_name: error
+        for rows in rows_by_target.values()
+        for row_name, error in sorted(rows.items())
+    }
+    failing = {
+        row_name: error
+        for row_name, error in checked.items()
+        if not math.isfinite(error) or abs(error) > maximum
+    }
+    missing = [name for name in names if not rows_by_target[name]]
+    failures: list[str] = []
+    for row_name, error in failing.items():
+        if math.isfinite(error):
+            failures.append(
+                f"{UK_CANDIDATE_DATASET_NAME}: {row_name} relative error "
+                f"{error:+.1%} exceeds {maximum:.0%}."
+            )
+        else:
+            failures.append(
+                f"{UK_CANDIDATE_DATASET_NAME}: {row_name} relative error is "
+                f"not finite ({error})."
+            )
+    for name in missing:
+        failures.append(
+            f"{UK_CANDIDATE_DATASET_NAME}: {name} has no calibration row, so "
+            "the build does not calibrate to it."
+        )
+    return GateResult(
+        name="named_target_fit",
+        passed=not failures,
+        failures=tuple(failures),
+        details={
+            "candidate_name": UK_CANDIDATE_DATASET_NAME,
+            "targets": names,
+            "max_abs_relative_error": maximum,
+            "targets_checked": len(checked),
+            "relative_errors": checked,
+            "failing_targets": failing,
+            "missing_targets": missing,
         },
     )
 

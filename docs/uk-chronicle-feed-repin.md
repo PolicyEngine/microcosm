@@ -97,6 +97,19 @@ compares it with the fingerprint recorded there for the feed the provenance
 names. A stock rebuilt on a new feed records that feed's fingerprint beside it;
 the test reports it.
 
+The conditioned atomic-area supports (microcosm#931) read feed facts too: the
+Scottish support's band weights come from NRS's dwellings by council-tax band
+and 2022 data zone at December 2024 (record set
+`nrs.dwellings_data_zone_2025.2024`, chronicle#421). Their provenance
+(`uk/uk_atomic_area_conditioned_supports.provenance.json`) names the feed they
+were built from and fingerprints the counts read. The feed-gated
+`test_the_pinned_feed_carries_the_band_facts_the_supports_were_built_from`
+(`tests/engine_free/uk/test_uk_conditioned_area_supports.py`) reads those facts
+on the new pin and compares them with the provenance. If they moved, rebuild
+the supports with `tools/build_uk_conditioned_area_supports.py` and update
+their digests in `sources.yaml`; if not, the supports and their provenance stay
+as built.
+
 The constituency domestic energy resource (`uk/desnz_constituency_energy_facts.json`,
 microcosm#1095) is built from feed facts too: DESNZ's authority and LSOA / data
 zone consumption and meter counts. Its loader refuses a resource built on
@@ -503,3 +516,49 @@ input coverage manifest only their source digests. The charter-H2 fixture moves 
 contract hashes of the stages that read A3's care tab, A3 (f)'s UC carer element column and B3's
 resource, and regenerates byte-identically. The high-value home stock's feed inputs pass on the
 new pin, so it was not rebuilt.
+
+The `4ce631f5` re-pin (microcosm#1524, the merge of PolicyEngine/chronicle#439 on top of
+`81caed75`) adds ONS's dwellings by sector from the two balance sheets, its gross and net capital
+stocks of dwellings and Census 2021 TS054 by MSOA: 66,230 rows, 2,160,233 in all, under the same
+row contract. The merge adds no file to #439's head `86ae4d49` (the same tree); the artifact is
+built from `4ce631f5`. Every vendored resource changes only its pin stamps, and the DESNZ
+constituency resource keeps its 2,526 values, with new keys and input digests.
+
+The same change rebuilds the high-value home stock, because the census tenure shares now sum
+TS054's two social-rent rows (they kept only the last since microcosm#1240). Its private-sector
+counts fall by about 10% to 12% (England's homes over £2 million from 193,201 to 169,605), and the
+stock records its feed-inputs fingerprint on this feed (`8f9c40ee…`). So the national references
+move only the values of the three regional high-value homes targets
+(`microcosm.high_value_homes.over_*_by_region`; 1,710 active references, as before), and the
+national compile-parity receipt moves their 28 rows. In the local references, ten authority cells
+fall below the `hvcts_la_household_floor` of 400 homes and move from active to signed deferred
+(27,157 active), and the local receipt moves 340 high-value homes rows and drops those ten. The
+local census and the release input coverage manifest change only their digests. The charter-H2
+fixture moves the `stage_contract_sha256` of 22 stages: the 19 that bind vendored resources and
+the three property stages that bind the stock. The stock cells (microcosm#1524) read E46Y, MJF8,
+MJF7 and TS054 by MSOA from this feed. The regional targets' values move, so the frozen scoring
+register of the candidate evaluation (uk-candidate-eval) is due to be re-frozen before the next
+national solve.
+
+The `e4d46c93` re-pin (microcosm#1717) is the merge of PolicyEngine/chronicle#450 into Chronicle
+main. It adds ONS Family Spending, financial year ending 2025: mean weekly household expenditure
+by commodity group, with each decile's weighted households and sample size, by equivalised disposable
+income decile on both equivalence scales and by gross income decile. That is 487 rows, 2,160,837 in
+all, under the same row contract. The merge commit's tree is the pull request head's (`4e7d7746`),
+merged onto an unmoved base (`ece6bb29`), so the artifact was built from that head's bundle and carries
+the merge commit's identity. It follows `15040ea5` (2,160,350 rows, PolicyEngine/chronicle#443),
+whose rows are all byte-identical in it. Chronicle main's other merges since then add no UK facts: #445
+registers CenTax's childcare workbook raw-only, and #448 is US. The new
+`ons_family_spending_income_decile_facts.json` holds Table 3.1E's deciles on the updated OECD-modified
+scale and all households (133 rows). It is the official reference the LCFS decile receipt reads, and
+the country package declares it. Every other vendored resource changes only its pin stamps. The DESNZ
+constituency resource keeps its 2,526 values, with new keys and input digests.
+
+The national references and both compile-parity receipts are byte-identical. The national membership
+changes only its feed identity. The local membership also moves the DESNZ cells' derived fact keys. The
+local references gain the hierarchy category `microcosm.centax_childcare_parents`, which microcosm#1399
+declared after they were last generated; no reference changes. The local census, the validation-level
+register and the release input coverage manifest change only their source digests. The charter-H2
+fixture moves the stage contract hashes of the 21 stages that bind vendored resources, and regenerates
+byte-identically. The high-value home stock and the conditioned atomic-area supports pass their
+feed-input checks on the new pin, so neither is rebuilt.

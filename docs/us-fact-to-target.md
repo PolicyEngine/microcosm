@@ -39,8 +39,12 @@ same cell and concept — e.g. congressional-district income binds from
 `irs_soi.congressional_district_2022`, while ACS (the
 `census_acs` source) supplies CD population and structure. Every US calibrated
 artifact compiles the same national + state + congressional-district target
-surface (`us_runtime/fiscal_targets.py::compile_us_fiscal_target_registry`);
-artifact record count changes L0, not target membership. The pinned
+registry (`us_runtime/fiscal_targets.py::compile_us_fiscal_target_registry`);
+artifact record count changes L0, not target membership. Each product then
+calibrates to the subset that `us/spec/target_sets.yaml` declares for its mode
+([US target sets](us-target-sets.md)). The national build's `national_state`
+mode and the local build's `state` mode are not the same set today
+(microcosm#1728). The pinned
 `census_acs.acs1_2023` family remains a reviewed `survey_derived` exclusion
 because all of its facts are state-grain, while the compiler admits ACS only at
 congressional-district geography
@@ -218,10 +222,10 @@ borrower is a person whose federal balance is positive.
   Parent PLUS row ($117.9B, 6.8% of the loan-type dollar rows) is a lower
   bound on the stage's `federal_parent_plus_loan_balance`, which holds the
   balances the stage classifies as Parent PLUS, consolidated or not. That is
-  an inference, not FSA's statement. Every other family pins the total, so a target on
-  either side of FSA's split (Parent PLUS, or every other loan type) would
-  still constrain the split. Both rows stay diagnostic, and the receipt compares the host's
-  Parent PLUS share with FSA's.
+  an inference, not FSA's statement. Every other family pins the total, so a
+  target on either side of FSA's split (Parent PLUS, or every other loan type)
+  would still constrain the split. Both rows stay diagnostic, and the receipt
+  compares the host's Parent PLUS share with FSA's.
 - **The reference date.** The latest quarter every bound table publishes, FY2026
   Q2 (31 March 2026) in the chronicle#347 packages: the location workbook
   publishes only that date, so the age and debt-size tables bind at it too
@@ -272,13 +276,18 @@ borrower is a person whose federal balance is positive.
   materializer. While the stage is opt-in the family stays off the one-surface
   target-parity contract (`_without_opt_in_student_loan_targets`).
 - **The release's own fit table.** A `--scf-education-debt` build writes the
-  stage's fit table (`us_scf_education_debt_fit_table`) twice in its artifacts
+  stage's fit table (`us_scf_education_debt_fit_table`) twice in its release
   directory: at the staged frame's pre-calibration weights
   (`us_scf_education_debt_fit.json`), and at the weights it ships, on the
   frame it exports, before any post-export scoring or terminal gate
   (`us_scf_education_debt_calibrated_fit.json`). The second reports the share
   of households with debt, by age, race and income quintile, at the weights
-  the release ships.
+  the release ships. The release manifest lists both as `diagnostics`
+  artifacts (`us_scf_education_debt_fit` and
+  `us_scf_education_debt_calibrated_fit`), so `microcosm-publish-release-build`
+  publishes them into the build's folder, `releases/<release>/<build>/`,
+  without `--extra-file`. A build without the flag writes neither and lists
+  neither.
 - **Known limits, measured.** The receipt
   (`experiments/1074-fsa-calibration-receipts.md`) refits the published
   default with and without the family. The stage gives balances to reference
@@ -332,6 +341,19 @@ every vintage, as #564's concept mismatch does, add the key to
 should calibrate, add its id to `US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES`
 with a reason. `us_source_coverage.json`'s `fiscal_target_exclusion_receipt`
 lists the ids each rule dropped or allowed in a release.
+
+A fact whose package reads the wrong IRS column for its measure id is a
+different defect: every fact read from that column is wrong, at every
+geography and vintage, while the same measure read from the right column is
+fine. `US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS` is keyed by (measure id,
+`layout.source_column_id`) for these, so a package corrected to read the
+right column passes untouched; its receipt rule is
+`source_column_concept_exclusion` (microcosm#1038). Check the column against
+the IRS documentation guide before adding an entry, and list a column there
+only when it carries another concept. A column that is a component or a
+superset of the measure's concept (the district file's line 8a mortgage
+interest under `interest_paid_deduction_*`, its line 7 capital gains) needs a
+share-or-drop decision instead.
 
 ## 5. Add a reform-coverage probe
 

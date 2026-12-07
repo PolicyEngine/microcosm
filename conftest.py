@@ -87,12 +87,7 @@ def fake_telemetry_emitters(monkeypatch, tmp_path):
     from microcosm_emitter_interface import client as emitter_interface_client
 
     from microcosm.build import telemetry_emitter
-    from microcosm.build.uk_runtime import orrery_publication
-    from test_support.microcosm_build.telemetry import (
-        FakeTelemetryEmitter,
-        fake_publication_inventory,
-        fake_publish_graph,
-    )
+    from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
 
     for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACE_TOKEN"):
         monkeypatch.delenv(name, raising=False)
@@ -128,19 +123,27 @@ def fake_telemetry_emitters(monkeypatch, tmp_path):
         run = telemetry_emitter.TelemetryRun(
             **{name: value for name, value in kwargs.items() if name in fields}
         )
+        stage_resources = None
+        if kwargs.get("record_stage_resources"):
+            from microcosm.build.stage_resource_use import StageResourceRecorder
+
+            # The real readings of this process's tree, without the
+            # background thread: a test drives each stage change itself.
+            stage_resources = StageResourceRecorder(run_id=run.run_id)
         emitter = FakeTelemetryEmitter(
-            run, close_service_on_finish=kwargs.get("close_service_on_finish", True)
+            run,
+            close_service_on_finish=kwargs.get("close_service_on_finish", True),
+            stage_resources=stage_resources,
         )
+        # What the build started its emitter with, such as the resource plan
+        # its first event carries.
+        emitter.start_options = dict(kwargs)
         emitters.append(emitter)
         return emitter
 
     monkeypatch.setattr(
         telemetry_emitter.LocalTelemetryEmitter, "start", classmethod(start)
     )
-    monkeypatch.setattr(
-        orrery_publication, "publication_inventory", fake_publication_inventory
-    )
-    monkeypatch.setattr(orrery_publication, "publish_graph", fake_publish_graph)
 
     def unexpected_start(*args, **options):
         pytest.fail("A build test tried to start a real emitter")

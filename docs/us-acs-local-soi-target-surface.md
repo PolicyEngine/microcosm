@@ -34,7 +34,7 @@ the feed is read. The national release does not use this switch:
 `state` is the SOI contract every earlier ACS local-area release was calibrated
 to. Build O (`populace-us-2024-buildo-acs-local-77e2061-20260724T110908Z`)
 selected it as `full` while `state_admin_specs` compiled with
-`include_congressional_district_targets=False` (populace `77e2061`,
+`include_congressional_district_targets=False` (microcosm `77e2061`,
 `tools/build_us_acs_local_release.py:151-154`). Build P's ACS local release
 (`populace-us-2024-buildp-acs-local-592ae5d6-20260819T020303Z`) calibrated to
 the same 4,459 targets. Commit `b7922b089` (2026-08-21, "compile one target
@@ -81,10 +81,31 @@ their role is `soi_fiscal_distribution`, so `totals` is unchanged:
 | **Admin specs** | **4,380** | **760** | **31,474** |
 
 With the 487 population marginals `state` now calibrates to 4,867 targets.
-With the `age` family, in `--families` by default since microcosm#1528, it
-calibrates to 5,632 on the e86a83bb feed: the 765 state age groups join, and
-the 487 marginals take Census Vintage 2025 levels
-([the state age groups note](us-acs-local-state-age.md)).
+
+**Since microcosm#1038** the compiler drops the district file's facts read
+from the wrong IRS column (`US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS` in
+`us_runtime/fiscal_targets.py`): the SALT rows read from N18425/A18425
+(state and local income taxes) and the premium-tax-credit rows read from
+N85530/A85530 (additional Medicare tax). `state` and `state_cd` keep their
+counts. `totals` loses the 487 district-file premium-tax-credit return rows,
+and `full` loses those and the 974 district-file SALT rows. Both also lose
+the Historic Table 2 rows of those measures that the crosswalk had copied to
+the nine at-large districts (18 in `totals`, 36 in `full`): the crosswalk
+copies a state row to an at-large district only for a measure that the
+district file carries. Measured on the `41b2fb2` feed on 25 November 2026:
+
+| Family | `state` | `totals` | `full` |
+|---|---:|---:|---:|
+| `irs_soi` | 4,227 | 102 | 29,824 |
+| **Admin specs** | **4,380** | **255** | **29,977** |
+
+**Since microcosm#1528** the `age` family is in `--families` by default. With
+it `state` calibrates to 5,632 targets on the `e86a83b` feed: the 765 Census
+Vintage 2025 state age groups join the 4,380 admin specs, and the 487
+population marginals take Census Vintage 2025 levels
+([the state age groups note](us-acs-local-state-age.md)). With
+`--families snap,medicaid,soi` the counts above are unchanged.
+
 The rest of this section describes the 2026-09-22 measurement.
 
 The 487 population marginals (51 states and 436 congressional districts) are
@@ -110,8 +131,12 @@ congressional-district file. The feed-gated test
 
 ### What `totals` contains, and what it does not
 
-All 607 SOI specs that `totals` keeps are ACA premium tax credit measures (547
-returns, 60 amounts), 454 of them at congressional-district geography.
+All 607 SOI specs that `totals` kept on 2026-09-22 are ACA premium tax credit
+measures (547 returns, 60 amounts), 454 of them at congressional-district
+geography. Since microcosm#1038 it keeps 120 (60 returns and 60 amounts,
+all Historic Table 2: the 51 states and the 9 at-large district copies), 18
+of them at district geography: the 487 district-file return rows read
+N85530, additional Medicare tax, not the premium tax credit.
 `_soi_target_role` in `us_runtime/fiscal_targets.py` gives named roles only to
 country-level all-income-range facts, the all-income-range PTC measures and
 the W-2 tip items; every other SOI fact gets `soi_fiscal_distribution`,
@@ -205,8 +230,11 @@ district rows, are mostly 1.00 to 1.10.
   chained SOI and CBO series (about 1.120). The smallest amount factor,
   1.03, is that aging ratio alone. Correcting the district file's stamp
   (#1030) would remove the aging part only.
-- **Two factors reflect known level differences:** taxable interest (2.35 to
-  2.70, the Table 4.3 rebase) and capital-gains amounts (0.77 to 1.00).
+- **Taxable interest reflects a known level difference** (2.35 to 2.70, the
+  Table 4.3 rebase). Capital-gains factors sit near 1: since microcosm#1038
+  (#1040) both files' capital-gains rows are shares of the same Table 1.4
+  control (amounts 0.93 to 1.20, median 0.98; before, 0.77 to 1.00; returns
+  0.98 to 1.00).
 - **The largest single-state factors** were on qualified and ordinary
   dividends (Hawaii, 2.68 and 2.17), tax-exempt interest (Utah, 1.43) and
   rental income (New York, 0.72), where the two tables disagree about one
@@ -298,8 +326,8 @@ bridged state row records its sibling and bridge factor.
 
 | Rows | Specs on the pinned feed | Why |
 |---|---:|---|
-| District-file `limited_state_local_taxes_*`, both geographies | 974 | Column A18425/N18425 is state and local income taxes, not the limited SALT deduction (microcosm#1038) |
-| District-file `premium_tax_credit_returns`, both geographies | 487 | Column N85530 is the additional Medicare tax, not the premium tax credit (microcosm#1038) |
+| District-file `limited_state_local_taxes_*`, both geographies | 974 | Column A18425/N18425 is state and local income taxes, not the limited SALT deduction (microcosm#1038). Since #1038 the compiler drops them first; `STATE_CD_DEFECTIVE_CD_FILE_MEASURES` stays as a second fence |
+| District-file `premium_tax_credit_returns`, both geographies | 487 | Column N85530 is the additional Medicare tax, not the premium tax credit (microcosm#1038); dropped first by the compiler, as above |
 | District `tax_filer_individual_count` | 436 | No state parent in either vintage, so it could not nest in a bound state target |
 | District rows of states with one district on the 117th plan (AK, DE, DC, MT, ND, SD, VT, WY) | 459 | The SOI file has no sub-state rows there. These rows are the state total copied, or for Montana split by population, so they carry no district information |
 | Historic Table 2 rows copied to at-large districts | 360 | The same copies from the other vintage |
@@ -307,12 +335,14 @@ bridged state row records its sibling and bridge factor.
 | District rows of the four out-of-band rebase blocks | 34 | The factor band (above) |
 | Bridged state rows whose sibling ratio is out of band | 4 | The factor band (above) |
 
-PR #1040 (awaiting a ruling) excludes the same SALT and PTC columns in the
-compiler and rescales the district file's capital-gains rows by one national
-factor. `state_cd` already takes district capital gains as within-state
-shares of Historic Table 2, which a national factor does not move, so their
-level changes only when Historic Table 2's own capital-gains rows do
-(#1036).
+Since microcosm#1038 the compiler excludes the same SALT and PTC columns
+(`US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS`, #1224) and rescales the
+district file's capital-gains rows by one national factor per measure
+(#1040). `state_cd` takes district capital gains as within-state shares of
+Historic Table 2, which a national factor does not move, so their level
+changes only when Historic Table 2's own capital-gains rows do (#1036). Its
+capital-gains rebase factors move by the reciprocal of that factor, and no
+factor-band verdict or contract count changes.
 
 North Carolina's district rows are bound. Before #1043 the packaged
 117th→119th crosswalk was built from NC's 2016 plan rather than the 2019 plan
@@ -435,9 +465,24 @@ f001, f004, f010 or f025 (`tools/build_us_multispine_pool.py`; DESIGN.md
 - **Refusals.** `run_identity.json` records the rung, seed and selected-id
   digest. The calibrate stage re-draws the same households before attaching
   weights and refuses a mismatch, and `--stage package` refuses any rung but
-  f100.
-- **Memory.** The staging frame is still loaded in full before sampling, so a
-  rung lowers the engine pass and the solve, not the load.
+  f100. It also records the staging H5's SHA-256 (`staging_sha256`), hashed
+  before materialize reads the file. Every read of the staging H5 by
+  materialize, at every rung including f100, and calibrate's read for the
+  calibrated H5 refuse a file whose bytes, when the read opens it, are not
+  that digest, so a staging file replaced after it was hashed is refused
+  before any table is read for the run (the check against refused pool
+  files, which comes first, reads the stored household weights).
+- **Memory.** Materialize reads a rung's staging H5 in two parts: first the
+  columns its hours and self-employment refusals, ACS take-up and the draw
+  read, for every row, so those run on every household as at full size; then
+  every column of the drawn households only. Part of its memory does not
+  shrink with the rung: those columns for every row, and, during the second
+  read, every string column, object column and nullable-Boolean column
+  holding a missing value, for every row (they can only be decoded whole).
+  The rest grows with the rung; read time does not. A full-size run
+  loads the whole staging frame. The calibrate stage re-draws the rung from
+  its own read of the staging H5: the person columns its steps read and the
+  other tables whole, for every row.
 
 ## Target matrix storage
 
@@ -567,10 +612,12 @@ record one of the four modes, before any release directory exists.
 - A checkpoint written before the sparse matrix (measures as dense H5
   columns) is refused by `--stage calibrate`; re-run `--stage materialize`.
 - To reproduce the 2026-09-22 hours rebuild (#974), pass
-  `--families snap,medicaid,soi --soi-mode totals`. To reproduce a build that
-  ran as `full` after `b7922b089`, pass
-  `--families snap,medicaid,soi --soi-mode full`. Both builds predate the `age`
-  family, which `--families` now includes by default
+  `--families snap,medicaid,soi --soi-mode totals` on a compiler from before
+  microcosm#1038; after it, `totals` no longer carries the 487 district-file
+  premium-tax-credit return rows that run calibrated to.
+  To reproduce a build that ran as `full` after `b7922b089`, pass
+  `--families snap,medicaid,soi --soi-mode full`. Both builds predate the
+  `age` family, which `--families` now includes by default
   ([the state age groups note](us-acs-local-state-age.md)).
 - A checkpoint materialized under an earlier default records its own mode and
   packages as that mode.

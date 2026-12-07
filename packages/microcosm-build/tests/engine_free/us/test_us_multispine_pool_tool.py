@@ -541,7 +541,7 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
         verified,
         policyengine_us_version="fixture-engine",
     )
-    assert current["materializer_version"] == 4
+    assert current["materializer_version"] == 5
     assert "late_producer_schedule" not in current["pool_code"]
 
     changed_schedule = pool_tool._json_ready(
@@ -561,11 +561,13 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
     assert changed == current
 
 
+@pytest.mark.parametrize("pre_fix_version", (3, 4))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    pre_fix_version: int,
     finalized_stage: str,
 ) -> None:
     verified = _verified_inputs_fixture(pool_tool, tmp_path / "pins")
@@ -575,7 +577,7 @@ def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
         pre_fix.setattr(
             pool_tool,
             "US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION",
-            3,
+            pre_fix_version,
         )
         old_store = pool_tool._PoolStageCheckpointStore(
             checkpoint_root,
@@ -583,7 +585,7 @@ def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
                 verified,
                 policyengine_us_version="fixture-engine",
             ),
-            materializer_version=3,
+            materializer_version=pre_fix_version,
         )
         old_store.bind_input_receipts(_checkpoint_fixture_input_receipts())
         write = old_store.write
@@ -1000,7 +1002,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
     checkpoint_store = keywords["checkpoint"].__self__
-    assert checkpoint_store.base_identity["materializer_version"] == 4
+    assert checkpoint_store.base_identity["materializer_version"] == 5
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
     outputs = pool_tool._output_paths(output, checkpoint_root=checkpoint_root)
@@ -1011,11 +1013,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
-    assert manifest["stage_checkpoints"]["materializer_version"] == 4
+    assert manifest["stage_checkpoints"]["materializer_version"] == 5
     assert {
         receipt["materializer_version"]
         for receipt in manifest["stage_checkpoints"]["stages"].values()
-    } == {4}
+    } == {5}
     manifest_bytes = outputs.manifest.read_bytes().replace(
         str(tmp_path.resolve()).encode(),
         b"$TMP",
@@ -1046,8 +1048,14 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # that skipped the CPS-reported Social Security restoration on resume.
         # microcosm#1258 moves the identity again (the late schedule and the
         # remaining-stage manifest gain the S-corp transfer target); pool_h5
-        # and agreement stay unchanged.
-        "manifest": "bfaa7ffc709b68dbb7d05ee8f4c7e0600612f22ef21f3329784b782a9f59e812",
+        # and agreement stay unchanged. The policyengine-us 2.145.3 lock
+        # (microcosm#1676) moves it once more: the pool engine contracts are
+        # re-derived and the late schedule drops the retired mortgage leg.
+        # Legacy materializer version 5 (microcosm#1910) moves checkpoint
+        # identity metadata so pre-fix finalized checkpoints rebuild with
+        # tenure-conditioned ACS rent and PUF housing deductions; pool_h5 and
+        # agreement remain unchanged.
+        "manifest": "be39505cd975b6a6c3b876503d19b5809f786453fda0b9d36534b3bb7616c566",
     }
 
 
@@ -3410,7 +3418,7 @@ def test_red_outputs_preserve_receipts_and_exclude_simulation_output(
     assert "materializer_version" not in metadata
 
 
-@pytest.mark.parametrize("materializer_version", (3, 4))
+@pytest.mark.parametrize("materializer_version", (3, 4, 5))
 @pytest.mark.parametrize("checkpointed", (False, True))
 def test_ready_reader_binds_manifest_h5_and_diagnostics_to_one_run(
     pool_tool: ModuleType,

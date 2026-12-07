@@ -51,6 +51,7 @@ from pydantic import ValidationError
 
 from microcosm.data.denied_pools import denied_pool_publication_for
 from microcosm.data.gate_signing_keys import unregistered_gate_signing_key_problem
+from microcosm.data.registry import REGISTRY
 from microcosm.data.stored_inputs import is_model_named
 from microcosm.data.us_critical_targets import (
     US_CRITICAL_TARGET_FIT_REQUIREMENTS as _US_CRITICAL_TARGET_FIT_REQUIREMENTS,
@@ -75,6 +76,8 @@ from microcosm.diagnostics import (
 )
 
 __all__ = [
+    "BE_RELEASES",
+    "BE_REQUIRED_RELEASE_FILES",
     "BUILD_MANIFEST_FILE_ROLE",
     "CALIBRATION_DIAGNOSTICS_FILE_ROLE",
     "CALIBRATION_WEIGHTS_FILE_ROLE",
@@ -94,11 +97,14 @@ __all__ = [
     "REQUIRED_RELEASE_FILES",
     "RETIRED_BUILD_FIELDS",
     "US_ANNUAL_BASE_DATASET_FILES",
+    "US_ANNUAL_BASE_RELEASES",
     "US_ANNUAL_RELEASE_ID",
     "US_EVIDENCE_RELEASE_ID",
     "US_FISCAL_STORED_INPUTS_STAGE",
     "US_LOCAL_AREA_SPM_MEASUREMENT_STAGE",
     "US_LOCAL_AREA_STORED_INPUTS_STAGE",
+    "US_LOCAL_ANNUAL_BASE_DATASET_FILES",
+    "US_LOCAL_ANNUAL_RELEASE_ID",
     "US_LOCAL_RELEASE_ID",
     "US_NATIONAL_RELEASE_ID",
     "US_RECEIPT_DONOR_RELEASE_ID",
@@ -112,14 +118,16 @@ __all__ = [
     "US_STORED_INPUTS_EVIDENCE_SCHEMA_VERSION",
     "ReleaseContractError",
     "compatibility_claim_declarer_error",
+    "is_be_release",
     "is_us_release",
-    "line_for_release_id",
     "publishes_to_build_folder",
     "release_artifact_role",
     "release_dataset_role",
     "required_release_files",
     "stored_input_evidence_manifest_block",
+    "unregistered_uk_local_release",
     "us_engine_scopes_spm_universe",
+    "us_local_annual_projected_keys",
     "validate_evidence_release_dir",
     "validate_release_dir",
 ]
@@ -180,7 +188,7 @@ REQUIRED_RELEASE_FILES = (
 
 # Dataset-role classes (microcosm#398). The national default keeps the full
 # historical contract; a non-default local-area artifact gets its own
-# contract and can never move the latest.json pointer.
+# contract and never takes the national default's place.
 NATIONAL_DEFAULT_DATASET_ROLE = "national_default"
 NON_DEFAULT_LOCAL_AREA_DATASET_ROLE = "non_default_local_area"
 
@@ -228,15 +236,21 @@ _ROLE_IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 #: repository's default, holds every national build however it was made
 #: (calibrated, SPM source enrichments, compatibility recertifications,
 #: exact-k builds); the local-area release holds the ACS builds; and
-#: receipt-qualified donors, evidence-tier builds and annual projections of a
-#: national build have releases of their own, which are never the default.
-#: Builds keep their ``populace-us-2024-…`` IDs; an annual build's ID is its
-#: base national build's ID followed by ``-annual-<YYYYMMDDTHHMMSSZ>-<hex8>``.
+#: receipt-qualified donors, evidence-tier builds, annual projections of a
+#: national build and annual projections of a local-area build (the County
+#: Files, microcosm#922) have releases of their own, which are never the
+#: default. Builds keep their ``populace-us-2024-…`` IDs; an annual build's
+#: ID is its base build's ID followed by ``-annual-<YYYYMMDDTHHMMSSZ>-<hex8>``.
 US_NATIONAL_RELEASE_ID = "microcosm-us-2024-national"
 US_LOCAL_RELEASE_ID = "microcosm-us-2024-local"
 US_RECEIPT_DONOR_RELEASE_ID = "microcosm-us-2024-receipt-donor"
 US_EVIDENCE_RELEASE_ID = "microcosm-us-2024-evidence"
 US_ANNUAL_RELEASE_ID = "microcosm-us-2024-annual"
+#: Annual projections of a local-area build (microcosm#922). It is a line of
+#: its own beside ``microcosm-us-2024-local``, not a kind of
+#: ``microcosm-us-2024-annual``: its base, its file names, its role
+#: (``local_area``) and its contract differ.
+US_LOCAL_ANNUAL_RELEASE_ID = "microcosm-us-2024-local-annual"
 US_RELEASES: Mapping[str, str] = MappingProxyType(
     {
         US_NATIONAL_RELEASE_ID: "national",
@@ -244,6 +258,14 @@ US_RELEASES: Mapping[str, str] = MappingProxyType(
         US_RECEIPT_DONOR_RELEASE_ID: "national",
         US_EVIDENCE_RELEASE_ID: "national",
         US_ANNUAL_RELEASE_ID: "national",
+        US_LOCAL_ANNUAL_RELEASE_ID: "local_area",
+    }
+)
+#: Each annual release and the release whose builds it projects.
+US_ANNUAL_BASE_RELEASES: Mapping[str, str] = MappingProxyType(
+    {
+        US_ANNUAL_RELEASE_ID: US_NATIONAL_RELEASE_ID,
+        US_LOCAL_ANNUAL_RELEASE_ID: US_LOCAL_RELEASE_ID,
     }
 )
 #: The dataset file a new build of each US release declares. Builds moved by
@@ -255,6 +277,7 @@ US_RELEASE_DATASET_FILES: Mapping[str, str] = MappingProxyType(
         US_RECEIPT_DONOR_RELEASE_ID: "microcosm_us_2024_receipt_qualified.h5",
         US_EVIDENCE_RELEASE_ID: "microcosm_us_2024.h5",
         US_ANNUAL_RELEASE_ID: "microcosm_us_2024.h5",
+        US_LOCAL_ANNUAL_RELEASE_ID: "microcosm_us_2024_acs_local.h5",
     }
 )
 #: The file names an annual build's base-year H5 may have. It is its base
@@ -263,6 +286,13 @@ US_RELEASE_DATASET_FILES: Mapping[str, str] = MappingProxyType(
 #: build the switch moved. Each projected year's H5 is
 #: ``microcosm_us_<year>.h5``.
 US_ANNUAL_BASE_DATASET_FILES = ("microcosm_us_2024.h5", "populace_us_2024.h5")
+#: The file names a local-annual build's base-year H5 may have: its base
+#: local-area build's dataset, byte for byte and under that build's file
+#: name. Each projected year's H5 is ``microcosm_us_<year>_acs_local.h5``.
+US_LOCAL_ANNUAL_BASE_DATASET_FILES = (
+    "microcosm_us_2024_acs_local.h5",
+    "populace_us_2024_acs_local.h5",
+)
 #: The prefix of every US build ID, and of every US release in the tagged
 #: layout, where the release was the build.
 _US_BUILD_ID_PREFIX = "populace-us-"
@@ -278,20 +308,110 @@ def is_us_release(release_id: str) -> bool:
     return release_id in US_RELEASES or release_id.startswith(_US_BUILD_ID_PREFIX)
 
 
+#: BE's releases in the build-folder layout (tracker 5b · 1): one national
+#: release for each population year, in BE's private repository. As with the
+#: UK national and dense releases, the contract names them exactly and ties
+#: them to no role in ``releases.json``: a build's ``dataset_role`` gives it
+#: (:data:`RELEASE_ROLES`). A build keeps the ID BE's builder gives it
+#: (``microcosm-be-<year>-chronicle-<commit>-<time>``); the two builds
+#: published before the move keep theirs as build names.
+BE_RELEASES: frozenset[str] = frozenset(
+    {"microcosm-be-2025-national", "microcosm-be-2026-national"}
+)
+#: The files BE's release contract adds to the base set
+#: (``microcosm/build/be/release_contract.json`` in the build shard, which
+#: this shard cannot import), each by the artifact key a BE build declares it
+#: under. In a build folder the key is the file's role, and the emitter hands
+#: the demographics and the reform validation to the collector by role.
+_BE_ADDED_RELEASE_ARTIFACTS = {
+    "source_coverage": "source_coverage.json",
+    "demographics": "demographics.json",
+    "reform_validation": "reform_validation.json",
+}
+_BE_ADDED_RELEASE_FILES = tuple(_BE_ADDED_RELEASE_ARTIFACTS.values())
+#: The files a build of a BE release in the national-default role carries:
+#: the base set and :data:`_BE_ADDED_RELEASE_FILES`. A build-shard test holds
+#: this list equal to the release contract's. As with a UK release's files,
+#: the name of the release decides them; a build in the local-area role is
+#: held to the local-area list instead, as a UK one is.
+BE_REQUIRED_RELEASE_FILES = (*REQUIRED_RELEASE_FILES, *_BE_ADDED_RELEASE_FILES)
+
+
+def is_be_release(release_id: str) -> bool:
+    """Whether ``release_id`` is one of :data:`BE_RELEASES`, matched exactly.
+
+    BE's builds published before the move were their own releases in a
+    ``releases/<build>/`` folder each, so their IDs share the
+    ``microcosm-be-`` prefix and are not BE releases.
+    """
+    return release_id in BE_RELEASES
+
+
 def publishes_to_build_folder(release_id: str) -> bool:
     """Whether builds of ``release_id`` publish into their own build folders.
 
     This is the one place that says which releases use the build-folder
-    layout: the UK national, dense and local-area releases, and the US
-    releases (:data:`US_RELEASES`). A US build's own release in the tagged
-    layout (``populace-us-…``) keeps tags, for the builds that have only
-    their tag.
+    layout: the UK national and dense releases, each UK local-area release
+    that the dataset registry names, the US releases (:data:`US_RELEASES`)
+    and BE's releases (:data:`BE_RELEASES`). A US build's own release in the
+    tagged layout (``populace-us-…``) keeps tags, for the builds that have
+    only their tag.
+
+    A UK local-area release is ``microcosm-uk-2024-25-local-k<N>``, and it
+    publishes once a UK entry of :data:`microcosm.data.registry.REGISTRY`
+    names it as its ``release``. The registry is read on each call.
     """
     return (
         release_id in {_UK_NATIONAL_RELEASE_ID, _UK_DENSE_RELEASE_ID}
-        or _UK_LOCAL_LINE_RELEASE_ID_RE.fullmatch(release_id) is not None
+        or (
+            _is_uk_local_release_name(release_id)
+            and _uk_registry_entry_names(release_id)
+        )
         or release_id in US_RELEASES
+        or is_be_release(release_id)
     )
+
+
+def unregistered_uk_local_release(release_id: str) -> bool:
+    """Whether ``release_id`` is a UK local-area name that no registry entry names.
+
+    No layout of such a release validates and
+    ``microcosm-publish-release-build`` refuses it: the pull request that
+    authorizes a ``k``'s first publication adds its registry entry, and its
+    builds then publish into build folders.
+    """
+    return _is_uk_local_release_name(release_id) and not _uk_registry_entry_names(
+        release_id
+    )
+
+
+def _is_uk_local_release_name(release_id: str) -> bool:
+    return _UK_LOCAL_LINE_RELEASE_ID_RE.fullmatch(release_id) is not None
+
+
+def _uk_registry_entry_names(release_id: str) -> bool:
+    return any(
+        spec.country == "uk" and spec.release == release_id
+        for spec in REGISTRY.values()
+    )
+
+
+def _refuse_unregistered_uk_local_release(release_dir: Path, release_id: str) -> None:
+    """Refuse a UK local-area release that the registry does not name.
+
+    Its name decides its layout only once an entry names it, so until then
+    neither the build-folder layout nor the tagged one is its contract.
+    """
+    if unregistered_uk_local_release(release_id):
+        raise ReleaseContractError(
+            release_dir,
+            [
+                f"{release_id!r} is a UK local-area release that the dataset "
+                "registry (microcosm.data.registry.REGISTRY) does not name, so "
+                "no layout of it validates; the pull request that authorizes a "
+                "k's first publication adds its registry entry."
+            ],
+        )
 
 
 def release_artifact_role(key: str, kind: object) -> str:
@@ -617,13 +737,13 @@ _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "6b58c92b17862758f0d994e7ef72d4fad270c3db9667ad84b92cf552c5fc581e"
+    "428d83b4e0c6c67b23efeb7b26c5df974d1dfae49742d51f192c2dcccba5e090"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "6d54957d276c2738833b27f4cfe67450d430e39267356dc8964c506a25e9904d"
+    "ae360b0faaa5d79298286dfee6942791d596c716fff9208a5c3653183859165b"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "e0504f39332bce9be72529e1836a6c5079820ab22a6add5208a0390f589a2ce0"
+    "53132051d2c2a2c407790567c35bf214200f6c7bc10dfe566e90febe74750cc0"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -642,7 +762,7 @@ _UK_GATE_BATTERY_ENTRY_LEGACY_NAMES = {
     "uk_export_surface": "export_surface",
     "uk_take_up_signal": "take_up_signal",
     "uk_brma_enum_domain": "enum_domain",
-    "uk_local_brma_enum_domain": "enum_domain",
+    "uk_local_authority_enum_domain": "enum_domain",
     "uk_ons_household_type_enum_domain": "enum_domain",
     "uk_capital_gains_asset_type_enum_domain": "enum_domain",
     "uk_council_tax_band_domain": "enum_domain",
@@ -684,6 +804,7 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_stage_lcfs_consumption_excise_quantities": ("stage_health", "transferred"),
     "uk_stage_lcfs_consumption_gambling_participation": ("stage_health", "transferred"),
     "uk_stage_lcfs_consumption_basis": ("stage_health", "transferred"),
+    "uk_stage_lcfs_consumption_decile_fit": ("stage_health", "transferred"),
     "uk_stage_etb_vat_support": ("stage_health", "transferred"),
     "uk_stage_etb_services_support": ("stage_health", "transferred"),
     "uk_stage_etb_services_support_pricing": ("stage_health", "transferred"),
@@ -724,7 +845,7 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
         "transferred",
     ),
     "uk_stage_student_loans_realization": ("stage_health", "transferred"),
-    "uk_stage_regional_home_values_ranking": ("stage_health", "transferred"),
+    "uk_stage_area_home_values_ranking": ("stage_health", "transferred"),
     "uk_stage_property_purchases_fit": ("stage_health", "transferred"),
     "uk_stage_uc_legacy_closure_take_up_contract": ("stage_health", "transferred"),
     "uk_stage_frs_person_draws_apprentices": ("stage_health", "transferred"),
@@ -733,6 +854,12 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_stage_company_cars_invariants": ("stage_health", "transferred"),
     "uk_stage_spi_employment_shell_fit": ("stage_health", "transferred"),
     "uk_stage_aps_occupation_fit": ("stage_health", "transferred"),
+    # The spine geography gates (microcosm#931).
+    "uk_atomic_area_mapping_integrity": ("stage_health", "assembled"),
+    "uk_spi_copy_area_mapping_integrity": ("stage_health", "transferred"),
+    "uk_high_value_copy_area_mapping_integrity": ("stage_health", "transferred"),
+    "uk_copy_area_agreement": ("stage_health", "transferred"),
+    "uk_council_tax_reduction_within_bill": ("stage_health", "transferred"),
     "uk_stage_frs_take_up_signal": ("stage_health", "assembled"),
     "uk_stage_frs_person_draws_take_up_signal": ("stage_health", "assembled"),
     "uk_stage_frs_household_draws_take_up_signal": ("stage_health", "assembled"),
@@ -756,7 +883,9 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_aggregate_admin": ("aggregate_admin", "terminal"),
     "uk_export_surface": ("export_surface", "terminal"),
     "uk_take_up_signal": ("take_up_signal", "terminal"),
-    "uk_brma_enum_domain": ("enum_domain", "assembled"),
+    "uk_brma_enum_domain": ("enum_domain", "transferred"),
+    "uk_local_authority_enum_domain": ("enum_domain", "transferred"),
+    "uk_geography_ladder": ("spine_agreement", "transferred"),
     "uk_ons_household_type_enum_domain": ("enum_domain", "assembled"),
     "uk_capital_gains_asset_type_enum_domain": ("enum_domain", "transferred"),
     "uk_council_tax_band_domain": ("enum_domain", "transferred"),
@@ -771,6 +900,7 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     ),
     "uk_target_surface": ("target_surface", "terminal"),
     "uk_target_fit": ("target_fit", "terminal"),
+    "uk_universal_credit_coverage": ("named_target_fit", "terminal"),
     "uk_cgt_projection_entrants": (
         "cgt_projection_entrants",
         "terminal",
@@ -780,7 +910,6 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
         "spine_agreement",
         "terminal",
     ),
-    "uk_local_brma_enum_domain": ("enum_domain", "terminal"),
     "uk_local_area_support": ("area_support", "terminal"),
     "uk_local_target_fit": ("target_fit", "terminal"),
     "uk_local_per_family_fit": ("per_family_fit", "terminal"),
@@ -791,7 +920,11 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
 }
 _UK_GATE_BATTERY_ENTRY_IDS = frozenset(_UK_GATE_BATTERY_ENTRY_GATES)
 _UK_GATE_BATTERY_DIAGNOSTIC_IDS = frozenset(
-    {"uk_high_value_homes_benchmarks", "uk_high_value_homes_support"}
+    {
+        "uk_high_value_homes_benchmarks",
+        "uk_high_value_homes_support",
+        "uk_stage_lcfs_consumption_decile_fit",
+    }
 )
 #: The entries whose bindings contribute an evidence digest; their keys are
 #: the only ones a schema-4 ``evidence_sha256`` may carry, and each appears
@@ -821,6 +954,7 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
         "uk_stage_lcfs_consumption_excise_quantities",
         "uk_stage_lcfs_consumption_gambling_participation",
         "uk_stage_lcfs_consumption_basis",
+        "uk_stage_lcfs_consumption_decile_fit",
         "uk_stage_etb_vat_support",
         "uk_stage_etb_services_support",
         "uk_stage_etb_services_support_pricing",
@@ -843,7 +977,7 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
         "uk_stage_cgt_incidence_anchor_composition",
         "uk_stage_salary_sacrifice_realization",
         "uk_stage_student_loans_realization",
-        "uk_stage_regional_home_values_ranking",
+        "uk_stage_area_home_values_ranking",
         "uk_stage_property_purchases_fit",
         "uk_stage_uc_legacy_closure_take_up_contract",
         "uk_stage_frs_person_draws_apprentices",
@@ -852,6 +986,11 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
         "uk_stage_company_cars_invariants",
         "uk_stage_spi_employment_shell_fit",
         "uk_stage_aps_occupation_fit",
+        "uk_atomic_area_mapping_integrity",
+        "uk_spi_copy_area_mapping_integrity",
+        "uk_high_value_copy_area_mapping_integrity",
+        "uk_copy_area_agreement",
+        "uk_council_tax_reduction_within_bill",
         "uk_stage_frs_take_up_signal",
         "uk_stage_frs_person_draws_take_up_signal",
         "uk_stage_frs_household_draws_take_up_signal",
@@ -870,7 +1009,7 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
 # is a vintage pin that moves with every reviewed register edit (the same
 # tripwire as the policy digest).
 _UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
-    "a6ebc171cadf45b691a2b83632bc1f87f3116ad31aebf073e3786ce90ecc0307"
+    "4a4f220300577477ea67ac07d5e7dfa8d857ea880281bdd5e21dc95c143d6b29"
 )
 
 
@@ -895,40 +1034,6 @@ _UK_NATIONAL_RELEASE_ID = "microcosm-uk-2024-25-national"
 _UK_LOCAL_LINE_RELEASE_ID_RE = re.compile(
     r"^microcosm-uk-2024-25-local-k(?P<n>[1-9][0-9]*)$"
 )
-
-
-def line_for_release_id(release_id: str) -> str | None:
-    """Return the ``<line>`` name of the ``latest-<line>.json`` pointer file.
-
-    Each such pointer file named the current build of one UK release before
-    those releases published into build folders: ``national`` for the national
-    release and ``local-k<N>`` for a local-area one. Only the pointer reader
-    still needs it.
-    """
-    if release_id == _UK_NATIONAL_RELEASE_ID:
-        return "national"
-    match = _UK_LOCAL_LINE_RELEASE_ID_RE.fullmatch(release_id)
-    if match is not None:
-        return f"local-k{match.group('n')}"
-    return None
-
-
-def dataset_role_for_line(line: str) -> str:
-    """The one dataset role a publication line may carry.
-
-    The national line carries national-default releases; every local-area
-    line carries non-default local-area releases. The loader refuses a
-    manifest that reached a ``latest-<line>.json`` pointer with the wrong
-    role, so a local-area release can never ride the national pointer (or
-    the reverse) on the strength of its release id alone. Nothing writes
-    those pointers any more; the loader still follows them in a repository
-    that has no ``releases.json``.
-    """
-    if line == "national":
-        return NATIONAL_DEFAULT_DATASET_ROLE
-    if re.fullmatch(r"local-k[1-9][0-9]*", line):
-        return NON_DEFAULT_LOCAL_AREA_DATASET_ROLE
-    raise ValueError(f"{line!r} is not a publication line.")
 
 
 # The dense joint national + local release (microcosm#762 A18, ruling
@@ -972,7 +1077,6 @@ _UK_DENSE_INCUMBENT_FILES = (
 _UK_DENSE_GATE_ENTRY_IDS = frozenset(
     {
         "uk_local_area_support",
-        "uk_local_brma_enum_domain",
         "uk_local_geography_ladder_post_calibration",
         "uk_local_per_family_fit",
         "uk_local_target_fit",
@@ -983,9 +1087,9 @@ _UK_DENSE_GATE_ENTRY_IDS = frozenset(
 _UK_DENSE_RELEASE_BLOCKING_IDS = _UK_DENSE_GATE_ENTRY_IDS
 _UK_DENSE_GATE_PHASES = ("terminal",)
 _UK_DENSE_GATE_DIGESTS = {
-    "gates_manifest_sha256": "e5bc33678ce84ed255ba118016f99fb61e5260e00347aa78f616bf53d04de309",
-    "policy_sha256": "7b97d72a15756b983ecf32a7b4155e0558533044408eb02e6a2d8be52ebe55d4",
-    "spec_fingerprint": "b4d77cdd8c75dcb67e3533040f82273944e45432d9605595cdb14bf58658c955",
+    "gates_manifest_sha256": "238f51220fc1e3bfb5907fd4c934e23fa5c7cd0a86d34f436d31b3775e194de1",
+    "policy_sha256": "6d5f12892a04d1b99b86d0c9a4c4d108243aab1a024444bb679e99b2a8acb0f4",
+    "spec_fingerprint": "1b37bbb587487d2934badc14a319ff4c9bd5bbed2a95b010f3c6ed72268e6e91",
 }
 _UK_DENSE_SOURCE_COVERAGE_KEYS = (
     "spine",
@@ -1011,23 +1115,6 @@ _UK_DENSE_SIGNED_EXCLUSION_GATES = (
     "uk_local_target_fit",
     "uk_input_mass_parity",
 )
-# The per-build tag shape UK national and local-area builds were tagged with
-# before the switch: the release, then the calibration attempt's time and
-# digest. The pointer-file reader and writer in microcosm.data.release check a
-# latest-<line>.json revision against it, so a hand-edited or stale pointer
-# cannot name a tag outside the release's builds.
-_UK_NATIONAL_REVISION_SUFFIX_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
-
-
-def _uk_line_cut_tag_re(release_id: str) -> re.Pattern[str] | None:
-    """Return the immutable cut-tag grammar for a promotable UK line."""
-    if line_for_release_id(release_id) is None:
-        return None
-    return re.compile(
-        re.escape(release_id) + "-" + _UK_NATIONAL_REVISION_SUFFIX_RE.pattern
-    )
-
-
 # The canonical release-dir filenames of the evidence the certification signs
 # (tools/assemble_uk_release_dir.py copies each byte-for-byte). Validation
 # binds every local file to its signed digest: a certification whose evidence
@@ -1154,7 +1241,6 @@ _UK_CERTIFICATION_SHARED_GATE_IDS = frozenset({"uk_aggregate_admin"})
 _UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
     {
         "uk_local_geography_ladder_post_calibration",
-        "uk_local_brma_enum_domain",
         "uk_local_area_support",
         "uk_local_target_fit",
         "uk_local_per_family_fit",
@@ -1172,10 +1258,17 @@ _UK_CERTIFICATION_PART_PHASES: Mapping[str, tuple[str, ...]] = {
 _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
     "spine": frozenset(
         {
+            "uk_atomic_area_mapping_integrity",
             "uk_brma_enum_domain",
             "uk_capital_gains_asset_type_enum_domain",
+            "uk_copy_area_agreement",
             "uk_council_tax_band_domain",
+            "uk_council_tax_reduction_within_bill",
+            "uk_geography_ladder",
+            "uk_high_value_copy_area_mapping_integrity",
+            "uk_local_authority_enum_domain",
             "uk_ons_household_type_enum_domain",
+            "uk_spi_copy_area_mapping_integrity",
             "uk_stage_age_tail_targets",
             "uk_stage_cgt_support_split_mass",
             "uk_stage_cgt_residential_split_mass",
@@ -1205,6 +1298,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_stage_spi_employment_shell_fit",
             "uk_stage_aps_occupation_fit",
             "uk_stage_lcfs_consumption_basis",
+            "uk_stage_lcfs_consumption_decile_fit",
             "uk_stage_lcfs_consumption_bus_pricing",
             "uk_stage_lcfs_consumption_energy_rake",
             "uk_stage_lcfs_consumption_excise_quantities",
@@ -1218,7 +1312,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_stage_pension_credit_take_up",
             "uk_stage_property_components",
             "uk_stage_property_purchases_fit",
-            "uk_stage_regional_home_values_ranking",
+            "uk_stage_area_home_values_ranking",
             "uk_stage_salary_sacrifice_realization",
             "uk_stage_spi_benefit_coherence",
             "uk_stage_spi_support_channel_mass",
@@ -1238,6 +1332,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_calibration_reference_coverage",
             "uk_cgt_projection_entrants",
             "uk_target_fit",
+            "uk_universal_credit_coverage",
             "uk_weight_ess",
             "uk_weight_ratio",
             "uk_zero_weight_strata",
@@ -1272,26 +1367,26 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "c552c77c2e6b0ca23323996820d9a2f53833fa0377eef4c607bc5fde32e939cf"
+            "01455c9b551106847d19a45ac9d338d71e0925cf17f0b09690a17ca0c2472b71"
         ),
         "policy_sha256": (
-            "0a2635b7b22034ee1fa9b6574bc259805397171b367f4c7941509648704bf1bb"
+            "7749b423484bc4953b88d386f8c220a2ae7ff46fcc8c5cf3f022d977b4e96792"
         ),
     },
     "calibration_seam": {
         "gates_manifest_sha256": (
-            "49549ca969fda237e1782cec7882913a183529725008c37b54ba18a3d49fb4fe"
+            "46c15762ad4df32c843382fb10c5936bc765f9afc006c26cdf308354ba193d53"
         ),
         "policy_sha256": (
-            "e420d4b55a803255886a32e8397a8e7f2671c68ac7e085d281b6cbf8f14008b6"
+            "275812d2a6af018e28989de403bb0239e9e90717723a9bde9a13bb7643725c5c"
         ),
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "ee03823fdac9c447a5aa5d0b3d7ba070c687fda671eba7964af82ee20bf3c779"
+            "a1fc92804f4613ce29ae0334f68ece82273960d4cb432a38fdb44a2191ddeeff"
         ),
         "policy_sha256": (
-            "9c804dd7788ccc75ca2347778f909efb5fb4241c63ba16c52a44e9ca53564bb5"
+            "c5228ffee556e0366e32697561462c223ae186f9589b670e17b63dcb59bd4a96"
         ),
     },
 }
@@ -1333,6 +1428,8 @@ def required_release_files(release_id: str) -> tuple[str, ...]:
         # release without one is refused at the required-files layer, not
         # just when part artifacts happen to be present.
         return (*REQUIRED_RELEASE_FILES, _UK_RELEASE_CERTIFICATION_FILE)
+    if is_be_release(release_id):
+        return BE_REQUIRED_RELEASE_FILES
     return REQUIRED_RELEASE_FILES
 
 
@@ -1590,7 +1687,10 @@ def _check_build_folder_release_details(
 
     With ``compatible_packages`` the compatibility lists must also include
     the built-with versions, as the national contract has always required.
-    The local-area contract never checked them, and still does not.
+    The local-area contract never checked them, and still does not. A build
+    of a BE release, in either role, runs on no PolicyEngine package and
+    records its engines in its build manifest instead (:func:`_check_be_engines`),
+    so its PolicyEngine records are checked only when it carries them.
     """
     built_at = manifest.get("built_at")
     if not isinstance(built_at, str) or not built_at:
@@ -1600,28 +1700,36 @@ def _check_build_folder_release_details(
     built_with_core_package = manifest.get("built_with_core_package")
     built_with_model_package = manifest.get("built_with_model_package")
     model_package = _expected_model_package(release_id)
-    _check_release_manifest_package(
-        built_with_core_package,
-        field="built_with_core_package",
-        expected_name="policyengine-core",
-        failures=failures,
-    )
-    _check_release_manifest_package(
-        built_with_model_package,
-        field="built_with_model_package",
-        expected_name=model_package,
-        failures=failures,
-    )
+    policyengine_records_optional = is_be_release(release_id)
+
+    def record_is_checked(field: str) -> bool:
+        return not policyengine_records_optional or field in manifest
+
+    if record_is_checked("built_with_core_package"):
+        _check_release_manifest_package(
+            built_with_core_package,
+            field="built_with_core_package",
+            expected_name="policyengine-core",
+            failures=failures,
+        )
+    if record_is_checked("built_with_model_package"):
+        _check_release_manifest_package(
+            built_with_model_package,
+            field="built_with_model_package",
+            expected_name=model_package,
+            failures=failures,
+        )
     if not compatible_packages:
         return
-    _check_compatible_package_entries(
-        manifest.get("compatible_core_packages"),
-        field="compatible_core_packages",
-        expected_name="policyengine-core",
-        built_with_package=built_with_core_package,
-        built_with_field="built_with_core_package",
-        failures=failures,
-    )
+    if record_is_checked("compatible_core_packages"):
+        _check_compatible_package_entries(
+            manifest.get("compatible_core_packages"),
+            field="compatible_core_packages",
+            expected_name="policyengine-core",
+            built_with_package=built_with_core_package,
+            built_with_field="built_with_core_package",
+            failures=failures,
+        )
     _check_compatible_package_entries(
         manifest.get("compatible_model_packages"),
         field="compatible_model_packages",
@@ -1729,7 +1837,13 @@ def _check_build_manifest(
             "(Python and package versions used for target materialization)."
         )
     else:
-        required_packages = ["python", "policyengine-core"]
+        # A BE build runs on the Axiom rules engine and EUROMOD, not on
+        # PolicyEngine packages, so it records its engines instead
+        # (_check_be_engines); a policyengine-core version it does record is
+        # checked as any other build's is.
+        required_packages = ["python"]
+        if not is_be_release(release_id) or "policyengine-core" in runtime:
+            required_packages.append("policyengine-core")
         model_package = _expected_model_package(release_id)
         if model_package is not None:
             required_packages.append(model_package)
@@ -1740,6 +1854,8 @@ def _check_build_manifest(
                     f"build_manifest.json 'runtime.{package}' must be a resolved "
                     "version, not missing or unknown."
                 )
+    if is_be_release(release_id):
+        _check_be_engines(manifest, failures)
     dataset = manifest.get("dataset")
     if not isinstance(dataset, Mapping):
         failures.append("build_manifest.json is missing the 'dataset' object.")
@@ -1967,6 +2083,8 @@ def _check_release_manifest(
             _check_us_release_dataset_file(
                 artifacts, release_id, failures, manifest=manifest
             )
+        if is_be_release(release_id):
+            _check_be_release_artifacts(manifest, failures)
     else:
         _check_calibration_diagnostics_declaration(manifest, artifacts, failures)
         for key, entry in artifacts.items():
@@ -2051,6 +2169,89 @@ def _check_us_release_artifacts(
         )
 
 
+def _check_be_engines(manifest: Mapping, failures: list[str]) -> None:
+    """A BE build's manifest records each engine the build ran on.
+
+    BE's builds run on the Axiom rules engine and EUROMOD, not on PolicyEngine
+    packages, so where a UK or US build records its PolicyEngine package
+    versions, a BE build records ``engines``, as BE's builds published before
+    the move do: each engine by name, with the version of each package
+    installed for it (``packages``), the model it ran (``model``), or both;
+    each one it records is well formed. A version is any non-empty string,
+    so a package recorded as not installed in a stage (as BE's 2025 build
+    records ``torch``) passes.
+    """
+    engines = manifest.get("engines")
+    if not isinstance(engines, Mapping) or not engines:
+        failures.append(
+            "build_manifest.json 'engines' must be a non-empty object naming each "
+            "engine a BE build ran on."
+        )
+        return
+    for name, engine in engines.items():
+        record: Mapping = engine if isinstance(engine, Mapping) else {}
+        packages = record.get("packages")
+        model = record.get("model")
+        packages_well_formed = (
+            isinstance(packages, Mapping)
+            and bool(packages)
+            and all(
+                isinstance(package, str)
+                and package
+                and isinstance(version, str)
+                and version
+                for package, version in packages.items()
+            )
+        )
+        model_well_formed = isinstance(model, str) and bool(model)
+        records_either = "packages" in record or "model" in record
+        if (
+            not records_either
+            or ("packages" in record and not packages_well_formed)
+            or ("model" in record and not model_well_formed)
+        ):
+            failures.append(
+                f"build_manifest.json 'engines.{name}' must record its "
+                "'packages' (each package's name and version), its 'model', or "
+                "both, each well formed."
+            )
+
+
+def _check_be_release_artifacts(manifest: Mapping, failures: list[str]) -> None:
+    """A BE build declares each file its release contract adds to the base set,
+    under the key :data:`_BE_ADDED_RELEASE_ARTIFACTS` gives it.
+
+    The publisher hands the emitter only the two manifests and the declared
+    artifacts, so a file the contract requires that is present but not
+    declared would not be published; and an artifact's key is its role in a
+    build folder, by which the emitter hands the demographics and the reform
+    validation to the collector. The calibration diagnostics are checked
+    the same way already (:func:`_check_calibration_diagnostics_declaration`).
+    """
+    artifacts = manifest.get("artifacts")
+    declared = artifacts if isinstance(artifacts, Mapping) else {}
+    for key, filename in _BE_ADDED_RELEASE_ARTIFACTS.items():
+        if _artifact_by_path(manifest, filename) is None:
+            failures.append(
+                f"release_manifest.json artifacts must include {filename!r} for "
+                "BE releases."
+            )
+            continue
+        entry = declared.get(key)
+        if isinstance(entry, Mapping) and entry.get("path") == filename:
+            continue
+        other_keys = sorted(
+            str(other)
+            for other, other_entry in declared.items()
+            if isinstance(other_entry, Mapping) and other_entry.get("path") == filename
+        )
+        failures.append(
+            f"release_manifest.json declares {filename!r} under the key "
+            f"{', '.join(repr(other) for other in other_keys)}; a BE build "
+            f"declares it under {key!r}, the role its build folder gives it."
+        )
+
+
 def _check_us_release_dataset_file(
     artifacts: Mapping,
     release_id: str,
@@ -2064,10 +2265,14 @@ def _check_us_release_dataset_file(
     published into the national release, and new builds use the
     ``microcosm_`` names. An annual build (``manifest`` is its release
     manifest) declares its own files instead
-    (:func:`_check_us_annual_dataset_files`).
+    (:func:`_check_us_annual_dataset_files`), and so does a local-annual
+    build (:func:`_check_us_local_annual_dataset_files`).
     """
     if release_id == US_ANNUAL_RELEASE_ID:
         _check_us_annual_dataset_files(manifest or {}, artifacts, failures)
+        return
+    if release_id == US_LOCAL_ANNUAL_RELEASE_ID:
+        _check_us_local_annual_dataset_files(manifest or {}, artifacts, failures)
         return
     expected = US_RELEASE_DATASET_FILES.get(release_id)
     if expected is None:
@@ -2130,6 +2335,107 @@ def _check_us_annual_dataset_files(
             + " or ".join(repr(name) for name in US_ANNUAL_BASE_DATASET_FILES)
             + f"); it declares {base_files}."
         )
+
+
+def us_local_annual_projected_keys(manifest: object) -> dict[str, object]:
+    """A local-annual build's projected years, artifact key to year.
+
+    ``metadata.dataset_years`` maps each family, named by its base dataset's
+    key, to its years; every year whose key is not the family's own is a
+    projected year. Anything unreadable gives no projected year, which the
+    dataset-file check then refuses.
+    """
+    metadata = manifest.get("metadata") if isinstance(manifest, Mapping) else None
+    families = metadata.get("dataset_years") if isinstance(metadata, Mapping) else None
+    projected: dict[str, object] = {}
+    for family, years in families.items() if isinstance(families, Mapping) else ():
+        if isinstance(years, Mapping):
+            projected.update(
+                {
+                    key: year
+                    for year, key in years.items()
+                    if isinstance(key, str) and key != family
+                }
+            )
+    return projected
+
+
+def _check_us_local_annual_dataset_files(
+    manifest: Mapping, artifacts: Mapping, failures: list[str]
+) -> None:
+    """A local-annual build's H5 files: its base year's, and one per projected year.
+
+    The projected years are the years ``metadata.dataset_years`` maps to a
+    key other than its family's (:func:`us_local_annual_projected_keys`);
+    there must be at least one. Each is artifact
+    ``microcosm_us_<year>_acs_local`` in ``microcosm_us_<year>_acs_local.h5``.
+    The one other microdata artifact is the base local-area build's dataset,
+    under one of :data:`US_LOCAL_ANNUAL_BASE_DATASET_FILES`.
+    """
+    projected = us_local_annual_projected_keys(manifest)
+    if not projected:
+        failures.append(
+            f"release_manifest.json for release {US_LOCAL_ANNUAL_RELEASE_ID!r} "
+            "must declare at least one projected year in metadata.dataset_years."
+        )
+    for key, year in projected.items():
+        expected = f"microcosm_us_{year}_acs_local"
+        entry = artifacts.get(key)
+        path = entry.get("path") if isinstance(entry, Mapping) else None
+        kind = entry.get("kind") if isinstance(entry, Mapping) else None
+        if key != expected or path != f"{expected}.h5" or kind != "microdata":
+            failures.append(
+                f"release_manifest.json for release "
+                f"{US_LOCAL_ANNUAL_RELEASE_ID!r} must declare its {year} H5 as "
+                f"microdata artifact {expected!r} in {expected + '.h5'!r}; it "
+                f"declares artifact {key!r} in {path!r} of kind {kind!r}."
+            )
+    base_files = sorted(
+        str(entry.get("path"))
+        for key, entry in artifacts.items()
+        if isinstance(entry, Mapping)
+        and entry.get("kind") == "microdata"
+        and key not in projected
+    )
+    if len(base_files) != 1 or base_files[0] not in US_LOCAL_ANNUAL_BASE_DATASET_FILES:
+        failures.append(
+            f"release_manifest.json for release {US_LOCAL_ANNUAL_RELEASE_ID!r} "
+            "must declare one microdata artifact besides its projected years, "
+            "the base local-area build's dataset under that build's file name ("
+            + " or ".join(repr(name) for name in US_LOCAL_ANNUAL_BASE_DATASET_FILES)
+            + f"); it declares {base_files}."
+        )
+
+
+def _us_local_area_gated_microdata(
+    release_manifest: Mapping | None, release_id: str | None
+) -> list[Mapping]:
+    """The microdata artifacts a US local-area gate certifies.
+
+    The package stage grades one H5. In a local-annual build that is the
+    base build's dataset, which the build carries unchanged with its gates;
+    the projected years' H5s are certified by the annual acceptance report
+    instead. Every other local-area release has one microdata artifact.
+    """
+    artifacts = (
+        release_manifest.get("artifacts")
+        if isinstance(release_manifest, Mapping)
+        else None
+    )
+    if not isinstance(artifacts, Mapping):
+        return []
+    projected = (
+        us_local_annual_projected_keys(release_manifest)
+        if release_id == US_LOCAL_ANNUAL_RELEASE_ID
+        else {}
+    )
+    return [
+        entry
+        for key, entry in artifacts.items()
+        if isinstance(entry, Mapping)
+        and entry.get("kind") == "microdata"
+        and key not in projected
+    ]
 
 
 def _check_default_dataset_artifact(
@@ -3309,6 +3615,7 @@ def _check_uk_gate_battery_report(
         "country",
         "release_id",
         "release_candidate",
+        "synthetic_smoke",
         "spec_fingerprint",
         "gates_manifest_sha256",
         "phases",
@@ -3347,6 +3654,11 @@ def _check_uk_gate_battery_report(
             f"{file} release_candidate must be true: a report produced off "
             "the candidate posture excused absent evidence and cannot be "
             "promoted into a release."
+        )
+    if report.get("synthetic_smoke") is not False:
+        failures.append(
+            f"{file} synthetic_smoke must be false: a synthetic smoke build "
+            "ran on a fixture, not the population, and is never a release."
         )
     if report.get("blocked_at_phase") is not None:
         failures.append(f"{file} blocked_at_phase must be null for a release.")
@@ -3623,6 +3935,7 @@ def _check_uk_gate_battery_report(
         "country",
         "release_id",
         "release_candidate",
+        "synthetic_smoke",
         "spec_fingerprint",
         "gates_manifest_sha256",
         "policy_sha256",
@@ -3661,6 +3974,7 @@ def _check_uk_gate_battery_report(
         "country",
         "release_id",
         "release_candidate",
+        "synthetic_smoke",
         "spec_fingerprint",
         "gates_manifest_sha256",
         "policy_sha256",
@@ -5114,6 +5428,11 @@ def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None
     build_manifest_path = release_dir / "build_manifest.json"
     if build_manifest_path.is_file():
         build_manifest = _load_json(build_manifest_path, failures)
+        if build_manifest is not None and is_be_release(release_id):
+            # A BE build in the local-area role records its engines as one in
+            # the national-default role does (_check_build_manifest), since
+            # it need not record PolicyEngine packages in either.
+            _check_be_engines(build_manifest, failures)
         if build_manifest is not None and publishes_to_build_folder(release_id):
             _check_build_folder_identity(
                 build_manifest,
@@ -5144,12 +5463,14 @@ def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None
                     release_manifest=release_manifest,
                     build_manifest=build_manifest,
                     failures=failures,
+                    release_id=release_id,
                 )
                 _check_us_local_area_spm_measurement_gate(
                     gate_summary,
                     release_manifest=release_manifest,
                     build_manifest=build_manifest,
                     failures=failures,
+                    release_id=release_id,
                 )
 
     diagnostics_path = release_dir / "calibration_diagnostics.json"
@@ -5352,7 +5673,7 @@ def _check_uk_dense_gate_report(
     """Verify the signed local gate-battery report the dense line ships.
 
     Same producer and signing dance as the exact-k terminal report, scoped to
-    the local battery: the seven local entries, one terminal phase, the local
+    the local battery: the six local entries, one terminal phase, the local
     scoped digests, release posture attested, every release-blocking entry
     passed, ``gate_outcomes_sha256`` recomputed, and the HMAC over the
     canonical report re-nulled at the signature slot.
@@ -6108,7 +6429,9 @@ def _check_local_area_release_manifest(
         for name, entry in artifacts.items()
         if isinstance(entry, Mapping) and entry.get("kind") == "microdata"
     ]
-    if len(microdata) != 1:
+    # A local-annual build declares its base H5 and one H5 per projected
+    # year; its dataset-file check below counts them.
+    if len(microdata) != 1 and release_id != US_LOCAL_ANNUAL_RELEASE_ID:
         failures.append(
             "release_manifest.json must declare exactly one microdata "
             f"artifact; found {sorted(microdata)!r}."
@@ -6116,7 +6439,9 @@ def _check_local_area_release_manifest(
     if build_folder:
         _check_build_folder_artifacts(artifacts, failures)
         # A new build of the US local-area release declares its dataset file.
-        _check_us_release_dataset_file(artifacts, release_id, failures)
+        _check_us_release_dataset_file(
+            artifacts, release_id, failures, manifest=manifest
+        )
         return
     for name, entry in artifacts.items():
         if not isinstance(entry, Mapping):
@@ -6169,8 +6494,10 @@ def _check_local_area_gates(gate_summary: Mapping, failures: list[str]) -> None:
 def _refuse_misplaced_annual_years(release_dir: Path, manifest: object) -> None:
     """Refuse a build-folder build whose release does not match its annual years.
 
-    In the build-folder layout only builds of :data:`US_ANNUAL_RELEASE_ID`
-    declare ``metadata.dataset_years``, and each of them must
+    In the build-folder layout only builds of the annual releases
+    (:data:`US_ANNUAL_BASE_RELEASES`: :data:`US_ANNUAL_RELEASE_ID` and
+    :data:`US_LOCAL_ANNUAL_RELEASE_ID`) declare ``metadata.dataset_years``,
+    and each of them must
     (:func:`microcosm.data.annual_projections.annual_release_refusal`). It
     runs before a release's contract chooses its validator, so a source
     enrichment, a recertification or an evidence-tier build is held to it
@@ -6318,6 +6645,7 @@ def _check_us_local_area_stored_inputs_gate(
     release_manifest: Mapping | None,
     build_manifest: Mapping | None,
     failures: list[str],
+    release_id: str | None = None,
 ) -> None:
     """Require the ACS package stage's stored-input gate, bound to the release.
 
@@ -6330,11 +6658,17 @@ def _check_us_local_area_stored_inputs_gate(
     microdata artifact; ``build_manifest.json`` must carry the same entry.
     Engine-free: the check reads JSON only.
 
+    In a local-annual build (``release_id`` is
+    :data:`US_LOCAL_ANNUAL_RELEASE_ID`) the gate is the base build's, carried
+    unchanged, and it certifies the base H5, the build's one microdata
+    artifact that is not a projected year (:func:`_us_local_area_gated_microdata`).
+
     No published release is exempt. The four US local-area releases on the Hub
     predate the gate. Nothing re-validates a published release automatically,
-    and a local-area release cannot be an annual-projection base, so only a
-    fresh publish of a local directory runs this; re-publishing one of them
-    means re-packaging it, which runs the check. One of them
+    so only a fresh publish of a local directory runs this; re-publishing one
+    of them means re-packaging it, which runs the check. A local-annual build
+    carries its base build's gate, so its base must be a build packaged with
+    the check. One of them
     (``populace-us-2024-buildo-acs-local-767312d60-20260923T074941Z``) stores
     two columns the check refuses.
     """
@@ -6367,16 +6701,7 @@ def _check_us_local_area_stored_inputs_gate(
         engine_label=_built_with_us_engine_label(release_manifest, failures),
         failures=failures,
     )
-    artifacts = (
-        release_manifest.get("artifacts")
-        if isinstance(release_manifest, Mapping)
-        else None
-    )
-    microdata = [
-        entry
-        for entry in (artifacts.values() if isinstance(artifacts, Mapping) else ())
-        if isinstance(entry, Mapping) and entry.get("kind") == "microdata"
-    ]
+    microdata = _us_local_area_gated_microdata(release_manifest, release_id)
     # More or fewer than one microdata artifact is already a manifest failure.
     if len(microdata) == 1 and gate.get("artifact_sha256") != microdata[0].get(
         "sha256"
@@ -6419,6 +6744,7 @@ def _check_us_local_area_spm_measurement_gate(
     release_manifest: Mapping | None,
     build_manifest: Mapping | None,
     failures: list[str],
+    release_id: str | None = None,
 ) -> None:
     """Require the ACS package stage's SPM measurement gate, bound to the release.
 
@@ -6478,16 +6804,7 @@ def _check_us_local_area_spm_measurement_gate(
         _check_spm_measurement_details(
             details, owner=owner, engine=gate.get("engine"), failures=failures
         )
-    artifacts = (
-        release_manifest.get("artifacts")
-        if isinstance(release_manifest, Mapping)
-        else None
-    )
-    microdata = [
-        entry
-        for entry in (artifacts.values() if isinstance(artifacts, Mapping) else ())
-        if isinstance(entry, Mapping) and entry.get("kind") == "microdata"
-    ]
+    microdata = _us_local_area_gated_microdata(release_manifest, release_id)
     # More or fewer than one microdata artifact is already a manifest failure.
     if len(microdata) == 1 and gate.get("artifact_sha256") != microdata[0].get(
         "sha256"
@@ -7322,8 +7639,7 @@ def release_dataset_role(release_dir: Path | str) -> str:
 
     Read from ``release_manifest.json``'s ``dataset_role``. An absent field
     or unreadable manifest is the national default — the pre-role-class
-    shape — so every historical release keeps its meaning; the publish path
-    separately refuses pointer updates for any non-default role.
+    shape — so every historical release keeps its meaning.
     """
 
     manifest_path = Path(release_dir) / "release_manifest.json"
@@ -7404,6 +7720,7 @@ def validate_release_dir(
 
     if not release_dir.is_dir():
         raise ReleaseContractError(release_dir, [f"{release_dir} is not a directory."])
+    _refuse_unregistered_uk_local_release(release_dir, release_id)
 
     # Role dispatch is strict about a PRESENT dataset_role: only an absent
     # field gets the legacy national semantics; an explicit null, boolean,
@@ -7958,6 +8275,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
 
     if not release_dir.is_dir():
         raise ReleaseContractError(release_dir, [f"{release_dir} is not a directory."])
+    _refuse_unregistered_uk_local_release(release_dir, release_id)
 
     build_folder = publishes_to_build_folder(release_id)
 
