@@ -17678,7 +17678,7 @@ def test_checkpoint_identity_protection_key_and_stale_checkpoint_miss(
     protected run MISSES a column-less legacy checkpoint instead of loading
     it (a load would silently drop the protection spec, because
     _compile_materialized_target_registry keeps only specs whose measures
-    exist on the materialized household table)."""
+    are a staged household column or a stored target row)."""
     builder = _load_builder_module()
     monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
 

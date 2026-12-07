@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import h5py
@@ -591,3 +593,37 @@ def test__given_a_file_in_neither_layout__then_refuses(tmp_path) -> None:
 
     with pytest.raises(module.TargetSupportError, match="neither"):
         _diagnose(module, paths, [TARGET_NAME])
+
+
+@pytest.mark.parametrize("dataset", ["rows/indptr", "rows/names", "weights/values"])
+def test__given_rows_layout_missing_a_dataset__then_refuses(tmp_path, dataset) -> None:
+    module = _load_tool_module()
+    paths = _write_fixture(tmp_path, layout="rows")
+    with h5py.File(paths["checkpoint"], "r+") as checkpoint:
+        del checkpoint[dataset]
+
+    with pytest.raises(module.TargetSupportError, match="cannot be read"):
+        _diagnose(module, paths, [TARGET_NAME])
+
+
+def test_the_tool_loads_without_the_us_runtime_package() -> None:
+    """Importing ``microcosm.build.us_runtime`` builds the policyengine-us
+    tax-benefit system wherever the engine is installed, so the tool reads
+    either layout with h5py, numpy and pandas alone."""
+
+    tool = _TEST_PATHS.repository / "tools" / "diagnose_us_target_support.py"
+    code = (
+        "import importlib.util, sys\n"
+        "spec = importlib.util.spec_from_file_location("
+        f"'diagnose_us_target_support', {str(tool)!r})\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "print(sorted(name for name in sys.modules "
+        "if name.startswith('microcosm.build.us_runtime')))\n"
+    )
+
+    loaded = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+
+    assert loaded.stdout.strip() == "[]"

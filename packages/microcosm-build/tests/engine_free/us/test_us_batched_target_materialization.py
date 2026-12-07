@@ -856,6 +856,20 @@ def _drop_rows(h5) -> None:
     del h5["rows"]
 
 
+def _drop_schema_version(h5) -> None:
+    del h5.attrs["schema_version"]
+
+
+def _change_identity_digest(h5) -> None:
+    h5.attrs["identity_sha256"] = "0" * 64
+
+
+def _store_household_ids_as_floats(h5) -> None:
+    household_ids = np.asarray(h5["rows"]["household_ids"]).astype(np.float64)
+    del h5["rows"]["household_ids"]
+    h5["rows"].create_dataset("household_ids", data=household_ids)
+
+
 @pytest.mark.parametrize(
     "alter, error, message",
     [
@@ -864,6 +878,9 @@ def _drop_rows(h5) -> None:
         (_mark_weights_calibrated, RuntimeError, "household weights"),
         (_widen_positions, TypeError, "target rows.*int32"),
         (_drop_rows, RuntimeError, "no target rows"),
+        (_drop_schema_version, RuntimeError, "records no schema_version"),
+        (_change_identity_digest, RuntimeError, "identity hash mismatch"),
+        (_store_household_ids_as_floats, RuntimeError, "other households"),
     ],
     ids=[
         "household IDs reordered",
@@ -871,6 +888,9 @@ def _drop_rows(h5) -> None:
         "weights of another kind",
         "positions stored as int64",
         "rows missing",
+        "schema version missing",
+        "identity digest changed",
+        "household IDs stored as floats",
     ],
 )
 def test_target_cache_file_this_schema_cannot_have_written_is_refused(
@@ -893,6 +913,47 @@ def test_target_cache_file_this_schema_cannot_have_written_is_refused(
 
     with pytest.raises(error, match=message):
         _load_through_cache(builder, frame, path, identity, "b" * 40)
+
+
+def test_target_cache_hit_refuses_a_filter_it_holds_only_as_a_row(
+    monkeypatch, tmp_path
+) -> None:
+    """A target whose filter is a column target compilation writes is kept
+    on a miss, whose target frame has that column. A hit's frame has only the
+    staged columns, and the file holds the filter's values only as a row, so
+    calibration could not apply the filter: the hit refuses the target
+    instead of calibrating without it."""
+
+    import dataclasses
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    filtered = dataclasses.replace(
+        _spec("household_input_of_agi_filers", "fixture", measure="household_input"),
+        filter="agi_amount",
+    )
+    identity = _cache_identity(builder)
+    path = tmp_path / "target_frame_checkpoint.h5"
+
+    def load(commit):
+        return builder._load_or_materialize_target_frame(
+            frame,
+            (*_TARGETS, filtered),
+            target_frame_checkpoint_path=path,
+            target_frame_checkpoint_identity=identity,
+            target_frame_checkpoint_build_commit=commit,
+            maximum_microsim_batch_size=2,
+        )
+
+    _, _, miss_registry, miss = load("a" * 40)
+
+    assert miss["target_frame_checkpoint"]["status"] == "miss_written"
+    assert filtered.name in [spec.name for spec in miss_registry.specs]
+    with pytest.raises(
+        RuntimeError, match="household_input_of_agi_filers.*'agi_amount'"
+    ):
+        load("b" * 40)
 
 
 def test_population_aggregate_scan_follows_helpers_and_cross_record_markers(
