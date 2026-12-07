@@ -807,7 +807,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
     producer_schedule = identities["base"]["pool_code"]["gap_fill_producer_schedule"]
     assert producer_schedule["status"] == "all_producers_precede_activation"
     assert producer_schedule["direction_count"] == 2
-    assert producer_schedule["target_count"] == 48
+    assert producer_schedule["target_count"] == 50
     digests = {
         name: pool_tool._pool_checkpoint_identity_sha256(value)
         for name, value in identities.items()
