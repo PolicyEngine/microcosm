@@ -17,11 +17,13 @@ overrides it was given.
 contract's upload checks only: the required files, both manifests and the
 agreement the data checks do not cover, and the SHA-256 value of each file. A
 UK dense build runs its release's whole contract at upload either way. A
-build without the record was made before builds ran these checks, so upload
-refuses its reform validation and its progress uploads and runs the data
-checks itself, as it did before; a compatibility recertification, which
-carries its published parent's files, is not refused for them. That second
-path goes once no such build remains to be published.
+build without the record was made before builds ran these checks, or is a US
+certification whose final checks refused it after scoring, which keeps both
+manifests. Upload refuses its reform validation (a missing one too, for a US
+national or evidence build) and its progress uploads, each unless given the
+same override, and runs the data checks itself; a compatibility
+recertification, which carries its published parent's files, is not refused
+for them.
 """
 
 from __future__ import annotations

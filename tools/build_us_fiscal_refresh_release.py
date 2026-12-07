@@ -584,6 +584,7 @@ from microcosm.data.build_checks import (
     ALLOW_INCOMPLETE_REFORM_VALIDATION,
     ALLOW_MISSING_STAGING,
     complete_build_checks,
+    recorded_build_checks,
     staging_block_undelivered,
 )
 from microcosm.data.build_folder_manifests import (
@@ -2682,6 +2683,19 @@ def _refuse_certified_release_dir_reuse(release_dir: Path) -> None:
     """
 
     if _finished_release_manifest(release_dir) is not None:
+        if _certification_checks_failed(release_dir):
+            raise RuntimeError(
+                f"Release directory {release_dir} holds a certification whose "
+                "final checks refused the build once it was scored, or "
+                "stopped while they ran; both manifests stay, without the "
+                "record that the checks ran. Publish the build with "
+                "microcosm-publish-release-build, which runs those checks "
+                "again, once the file or the release contract at fault is "
+                f"fixed (with {ALLOW_INCOMPLETE_REFORM_VALIDATION} or "
+                f"{ALLOW_MISSING_STAGING} for those refusals), or remove both "
+                "manifests deliberately to certify the build again, which "
+                "scores it again."
+            )
         raise RuntimeError(
             f"Release directory {release_dir} already carries a certified "
             "release (its release and build manifests name the build). Choose "
@@ -2763,13 +2777,13 @@ def _build_certified_as_evidence(release_root: Path) -> bool:
     mistake, not an edit, until certification signs (PR 4b).
     """
 
-    manifest = _finished_release_manifest(
-        _certification_release_dir(release_root, evidence_release=True)
-    )
+    release_dir = _certification_release_dir(release_root, evidence_release=True)
+    manifest = _finished_release_manifest(release_dir)
     return (
         manifest is not None
         and manifest.get("tier") == "evidence"
         and bool(manifest.get("known_failures"))
+        and not _certification_checks_failed(release_dir)
     )
 
 
@@ -2842,6 +2856,12 @@ US_BUILD_INCOMPLETE_KIND = "microcosm_us_national_build_incomplete"
 #: (:func:`_failed_build_holding`, review of #1681).
 US_CERTIFICATION_FAILURES_FILENAME = "certification_failures.json"
 US_CERTIFICATION_FAILURES_KIND = "microcosm_us_certification_failures"
+#: The ``step`` of an attempt certification's final checks recorded: they
+#: refused the build once both manifests were written, or stopped before they
+#: finished. The manifests stay (review of #1882), so this attempt, with no
+#: record of the checks in the build manifest, says no certification shipped
+#: the build (:func:`_certification_checks_failed`).
+US_BUILD_CHECKS_STEP = "build_checks"
 
 
 def _recorded_certification_failures(
@@ -2910,10 +2930,53 @@ def _mark_build_incomplete(release_root: Path, *, build: str) -> Path:
 def _build_certified_at_the_certified_tier(release_root: Path) -> bool:
     """Whether a certification finished the build into the national release."""
 
-    manifest = _finished_release_manifest(
-        _certification_release_dir(release_root, evidence_release=False)
+    release_dir = _certification_release_dir(release_root, evidence_release=False)
+    manifest = _finished_release_manifest(release_dir)
+    return (
+        manifest is not None
+        and manifest.get("tier") != "evidence"
+        and not _certification_checks_failed(release_dir)
     )
-    return manifest is not None and manifest.get("tier") != "evidence"
+
+
+def _certification_checks_failed(release_dir: Path) -> bool:
+    """Whether the manifests in ``release_dir`` are a certification its final
+    checks refused, or that stopped while they ran.
+
+    That certification keeps both manifests (review of #1882), without the
+    record that the checks ran, and adds a :data:`US_BUILD_CHECKS_STEP`
+    attempt to :data:`US_CERTIFICATION_FAILURES_FILENAME` beside the build's
+    record. A build certified before certification ran these checks has
+    neither and counts as certified, as before. A record of the checks that
+    does not read counts as failed, and so does a failure register that does
+    not read, as :func:`_recorded_certification_failures` counts it.
+    """
+
+    release_dir = Path(release_dir)
+    try:
+        if recorded_build_checks(release_dir) is not None:
+            return False
+    except ValueError:
+        return True
+    release_root = release_dir.parent.parent
+    path = release_root / US_CERTIFICATION_FAILURES_FILENAME
+    if not path.exists():
+        return False
+    try:
+        record_sha256 = json.loads(
+            (release_root / US_BUILD_RECORD_FILENAME).read_text(encoding="utf-8")
+        ).get("record_sha256")
+    except (OSError, ValueError, AttributeError):
+        record_sha256 = None
+    try:
+        attempts = json.loads(path.read_text(encoding="utf-8"))["attempts"]
+        return any(
+            attempt.get("step") == US_BUILD_CHECKS_STEP
+            and attempt.get("record_sha256") in (None, record_sha256)
+            for attempt in attempts
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return True
 
 
 def _failed_build_holding(path: Path) -> str | None:
@@ -2932,7 +2995,9 @@ def _failed_build_holding(path: Path) -> str | None:
     (:func:`_build_failed`), if a certification of it found gates failing
     (:data:`US_CERTIFICATION_FAILURES_FILENAME`) and none has certified it,
     or if its own directory holds the #568 weight evidence, unless an
-    evidence-tier certification has made it an evidence release. A record
+    evidence-tier certification has made it an evidence release. Manifests a
+    certification kept when its final checks refused the build certify
+    nothing (:func:`_certification_checks_failed`). A record
     that does not read cannot be certified, so its build counts as failed,
     as the --out refusal counts it
     (:func:`_refuse_overwriting_a_build_awaiting_certification`), and so
@@ -23291,6 +23356,8 @@ def _record_certification_failures(
     record: _USBuildRecord,
     certification: _Certification,
     failures: Sequence[str],
+    *,
+    step: str | None = None,
 ) -> Path:
     """Add the gate failures one certification found to the build's register.
 
@@ -23303,7 +23370,8 @@ def _record_certification_failures(
     attempts and any that name no record (review of #1676). Written before
     the certified tier refuses, or the evidence tier checks owners, so the
     build is no reference while no certification has shipped it
-    (:func:`_failed_build_holding`).
+    (:func:`_failed_build_holding`). ``step`` names the step that found the
+    failures when it is not a gate (:data:`US_BUILD_CHECKS_STEP`).
     """
 
     path = Path(record.release_root) / US_CERTIFICATION_FAILURES_FILENAME
@@ -23327,6 +23395,7 @@ def _record_certification_failures(
             "tier": "evidence" if certification.evidence_release else "certified",
             "commit": certification.commit,
             "recorded_at": datetime.now(UTC).isoformat(),
+            **({"step": step} if step is not None else {}),
             "failures": [str(failure) for failure in failures],
         }
     )
@@ -23943,10 +24012,34 @@ def _certify_us_build(
             ),
             allow_missing_staging=certification.allow_missing_staging,
         )
-    except ReleaseContractError as refused:
+    except BaseException as stopped:
         # The scored build keeps its manifests, without the record that its
         # checks ran: upload runs them again for it (review of #1882), so a
-        # fix or an override needs no new scoring.
+        # fix or an override needs no new scoring. The attempt joins the
+        # build's certification failures, so the kept manifests make its
+        # files no reference (_certification_checks_failed).
+        failures = (
+            list(stopped.failures)
+            if isinstance(stopped, ReleaseContractError)
+            else [
+                "its build checks stopped before they finished: "
+                f"{type(stopped).__name__}: {stopped}"
+            ]
+        )
+        try:
+            _record_certification_failures(
+                record, certification, failures, step=US_BUILD_CHECKS_STEP
+            )
+        except Exception as record_error:  # pragma: no cover - defensive
+            print(
+                "warning: could not add the refused build checks to "
+                f"{US_CERTIFICATION_FAILURES_FILENAME}: "
+                f"{type(record_error).__name__}: {record_error}",
+                file=sys.stderr,
+            )
+        if not isinstance(stopped, ReleaseContractError):
+            raise
+        refused = stopped
         raise SystemExit(
             f"Build {release_id}: its checks refused it once it was scored. "
             f"{refused} Both manifests stay, without the record that its "
@@ -23956,7 +24049,9 @@ def _certify_us_build(
             "publishes the build, once the file or the release contract at "
             f"fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
             f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
-            "staging refusals."
+            f"staging refusals: {publication['publish_command']}. To certify "
+            "the build again instead (at the other tier, say), remove both "
+            "manifests deliberately; that scores it again."
         ) from refused
     for contract_warning in contract_warnings:
         print(f"warning: release contract: {contract_warning}", file=sys.stderr)

@@ -17,9 +17,11 @@ contract's data checks and refused an incomplete reform validation and
 progress uploads that never arrived, and recorded that it did
 (:mod:`microcosm.data.build_checks`); for such a build the contract runs its
 upload checks only, except a UK dense build's, which runs whole. Any other
-build made before builds recorded their own checks is refused here for
-either, and gets the data checks too; a compatibility recertification, which
-carries its published parent's files, is not refused for them. Nothing here
+build (one made before builds recorded their own checks, or a US
+certification whose final checks refused it after scoring) is refused here
+for either, unless given the same override, and gets the data checks too; a
+compatibility recertification, which carries its published parent's files,
+is not refused for them. Nothing here
 writes to the Hub. No command publishes a release that
 ``publishes_to_build_folder`` does not name: the June 2023 UK release and
 ``populace-uk-<year>-<tier>-k<N>`` releases take no new builds, and a new
@@ -63,6 +65,7 @@ from microcosm.data.contract import (
     RELEASE_MANIFEST_FILE_ROLE,
     RELEASE_ROLES,
     US_EVIDENCE_RELEASE_ID,
+    US_NATIONAL_RELEASE_ID,
     US_RELEASES,
     publishes_to_build_folder,
     unregistered_uk_local_release,
@@ -431,7 +434,15 @@ def publication_refusal(
         )
     failures = []
     if not allow_incomplete_reform_validation:
-        failures.append(reform_validation_failure(release_dir))
+        # US certification requires the file of the builds it places in these
+        # releases, and upload repeats that for one it refused.
+        failures.append(
+            reform_validation_failure(
+                release_dir,
+                required=Path(release_dir).name
+                in (US_NATIONAL_RELEASE_ID, US_EVIDENCE_RELEASE_ID),
+            )
+        )
     if not allow_missing_staging:
         failures.append(staging_failure(release_dir))
     failure = next((failure for failure in failures if failure is not None), None)

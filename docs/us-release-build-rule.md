@@ -169,6 +169,10 @@ A US national build and its certification are two steps (microcosm#1585 item
   again: `microcosm-publish-release-build` runs those checks again for it,
   after a fix to the file or the contract at fault, and takes
   `--allow-incomplete-reform-validation` and `--allow-missing-staging`.
+  Certification adds that attempt to `certification_failures.json`, so the
+  kept manifests certify nothing for a later build: its files are no
+  reference. Removing both manifests by hand is the only way to certify the
+  build again, at the other tier for example, and that scores it again.
   A build refuses an `--out` that holds a build awaiting
   certification or a certified build, and checks for a certified one again
   just before it writes the H5; a failed build's `--out` may be built into

@@ -168,8 +168,10 @@ engine), the US source-coverage checks, and a local-area release's check
 results in `gate_summary.json`. It still checks the required files, both
 manifests and the rest of their agreement, and each file's SHA-256. Every one
 of those data checks is a US or local-area check, so a UK national or BE
-build gets its whole contract at publication either way. A build without the record, made before builds recorded their
-checks, gets the whole contract at publication. A source enrichment, a
+build gets its whole contract at publication either way. A build without the
+record, made before builds recorded their checks or a US certification whose
+final checks refused it after scoring, gets the whole contract at
+publication. A source enrichment, a
 compatibility recertification and a UK dense release run their own contracts
 in full either way.
 
@@ -775,8 +777,10 @@ unchanged.
   assembler skips those two refusals. `publication_refusal`
   (`microcosm.data.release`) runs before a build's release contract at
   publication: it refuses non-release smoke output, and, for a build that
-  records no checks of its own, the same two refusals, each unless
-  `microcosm-publish-release-build` was given its override flag. That covers
+  records no checks of its own, the same two refusals (a missing reform
+  validation too, for a US national or evidence build, as certification
+  refuses it), each unless `microcosm-publish-release-build` was given its
+  override flag. That covers
   an older build and a US certification whose final checks refused it after
   scoring, which keeps its manifests, so neither is scored again. For a build
   that records its checks, either flag is refused: its overrides are in its
