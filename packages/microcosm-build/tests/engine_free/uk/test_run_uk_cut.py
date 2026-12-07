@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import base64
-import dataclasses
 import hashlib
 import io
 import json
-import os
 import re
 import shlex
 import zipfile
@@ -641,22 +638,18 @@ class FakeBuild:
         self,
         paths: cut.CutPaths,
         fail: set[str] | None = None,
-        signer: str | None = None,
     ) -> None:
         self.paths = paths
         self.calls: list[str] = []
         self.argv: dict[str, list[str]] = {}
         self.env: dict[str, dict[str, str]] = {}
         self.fail = fail or set()
-        self.signer = signer
         #: Builds the fake publisher listed, as ``releases.json`` would.
         self.published: list[str] = []
 
     def _report(self, **payload) -> str:
-        """A gate report, signed by ``signer``'s fingerprint when one is set."""
+        """A gate report."""
 
-        if self.signer:
-            payload["attestation"] = {"signing_key_sha256": self.signer}
         return json.dumps(payload)
 
     def __call__(
@@ -771,11 +764,11 @@ def _recorded_reference_stands(monkeypatch):
     monkeypatch.setattr(cut, "uk_cut_reference_withdrawal", lambda reference: None)
 
 
-def _runner(tmp_path, fake=None, signer=None, *, reference=True):
+def _runner(tmp_path, fake=None, *, reference=True):
     paths = _paths(tmp_path)
     if reference:
         _reference(paths)
-    fake = fake or FakeBuild(paths, signer=signer)
+    fake = fake or FakeBuild(paths)
     sources = {s.key: s for s in cut.load_input_sources()}
     runner = cut.Runner(
         paths=paths, sources=sources, python="py", execute=fake, log=lambda _: None
@@ -1030,15 +1023,15 @@ def test_a_failed_dry_run_is_rerun(tmp_path):
     assert fake.calls.count("national") == 1
 
 
-def test_a_retried_spine_keeps_the_signed_failure_report(tmp_path):
-    """A gate-blocked spine writes its signed report before any H5; the
+def test_a_retried_spine_keeps_the_failure_report(tmp_path):
+    """A gate-blocked spine writes its report before any H5; the
     builder deletes sidecars on start, so a retry must move the attempt."""
 
     runner, fake = _runner(tmp_path)
     paths = runner.paths
     paths.spine_dir.mkdir(parents=True)
     report = paths.spine_h5.with_suffix(".spine_gates.json")
-    report.write_text('{"shippable": false, "attestation": {"signature": "s"}}')
+    report.write_text('{"shippable": false}')
     with pytest.raises(cut.CutError, match="--retry-spine"):
         cut.run_spine(runner, staging_local_only=True)
     assert fake.calls == [] and report.exists()
@@ -1127,138 +1120,18 @@ def test_the_cache_never_trusts_bytes_it_did_not_hash(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# Signing key: a cut resumes only under the key that signed it                  #
+# The receipt                                                                  #
 # --------------------------------------------------------------------------- #
 
-KEY_A, KEY_B = b"\xa1" * 32, b"\xb2" * 32
 
+def test_the_receipt_records_no_signing_key(tmp_path):
+    """Reports are tied to the build by SHA-256, so a cut has no signer."""
 
-def _fp(key: bytes) -> str:
-    return hashlib.sha256(key).hexdigest()
-
-
-def _env(key: bytes) -> dict[str, str]:
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
-    return {UK_GATE_SIGNING_KEY_ENV: base64.b64encode(key).decode()}
-
-
-@pytest.fixture
-def two_builders(monkeypatch):
-    """Two registered, active builders' keys, each with its own label."""
-
-    from microcosm.data import gate_signing_keys as registry
-
-    table = {
-        _fp(key): registry.GateSigningKey(
-            key_sha256=_fp(key),
-            label=label,
-            status="active",
-            custodian=f"{label}'s holder",
-            held_in="the test",
-            registered="2026-10-26",
-            evidence="test",
-        )
-        for key, label in ((KEY_A, "builder-a"), (KEY_B, "builder-b"))
-    }
-    monkeypatch.setattr(
-        registry, "_registry", lambda country: table if country == "uk" else None
-    )
-    return table
-
-
-def test_a_resumed_cut_needs_the_key_that_signed_it(tmp_path, two_builders):
-    runner, _ = _runner(tmp_path, signer=_fp(KEY_A))
-    cut.run_spine(runner, staging_local_only=True)
-    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
-    other = cut.signing_key_check(paths=runner.paths, environ=_env(KEY_B))
-    assert not other.ok
-    assert "builder-a" in other.detail and _fp(KEY_A) in other.detail
-    assert cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A)).ok
-
-
-def test_an_unfinished_attempt_does_not_bind_the_key(tmp_path, two_builders):
-    runner, _ = _runner(tmp_path, signer=_fp(KEY_A))
-    cut.run_spine(runner, staging_local_only=True)
-    run = runner.paths.run_dir
-    run.mkdir(parents=True)
-    (run / f"{cut.CANDIDATE_NAME}.terminal_gates.json").write_text(
-        json.dumps({"attestation": {"signing_key_sha256": _fp(KEY_B)}})
-    )
-    # No build record: --retry-national moves this attempt aside before it runs.
-    assert cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A)).ok
-
-
-def test_a_cut_signed_by_two_keys_is_refused(tmp_path, two_builders):
-    runner, fake = _runner(tmp_path, signer=_fp(KEY_A))
-    cut.run_spine(runner, staging_local_only=True)
-    fake.signer = _fp(KEY_B)
-    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
-    check = cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A))
-    assert not check.ok and "more than one key" in check.detail
-
-
-def test_a_signer_retired_after_certification_still_finishes(tmp_path, two_builders):
-    runner, _ = _runner(tmp_path, signer=_fp(KEY_A))
-    cut.run_spine(runner, staging_local_only=True)
-    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
-    cut.run_score(runner)
-    two_builders[_fp(KEY_A)] = dataclasses.replace(
-        two_builders[_fp(KEY_A)], status="retired", retired_on="2026-10-26"
-    )
-    # The certification still has to be signed, which a retired key may not do.
-    assert not cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A)).ok
-    cut.run_certify(runner)
-    # Assembly and publication only verify.
-    assert cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A)).ok
-
-
-def test_the_receipt_names_the_cut_signer(tmp_path, two_builders, monkeypatch):
-    runner, _ = _runner(tmp_path, signer=_fp(KEY_A))
-    _all(runner)
-    for name, value in _env(KEY_B).items():
-        monkeypatch.setenv(name, value)
-    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "published": False})
-    receipt = json.loads(runner.paths.receipt.read_text())
-    assert receipt["signing_key_sha256"] == _fp(KEY_A)
-
-
-def test_the_signed_reports_are_the_ones_assembly_reads(tmp_path):
     runner, _ = _runner(tmp_path)
     _all(runner)
-    argv = cut.assemble_argv(runner.paths, python="py")
-
-    def value(flag: str) -> Path:
-        return Path(argv[argv.index(flag) + 1])
-
-    assert set(cut.cut_signed_reports(runner.paths)) == {
-        value("--spine-h5").with_suffix(".spine_gates.json"),
-        value("--seam-gate-report"),
-        value("--release-cut-gate-json"),
-        value("--certification-json"),
-    }
-
-
-@settings(max_examples=60, deadline=None)
-@given(signers=st.lists(st.sampled_from([None, "a", "b"]), min_size=1, max_size=4))
-def test_reports_bind_one_key_or_none(tmp_path_factory, signers):
-    root = tmp_path_factory.mktemp("reports")
-    fingerprints = {"a": _fp(KEY_A), "b": _fp(KEY_B)}
-    reports = []
-    for index, signer in enumerate(signers):
-        attestation = (
-            {} if signer is None else {"signing_key_sha256": fingerprints[signer]}
-        )
-        report = root / f"report{index}.json"
-        report.write_text(json.dumps({"attestation": attestation}))
-        reports.append(report)
-    named = {signer for signer in signers if signer}
-    if len(named) > 1:
-        with pytest.raises(cut.CutError, match="more than one key"):
-            cut.reports_signing_key(reports)
-    else:
-        expected = fingerprints[named.pop()] if named else None
-        assert cut.reports_signing_key(reports) == expected
+    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "published": False})
+    receipt = json.loads(runner.paths.receipt.read_text())
+    assert "signing_key_sha256" not in receipt
 
 
 # --------------------------------------------------------------------------- #
@@ -1304,12 +1177,7 @@ def test_a_reservation_needs_both_its_tool_and_its_caller(flags):
         cut._parse(["preflight", "--label", "t", *flags])
 
 
-def test_the_signing_key_reaches_only_the_steps_that_sign_or_verify(
-    tmp_path, monkeypatch
-):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "key-under-test")
+def test_every_step_gets_the_hub_token(tmp_path, monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-under-test")
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)
@@ -1319,18 +1187,13 @@ def test_the_signing_key_reaches_only_the_steps_that_sign_or_verify(
     cut.run_score(runner)
     cut.run_certify(runner)
     cut.run_assemble(runner)
-    with_key = {
-        step for step, env in fake.env.items() if UK_GATE_SIGNING_KEY_ENV in env
-    }
-    assert with_key == {"spine", "national", "certify", "assemble"}
-    assert {"national-dry-run", "score"} <= set(fake.env) - with_key
+    assert {"spine", "national-dry-run", "national", "score", "certify"} <= set(
+        fake.env
+    )
     assert all(env["HF_TOKEN"] == "hf-under-test" for env in fake.env.values())
 
 
-def test_the_preflight_test_runs_never_get_the_key(monkeypatch):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "key-under-test")
+def test_the_surface_check_is_told_where_the_facts_are(monkeypatch):
     seen = []
     monkeypatch.setattr(
         cut.subprocess,
@@ -1342,7 +1205,6 @@ def test_the_preflight_test_runs_never_get_the_key(monkeypatch):
     cut.contract_pin_check("py")
     cut.surfaces_check("py", Path("/facts"))
     assert len(seen) == 2
-    assert all(UK_GATE_SIGNING_KEY_ENV not in env for env in seen)
     assert seen[1]["CHRONICLE_UK_FACTS"] == "/facts"
 
 
@@ -1367,12 +1229,10 @@ def hub(monkeypatch):
 
 
 def _with_emitter(monkeypatch, emitter):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
     started = []
 
     def start():
-        started.append(UK_GATE_SIGNING_KEY_ENV in os.environ)
+        started.append(True)
         return emitter
 
     # Where the build's own code has it, so a rename there fails here.
@@ -1381,10 +1241,8 @@ def _with_emitter(monkeypatch, emitter):
 
 
 def test_the_hub_checks_ask_the_builds_emitter(hub, monkeypatch):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
     from test_support.microcosm_build.emitter import FakeEmitterClient
 
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "key-under-test")
     emitter = FakeEmitterClient()
     started = _with_emitter(monkeypatch, emitter)
     checks = cut.hub_checks()
@@ -1395,9 +1253,7 @@ def test_the_hub_checks_ask_the_builds_emitter(hub, monkeypatch):
     ]
     assert all(c.ok for c in checks), checks
     assert emitter.calls.count("check_write_access") == 2 and emitter.closed
-    # The emitter inherits the environment; preflight signs nothing.
-    assert started == [False]
-    assert os.environ[UK_GATE_SIGNING_KEY_ENV] == "key-under-test"
+    assert started == [True]
 
 
 def _read_only():
@@ -1893,10 +1749,7 @@ class FakeDenseSpine:
         self.argv, self.env = argv, env
         h5 = Path(argv[argv.index("--spine-h5") + 1])
         profile = Path(argv[argv.index("--stage-profile-dir") + 1])
-        report = {
-            "shippable": not self.fail,
-            "attestation": {"signing_key_sha256": "e" * 64},
-        }
+        report = {"shippable": not self.fail}
         h5.with_suffix(".spine_gates.json").write_text(json.dumps(report))
         (profile / "stage_profile.json").write_text('{"schema_version": 1}')
         if self.fail:
@@ -1918,17 +1771,12 @@ def _dense_runner(tmp_path: Path, fake: FakeDenseSpine):
     return runner, paths
 
 
-def test_a_dense_spine_is_built_once_then_handed_over(tmp_path, monkeypatch):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "a key")
+def test_a_dense_spine_is_built_once_then_handed_over(tmp_path):
     fake = FakeDenseSpine()
     runner, paths = _dense_runner(tmp_path, fake)
     cut.run_dense_spine(runner)
     cut.run_dense_spine(runner)
     assert fake.calls == 1
-    # A release-candidate spine is shippable only once signed.
-    assert fake.env[UK_GATE_SIGNING_KEY_ENV] == "a key"
     assert not paths.spine_dir.exists()
     files = cut.dense_spine_handoff(paths)
     assert [file.name for file in files] == [
@@ -1977,7 +1825,7 @@ def test_an_unfinished_dense_spine_is_kept_and_moved_aside_only_on_retry(tmp_pat
 
 
 def test_the_dense_spine_checks_what_it_needs_and_nothing_else(tmp_path, monkeypatch):
-    """Git, the environment, the key, the registers, a larger disk floor and
+    """Git, the environment, the registers, a larger disk floor and
     a memory floor; never the reference, the Hub's write access, the contract
     pins or the target surfaces, which only a national cut needs."""
 
@@ -1992,9 +1840,6 @@ def test_the_dense_spine_checks_what_it_needs_and_nothing_else(tmp_path, monkeyp
 
     monkeypatch.setattr(cut, "git_checks", passing("git"))
     monkeypatch.setattr(cut, "environment_checks", passing("environment"))
-    monkeypatch.setattr(
-        cut, "signing_key_check", lambda **k: cut.Check("key", True, "")
-    )
     monkeypatch.setattr(
         cut, "register_expiry_check", lambda today: cut.Check("registers", True, "")
     )
@@ -2147,9 +1992,6 @@ def test_a_host_under_the_memory_floor_builds_no_dense_spine(tmp_path, monkeypat
 
     for name in ("git_checks", "environment_checks", "host_checks"):
         monkeypatch.setattr(cut, name, lambda *a, **k: [])
-    monkeypatch.setattr(
-        cut, "signing_key_check", lambda **k: cut.Check("key", True, "")
-    )
     monkeypatch.setattr(
         cut, "register_expiry_check", lambda today: cut.Check("registers", True, "")
     )
