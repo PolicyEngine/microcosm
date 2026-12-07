@@ -156,24 +156,53 @@ target:
 
 - **Two values refuse.** The calibration would take two levels for one
   quantity and could meet neither.
-- **One value is one target.** The target of the smallest fact id stays, so
-  feed order does not choose, and its metadata `ledger_cell_also_given_by`
-  names the other facts. A pass that divides a parent among its members needs
-  each member one time, and a cell bound twice weighs one quantity twice in
-  the loss.
+- **One value is one target.** A pass that divides a parent among its
+  members needs each member one time, and a cell bound twice weighs one
+  quantity twice in the loss. The target that stays is one that the solve
+  filters of the declared target sets keep: `national_state` drops a row of
+  the district file and a row that a known gap holds out, so a Historic Table
+  2 row stays before an equal row of the district file. Among the rest, the
+  target of the smallest fact id stays, so feed order does not choose. Its
+  metadata `ledger_cell_also_given_by` names the other facts; the
+  concept-budget key of the target-loss weights leaves that key out, since it
+  is provenance, and the US spec bundle lists it with the other keys that
+  the concept key leaves out (`us/spec/calibration.yaml`).
 
 Two spellings of one population are one cell. A filter whose value restricts
 nothing (`all`, or empty) is not part of a cell: a fact that states
 `income_range=all` and a fact that leaves the dimension out are one cell, as
-the US compile reads them. A fact with no universe key is keyed by its
-universe domain. The rule reads only the metadata that the shared Ledger
-compile writes, so the US declares nothing for it. It runs on the compiled
-registry, after every pass, so it sees what the calibration reads.
+the US compile reads them. A universe of a domain alone is that domain,
+whether or not the fact also carries the publisher's universe key; a
+universe with constraint rows is its key. The rule reads only the metadata
+that the shared Ledger compile writes. It runs on the compiled registry,
+after every pass, so it sees what the calibration reads.
+
+The steps before the rule compare facts in the same way, through one shared
+function (`restricting` of `microcosm.build.ledger_cells`). If one step
+compared the dimensions as written, it would split a quantity that the next
+step joins, and a part of the quantity would drop:
+
+- **The district crosswalk** adds the rows of a quantity that it sends to
+  one current district, whichever way each source row writes the dimension.
+- **The latest-vintage selection** replaces the older year of a file with
+  its newer year, whichever way each year writes the dimension. The period
+  is the only thing that it chooses by. Facts of one target shape at its
+  latest period that give different values refuse the compile
+  (`ConflictingLatestFactsError`); facts that give one value are one fact,
+  the one of the smallest id. Before, the selection kept the first such fact
+  in feed order. The pinned feed has no such facts.
+- **The fill of one-seat states** matches a state total to the district rows
+  of its quantity.
 
 On the pinned feed the rule finds no cell of two values. Table 1.2 gives the
 TY2023 national return count and adjusted gross income with the values of
 Table 1.1, so the Table 1.1 targets stay and the Table 1.2 copies stop
 binding: the compile has 28,099 targets, and `national_state` 6,197.
+
+A limit: when two district files give the districts of one state, their
+targets carry two share totals and two uprating factors, so the group check
+of the ACS local loss refuses that state. It refuses; it does not bind a
+wrong value. A pinned feed has one district file.
 
 ## What changed at the feed re-pin
 

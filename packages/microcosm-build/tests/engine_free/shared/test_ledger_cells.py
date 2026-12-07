@@ -2,8 +2,8 @@
 
 The rule of :mod:`microcosm.build.ledger_cells` reads only the metadata of
 the shared Ledger compile, so these specs name no country: three levels,
-three places at each, three quantities, a filter, two universes, three
-sources and two values.
+three places at each, three quantities, a filter, two universes written
+three ways, three sources and two values.
 """
 
 from __future__ import annotations
@@ -18,26 +18,30 @@ from microcosm.build.ledger_cells import (
     ledger_cell,
     ledger_cell_conflicts,
     one_target_per_ledger_cell,
+    restricting,
+    restricts_nothing,
 )
 from microcosm.calibrate import TargetSpec
 
 #: A target: level, place, quantity, filter value (``None`` leaves the
-#: filter out), universe, period, source and value.
-_Binding = tuple[int, int, int, str | None, int, int, int, float]
+#: filter out), universe, how the universe is written, period, source and
+#: value.
+_Binding = tuple[int, int, int, str | None, int, str, int, int, float]
 
 
-def _spec(binding: _Binding, *, universe_by: str, noise: int = 0) -> TargetSpec:
+def _spec(binding: _Binding, *, noise: int = 0) -> TargetSpec:
     """A Ledger spec of a binding: its source's fact of the cell.
 
-    The universe is a universe key (``universe_by="key"``) or only a
-    universe domain (``"domain"``). ``noise`` changes what a cell must not
-    depend on: the label, the record set and the fact's own period.
+    The universe is written as the publisher's universe key and its domain
+    (``"both"``), the domain alone, or the key alone. ``noise`` changes what
+    a cell must not depend on: the label, the record set and the fact's own
+    period.
     """
 
-    level, place, quantity, band, universe, period, source, value = binding
+    level, place, quantity, band, universe, written, period, source, value = binding
     fact = (
         f"source{source}.level{level}.place{place}.q{quantity}.{band}."
-        f"u{universe}.{period}"
+        f"u{universe}.{written}.{period}"
     )
     metadata = {
         "ledger_source_record_id": fact,
@@ -54,9 +58,9 @@ def _spec(binding: _Binding, *, universe_by: str, noise: int = 0) -> TargetSpec:
     }
     if band is not None:
         metadata["ledger_filter_band"] = band
-    if universe_by == "key":
+    if written in ("both", "key"):
         metadata["ledger_universe_constraint_set_key"] = f"universe-key-{universe}"
-    else:
+    if written in ("both", "domain"):
         metadata["ledger_domain"] = f"universe-domain-{universe}"
     return TargetSpec(
         name=f"{fact}#{value}",
@@ -71,10 +75,17 @@ def _spec(binding: _Binding, *, universe_by: str, noise: int = 0) -> TargetSpec:
 
 
 def _cell_of(binding: _Binding) -> tuple:
-    """The cell of a binding: a band of ``all`` and no band are one cell."""
+    """The cell of a binding.
 
-    level, place, quantity, band, universe, period, _source, _value = binding
-    return (level, place, quantity, None if band == "all" else band, universe, period)
+    A band of ``all`` (any case) and no band are one cell. A universe written
+    with its domain is the domain, so the key and the domain together, and
+    the domain alone, are one universe; the key alone is the key.
+    """
+
+    level, place, quantity, band, universe, written, period, _source, _value = binding
+    band = None if band is not None and band.lower() == "all" else band
+    universe_by = "key" if written == "key" else "domain"
+    return (level, place, quantity, band, (universe_by, universe), period)
 
 
 _bindings = st.lists(
@@ -82,8 +93,9 @@ _bindings = st.lists(
         st.integers(0, 2),
         st.integers(0, 2),
         st.integers(0, 2),
-        st.sampled_from((None, "all", "low", "high")),
+        st.sampled_from((None, "all", "All", "low", "high")),
         st.integers(0, 1),
+        st.sampled_from(("both", "domain", "key")),
         st.sampled_from((2024, 2025)),
         st.integers(0, 2),
         st.sampled_from((1.0, 2.0)),
@@ -96,17 +108,17 @@ _bindings = st.lists(
 @settings(max_examples=200, deadline=None)
 @given(
     bindings=_bindings,
-    universe_by=st.sampled_from(("key", "domain")),
+    dropped=st.frozensets(st.integers(0, 2), max_size=2),
     noise=st.integers(0, 3),
     others=st.integers(0, 2),
 )
 # Two sources give one cell two values: one conflict.
 @example(
     bindings=[
-        (1, 0, 0, "low", 0, 2024, 0, 1.0),
-        (1, 0, 0, "low", 0, 2024, 1, 2.0),
+        (1, 0, 0, "low", 0, "both", 2024, 0, 1.0),
+        (1, 0, 0, "low", 0, "both", 2024, 1, 2.0),
     ],
-    universe_by="key",
+    dropped=frozenset(),
     noise=0,
     others=0,
 )
@@ -114,60 +126,74 @@ _bindings = st.lists(
 # do: one target stays, the one of the smaller fact id.
 @example(
     bindings=[
-        (0, 0, 0, None, 0, 2024, 1, 1.0),
-        (0, 0, 0, None, 0, 2024, 0, 1.0),
+        (0, 0, 0, None, 0, "both", 2024, 1, 1.0),
+        (0, 0, 0, None, 0, "both", 2024, 0, 1.0),
     ],
-    universe_by="key",
+    dropped=frozenset(),
+    noise=0,
+    others=0,
+)
+# The same two, where a surface drops the source of the smaller fact id: the
+# other stays (review of microcosm#1791).
+@example(
+    bindings=[
+        (0, 0, 0, None, 0, "both", 2024, 1, 1.0),
+        (0, 0, 0, None, 0, "both", 2024, 0, 1.0),
+    ],
+    dropped=frozenset({0}),
     noise=0,
     others=0,
 )
 # A filter of "all" and no filter are one cell (review of microcosm#1791).
 @example(
     bindings=[
-        (1, 0, 0, "all", 0, 2024, 0, 1.0),
-        (1, 0, 0, None, 0, 2024, 1, 2.0),
+        (1, 0, 0, "All", 0, "both", 2024, 0, 1.0),
+        (1, 0, 0, None, 0, "both", 2024, 1, 2.0),
     ],
-    universe_by="key",
+    dropped=frozenset(),
     noise=0,
     others=0,
 )
-# Two universes stated by their domains only are two cells (review of
-# microcosm#1791).
+# One universe written with its key and without it is one cell; two
+# universes written by their domains are two (reviews of microcosm#1791).
 @example(
     bindings=[
-        (0, 0, 0, None, 0, 2024, 0, 1.0),
-        (0, 0, 0, None, 1, 2024, 1, 2.0),
+        (0, 0, 0, None, 0, "both", 2024, 0, 1.0),
+        (0, 0, 0, None, 0, "domain", 2024, 1, 2.0),
+        (0, 1, 0, None, 0, "domain", 2024, 0, 1.0),
+        (0, 1, 0, None, 1, "domain", 2024, 1, 2.0),
     ],
-    universe_by="domain",
+    dropped=frozenset(),
     noise=0,
     others=0,
 )
 # One quantity at two levels, places, filters and periods: five cells.
 @example(
     bindings=[
-        (0, 0, 0, "low", 0, 2024, 0, 1.0),
-        (1, 0, 0, "low", 0, 2024, 1, 2.0),
-        (1, 1, 0, "low", 0, 2024, 1, 1.0),
-        (1, 1, 0, "high", 0, 2024, 2, 2.0),
-        (1, 1, 0, "high", 0, 2025, 0, 1.0),
+        (0, 0, 0, "low", 0, "key", 2024, 0, 1.0),
+        (1, 0, 0, "low", 0, "key", 2024, 1, 2.0),
+        (1, 1, 0, "low", 0, "key", 2024, 1, 1.0),
+        (1, 1, 0, "high", 0, "key", 2024, 2, 2.0),
+        (1, 1, 0, "high", 0, "key", 2025, 0, 1.0),
     ],
-    universe_by="key",
+    dropped=frozenset(),
     noise=1,
     others=2,
 )
 def test_each_cell_keeps_one_target_of_one_value(
-    bindings, universe_by, noise, others
+    bindings, dropped, noise, others
 ) -> None:
     """A cell is one quantity, restricted by its filters, in one universe, at
     one place, level and period, whatever its source. Targets of one cell
-    with two values refuse; targets of one cell with one value are one
-    target, the one of the smallest fact id, which names the other facts.
-    The label, record set and fact period of a spec do not change its cell,
-    and specs of no Ledger fact stay as they are."""
+    with two values refuse. Targets of one cell with one value are one
+    target: the one that the preference ranks first (here, a source outside
+    ``dropped``), then the one of the smallest fact id; it names the other
+    facts. The label, record set and fact period of a spec do not change its
+    cell, and specs of no Ledger fact stay as they are."""
 
     specs = [
         *(
-            _spec(binding, universe_by=universe_by, noise=noise + index)
+            _spec(binding, noise=noise + index)
             for index, binding in enumerate(bindings)
         ),
         # Specs of no Ledger fact have no cell.
@@ -182,13 +208,17 @@ def test_each_cell_keeps_one_target_of_one_value(
             for index in range(others)
         ),
     ]
+
+    def prefer(spec: TargetSpec) -> bool:
+        return spec.family in {f"family{source}" for source in dropped}
+
     by_cell: dict[tuple, list[TargetSpec]] = {}
     for binding, spec in zip(bindings, specs, strict=False):
         by_cell.setdefault(_cell_of(binding), []).append(spec)
     conflicting = {
         cell
         for cell, cell_specs in by_cell.items()
-        if len({s.value for s in cell_specs}) > 1
+        if len({spec.value for spec in cell_specs}) > 1
     }
 
     assert len(ledger_cell_conflicts(specs)) == len(conflicting)
@@ -197,17 +227,19 @@ def test_each_cell_keeps_one_target_of_one_value(
         with pytest.raises(
             LedgerCellConflictError, match=f"^{len(conflicting)} calibration cell"
         ):
-            one_target_per_ledger_cell(specs)
+            one_target_per_ledger_cell(specs, prefer=prefer)
         return
 
-    kept = {spec.name: spec for spec in one_target_per_ledger_cell(specs)}
+    kept = {
+        spec.name: spec for spec in one_target_per_ledger_cell(specs, prefer=prefer)
+    }
     expected: dict[str, str | None] = {
         spec.name: None for spec in specs[len(bindings) :]
     }
     for cell_specs in by_cell.values():
         first, *rest = sorted(
             cell_specs,
-            key=lambda s: (s.metadata["ledger_source_record_id"], s.name),
+            key=lambda s: (prefer(s), s.metadata["ledger_source_record_id"], s.name),
         )
         facts = sorted(
             {s.metadata["ledger_source_record_id"] for s in rest}
@@ -217,3 +249,31 @@ def test_each_cell_keeps_one_target_of_one_value(
     assert set(kept) == set(expected)
     for name, also in expected.items():
         assert kept[name].metadata.get(ALSO_GIVEN_BY_KEY) == also, name
+
+
+@pytest.mark.parametrize(
+    ("value", "restricts"),
+    [
+        ("all", False),
+        ("ALL", False),
+        (" All ", False),
+        ("", False),
+        (None, False),
+        ("all_ages", True),
+        ("low", True),
+        (0, True),
+    ],
+)
+def test_a_value_of_all_or_nothing_restricts_nothing(value, restricts) -> None:
+    """``all`` in any case or spacing, an empty value and no value restrict
+    nothing; anything else, ``0`` included, restricts."""
+
+    assert restricts_nothing(value) is not restricts
+
+
+def test_restricting_keeps_the_filters_that_restrict() -> None:
+    """Of a mapping of filters or dimensions, the entries that restrict
+    something stay; the steps of a compile compare facts by them."""
+
+    filters = {"band": "low", "status": "All", "age": None, "sex": "", "n": 0}
+    assert restricting(filters) == {"band": "low", "n": 0}

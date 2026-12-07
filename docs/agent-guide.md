@@ -458,6 +458,18 @@ build at the tier `ROUTE_A_CERTIFY_TIER` chooses and looks for it in that
 tier's `releases/<release>/`, runs only
 `microcosm-publish-release-build --preflight-only`, which checks the build
 offline, and leaves publication to Max.
+`route_a.sh --sample` builds no base: it draws a household sample of the base
+H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
+on it with `--sample-receipt`, without staging and with every stage stopped
+above 28 GiB of memory, then stops at the build record with
+`ROUTE_A_SAMPLED.json`. The build's ID begins `populace-us-2024-sample-`, as
+the release requires of a sample build. Certification refuses such a build.
+To check that a change leaves the 5% national run's outputs byte-identical,
+run `tools/run_us_before_after.py run` at the commits before and after it:
+it runs both on one sample with one thread count and compares their builds
+with `tools/compare_us_sample_builds.py`. Running it starts two data builds,
+so it needs the operator's go-ahead; see the runbook's "Comparing two
+commits".
 
 The US fiscal-refresh builder scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless
@@ -518,7 +530,13 @@ subsample it and probe it as
 [the release build rule](us-release-build-rule.md#probing-an-export-on-a-household-subsample)
 describes (`tools/sample_us_export_households.py`,
 `tools/probe_us_post_export.py`). The probe's verdicts are diagnostics, not
-certification. Its sampler tests must stay off `microcosm.build.us_runtime`:
+certification. To run the release on a 5% sample of a base H5 instead, sample
+the base with `tools/sample_us_base_households.py`
+([Sampling a base H5](us-release-build-rule.md#sampling-a-base-h5-for-the-5-national-run))
+and run the release with `--sample-receipt`
+([Running the release on a base sample](us-release-build-rule.md#running-the-release-on-a-base-sample)).
+No tier certifies such a build.
+Both samplers' tests must stay off `microcosm.build.us_runtime`:
 importing that package builds the policyengine-us tax-benefit system wherever
 the engine is installed.
 

@@ -1025,6 +1025,55 @@ def test__cli__release_manifest_does_not_replace_required_static_inputs(
     assert "--selection-source-manifest" in stderr
 
 
+def test__cli__a_sample_build_is_no_export_input_mass_reference(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """A sample build (--sample-receipt) ran on a sample of its base's
+    households, so the preflight refuses its H5 as its export input-mass
+    reference, as the release tool does (tracker task 1.9 · 2)."""
+    cli = _load_preflight_cli()
+    out = tmp_path / "out"
+    reference = out / "artifacts" / "microcosm_us_2024.h5"
+    reference.parent.mkdir(parents=True)
+    reference.write_bytes(b"h5")
+    (out / "build_record.json").write_text(
+        json.dumps(
+            {
+                "kind": "microcosm_us_national_build_record",
+                "build": "populace-us-2024-sample-fixture",
+                "layout": {"build_dir": "build"},
+                "settings": {},
+                "terminal_gate_failures": [],
+                "sample": {"households": 9_000},
+            }
+        )
+    )
+    reached: list[dict[str, object]] = []
+
+    def run_preflight(**kwargs):
+        reached.append(kwargs)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(cli, "run_preflight", run_preflight)
+    with pytest.raises(SystemExit) as error:
+        cli.main(
+            [
+                "--base-h5",
+                str(tmp_path / "base.h5"),
+                "--new-lineage",
+                "--export-input-mass-reference-h5",
+                str(reference),
+            ]
+        )
+
+    assert error.value.code == 2
+    assert reached == []
+    assert (
+        f"--export-input-mass-reference-h5 {reference} belongs to sample build "
+        "populace-us-2024-sample-fixture" in capsys.readouterr().err
+    )
+
+
 def test__cli__a_failed_build_is_no_export_input_mass_reference(
     monkeypatch, tmp_path, capsys
 ) -> None:

@@ -847,33 +847,46 @@ def test_reemissions_follow_the_one_fact_per_record_id_rule() -> None:
 
 def test_bands_are_shares_of_the_state_total_the_registry_binds() -> None:
     """Two same-period Colorado totals with one selection key but different
-    record ids and values (the second is twice the first): latest-vintage
-    selection binds one of them, and in either feed order every band is a
-    share of the one that binds, with the share it records."""
+    record ids. With different values (the second is twice the first) the
+    selection refuses in either feed order: nothing says which level the
+    bands follow. With one value the total of the smaller id binds in either
+    feed order, and every band is a share of it, with the share it records."""
+    from microcosm.build.us_runtime import fiscal_targets
+
     totals = _totals("CO", 2022, CO_2022_TOTAL_RETURNS, CO_2022_TOTAL_AGI)
-    doubled = []
-    for fact in totals:
-        twin_id = f"{fact['lineage']['source_record_id']}_restated"
-        doubled.append(
-            {
-                **fact,
-                "value": 2 * fact["value"],
-                "lineage": {"source_record_id": twin_id},
-                "aggregate_fact_key": f"{fact['aggregate_fact_key']}_restated",
-                "semantic_fact_key": f"{fact['semantic_fact_key']}_restated",
-                "legacy_fact_key": f"{fact['legacy_fact_key']}_restated",
-            }
-        )
-    facts = [*_partition("CO", 2023, CO_2023), *totals, *doubled]
-    bound_controls = set()
-    for ordering in (facts, list(reversed(facts))):
+
+    def restated(factor: int) -> list[dict]:
+        twins = []
+        for fact in totals:
+            twin_id = f"{fact['lineage']['source_record_id']}_restated"
+            twins.append(
+                {
+                    **fact,
+                    "value": factor * fact["value"],
+                    "lineage": {"source_record_id": twin_id},
+                    "aggregate_fact_key": f"{fact['aggregate_fact_key']}_restated",
+                    "semantic_fact_key": f"{fact['semantic_fact_key']}_restated",
+                    "legacy_fact_key": f"{fact['legacy_fact_key']}_restated",
+                }
+            )
+        return twins
+
+    partition = _partition("CO", 2023, CO_2023)
+    doubled = [*partition, *totals, *restated(2)]
+    for ordering in (doubled, list(reversed(doubled))):
+        with pytest.raises(fiscal_targets.ConflictingLatestFactsError):
+            _compile(ordering)
+
+    copied = [*partition, *totals, *restated(1)]
+    for ordering in (copied, list(reversed(copied))):
         registry = _compile(ordering)
         bound = {
             spec.metadata["ledger_source_record_id"]: spec
             for spec in registry.specs
             if ".state_broad." in spec.name
         }
-        assert len(bound) == 2  # one total per measure binds
+        # One total per measure binds, and feed order does not choose it.
+        assert set(bound) == {fact["lineage"]["source_record_id"] for fact in totals}
         bands = _band_specs(registry)
         assert len(bands) == len(BINDING_BANDS) * len(MEASURES)
         for spec in bands.values():
@@ -881,9 +894,6 @@ def test_bands_are_shares_of_the_state_total_the_registry_binds() -> None:
             assert spec.value / control.value == pytest.approx(
                 float(spec.metadata["state_agi_band_share"]), rel=1e-12
             )
-        bound_controls |= set(bound)
-    # The two orders bind different twins, so the check covered both values.
-    assert len(bound_controls) == 4
 
 
 def test_an_excluded_state_total_anchors_no_bands(monkeypatch) -> None:

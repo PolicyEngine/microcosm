@@ -1,0 +1,101 @@
+{
+  "builds": {
+    "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z": {
+      "target_surface": {
+        "constraint_matrix": {
+          "columns": 345942,
+          "nnz": 20438314,
+          "rows": 6232
+        },
+        "n_records": 345942,
+        "n_targets": 6232,
+        "names_sha256": "ed9b40b3049358ff251f97ff4ab9ac0ce5521e852f4b20a49b38838f720d003a",
+        "schema_version": 1,
+        "sha256": "aa807359dfe087d0d5f06b04dc457ac816df327df4e6426f82e29105418b29d5",
+        "values_sha256": "fea1214587352e2f88e1ace160c093da662c31bd99b8f7e1df2c45cd70aca2ab",
+        "weight_entity": "household"
+      }
+    },
+    "populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9": {
+      "target_surface": {
+        "constraint_matrix": {
+          "columns": 352932,
+          "nnz": 20424868,
+          "rows": 6102
+        },
+        "n_records": 352932,
+        "n_targets": 6102,
+        "names_sha256": "32f89a4eee79c4870205d775bbfe7b8f4e898059de57e4592a69e0ca08eea2fa",
+        "schema_version": 1,
+        "sha256": "372cace3773d6be8133c40f1697baa9d14545b0af5cbf2a19ed2d187c6e74e6b",
+        "values_sha256": "f6cfcebb8437f2ace2002c58d1bf4a12ca3381a3a52ff0c12e28db7f691916f0",
+        "weight_entity": "household"
+      }
+    },
+    "populace-us-2024-buildp-sparse-rmloss100-cae8640-20260728T011454Z": {
+      "target_surface": {
+        "constraint_matrix": {
+          "columns": 57240,
+          "nnz": 3685889,
+          "rows": 5659
+        },
+        "n_records": 57240,
+        "n_targets": 5659,
+        "names_sha256": "e2c7d650e18f37b68c3d70fc3ecacac09a452bc9c5142e70d3a99019380a705a",
+        "schema_version": 1,
+        "sha256": "49bb0fe3dfd4c399e7b3f900b0e5ba29d9d72413d9170dfc155a9fa5e91c6f6f",
+        "values_sha256": "7854fb81fa653773e185d541cd693c433e2178f553f969bf06e44a269ab7ab9e",
+        "weight_entity": "household"
+      }
+    },
+    "populace-us-2024-sparse-l0-refit-57k-71a0887-national-only-20260701": {
+      "target_surface": {
+        "constraint_matrix": {
+          "columns": 57240,
+          "nnz": 6185318,
+          "rows": 32637
+        },
+        "n_records": 57240,
+        "n_targets": 32637,
+        "names_sha256": "be5a1fd8879e12df6e3c90884cf5cf8f1170f9b06f29d74c32720ae3bbcfe50b",
+        "schema_version": 1,
+        "sha256": "bc3e2dc57edf7795da6cab776554806bb426ffd449377e36af7348b141f5b2f1",
+        "values_sha256": "1725eed9db538c89afe628317aa6d5616f60459477db3a2f49c27dfcba12922e",
+        "weight_entity": "household"
+      }
+    },
+    "populace-us-2024-spm-20260909": {
+      "target_surface": {
+        "constraint_matrix": {
+          "columns": 57240,
+          "nnz": 3685889,
+          "rows": 5659
+        },
+        "n_records": 57240,
+        "n_targets": 5659,
+        "names_sha256": "e2c7d650e18f37b68c3d70fc3ecacac09a452bc9c5142e70d3a99019380a705a",
+        "schema_version": 1,
+        "sha256": "49bb0fe3dfd4c399e7b3f900b0e5ba29d9d72413d9170dfc155a9fa5e91c6f6f",
+        "values_sha256": "7854fb81fa653773e185d541cd693c433e2178f553f969bf06e44a269ab7ab9e",
+        "weight_entity": "household"
+      }
+    },
+    "populace-us-2024-spm-20260915": {
+      "target_surface": {
+        "constraint_matrix": {
+          "columns": 57240,
+          "nnz": 3685889,
+          "rows": 5659
+        },
+        "n_records": 57240,
+        "n_targets": 5659,
+        "names_sha256": "e2c7d650e18f37b68c3d70fc3ecacac09a452bc9c5142e70d3a99019380a705a",
+        "schema_version": 1,
+        "sha256": "49bb0fe3dfd4c399e7b3f900b0e5ba29d9d72413d9170dfc155a9fa5e91c6f6f",
+        "values_sha256": "7854fb81fa653773e185d541cd693c433e2178f553f969bf06e44a269ab7ab9e",
+        "weight_entity": "household"
+      }
+    }
+  },
+  "schema_version": 1
+}

@@ -862,7 +862,13 @@ runbook says how to grade a candidate against another released version before
 declaring a range.
 
 US exact-k ladder builds are builds of the national release. Run
-`tools/build_us_exact_k_ladder_release.py`. It runs the national builder,
+`tools/build_us_exact_k_ladder_release.py`. Its config records SHA-256
+hashes of the earlier release's target names and of its target values as
+`targets.target_names_sha256` and `targets.target_values_sha256`, copied from
+`target_surface.names_sha256` and `values_sha256` in that release's
+`calibration_diagnostics.json`; the launcher refuses that file, and the build
+refuses its own target set, when either hash differs. The full target-set
+hash is not compared. The launcher runs the national builder,
 which writes the build's own files to `<out>/build/`, and records in
 `package_result.json` the release, the build, its directory, the release
 directory certification places it in, `<out>/releases/microcosm-us-2024-national/`,

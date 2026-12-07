@@ -12,16 +12,22 @@ a state total beside a row of another source can all bind one cell.
 
 - Targets of one cell that give different values refuse the compile: the
   calibration would take two levels for one quantity and could meet neither.
-- Targets of one cell that give one value are one target. The one of the
-  smallest fact id stays, so feed order does not choose, and it names the
+- Targets of one cell that give one value are one target, and it names the
   facts it stands for. A pass that divides a parent among its members needs
   each member one time, and a cell bound twice weighs one quantity twice in
-  the loss.
+  the loss. A country may pass a preference: a target that its calibration
+  surfaces keep should stand for one that a surface drops. Then the smallest
+  fact id chooses, so feed order never does.
 
 Two spellings of one population are one cell. A filter whose value
-restricts nothing (``all``, or empty) is not part of a cell, so a fact that
-states ``income_range=all`` and a fact that leaves the dimension out are one
-cell. A fact with no universe key is keyed by its universe domain.
+restricts nothing (``all``, or empty; :func:`restricts_nothing`) is not part
+of a cell, so a fact that states ``income_range=all`` and a fact that leaves
+the dimension out are one cell. A universe of a domain alone is that domain,
+whether or not the fact also carries the publisher's universe key; a
+universe with constraint rows is its key. The steps of a compile before the
+rule (a selection, a geography translation, a fill) must compare facts in
+the same way, or one of them drops a fact that the rule would refuse:
+:func:`restricting` gives each of them the dimensions that count.
 
 The rule reads only the metadata that the shared Ledger compile writes on
 each spec (``_ledger_metadata`` in :mod:`microcosm.build.ledger_targets`), so
@@ -33,8 +39,9 @@ rule sees what the calibration reads.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from typing import Any
 
 from microcosm.calibrate import TargetSpec
 
@@ -92,18 +99,22 @@ def ledger_cell(spec: TargetSpec) -> LedgerCell | None:
 
     The cell is the spec's entity and period, the values of
     :data:`LEDGER_CELL_KEYS`, the universe, and each filter that restricts
-    the quantity, as ``(name, value)`` pairs. The universe is the fact's
-    universe key, or its universe domain where it has no key. A key that the
-    metadata does not carry has the value ``""``.
+    the quantity, as ``(name, value)`` pairs. The universe of a fact with no
+    constraint rows is its domain; otherwise it is the fact's universe key,
+    or its domain where it has no key. A key that the metadata does not carry
+    has the value ``""``.
     """
 
     metadata = spec.metadata
     if any(not metadata.get(key) for key in _REQUIRED_KEYS):
         return None
     domain = metadata.get("ledger_domain", "")
-    universe = metadata.get("ledger_universe_constraint_set_key") or (
-        f"domain:{domain}" if domain else ""
-    )
+    rows = metadata.get("ledger_universe_constraint_count", "") not in ("", "0")
+    universe_key = metadata.get("ledger_universe_constraint_set_key", "")
+    if domain and (not rows or not universe_key):
+        universe = f"domain:{domain}"
+    else:
+        universe = universe_key
     return (
         ("entity", spec.entity),
         ("period", str(spec.period)),
@@ -112,7 +123,7 @@ def ledger_cell(spec: TargetSpec) -> LedgerCell | None:
         *sorted(
             (key, value)
             for key, value in metadata.items()
-            if key.startswith(LEDGER_FILTER_PREFIX) and not _restricts_nothing(value)
+            if key.startswith(LEDGER_FILTER_PREFIX) and not restricts_nothing(value)
         ),
     )
 
@@ -129,8 +140,7 @@ def ledger_cell_conflicts(
     conflicts = []
     for cell, positions in sorted(_positions_by_cell(specs).items()):
         cell_specs = [specs[index] for index in positions]
-        values = [spec.value for spec in cell_specs]
-        if math.isclose(min(values), max(values), rel_tol=_VALUE_AGREEMENT_RTOL):
+        if values_agree(spec.value for spec in cell_specs):
             continue
         conflicts.append(
             LedgerCellConflict(
@@ -142,12 +152,17 @@ def ledger_cell_conflicts(
     return tuple(conflicts)
 
 
-def one_target_per_ledger_cell(specs: Iterable[TargetSpec]) -> tuple[TargetSpec, ...]:
+def one_target_per_ledger_cell(
+    specs: Iterable[TargetSpec],
+    *,
+    prefer: Callable[[TargetSpec], Any] | None = None,
+) -> tuple[TargetSpec, ...]:
     """The specs with one target for each cell, in their order.
 
     Where the targets of one cell give one value, the one of the smallest
-    fact id (then spec name) stays, and :data:`ALSO_GIVEN_BY_KEY` names the
-    other facts of the cell. A spec with no cell stays as it is.
+    ``prefer`` key stays, then of the smallest fact id and spec name, and
+    :data:`ALSO_GIVEN_BY_KEY` names the other facts of the cell. A spec with
+    no cell stays as it is.
 
     Raises:
         LedgerCellConflictError: If the targets of a cell give different
@@ -172,7 +187,13 @@ def one_target_per_ledger_cell(specs: Iterable[TargetSpec]) -> tuple[TargetSpec,
         if len(positions) < 2:
             continue
         first, *others = sorted(
-            positions, key=lambda index: (_fact(specs[index]), specs[index].name, index)
+            positions,
+            key=lambda index: (
+                prefer(specs[index]) if prefer is not None else (),
+                _fact(specs[index]),
+                specs[index].name,
+                index,
+            ),
         )
         dropped.update(others)
         also = sorted({_fact(specs[index]) for index in others} - {_fact(specs[first])})
@@ -201,8 +222,37 @@ def _fact(spec: TargetSpec) -> str:
     return spec.metadata.get(_FACT_KEY) or spec.name
 
 
-def _restricts_nothing(value: str) -> bool:
-    return value.strip().lower().replace("_", " ") in _UNRESTRICTED_VALUES
+def restricts_nothing(value: object) -> bool:
+    """Whether a filter or dimension value restricts nothing: ``all``, or empty.
+
+    Case and underscores do not count. A missing value restricts nothing.
+    """
+
+    if value is None:
+        return True
+    return str(value).strip().lower().replace("_", " ") in _UNRESTRICTED_VALUES
+
+
+def restricting(values: Mapping[str, object]) -> dict[str, object]:
+    """The filters or dimensions of ``values`` that restrict something.
+
+    A fact that states ``income_range=all`` and a fact that leaves the
+    dimension out count one population. Each step of a compile that compares
+    two facts as one quantity (a selection, a geography translation, a fill)
+    compares what this function returns, so the steps cannot disagree about
+    which facts are one quantity.
+    """
+
+    return {key: value for key, value in values.items() if not restricts_nothing(value)}
+
+
+def values_agree(values: Iterable[float]) -> bool:
+    """Whether values differ by the order of float operations only."""
+
+    values = tuple(values)
+    return not values or math.isclose(
+        min(values), max(values), rel_tol=_VALUE_AGREEMENT_RTOL
+    )
 
 
 def _describe(conflict: LedgerCellConflict) -> str:

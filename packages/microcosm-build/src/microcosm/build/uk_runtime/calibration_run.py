@@ -92,6 +92,10 @@ _PIPELINE = UK_CALIBRATION_PIPELINE
 
 UK_CALIBRATION_GATE_SCOPE = (
     "uk_target_fit",
+    # Universal Credit benefit units and spend within ten percent of the
+    # figures the build calibrates to, read from the same relative errors as
+    # uk_target_fit; no reviewed exclusion applies.
+    "uk_universal_credit_coverage",
     # The projection fence over sub-exempt gainers is a property of the
     # calibrated frame under the engine's uprating; the seam owns it and the
     # release cut inherits the seam's verdict (microcosm#970).

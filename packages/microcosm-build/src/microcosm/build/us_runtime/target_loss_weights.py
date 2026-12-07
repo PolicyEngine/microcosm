@@ -67,6 +67,7 @@ from typing import Any
 import numpy as np
 
 from microcosm.build.cross_grain import PARENT_KEY, VALUE_BEFORE_KEY
+from microcosm.build.ledger_cells import ALSO_GIVEN_BY_KEY
 from microcosm.calibrate.target_loss_rules import (
     TargetLossRows,
     TargetWeightRule,
@@ -129,6 +130,9 @@ US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS = frozenset(
         "hierarchy_reconciliation_method",
         "hierarchy_reconciliation_rule",
         "ledger_aggregate_fact_key",
+        # The other facts that a kept target of one cell stands for: provenance,
+        # not concept.
+        ALSO_GIVEN_BY_KEY,
         "ledger_dimension_set_key",
         "ledger_fact_key",
         "ledger_geography_id",

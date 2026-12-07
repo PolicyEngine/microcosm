@@ -21,7 +21,11 @@ from typing import Any, Literal, assert_never
 
 from microcosm.build.cross_grain import cross_grain_metadata
 from microcosm.build.gates import TargetCoverageRequirement
-from microcosm.build.ledger_cells import one_target_per_ledger_cell
+from microcosm.build.ledger_cells import (
+    one_target_per_ledger_cell,
+    restricting,
+    values_agree,
+)
 from microcosm.build.ledger_targets import (
     LedgerTargetParityReport,
     LedgerTargetReference,
@@ -527,7 +531,28 @@ def compile_us_fiscal_target_registry(
     # targets of one cell with one value are one target (reviews of
     # microcosm#1791).
     return TargetRegistry(
-        one_target_per_ledger_cell(registry.specs), country=registry.country
+        one_target_per_ledger_cell(registry.specs, prefer=_dropped_by_solve_filters),
+        country=registry.country,
+    )
+
+
+def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool, bool]:
+    """Which solve filters of the declared US target sets drop a target.
+
+    ``national_state`` (``spec/target_sets.yaml``) drops a congressional-
+    district target, a row of the district file whatever its level
+    (``is_congressional_district_target``), and a row that a known gap holds
+    out (:func:`us_target_is_held_out_known_gap`). Where targets of one cell
+    give one value, the compile keeps one that these filters keep, so a
+    surface that drops the other sources still has the cell (review of
+    microcosm#1791).
+    """
+
+    from microcosm.data.us_critical_targets import is_congressional_district_target
+
+    return (
+        is_congressional_district_target(spec.name, spec.metadata),
+        us_target_is_held_out_known_gap(spec),
     )
 
 
@@ -3153,6 +3178,13 @@ def _latest_dynamic_target_references(
     :func:`source_vintage_corrections`), it refuses a key where a restamped
     fact competes with a truthful fact dated after the restamp's data year:
     the stamp would pick the older data (microcosm#1030 review).
+
+    The latest period decides between two facts of one key, and nothing else
+    does. Facts of one key at its latest period that give one value are one
+    fact, the one of the smallest id. Facts that give different values refuse
+    (:class:`ConflictingLatestFactsError`): to keep the first one in feed
+    order would drop a part of a quantity, or pick one of two levels, with no
+    trace (review of microcosm#1791).
     """
 
     facts = tuple(facts)
@@ -3216,6 +3248,8 @@ def _latest_dynamic_target_references(
         tuple[str, ...],
         tuple[tuple[int, int, str], str, LedgerTargetReference],
     ] = {}
+    # The facts of each key at its latest period: (source record id, value).
+    at_latest: dict[tuple[str, ...], list[tuple[str, float]]] = {}
     target_period_key = _period_key_from_value(target_period)
     for key, period_key, value, source_record_id, reference in candidates:
         if not _not_after_target_period(period_key, target_period_key):
@@ -3227,15 +3261,18 @@ def _latest_dynamic_target_references(
         ):
             continue
         current = latest.get(key)
-        if current is None:
-            latest[key] = (period_key, source_record_id, reference)
-            continue
-        if _prefer_candidate(
+        if current is None or _prefer_candidate(
             period_key,
             current[0],
             target_period_key=target_period_key,
         ):
             latest[key] = (period_key, source_record_id, reference)
+            at_latest[key] = [(source_record_id, value)]
+        elif period_key == current[0]:
+            at_latest[key].append((source_record_id, value))
+            if source_record_id < current[1]:
+                latest[key] = (period_key, source_record_id, reference)
+    _require_one_value_at_the_latest_period(at_latest)
     return _with_one_state_agi_band_vintage(
         tuple(
             (source_record_id, reference)
@@ -3243,6 +3280,47 @@ def _latest_dynamic_target_references(
         ),
         facts,
         band_vintages,
+    )
+
+
+class ConflictingLatestFactsError(ValueError):
+    """Facts of one target shape at its latest period give different values."""
+
+
+#: How many target shapes a refusal of the selection names in full.
+_LATEST_CONFLICTS_NAMED = 5
+
+
+def _require_one_value_at_the_latest_period(
+    at_latest: Mapping[tuple[str, ...], list[tuple[str, float]]],
+) -> None:
+    """Refuse a target shape whose facts of its latest period disagree.
+
+    ``at_latest`` holds the ``(source record id, value)`` of each fact of a
+    selection key at the key's latest period. A source that gives a quantity
+    one time gives one fact. Two facts with one value are a copy. Two facts
+    with different values are two levels, or two parts, of one quantity, and
+    no rule of the selection can choose between them.
+    """
+
+    conflicts = sorted(
+        sorted(facts)
+        for facts in at_latest.values()
+        if len(facts) > 1 and not values_agree(value for _, value in facts)
+    )
+    if not conflicts:
+        return
+    named = "; ".join(
+        ", ".join(
+            f"{source_record_id} = {_format_float(value)}"
+            for source_record_id, value in facts[:3]
+        )
+        for facts in conflicts[:_LATEST_CONFLICTS_NAMED]
+    )
+    raise ConflictingLatestFactsError(
+        f"{len(conflicts)} target shape(s) have facts of one period with "
+        f"different values, so the latest-vintage selection cannot choose: "
+        f"{named}. Give each quantity one time at each place and period."
     )
 
 
@@ -3402,7 +3480,7 @@ def _dynamic_target_key(fact: object) -> tuple[str, ...]:
         _normalized_record_set_id(_str_at(fact, "layout", "record_set_id")),
         _str_at(fact, "layout", "groupby_dimension"),
         _str_at(fact, "layout", "groupby_value_id"),
-        json.dumps(_dimensions(fact), sort_keys=True, separators=(",", ":")),
+        json.dumps(_canonical_dimensions(fact), sort_keys=True, separators=(",", ":")),
         json.dumps(_constraint_rows(fact), sort_keys=True, separators=(",", ":")),
     )
 
@@ -3437,9 +3515,22 @@ def _model_target_key(fact: object) -> tuple[str, ...] | None:
         _geography_id(fact),
         _state_fips(fact) or "",
         _str_at(fact, "layout", "groupby_value_id"),
-        json.dumps(_dimensions(fact), sort_keys=True, separators=(",", ":")),
+        json.dumps(_canonical_dimensions(fact), sort_keys=True, separators=(",", ":")),
         json.dumps(_constraint_rows(fact), sort_keys=True, separators=(",", ":")),
     )
+
+
+def _canonical_dimensions(fact: object) -> dict[str, object]:
+    """A fact's dimensions without those that restrict nothing.
+
+    ``income_range=all`` and a missing ``income_range`` count one population,
+    as the compile reads them (``restricting`` of
+    :mod:`microcosm.build.ledger_cells`). So the selection keys compare them as
+    one, and the latest period of a source wins whichever way a year writes it
+    (review of microcosm#1791).
+    """
+
+    return restricting(_dimensions(fact))
 
 
 def _normalized_record_set_id(record_set_id: str) -> str:

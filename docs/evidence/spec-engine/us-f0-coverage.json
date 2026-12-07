@@ -6,7 +6,7 @@
   "country": "us",
   "documentation_sha256": "52622780046ad2b32957acc582e3f2732bba2d78794c2e4ecafc8cf33ab24091",
   "field_usage": {
-    "authored_normative_field_count": 32818,
+    "authored_normative_field_count": 32820,
     "claim_count": 49,
     "claims": [
       {
@@ -108,8 +108,8 @@
         ],
         "mode": "legacy_behavior",
         "pointer_class": "all",
-        "pointer_count": 318,
-        "pointer_sha256": "0cce138fea5e0bcdb2bd5b43c2a38b97228ef9d5eb5aa18e28921a146b6dd5a0",
+        "pointer_count": 319,
+        "pointer_sha256": "3d8380258467bcfad9e405f8b7eac0b8ea80fbf0c3ace496b1ae65e59b06547c",
         "rationale": null,
         "relative_sink_prefix": "/calibration_contract",
         "source_prefix": "/authored/spec~1calibration.yaml",
@@ -421,8 +421,8 @@
         "legacy_sinks": [],
         "mode": "identity_only",
         "pointer_class": "all",
-        "pointer_count": 87,
-        "pointer_sha256": "a1e8d271197566eb3cf23b309156c2efb563ae10fe21968a3cfe9b9d827da2db",
+        "pointer_count": 88,
+        "pointer_sha256": "b2d4f50fdcc8bfc38646754114fab2df2f67cb1b6dd902ba707e4785d594b3d7",
         "rationale": "selection is a compiled F1 contract; constants_adapter must not change generation-0 selection behavior in F0",
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1selection.yaml",
@@ -772,20 +772,20 @@
         "verifier": "vintages"
       }
     ],
-    "configuration_field_count": 51022,
-    "consumed_field_count": 51022,
+    "configuration_field_count": 51024,
+    "consumed_field_count": 51024,
     "generation0_effect_counts": {
-      "legacy_behavior": 47202,
-      "no_generation0_effect": 3820
+      "legacy_behavior": 47203,
+      "no_generation0_effect": 3821
     },
     "mode_counts": {
       "compiler_semantic": 27667,
       "front_end_validation": 536,
-      "identity_only": 103,
-      "legacy_behavior": 22716
+      "identity_only": 104,
+      "legacy_behavior": 22717
     },
     "multiple_primary_use_field_count": 0,
-    "pointer_inventory_sha256": "15415b038ebb18e0c4d91d39e4190310a18cdef61fad57b338bf56d8d57576e4",
+    "pointer_inventory_sha256": "39944346bf9db1435984c42ec2324075b8553e51666fcda72ade1830b1c82ff6",
     "resolved_binding_field_count": 18204,
     "unused_field_count": 0
   },
@@ -1656,13 +1656,13 @@
           "compiler_ir.node_slices"
         ],
         "expected": {
-          "map_sha256": "ccbe08543a41b71cbe48c0459fb1ab1626f95b105e7e316bd89f223f4ae41fa0",
-          "protocol_sha256": "101b0d9f4d5534bf56f645405db9880752052b77fc1b469c62eb5ae8df2211b3"
+          "map_sha256": "68b0c9bfadf7b0dc56719bce546d19d62d0ab04e773078922238905f2bee3a49",
+          "protocol_sha256": "fd97e6d5fea2e079f06cbce4f12c98e89e6df0899be6863f00cfff0f741023c1"
         },
         "failures": [],
         "observed": {
-          "map_sha256": "ccbe08543a41b71cbe48c0459fb1ab1626f95b105e7e316bd89f223f4ae41fa0",
-          "protocol_sha256": "101b0d9f4d5534bf56f645405db9880752052b77fc1b469c62eb5ae8df2211b3"
+          "map_sha256": "68b0c9bfadf7b0dc56719bce546d19d62d0ab04e773078922238905f2bee3a49",
+          "protocol_sha256": "fd97e6d5fea2e079f06cbce4f12c98e89e6df0899be6863f00cfff0f741023c1"
         },
         "status": "covered"
       },
@@ -1677,7 +1677,7 @@
           "compiler_ir.seed_stream_map"
         ],
         "expected": {
-          "implementation_sha256": "101b0d9f4d5534bf56f645405db9880752052b77fc1b469c62eb5ae8df2211b3",
+          "implementation_sha256": "fd97e6d5fea2e079f06cbce4f12c98e89e6df0899be6863f00cfff0f741023c1",
           "protocol": "legacy-v1",
           "streams": [
             "build_model",
@@ -1698,7 +1698,7 @@
         },
         "failures": [],
         "observed": {
-          "implementation_sha256": "101b0d9f4d5534bf56f645405db9880752052b77fc1b469c62eb5ae8df2211b3",
+          "implementation_sha256": "fd97e6d5fea2e079f06cbce4f12c98e89e6df0899be6863f00cfff0f741023c1",
           "protocol": "legacy-v1",
           "streams": [
             "build_model",
@@ -2687,7 +2687,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "1b9b3538703fbc49f3ff170043fc3861e074f3727eef25329fc4d4d39b0abd5b"
+      "spec_sha256": "2c5553d42cf790297751b5ecd7e55a94c5c77626217f59376f5938357211d6de"
     }
   },
   "report_schema_version": 3,
@@ -2697,7 +2697,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "1b9b3538703fbc49f3ff170043fc3861e074f3727eef25329fc4d4d39b0abd5b"
+    "spec_sha256": "2c5553d42cf790297751b5ecd7e55a94c5c77626217f59376f5938357211d6de"
   },
   "status": "pass"
 }

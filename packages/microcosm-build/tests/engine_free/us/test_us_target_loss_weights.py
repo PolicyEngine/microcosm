@@ -35,6 +35,7 @@ import pytest
 from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.ledger_cells import ALSO_GIVEN_BY_KEY
 from microcosm.build.us_runtime import target_loss_weights as lw
 from microcosm.calibrate import TargetRegistry, TargetSpec, default_target_loss_scales
 from microcosm.calibrate._target_loss_attribution import target_loss_basis_hash
@@ -321,14 +322,79 @@ def test_the_national_cli_parses_family_multipliers_as_before() -> None:
 
 
 def test_moved_constants_are_the_pre_move_constants() -> None:
-    assert (
-        lw.US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS
-        == before.US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS
+    # One key was added after the move, on purpose: the other facts that a
+    # kept target of one calibration cell stands for (review of
+    # microcosm#1791). It is provenance, so the districts of one concept keep
+    # one concept key.
+    assert lw.US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS == (
+        before.US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS | {ALSO_GIVEN_BY_KEY}
     )
     assert (
         lw.US_FISCAL_TARGET_VALUE_WEIGHT_POWER
         == before.US_FISCAL_TARGET_VALUE_WEIGHT_POWER
     )
+
+
+#: The excluded keys that still shape a district target's group: the level
+#: says that it is a district target, and the state is a part of the key of its
+#: own (one group for each concept and state).
+_KEYS_OF_THE_DISTRICT_GROUP = frozenset({"ledger_geography_level", "state_fips"})
+
+
+#: Each row mapping and the metadata that its concept key leaves out.
+_MAPPING_EXCLUSIONS = {
+    "national": (
+        lw.US_FISCAL_TARGET_LOSS_ROW_MAPPING,
+        lw.US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS,
+    ),
+    "acs_local": (
+        lw.US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING,
+        lw.US_ACS_LOCAL_CONCEPT_METADATA_EXCLUSIONS,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("mapping", "key"),
+    [
+        (mapping, key)
+        for mapping, (_, exclusions) in _MAPPING_EXCLUSIONS.items()
+        for key in sorted(exclusions - _KEYS_OF_THE_DISTRICT_GROUP)
+    ],
+)
+def test_a_district_concept_key_ignores_each_excluded_key(mapping, key) -> None:
+    """Two district targets of one concept in one state that differ only in
+    one excluded key (a place, record or provenance key) share one
+    concept-budget key under each mapping, so the districts of one concept
+    stay one group. The ACS local mapping's check of its groups, which the
+    local release runs on its training targets, passes."""
+
+    row_mapping, _ = _MAPPING_EXCLUSIONS[mapping]
+
+    def spec(value: str) -> TargetSpec:
+        return TargetSpec(
+            name=f"district.{value}",
+            entity="household",
+            value=1.0,
+            measure="m",
+            source="test",
+            family="irs_soi",
+            metadata={
+                "ledger_geography_level": "congressional_district",
+                "ledger_measure_unit": "usd",
+                "measure_mode": "sum",
+                "source_measure_id": "net_capital_gains_amount",
+                "state_fips": "15",
+                key: value,
+            },
+        )
+
+    specs = (spec("first"), spec("second"))
+    keys = [row_mapping.concept_budget_key(each) for each in specs]
+    assert keys[0] == keys[1]
+    if row_mapping.validate is not None:
+        bases = [row_mapping.value_basis(each) for each in specs]
+        row_mapping.validate(specs, bases, keys)
 
 
 def test_a_multiplier_for_an_absent_family_fails_as_before() -> None:
