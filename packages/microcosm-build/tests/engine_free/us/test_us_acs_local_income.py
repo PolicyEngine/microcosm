@@ -1043,3 +1043,27 @@ def test_other_income_on_a_fragmented_table_prints_no_warning() -> None:
         without_acs_local_other_income(mapped)
 
     assert fragmentation_warning_messages(recorded) == []
+
+
+def test_dropping_other_income_from_merged_blocks_shares_the_other_columns() -> None:
+    """A deep copy merges a table's columns of one type into one block, as a
+    checkpoint read can. Stages after the mapping add columns after the one
+    dropped here, so it sits inside its block rather than at either end;
+    dropping it must not copy the other columns of the block."""
+
+    _, mapped, _ = _other_income_frames()
+    person = mapped.table("person")
+    others = [column for column in person if column != ACS_LOCAL_OTHER_INCOME_COLUMN]
+    floats = [column for column in others if person[column].dtype == np.float64]
+    assert len(floats) >= 2
+    after_first_float = others.index(floats[0]) + 1
+    reordered = [
+        *others[:after_first_float],
+        ACS_LOCAL_OTHER_INCOME_COLUMN,
+        *others[after_first_float:],
+    ]
+    merged = mapped.replace_tables(person=person[reordered].copy(deep=True))
+
+    dropped = without_acs_local_other_income(merged)
+
+    assert frame_columns_in_other_memory(dropped, merged) == {}

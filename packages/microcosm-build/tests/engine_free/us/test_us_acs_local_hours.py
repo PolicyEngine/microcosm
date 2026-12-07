@@ -671,3 +671,26 @@ def test_hours_steps_on_fragmented_tables_print_no_warning() -> None:
         complete_acs_local_under15_hours(under15, policy=ACS_UNDER15_ZERO_POLICY)
 
     assert fragmentation_warning_messages(recorded) == []
+
+
+def test_the_donor_step_reruns_hours_on_the_inputs_memory(monkeypatch) -> None:
+    """The frame the hours producer is run on again, without its output
+    columns, holds the input's other columns in the input's memory."""
+
+    import microcosm.build.us_runtime.acs_local_hours as acs_local_hours
+
+    sources: list[Frame] = []
+    producer = acs_local_hours.with_us_hours_worked_inputs
+
+    def recording_producer(source: Frame, **options):
+        sources.append(source)
+        return producer(source, **options)
+
+    monkeypatch.setattr(
+        acs_local_hours, "with_us_hours_worked_inputs", recording_producer
+    )
+    frame = with_receipts(_frame())
+
+    prepare_acs_local_hours_donor(frame, seed=3, period=2024)
+
+    assert [frame_columns_in_other_memory(source, frame) for source in sources] == [{}]

@@ -1356,7 +1356,7 @@ def test_dropping_formula_owned_columns_shares_the_other_columns() -> None:
     }
     assert frame_columns_in_other_memory(projected, frame) == {}
     assert projected.mass_log == frame.mass_log
-    assert projected.metadata == {}
+    assert dict(projected.metadata) == {}
 
 
 def test_the_release_tool_builds_no_frame_by_copying_every_table(
