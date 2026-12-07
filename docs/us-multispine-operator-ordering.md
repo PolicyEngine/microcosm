@@ -437,8 +437,8 @@ three outputs directly, making the universe-to-primary edge unavoidable.
 The primary PUF producer has 115 external logical requirements: the following
 84-input QRF/tail/tenure bundle `Q84`, plus the 31-item validation bundle `V0` below.
 `Q84` consists of 17 required core rows, the optional finite
-`is_full_time_college_student` tuition fallback, all 56 optional person-output
-allocation bases, all eight optional tax-unit passthroughs, and the two
+`is_full_time_college_student` tuition fallback, all 57 optional person-output
+allocation bases, all seven optional tax-unit passthroughs, and the two
 optional housing-tenure columns (`household.tenure_type` and
 `spm_unit.spm_unit_tenure_type`). Each optional
 row can be absent only under its own counted receipt; a present numeric value must be
@@ -475,7 +475,7 @@ tu.@primary_qrf_checkpoint
 tu.@primary_puf_execution_config
 ```
 
-The 56 optional finite person allocation bases are, in canonical order:
+The 57 optional finite person allocation bases are, in canonical order:
 
 ```text
 employment_income_before_lsr, self_employment_income_before_lsr,
@@ -510,15 +510,17 @@ sstb_w2_wages_from_qualified_business,
 unadjusted_basis_qualified_property, w2_wages_from_qualified_business
 ```
 
-The nine optional finite tax-unit passthroughs are:
+The seven optional finite tax-unit passthroughs are:
 
 ```text
 domestic_production_ald, unrecaptured_section_1250_gain,
 first_home_mortgage_balance, second_home_mortgage_balance,
-first_home_mortgage_interest, second_home_mortgage_interest,
 first_home_mortgage_origination_year,
 second_home_mortgage_origination_year, health_savings_account_ald
 ```
+
+The two optional housing-tenure columns (`column_present`) are
+`household.tenure_type` and `spm_unit.spm_unit_tenure_type`.
 
 ```text
 V0 = support channel + F(clone index) on p, h, tu, s, family, marital_unit
@@ -1002,10 +1004,13 @@ complete terminal comparison is testable.
 ### Retiring `--legacy-two-spine` sequence
 
 The explicit compatibility flag preserves the previous assemble-first pool
-path, including its publication bytes. It remains reproducible for lineage
-comparison but is not the production default. That path runs this fixed
-sequence under its preserved manifest schema 4/checkpoint materializer 5
-identity (finished schema-4 publications remain readable at versions 3, 4, and 5). The loader uses the complete schema/envelope surface and rejects a
+path and its schema-4 publication envelope (fresh runs write checkpoint
+materializer version 5 with updated housing-tenure conditioning, while finished
+schema-4 publications remain readable at versions 3, 4, and 5). It remains
+reproducible for lineage comparison but is not the production default. That
+path runs this fixed sequence under its preserved manifest schema 4/checkpoint
+materializer 5 identity. The loader uses the complete schema/envelope surface
+and rejects a
 stacked artifact whose pipeline markers were stripped, so schema lowering
 cannot bypass late-DAG validation:
 
