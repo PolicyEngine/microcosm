@@ -171,6 +171,20 @@ working configuration either: the solve leaves pinned blocks at 44-77% of
 target turnover and step 1's ratios drift. Both stay opt-in and off, the mix
 stays as report columns, and step 4 starts from step 1 alone.
 
+Tier 2 step 3b (opt-in, `--vat-bands-exclude-o` and
+`--bpe-block-turnover-targets`, `uk_runtime/firm_vat_target_spec.py`, status
+"assumed") changes targets only: it takes section O's refunds out of the
+calibrated net-VAT bands (all in the top band, since HMRC publishes no
+sector x band table) and adds each pinned block's BPE turnover as a solve
+target. It **fails**: both new targets fit within 0.1%, but the solve loaded
+block A, the held-out VAT-by-sector score fell and the weight spread stayed
+above 3. So the targets are not the wall; the liability rule's rate
+structure is. The bands need net VAT of 7.4% of registered turnover at the
+bottom, falling to 3.5% at the top, while the mix gives a flat 3.0-4.2% and
+the paper formula 4.6-7.2%, with no fall by size, and the section rates miss
+HMRC's (C and G too low; F, I, M and N too high). The flags stay opt-in and
+off; step 4 starts from step 1 alone.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 

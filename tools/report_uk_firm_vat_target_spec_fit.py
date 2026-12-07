@@ -355,7 +355,8 @@ def evaluate(
         (
             "S2 count scores",
             all(worst_fall[k] <= v for k, v in limits.items()),
-            ", ".join(f"{k} {worst_fall[k]:+.4f}" for k in limits),
+            ", ".join(f"{k} {worst_fall[k]:+.5f}" for k in limits)
+            + " (worst fall, D - A, unrounded)",
         )
     )
     score = {s: by[(s, "D")]["validation"]["vat_liability_sector"] for s in seeds}
@@ -396,7 +397,8 @@ def evaluate(
         (
             "S3 held-out VAT by sector",
             floors and ceilings and bounds,
-            f"floors on two seeds {floors} (D scores { {s: round(v, 4) for s, v in score.items()} }); "
+            f"floors on two seeds {floors} (D scores { {s: round(v, 4) for s, v in score.items()} }; "
+            f"paired D - A { {s: round(score[s] - by[(s, 'A')]['validation']['vat_liability_sector'], 3) for s in seeds} }); "
             f"error ceilings {ceilings}; ratio bounds {bounds}. Scores A/B/C/D {scores_all}; "
             f"19-section abs error £bn A/B/C/D { {s: tuple(round(e[c], 1) for c in 'ABCD') for s, e in err.items()} }; "
             f"3-seed ratios { {k: round(v, 2) for k, v in ratios.items()} }",
@@ -429,7 +431,12 @@ def evaluate(
     )
     p99 = [d["p99"] for _, d in pairs]
     out.append(
-        ("S6 weights", all(p <= 3.0 for p in p99), f"p99 {[round(p, 2) for p in p99]}")
+        (
+            "S6 weights",
+            all(p <= 3.0 for p in p99),
+            f"p99 D {[round(p, 2) for p in p99]}; B (mix only) "
+            f"{[round(by[(s, 'B')]['p99'], 2) for s in seeds]}",
+        )
     )
     pay = [
         (round(a["paybill_ratio"], 3), round(d["paybill_ratio"], 3)) for a, d in pairs
@@ -462,7 +469,14 @@ def render(
         "turnover targets, D = + all. D against A binds. VAT by the mix double; "
         "the real policyengine-uk path was not run.",
         "",
-        f"O rule: {o_label}. Design-stage exposure: as listed in the pre-registration.",
+        f"O rule: {o_label} (assumed: HMRC publishes no sector x band table). "
+        "Design-stage exposure: as listed in the pre-registration, plus a test-size "
+        "smoke run of this tool used only to check the code.",
+        "",
+        'Post hoc, labelled: 3b reopens step 3\'s "mix stays as report columns for good"; '
+        "S1 was replaced, T1 tightened, T2 added and S3 made binary after step 3's results. "
+        "The S3 floors are step 3's cell-A scores, with O netted in; with O out, cell A "
+        "itself misses them, so the paired D - A is reported beside them.",
         "",
         "## Pre-registered conditions",
         "",
@@ -478,7 +492,10 @@ def render(
     lines += [
         "## Band VAT against the O-out targets, by cell (3-seed means)",
         "",
-        "Error = estimate / target - 1; implied rate = band net VAT / registered band turnover.",
+        "Error = estimate / target - 1. Post-solve rate = the band's solved net VAT / its "
+        "solved registered turnover: it is what the solve forced, not the rule's rate "
+        "(for that, see the rate-structure table). Cell A's top band carries £144bn on "
+        "about £1.4tn of registered turnover.",
         "",
         "| Band | Target £bn | "
         + " | ".join(f"{c} error" for c in "ABCD")
@@ -516,6 +533,62 @@ def render(
             + " | ".join(f"{e:+.3f}" for e in errors)
             + " | "
             + " | ".join(f"{r:.2%}" for r in rates)
+            + " |"
+        )
+    lines += [
+        "",
+        f"## Rate structure (seed {first}, pre-solve, base weights, registered rows)",
+        "",
+        "Net VAT / registered turnover by band: what the O-out targets need on the "
+        "BPE-anchored frame (target / D's pre-solve registered turnover), the mix (D) "
+        "and the paper rule (C).",
+        "",
+        "| Band | Targets need | Mix (D) | Paper rule (C) |",
+        "|---|---|---|---|",
+    ]
+    d_pre = by[(first, "D")]["presolve_band_section"].groupby(level="band").sum()
+    c_pre = by[(first, "C")]["presolve_band_section"].groupby(level="band").sum()
+    for band in VAT_LIABILITY_BANDS_CALIBRATED:
+        need = by[(first, "D")]["band_target_m"][f"hmrc_vat_liability/{band}"]
+        lines.append(
+            f"| {band} | {need / d_pre.loc[band, 'turnover_m']:.1%} | "
+            f"{d_pre.loc[band, 'liability_m'] / d_pre.loc[band, 'turnover_m']:.1%} | "
+            f"{c_pre.loc[band, 'liability_m'] / c_pre.loc[band, 'turnover_m']:.1%} |"
+        )
+    hmrc_m = hmrc
+    d_sec = by[(first, "D")]["presolve_band_section"].groupby(level="section").sum()
+    c_sec = by[(first, "C")]["presolve_band_section"].groupby(level="section").sum()
+    lines += [
+        "",
+        "By section (single-section blocks): HMRC sector liability (held out) / BPE "
+        "block target turnover, against the rules' pre-solve rates over the six bands.",
+        "",
+        "| Section | HMRC / BPE | Mix (D) | Paper rule (C) |",
+        "|---|---|---|---|",
+    ]
+    for key, target in by[(first, "D")]["block_target_m"].items():
+        sec = key.split("/")[1]
+        if len(sec) != 1 or sec not in d_sec.index:
+            continue
+        lines.append(
+            f"| {sec} | {hmrc_m.get(sec, float('nan')) / target:.1%} | "
+            f"{d_sec.loc[sec, 'liability_m'] / d_sec.loc[sec, 'turnover_m']:.1%} | "
+            f"{c_sec.loc[sec, 'liability_m'] / c_sec.loc[sec, 'turnover_m']:.1%} |"
+        )
+    lines += [
+        "",
+        "Registered turnover by band and cell, post-solve, 3-seed means, £tn:",
+        "",
+        "| Band | A | B | C | D |",
+        "|---|---|---|---|---|",
+    ]
+    for band in VAT_LIABILITY_BANDS_CALIBRATED:
+        lines.append(
+            f"| {band} | "
+            + " | ".join(
+                f"{np.mean([by[(s, c)]['band_turnover_m'].get(band, 0.0) for s in seeds]) / 1e6:.2f}"
+                for c in "ABCD"
+            )
             + " |"
         )
     lines += [
