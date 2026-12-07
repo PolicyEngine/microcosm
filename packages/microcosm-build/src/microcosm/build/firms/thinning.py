@@ -14,6 +14,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from microcosm.build.frame_sampling import validate_sample_fraction
+
 from ._arrays import as_1d
 
 __all__ = ["stratified_thin"]
@@ -28,7 +30,7 @@ def stratified_thin(
     window_fraction: float,
     tail_fraction: float,
     cell_floor: int,
-    rng_seed: int,
+    seed: int,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Thin rows by stratum and return the kept rows and their base weights.
 
@@ -39,9 +41,11 @@ def stratified_thin(
     size)`` rows is topped up with its unkept rows of lowest uniform draw, so
     small strata survive. Each kept row's base weight is its stratum's size
     divided by its kept count, so the base-weighted count of every stratum
-    equals its row count (up to float64 rounding).
+    equals its row count (up to float64 rounding). That needs every stratum
+    to keep at least one row, so a ``cell_floor`` below 1 is refused unless
+    both fractions are 1.0.
 
-    One uniform draw per row comes from ``np.random.default_rng(rng_seed)``.
+    One uniform draw per row comes from ``np.random.default_rng(seed)``.
     Draws lie in ``[0, 1)``, so fractions of 1.0 keep every row at weight 1.0.
 
     Args:
@@ -50,10 +54,11 @@ def stratified_thin(
             empty sequence stratifies by window side alone.
         window_lo: Lower window edge (inclusive).
         window_hi: Upper window edge (inclusive).
-        window_fraction: Keep probability inside the window, in ``[0, 1]``.
-        tail_fraction: Keep probability outside the window, in ``[0, 1]``.
-        cell_floor: Minimum kept rows per stratum (capped at stratum size).
-        rng_seed: Seed of the generator that draws the uniforms.
+        window_fraction: Keep probability inside the window, in ``(0, 1]``.
+        tail_fraction: Keep probability outside the window, in ``(0, 1]``.
+        cell_floor: Minimum kept rows per stratum (capped at stratum size);
+            at least 1 unless both fractions are 1.0.
+        seed: Seed of the generator that draws the uniforms.
 
     Returns:
         ``(keep_idx, base_weights)``: ascending int64 positions of the kept
@@ -68,20 +73,21 @@ def stratified_thin(
         if not np.issubdtype(array.dtype, np.integer):
             raise TypeError(f"strata[{position}] must be an integer array")
         keys.append(array.astype(np.int64))
-    for name, fraction in (
-        ("window_fraction", window_fraction),
-        ("tail_fraction", tail_fraction),
-    ):
-        if not 0.0 <= float(fraction) <= 1.0:
-            raise ValueError(f"{name} must lie in [0, 1], got {fraction}")
+    validate_sample_fraction(window_fraction, label="window")
+    validate_sample_fraction(tail_fraction, label="tail")
     if int(cell_floor) < 0:
         raise ValueError(f"cell_floor must be non-negative, got {cell_floor}")
+    if int(cell_floor) < 1 and min(float(window_fraction), float(tail_fraction)) < 1:
+        raise ValueError(
+            "cell_floor must be at least 1 when a fraction is below 1, or a "
+            "stratum can keep no rows and its mass would vanish"
+        )
     if n == 0:
         return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.float64)
 
     in_window = (values >= window_lo) & (values <= window_hi)
     fraction = np.where(in_window, float(window_fraction), float(tail_fraction))
-    rng = np.random.default_rng(int(rng_seed))
+    rng = np.random.default_rng(int(seed))
     u = rng.random(n)
     keep = u < fraction
 

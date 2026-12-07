@@ -28,13 +28,16 @@ EIGHT_BANDS = RegistrationSpec(
 )
 FOUR_BANDS = RegistrationSpec(("a", "b", "c", "d"), ("selected",) * 4)
 
+#: A keep fraction so small that no uniform draw falls below it.
+TINY = 1e-12
+
 THIN = {
     "window_lo": 15.0,
     "window_hi": 150.0,
     "window_fraction": 0.3,
     "tail_fraction": 0.05,
     "cell_floor": 5,
-    "rng_seed": 43,
+    "seed": 43,
 }
 
 
@@ -121,7 +124,7 @@ def test_cell_floor_keeps_small_strata() -> None:
     sizes = np.bincount(strata)
     kept = np.bincount(strata[keep], minlength=len(sizes))
     assert np.all(kept >= np.minimum(THIN["cell_floor"], sizes))
-    params = {**THIN, "window_fraction": 0.0, "tail_fraction": 0.0}
+    params = {**THIN, "window_fraction": TINY, "tail_fraction": TINY}
     keep, base = stratified_thin(
         np.array([500.0, 600.0, 700.0]), [np.array([1, 1, 1])], **params
     )
@@ -131,7 +134,7 @@ def test_cell_floor_keeps_small_strata() -> None:
 
 def test_floor_top_up_takes_lowest_draws_and_weights_by_ratio() -> None:
     n = 12
-    params = {**THIN, "tail_fraction": 0.0, "cell_floor": 4, "rng_seed": 8}
+    params = {**THIN, "tail_fraction": TINY, "cell_floor": 4, "seed": 8}
     keep, base = stratified_thin(
         np.full(n, 500.0), [np.ones(n, dtype=np.int64)], **params
     )
@@ -142,7 +145,7 @@ def test_floor_top_up_takes_lowest_draws_and_weights_by_ratio() -> None:
 
 def test_thinning_without_keys_stratifies_by_window_side() -> None:
     values = np.array([10.0] * 6 + [100.0] * 4)
-    params = {**THIN, "window_fraction": 0.0, "tail_fraction": 0.0, "cell_floor": 2}
+    params = {**THIN, "window_fraction": TINY, "tail_fraction": TINY, "cell_floor": 2}
     keep, base = stratified_thin(values, [], **params)
     assert len(keep) == 4
     assert sorted(base.tolist()) == [2.0, 2.0, 3.0, 3.0]
@@ -152,7 +155,7 @@ def test_thinning_is_deterministic_by_seed() -> None:
     turnover, sic, bands = _draw()
     first = stratified_thin(turnover, [sic, bands], **THIN)
     second = stratified_thin(turnover, [sic, bands], **THIN)
-    other = stratified_thin(turnover, [sic, bands], **{**THIN, "rng_seed": 44})
+    other = stratified_thin(turnover, [sic, bands], **{**THIN, "seed": 44})
     np.testing.assert_array_equal(first[0], second[0])
     np.testing.assert_array_equal(first[1], second[1])
     assert not np.array_equal(first[0], other[0])
@@ -163,6 +166,21 @@ def test_thinning_refuses_misaligned_or_non_integer_keys() -> None:
         stratified_thin(np.ones(3), [np.ones(2, dtype=np.int64)], **THIN)
     with pytest.raises(TypeError, match="integer"):
         stratified_thin(np.ones(3), [np.ones(3)], **THIN)
+
+
+def test_thinning_refuses_fractions_outside_zero_one_and_a_zero_floor() -> None:
+    values = np.ones(3)
+    keys = [np.ones(3, dtype=np.int64)]
+    with pytest.raises(ValueError, match="window fraction"):
+        stratified_thin(values, keys, **{**THIN, "window_fraction": 0.0})
+    with pytest.raises(ValueError, match="tail fraction"):
+        stratified_thin(values, keys, **{**THIN, "tail_fraction": 1.5})
+    with pytest.raises(ValueError, match="mass would vanish"):
+        stratified_thin(values, keys, **{**THIN, "cell_floor": 0})
+    full = {**THIN, "window_fraction": 1.0, "tail_fraction": 1.0, "cell_floor": 0}
+    keep, base = stratified_thin(values, keys, **full)
+    np.testing.assert_array_equal(keep, [0, 1, 2])
+    np.testing.assert_array_equal(base, [1.0, 1.0, 1.0])
 
 
 # Registration spec.
@@ -205,11 +223,24 @@ def test_propensity_is_registered_count_over_frame_mass() -> None:
 
 def test_propensity_without_an_excluded_band_covers_every_band() -> None:
     bands = np.array([0, 0, 1, 3])
-    frame = np.array([True, True, True, False])
+    frame = np.ones(4, dtype=bool)
     base = np.array([2.0, 2.0, 5.0, 1.0])
     counts = np.array([1.0, 10.0, 0.0, 0.0])
     propensity = registration_propensity(FOUR_BANDS, bands, frame, base, counts)
-    np.testing.assert_allclose(propensity, [0.25, 0.25, 1.0, 1.0])
+    np.testing.assert_allclose(propensity, [0.25, 0.25, 1.0, 0.0])
+
+
+@pytest.mark.parametrize(
+    ("spec", "band"), [(EIGHT_BANDS, 1), (EIGHT_BANDS, 5), (FOUR_BANDS, 0)]
+)
+def test_rows_outside_the_frame_must_sit_in_an_excluded_band(spec, band) -> None:
+    bands = np.array([band, band])
+    frame = np.array([True, False])
+    counts = np.ones(spec.n_bands)
+    with pytest.raises(ValueError, match="must be in an excluded band"):
+        registration_propensity(spec, bands, frame, np.ones(2), counts)
+    with pytest.raises(ValueError, match="must be in an excluded band"):
+        assign_scope_and_registration(spec, bands, frame, np.ones(2), counts, seed=1)
 
 
 def test_propensity_leaves_empty_bands_at_zero() -> None:
@@ -242,7 +273,10 @@ def test_registration_totals_match_counts_within_one_weight(spec) -> None:
     rng = np.random.default_rng(3)
     n = 5000
     bands = rng.integers(0, spec.n_bands, size=n)
-    frame = rng.random(n) > 0.05
+    excluded = spec.bands_with_role("excluded")
+    frame = rng.random(n) > 0.05 if excluded else np.ones(n, dtype=bool)
+    if excluded:
+        bands[~frame] = excluded[0]
     weights = rng.uniform(1.0, 20.0, size=n)
     mass = np.bincount(bands[frame], weights=weights[frame], minlength=spec.n_bands)
     counts = np.round(mass * rng.uniform(0.3, 0.95, size=spec.n_bands))

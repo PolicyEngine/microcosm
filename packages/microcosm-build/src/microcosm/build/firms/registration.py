@@ -25,9 +25,14 @@ has a role:
   outside the tax (exempt, or registered for another tax only).
 
 Rows outside the frame (``frame_mask`` False) are registered traders by
-construction: in scope, registered, with propensity 1.
+construction: in scope, registered, with propensity 1. They must sit in an
+``"excluded"`` band; one in any other band is refused, because that band's
+frame rows already carry its whole registered count and the band would
+overshoot.
 
-Registered counts arrive per call, aligned with the spec's bands.
+Registered counts arrive per call, aligned with the spec's bands. An
+``"excluded"`` band's count is not read: its traders are the rows outside the
+frame, which the caller adds by count.
 """
 
 from __future__ import annotations
@@ -115,6 +120,20 @@ def _band_indices(
     return bands.astype(np.int64)
 
 
+def _check_out_of_frame_bands(
+    spec: RegistrationSpec, bands: np.ndarray, frame: np.ndarray
+) -> None:
+    excluded = np.zeros(spec.n_bands, dtype=bool)
+    excluded[list(spec.bands_with_role("excluded"))] = True
+    misplaced = np.flatnonzero(~frame & ~excluded[bands])
+    if len(misplaced):
+        labels = sorted({spec.band_labels[b] for b in bands[misplaced]})
+        raise ValueError(
+            f"{len(misplaced)} rows outside the frame sit in bands that are not "
+            f"excluded ({labels}); rows outside the frame must be in an excluded band"
+        )
+
+
 def registration_propensity(
     spec: RegistrationSpec,
     band_idx: np.ndarray,
@@ -146,6 +165,7 @@ def registration_propensity(
     frame = as_1d("frame_mask", frame_mask, n).astype(bool)
     weights = as_1d("base_weights", base_weights, n).astype(np.float64)
     counts = _counts(spec, registered_counts)
+    _check_out_of_frame_bands(spec, bands, frame)
 
     frame_mass = np.bincount(
         bands[frame], weights=weights[frame], minlength=spec.n_bands
@@ -229,6 +249,7 @@ def assign_scope_and_registration(
     frame = as_1d("frame_mask", frame_mask, n).astype(bool)
     row_weights = as_1d("weights", weights, n).astype(np.float64)
     counts = _counts(spec, registered_counts)
+    _check_out_of_frame_bands(spec, bands, frame)
     rng = np.random.default_rng(int(seed))
 
     scope = np.zeros(n, dtype=bool)
