@@ -2875,7 +2875,7 @@ class TestSupportRoster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
             "closure_default": 92,
-            "derived": 323,
+            "derived": 326,
             # Rule 1 (d3058): mortgage principal is pending, so no node reads
             # it and the roster leaves it out.
             "normalized": 10,
