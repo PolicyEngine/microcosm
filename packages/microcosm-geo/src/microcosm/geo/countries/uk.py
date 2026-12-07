@@ -372,12 +372,40 @@ def _materialize_uk_row(
     }
 
 
+@lru_cache(maxsize=4)
+def _uk_split_brma_maps(
+    spine_path: str | None,
+) -> tuple[dict[str, frozenset[str]], dict[str, np.ndarray]]:
+    """Return ``(oa -> extra valid BRMAs, brma -> extra row indices)`` for split NI DZs."""
+    spine = load_uk_spine(spine_path)
+    raw_splits = spine.metadata.get("split_oa_brmas") or {}
+    if not isinstance(raw_splits, Mapping) or not raw_splits:
+        return {}, {}
+    oa_to_extra: dict[str, frozenset[str]] = {}
+    brma_to_rows: dict[str, list[int]] = {}
+    for oa_str, extra_brmas in raw_splits.items():
+        if not isinstance(extra_brmas, (list, tuple)):
+            continue
+        extra_set = frozenset(str(b) for b in extra_brmas if b)
+        if not extra_set:
+            continue
+        oa_to_extra[str(oa_str)] = extra_set
+        idx = spine.find_anchor_index(str(oa_str))
+        if idx is not None:
+            for b in extra_set:
+                brma_to_rows.setdefault(b, []).append(idx)
+    return oa_to_extra, {
+        b: np.asarray(rows, dtype=np.int64) for b, rows in brma_to_rows.items()
+    }
+
+
 @lru_cache(maxsize=8192)
 def _resolve_uk_canonical_cached(
     canonical: tuple[tuple[str, str], ...],
     spine_path: str | None,
 ) -> tuple[int, str]:
     spine = load_uk_spine(spine_path)
+    oa_to_extra_brmas, brma_to_extra_rows = _uk_split_brma_maps(spine_path)
 
     oa_vals = [v for k, v in canonical if k == "oa_code"]
     if oa_vals:
@@ -392,15 +420,29 @@ def _resolve_uk_canonical_cached(
         for key, val in canonical:
             if key == "oa_code":
                 continue
+            if key == "brma" and val in oa_to_extra_brmas.get(oa_str, ()):
+                continue
             if not spine.row_matches(idx, key, val):
                 raise GeographyConflictError(
                     f"oa_code={oa_str} conflicts with {key}={val!r}."
                 )
         return idx, oa_str
 
-    predicates = [
-        (lambda s, col=k, val=v: s.column_mask(col, val)) for k, v in canonical
-    ]
+    def _make_pred(col: str, val: str):
+        if col == "brma" and val in brma_to_extra_rows:
+            extra_idx = brma_to_extra_rows[val]
+
+            def _brma_pred(s: GeographySpine) -> np.ndarray:
+                m = s.column_mask("brma", val)
+                if len(extra_idx):
+                    m = m.copy()
+                    m[extra_idx] = True
+                return m
+
+            return _brma_pred
+        return lambda s, c=col, v=val: s.column_mask(c, v)
+
+    predicates = [_make_pred(k, v) for k, v in canonical]
     formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
     return spine.resolve_mask(predicates, error_context=f"[{formatted}]")
 
@@ -470,7 +512,9 @@ class UKGeographyResolver:
 
         attrs = _materialize_uk_row(spine, idx, oa_str)
         for k, v in canonical:
-            if k == "legacy_local_authority":
+            if k == "brma" and attrs.get("brma") != v:
+                attrs["brma"] = v
+            elif k == "legacy_local_authority":
                 aliases_applied["local_authority"] = f"{v}->{attrs['local_authority']}"
             elif k == "legacy_local_authority_code":
                 aliases_applied["local_authority_code"] = (

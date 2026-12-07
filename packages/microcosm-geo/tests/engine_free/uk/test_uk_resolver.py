@@ -210,3 +210,11 @@ def test_uk_glengormley_newtownabbey_maps_to_lough_neagh_upper():
         assert attrs.brma[0] == "LOUGH_NEAGH_UPPER"
         res_pair = resolve("uk", {"oa_code": dz, "brma": "LOUGH_NEAGH_UPPER"})
         assert res_pair.anchor == dz
+
+    # Split-BRMA NI Data Zone N20000795 straddles BT36 (Lough Neagh Upper) and
+    # BT15 4HT (Belfast): accepts both valid BRMAs and rejects unrelated ones.
+    res_split_bf = resolve("uk", {"oa_code": "N20000795", "brma": "BELFAST"})
+    assert res_split_bf.anchor == "N20000795"
+    assert res_split_bf.attributes["brma"] == "BELFAST"
+    with pytest.raises(GeographyConflictError):
+        resolve("uk", {"oa_code": "N20000795", "brma": "CENTRAL_LONDON"})

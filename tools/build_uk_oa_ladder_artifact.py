@@ -698,11 +698,13 @@ _ONS_PCD_OA21_MAY25_URL = (
 )
 
 
-def _load_ni_dz_to_brma(cache_dir: Path | None) -> dict[str, str]:
-    """Derive NI Data Zone -> BRMA by majority vote of active ONS May 2025 postcodes.
+def _load_ni_dz_to_brma(
+    cache_dir: Path | None,
+) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """Derive NI Data Zone -> (primary BRMA, secondary split BRMAs) from ONS May 2025 postcodes.
 
     No postcode data is written to the output artifact; only the derived BRMA
-    label per NISRA 2021 Data Zone is retained.
+    label(s) per NISRA 2021 Data Zone are retained.
     """
     import csv
     import io
@@ -710,7 +712,7 @@ def _load_ni_dz_to_brma(cache_dir: Path | None) -> dict[str, str]:
     from collections import Counter, defaultdict
 
     if cache_dir is None:
-        return {}
+        return {}, {}
     zip_path = _download(_ONS_PCD_OA21_MAY25_URL, cache_dir, "ons_pcd_oa21_may25.zip")
     dz_counts: dict[str, Counter[str]] = defaultdict(Counter)
     with zipfile.ZipFile(zip_path) as zf:
@@ -730,10 +732,14 @@ def _load_ni_dz_to_brma(cache_dir: Path | None) -> dict[str, str]:
                 brma = _NI_BT_TO_BRMA.get(outward)
                 if brma:
                     dz_counts[oa][brma] += 1
-    return {
-        oa: sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-        for oa, cnt in dz_counts.items()
-    }
+    primary: dict[str, str] = {}
+    splits: dict[str, list[str]] = {}
+    for oa, cnt in dz_counts.items():
+        ranked = [b for b, _ in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))]
+        primary[oa] = ranked[0]
+        if len(ranked) > 1:
+            splits[oa] = sorted(ranked[1:])
+    return primary, splits
 
 
 _NI_LGD_TO_BRMA = {
@@ -916,7 +922,7 @@ def _export_uk_geo_spine(
     ward_list = ladder.ward_code.tolist()
     msoa_list = ladder.msoa_code.tolist()
 
-    ni_dz_to_brma = _load_ni_dz_to_brma(cache_dir)
+    ni_dz_to_brma, ni_split_oa_brmas = _load_ni_dz_to_brma(cache_dir)
 
     brmas: list[str] = []
     for oa, lsoa, msoa, lad, rc, ward in zip(
@@ -974,6 +980,7 @@ def _export_uk_geo_spine(
         metadata={
             "kind": "uk_oa_spine",
             "licence": "OGL-3.0 (ONS / Nomis / NRS / NISRA; excludes Royal Mail PAF)",
+            "split_oa_brmas": ni_split_oa_brmas,
             "layer_vintages": dict(ladder.layer_vintages),
             "brma_source": "microcosm.build.uk/brma_area_layer.json + NIHE SDZ2021/DEA2014/LGD mapping",
         },
