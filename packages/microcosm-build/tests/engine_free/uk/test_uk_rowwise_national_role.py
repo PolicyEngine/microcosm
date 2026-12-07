@@ -2,7 +2,7 @@
 
 The national line solves the bound spine checkpoint as bound through
 ``uk_runtime.graph_national`` and materialises the seam-shaped evidence
-(``build_record.json``, the signed calibration-seam gate report, the seam
+(``build_record.json``, the calibration-seam gate report, the seam
 diagnostics, the frozen registries, the schema-4 national manifest). These
 tests run the driver end to end on the calibration seam suite's synthetic
 frame and register (loaded from that module): the register materialises from
@@ -72,7 +72,6 @@ from test_support.microcosm_build import uk_rowwise_candidate as candidate
 from test_support.microcosm_build.telemetry import share_fake_hub
 from test_support.microcosm_build.uk_calibration_run import (  # noqa: F401
     _cgt_projection,
-    _signing_key,
 )
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 from test_support.microcosm_build.uk_full_build_cli import (
@@ -228,7 +227,6 @@ def _national_inputs(monkeypatch, tmp_path: Path, *, registry=None, frame=None):
         "uk_aggregate_admin_totals",
         lambda frame, manifest: (seam._admin_anchor_values(), []),
     )
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", seam.SIGNING_KEY)
     # The build as it runs once the area-basis exclusion is signed for the
     # national line (microcosm#931); the check's refusals are tested on test
     # registers at explicit dates (test_uk_spine_posture, test_uk_full_build_cli,
@@ -393,9 +391,9 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert record["register"] == {
         "country": "uk",
         "version": registry.version,
-        "compiled_count": 1,
+        "compiled_count": 2,
         "excluded_count": 0,
-        "calibrated_count": 1,
+        "calibrated_count": 2,
     }
     assert record["artifacts"]["staging_h5"]["sha256"] == _sha(dataset)
     assert record["artifacts"]["staging_h5"]["path"] == str(dataset)
@@ -418,7 +416,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert provenance["stages"][:2] == ["frs_spine", "was_wealth"]
     assert provenance["artifact_pins"] == {"person": "a" * 64}
     calibration = record["calibration"]
-    assert calibration["solve"]["n_targets"] == 1
+    assert calibration["solve"]["n_targets"] == 2
     assert calibration["solve"]["n_households"] == 4
     assert calibration["weights"]["household_weight_kind"] == "calibrated"
     assert calibration["parameters"]["doctrine"]["epochs"] == 5
@@ -449,7 +447,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert written["build"]["spine_provenance"] == provenance
     assert written["build"]["doctrine"]["epochs"] == 5
 
-    # The signed calibration-seam gate report.
+    # The calibration-seam gate report.
     report = json.loads(gates.read_text())
     assert report["posture"] == "calibration_seam"
     assert set(report["scope_exclusions"]) == set(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS)
@@ -459,18 +457,15 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert report["release_evidence"] == {
         "calibration_diagnostics_sha256": _sha(diagnostics)
     }
-    attestation = report["attestation"]
-    signature = attestation["signature"]
-    attestation["signature"] = None
-    key = b"0123456789abcdef0123456789abcdef"
-    import hmac
-
-    from microcosm.build.gate_battery import _canonical_json_bytes
-
-    assert (
-        hmac.new(key, _canonical_json_bytes(report), hashlib.sha256).hexdigest()
-        == signature
+    from microcosm.build.gate_battery import (
+        GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
+        _canonical_sha256,
     )
+
+    attestation = report["attestation"]
+    assert attestation["schema_version"] == GATE_BATTERY_ATTESTATION_SCHEMA_VERSION
+    assert not {"signature", "signing_key_sha256", "signing_error"} & set(attestation)
+    assert attestation["gate_outcomes_sha256"] == _canonical_sha256(report["gates"])
 
     # The H5: calibrated weights at the dataset's year. The seam's mass
     # record, then the division by the engine's projection to the solve year.
@@ -517,7 +512,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     )
     assert manifest["evaluation"]["status"] == "not_requested"
     assert manifest["solve"]["n_targets_by_kind"] == {
-        "national": 1,
+        "national": 2,
         "local": 0,
         "ladder": 0,
     }
@@ -1171,7 +1166,7 @@ def test_uk_national_dry_run_prints_the_plan_and_writes_nothing(
     assert plan["release_role"] == "national"
     assert plan["release_id"] == UK_NATIONAL_RELEASE_ID
     assert plan["dry_run"] is True
-    assert plan["targets"]["active"] == plan["targets"]["compiled"] == 1
+    assert plan["targets"]["active"] == plan["targets"]["compiled"] == 2
     assert plan["targets"]["register_sha256"] == registry.version
     assert plan["doctrine"]["epochs"] == 1500
     assert plan["doctrine"]["target_weight_rule"] == "loss_family_equal"

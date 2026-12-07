@@ -29,11 +29,9 @@ Plan only (plain Python; contacts no Modal service and sends nothing)::
 ``modal run`` creates the app before its entrypoint runs, so it attaches the
 credentials only when ``MICROCOSM_UK_CUT_MODAL_RUN=1`` says the run is
 deliberate, and the entrypoint refuses anything but ``--run``. Run (paid;
-about three hours). ``HF_TOKEN`` and the registered
-``MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY`` go to Modal as an ephemeral secret
-for this run only: Modal holds both for the run, but no named workspace
-secret keeps them. A key used here is then also held on Modal, which its
-registry entry's ``held_in`` must say::
+about three hours). ``HF_TOKEN``, the one credential a cut needs, goes to
+Modal as an ephemeral secret for this run only: Modal holds it for the run,
+but no named workspace secret keeps it::
 
     MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run
     MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run --publish
@@ -46,15 +44,12 @@ Read a finished run's receipt::
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import re
 import shlex
 import subprocess
-import sys
 from pathlib import Path
-from types import ModuleType
 
 import modal
 
@@ -84,12 +79,8 @@ CERTIFI_MINIMUM_VERSION = "2026.10.19"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 #: The launcher's opt-in for attaching credentials to a ``modal run``.
 RUN_OPT_IN = "MICROCOSM_UK_CUT_MODAL_RUN"
-#: The signing-key registry's source, and where the image carries a copy
-#: (beside this module, which Modal places in /root).
-REGISTRY_SOURCE = Path(__file__).resolve().parents[1] / (
-    "packages/microcosm-data/src/microcosm/data/gate_signing_keys.py"
-)
-REGISTRY_REMOTE = "/root/gate_signing_keys.py"
+#: The one credential a cut needs.
+CREDENTIAL = "HF_TOKEN"
 #: The oldest emitter release a build starts, written once in microcosm-build's
 #: package data (``MINIMUM_EMITTER_VERSION`` in
 #: ``microcosm.build.telemetry_emitter``); read by its path, since the launcher
@@ -107,31 +98,6 @@ EMITTER_RELEASE = re.compile(r"\d+\.\d+\.\d+")
 EMITTER_BIN_DIR = "/usr/local/bin"
 EMITTER_COMMAND = f"{EMITTER_BIN_DIR}/microcosm-emitter"
 EMITTER_COMMAND_ENV = "MICROCOSM_EMITTER_COMMAND"
-
-
-def load_gate_signing_keys(path: Path | None = None) -> ModuleType:
-    """``microcosm.data.gate_signing_keys``, loaded from its source file.
-
-    The launcher runs under the Modal CLI's own interpreter, and the container
-    imports this module before it clones microcosm, so neither can import
-    microcosm.data. The registry module needs only the standard library:
-    locally it is read from this checkout, in the container from the image's
-    copy.
-    """
-
-    if path is None:
-        path = REGISTRY_SOURCE if modal.is_local() else Path(REGISTRY_REMOTE)
-    spec = importlib.util.spec_from_file_location("uk_cut_gate_signing_keys", path)
-    if spec is None or spec.loader is None:
-        raise SystemExit(f"cannot load the signing-key registry from {path}.")
-    module = importlib.util.module_from_spec(spec)
-    # dataclasses resolve string annotations through sys.modules.
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-registry = load_gate_signing_keys()
 
 
 def pip_bootstrap_command() -> str:
@@ -237,18 +203,14 @@ def _release_order(version: str) -> tuple[int, ...]:
 
 
 def _secrets() -> list[modal.Secret]:
-    # The launcher attaches the credentials only to a deliberate run: modal
+    # The launcher attaches the credential only to a deliberate run: modal
     # run sends the app's secrets before the entrypoint can refuse. In the
     # container the environment carries the same values the launcher
     # passed, so the dependency lists agree.
     if modal.is_local() and os.environ.get(RUN_OPT_IN) != "1":
         return []
-    values = {
-        name: os.environ[name]
-        for name in ("HF_TOKEN", registry.UK_GATE_SIGNING_KEY_ENV)
-        if os.environ.get(name)
-    }
-    return [modal.Secret.from_dict(values)] if values else []
+    token = os.environ.get(CREDENTIAL)
+    return [modal.Secret.from_dict({CREDENTIAL: token})] if token else []
 
 
 def _image() -> modal.Image:
@@ -280,8 +242,6 @@ def _image() -> modal.Image:
             f"{shlex.quote(emitter_requirement())}",
             f"{EMITTER_COMMAND} version",
         )
-        # Last, because Modal refuses build steps after a local file.
-        image = image.add_local_file(str(REGISTRY_SOURCE), REGISTRY_REMOTE)
     return image
 
 
@@ -309,13 +269,11 @@ def cut(commit: str, label: str, publish: bool, extra: list[str]) -> int:
     _sh(["git", "clone", "--quiet", REPO_URL, CHECKOUT])
     _sh(["git", "-C", CHECKOUT, "checkout", "--quiet", commit])
     env = {**os.environ, "UV_PROJECT_ENVIRONMENT": f"{CHECKOUT}/.venv"}
-    # The sync installs third-party packages and needs no credential; the
-    # runner itself scopes the signing key to the steps that use it.
-    credentials = {"HF_TOKEN", registry.UK_GATE_SIGNING_KEY_ENV}
+    # The sync installs third-party packages and needs no credential.
     _sh(
         ["uv", "sync", "--all-packages", "--locked", "--extra", "uk"],
         cwd=CHECKOUT,
-        env={k: v for k, v in env.items() if k not in credentials},
+        env={k: v for k, v in env.items() if k != CREDENTIAL},
     )
     argv = [
         f"{CHECKOUT}/.venv/bin/python",
@@ -373,11 +331,7 @@ def plan(commit: str, label: str, *, publish: bool = False) -> list[str]:
             "the build's preflight would refuse; launch from a checkout at or "
             f"after {commit[:9]}."
         )
-    missing = [
-        name
-        for name in ("HF_TOKEN", registry.UK_GATE_SIGNING_KEY_ENV)
-        if not os.environ.get(name)
-    ]
+    missing = [] if os.environ.get(CREDENTIAL) else [CREDENTIAL]
     print(
         f"cut {label} at {commit[:9]} on Modal; publish={publish}; "
         f"work dir {VOLUME_NAME}:{WORK}; emitter microcosm-emitter>={image_minimum}; "

@@ -351,7 +351,6 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
             "max_units_ahead": None,
             "worker_environment_variables": [],
             "units": {"reform": reform_units},
-            "resources": None,
             "merged_baseline_fallback": None,
         }
         assert report["units_completed"] == reform_units
@@ -814,38 +813,45 @@ WORKERS_VARIABLE = "MICROCOSM_POST_EXPORT_WORKERS"
 
 def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> None:
     resources = {"total_memory_bytes": 32 * GIB, "usable_cores": 10}
-    pooling = builder._post_export_pooling_from_environment({}, **resources)
+    plan = builder._post_export_worker_plan_from_environment({}, **resources)
+    assert plan.planned_peak_bytes == 22 * GIB
+    pooling = builder._post_export_pooling(plan)
     assert pooling.chosen_by == "formula"
     settings = pooling.settings
     assert (settings.workers, settings.max_units_per_worker) == (2, 2)
     assert settings.memory_cap_bytes == 9 * GIB
     assert settings.worker_environment is None
-    assert pooling.resources["planned_peak_bytes"] == 22 * GIB
     assert "2 pool workers" in capsys.readouterr().out
-    named = builder._post_export_pooling_from_environment(
-        {WORKERS_VARIABLE: "6"}, **resources
+    named = builder._post_export_pooling(
+        builder._post_export_worker_plan_from_environment(
+            {WORKERS_VARIABLE: "6"}, **resources
+        )
     )
     assert (named.settings.workers, named.chosen_by) == (6, f"{WORKERS_VARIABLE}=6")
-    assert (
-        builder._post_export_pooling_from_environment(
-            {WORKERS_VARIABLE: "serial"}, **resources
-        )
-        is None
+    # A serial plan is still a plan, which the resource plan records; it
+    # starts no pool.
+    serial = builder._post_export_worker_plan_from_environment(
+        {WORKERS_VARIABLE: "serial"}, **resources
     )
+    assert serial.serial
+    assert builder._post_export_pooling(serial) is None
     assert "in this process" in capsys.readouterr().out
     for environment, machine in (
         ({WORKERS_VARIABLE: "lots"}, resources),
         ({}, {"total_memory_bytes": 8 * GIB, "usable_cores": 10}),
     ):
         with pytest.raises(SystemExit, match=WORKERS_VARIABLE):
-            builder._post_export_pooling_from_environment(environment, **machine)
+            builder._post_export_worker_plan_from_environment(environment, **machine)
 
 
-def test_the_execution_record_holds_the_plan_it_ran(
+def test_the_execution_record_holds_what_the_pool_did_not_the_plan(
     builder,
     pooled_reforms,
     tmp_path,
 ) -> None:
+    """The worker plan is the run's resource plan's (tracker task 1.8 · 4,
+    Anthony, 2 December: "Move it"); the execution record keeps what the
+    pool did."""
     plan = _fixture_plan(builder, _fixture_consumer(lambda total: []))
     pooling = builder._PostExportPooling(
         WorkerPoolSettings(workers=2),
@@ -853,7 +859,6 @@ def test_the_execution_record_holds_the_plan_it_ran(
         microsimulation_cls=FakeMicrosimulation,
         dataset_from_frame=identity_dataset,
         reform_builder=build_fake_reform,
-        resources={"usable_cores": 3},
     )
     scorer = builder._PooledPostExportScorer(
         _written_h5(tmp_path),
@@ -864,10 +869,8 @@ def test_the_execution_record_holds_the_plan_it_ran(
     )
     scorer.close()
     record = scorer.execution_record()
-    assert (record["chosen_by"], record["resources"]) == (
-        "formula",
-        {"usable_cores": 3},
-    )
+    assert record["chosen_by"] == "formula"
+    assert "resources" not in record
 
 
 def test_certification_plans_each_worker_for_the_build_s_batch_size(
@@ -890,12 +893,13 @@ def test_certification_plans_each_worker_for_the_build_s_batch_size(
     )
     for payload in ({"post_export_scoring_plan": failed}, {}):
         assert builder._recorded_maximum_batch_size(record(payload)) is None
-    pooling = builder._post_export_pooling_from_environment(
+    plan = builder._post_export_worker_plan_from_environment(
         {}, total_memory_bytes=128 * GIB, usable_cores=18, maximum_batch_size=2000
     )
+    pooling = builder._post_export_pooling(plan)
     assert pooling.settings.workers == 15
     assert pooling.settings.memory_cap_bytes == 6 * GIB
-    assert pooling.resources["worker_peak_bytes"] == 6 * GIB
+    assert plan.record()["worker_peak_bytes"] == 6 * GIB
     assert "6.00 GiB per worker" in capsys.readouterr().out
 
 
@@ -911,29 +915,38 @@ def test_certification_chooses_its_workers_before_it_places_the_build(
 
     source = inspect.getsource(builder._certify_main_with_close_out)
     chosen = source.index(
-        "post_export_pooling = _post_export_pooling_from_environment("
+        "post_export_workers = _post_export_worker_plan_from_environment("
     )
     assert chosen < source.index("_place_build_for_certification(")
+    tree = ast.parse(textwrap.dedent(source))
+
+    def assigned(name: str) -> str:
+        (assignment,) = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and [ast.unparse(target) for target in node.targets] == [name]
+        ]
+        return ast.unparse(assignment.value)
+
     # Each worker's figure follows the batch size the build recorded.
-    (assignment,) = [
-        node
-        for node in ast.walk(ast.parse(textwrap.dedent(source)))
-        if isinstance(node, ast.Assign)
-        and [ast.unparse(target) for target in node.targets] == ["post_export_pooling"]
-    ]
-    assert ast.unparse(assignment.value) == (
-        "_post_export_pooling_from_environment("
+    assert assigned("post_export_workers") == (
+        "_post_export_worker_plan_from_environment("
         "maximum_batch_size=_recorded_maximum_batch_size(record))"
+    )
+    assert assigned("post_export_pooling") == (
+        "_post_export_pooling(post_export_workers)"
     )
     calls = [
         node
-        for node in ast.walk(ast.parse(source))
+        for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and getattr(node.func, "id", None) == "_certify_us_build"
     ]
     assert [ast.unparse(call) for call in calls] == [
         "_certify_us_build(record, certification=certification, "
-        "telemetry=telemetry, post_export_pooling=post_export_pooling)"
+        "telemetry=telemetry, post_export_pooling=post_export_pooling, "
+        "resource_plan=resource_plans)"
     ]
 
 
@@ -948,43 +961,55 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
     probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
     source = inspect.getsource(probe_tool.main)
     tree = ast.parse(source)
-    (assignment,) = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        and [ast.unparse(target) for target in node.targets] == ["post_export_pooling"]
-    ]
-    assert ast.unparse(assignment.value) == (
-        "post_export_pooling_for(stages, maximum_batch_size=args.batch_size)"
+
+    def assignment(name: str) -> ast.Assign:
+        (node,) = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and [ast.unparse(target) for target in node.targets] == [name]
+        ]
+        return node
+
+    workers, pooling, report = (
+        assignment(name)
+        for name in ("post_export_workers", "post_export_pooling", "report")
     )
-    (report,) = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        and [ast.unparse(target) for target in node.targets] == ["report"]
-    ]
-    assert assignment.lineno < report.lineno
+    assert ast.unparse(workers.value) == (
+        "post_export_worker_plan_for(stages, maximum_batch_size=args.batch_size)"
+    )
+    assert ast.unparse(pooling.value) == "post_export_pool_for(post_export_workers)"
+    assert workers.lineno < pooling.lineno < report.lineno
     # Only a run with an engine stage reads the setting, so a probe of the
     # frame-based stages alone runs on any machine; one that does plans each
     # worker for the largest batch it asked for.
     calls = []
 
     class Recording:
-        def _post_export_pooling_from_environment(self, **options):
+        def _post_export_worker_plan_from_environment(self, **options):
             calls.append(options)
+            return "plan"
+
+        def _post_export_pooling(self, plan):
+            calls.append(plan)
             return "pooling"
 
     assert (
-        probe_tool.post_export_pooling_for(
+        probe_tool.post_export_worker_plan_for(
             ("stored_inputs", "qrf_tail_concentration"), Recording()
         )
         is None
     )
+    assert probe_tool.post_export_pool_for(None, Recording()) is None
     assert calls == []
-    assert probe_tool.post_export_pooling_for(
-        ("demographics",), Recording(), maximum_batch_size=2_000
-    ) == ("pooling")
-    assert calls == [{"maximum_batch_size": 2_000}]
+    assert (
+        probe_tool.post_export_worker_plan_for(
+            ("demographics",), Recording(), maximum_batch_size=2_000
+        )
+        == "plan"
+    )
+    assert probe_tool.post_export_pool_for("plan", Recording()) == "pooling"
+    assert calls == [{"maximum_batch_size": 2_000}, "plan"]
     (call,) = [
         node
         for node in ast.walk(ast.parse(source))
@@ -993,6 +1018,47 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
     ]
     keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords}
     assert keywords["post_export_pooling"] == "post_export_pooling"
+    # The report records the probe's resource plan (tracker task 1.8 · 4).
+    assert keywords.get("resource_plan") == (
+        "probe_resource_plan(post_export_workers, batch_size=args.batch_size)"
+    )
+
+
+def test_the_probe_s_resource_plan_holds_its_batch_size_and_workers(builder) -> None:
+    from test_support.microcosm_build.us_export_subsample import _load_tool
+
+    probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
+    workers = builder._post_export_worker_plan_from_environment(
+        {WORKERS_VARIABLE: "serial"},
+        total_memory_bytes=32 * GIB,
+        usable_cores=6,
+        maximum_batch_size=2_000,
+    )
+    plan = probe_tool.probe_resource_plan(workers, batch_size=2_000)
+    assert plan.get("batch_size") == {"option": "--batch-size", "value": 2_000}
+    assert plan["machine"]["total_memory_bytes"] == 32 * GIB
+    assert plan["post_export_workers"] == workers.record()
+    # A probe of the frame-based stages alone chooses no workers.
+    frames_only = probe_tool.probe_resource_plan(None, batch_size=None)
+    assert "post_export_workers" not in frames_only
+    assert frames_only["batch_size"] == {"option": "--batch-size", "value": None}
+
+
+def test_a_frame_only_probe_records_a_budget_it_cannot_read(monkeypatch) -> None:
+    """A probe of the frame-based stages alone never read the budget before
+    tracker task 1.8 · 4, so a budget it cannot read is recorded in its plan
+    and stops nothing (review round 1)."""
+    from test_support.microcosm_build.us_export_subsample import _load_tool
+
+    probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
+    monkeypatch.setenv("MICROCOSM_MEMORY_BUDGET", "1000000GiB")
+    try:
+        plan = probe_tool.probe_resource_plan(None, batch_size=7)
+    except SystemExit as error:
+        pytest.fail(f"the frame-only probe stopped on its budget: {error}")
+    assert "memory budget" in plan.get("error", "")
+    assert plan["batch_size"] == {"option": "--batch-size", "value": 7}
+    assert "post_export_workers" not in plan
 
 
 # ---------------------------------------------------------------------------
