@@ -651,7 +651,7 @@ def _normalize_us_constraints(
                 zcta_int = int(text)
                 if zcta_int == 0:
                     raise GeographyConflictError(f"Unknown {key}={raw!r}.")
-                items.append(("zcta", zcta_int))
+                items.append(("zcta" if key == "zcta" else "zip_code", zcta_int))
             else:
                 raise GeographyConflictError(f"Invalid {key}={raw!r}.")
         elif key == "three_digit_zip_code":
@@ -817,7 +817,31 @@ def _materialize_us_row(
     }
 
 
-def _single_row_matches_us(spine: GeographySpine, idx: int, key: str, val: Any) -> bool:
+# Highest assigned USPS 5-digit ZIP code (99950, Ketchikan, AK).
+_MAX_USPS_ZIP_INT = 99950
+
+
+@lru_cache(maxsize=8)
+def _known_zcta_set(spine_path: str | None) -> frozenset[int]:
+    spine = load_us_spine(spine_path)
+    vals = np.unique(spine.int_columns["zcta"])
+    return frozenset(int(v) for v in vals.tolist() if int(v) > 0)
+
+
+def _single_row_matches_us(
+    spine: GeographySpine,
+    idx: int,
+    key: str,
+    val: Any,
+    *,
+    known_zctas: frozenset[int] | None = None,
+) -> bool:
+    if key == "zip_code":
+        if known_zctas is not None and val in known_zctas:
+            return spine.row_matches(idx, "zcta", val)
+        if 1 <= int(val) <= _MAX_USPS_ZIP_INT:
+            return spine.row_matches(idx, "three_digit_zip_code", int(val) // 100)
+        return False
     if key == "county_fips":
         return spine.row_matches(idx, "county_fips", int(val))
     if key == "ct_planning_region":
@@ -838,7 +862,20 @@ def _single_row_matches_us(spine: GeographySpine, idx: int, key: str, val: Any) 
     return spine.row_matches(idx, key, val)
 
 
-def _predicate_for_us(key: str, val: Any) -> Callable[[GeographySpine], np.ndarray]:
+def _predicate_for_us(
+    key: str,
+    val: Any,
+    *,
+    known_zctas: frozenset[int] | None = None,
+) -> Callable[[GeographySpine], np.ndarray]:
+    if key == "zip_code":
+        zip_int = int(val)
+        if known_zctas is not None and zip_int in known_zctas:
+            return lambda s: s.column_mask("zcta", zip_int)
+        if 1 <= zip_int <= _MAX_USPS_ZIP_INT:
+            scf = zip_int // 100
+            return lambda s: s.column_mask("three_digit_zip_code", scf)
+        return lambda s: np.zeros(len(s.populated_mask), dtype=bool)
     if key == "county_fips":
         cf_int = int(val)
         return lambda s: s.column_mask("county_fips", cf_int)
@@ -880,6 +917,11 @@ def _resolve_us_canonical_cached(
     spine_path: str | None,
 ) -> tuple[int, str]:
     spine = load_us_spine(spine_path)
+    known_zctas = (
+        _known_zcta_set(spine_path)
+        if any(k == "zip_code" for k, _ in canonical)
+        else None
+    )
 
     block_vals = [v for k, v in canonical if k == "block_geoid"]
     if block_vals:
@@ -896,13 +938,17 @@ def _resolve_us_canonical_cached(
         for key, val in canonical:
             if key == "block_geoid":
                 continue
-            if not _single_row_matches_us(spine, idx, key, val):
+            if not _single_row_matches_us(
+                spine, idx, key, val, known_zctas=known_zctas
+            ):
                 raise GeographyConflictError(
                     f"block_geoid={block_str} conflicts with {key}={val!r}."
                 )
         return idx, block_str
 
-    predicates = [_predicate_for_us(k, v) for k, v in canonical]
+    predicates = [
+        _predicate_for_us(k, v, known_zctas=known_zctas) for k, v in canonical
+    ]
     formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
     return spine.resolve_mask(predicates, error_context=f"[{formatted}]")
 
@@ -1029,11 +1075,18 @@ class USGeographyResolver:
         for k, v in canonical:
             if k == "ct_planning_region":
                 aliases_applied["county_fips"] = f"{v}->{attrs['county_fips']}"
+            elif k == "zip_code" and int(v) not in _known_zcta_set(self._spine_path):
+                aliases_applied["zip_code_scf_fallback"] = (
+                    f"{int(v):05d}->{int(v) // 100:03d}"
+                )
         supplied_set = set(supplied_keys)
         if "state_fips" in supplied_set:
             supplied_set.add("state_code")
         if "zcta" in supplied_set:
             supplied_set.add("zip_code")
+        if "zip_code" in supplied_set:
+            supplied_set.add("zcta")
+            supplied_set.add("three_digit_zip_code")
         inferred = tuple(sorted(k for k in attrs if k not in supplied_set))
         return ResolvedGeography(
             country="us",

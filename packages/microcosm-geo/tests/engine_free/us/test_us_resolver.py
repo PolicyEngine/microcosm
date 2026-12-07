@@ -134,3 +134,25 @@ def test_unicode_digits_rejected_and_ct_town_fmr_areas():
         resolve("us", {"block_geoid": "¹60014001001009"})
     assert ct_hud_fmr_area_for_block("090093461011001") == "0914058300"
     assert ct_hud_fmr_area_for_block("090138501001000") == "0911017800"
+
+
+def test_post_2020_usps_zip_falls_back_to_scf_while_rejecting_conflicts_and_sentinels():
+    # USPS assigned 97129 to Hillsboro, OR (Washington County 41067) effective July 2026.
+    res = resolve(
+        "us",
+        {"state_name": "OR", "county_fips": "41067", "zip_code": "97129"},
+    )
+    assert res.attributes["state_code"] == "OR"
+    assert res.attributes["county_fips"] == "41067"
+    assert res.attributes["three_digit_zip_code"] == "971"
+    assert res.aliases_applied.get("zip_code_scf_fallback") == "97129->971"
+
+    # Wrong state for 971xx SCF still conflicts, strict zcta rejects non-2020 ZCTA,
+    # and unassigned 99999 / sentinel 00000 still raise.
+    for bad in (
+        {"state_name": "CA", "zip_code": "97129"},
+        {"state_name": "OR", "county_fips": "41067", "zcta": "97129"},
+        {"zip_code": "99999"},
+    ):
+        with pytest.raises(GeographyConflictError):
+            resolve("us", bad)
