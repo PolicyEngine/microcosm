@@ -496,9 +496,9 @@ def test_the_plan_reaches_the_build_s_telemetry_stage(
 def test_a_value_that_is_not_a_setting_stops_the_build_at_its_request(
     builder, tmp_path
 ) -> None:
-    """The build makes its requests as it starts, before it loads the base
-    population, so a value that is not a setting stops it there rather than
-    at compilation."""
+    """The build makes its requests as it starts, before it compiles any
+    target, so a value that is not a setting stops it there rather than at
+    compilation."""
 
     with pytest.raises(SystemExit, match=VARIABLE):
         builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "two"})

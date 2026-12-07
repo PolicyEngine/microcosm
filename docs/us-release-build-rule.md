@@ -547,8 +547,8 @@ process, as before.
     gives. The limit on units at once above still holds, so no more workers
     start than it allows: a count of 12 runs at most 10 workers at
     2,000-household batches. `serial`: every pass in the build process, as
-    before. Anything else stops the build as it starts, before it loads
-    the base population or compiles any target.
+    before. Anything else stops the build as it starts, before it
+    compiles any target.
   - Each worker is capped at max(W, room ÷ workers) of memory footprint.
     Cores and the budget are post-export scoring's: the usable cores, at
     most `--max-cores` (`MICROCOSM_MAX_CORES`), and `--memory-budget`
@@ -559,7 +559,9 @@ process, as before.
   `build.target_compilation.target_compilation_workers`, with the units and
   what the pool did: worker starts, units completed, failed attempts, the
   most live workers, the peak worker memory and the workers stopped over
-  their cap. `tools/compare_us_sample_builds.py` ignores that block as run
+  their cap. The build record (`manifest.dropped`) and the build manifest
+  (`gates.target_compilation`) hold copies of the same record;
+  `tools/compare_us_sample_builds.py` ignores the block in all three as run
   metadata.
 
 ## Post-export scoring
