@@ -7137,6 +7137,24 @@ def _run_dry_run_release(
     assert "l0_args" not in captured
     assert "checkpoint_write" not in captured
     assert not out.exists()
+    # A dry run creates nothing under --out, so no input run is asked to run
+    # in the pool, which would write its batch files there; each runs in this
+    # process (tracker task 2.3 · 2).
+    first_run_requests = {
+        key: captured[key]
+        for key in (
+            "aca_input_run_request",
+            "medicaid_input_run_request",
+            "snap_input_run_request",
+            "other_health_insurance_run_batches",
+        )
+        if key in captured
+    }
+    if mode != "dry_run_refusal":
+        assert len(first_run_requests) == 4
+        assert captured["ssi_input_run_requests"] == [None]
+    assert set(first_run_requests.values()) <= {None}
+    assert set(captured.get("ssi_input_run_requests", [])) <= {None}
     inputs = payload["inputs"]
     assert inputs["git_dirty"] is True
     # The fixture's feed check finds no difference (microcosm#454).

@@ -134,6 +134,12 @@ def test_an_unreadable_footprint_runs_in_the_build_process_unless_counted() -> N
     counted = _plan({VARIABLE: "3"}, footprint=None)
     assert counted.workers == 3
     assert counted.memory_cap_bytes == 6 * GIB
+    # The printed plan says so, as target compilation's does, rather than
+    # print a footprint and room of 0.00 GiB.
+    line = counted.describe(pool_module.SNAP_ELIGIBILITY_RUN)
+    assert "This process's footprint cannot be read" in line
+    assert "no room within the budget of 96.00 GiB is planned" in line
+    assert "0.00 GiB" not in line
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "two", "1.5", "٣", " 2"])

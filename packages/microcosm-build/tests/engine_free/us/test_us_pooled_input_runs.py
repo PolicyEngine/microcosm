@@ -190,7 +190,12 @@ def test_each_run_gives_this_process_s_bytes_at_one_and_three_workers(
             }
         assert _batch_directories(tmp_path / f"out-{workers}", builder) == []
         records[workers] = request.records
-        assert reports == [(run, request.records[run]["plan"])]
+        # The plan is reported before any batch runs, then the plan and the
+        # pool's report once the pool has closed.
+        assert reports == [
+            (run, {"plan": request.records[run]["plan"]}),
+            (run, request.records[run]),
+        ]
         return result
 
     pooled_result = assert_identical_across_worker_counts(pooled, worker_counts=(1, 3))
@@ -306,10 +311,14 @@ def test_serial_runs_in_this_process(builder, monkeypatch, tmp_path) -> None:
     result = _run(builder, ACA_SOURCE_INPUT_RUN, input_run_workers=request)
     assert canonical_result_bytes(result) == canonical_result_bytes(serial)
     record = request.records[ACA_SOURCE_INPUT_RUN]
-    assert list(record) == ["plan"]
+    # The same shape as a pooled run's record, with no pool, as target
+    # compilation records a compilation in the build process.
+    assert list(record) == ["plan", "pool"]
+    assert record["pool"] is None
     assert record["plan"]["mode"] == "serial"
     assert record["plan"]["chosen_by"] == f"{VARIABLE}=serial"
-    assert reports == [(ACA_SOURCE_INPUT_RUN, record["plan"])]
+    # Only the plan is reported: no pool ran.
+    assert reports == [(ACA_SOURCE_INPUT_RUN, {"plan": record["plan"]})]
     assert _batch_directories(tmp_path, builder) == []
 
 
@@ -459,19 +468,35 @@ def test_the_build_s_request_reports_each_run_at_its_stage(
         f"{DECEMBER_SSI_RUN}_after_calibration": "take_up_final_diagnostics",
         f"{MEDICAID_ELIGIBILITY_RUN}_after_calibration": "medicaid_final_diagnostics",
     }
-    record = {"mode": "pooled", "workers": 3}
+    planned = {"plan": {"mode": "pooled", "workers": 3}}
+    finished = {**planned, "pool": {"units_completed": 3}}
     for name in stages:
-        request.report(name, record)
+        request.report(name, planned)
+        request.report(name, finished)
+    # Each run's plan before its batches run, then its plan and pool report
+    # once the pool has closed, at the run's own stage, which is still the
+    # current stage, so the second event is progress within it.
     assert events == [
-        (
-            stage,
-            {
-                "message": f"Planned the {name} run's pool workers.",
-                "input_run_workers": {name: record},
-            },
-        )
+        event
         for name, stage in stages.items()
+        for event in (
+            (
+                stage,
+                {
+                    "message": f"Planned the {name} run's pool workers.",
+                    "input_run_workers": {name: planned},
+                },
+            ),
+            (
+                stage,
+                {
+                    "message": f"The {name} run's pool finished.",
+                    "input_run_workers": {name: finished},
+                },
+            ),
+        )
     ]
+    record = planned
 
     class BrokenTelemetry:
         def stage(self, stage, **details):
