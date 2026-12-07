@@ -22,6 +22,7 @@ import hashlib
 import json
 import subprocess
 from dataclasses import dataclass, replace
+from dataclasses import fields as dataclass_fields
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -377,6 +378,7 @@ def _certify_bound_inputs(
     ledger_read=None,
     build_commit="checkout",
     dirty=False,
+    overrides=None,
 ) -> dict[str, object]:
     """Run the certifier on stand-in inputs whose spine is the candidate's
     recorded parent, its build record recording ``recorded_sidecar`` as the
@@ -395,7 +397,8 @@ def _certify_bound_inputs(
     The certifier runs from a clean stand-in checkout of two commits
     (``dirty`` changes a tracked file); the diagnostics name its first as
     the commit that built the build, or ``build_commit`` when it is not
-    ``"checkout"`` (``None`` names none).
+    ``"checkout"`` (``None`` names none). ``overrides``, when given, are the
+    overrides of the build checks the certification was given.
     """
     checkout = _checkout(tmp_path / "checkout")
     inputs = _stand_in_inputs(tmp_path, checkout)
@@ -450,6 +453,7 @@ def _certify_bound_inputs(
             inputs,
             spine_sha256=parent,
             spine_supports=registered if supports is None else supports,
+            **({} if overrides is None else {"overrides": overrides}),
         )
     )
 
@@ -841,8 +845,12 @@ def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
 ) -> None:
     """Past the battery, the certifier hands the record's composer the
     certifying commit from a clean checkout, the commit the diagnostics say
-    built the build, the paths changed between the two and the build record
-    file's digest, then returns a summary of the record it wrote."""
+    built the build, the paths changed between the two, the build record
+    file's digest and the overrides of the build checks it was given, then
+    returns a summary of the record it wrote."""
+    assert "overrides" in {
+        field.name for field in dataclass_fields(UKReleaseCutCertificationInputs)
+    }
     ledger_read = _past_the_ledger(monkeypatch, _candidate_with())
     for name, stand_in in (
         ("uk_solve_year_frame", lambda frame, **k: frame),
@@ -877,6 +885,7 @@ def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
         monkeypatch,
         recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
         ledger_read=ledger_read,
+        overrides=("--allow-missing-staging",),
     )
 
     checkout = tmp_path / "checkout"
@@ -889,6 +898,7 @@ def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
     assert composed["build_commit"] == build_commit
     assert composed["changed_since_build"] == _CHANGED_SINCE_BUILD
     assert composed["build_record_sha256"] == _sha(tmp_path / "build_record.json")
+    assert composed["overrides"] == ("--allow-missing-staging",)
     certification = tmp_path / "build" / "release_certification.json"
     assert summary == {
         "certification_json": str(certification),

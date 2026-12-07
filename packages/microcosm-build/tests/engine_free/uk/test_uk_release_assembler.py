@@ -636,6 +636,27 @@ def test_assemble_refuses_a_build_whose_progress_uploads_never_arrived(
     assert manifest["build_checks"]["overrides"] == ["--allow-missing-staging"]
 
 
+@pytest.mark.parametrize(
+    ("recorded", "given"),
+    [
+        pytest.param([], ["--allow-missing-staging"], id="given-not-recorded"),
+        pytest.param(["--allow-missing-staging"], [], id="recorded-not-given"),
+    ],
+)
+def test_assemble_refuses_a_staging_override_the_certification_did_not_take(
+    assembler_inputs, recorded, given
+) -> None:
+    """tools/certify_build.py gives certification and assembly the same
+    --allow-missing-staging, so the certification record and the build
+    manifest's build_checks record list the same overrides; an assembly given
+    other overrides than the record lists is refused, leaving no release."""
+    _rewrite_certification(assembler_inputs, overrides=recorded)
+
+    with pytest.raises(SystemExit, match=r"release_certification\.overrides"):
+        _load_driver_module().main([*assembler_inputs["argv"], *given])
+    assert not (assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID).exists()
+
+
 _RELEASE_CONTRACT_C1 = (
     paths_for("microcosm-data").tests / "fixtures" / "release_contract" / "v1" / "c1"
 )

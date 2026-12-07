@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import inspect
 import json
 from datetime import date
 from pathlib import Path
@@ -735,6 +736,39 @@ def test_the_certification_names_the_build_and_the_commits(
     )
     assert written == certification
     assert list(written) == list(certification)
+
+
+def test_the_certification_records_the_staging_override_it_was_given(
+    green_certification_inputs,
+):
+    """The record lists the overrides certification was given (tracker task
+    7b · 6). A UK certification takes one, --allow-missing-staging, which
+    tools/certify_build.py gives the assembly too, so the build manifest's
+    build_checks record lists the same."""
+
+    assert "overrides" in inspect.signature(compose_uk_release_certification).parameters
+    certification = compose_uk_release_certification(
+        **green_certification_inputs, overrides=("--allow-missing-staging",)
+    )
+
+    assert certification["overrides"] == ["--allow-missing-staging"]
+    written = json.loads(
+        green_certification_inputs["certification_path"].read_text(encoding="utf-8")
+    )
+    assert written["overrides"] == ["--allow-missing-staging"]
+
+
+def test_compose_refuses_a_reform_validation_override(green_certification_inputs):
+    """A UK build's checks run no reform validation, so no UK certification
+    is given that override."""
+
+    assert "overrides" in inspect.signature(compose_uk_release_certification).parameters
+    with pytest.raises(UKReleaseCertificationError, match="overrides must be"):
+        compose_uk_release_certification(
+            **green_certification_inputs,
+            overrides=("--allow-incomplete-reform-validation",),
+        )
+    assert not green_certification_inputs["certification_path"].exists()
 
 
 def test_compose_refuses_a_build_record_without_a_build_id(

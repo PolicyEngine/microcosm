@@ -13,6 +13,11 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.data import release_certification
+from microcosm.data.build_checks import (
+    ALLOW_INCOMPLETE_REFORM_VALIDATION,
+    ALLOW_MISSING_STAGING,
+)
 from microcosm.data.release_certification import (
     RELEASE_CERTIFICATION_FILENAME,
     RELEASE_CERTIFICATION_KIND,
@@ -178,6 +183,47 @@ def test_the_record_is_written_as_plain_json() -> None:
     assert record["overrides"] == ["--allow-x"]
 
 
+def test_each_country_s_overrides_are_options_of_the_build_checks() -> None:
+    """The record lists the options of microcosm.data.build_checks that
+    certification was given; it cannot import that module, which imports the
+    release contract, which imports the record's module. A UK certification
+    takes only the staging option: its build checks run no reform validation.
+    """
+    assert "RELEASE_CERTIFICATION_OVERRIDES" in release_certification.__all__
+    assert release_certification.RELEASE_CERTIFICATION_OVERRIDES == {
+        "us": (ALLOW_INCOMPLETE_REFORM_VALIDATION, ALLOW_MISSING_STAGING),
+        "uk": (ALLOW_MISSING_STAGING,),
+    }
+
+
+def test_the_composer_lists_the_overrides_in_the_build_checks_order() -> None:
+    """The composer lists the options it is given in the order the build
+    manifest's build_checks record lists them, whatever order they came in."""
+    record = compose_release_certification(
+        **_us_inputs(
+            overrides=(ALLOW_MISSING_STAGING, ALLOW_INCOMPLETE_REFORM_VALIDATION)
+        )
+    )
+
+    assert record["overrides"] == [
+        ALLOW_INCOMPLETE_REFORM_VALIDATION,
+        ALLOW_MISSING_STAGING,
+    ]
+
+
+def test_the_shape_check_refuses_overrides_out_of_order() -> None:
+    record = compose_release_certification(**_us_inputs())
+
+    failures = release_certification_shape_failures(
+        {
+            **record,
+            "overrides": [ALLOW_MISSING_STAGING, ALLOW_INCOMPLETE_REFORM_VALIDATION],
+        }
+    )
+
+    assert any("overrides must be" in failure for failure in failures), failures
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -221,6 +267,9 @@ def test_the_record_is_written_as_plain_json() -> None:
             "us.evidence_failure_owners must name the failure owners",
         ),
         ({"build_record": {"sha256": Path("x")}}, "must be plain JSON"),
+        pytest.param(
+            {"overrides": ["--allow-x"]}, "overrides must be", id="unknown-override"
+        ),
     ],
 )
 def test_the_composer_refuses_a_malformed_us_record(change: dict, message: str) -> None:
@@ -243,6 +292,11 @@ def test_the_composer_refuses_a_malformed_us_record(change: dict, message: str) 
             "uk must carry exactly",
         ),
         ({"uk": {**_uk_part(), "score_evaluation": None}}, "uk.score_evaluation"),
+        pytest.param(
+            {"overrides": [ALLOW_INCOMPLETE_REFORM_VALIDATION]},
+            "overrides must be",
+            id="reform-validation-override",
+        ),
     ],
 )
 def test_the_composer_refuses_a_malformed_uk_record(change: dict, message: str) -> None:

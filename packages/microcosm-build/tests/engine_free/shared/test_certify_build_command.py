@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import inspect
 import io
 import json
 import sys
@@ -73,19 +74,58 @@ def test_a_us_build_goes_to_the_us_certification_with_its_options_unchanged(
     assert passed == [argv]
 
 
-def test_a_uk_build_goes_to_the_uk_certification(tmp_path: Path, monkeypatch) -> None:
+def test_the_us_overrides_reach_the_us_certification_unchanged(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The overrides of the US certification's checks, which its record and
+    the build manifest's build_checks record list, go to certify_main as
+    given."""
+    folder = _folder_with(tmp_path / "us-build", _US_RECORD)
+    passed: list[list[str]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "build_us_fiscal_refresh_release",
+        SimpleNamespace(certify_main=passed.append),
+    )
+    argv = [
+        str(folder),
+        "--allow-incomplete-reform-validation",
+        "--allow-missing-staging",
+    ]
+    assert certify_build._parser().parse_known_args(argv)[1] == []
+
+    assert certify_build.main(argv) == 0
+
+    assert passed == [argv]
+
+
+@pytest.mark.parametrize(
+    ("option", "allow_missing_staging"),
+    [
+        pytest.param([], False, id="no-override"),
+        pytest.param(["--allow-missing-staging"], True, id="allow-missing-staging"),
+    ],
+)
+def test_a_uk_build_goes_to_the_uk_certification(
+    tmp_path: Path, monkeypatch, option, allow_missing_staging
+) -> None:
     folder = _folder_with(tmp_path / "uk-build", _UK_RECORD)
-    certified: list[Path] = []
-    monkeypatch.setattr(certify_build, "certify_uk_build", certified.append)
+    certified: list[tuple[Path, dict]] = []
+    monkeypatch.setattr(
+        certify_build,
+        "certify_uk_build",
+        lambda folder, **options: certified.append((folder, options)),
+    )
     monkeypatch.setattr(
         certify_build,
         "certify_us_build",
         lambda argv: pytest.fail("a UK build went to the US certification"),
     )
+    assert certify_build._parser().parse_known_args([str(folder), *option])[1] == []
 
-    assert certify_build.main([str(folder)]) == 0
+    assert certify_build.main([str(folder), *option]) == 0
 
-    assert certified == [folder]
+    assert certified == [(folder, {"allow_missing_staging": allow_missing_staging})]
 
 
 @pytest.mark.parametrize(
@@ -124,6 +164,7 @@ def test_a_folder_without_a_build_record_is_refused(tmp_path: Path) -> None:
         ["--no-staging"],
         ["--staging-run-id", "run-1"],
         ["--staging-dir", "staging"],
+        ["--allow-incomplete-reform-validation"],
     ],
 )
 def test_the_us_options_are_refused_for_a_uk_build(
@@ -133,7 +174,7 @@ def test_the_us_options_are_refused_for_a_uk_build(
     monkeypatch.setattr(
         certify_build,
         "certify_uk_build",
-        lambda folder: pytest.fail("a refused UK build was certified"),
+        lambda folder, **options: pytest.fail("a refused UK build was certified"),
     )
     with pytest.raises(SystemExit) as refused:
         certify_build.main([str(folder), *option])
@@ -144,7 +185,9 @@ def test_the_us_options_are_refused_for_a_uk_build(
 
 def _certify_parser_options() -> set[str]:
     """The option strings ``_certify_parser`` declares, read from the US
-    tool's source, which this test does not import."""
+    tool's source, which this test does not import. It names its overrides by
+    the constants it imports from ``microcosm.data.build_checks``."""
+    from microcosm.data import build_checks
 
     source = (REPOSITORY_ROOT / "tools/build_us_fiscal_refresh_release.py").read_text()
     (function,) = [
@@ -152,30 +195,43 @@ def _certify_parser_options() -> set[str]:
         for node in ast.parse(source).body
         if isinstance(node, ast.FunctionDef) and node.name == "_certify_parser"
     ]
-    return {
+    declared = [
         argument.value
+        if isinstance(argument, ast.Constant)
+        else getattr(build_checks, argument.id, None)
+        if isinstance(argument, ast.Name)
+        else None
         for call in ast.walk(function)
         if isinstance(call, ast.Call)
         and isinstance(call.func, ast.Attribute)
         and call.func.attr == "add_argument"
         for argument in call.args
-        if isinstance(argument, ast.Constant)
-        and isinstance(argument.value, str)
-        and argument.value.startswith("--")
+    ]
+    return {
+        option
+        for option in declared
+        if isinstance(option, str) and option.startswith("--")
     }
 
 
 def test_the_us_options_are_the_us_certification_s() -> None:
-    """The command lists the US certification's options, so its help names
-    them and a UK build refuses each; the two lists move together."""
+    """The command declares the US certification's options, so its help
+    names them; a UK build refuses each but the staging override, which a UK
+    build takes too. The lists move together."""
     declared = {
         option
         for action in certify_build._parser()._actions
         for option in action.option_strings
         if option not in {"-h", "--help"}
     }
-    assert declared == set(certify_build.US_OPTIONS.values())
     assert declared == _certify_parser_options()
+    assert declared == {
+        *certify_build.US_OPTIONS.values(),
+        *certify_build.BOTH_COUNTRIES_OPTIONS.values(),
+    }
+    assert certify_build.BOTH_COUNTRIES_OPTIONS == {
+        "allow_missing_staging": "--allow-missing-staging"
+    }
 
 
 def test_the_record_kinds_are_the_builders() -> None:
@@ -210,7 +266,11 @@ def test_the_help_names_both_countries_and_the_us_options(capsys) -> None:
     text = capsys.readouterr().out
     assert "US or UK national build" in text
     assert "US builds only" in text
-    for option in certify_build.US_OPTIONS.values():
+    for option in [
+        *certify_build.US_OPTIONS.values(),
+        "--allow-incomplete-reform-validation",
+        "--allow-missing-staging",
+    ]:
         assert option in text
 
 
@@ -294,6 +354,7 @@ def test_a_uk_build_derives_every_certification_input_from_its_folder(
         },
         "logbook_prev_row_digest": _BUILD_ROW,
         "repository": inputs.repository,
+        "overrides": (),
     }
 
 
@@ -367,6 +428,74 @@ def test_a_uk_build_is_certified_then_assembled_with_the_summary_printed_last(
     )
     assert assembly.release_cut_gate_json == paths.release_cut_gates
     assert assembly.score_receipt == paths.score_receipt
+
+
+def test_a_uk_build_given_the_staging_override_passes_it_to_both_steps(
+    tmp_path: Path,
+) -> None:
+    """--allow-missing-staging goes to the certification, whose record lists
+    it, and to the assembly, whose build checks then record it in the build
+    manifest: one option, so the two records agree."""
+    paths = _uk_cut(tmp_path)
+    certified: list[object] = []
+    assembled: list[list[str]] = []
+
+    def assemble(argv):
+        assembled.append(argv)
+        return 0
+
+    assert "allow_missing_staging" in (
+        inspect.signature(certify_build.certify_uk_build).parameters
+    )
+    with redirect_stdout(io.StringIO()):
+        certify_build.certify_uk_build(
+            paths.cut,
+            allow_missing_staging=True,
+            certify=lambda inputs: certified.append(inputs) or {"certified": True},
+            assemble=assemble,
+        )
+
+    (inputs,) = certified
+    assert inputs.overrides == ("--allow-missing-staging",)
+    (argv,) = assembled
+    assembly = importlib.import_module("tools.assemble_uk_release_dir")._parse_args(
+        argv
+    )
+    assert assembly.allow_missing_staging is True
+
+
+def test_a_uk_build_whose_progress_uploads_never_arrived_is_refused_before_certification(
+    tmp_path: Path,
+) -> None:
+    """The assembly's build checks refuse a build whose progress uploads never
+    reached the staging repository unless given --allow-missing-staging, so
+    the command refuses it before certification runs, and says so."""
+    paths = _uk_cut(tmp_path)
+    record = json.loads(paths.build_record.read_text())
+    record["staging_delivery"] = {
+        "contract_version": 2,
+        "enabled": True,
+        "mode": "local_and_remote",
+        "run_id": "uk-calibration-run",
+        "configured_repository": "example/staging",
+        "upload_attempts": 3,
+        "upload_successes": 0,
+        "read_back": "not_requested",
+        "last_error_code": "UPLOAD_FAILED",
+        "opt_out_reason": None,
+    }
+    paths.build_record.write_text(json.dumps(record))
+
+    with pytest.raises(SystemExit) as refused:
+        certify_build.certify_uk_build(
+            paths.cut,
+            certify=lambda inputs: pytest.fail("certified a build assembly refuses"),
+            assemble=lambda argv: pytest.fail("assembled a refused build"),
+        )
+
+    assert "staging" in str(refused.value)
+    assert "--allow-missing-staging" in str(refused.value)
+    assert not paths.release_dir.parent.exists()
 
 
 def test_an_existing_release_folder_is_refused_before_certification(

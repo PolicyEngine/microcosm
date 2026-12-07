@@ -7008,16 +7008,19 @@ def _assert_release_certification(
     build_record: dict,
     release: str,
     build: str,
+    overrides: list[str],
 ) -> dict:
     """Check the record certification wrote beside the manifests (tracker
     task 7b · 6), and return it.
 
     Neither manifest carries a certification block. The record names the
     release, the build, the certifying commit (the harness's), the build's
-    commit and record, and the dataset the manifests pin; each check report
-    it names is listed under the same key with the same digest; the release
-    manifest lists the record; and the release contract's check of the
-    record passes on the release directory.
+    commit and record, the dataset the manifests pin and the overrides
+    certification was given, ``overrides``, as the build manifest's
+    build_checks record lists them; each check report it names is listed
+    under the same key with the same digest; the release manifest lists the
+    record; and the release contract's check of the record passes on the
+    release directory.
     """
     from microcosm.data.contract import _check_release_certification
 
@@ -7049,7 +7052,8 @@ def _assert_release_certification(
         .st_size,
     }
     assert certification["comparison"] is None
-    assert certification["overrides"] == []
+    assert certification["overrides"] == overrides
+    assert build_manifest["build_checks"]["overrides"] == overrides
     assert "us_source_coverage" in certification["checks"]
     for key, check in certification["checks"].items():
         listed = release_manifest["artifacts"][key]
@@ -7141,6 +7145,7 @@ def _certify_a_failed_build_as_evidence(
         build_record=record,
         release=builder.US_EVIDENCE_RELEASE_ID,
         build=evidence_build,
+        overrides=["--allow-incomplete-reform-validation"],
     )
     assert certification["tier"] == "evidence"
     owners = certification["us"]["evidence_failure_owners"]
@@ -7347,6 +7352,12 @@ def _assert_a_refused_certification_keeps_its_manifests(
     assert (release_dir / "release_manifest.json").is_file()
     build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
     assert "build_checks" not in build_manifest
+    # The certification record, written before the final checks, stays: it
+    # lists the overrides the checks before scoring were given, which the
+    # build manifest no longer records. Upload's own overrides are not added.
+    certification = json.loads((release_dir / "release_certification.json").read_text())
+    assert certification["certified"] is True
+    assert certification["overrides"] == ["--allow-incomplete-reform-validation"]
     # The refusal joins the build's certification failures, so its files are
     # no reference for a later build.
     failures_path = out / builder.US_CERTIFICATION_FAILURES_FILENAME
@@ -7671,7 +7682,7 @@ def _run_green_register_release(
         ] == {
             "schema_version": 1,
             "build": builder._evidence_build_id(release_id),
-            "command": "tools/certify_us_national_build.py",
+            "command": "tools/certify_build.py",
             "overrides": ["--allow-incomplete-reform-validation"],
         }
         return
@@ -7708,7 +7719,7 @@ def _run_green_register_release(
     ] == {
         "schema_version": 1,
         "build": release_id,
-        "command": "tools/certify_us_national_build.py",
+        "command": "tools/certify_build.py",
         "overrides": ["--allow-incomplete-reform-validation"],
     }
     assert captured["terminal_gate_events"] == [
@@ -7813,6 +7824,7 @@ def _run_green_register_release(
         build_record=build_record,
         release=builder.US_NATIONAL_RELEASE_ID,
         build=release_id,
+        overrides=["--allow-incomplete-reform-validation"],
     )
     assert certification["tier"] == "certified"
     assert certification["us"] == {"evidence_failure_owners": None}
