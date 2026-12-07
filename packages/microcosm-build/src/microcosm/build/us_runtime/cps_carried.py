@@ -441,9 +441,28 @@ def _has_complete_numeric_column(table: pd.DataFrame, column: str) -> bool:
     if column not in table.columns:
         return False
     raw = table[column]
-    if np.iscomplexobj(raw.to_numpy()) or any(
-        isinstance(value, (bool, np.bool_, complex, np.complexfloating))
-        for value in raw
+    if (
+        pd.api.types.is_bool_dtype(raw.dtype)
+        or pd.api.types.is_datetime64_any_dtype(raw.dtype)
+        or pd.api.types.is_timedelta64_dtype(raw.dtype)
+        or np.iscomplexobj(raw.to_numpy())
+        or any(
+            isinstance(
+                value,
+                (
+                    bool,
+                    np.bool_,
+                    complex,
+                    np.complexfloating,
+                    pd.Timestamp,
+                    pd.Timedelta,
+                    np.datetime64,
+                    np.timedelta64,
+                ),
+            )
+            or value is pd.NaT
+            for value in raw
+        )
     ):
         return False
     values = pd.to_numeric(raw, errors="coerce").to_numpy(dtype=np.float64)

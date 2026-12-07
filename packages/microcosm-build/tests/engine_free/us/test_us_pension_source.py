@@ -527,6 +527,10 @@ def test_derive_us_cps_carried_rejects_partial_pension_leaves_without_raw_source
     with pytest.raises(ValueError, match="Incompatible partial pension leaves"):
         derive_us_cps_carried_inputs(_minimal_us_frame(nan_pen_vals))
 
+    nat_pnsn = person.assign(PNSN_VAL=[pd.NaT])
+    with pytest.raises(ValueError, match="Incompatible partial pension leaves"):
+        derive_us_cps_carried_inputs(_minimal_us_frame(nat_pnsn))
+
 
 def test_split_with_empty_sidecar_allows_unambiguous_and_rejects_mixed() -> None:
     empty_sidecar = pd.DataFrame()
@@ -605,3 +609,34 @@ def test_split_rejects_invalid_source_codes_and_large_total_dollar_mismatch() ->
     )
     with pytest.raises(ValueError, match="non-integer PEN_SC1"):
         split_asec_pensions_public_private(complex_code)
+
+    # Sidecar path must also reject complex/bool source codes before conversion.
+    perid = "0000000000000000000009"
+    person_without_codes = pd.DataFrame(
+        {
+            "source_year": [2024],
+            "PERIDNUM": [perid],
+            "PH_SEQ": [10],
+            "P_SEQ": [1],
+            "A_LINENO": [1],
+            "PNSN_VAL": [20_000.0],
+        }
+    )
+    bad_sidecar = _synthetic_pension_sidecar(
+        [
+            {
+                "source_year": 2024,
+                "PH_SEQ": 10,
+                "P_SEQ": 1,
+                "A_LINENO": 1,
+                "PERIDNUM": perid,
+                "PNSN_VAL": 20_000.0,
+                "PEN_SC1": 4 + 1j,
+                "PEN_SC2": 0,
+                "PEN_VAL1": 20_000.0,
+                "PEN_VAL2": 0.0,
+            }
+        ]
+    )
+    with pytest.raises(ValueError, match="non-integer PEN_SC1"):
+        fill_asec_pension_source(person_without_codes, bad_sidecar)

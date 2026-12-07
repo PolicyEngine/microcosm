@@ -468,7 +468,6 @@ def fill_asec_pension_source(
     filled_val2 = np.zeros(len(result), dtype=np.float64)
     filled_sc1 = np.zeros(len(result), dtype=np.int64)
     filled_sc2 = np.zeros(len(result), dtype=np.int64)
-    valid_codes = sorted(ASEC_PENSION_VALID_CODES)
 
     for year in needed_years:
         year_mask = person_years.eq(year).to_numpy()
@@ -519,25 +518,21 @@ def fill_asec_pension_source(
                 )
         v1 = pd.to_numeric(aligned[_VAL1], errors="coerce").to_numpy(dtype=np.float64)
         v2 = pd.to_numeric(aligned[_VAL2], errors="coerce").to_numpy(dtype=np.float64)
-        s1 = pd.to_numeric(aligned[_SC1], errors="coerce").to_numpy(dtype=np.float64)
-        s2 = pd.to_numeric(aligned[_SC2], errors="coerce").to_numpy(dtype=np.float64)
+        s1 = _validated_pension_codes(aligned, _SC1)
+        s2 = _validated_pension_codes(aligned, _SC2)
         if not (
             np.isfinite(v1).all()
             and (v1 >= 0.0).all()
             and np.isfinite(v2).all()
             and (v2 >= 0.0).all()
-            and np.isfinite(s1).all()
-            and np.isin(s1, valid_codes).all()
-            and np.isfinite(s2).all()
-            and np.isin(s2, valid_codes).all()
         ):
             raise ValueError(
                 f"ASEC pension-source sidecar has invalid values for income year {year}."
             )
         filled_val1[year_mask] = v1
         filled_val2[year_mask] = v2
-        filled_sc1[year_mask] = s1.astype(np.int64)
-        filled_sc2[year_mask] = s2.astype(np.int64)
+        filled_sc1[year_mask] = s1
+        filled_sc2[year_mask] = s2
 
     result[_VAL1] = filled_val1
     result[_VAL2] = filled_val2
