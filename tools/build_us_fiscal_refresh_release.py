@@ -623,13 +623,13 @@ assert set(US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
 # bands cannot both land: build 12693b9db's dense frame delivered 18-64 at
 # +21.6% with the state totals hit, where the current default
 # (populace-us-2024-spm-20260915) delivered its adult bands and left the
-# state totals 10.8% short. The sparse cut of build 12693b9db (7 December
-# 2026) accepts the same child gap as the current default, so its adult
+# state totals 10.8% short. The sparse cut of build 12693b9db (microcosm#1928,
+# 7 December 2026) accepts the same child gap as the current default, so its adult
 # bands' misses ship in the scorecard with this text instead of failing the
 # build. RE-ADJUDICATES when microcosm#453 lands.
 _US_L0_SSI_FENCE_ADJUDICATION = (
-    "Fenced for the L0+refit arm by --fence-ssi-adult-bands (7 December "
-    "2026): until the child disability stage lands (microcosm#453), the "
+    "Fenced for the L0+refit arm by --fence-ssi-adult-bands (microcosm#1928, "
+    "7 December 2026): until the child disability stage lands (microcosm#453), the "
     "build cannot deliver most under-18 SSI recipients, and a solve that "
     "hits the 51 state SSI recipient totals, which count children, fills "
     "that gap with adult recipients. The current default, "

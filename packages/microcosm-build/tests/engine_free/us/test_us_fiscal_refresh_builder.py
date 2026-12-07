@@ -885,6 +885,7 @@ def test_l0_ssi_fences_cover_the_enforced_bands_and_cite_the_child_gap() -> None
     assert set(fences) == set(US_SSI_TAKE_UP_ENFORCED_BAND_KEYS)
     for band, text in fences.items():
         assert "--fence-ssi-adult-bands" in text, band
+        assert "microcosm#1928" in text, band
         assert "L0+refit arm" in text, band
         assert "microcosm#453" in text, band
         assert "populace-us-2024-spm-20260915" in text, band
