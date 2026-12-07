@@ -2496,7 +2496,7 @@
       "artifacts": [],
       "grain": "household",
       "nonnegative_outputs": [],
-      "notes": "Identity-keyed seed 0 streams replace the incumbent sequential take-up seed 100. TV evasion remains an independent draw, matching the incumbent reference share.",
+      "notes": "Identity-keyed seed 0 streams replace the incumbent sequential take-up seed 100. TV evasion remains an independent draw, matching the incumbent reference share. warm_home_discount_random_draw is policyengine-uk's Warm Home Discount receipt draw, stored as an input (microcosm#1815), a uniform keyed on each household's own household_id, so each geographic clone has its own draw and no engine call hashes the 32-bit id or the rank it holds in the id's place; a copy a later stage makes keeps its parent's draw.",
       "operations": [
         {
           "draw": "household_owns_tv",
@@ -2525,13 +2525,19 @@
           "output": "property_purchased",
           "rate_key": "property_purchase_rate",
           "seed": 0
+        },
+        {
+          "kind": "assign_uniform_draw",
+          "output": "warm_home_discount_random_draw",
+          "seed": 0
         }
       ],
       "outputs": [
         "household_owns_tv",
         "would_evade_tv_licence_fee",
         "main_residential_property_purchased_is_first_home",
-        "property_purchased"
+        "property_purchased",
+        "warm_home_discount_random_draw"
       ],
       "rewrites": [],
       "source": "Sourced UK stochastic contract rates and identity-keyed deterministic draws.",
@@ -3560,11 +3566,25 @@
           "resource": "scotgov_band_d_council_tax_2024_25.json",
           "role": "scotland_band_d_facts",
           "runtime_sha256_required": true
+        },
+        {
+          "format": "json",
+          "kind": "public_aggregate_reference",
+          "resource": "high_value_home_value_knots.json",
+          "role": "value_knots",
+          "runtime_sha256_required": true
+        },
+        {
+          "format": "json",
+          "kind": "public_aggregate_reference",
+          "resource": "regional_land_values.json",
+          "role": "regional_reference",
+          "runtime_sha256_required": true
         }
       ],
       "grain": "household",
       "nonnegative_outputs": [],
-      "notes": "Spine-only, deterministic, mass-conserving support split (microcosm#1240). Within each FRS region, every owner household in the top five per cent of the region's owner weight by main_residence_value is copied six ways at equal weight, each copy carrying its index in high_value_support_copy_index (0 on roots) and its ids minted in the copy-id table's high_value_support field. The stage runs after the regional property uprating, so it selects on the values was_wealth reads off each England and Wales owner's constituency, which the uprating returns to their knots (microcosm#931). The exact-total correction lands on one of the 64 heaviest households the stage leaves whole, and on a root or copy only where none of them can carry it (copy_rule). The split's one draw is the stratum's tie-break, a uniform keyed on each household's own household_id (seed, salt) that orders owners tied on value, so no copy or clone ordinal ranks highest on every tie. Each copy then takes a place of its own, as another clone of its household would (Mar\u00eda's ruling of 2026-11-25), where before it kept its parent's: geography_household_key over its own path, read on the support channel's, its own and the geographic clones' branches, with the FRS vintage frs_release.json pins for its source_year; an area drawn with atomic_area_assign's definition, stream and seed from its own draw inputs, which are its parent's, so at its parent's level (draw_inputs); then its local authority (as local_authority), its BRMA (as area_brma; Northern Ireland's copies draw theirs on their own benefit units after one engine call over their households alone materialises their LHA_category, one simulation over every clone's copies) and its fuel-relief flag (as rfdr). On each Great Britain copy whose local_authority_code changed, the bill, the rebate and the person council tax reduction council_tax_localise wrote at its parent's authority are multiplied by the new authority's 2024-25 Band D over the former one's, one correctly rounded product of exact rationals; the copy keeps its parent's draw cell, so this is the amount council_tax_localise gives it at the new authority, to rounding. Northern Ireland's copies keep their parent's bill, which council_tax_localise leaves as it is. A copy's value and every other column stay its parent's, and the copies later stages make inherit its key and area (uk_copy_area_agreement holds this stage's copies to their parent's region and clone index only). Its evidence adds, among clone-0 rows, the distinct source households copied, by system, every system withheld where one rests on one or two, and those whose copies changed authority, rounded by the shared disclosure rules; no key or area code.",
+      "notes": "Spine-only, deterministic, mass-conserving support split (microcosm#1240). Within each FRS region, every owner household in the top five per cent of the region's owner weight by main_residence_value is copied six ways at equal weight, each copy carrying its index in high_value_support_copy_index (0 on roots) and its ids minted in the copy-id table's high_value_support field. The stage runs after the regional property uprating, so it selects on the values was_wealth reads off each England and Wales owner's constituency, which the uprating returns to their knots (microcosm#931). The exact-total correction lands on one of the 64 heaviest households the stage leaves whole, and on a root or copy only where none of them can carry it (copy_rule). The split's one draw is the stratum's tie-break, a uniform keyed on each household's own household_id (seed, salt) that orders owners tied on value, so no copy or clone ordinal ranks highest on every tie. Each copy then takes a place of its own, as another clone of its household would (Mar\u00eda's ruling of 2026-11-25), where before it kept its parent's: geography_household_key over its own path, read on the support channel's, its own and the geographic clones' branches, with the FRS vintage frs_release.json pins for its source_year; an area drawn with atomic_area_assign's definition, stream and seed from its own draw inputs, which are its parent's, so at its parent's level (draw_inputs); then its local authority (as local_authority), its BRMA (as area_brma; Northern Ireland's copies draw theirs on their own benefit units after one engine call over their households alone materialises their LHA_category, one simulation over every clone's copies) and its fuel-relief flag (as rfdr). On each Great Britain copy whose local_authority_code changed, the bill, the rebate and the person council tax reduction council_tax_localise wrote at its parent's authority are multiplied by the new authority's 2024-25 Band D over the former one's, one correctly rounded product of exact rationals; the copy keeps its parent's draw cell, so this is the amount council_tax_localise gives it at the new authority, to rounding. Northern Ireland's copies keep their parent's bill, which council_tax_localise leaves as it is. On each England and Wales copy whose constituency_code changed, main_residence_value is read again off the new constituency's knots at the slice point was_wealth kept (main_residence_value_slice_point), divided by the regional property uprating's factor and multiplied back by it, as those two stages leave a home of that point there, and property_wealth moves by the same amount (Mar\u00eda's ruling of 2026-11-30, microcosm#1815); a copy elsewhere, and a copy whose constituency did not change, keeps its parent's value. Every other column of a copy stays its parent's, and the copies later stages make inherit its key and area (uk_copy_area_agreement holds this stage's copies to their parent's region and clone index only). Its evidence adds, among clone-0 rows, the distinct source households copied, by system, every system withheld where one rests on one or two, those whose copies changed authority and those whose copies read their home again, rounded by the shared disclosure rules; no key, area code or value.",
       "operations": [
         {
           "conservation": "exact_total",
@@ -3581,7 +3601,7 @@
           "seed": 0,
           "stratum_lower": 0.95,
           "stratum_rule": "within each FRS region and geographic clone, owner households (tenure owned outright or with a mortgage, main_residence_value > 0, positive weight) ordered by main_residence_value ascending, households tied on it in ascending order of a uniform keyed on their own household_id under seed and salt, then household_id ascending; a household whose weighted mid-rank (cumulative weight before it plus half its own, over the owner weight of its region and clone) is at or above stratum_lower is selected",
-          "values": "every column copied unchanged, then each copy placed and its council tax rescaled by assign_high_value_copy_areas; its value and every other column stay its parent's",
+          "values": "every column copied unchanged, then each copy placed, its council tax rescaled and its home read again at its new constituency by assign_high_value_copy_areas; every other column stays its parent's",
           "weight_kind_out": "importance"
         },
         {
@@ -3669,6 +3689,20 @@
               ]
             }
           },
+          "home_value": {
+            "constituency_column": "constituency_code",
+            "factor_denominator": "main_residence_value_rank_basis",
+            "kept": "a copy in Scotland or Northern Ireland, a copy whose constituency did not change and every root keep their value; a frame whose WAS stage localised no home reads none again",
+            "knots": "high_value_home_value_knots.json",
+            "knots_level": "constituency",
+            "regional_reference": "regional_land_values.json",
+            "rewritten_columns": [
+              "main_residence_value",
+              "property_wealth"
+            ],
+            "rule": "on each England and Wales copy whose constituency_code changed, main_residence_value is np.interp(the slice point was_wealth kept, grid, the new constituency's knots) divided by its FRS region's factor and multiplied back by it, a home at the knots' cap taking the largest quotient the factor multiplies back to the cap or below: the value was_wealth's area home values and regional_property_uprating leave a home of that point there; the factor is regional_property_uprating's, taken on the households before the split; property_wealth moves by the same amount",
+            "slice_point_column": "main_residence_value_slice_point"
+          },
           "key": {
             "column": "geography_household_key",
             "source": "frs",
@@ -3698,7 +3732,9 @@
             "in_rural_fuel_duty_relief_area",
             "council_tax",
             "council_tax_rebate",
-            "council_tax_benefit_reported"
+            "council_tax_benefit_reported",
+            "main_residence_value",
+            "property_wealth"
           ],
           "rfdr": {
             "as_stage": "rfdr",
@@ -3731,7 +3767,9 @@
         "in_rural_fuel_duty_relief_area",
         "council_tax",
         "council_tax_rebate",
-        "council_tax_benefit_reported"
+        "council_tax_benefit_reported",
+        "main_residence_value",
+        "property_wealth"
       ],
       "source": "Microcosm structural operator (microcosm#1240 fix 1), then atomic_area_assign's draw and the local_authority, area_brma and rfdr lookups re-run on its copies, with their council tax at the 2024-25 Band D council_tax_localise prices at (microcosm#931)",
       "stage": "high_value_home_support",
@@ -9537,6 +9575,7 @@
         "gross_financial_wealth",
         "main_residence_value",
         "main_residence_value_rank_basis",
+        "main_residence_value_slice_point",
         "other_residential_property_value",
         "non_residential_property_value",
         "savings",
@@ -9752,6 +9791,7 @@
           },
           "regional_reference": "regional_land_values.json",
           "rows": "owner households (tenure owned outright or with a mortgage) with a positive drawn main_residence_value in the FRS regions of England and Wales",
+          "slice_point_column": "main_residence_value_slice_point",
           "stream": [
             "sha256-u53-v1",
             "uk-spine-area-home-values-v1",
@@ -9811,6 +9851,7 @@
         "net_financial_wealth",
         "main_residence_value",
         "main_residence_value_rank_basis",
+        "main_residence_value_slice_point",
         "other_residential_property_value",
         "non_residential_property_value",
         "savings",
