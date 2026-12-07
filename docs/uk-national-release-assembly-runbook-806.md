@@ -118,36 +118,23 @@ create it with `tools/score_uk_national_candidate.py`, given `--reference-h5
 <candidate-dir>/build/score_vs_reference.json`. The certifier reads no
 verdict from it: it refuses a receipt that names another candidate or another reference than the
 cut's, whose scored surface does not close over its pruned rows, or which
-carries no evaluation block. Then run the release-cut battery and compose the
-certification:
+carries no evaluation block. Then certify the build:
 
 ```bash
-uv run --no-sync python tools/certify_uk_release_cut.py \
-  --candidate-h5 <candidate-dir>/artifacts/microcosm_uk_2024_25.h5 \
-  --candidate-sha256 <candidate-sha256-from-build-record> \
-  --candidate-name microcosm_uk_2024_25 \
-  --spine-h5 <spine-h5> \
-  --spine-sha256 <spine-h5-sha256> \
-  --diagnostics-json <candidate-dir>/build/calibration_diagnostics.json \
-  --build-record-json <candidate-dir>/build_record.json \
-  --seam-gate-report <candidate-dir>/build/microcosm_uk_2024_25.terminal_gates.json \
-  --ledger-facts <ledger-consumer-facts> \
-  --ledger-facts-sha256 <ledger-facts-sha256> \
-  --ledger-manifest-sha256 <ledger-manifest-sha256> \
-  --input-mass-reference <reference-dir>/input_mass_reference.json \
-  --reference-surface <reference-dir>/reference_surface.json \
-  --score-receipt <candidate-dir>/build/score_vs_reference.json \
-  --reference-record <reference-dir>/reference.json \
-  --release-id microcosm-uk-2024-25-national \
-  --release-cut-gate-json <candidate-dir>/build/microcosm_uk_2024_25.release_cut_gates.json \
-  --certification-json <candidate-dir>/build/microcosm_uk_2024_25.release_certification.json \
-  --spine-support-ew <file> --spine-support-scotland <file> \
-  --spine-support-ni <file>
+uv run --no-sync python tools/certify_build.py <candidate-dir>
 ```
 
-The three `--spine-support-*` files are the conditioned atomic-area supports
-the spine was built on, which the spine took as `--atomic-support-*`
-(microcosm#931). Before any gate runs, the certifier holds each to
+The command takes every input from the folder `tools/run_uk_cut.py` builds
+in, `<work dir>/cuts/<label>-<commit>/`, which must be `<candidate-dir>`, and
+from `<work dir>/inputs/`: the dataset and its digest (`build_record.json`),
+the spine and its digest (`spine/`), the build's reports (`build/`), the
+reference (`reference/`), the Chronicle facts and their pins
+(`inputs/chronicle_uk/`) and the conditioned supports
+(`inputs/atomic_area_supports/`). It certifies the build and then, if every
+part passed, assembles the release directory (§3).
+
+The conditioned atomic-area supports are the three the spine was built on,
+which the spine took as `--atomic-support-*` (microcosm#931). Before any gate runs, the certifier holds each to
 `sources.yaml`'s conditioned register. It then recomputes the spine's area
 definition from them, and refuses a spine sidecar whose `definition_sha256`
 is another. It also refuses a sidecar whose `resource_pins` or
@@ -165,10 +152,11 @@ exports must be a declared extra, an entry the reference now carries is
 reported as redundant), and the inputs it carries (each must reach the
 candidate's export with signal, less the coverage manifest's reviewed
 exclusions). The certifier refuses an input-mass reference or a surface that
-names another build than `--reference-record`, and the certification records
-the reference in its `reference` block.
+names another build than the reference record (`reference/reference.json`),
+and the certification records the reference in its `comparison.reference`
+block.
 
-The spine is stage evidence for the family build-state gates, so `--spine-sha256` must be the parent the calibration recorded (`build_record.input_posture.sha256`, `source_pins.input_h5.sha256`, the diagnostics' `build.input_posture`); a spine that pins correctly but is not that parent is refused before any gate runs, and the certification records it as `parent_spine`.
+The spine is stage evidence for the family build-state gates, so the spine's digest must be the parent the calibration recorded (`build_record.input_posture.sha256`, `source_pins.input_h5.sha256`, the diagnostics' `build.input_posture`); a spine that pins correctly but is not that parent is refused before any gate runs, and the certification records it as `parent_spine`.
 
 The certifier also requires the spine's build sidecar to be the one the build
 record names. Before any gate runs, it checks that sidecar's geography binding
@@ -178,13 +166,14 @@ that carries a clone index (microcosm#931).
 This writes `microcosm_uk_2024_25.release_cut_gates.json` and
 `microcosm_uk_2024_25.release_certification.json` in `<candidate-dir>/build/`,
 where the build record's `certification.expected_artifact` names the record
-(without the two flags they land next to the candidate, in `artifacts/`).
-Continue only when the certification says `shippable: true`.
+(kind `microcosm_release_certification`). A build whose parts did not all
+pass keeps the record, with `certified: false`, and gets no release
+directory.
 
 **Interim check until microcosm#1276 lands.** microcosm#1281 removed the QRF
 tail-concentration gate, and nothing release-blocking yet checks the SPI
-stage-1 columns (`hmrc_spi_*` and the other stage-1 outputs). Before assembly,
-measure the candidate and the reference (the currently promoted cut)
+stage-1 columns (`hmrc_spi_*` and the other stage-1 outputs). Before
+publication, measure the candidate and the reference (the currently promoted cut)
 together:
 
 ```bash
@@ -204,9 +193,13 @@ suppresses carrier counts below 10.
 
 ## 3. Assemble the release directory
 
-Assembly verifies the complete hash join before writing, mints the calibration
-NPZ from the candidate and spine weights, copies the certified evidence
-byte-for-byte, and validates the finished directory:
+`tools/certify_build.py` assembles the release directory once the build is
+certified, with `tools/assemble_uk_release_dir.py`. Assembly verifies the
+complete hash join before writing, mints the calibration NPZ from the
+candidate and spine weights, copies the certified evidence byte-for-byte,
+and validates the finished directory. It refuses a record that does not
+certify the build, or that names another build or another build commit than
+the diagnostics record. To assemble a certified build again by hand:
 
 ```bash
 uv run --no-sync python tools/assemble_uk_release_dir.py \
@@ -235,16 +228,19 @@ The release manifest lists `release_certification.json`, `spine_gates.json`,
 `terminal_gates.json`, `release_cut_gates.json` and `score_vs_reference.json`
 with their SHA-256 digests. Validation refuses a manifest that omits one, a
 file whose bytes differ from the digest the manifest lists or the
-certification records for it (`parts.<name>.sha256`, `score_receipt.sha256`),
-and a certification whose `candidate.sha256` differs from the SHA-256 the
-manifest records for the national dataset (`default_datasets.national`). A
+certification records for it (`checks.<name>.sha256`,
+`comparison.report.sha256`), and a certification whose `dataset.sha256`
+differs from the SHA-256 the manifest records for the national dataset
+(`default_datasets.national`). A
 candidate certified before signatures were removed (certification schema 2)
 fails this validation and must be built again.
 
 Assembly stages into a private directory, validates there, and atomically
 renames into empty destinations: re-assembling a cut requires removing the
 previous `<candidate-dir>/releases/microcosm-uk-2024-25-national/`
-directory and the previously minted calibration NPZ first. Release identity — the attempt id,
+directory and the previously minted calibration NPZ first.
+`tools/certify_build.py` refuses a build whose release directory exists
+before it certifies anything. Release identity — the attempt id,
 spine digest, and every runtime pin — comes only from the diagnostics
 build block; `--runtime-version PACKAGE=VERSION` may re-assert a recorded value
 as an operator cross-check but refuses to replace one.

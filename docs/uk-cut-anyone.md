@@ -51,15 +51,15 @@ Agent sessions on Max's build Mac read `HF_TOKEN` with
 5. national dry run, then the national calibration
 6. re-score, only when the build's comparison with the reference is missing
    or names another candidate or reference
-7. certify (before any gate runs, the certifier checks the spine's geography
-   binding, recomputes its area definition from the three conditioned
-   supports the spine read, and holds its recorded resource and stage
-   artifact pins to the checkout's package)
+7. certify: `tools/certify_build.py` on the build folder certifies the build
+   and then assembles the release directory (before any check runs, the
+   certifier checks the spine's geography binding, recomputes its area
+   definition from the three conditioned supports the spine read, and holds
+   its recorded resource and stage artifact pins to the checkout's package)
 8. stage-1 comparison, against the reference (`--previous-h5` names another
    file)
-9. assemble
-10. publish preflight
-11. publish (with `--publish`)
+9. publish preflight
+10. publish (with `--publish`)
 
 The national step refuses to build until the degenerate-surface register's
 reviewed exclusion of `household.atomic_area_basis` applies on the national
@@ -80,7 +80,10 @@ Nothing is overwritten:
   is moved aside, into `national.failed-<time>/`, only with `--retry-national`.
 - A score receipt, a certification or a stage-1 comparison that is redone
   keeps the earlier one as `<name>.superseded-<time>`.
-- An existing release directory is never re-assembled.
+- An existing release directory is never re-assembled. If
+  `--re-resolve-reference` moves the reference after the release directory
+  was assembled, the certify step stops: move the release directory,
+  `assemble_summary.json` and the calibration weights aside, then run again.
 
 Other subcommands:
 
@@ -269,7 +272,7 @@ national line, as `releases.json` in `policyengine/populace-uk-private` names
 it (microcosm#1095). Until then every cut compared with the enhanced FRS.
 
 The `reference` step resolves that build once per cut. It refuses a build
-that is withdrawn or whose `release_certification.json` is not shippable,
+that is withdrawn or whose `release_certification.json` does not certify it,
 certifies another release or names another file. It reads the certification
 by those fields only and ignores any signature fields, so builds published
 while certifications still carried a signature remain usable as references.
@@ -345,12 +348,13 @@ No step signs anything or needs a key. The check reports
 `release_certification.json` are tied to the build by SHA-256 digests:
 
 - the certification records each part report's SHA-256
-  (`parts.<name>.sha256`) and the score receipt's (`score_receipt.sha256`);
+  (`checks.<name>.sha256`) and the score receipt's
+  (`comparison.report.sha256`), by file name, with no path;
 - the release manifest lists `release_certification.json`, the three part
   reports and `score_vs_reference.json` with their SHA-256 digests, and the
   release contract refuses a national release whose manifest omits one;
 - at upload the release contract compares each listed local file's bytes
-  with its digest, and the certification's `candidate.sha256` with the
+  with its digest, and the certification's `dataset.sha256` with the
   SHA-256 the release manifest records for its national dataset
   (`default_datasets.national`).
 
@@ -358,9 +362,11 @@ So anyone can resume a build that someone else started.
 
 Builds published while reports and certifications still carried an
 HMAC-SHA256 signature keep it, and stay usable as references. A build
-finished then but not yet uploaded must be built again. Upload accepts only
-national certifications of schema 3, and the certifier writes one only from
-check reports of attestation schema 7. A dense release's check report must
+finished then but not yet uploaded must be built again. The certifier writes
+the record every certified national build carries, of kind
+`microcosm_release_certification`, only from check reports of attestation
+schema 7; upload still accepts a national certification of the earlier kind,
+`uk_release_certification`, at schema 3 only. A dense release's check report must
 itself be of attestation schema 7. Neither schema carries a signature.
 
 The digests show that the files are the ones the build wrote and the

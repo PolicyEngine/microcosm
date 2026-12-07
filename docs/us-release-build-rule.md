@@ -71,7 +71,7 @@ A US national build and its certification are two steps (microcosm#1585 item
   publishable: its own directory, `<out>/build/`, holds the calibration
   diagnostics and the gate evidence, but no manifest, and the H5 and the
   calibration weights are in `<out>/artifacts/`.
-- **Certification** (`tools/certify_us_national_build.py <out>`) runs from the
+- **Certification** (`tools/certify_build.py <out>`) runs from the
   record: the reform-coverage smoke, reform validation, demographics and the
   holdouts on the written H5, then source coverage and take-up participation,
   then both manifests. It needs the build's directory, a checkout of the
@@ -121,11 +121,13 @@ A US national build and its certification are two steps (microcosm#1585 item
   and the standing evidence owners register, which is the US sign-off: a new
   owner there lets a failed build be certified as evidence without a rebuild.
   Any other change is refused, naming its paths. Both manifests keep the
-  build's commit in `code`, which the release contract reads, and gain an
-  additive `certification` block beside it: the tier, the certifying commit
-  (`certification.code.git_commit`), the paths changed since the build's,
-  the build record's ID and digest and, at the evidence tier, the digests of
-  the owner registers it read.
+  build's commit in `code`, which the release contract reads. The
+  certification record beside them, `release_certification.json` (kind
+  `microcosm_release_certification`, the record a certified UK build carries
+  too), names the tier, the certifying commit (`code.git_commit`), the
+  build's commit (`build_commit`), the paths changed since the build's
+  (`changed_since_build`), the build's ID and its record's digest and, at the
+  evidence tier, the digests of the owner registers it read.
 - **Why.** On the 30 September and 24 October Route A builds, the work after
   calibration took 28.3 h of 33.0 h and 52.8 h of 56.5 h
   (`timing.elapsed_through_calibration_seconds` against
@@ -1054,7 +1056,7 @@ recorded checks: each one's verdict, failure lines and reason, the ones that
 failed, and the ones the build did not reach. A build without the flag writes
 no `sample` key, and its outputs are unchanged.
 
-No tier certifies a sample build: `tools/certify_us_national_build.py`
+No tier certifies a sample build: `tools/certify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later
 build and are no check's reference, since a later build would otherwise
 calibrate a sample under an ID that claims none. The release refuses any

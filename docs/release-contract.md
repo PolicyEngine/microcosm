@@ -310,41 +310,62 @@ manifests, changes `release` and `build` in both, drops `migrated_from`, and in
 the release manifest adds the annual metadata and an artifact for each file the
 projection adds. The switch tool rewrote the manifests of the builds it moved.
 
-The **certification** is UK-only. The validator requires
-`release_certification.json` of `microcosm-uk-2024-25-national`. Whatever its
-name, the validator also refuses a calibration build in the national-default
-role when its directory carries a `release_cut_gates.json`, or a
-`terminal_gates.json` whose `posture` is `calibration_seam`, and no
-certification. `_check_uk_release_certification` then requires exactly the
-certification's fifteen fields. They include the integer `schema_version` 3,
-`kind: uk_release_certification`, `country: uk`, the release id, the parent
-spine's digest, and three records: `reference`, `since_baseline` and `parts`.
-The `reference` names the build of `microcosm-uk-2024-25-national` that the
-certifier compared the cut with: its build, file name, digest and built-with
-policyengine-uk version, and whether the cut took the current build or a pinned
-one. The `since_baseline` record states what changed since a fixed national
-baseline build (`_check_uk_certification_since_baseline`). The `parts` number
-exactly three: `spine`, `calibration_seam` and `release_cut`. Each part's
-scoped spec digests must match the pins in `contract.py`, and every gate in its
-scope must have passed: its `statuses` must equal
-`{"passed": <the number of gates in the scope>}`. The document must also say
-`shippable: true` and carry, in `spec`, the full gate spec's digests, which
-must match the committed full-manifest pins. Neither the certification nor
-its part reports carry a signature; SHA-256 digests tie them to the release.
-`_check_uk_certification_evidence_binding` compares each part's report file in
-the release directory (`spine_gates.json`, `terminal_gates.json`,
-`release_cut_gates.json`) and the score receipt (`score_vs_reference.json`)
-with the SHA-256 the certification records for it (`parts.<name>.sha256`,
-`score_receipt.sha256`). `_check_uk_certification_manifest_binding` requires
-the release manifest to list `release_certification.json` and those four files
-with their SHA-256 digests, which the local-artifact check compares with each
-file's bytes, and requires the certification's `candidate.sha256` to equal the
-SHA-256 the release manifest records for its national dataset
-(`default_datasets.national`). Schema 3 removed schema 2's HMAC-SHA256
-`attestation` block; the validator accepts only schema 3, so a build certified
-before that change must be rebuilt before upload. Schema 2, the reference and
-the baseline record reached main with microcosm#1574, merged 2026-11-11. On
-the national line, a shippability verdict lives only in the certification.
+The **certification** is `release_certification.json`, one record for a
+certified US or UK national build: kind `microcosm_release_certification`,
+composed by `compose_release_certification`
+(`microcosm.data.release_certification`) and written by
+`tools/certify_build.py` for both countries. The validator requires it of
+`microcosm-uk-2024-25-national`, and of a build of the US national release,
+which, if certified before the record existed, carries a `certification`
+block in both manifests instead. Whatever its name, the validator also
+refuses a calibration build in the national-default role when its directory
+carries a `release_cut_gates.json`, or a `terminal_gates.json` whose
+`posture` is `calibration_seam`, and no certification.
+`_check_release_certification` requires the record's shape
+(`release_certification_shape_failures`: the fields in
+`RELEASE_CERTIFICATION_FIELDS`, a clean certifying checkout, full commit
+hashes); the release's country; the release; the build both manifests name;
+and the release's tier. The release manifest must list the record and every
+file it names, each with the SHA-256 the record records, and each such file
+must be in the release directory with those bytes. The record's
+`dataset.sha256` must equal the SHA-256 the release manifest records for the
+national dataset (`default_datasets.national`).
+`_check_uk_part_of_release_certification` then checks a UK record's content.
+Its `checks` are exactly the three parts' reports, `spine`
+(`spine_gates.json`), `calibration_seam` (`terminal_gates.json`) and
+`release_cut` (`release_cut_gates.json`), each with its part's digest. Its
+`comparison` names the build of `microcosm-uk-2024-25-national` that the build
+was compared with (its build, file name, digest and built-with policyengine-uk
+version, and whether that was the current build or a pinned one) and the
+score receipt, `score_vs_reference.json`. Its `uk` part records the parent
+spine's digest; what changed since a fixed national baseline build
+(`since_baseline`, `_check_uk_certification_since_baseline`); and the three
+`parts`. Each part's scoped spec digests must match the pins in
+`contract.py`, and every check in its scope must have passed: its `statuses`
+must equal `{"passed": <the number of checks in the scope>}`. `uk.spec`
+carries the full spec's digests, which must match the committed
+full-manifest pins, `uk.diagnostics_sha256` must be the digest of the
+release's `calibration_diagnostics.json`, and `certified` must be true. The
+record carries no signature; SHA-256 digests tie it and the reports it names
+to the release.
+
+A UK build certified before the shared record carries a certification of
+kind `uk_release_certification`, which the validator still reads
+(`_check_old_format_uk_release_certification`).
+`_check_uk_release_certification` requires exactly that certification's
+fifteen fields, the integer `schema_version` 3 and `shippable: true`, with
+the same content checks on its `reference`, `since_baseline`, `parts` and
+`spec`. `_check_uk_certification_evidence_binding` compares each part's
+report file and the score receipt with the SHA-256 it records
+(`parts.<name>.sha256`, `score_receipt.sha256`), and
+`_check_uk_certification_manifest_binding` requires the release manifest to
+list the certification and those four files with their digests, and its
+`candidate.sha256` to equal the national dataset's. Schema 3 removed schema
+2's HMAC-SHA256 `attestation` block; the validator accepts only schema 3 of
+that kind, so a build certified before that change must be rebuilt before
+upload. Schema 2, the reference and the baseline record reached main with
+microcosm#1574, merged 2026-11-11. On the national release, a shippability
+verdict lives only in the certification.
 
 #### The id-string keying, and how C1 version 1 keys by declared country instead
 
@@ -473,10 +494,11 @@ carries:
   [`v1/c1/microcosm-uk-2024-25-national/`](#golden-fixtures), which
   `uk_national_release_manifests` in `tools/assemble_uk_release_dir.py` builds;
 - `calibration_diagnostics.json`;
-- `release_certification.json`, which the release-cut certifier
-  (`tools/certify_uk_release_cut.py`, through
-  `compose_uk_release_certification`) composes from the gate battery's
-  part reports;
+- `release_certification.json`, which the UK certification
+  (`tools/certify_build.py`, through
+  `microcosm.build.uk_runtime.release_cut_certifier` and
+  `compose_uk_release_certification`) composes from the three parts'
+  reports;
 - every part's report file and the score receipt that compares the cut with its
   reference build, each of which the certification binds by digest.
 
@@ -846,9 +868,10 @@ disposition is one of `BUILD_DISPOSITIONS`, and
 `run_outcome.logbook_disposition` maps each outcome onto one.
 
 The UK full build, spine build, row-wise drivers and release-cut certifier
-write rows, and `tools/run_uk_cut.py` chains the certification's row on the
-national build's: it passes the national build's row digest to
-`tools/certify_uk_release_cut.py` as `--logbook-prev-row-digest`. On the US
+write rows, and the UK certification chains its row on the national build's:
+`tools/certify_build.py` reads the national build's row digest from the
+build folder's `build/logbook-spool/` and passes it to the certifier
+(`logbook_prev_row_digest`). On the US
 side only `tools/build_us_multispine_pool.py` writes one;
 `tools/us_bundle_generation/core.py` reads `logbook/us.jsonl`, validates its
 chain and checks one row's `input_pins_digest`. The fiscal-refresh tool, the
@@ -1351,7 +1374,8 @@ the bytes. Each release takes the role `national`: the UK's from
 
 **What the goldens leave out.** No fixture holds a certification or a
 gate-battery report. `_check_uk_gate_battery_report` and
-`_check_uk_release_certification` refuse either one unless its spec digests
+`_check_uk_release_certification` (on the shared record,
+`_check_uk_part_of_release_certification`) refuse either one unless its spec digests
 equal the UK gate spec's pins in `contract.py`:
 `_UK_GATE_BATTERY_POLICY_SHA256`, `_UK_GATE_BATTERY_GATES_MANIFEST_SHA256`,
 `_UK_GATE_BATTERY_SPEC_FINGERPRINT` and, for each certification part,
