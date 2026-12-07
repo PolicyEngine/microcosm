@@ -2,7 +2,7 @@
   "country": "be",
   "schema_version": 2,
   "reference_set": "precal",
-  "description": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2026-Q1, each the sum of its 24 age and sex cells. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Identity and sums only; no observation is carried.",
+  "description": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2026-Q1, each the sum of its 24 age and sex cells, parked until a wage quantile map reads them. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Identity and sums only; no observation is carried.",
   "allowed_value_operations": [
     "identity",
     "sum"
@@ -21561,7 +21561,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "active",
+        "activation_status": "requires_wage_map",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
@@ -21569,6 +21569,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
+        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "<100",
@@ -21577,6 +21578,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
+      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21632,7 +21634,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "active",
+        "activation_status": "requires_wage_map",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
@@ -21640,6 +21642,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
+        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "100 - 149",
@@ -21648,6 +21651,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
+      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21703,7 +21707,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "active",
+        "activation_status": "requires_wage_map",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
@@ -21711,6 +21715,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
+        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "150 - 199",
@@ -21719,6 +21724,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
+      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21774,7 +21780,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "active",
+        "activation_status": "requires_wage_map",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
@@ -21782,6 +21788,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
+        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "200 - 299",
@@ -21790,6 +21797,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
+      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21845,7 +21853,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "active",
+        "activation_status": "requires_wage_map",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
@@ -21853,6 +21861,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "proposed_pending_d1902",
+        "parking_reason": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": ">= 300",
@@ -21861,6 +21870,7 @@
         "ageing": "none: quarter-end stock on 31 March 2026",
         "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
       },
+      "notes": "BE-MC3 (METHOD-CARD-BE.md): park the RSZ/ONSS daily-wage classes until a wage quantile map reads them.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"

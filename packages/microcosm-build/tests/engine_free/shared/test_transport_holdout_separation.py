@@ -714,10 +714,7 @@ def test_activation_refuses_exactly_on_a_shared_measure(toy, documents):
 
 def _be_documents():
     spec = load_transport_spec("be")
-    return {
-        reference_set: copy.deepcopy(spec["resources"][resource])
-        for reference_set, resource in BE_SETS.items()
-    }
+    return copy.deepcopy(_be_test_module()._graph_reference_documents(spec))
 
 
 def _belgian_measures(documents):
@@ -734,7 +731,10 @@ _GAP_MEASURE = re.compile(rf"{SEPARATION}: \S+ \(\w+, (\w+)\) measures ")
 
 
 def _guard_measures(documents):
-    views = [(BE_SETS[name], document) for name, document in documents.items()]
+    views = [
+        (BE_SETS.get(name, f"{name}_references"), document)
+        for name, document in documents.items()
+    ]
     return sorted(
         {
             _GAP_MEASURE.match(gap).group(1)

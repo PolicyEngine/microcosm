@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "country": "be",
+  "method_card_row": "BE-MC6",
+  "method_card_status": "proposed_pending_d3517",
+  "citation": "METHOD-CARD-BE.md:67-73 (BE-MC6), :145 (BE-MC11)",
+  "status": "BE-MC6 proposes fit and weight diagnostics. The card leaves the solver's epochs, learning rate, mass policy and any cap open."
+}

@@ -1,0 +1,1012 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "description": "Belgium's inactive transport skeleton. Ostbelgien Kindergeld facts use statistical_scope/nis_2025; geography support uses the Statbel commune population references.",
+  "sources": [
+    {
+      "name": "populace_us_donor",
+      "codec": "populace-us-h5-v1"
+    },
+    {
+      "name": "be_chronicle_facts",
+      "codec": "ledger-consumer-artifact-v1"
+    },
+    {
+      "name": "rulespec_be",
+      "codec": "rulespec-tree-v1"
+    },
+    {
+      "name": "be_exported_dataset",
+      "codec": "axiom-entity-table-h5-v1"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "be.create",
+      "kernel": "transport.create@2",
+      "structural": "create",
+      "sources": [
+        "populace_us_donor",
+        "be_chronicle_facts"
+      ],
+      "params": {
+        "donor_source": "populace_us_donor",
+        "donor_sha256": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "sha256"
+          ],
+          "encoding": "value"
+        },
+        "donor_size": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "size_bytes"
+          ],
+          "encoding": "value"
+        },
+        "facts_source": "be_chronicle_facts",
+        "donor_pin_sha256": {
+          "resource": "source_stages",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "donor_profile": {
+          "resource": "donor_profile",
+          "path": [],
+          "encoding": "json"
+        },
+        "unit_rule": {
+          "resource": "unit_declarations",
+          "path": [],
+          "encoding": "json"
+        },
+        "unit_rule_sha256": {
+          "resource": "unit_declarations",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "mass_reference": {
+          "resource": "mass_references",
+          "path": [],
+          "encoding": "json"
+        },
+        "mass_reference_sha256": {
+          "resource": "mass_references",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "country": "be",
+        "concept_schema_sha256": "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141",
+        "seed_stream": "be:takeup:v0"
+      }
+    },
+    {
+      "id": "be.open",
+      "kernel": "transport.boundary@1",
+      "structural": "filter",
+      "base": "be.create",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "be.facts.precal",
+      "kernel": "targets.compile@1",
+      "population": "be.open",
+      "sources": [
+        "be_chronicle_facts"
+      ],
+      "params": {
+        "country": "be",
+        "references": {
+          "resource": "precal_references",
+          "path": [],
+          "encoding": "json"
+        },
+        "references_sha256": {
+          "resource": "precal_references",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "be.geo.support",
+      "kernel": "geography.support_from_facts@1",
+      "population": "be.open",
+      "params": {
+        "definition": {
+          "resource": "transport_atomic_geography_support",
+          "path": [],
+          "encoding": "json"
+        },
+        "definition_sha256": {
+          "resource": "transport_atomic_geography_support",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "system": "be-commune"
+      },
+      "artifact_inputs": [
+        {
+          "name": "surface",
+          "producer": "be.facts.precal",
+          "artifact": "surface"
+        }
+      ]
+    },
+    {
+      "id": "be.geo.assign",
+      "kernel": "geography.assign_atomic@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "household",
+          "column": "be_atomic_area",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "be_area_system",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "be_area_basis",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "definition": {
+          "resource": "geography_assignment",
+          "path": [],
+          "encoding": "json"
+        },
+        "stream": {
+          "resource": "geography_assignment",
+          "path": [
+            "stream"
+          ],
+          "encoding": "value"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "be-commune",
+          "producer": "be.geo.support",
+          "artifact": "support"
+        }
+      ]
+    },
+    {
+      "id": "be.geo.derive",
+      "kernel": "geography.derive@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "be_atomic_area",
+            "be_area_system",
+            "be_area_basis"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "household",
+          "column": "commune_nis",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "province_nis",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "region_nuts1",
+          "dtype": "string"
+        },
+        {
+          "entity": "household",
+          "column": "community_code",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "definition": {
+          "resource": "geography_assignment",
+          "path": [],
+          "encoding": "json"
+        },
+        "stream": {
+          "resource": "geography_assignment",
+          "path": [
+            "stream"
+          ],
+          "encoding": "value"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "be-commune",
+          "producer": "be.geo.support",
+          "artifact": "support"
+        }
+      ]
+    },
+    {
+      "id": "be.geo.person",
+      "kernel": "geography.person_location@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "commune_nis",
+            "province_nis",
+            "region_nuts1",
+            "community_code"
+          ]
+        },
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "commune_nis",
+          "dtype": "string"
+        },
+        {
+          "entity": "person",
+          "column": "province_nis",
+          "dtype": "string"
+        },
+        {
+          "entity": "person",
+          "column": "region_nuts1",
+          "dtype": "string"
+        },
+        {
+          "entity": "person",
+          "column": "community_code",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "columns": "{\"commune_nis\":\"commune_nis\",\"community_code\":\"community_code\",\"province_nis\":\"province_nis\",\"region_nuts1\":\"region_nuts1\"}"
+      }
+    },
+    {
+      "id": "be.geo.gate",
+      "kernel": "geography.gate@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "be_atomic_area",
+            "be_area_system",
+            "be_area_basis",
+            "commune_nis",
+            "province_nis",
+            "region_nuts1",
+            "community_code"
+          ]
+        }
+      ],
+      "params": {
+        "definition": {
+          "resource": "geography_assignment",
+          "path": [],
+          "encoding": "json"
+        },
+        "stream": {
+          "resource": "geography_assignment",
+          "path": [
+            "stream"
+          ],
+          "encoding": "value"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "be-commune",
+          "producer": "be.geo.support",
+          "artifact": "support"
+        }
+      ]
+    },
+    {
+      "id": "be.central",
+      "kernel": "transport.boundary@1",
+      "structural": "filter",
+      "base": "be.open",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "be.targets.prepare",
+      "kernel": "calibration.prepare@1",
+      "population": "be.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex",
+            "region_nuts1"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "people",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_male_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_male_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_male_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_female_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_female_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be1_female_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_male_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_male_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_male_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_female_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_female_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be2_female_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_male_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_male_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_male_age_65_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_female_age_0_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_female_age_18_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "population_region_be3_female_age_65_plus_indicator",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "bindings": {
+          "resource": "calibration_bindings",
+          "path": [],
+          "encoding": "json"
+        },
+        "references": {
+          "resource": "target_references",
+          "path": [],
+          "encoding": "json"
+        },
+        "references_sha256": {
+          "resource": "target_references",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "be.targets.compile",
+      "kernel": "targets.compile@1",
+      "population": "be.central",
+      "sources": [
+        "be_chronicle_facts"
+      ],
+      "params": {
+        "country": "be",
+        "references": {
+          "resource": "target_references",
+          "path": [],
+          "encoding": "json"
+        },
+        "references_sha256": {
+          "resource": "target_references",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "be.targets.problem",
+      "kernel": "targets.problem@1",
+      "population": "be.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "people",
+            "population_region_be1_male_age_0_17_indicator",
+            "population_region_be1_male_age_18_64_indicator",
+            "population_region_be1_male_age_65_plus_indicator",
+            "population_region_be1_female_age_0_17_indicator",
+            "population_region_be1_female_age_18_64_indicator",
+            "population_region_be1_female_age_65_plus_indicator",
+            "population_region_be2_male_age_0_17_indicator",
+            "population_region_be2_male_age_18_64_indicator",
+            "population_region_be2_male_age_65_plus_indicator",
+            "population_region_be2_female_age_0_17_indicator",
+            "population_region_be2_female_age_18_64_indicator",
+            "population_region_be2_female_age_65_plus_indicator",
+            "population_region_be3_male_age_0_17_indicator",
+            "population_region_be3_male_age_18_64_indicator",
+            "population_region_be3_male_age_65_plus_indicator",
+            "population_region_be3_female_age_0_17_indicator",
+            "population_region_be3_female_age_18_64_indicator",
+            "population_region_be3_female_age_65_plus_indicator"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        },
+        {
+          "entity": "family_benefit_unit",
+          "columns": [
+            "family_benefit_unit_head_person_id"
+          ]
+        }
+      ],
+      "params": {
+        "entities": [
+          "person",
+          "household",
+          "family_benefit_unit"
+        ],
+        "weight_entity": "household"
+      },
+      "artifact_inputs": [
+        {
+          "name": "surface",
+          "producer": "be.targets.compile",
+          "artifact": "surface"
+        },
+        {
+          "name": "preparation",
+          "producer": "be.targets.prepare",
+          "artifact": "preparation"
+        }
+      ]
+    },
+    {
+      "id": "be.calibrate",
+      "kernel": "calibrate.ordered_adam@1",
+      "structural": "reweight",
+      "base": "be.central",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "weights": {
+        "entity": "household",
+        "to_kind": "calibrated"
+      },
+      "params": {},
+      "artifact_inputs": [
+        {
+          "name": "problem",
+          "producer": "be.targets.problem",
+          "artifact": "problem"
+        }
+      ]
+    },
+    {
+      "id": "be.terminal",
+      "kernel": "transport.boundary@1",
+      "structural": "filter",
+      "base": "be.calibrate",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "be.calibration.diagnostics",
+      "kernel": "diagnostics.calibration@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "params": {
+        "weight_entity": "household"
+      },
+      "artifact_inputs": [
+        {
+          "name": "problem",
+          "producer": "be.targets.problem",
+          "artifact": "problem"
+        },
+        {
+          "name": "solution",
+          "producer": "be.calibrate",
+          "artifact": "solution"
+        },
+        {
+          "name": "result",
+          "producer": "be.calibrate",
+          "artifact": "result"
+        },
+        {
+          "name": "surface",
+          "producer": "be.targets.compile",
+          "artifact": "surface"
+        }
+      ]
+    },
+    {
+      "id": "be.evidence.donor_receipt",
+      "kernel": "transport.donor_receipt@1",
+      "population": "be.open",
+      "sources": [
+        "populace_us_donor"
+      ],
+      "params": {
+        "donor_source": "populace_us_donor",
+        "donor_sha256": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "sha256"
+          ],
+          "encoding": "value"
+        },
+        "donor_size": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "size_bytes"
+          ],
+          "encoding": "value"
+        },
+        "donor_locator": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "locator"
+          ],
+          "encoding": "value"
+        },
+        "donor_revision": {
+          "resource": "transport_inputs",
+          "path": [
+            "donor",
+            "revision"
+          ],
+          "encoding": "value"
+        },
+        "source_stages": {
+          "resource": "source_stages",
+          "path": [],
+          "encoding": "json"
+        },
+        "source_stages_sha256": {
+          "resource": "source_stages",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "be.evidence.donor_ranges",
+      "kernel": "transport.donor_ranges@1",
+      "population": "be.open",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex"
+          ]
+        }
+      ],
+      "params": {
+        "support_roster": {
+          "prepared": "support_roster"
+        }
+      }
+    },
+    {
+      "id": "be.evidence.weights",
+      "kernel": "transport.weights_audit@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        },
+        {
+          "entity": "family_benefit_unit",
+          "columns": [
+            "family_benefit_unit_head_person_id"
+          ]
+        }
+      ],
+      "params": {
+        "weight_entity": "household",
+        "unit_entities": {
+          "prepared": "unit_entities"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "problem",
+          "producer": "be.targets.problem",
+          "artifact": "problem"
+        },
+        {
+          "name": "solution",
+          "producer": "be.calibrate",
+          "artifact": "solution"
+        },
+        {
+          "name": "result",
+          "producer": "be.calibrate",
+          "artifact": "result"
+        }
+      ]
+    },
+    {
+      "id": "be.evidence.support",
+      "kernel": "transport.support_bounds@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex"
+          ]
+        }
+      ],
+      "params": {
+        "support_roster": {
+          "prepared": "support_roster"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "donor_ranges",
+          "producer": "be.evidence.donor_ranges",
+          "artifact": "donor_ranges"
+        }
+      ]
+    },
+    {
+      "id": "be.gates.terminal",
+      "kernel": "gates.battery@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex",
+            "commune_nis",
+            "province_nis",
+            "region_nuts1",
+            "community_code"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id",
+            "be_atomic_area",
+            "be_area_system",
+            "be_area_basis",
+            "commune_nis",
+            "province_nis",
+            "region_nuts1",
+            "community_code"
+          ]
+        },
+        {
+          "entity": "family_benefit_unit",
+          "columns": [
+            "family_benefit_unit_head_person_id"
+          ]
+        }
+      ],
+      "params": {
+        "entities": [
+          "person",
+          "household",
+          "family_benefit_unit"
+        ],
+        "weight_entity": "household",
+        "country": "be",
+        "gates": {
+          "resource": "gates",
+          "path": [],
+          "encoding": "json"
+        },
+        "gates_sha256": {
+          "resource": "gates",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "phase": "terminal",
+        "release_candidate": false
+      },
+      "artifact_inputs": [
+        {
+          "name": "problem",
+          "producer": "be.targets.problem",
+          "artifact": "problem"
+        },
+        {
+          "name": "solution",
+          "producer": "be.calibrate",
+          "artifact": "solution"
+        },
+        {
+          "name": "result",
+          "producer": "be.calibrate",
+          "artifact": "result"
+        },
+        {
+          "name": "diagnostics",
+          "producer": "be.calibration.diagnostics",
+          "artifact": "diagnostics"
+        },
+        {
+          "name": "surface",
+          "producer": "be.targets.compile",
+          "artifact": "surface"
+        },
+        {
+          "name": "donor_artifact_receipt",
+          "producer": "be.evidence.donor_receipt",
+          "artifact": "donor_artifact_receipt"
+        },
+        {
+          "name": "donor_ranges",
+          "producer": "be.evidence.donor_ranges",
+          "artifact": "donor_ranges"
+        },
+        {
+          "name": "donor_support_bounds",
+          "producer": "be.evidence.support",
+          "artifact": "donor_support_bounds"
+        },
+        {
+          "name": "fit_weight_records",
+          "producer": "be.evidence.weights",
+          "artifact": "fit_weight_records"
+        }
+      ]
+    },
+    {
+      "id": "be.export.prepare",
+      "kernel": "export.prepare@1",
+      "population": "be.terminal",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex",
+            "commune_nis",
+            "province_nis",
+            "region_nuts1",
+            "community_code"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id",
+            "be_atomic_area",
+            "be_area_system",
+            "be_area_basis",
+            "commune_nis",
+            "province_nis",
+            "region_nuts1",
+            "community_code"
+          ]
+        },
+        {
+          "entity": "family_benefit_unit",
+          "columns": [
+            "family_benefit_unit_head_person_id"
+          ]
+        }
+      ],
+      "params": {
+        "entities": [
+          "person",
+          "household",
+          "family_benefit_unit"
+        ],
+        "weight_entity": "household",
+        "time_period": 2026
+      },
+      "artifact_inputs": [
+        {
+          "name": "gate_report",
+          "producer": "be.gates.terminal",
+          "artifact": "gate_report"
+        }
+      ]
+    },
+    {
+      "id": "be.export.readback",
+      "kernel": "export.readback@1",
+      "population": "be.terminal",
+      "sources": [
+        "be_exported_dataset"
+      ],
+      "artifact_inputs": [
+        {
+          "name": "export_descriptor",
+          "producer": "be.export.prepare",
+          "artifact": "export_descriptor"
+        }
+      ]
+    },
+    {
+      "id": "be.package",
+      "kernel": "transport.package@1",
+      "population": "be.terminal",
+      "params": {
+        "bindings": {
+          "prepared": "engine_refs"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "export_readback",
+          "producer": "be.export.readback",
+          "artifact": "export_readback"
+        },
+        {
+          "name": "gate_report",
+          "producer": "be.gates.terminal",
+          "artifact": "gate_report"
+        },
+        {
+          "name": "diagnostics",
+          "producer": "be.calibration.diagnostics",
+          "artifact": "diagnostics"
+        },
+        {
+          "name": "surface",
+          "producer": "be.targets.compile",
+          "artifact": "surface"
+        }
+      ]
+    }
+  ],
+  "endpoints": {
+    "geography": "be.geo.gate",
+    "calibration": "be.calibrate",
+    "terminal": [
+      "be.export.prepare",
+      "be.package"
+    ]
+  },
+  "pending_outputs": [
+    "Calibration awaits ruled Belgian ordered Adam settings (METHOD-CARD-BE row BE-MC6).",
+    "Family-benefit routing awaits an integer community encoder and family-benefit rules, selectors and receipts.",
+    "The export projects no money columns while Belgian money methods remain pending."
+  ]
+}

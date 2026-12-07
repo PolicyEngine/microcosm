@@ -8,14 +8,14 @@ mapping encodes 39, and the other 238 take a default with a reason and a
 citation. No frame entity maps to ``Child``, so each binding declares a
 binding-local view on it (``docs/transport-declared-units.md``).
 
-Belgium has no composed transport graph yet, so no closure node runs. These
-tests call
+Belgium's transport skeleton ends at export and leaves the family-benefit
+bindings for D2c. These tests call
 :func:`~microcosm.build.transport.evidence_contract.closure_partition`, the
 closure kernel's own partition code, on the committed surface, the mapping,
 the bindings and the closure. They take ``mapped_entities`` from the
 bindings' ``entity_names`` as the kernel does, so ``Child`` counts as live
-only through each binding's view. ``frame_columns`` stays ``None``: the
-frame-slice checks need a producer's slice, which the graph change brings.
+only through each binding's view. ``frame_columns`` stays ``None`` until the
+family-benefit graph supplies the producer's frame slice.
 """
 
 import copy

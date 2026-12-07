@@ -57,10 +57,12 @@ from microcosm.build.reference_profiles import (
     validate_reference_resolution,
 )
 from microcosm.build.transport.compose import (
+    _declared_resource_selections,
     load_transport_spec,
     validate_transport_activation,
 )
 from microcosm.build.transport.population_kernels import _surface_bands
+from microcosm.build.transport.reference_selection import selection_resources
 from microcosm.build.transport.target_kernels import (
     decode_target_surface,
     encode_target_surface,
@@ -137,6 +139,28 @@ def _document(name):
 
 def _documents():
     return {reference_set: _document(name) for reference_set, name in SETS.items()}
+
+
+def _graph_reference_resources(spec):
+    resources = spec["resources"]
+    selected = {
+        selection["resource"].removesuffix(".json")
+        for selection in _declared_resource_selections(resources["transport_graph"])
+    }
+    return {
+        name: resources[name]
+        for name in sorted(selected)
+        if "target_references" in resources[name]
+    }
+
+
+def _graph_reference_documents(spec):
+    references = _graph_reference_resources(spec)
+    holdouts = spec["resources"]["holdout_references"]
+    return {
+        document["reference_set"]: document
+        for document in (*references.values(), holdouts)
+    }
 
 
 def _rows(reference_set="calibration"):
@@ -643,7 +667,7 @@ def test_counts_by_family_and_reference_set():
         )
         for reference_set in SETS
     }
-    assert active == {"calibration": 18, "precal": 565 + 5, "holdout": 0}
+    assert active == {"calibration": 18, "precal": 565, "holdout": 0}
 
 
 def test_commune_support_rows_cite_adopted_card_row():
@@ -708,7 +732,8 @@ def test_ageing_receipts_adopt_the_method_but_not_each_series():
 
 
 def test_reference_sets_are_separated():
-    assert _separation_violations(_documents()) == []
+    spec = load_transport_spec(_SPEC)
+    assert _separation_violations(_graph_reference_documents(spec)) == []
     holdout = _rows("holdout")
     assert {row["metadata"]["target_role"] for row in holdout} == {"validation"}
     assert {row["metadata"]["target_role"] for row in _rows("precal")} == {
@@ -1168,7 +1193,7 @@ def _surface_violations(documents, surfaces):
 
     _surface_bands checks only that each reference is an unfiltered person
     count, which T17's jobs measure and SFPD's Totaal row also are. So each
-    wage row sums T17's 2026-Q1 employed_workers cells and stays active, each
+    wage row sums T17's 2026-Q1 employed_workers cells and stays parked, each
     pension row pins one SFPD group 1 recipient band and stays parked, and
     each band document maps its surface's rows in order, with the label each
     row pins and the edges its provenance records.
@@ -1195,7 +1220,7 @@ def _surface_violations(documents, surfaces):
         if (
             row.get("value_operation") != "sum"
             or row.get("period_match_policy") != "exact"
-            or row["metadata"]["activation_status"] != "active"
+            or row["metadata"]["activation_status"] != generator.WAGE_STATUS
         ):
             violations.append(("wage_row", row["name"]))
     for row in rows["legal_pensions"]:
@@ -1316,7 +1341,7 @@ def test_quantile_surfaces_read_their_declared_rows():
         ("wage_row_counts_jobs", "wage_cells"),
         ("wage_row_reads_jobs_record_sets", "wage_cells"),
         ("wage_row_reads_another_quarter", "wage_cells"),
-        ("wage_row_parked", "wage_row"),
+        ("wage_row_activated", "wage_row"),
         ("pension_row_reads_the_total", "pension_band"),
         ("pension_row_reads_expenditure", "pension_band"),
         ("pension_row_reads_another_group", "pension_band"),
@@ -1351,8 +1376,8 @@ def test_surface_mutants_are_caught(mutant, kind):
         wage["record_set_id"] = [
             name.replace("2026Q1", "2025Q4") for name in wage["record_set_id"]
         ]
-    elif mutant == "wage_row_parked":
-        rows["wages"][0]["metadata"]["activation_status"] = "requires_d1902"
+    elif mutant == "wage_row_activated":
+        rows["wages"][0]["metadata"]["activation_status"] = "active"
     elif mutant == "pension_row_reads_the_total":
         pension["ledger_selector"]["dimension_values"][generator.PENSION_BAND] = (
             generator.PENSION_TOTAL_LABEL
@@ -1524,7 +1549,7 @@ def test_band_shares_do_not_depend_on_compilation_order(surface, data):
     """Property: the shares follow the band document, whatever order compiles.
 
     Differential: each share equals its row's count over the total, computed
-    exactly. Pension rows compile through _executable, as B3's parked rows do.
+    exactly. Parked rows compile through _executable.
     """
 
     documents = _documents()
@@ -2231,7 +2256,7 @@ def test_profiles_name_the_factor_context_and_keep_ageing_deferred():
         ]
 
 
-def test_only_demography_commune_support_and_wage_classes_are_active():
+def test_only_demography_and_commune_support_are_active():
     active = {
         reference_set: {
             row["metadata"]["contract_target_id"]
@@ -2242,7 +2267,7 @@ def test_only_demography_commune_support_and_wage_classes_are_active():
     }
     assert active == {
         "calibration": {"statbel_population_by_region_sex_age"},
-        "precal": {"statbel_population_by_commune", generator.WAGE_CONTRACT},
+        "precal": {"statbel_population_by_commune"},
         "holdout": set(),
     }
 
@@ -2263,20 +2288,80 @@ def test_belgium_still_refuses_to_activate():
     spec = load_transport_spec(_SPEC)
     with pytest.raises(ValueError, match="not activated") as error:
         validate_transport_activation(spec)
-    # The bindings resource exists and pins the engine, so neither it nor its
-    # engine pins is a gap.
-    for missing in (
-        "benefit_unit_rule.json",
-        "transport_graph.json",
-    ):
-        assert missing in str(error.value)
-    assert "axiom_rules_bindings" not in str(error.value)
-    # The pension surface rows are parked, so each is a named gap.
-    for row in _rows("precal"):
-        parked = row["metadata"]["activation_status"] != "active"
-        assert (f"precal_references.{row['name']}" in str(error.value)) == parked
-    assert not (_SPEC / "transport_graph.json").exists()
+    assert str(error.value) == (
+        "Transport spec is not activated: receipt_contract.json path ['receipts'] "
+        "(the input closure's receipt_requirements are prose, not an executable contract)."
+    )
     assert not (_SPEC / "receipt_contract.json").exists()
+
+
+def test_reference_selection_exempts_all_parked_rows():
+    selection = selection_resources(_document("reference_selection.json"))
+    assert {name: len(resource["exempt"]) for name, resource in selection.items()} == {
+        "target_references": 42,
+        "precal_references": 31,
+        "holdout_references": 7,
+    }
+    for filename in SETS.values():
+        assert {
+            row["name"] for row in selection[filename.removesuffix(".json")]["exempt"]
+        } == {
+            row["name"]
+            for row in _document(filename)["target_references"]
+            if row["metadata"]["activation_status"] != "active"
+        }
+
+
+def test_activation_with_receipts_checks_parking_but_allows_proposed_rows():
+    spec = load_transport_spec(_SPEC)
+    resources = spec["resources"]
+    exemptions = selection_resources(resources["reference_selection"])
+    proposed = {}
+    for name, document in _graph_reference_resources(spec).items():
+        exempt = {row["name"] for row in exemptions.get(name, {}).get("exempt", ())}
+        proposed.update(
+            {
+                (name, row["name"]): row
+                for row in document["target_references"]
+                if row["name"] not in exempt
+                and row["metadata"]["method_card_status"].startswith("proposed_")
+            }
+        )
+    assert proposed.keys() == {
+        (
+            "target_references",
+            f"statbel_population_by_region_sex_age__{region}__{sex}__{age}",
+        )
+        for region, sex, age in itertools.product(
+            ("be1", "be2", "be3"), ("male", "female"), ("a0_17", "a18_64", "a65_plus")
+        )
+    }
+
+    resources["receipt_contract"] = {
+        "receipts": {
+            "seed_column": "take_up_seed",
+            "programs": [
+                {
+                    "program": "test.receipt",
+                    "output": "receives_test_receipt",
+                    "judgment_column": "test_receipt_eligible",
+                    "rate": 0.0,
+                }
+            ],
+            "exclusion_groups": [],
+        }
+    }
+    # The shared guard reads activation_status. No activation path reads
+    # method_card_status, so all 18 selected proposals pass with a receipt stub.
+    validate_transport_activation(spec)
+
+    (resource, name), row = next(iter(proposed.items()))
+    row["metadata"]["activation_status"] = "requires_method_card_ruling"
+    with pytest.raises(ValueError, match=rf"placeholder reference {resource}\.{name}"):
+        validate_transport_activation(spec)
+
+
+def test_quantile_surfaces_stay_outside_the_graph():
     assert not (_SPEC / "currency_bridge.json").exists()
     # Only the surface rows' metadata and the inventory name the band resource.
     readers = {
@@ -2937,11 +3022,11 @@ def test_pension_bands_sum_to_their_published_total(by_record_set):
 
 
 def _compiled_surface(artifact, by_record_set, rows):
-    """The decoded target surface a quantile-map node would receive for rows."""
+    """Compile test copies of parked rows as a quantile-map node would."""
 
     precal = _document(SETS["precal"])
     document = {key: precal[key] for key in REFERENCE_DOCUMENT_KEYS if key in precal}
-    document["target_references"] = rows
+    document["target_references"] = [_executable(row) for row in rows]
     references = parse_reference_document(document, country="be")
     needed = {
         fact["aggregate_fact_key"]: fact
@@ -2973,8 +3058,6 @@ def test_surfaces_compile_into_shares_the_quantile_map_takes(
     artifact, by_record_set, surface, counts
 ):
     rows = _surface_rows(_documents())[surface]
-    if surface == "legal_pensions":
-        rows = [_executable(row) for row in rows]  # parked until rank_only lands
     compiled = _compiled_surface(artifact, by_record_set, rows)
     entry = _document(SURFACES)[surface]
     bands = _surface_bands(entry["band_document"], compiled, unit="person")

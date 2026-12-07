@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "country": "be",
+  "central_knobs": {},
+  "scenarios": [
+    {
+      "id": "S0",
+      "knobs": {},
+      "description": "Central skeleton, as specified in PLAN.md:389. It declares no policy or calibration variants."
+    }
+  ]
+}

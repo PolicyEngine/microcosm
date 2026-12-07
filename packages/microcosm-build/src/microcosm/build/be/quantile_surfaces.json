@@ -8,7 +8,7 @@
   "reference_resource": "precal_references.json",
   "wages": {
     "status": "proposed_pending_d1902",
-    "activation": "Not read by any graph. Nothing may map donor wages onto these edges until d1902 picks the annual-to-daily conversion and the coverage rule (choices 21 to 23).",
+    "activation": "Parked: its references carry activation_status requires_wage_map. Nothing may map donor wages onto these edges until d1902 picks the annual-to-daily conversion and the coverage rule (choices 21 to 23).",
     "ranked_entity": "person",
     "donor_column": "employment_income",
     "unit": "eur_per_day",

@@ -1,9 +1,8 @@
 """Belgium's gates.json against the transport gate registry.
 
-Belgium has no transport graph yet, so no ``gates.battery@1`` node parses
-this manifest. These tests run the battery's own validators on it now, so a
-row the registry cannot route or complete fails here, not in the first
-Belgian battery node. NZ's twin is ``TestNewZealandManifest`` in
+Belgium's transport graph declares a terminal ``gates.battery@1`` node.
+These tests run the battery's parameter validators on the manifest before
+the graph activates. NZ's twin is ``TestNewZealandManifest`` in
 test_transport_gate_bindings.py.
 """
 
