@@ -466,9 +466,11 @@ certification, with `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json`.
 
 The release stage compiles its targets in a pool of worker processes sized
 when compilation starts (see [the release build
-rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool));
-`MICROCOSM_TARGET_COMPILATION_WORKERS` in `route_a.env` (a number of
-workers, or `serial`) overrides it, and the driver exports it. The stage's
+rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool)),
+and runs each of its five population-wide input runs in a pool sized when
+the run starts ([the same rule](../../docs/us-release-build-rule.md#input-runs-in-the-worker-pool));
+`MICROCOSM_BUILD_ENGINE_WORKERS` in `route_a.env` (a number of workers, or
+`serial`) overrides both, and the driver exports it. The stage's
 110 GiB RSS cap counts the workers too. The formula keeps the release
 process's footprint when compilation starts, the base target columns it
 fills, 1 GiB for results waiting and the workers' caps within the memory
