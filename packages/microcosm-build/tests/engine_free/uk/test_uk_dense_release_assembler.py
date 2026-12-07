@@ -855,7 +855,6 @@ def test_assembler_refuses_a_run_whose_progress_uploads_never_arrived(
     dashboard: the assembler refuses it, leaving no release, unless told to go
     on, records that it was told, and gives the checksum ledger the build
     manifest's new digest."""
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, incumbent = _candidate_dir(tmp_path)
     manifest_path = candidate / "rowwise_candidate_manifest.json"
