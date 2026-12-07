@@ -3956,19 +3956,20 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # specs (4,459 with the 487 population marginals); Build O's 4,461 plus the
     # Vermont under-$1 taxable-interest pair the compiler now excludes. The
     # TY2023 state AGI bands (#940: 51 states x 4 bands x 2 measures, same
-    # record-set spec) add 408 SOI specs, and the re-pin 204 broad state rows
-    # (charitable and QBI, amount and returns, 51 states).
+    # record-set spec) add 408 SOI specs, the re-pin 204 broad state rows
+    # (charitable and QBI, amount and returns, 51 states), and the filer
+    # count's state rows 51 more (7 December 2026).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4431}
+    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4482}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     record_sets = {}
     for spec in soi:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2601,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2652,
         "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1320,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
@@ -3979,7 +3980,7 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # new district targets), so `totals` keeps only the 51 states' Historic
     # Table 2 premium-tax-credit rows, returns and amounts. `full` nests its
     # district rows in the Historic Table 2 state row, as `state_cd` does:
-    # 25,310 SOI specs.
+    # 25,788 SOI specs.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert len(totals_soi) == 102
     assert {spec.metadata["ledger_geography_level"] for spec in totals_soi} == {"state"}
@@ -3992,7 +3993,7 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
         for spec in totals_soi
         if ".congressional_district_" in spec.metadata["ledger_layout_record_set_id"]
     ]
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_310
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_788
 
     assert not [
         spec

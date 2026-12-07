@@ -160,10 +160,11 @@ def test_soi_congressional_district_targets_are_always_compiled() -> None:
     materialization of their measure (microcosm#1760). Historic Table 2 gives
     none of these measures here, so the district file's own state row of each
     measure is its parent; it is the sum of its districts, so each district
-    row keeps the file's value. The register keeps the district rows of the
-    filer count off (no state row measures it). The premium tax credit, which
-    the pinned feed reads from A85530 (additional Medicare tax), never
-    compiles at any level (source-column exclusion)."""
+    row keeps the file's value. The filer count (individuals on returns)
+    nests like every other measure: it has no register of its own since
+    7 December 2026. The premium tax credit, which the pinned feed reads from
+    A85530 (additional Medicare tax), never compiles at any level
+    (source-column exclusion)."""
 
     measures = (
         "return_count",
@@ -174,16 +175,12 @@ def test_soi_congressional_district_targets_are_always_compiled() -> None:
         "interest_paid_deduction_returns",
         "charitable_returns",
         "eitc_three_or_more_children_amount",
+        "tax_filer_individual_count",
     )
     facts = [
         *packaged_reference_facts(),
         *_hawaii_district_file_rows("return_count", 100_000, 215_360),
-        _soi_congressional_district_fact(
-            "tax_filer_individual_count",
-            597_980,
-            groupby_value_id="hi_01",
-            geography_id="5001700US1501",
-        ),
+        *_hawaii_district_file_rows("tax_filer_individual_count", 597_980, 702_020),
         *_hawaii_district_file_rows(
             "adjusted_gross_income", 10_000_000_000, 12_915_824_000
         ),
@@ -302,6 +299,11 @@ def test_soi_congressional_district_targets_are_always_compiled() -> None:
     assert eitc_three_plus.metadata["base_variable"] == "eitc"
     assert eitc_three_plus.metadata["ledger_filter_eitc_child_count"] == "3plus"
     assert eitc_three_plus.value == pytest.approx(45_678_901, rel=1e-12)
+
+    filers = by_measure["tax_filer_individual_count"]
+    assert filers.metadata["measure_mode"] == "sum"
+    assert filers.metadata["source_variable"] == "tax_filer_individual_count"
+    assert filers.value == pytest.approx(597_980, rel=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -1253,18 +1255,23 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     the state row took its national control, so the full surface binds no
     district row raw. 921 district rows leave: 441 in the eight states that
     are at-large on the source plan (nine seats for each of 49 measures),
-    which copy their state rows; the 436 rows of the filer count, which no
-    state row measures; and 44 rows of states whose factor is outside the
-    bridge's band around the median."""
+    which copy their state rows; the 436 rows of the filer count, whose state
+    and US rows the compile then dropped; and 44 rows of states whose factor
+    is outside the bridge's band around the median.
+
+    Keeping the filer count's Historic Table 2 state rows and its US row
+    (ruled 7 December 2026) took it to 27,653 (full a2c0261bfc3a) and 6,347
+    (90acdb8028d1): the 52 rows bind, and 427 district rows nest in the state
+    rows (its nine at-large rows leave with the others')."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 27_174
+    assert len(registry.specs) == 27_653
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "e7d30aa39523"
-    assert len(surface.specs) == 6_295
-    assert surface.version == "c4f3666efca6"
+    assert TargetRegistry(full, country="us").version == "a2c0261bfc3a"
+    assert len(surface.specs) == 6_347
+    assert surface.version == "90acdb8028d1"
     chip = [
         spec
         for spec in surface.specs
@@ -1470,9 +1477,10 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
     state rows), so 65 are compared. Since the re-pin to Chronicle e24e290e
     (microcosm#1760) a universe counts only through its mask, so the state
     families of the charitable deduction, SALT and real estate taxes are
-    compared with Table 2.1, their national control: 67. Some quantities
-    still carry two national rows a few percent apart, so the bound is the
-    larger of them."""
+    compared with Table 2.1, their national control: 67. Since 7 December
+    2026 the filer count's state rows bind, and compare with its US row: 68.
+    Some quantities still carry two national rows a few percent apart, so the
+    bound is the larger of them."""
     _, surface, _ = pinned_feed_national_state_surface
     quantity = _soi_quantity
 
@@ -1486,7 +1494,7 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
         else:
             national.setdefault(quantity(spec), []).append(spec.value)
     compared = {key: total for key, total in states.items() if key in national}
-    assert len(compared) == 67
+    assert len(compared) == 68
     assert {
         key[:2]: total / max(national[key])
         for key, total in compared.items()
@@ -1610,7 +1618,7 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
     every compared family above 0.85 of its national target on this feed
     (lowest: the charitable amount, 0.940; highest: the EITC amount, 0.985),
     so a family below that has lost rows or reads another concept; each
-    compared family must also keep its district rows. 39 of the 49 families
+    compared family must also keep its district rows. 40 of the 50 families
     have a national comparator on this surface; the rest are compared under
     other keys or not at all. Since the re-pin to Chronicle 13294b93 the file
     has no state or US rows of its own (chronicle#451), and its newly read
@@ -1618,8 +1626,9 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
     universe counts through the mask it implies, so the charitable deduction
     compares with its Table 2.1 row (itemized returns), as the state-sum test
     below does. Since the one call of microcosm#1760 each district row nests
-    in its state row, and the filer count, which no state row measures, has
-    no district rows."""
+    in its state row. Since 7 December 2026 the compile keeps the filer
+    count's state and US rows, so its district rows nest too, and its family
+    compares with its US row."""
     registry, _, _ = pinned_feed_national_state_surface
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
@@ -1636,7 +1645,7 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
         elif level == "country":
             national.setdefault(_soi_quantity(spec), []).append(spec.value)
     compared = {key: sums for key, sums in district_file.items() if key in national}
-    assert (len(district_file), len(compared)) == (49, 39)
+    assert (len(district_file), len(compared)) == (50, 40)
     assert {level for sums in district_file.values() for level in sums} == {
         "congressional_district"
     }

@@ -343,8 +343,7 @@ the keys of every row that the shared cross-grain operator reconciles.
 | Rows | Rows on the pinned feed | Why |
 |---|---:|---|
 | District rows of the 14 measures in the `deferred_district_measures` register | 6,104 | The compiler drops them (`us/fiscal_target_registers.json`, one reason per measure). Twelve would be new district targets, which are for microcosm#1731: CTC, real estate taxes, taxable income, wages, and SALT and the premium tax credit, which the district file reads from the right IRS column since chronicle#451 (microcosm#1038). The district file's mortgage interest (`mortgage_interest_paid_*`, column A19300) is one part of the interest-paid deduction and binds no variable under that id; which variable it binds is a decision of its own |
-| District `tax_filer_individual_count` | 436 | No state parent, so it could not nest in a bound state target |
-| District rows of states with one district on the 117th plan (AK, DE, DC, MT, ND, SD, VT, WY) | 441 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 9 districts on the 119th plan (Montana's row splits by population) x 49 measures |
+| District rows of states with one district on the 117th plan (AK, DE, DC, MT, ND, SD, VT, WY) | 450 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 9 districts on the 119th plan (Montana's row splits by population) x 50 measures |
 | District rows of the five out-of-band blocks | 44 | The factor band (above) |
 
 North Carolina's district rows are bound. Before #1043 the packaged
@@ -361,17 +360,18 @@ change forces the same review.
 |---|---:|
 | `usda_snap` | 102 |
 | `cms_medicaid` (enrollment) | 51 |
-| `irs_soi` state, Historic Table 2 | 4,431 |
-| `irs_soi` district (427 districts x 49 measures, less 44 banded) | 20,879 |
-| **Admin specs** | **25,463** |
+| `irs_soi` state, Historic Table 2 | 4,482 |
+| `irs_soi` district (427 districts x 50 measures, less 44 banded) | 21,306 |
+| **Admin specs** | **25,941** |
 
-Every district row nests in a Historic Table 2 parent. The 2,102 (state,
+Every district row nests in a Historic Table 2 parent. The 2,145 (state,
 concept) district blocks each sum to their parent within 1e-9. Adding the 487
-population marginals gives 25,950 targets, before the holdout. The Historic
+population marginals gives 26,428 targets, before the holdout. The Historic
 Table 2 state count includes the 408 state AGI-band rows of #940 and, since
 the 2026-11-30 re-pin, the 204 state rows of charitable contributions and the
-QBI deduction. On the previous pin (Chronicle `41b2fb2`) the surface had 26,425
-admin specs: 4,227 Historic Table 2 state rows, 302 district-file state rows
+QBI deduction, and since 7 December 2026 the 51 state rows of the filer count
+(individuals on returns), which the compile dropped before. On the previous
+pin (Chronicle `41b2fb2`) the surface had 26,425 admin specs: 4,227 Historic Table 2 state rows, 302 district-file state rows
 under the level bridges and 21,743 district rows (51 measures, less 34
 banded). The feed-gated test
 `test_pinned_feed_state_cd_surface_matches_its_contract` pins these counts

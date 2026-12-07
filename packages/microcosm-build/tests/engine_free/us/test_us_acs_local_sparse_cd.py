@@ -1299,6 +1299,8 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     block adds up to its Historic Table 2 state parent; each state concept has
     one vintage; every district of North Carolina is bound, and no district
     measure that the compile defers is (microcosm#1760, feed at 13294b93).
+    Since 7 December 2026 the filer count binds at the state level too, so its
+    district rows nest like the other 49 measures'.
     """
 
     from microcosm.build.us_runtime.fiscal_targets import (
@@ -1314,16 +1316,16 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     receipt = surface.soi_receipt
     soi = [spec for spec in specs if spec.family == "irs_soi"]
     assert receipt["counts"] == {
-        "historic_table_2_state": 4431,
+        "historic_table_2_state": 4482,
         "cd_file_state": 0,
-        "congressional_district": 20879,
-        "congressional_district_by_parent_basis": {"historic_table_2": 20879},
-        "total": 25310,
+        "congressional_district": 21306,
+        "congressional_district_by_parent_basis": {"historic_table_2": 21306},
+        "total": 25788,
     }
-    assert len(soi) == 25310
-    assert len(specs) == 25310 + 102 + 51
+    assert len(soi) == 25788
+    assert len(specs) == 25788 + 102 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
-    assert len(reconciliation) == 2102
+    assert len(reconciliation) == 2145
     assert all(block["ok"] for block in reconciliation)
     state_rows = [
         spec for spec in soi if spec.metadata.get("ledger_geography_level") == "state"
@@ -1341,7 +1343,7 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     # North Carolina's 14 districts are bound since #1043's crosswalk.
     assert (
         len([spec for spec in districts if spec.metadata["state_fips"] == "37"])
-        == 14 * 49
+        == 14 * 50
     )
     assert not [
         spec.name
@@ -1383,7 +1385,7 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     rebase_n = {
         measure: entry["n"] for measure, entry in receipt["factor_by_measure"].items()
     }
-    assert len(rebase_n) == 49
+    assert len(rebase_n) == 50
     assert {measure for measure, n in rebase_n.items() if n == 42} == {
         concept for _state, concept in banded
     }

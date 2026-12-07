@@ -98,26 +98,30 @@ PINNED_REGISTERS = {
 #: state and district rows: every district row nests in its state row, and
 #: 921 district rows leave (441 in the states at-large on the source plan, the
 #: 436 rows of the filer count, and 44 rows outside the bridge's band).
+#: Measured again when the compile kept the filer count's Historic Table 2
+#: state rows and its US row (ruled 7 December 2026; 27,173 and 27,303
+#: before): 479 rows more, the 52 rows and the 427 district rows that nest in
+#: the state rows. Every other target keeps its value.
 PINNED_COMPILES = {
     "unaged": (
-        27_173,
-        "dec66e0a3c32",
-        "51806ddb78284e2cc870195ea744d2889a156889b98e8b95484f47a5d6480701",
+        27_652,
+        "cca523db0e74",
+        "af76aeee2aeb7622b1b36348b518071aae2dedf3d77bb3f0756f222e85857bb8",
     ),
     "aged": (
-        27_173,
-        "b749a9d1674e",
-        "e8b2bfae161342f44140933b964d86554f4e6da74e1c1c88a47f38f1fcd4bcf5",
+        27_652,
+        "03e4239c45bd",
+        "00dc109b9bde08f134a8aa3c52eaf3e25dac3feb0233cf0c3b3f715f2aaf66a6",
     ),
     "unaged_student_loans": (
-        27_303,
-        "6476f3c50096",
-        "afb77520bc43f4cbff43da2b684f818fd33658ee1c9643d94de5764f9bbc7798",
+        27_782,
+        "85cace2ec516",
+        "a3ed33ffc2588b8a00caa1627ce82f21c3b05d2024b9900579fea43e1bfd530b",
     ),
     "aged_student_loans": (
-        27_303,
-        "c0ccfac123e6",
-        "26ca11f82491aa7dd4c2c9426a55e40fe06e3e7f24e8317a047cc6b8f1cbaa65",
+        27_782,
+        "413bb8db4292",
+        "6198f2d84294fe46ab2d419d67c74d597dc7d5dc5290b62dc253854efc98c355",
     ),
 }
 COMPILE_FLAGS = {

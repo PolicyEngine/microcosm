@@ -122,13 +122,13 @@ declarations:
 
 | Product | Mode | Targets | Registry version | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|
-| `national` | `full` | 27,174 | `e7d30aa39523` | 28,099 | 31,748 |
-| `national` | `national_state` | 6,295 | `c4f3666efca6` | 6,197 | 6,102 |
-| `local` | `state` | 4,584 compiled + 487 population = **5,071** | `e610833b933c` (compiled), `af410440cd7c` (with population) | 5,071 | 4,380 + 487 = 4,867 |
+| `national` | `full` | 27,653 | `a2c0261bfc3a` | 28,099 | 31,748 |
+| `national` | `national_state` | 6,347 | `90acdb8028d1` | 6,197 | 6,102 |
+| `local` | `state` | 4,635 compiled + 487 population = **5,122** | `6dbcf385f957` (compiled), `a92cbfcb891d` (with population) | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 255 compiled | `90e0995f7349` | 255 | 255 |
-| `local` | `full` | 25,463 compiled | `8eb0420a9e92` | 25,463 | 29,977 |
-| `local` | `state_cd` | 25,463 compiled | `8eb0420a9e92` | 25,463 | 26,425 |
-| `local` | `state_county` | 4,584 compiled, then the county rows | `e610833b933c` (compiled) | 4,584 | 4,380 |
+| `local` | `full` | 25,941 compiled | `f90c724d6b31` | 25,463 | 29,977 |
+| `local` | `state_cd` | 25,941 compiled | `f90c724d6b31` | 25,463 | 26,425 |
+| `local` | `state_county` | 4,635 compiled, then the county rows | `6dbcf385f957` (compiled) | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -163,12 +163,23 @@ every district row in its state row in the compile, before any mode selects
 ([US target nesting](us-target-nesting.md), "One call over the SOI levels").
 So national `full` binds the district rows of local `state_cd`, and 921
 district rows leave it: 441 in the eight states that are at-large on the
-source plan, the 436 rows of the filer count, which no state row measures,
-and 44 rows of the five blocks outside the bridge's band. `full` goes from
-28,095 (`c5fab741c9b2`) to 27,174; `national_state` keeps its rows and its
-version. The local counts do not move. The versions of local `full` and
-`state_cd` move (`4b25bbad85bf` before) because the district rows' metadata
-moves; their values move in the last bits only.
+source plan, the 436 rows of the filer count, whose state and US rows the
+compile then dropped, and 44 rows of the five blocks outside the bridge's
+band. `full` went from 28,095 (`c5fab741c9b2`) to 27,174 (`e7d30aa39523`),
+and `national_state` kept its rows and its version. The local counts did not
+move. The versions of local `full` and `state_cd` moved (`4b25bbad85bf`
+before) because the district rows' metadata moved; their values moved in the
+last bits only.
+
+Then the compile kept the filer count (individuals on returns) at every
+level, like every other SOI measure (ruled 7 December 2026; [US target
+nesting](us-target-nesting.md), "The filer count at every level"). Its 51
+Historic Table 2 state rows bind in every mode with state rows, its US row of
+all returns in the national modes, and its 427 district rows outside the
+at-large states nest in the state rows. National `full` goes to 27,653 and
+`national_state` to 6,347. Local `state` and `state_county` go from 4,584 to
+4,635 compiled rows, and local `full` and `state_cd` from 25,463 to 25,941.
+Every other target keeps its value.
 
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
@@ -184,7 +195,7 @@ builds use `state`. Their state rows, by family:
 
 | Family | `national` `national_state` | `local` `state` |
 |---|---:|---:|
-| `irs_soi` | 4,431 | 4,431 |
+| `irs_soi` | 4,482 | 4,482 |
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands) | 51 (ladder totals, built) |
@@ -192,10 +203,10 @@ builds use `state`. Their state rows, by family:
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
-| **State rows** | **5,860** | **4,635** |
+| **State rows** | **5,911** | **4,686** |
 
-The two modes have the same 4,431 IRS SOI state rows, with the same values.
-`national_state` also has 441 country rows. `local` `state` has none, and it
+The two modes have the same 4,482 IRS SOI state rows, with the same values.
+`national_state` also has 436 country rows (382 of them IRS SOI). `local` `state` has none, and it
 has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
 
@@ -321,16 +332,18 @@ On the pinned feed:
 |---|---|---:|---|
 | `usda_snap` | `country` | 2 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
-| `irs_soi` | `country` | 381 | every local mode |
-| `irs_soi` | `congressional_district` | 20,879 | `state` and `state_county` |
+| `irs_soi` | `country` | 382 | every local mode |
+| `irs_soi` | `congressional_district` | 21,306 | `state` and `state_county` |
 
-The district rows are the rows that the compile nests (microcosm#1760): 49
-measures x 436 districts, less the 441 rows of the eight states that are
+The district rows are the rows that the compile nests (microcosm#1760): 50
+measures x 436 districts, less the 450 rows of the eight states that are
 at-large on the source plan and the 44 rows of the five blocks outside the
 bridge's band. Before the one call over the SOI levels they were 21,800, the
-district file's 50 bound measures x 436 districts; the filer count has no
-state row to nest in. The country count was 387 before the rule of one target
-for each calibration cell, and 385 before the re-pin to `e24e290e`. On the
+district file's 50 bound measures x 436 districts, as the file gives them.
+They were 20,879 while the compile dropped the filer count's state rows, so
+that its district rows had no state row to nest in. The country count was
+387 before the rule of one target for each calibration cell, 385 before the
+re-pin to `e24e290e`, and 381 before the filer count's US row. On the
 previous pin, `41b2fb2`, the two SOI counts were 441 and 22,996, and at the
 re-pin to `13294b93` the country count was 402.
 

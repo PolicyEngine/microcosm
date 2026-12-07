@@ -382,10 +382,8 @@
   "registers": {
     "description": "Which rows of the district file enter the surface. These are choices of selection, not of nesting; each entry has its reason.",
     "unparented_lower_measures": {
-      "description": "District-file measures with no state parent in either vintage, so their district rows could not nest in a bound state target.",
-      "entries": {
-        "tax_filer_individual_count": "The compiler drops this measure at state and national geography (fiscal_targets._soi_reference_from_fact), so no state target exists for its district rows to reconcile to."
-      }
+      "description": "District-file measures with no state parent in either vintage, so their district rows could not nest in a bound state target. Any other district measure with no state parent stops the compile. Empty since microcosm#1760 (ruled 7 December 2026): its one entry was the filer count (tax_filer_individual_count, individuals on returns), which the compile then dropped at state and national geography. The feed has its Historic Table 2 state and US rows, so the compile now keeps them and the filer count's district rows nest like every other measure.",
+      "entries": {}
     },
     "excluded_legs": {
       "description": "States whose district SOI rows stay off the surface, with the evidence. Empty since #1043 rebuilt the 117th->119th crosswalk from the block plan registry: the packaged crosswalk before it (sha256 c7cb040b...) carried North Carolina's 2016 plan instead of the 2019 plan the 117th Congress used, and 37.0% of NC's population mapped to a different 119th district, so NC's district rows were held off until then.",

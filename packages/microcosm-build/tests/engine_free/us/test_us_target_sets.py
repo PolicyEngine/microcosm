@@ -65,11 +65,15 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: the compile nests every district row in its state row, so national
 #: ``full`` binds no district row raw, and 921 district rows leave it
 #: (28,095 before): 441 in the states that are at-large on the source plan,
-#: the 436 rows of the filer count, which no state row measures, and 44 rows
-#: of states whose factor is outside the bridge's band.
+#: the 436 rows of the filer count, whose state and US rows the compile then
+#: dropped, and 44 rows of states whose factor is outside the bridge's band
+#: (27,174 ``e7d30aa39523`` and 6,295 ``c4f3666efca6``). Measured again when
+#: the compile kept the filer count's Historic Table 2 state rows and its US
+#: row (ruled 7 December 2026): ``full`` gains those 52 rows and the 427
+#: district rows that nest in them; ``national_state`` gains the 52.
 PINNED_NATIONAL = {
-    "full": (27_174, "e7d30aa39523"),
-    "national_state": (6_295, "c4f3666efca6"),
+    "full": (27_653, "a2c0261bfc3a"),
+    "national_state": (6_347, "90acdb8028d1"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -77,31 +81,35 @@ PINNED_NATIONAL = {
 #: moves. ``cross_grain_value_before`` and ``cross_grain_factor`` are read
 #: before aging and before any pair's factor, the taxable-interest district
 #: rows take their state row's rebase and period keys, and the keys of the
-#: retired rules leave.
+#: retired rules leave. Measured again for the filer count's rows (7 December
+#: 2026, 4,584 ``e610833b933c`` and 25,463 ``8eb0420a9e92`` before): every
+#: mode with state rows gains its 51 state rows, and ``full`` and
+#: ``state_cd`` its 427 district rows.
 PINNED_LOCAL = {
-    "state": (4_584, "e610833b933c"),
+    "state": (4_635, "6dbcf385f957"),
     "totals": (255, "90e0995f7349"),
-    "full": (25_463, "8eb0420a9e92"),
-    "state_cd": (25_463, "8eb0420a9e92"),
-    "state_county": (4_584, "e610833b933c"),
+    "full": (25_941, "f90c724d6b31"),
+    "state_cd": (25_941, "f90c724d6b31"),
+    "state_county": (4_635, "6dbcf385f957"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
 #: No local mode keeps a country row. The ``state`` and ``state_county``
 #: modes also leave out every district row of IRS SOI: the district file's
 #: rows that the compile nests (21,800 before the one call of microcosm#1760:
-#: 50 bound measures x 436 districts).
+#: 50 bound measures x 436 districts; 20,879 before the filer count's rows).
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
     # 387 before the rule of one target for each cell (two equal national
-    # rows of Table 1.2 stop binding), and 385 before the re-pin to Chronicle
-    # e24e290e (four Historic Table 2 US rows stop binding beside Table 2.1).
-    ("irs_soi", "country"): 381,
+    # rows of Table 1.2 stop binding), 385 before the re-pin to Chronicle
+    # e24e290e (four Historic Table 2 US rows stop binding beside Table 2.1),
+    # and 381 before the filer count's US row (7 December 2026).
+    ("irs_soi", "country"): 382,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
     **_COUNTRY_ROWS_LEFT_OUT,
-    ("irs_soi", "congressional_district"): 20_879,
+    ("irs_soi", "congressional_district"): 21_306,
 }
 PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state": _STATE_ROWS_LEFT_OUT,
@@ -125,8 +133,8 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 381,
-    ("irs_soi", "state"): 4_431,
+    ("irs_soi", "country"): 382,
+    ("irs_soi", "state"): 4_482,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
     ("ssa", "state"): 102,
@@ -135,12 +143,13 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("usda_snap", "state"): 102,
 }
 #: The local default with the PUMA ladder's state and district totals
-#: (--geographies state,cd): microcosm#1728's 4,867, and 5,071 since the feed
-#: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more).
+#: (--geographies state,cd): microcosm#1728's 4,867, 5,071 since the feed
+#: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more), and
+#: 5,122 since the filer count's 51 state rows (7 December 2026).
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_071, "af410440cd7c")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_122, "a92cbfcb891d")
 
 
 def _load_tool(name: str):

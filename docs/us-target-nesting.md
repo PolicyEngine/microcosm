@@ -320,21 +320,54 @@ nesting receipts. At its end, it checks again that each district block adds
 up to its state row, after the passes that run later (the AGI bands, the
 restamps and aging).
 
-On the pinned feed the compile holds 27,174 targets (28,095 before) and
-`national_state` keeps 6,295. 921 district rows leave national `full`: 441
-in the eight states that are at-large on the source plan, which copy their
-state rows; the 436 rows of the filer count, which no state row measures;
-and 44 rows of states whose factor is outside the band (charitable amount
-10, ordinary dividends 2, qualified dividends 2, rental and royalty income
-26, tax-exempt interest 4). The 20,879 district rows that stay are the rows
-of local `state_cd`, with the values of the local rule before, to a relative
-difference of 7.0e-16 at most, and the aging factor of their state row. Their
-metadata moves: `cross_grain_value_before` and `cross_grain_factor` are read
-before aging and before any pair's factor, the 854 taxable-interest district
-rows take their state row's rebase and period keys, and the keys of the
-retired rules leave (`soi_share_total_source_record_id`, and the two concept
-keys of the capital-gains rows). So the versions of local `full` and
-`state_cd` move, and their counts do not.
+On the pinned feed the compile holds 27,653 targets (28,095 before) and
+`national_state` 6,347 (6,295 before). National `full` binds the 21,306
+district rows of local `state_cd`, so 494 of the district file's 21,800 rows
+leave it: 450 in the eight states that are at-large on the source plan (nine
+seats for each of 50 measures), which copy their state rows, and 44 rows of
+states whose factor is outside the band (charitable amount 10, ordinary
+dividends 2, qualified dividends 2, rental and royalty income 26, tax-exempt
+interest 4). The 20,879 district rows of the other 49 measures have the
+values of the local rule before, to a relative difference of 7.0e-16 at
+most, and the aging factor of their state row. Their metadata moves:
+`cross_grain_value_before` and `cross_grain_factor` are read before aging
+and before any pair's factor, the 854 taxable-interest district rows take
+their state row's rebase and period keys, and the keys of the retired rules
+leave (`soi_share_total_source_record_id`, and the two concept keys of the
+capital-gains rows). So the versions of local `full` and `state_cd` move.
+
+**The filer count at every level** (ruled 7 December 2026). The district
+file's `tax_filer_individual_count` is the number of individuals on returns
+(IRS column N2: filers, spouses and dependents). The first district targets
+(#187, 26 June 2026) compiled it at district geography only, and that commit
+gives no reason. So the compile dropped the 51 Historic Table 2 state rows
+and the 11 US rows of tax year 2022 (all returns and ten AGI classes) that
+the feed has. National `full` bound its 436 district rows raw, and local
+`state_cd` kept them off through the register of district measures with no
+state parent. Now the compile keeps the filer count at every level, like
+every other SOI measure:
+
+- its 51 state rows bind in every mode that binds state rows, and its US row
+  of all returns binds in the national modes. Its ten US AGI classes do not:
+  the compile drops an AGI slice whose year is not the build year, unless a
+  pass uprates it;
+- its 427 district rows outside the at-large states nest in their state
+  rows. Their factors are 0.985 to 1.008 of the median, 1.016: the district
+  file counts about 1.6% fewer individuals than Historic Table 2, as it
+  counts fewer returns. Each block closes to 3.7e-16;
+- the register of district measures with no state parent is empty, so a
+  district measure with no state parent stops the compile;
+- it is a count, so aging leaves it at its tax year 2022 value, as it leaves
+  every SOI count. Its loss basis is a count too: a ledger row's
+  `ledger_measure_unit` now gives its basis under the national mapping, as
+  under the local one (`target_loss_weights.fiscal_target_value_basis`). The
+  name rules filed it as an amount, because it is in `sum` mode and its id
+  has no "return". On the pinned feed the unit and the name rules agree on
+  every other row, so no other row's basis moves.
+
+The compile gains 479 rows, and every other target keeps its value
+(`tools/compare_us_target_registries.py`). Like the return counts, this
+count depends on who the model treats as a filer (microcosm#1644).
 
 ## National to state: twenty SOI quantities (microcosm#1243)
 
@@ -477,7 +510,7 @@ pairs and the second copy of the US return count stop binding; 408 state AGI
 band rows follow; and 5,541 district-file rows of 13 measures nest in the
 state rows after them (427 of each measure, and 417 of the charitable
 amount, whose Washington districts are out of the band). The compile holds
-27,174 targets and `national_state` 6,295. Before the one call, 5,668
+27,653 targets and `national_state` 6,347. Before the one call, 5,668
 district-file rows (436 of each) took the factor of their quantity beside
 their state rows, and the compile held 28,095. With the first fourteen pairs on the earlier feed
 (`13294b93`), the compile went from 28,116 to 28,101 targets and

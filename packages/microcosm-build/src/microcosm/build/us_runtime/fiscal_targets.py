@@ -3476,11 +3476,10 @@ def _soi_reference_from_fact(
         if congressional_district_geoid is None:
             return None
     measure_id = _measure_id(fact)
-    if (
-        measure_id == "tax_filer_individual_count"
-        and geography_level != "congressional_district"
-    ):
-        return None
+    # The filer count (individuals on returns) compiles at every level like
+    # every other SOI measure, so its district rows nest in its Historic
+    # Table 2 state rows (ruled 7 December 2026, microcosm#1760). Until then
+    # it compiled at district geography only, the scope of #187.
     if (
         measure_id in US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
         and _is_soi_congressional_district_record_set(fact)
