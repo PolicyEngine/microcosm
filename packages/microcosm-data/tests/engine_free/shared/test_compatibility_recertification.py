@@ -851,6 +851,31 @@ def test_certified_child_passes_the_publication_contract(
     assert "build_manifest" not in manifest["artifacts"]
 
 
+def test_the_parent_replay_does_not_require_a_certification_record(
+    candidate, monkeypatch
+):
+    """A parent published before either format of certification existed
+    carries neither the shared record nor the old manifest block (tracker
+    task 7b · 6), so the replay of its contract lifts that requirement."""
+
+    from microcosm.data import contract
+
+    release_dir, artifact_root = candidate
+    parent = json.loads((release_dir / recert.REPORT_FILE).read_text())["parent"]
+    options_seen = []
+
+    def record_the_options(directory, **options):
+        options_seen.append(options)
+        return []
+
+    monkeypatch.setattr(contract, "validate_release_dir", record_the_options)
+    recert.replay_parent_contract(release_dir, parent, artifact_root=artifact_root)
+
+    assert options_seen == [
+        {"artifact_root": artifact_root, "require_certification_record": False}
+    ]
+
+
 def test_a_child_of_a_build_folder_parent_certifies(
     folder_parent, tmp_path, monkeypatch
 ):
