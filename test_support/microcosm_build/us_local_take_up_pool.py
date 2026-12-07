@@ -17,8 +17,9 @@ The stand-in reads the frames of the take-up step's own tests
 - ``is_medicaid_eligible`` is the person's ``stub_medicaid_eligible``.
 
 Each run's log records the SSI take-up cells its batch read
-(``takes_up_ssi_if_eligible``), so a test can check that a Medicaid run saw
-the SSI take-up the step assigned. :func:`stand_in_ssi_person_uncapped_amount`
+(``takes_up_ssi_if_eligible``) and their dtype, so a test can check that a
+Medicaid run saw the SSI take-up the step assigned, in the form a serial run
+reads it. :func:`stand_in_ssi_person_uncapped_amount`
 and :func:`stand_in_medicaid_person_eligibility` replace the batch loops
 themselves in a test's own process, as the step's own tests do, and log the
 whole view as one batch.
@@ -30,7 +31,10 @@ environment, which spawned workers inherit:
   batch to ``<pid>.jsonl`` there, with the variable, the batch number and
   count, the batch's household ids, and the SSI take-up cells it read;
 - :data:`FAIL_ON_HOUSEHOLD`: a household id; a batch that holds it raises
-  ``RuntimeError``.
+  ``RuntimeError``;
+- :data:`REFUSE_ON_HOUSEHOLD`: a household id; a batch that holds it raises
+  ``ValueError``, as the national tool's batches do when they refuse an
+  engine (one that computed a population-wide sum, for example).
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ __all__ = [
     "ELIGIBLE",
     "ENGINE_LOG",
     "FAIL_ON_HOUSEHOLD",
+    "REFUSE_ON_HOUSEHOLD",
     "SSI",
     "UNCAPPED",
     "engine_log",
@@ -59,6 +64,7 @@ __all__ = [
 
 ENGINE_LOG = "MICROCOSM_TEST_LOCAL_TAKE_UP_ENGINE_LOG"
 FAIL_ON_HOUSEHOLD = "MICROCOSM_TEST_LOCAL_TAKE_UP_FAIL_ON_HOUSEHOLD"
+REFUSE_ON_HOUSEHOLD = "MICROCOSM_TEST_LOCAL_TAKE_UP_REFUSE_HOUSEHOLD"
 
 #: The stand-in engine's inputs, as the take-up tests' frames name them.
 UNCAPPED = "stub_uncapped_ssi"
@@ -76,6 +82,12 @@ def _record(variable: str, frame, *, batch: int, batches: int) -> None:
     failing = os.environ.get(FAIL_ON_HOUSEHOLD)
     if failing and int(failing) in households:
         raise RuntimeError(f"the stand-in engine refuses household {failing}")
+    refused = os.environ.get(REFUSE_ON_HOUSEHOLD)
+    if refused and int(refused) in households:
+        raise ValueError(
+            f"the stand-in engine refuses household {refused}: it computed a "
+            "population-wide sum"
+        )
     directory = os.environ.get(ENGINE_LOG)
     if not directory:
         return
@@ -85,6 +97,7 @@ def _record(variable: str, frame, *, batch: int, batches: int) -> None:
         "batches": batches,
         "households": households,
         "ssi_take_up": _ssi_take_up(person),
+        "ssi_dtype": str(person[SSI].dtype) if SSI in person.columns else None,
     }
     with (Path(directory) / f"{os.getpid()}.jsonl").open("a") as handle:
         handle.write(json.dumps(event, sort_keys=True) + "\n")

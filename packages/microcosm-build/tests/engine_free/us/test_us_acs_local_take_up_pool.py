@@ -53,6 +53,7 @@ from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_m
 from test_support.microcosm_build.us_local_take_up_pool import (
     ENGINE_LOG,
     FAIL_ON_HOUSEHOLD,
+    REFUSE_ON_HOUSEHOLD,
     SSI,
     engine_log,
     install_take_up_stand_in,
@@ -196,6 +197,31 @@ def test_a_footprint_that_cannot_be_read_is_planned_at_six_gib() -> None:
     assert plan.memory_cap_bytes == 18 * _GIB
 
 
+def test_the_printed_plan_says_whether_its_planned_peak_is_within_the_budget() -> None:
+    """An operator's count can plan above the budget, and the printed plan
+    says so, as materialize's does; the formula's plan is within it. A run
+    size that is not known is printed as such."""
+
+    operator = plan_local_take_up_workers(
+        _materialize_plan("3", memory_gib=32),
+        parent_footprint_bytes=20 * _GIB,
+        batch_size=40_000,
+    )
+    assert operator.planned_peak_bytes > operator.memory_budget_bytes
+    assert "above the budget of" in operator.describe("Engine pre-pass uncapped_ssi")
+    formula = plan_local_take_up_workers(
+        _materialize_plan(), parent_footprint_bytes=20 * _GIB, batch_size=40_000
+    )
+    assert formula.planned_peak_bytes <= formula.memory_budget_bytes
+    assert "within the budget of" in formula.describe("Engine pre-pass uncapped_ssi")
+    size_not_known = plan_local_take_up_workers(
+        _materialize_plan(), parent_footprint_bytes=20 * _GIB, batch_size=None
+    )
+    assert "of a size not known" in size_not_known.describe(
+        "Engine pre-pass uncapped_ssi"
+    )
+
+
 def test_the_pool_starts_no_more_workers_than_batches_and_hands_on_the_lock_check(
     monkeypatch,
 ) -> None:
@@ -290,7 +316,14 @@ class _TakeUpRuns:
             n_donor=_DONOR_HOUSEHOLDS, n_acs_households=_ACS_HOUSEHOLDS
         )
 
-    def run(self, *, label: str, workers=None, batch_directory=None):
+    def run(
+        self,
+        *,
+        label: str,
+        workers=None,
+        batch_directory=None,
+        hh_chunk: int = _HH_CHUNK,
+    ):
         """The step, with each process's stand-in engine log."""
 
         log_directory = self.tmp_path / f"engine-log-{label}"
@@ -301,19 +334,20 @@ class _TakeUpRuns:
             seed=5,
             targets=self.targets,
             summary_path=self.tmp_path / "staging.summary.json",
-            hh_chunk=_HH_CHUNK,
+            hh_chunk=hh_chunk,
             workers=workers,
             batch_directory=batch_directory,
             worker_setup=install_take_up_stand_in,
         )
         return result, receipt, engine_log(log_directory)
 
-    def pooled(self, workers: int, *, label: str):
+    def pooled(self, workers: int, *, label: str, hh_chunk: int = _HH_CHUNK):
         batch_directory = self.tmp_path / f"batches-{label}"
         result, receipt, engines = self.run(
             label=label,
             workers=_pooled_plan(str(workers)),
             batch_directory=batch_directory,
+            hh_chunk=hh_chunk,
         )
         assert not batch_directory.exists(), label
         return result, receipt, engines
@@ -352,6 +386,25 @@ def test_pooled_runs_give_the_serial_assignment_at_any_worker_count(
         return runs.outputs(result, receipt, label=f"pooled-{workers}")
 
     pooled = assert_identical_across_worker_counts(run, worker_counts=(1, 2, 3))
+    assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
+
+
+def test_views_that_fit_in_one_batch_give_the_serial_assignment(
+    monkeypatch, tmp_path
+) -> None:
+    """With ``--hh-chunk`` above each view's households every run is one
+    batch: a worker computes a selection of all the view's households, where
+    the serial loop computes the view itself. The assignment is the same."""
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    serial_result, serial_receipt, _ = runs.run(label="serial", hh_chunk=1_000)
+    serial = runs.outputs(serial_result, serial_receipt, label="serial")
+    result, receipt, engines = runs.pooled(2, label="two", hh_chunk=1_000)
+    assert os.getpid() not in engines
+    engine_runs = receipt["engine_prepass"].get("engine_runs")
+    assert engine_runs is not None
+    assert [entry["batches"] for entry in engine_runs] == [1, 1, 1, 1]
+    pooled = runs.outputs(result, receipt, label="pooled")
     assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
 
 
@@ -415,9 +468,23 @@ def test_the_acs_medicaid_run_sees_the_ssi_take_up_the_step_assigned(
 ) -> None:
     """Its batches are the files the ACS SSI run wrote, with each missing SSI
     cell read as True; each of its jobs carries the batch's SSI take-up as
-    the step assigned it, and the worker reads that."""
+    the step assigned it, and the worker reads that, with the dtype a serial
+    step's engine reads."""
 
     runs = _TakeUpRuns(monkeypatch, tmp_path)
+    _serial_result, _serial_receipt, serial_engines = runs.run(label="serial")
+    acs_households = {
+        int(household)
+        for household in runs.frame()
+        .table("household")["household_id"]
+        .to_numpy()[_DONOR_HOUSEHOLDS:]
+    }
+    serial_dtypes = {
+        event["variable"]: event["ssi_dtype"]
+        for event in serial_engines[os.getpid()]
+        if event["households"][0] in acs_households
+    }
+    assert set(serial_dtypes) == {"uncapped_ssi", "is_medicaid_eligible"}
     result, _receipt, engines = runs.pooled(2, label="two")
     person = result.table("person")
     assigned = dict(
@@ -434,6 +501,8 @@ def test_the_acs_medicaid_run_sees_the_ssi_take_up_the_step_assigned(
             if event["batches"] > 1:
                 acs_runs[event["variable"]].append(event)
     assert len(acs_runs["is_medicaid_eligible"]) == _ACS_HOUSEHOLDS // _HH_CHUNK
+    for variable, events in acs_runs.items():
+        assert {event["ssi_dtype"] for event in events} == {serial_dtypes[variable]}
     for event in acs_runs["uncapped_ssi"]:
         assert all(event["ssi_take_up"]), event["batch"]
     saw_false = False
@@ -488,6 +557,27 @@ def test_the_receipt_records_each_runs_plan_batches_and_pool(
         assert os.getpid() not in {stat["worker_pid"] for stat in stats}
 
 
+def test_the_receipt_records_each_workers_peak(monkeypatch, tmp_path) -> None:
+    """Each batch records the largest footprint its worker reached while the
+    batch ran, and each run records each worker's peak, the largest over its
+    batches (Anthony, 7 December 2026)."""
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    _result, receipt, _engines = runs.pooled(2, label="two")
+    engine_runs = receipt["engine_prepass"].get("engine_runs")
+    assert engine_runs is not None
+    for entry in engine_runs:
+        peaks = entry.get("worker_peak_gb")
+        assert peaks is not None, entry["variable"]
+        batch_peaks: dict[str, list[float]] = {}
+        for stat in entry["batch_stats"]:
+            assert stat["worker_peak_gb"] >= stat["worker_footprint_gb"] > 0
+            batch_peaks.setdefault(str(stat["worker_pid"]), []).append(
+                stat["worker_peak_gb"]
+            )
+        assert peaks == {pid: max(values) for pid, values in batch_peaks.items()}
+
+
 def test_a_serial_setting_runs_the_step_here_with_no_batch_file(
     monkeypatch, tmp_path
 ) -> None:
@@ -531,6 +621,31 @@ def test_a_batch_that_fails_in_a_worker_stops_the_step_and_its_files_are_removed
         str(caught.value),
     )
     assert not (tmp_path / "batches-failing").exists()
+
+
+def test_a_refusal_in_a_worker_stops_the_step_as_it_does_in_this_process(
+    monkeypatch, tmp_path
+) -> None:
+    """A batch the engine refuses with ``ValueError`` (an engine that computed
+    a population-wide sum, for example) ends a pooled step with the serial
+    step's ``SystemExit`` and message, and the batch files are removed."""
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    refused = int(runs.frame().table("household")["household_id"].iloc[-1])
+    monkeypatch.setenv(REFUSE_ON_HOUSEHOLD, str(refused))
+    with pytest.raises(SystemExit) as serial:
+        runs.run(label="serial-refused")
+    assert f"the stand-in engine refuses household {refused}" in str(serial.value)
+    batch_directory = tmp_path / "batches-refused"
+    with pytest.raises(BaseException) as pooled:
+        runs.run(
+            label="pooled-refused",
+            workers=_pooled_plan("2"),
+            batch_directory=batch_directory,
+        )
+    assert isinstance(pooled.value, SystemExit), repr(pooled.value)
+    assert str(pooled.value) == str(serial.value)
+    assert not batch_directory.exists()
 
 
 def test_batch_files_an_earlier_run_left_are_removed_before_the_step(
@@ -589,6 +704,9 @@ def test_each_batch_loop_computes_each_batch_with_its_per_batch_function(
     setting, to the per-batch function a pool worker runs, and places its
     values by person id."""
 
+    # Loading the local tool puts the tools directory on ``sys.path``, so
+    # the test runs on its own as well as after the step's tests.
+    load_tool_module()
     import build_us_fiscal_refresh_release as release
 
     assert callable(getattr(release, batch_name, None)), batch_name
