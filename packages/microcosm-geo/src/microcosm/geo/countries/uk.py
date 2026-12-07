@@ -428,6 +428,16 @@ def _resolve_uk_canonical_cached(
                 )
         return idx, oa_str
 
+    primary_predicates = [
+        (lambda s, c=k, v=v: s.column_mask(c, v)) for k, v in canonical
+    ]
+    formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
+    try:
+        return spine.resolve_mask(primary_predicates, error_context=f"[{formatted}]")
+    except GeographyConflictError:
+        if not any(k == "brma" and v in brma_to_extra_rows for k, v in canonical):
+            raise
+
     def _make_pred(col: str, val: str):
         if col == "brma" and val in brma_to_extra_rows:
             extra_idx = brma_to_extra_rows[val]
@@ -443,7 +453,6 @@ def _resolve_uk_canonical_cached(
         return lambda s, c=col, v=val: s.column_mask(c, v)
 
     predicates = [_make_pred(k, v) for k, v in canonical]
-    formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
     return spine.resolve_mask(predicates, error_context=f"[{formatted}]")
 
 

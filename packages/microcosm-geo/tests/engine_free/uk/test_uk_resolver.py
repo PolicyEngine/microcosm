@@ -218,3 +218,8 @@ def test_uk_glengormley_newtownabbey_maps_to_lough_neagh_upper():
     assert res_split_bf.attributes["brma"] == "BELFAST"
     with pytest.raises(GeographyConflictError):
         resolve("uk", {"oa_code": "N20000795", "brma": "CENTRAL_LONDON"})
+
+    # Region + BRMA without explicit oa_code prefers a primary-BRMA OA
+    ni_belfast = resolve("uk", {"region": "NORTHERN_IRELAND", "brma": "BELFAST"})
+    assert ni_belfast.attributes["brma"] == "BELFAST"
+    assert lookup("uk", [ni_belfast.anchor]).brma[0] == "BELFAST"
