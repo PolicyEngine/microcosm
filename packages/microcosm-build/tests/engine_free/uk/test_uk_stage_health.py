@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import json
 import re
+from fractions import Fraction
 
 import numpy as np
 import pandas as pd
@@ -4825,6 +4826,219 @@ def test_the_area_mapping_check_fails_a_draw_that_took_every_household_at_l3(
     assert result.details["frame_holds"] is False
 
 
+_REDRAW_FAILURE = (
+    "the area draw, run again on each household's geography_household_key and "
+    "draw inputs, does not give every household its stored atomic_area_code: a "
+    "draw input, the key or the area changed after the draw, or the stage did "
+    "not draw as declared."
+)
+
+
+def test_the_area_mapping_check_fails_a_draw_that_dropped_the_band_weights(
+    monkeypatch,
+) -> None:
+    """An area draw that took each household without its band's weights (L0
+    as L1, L2 as L3) keeps every household in its region and decile, so its
+    own validation passes, its record carries the block's digests and the
+    shared validation of the stored columns passes too. The check runs the
+    draw again at the level each household's stored inputs give it, which
+    gives other areas, and fails (microcosm#1815)."""
+
+    from microcosm.build import load_country_spec
+    from microcosm.build.uk_runtime import spine_geography as areas
+    from test_support.microcosm_build.uk_conditioned_support_fixtures import (
+        toy_spine_frame,
+    )
+
+    run = _toy_area_runs(2)
+    draw = areas.UKAtomicAreaAssignStageTransform(
+        stage=load_country_spec("uk").sources.stage_map()[
+            areas.ATOMIC_AREA_ASSIGN_STAGE_NAME
+        ],
+        supports=run["supports"],
+    )
+    declared = areas.uk_draw_levels
+
+    def without_band_weights(inputs, definition, supports):
+        levels = np.asarray(declared(inputs, definition, supports), dtype=object)
+        return np.where(levels == "L0", "L1", np.where(levels == "L2", "L3", levels))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(areas, "uk_draw_levels", without_band_weights)
+        placed = draw(toy_spine_frame(clones=2))
+    receipt = draw.checkpoint_metadata()["evidence"]
+    assert receipt["validation"]["outcome"] == "pass"
+    assert not placed.table("household")["atomic_area_code"].equals(
+        run["placed"].table("household")["atomic_area_code"]
+    )
+
+    result = _toy_gate("atomic_area_assign", evidence=receipt, frame=placed)
+    assert not _passed(result)
+    assert result.failures == (
+        f"atomic_area_assign: atomic_mapping_integrity: {_REDRAW_FAILURE}",
+    )
+    assert result.details["agrees_with_binding"] is True
+    assert result.details["frame_holds"] is False
+
+
+def _spi_copy_and_parent(household: pd.DataFrame) -> tuple[int, int]:
+    """The first SPI copy placed at another area than the household it was
+    copied from, and that household's row."""
+
+    from microcosm.build.uk_runtime import copy_id_table
+
+    ids = household["household_id"].to_numpy(dtype=np.int64)
+    by_id = pd.Index(ids)
+    parents = by_id.get_indexer(copy_id_table.parent(ids, "spi_support_channel"))
+    copies = np.flatnonzero(
+        household["household_support_channel"].eq("spi").to_numpy(dtype=bool)
+        & (parents >= 0)
+        & (parents != np.arange(len(ids)))
+    )
+    for row in copies.tolist():
+        parent = int(parents[row])
+        if (
+            household["atomic_area_code"].iloc[row]
+            != household["atomic_area_code"].iloc[parent]
+        ):
+            return row, parent
+    raise AssertionError("the toy frame holds no SPI copy placed elsewhere")
+
+
+def test_the_area_mapping_check_fails_a_copy_left_at_its_parents_area() -> None:
+    """An SPI copy that holds a geography key of its own but its parent's
+    area, ladder, BRMA and flag lies in its own region, so the shared
+    validation of the stored columns passes. The draw, run again on the
+    copy's own key, gives the area the copy stage drew, not its parent's, so
+    the check fails at the transferred boundary (microcosm#1815)."""
+
+    from microcosm.build.uk_runtime.atomic_area_conditioning import (
+        UK_SPINE_AREA_COLUMNS,
+    )
+
+    run = _toy_area_runs(2)
+    household = run["copied"].table("household")
+    row, parent = _spi_copy_and_parent(household)
+    unplaced = household.copy()
+    for column in (
+        *UK_SPINE_AREA_COLUMNS,
+        "local_authority",
+        "brma",
+        "in_rural_fuel_duty_relief_area",
+    ):
+        unplaced.iloc[row, unplaced.columns.get_loc(column)] = household[column].iloc[
+            parent
+        ]
+    for stage in ("spi_copy_areas", "high_value_home_support"):
+        result = _toy_gate(stage, frame=_with_tables(run["copied"], household=unplaced))
+        assert not _passed(result)
+        assert result.failures == (
+            f"{stage}: atomic_mapping_integrity: {_REDRAW_FAILURE}",
+        )
+
+
+@pytest.mark.parametrize(
+    ("column", "failure"),
+    [
+        (
+            "brma",
+            "a Great Britain household's brma is not the area-to-BRMA layer's for "
+            "its stored area.",
+        ),
+        (
+            "in_rural_fuel_duty_relief_area",
+            "a household's in_rural_fuel_duty_relief_area is not the fuel-relief "
+            "layer's flag for its stored area.",
+        ),
+    ],
+)
+def test_the_area_mapping_check_holds_the_brma_and_the_flag_to_their_lookups(
+    column, failure
+) -> None:
+    """A household that holds another household's BRMA, as a copy placed
+    again holds its parent's where the stage did not look it up again, or
+    another fuel-relief flag than its area's, fails: both are lookups of the
+    stored area (microcosm#1815). The area draw's own frame, which carries
+    neither column yet, is not read for them."""
+
+    run = _toy_area_runs(2)
+    household = run["copied"].table("household")
+    great_britain = np.flatnonzero(
+        household["region"].ne("NORTHERN_IRELAND").to_numpy(dtype=bool)
+    )
+    row = int(great_britain[0])
+    changed = household.copy()
+    if column == "brma":
+        other = next(
+            value
+            for value in household["brma"].iloc[great_britain].tolist()
+            if value != household["brma"].iloc[row]
+        )
+        changed.iloc[row, changed.columns.get_loc(column)] = other
+    else:
+        flags = changed[column].to_numpy(dtype=bool).copy()
+        flags[row] = not flags[row]
+        changed[column] = flags
+    result = _toy_gate(
+        "spi_copy_areas", frame=_with_tables(run["copied"], household=changed)
+    )
+    assert not _passed(result)
+    assert result.failures == (f"spi_copy_areas: atomic_mapping_integrity: {failure}",)
+    assert "brma" not in run["placed"].table("household").columns
+    assert _passed(_toy_gate("atomic_area_assign"))
+
+
+def test_the_area_mapping_check_fails_one_key_with_two_sets_of_draw_inputs() -> None:
+    """Two households under one geography key whose draw inputs differ cannot
+    both be the draw of that key, so the draw is not run again and the check
+    fails by name (microcosm#1815)."""
+
+    run = _toy_area_runs(2)
+    household = run["placed"].table("household")
+    regions = household["region"].tolist()
+    other = next(row for row, region in enumerate(regions) if region != regions[0])
+    shared = household.copy()
+    shared.iloc[other, shared.columns.get_loc("geography_household_key")] = household[
+        "geography_household_key"
+    ].iloc[0]
+    result = _toy_gate(
+        "atomic_area_assign", frame=_with_tables(run["placed"], household=shared)
+    )
+    assert not _passed(result)
+    assert result.failures == (
+        "atomic_area_assign: atomic_mapping_integrity: households of one "
+        "geography_household_key hold different draw inputs, so the area draw "
+        "cannot be run again for them.",
+    )
+
+
+def test_the_gates_of_one_boundary_share_one_whole_frame_pass(monkeypatch) -> None:
+    """The two transferred mapping gates read one frame on one binding, so
+    the whole-frame pass runs once for both; another frame runs it again
+    (microcosm#1815)."""
+
+    from microcosm.build.uk_runtime import stage_health
+
+    passes: list[int] = []
+    whole_frame_pass = stage_health._stored_areas_pass
+
+    def counted(*arguments, **keywords):
+        passes.append(1)
+        return whole_frame_pass(*arguments, **keywords)
+
+    monkeypatch.setattr(stage_health, "_stored_areas_pass", counted)
+    stage_health._STORED_AREA_VERDICTS.clear()
+    assert _passed(_toy_gate("spi_copy_areas"))
+    assert _passed(_toy_gate("high_value_home_support"))
+    assert _passed(_toy_gate("spi_copy_areas"))
+    assert len(passes) == 1
+    assert _passed(_toy_gate("spi_copy_areas", clones=1))
+    assert len(passes) == 2
+    assert len(stage_health._STORED_AREA_VERDICTS) <= (
+        stage_health._STORED_AREA_VERDICT_LIMIT
+    )
+
+
 def _flipped(payload: bytes) -> bytes:
     """``payload`` with its last byte flipped: its size, another SHA-256."""
 
@@ -6845,24 +7059,11 @@ def test_the_packaged_copy_gate_holds_later_copies_to_their_parents_council_tax(
     assert outcome(own).status is GateStatus.PASSED
 
 
-@pytest.mark.parametrize(
-    "column",
-    ["council_tax", "council_tax_rebate", "local_authority_code", "brma"],
-)
-def test_the_packaged_copy_gate_lets_a_high_value_copy_take_its_own_place(
-    column,
-) -> None:
-    """A high-value support copy draws its own key and area, and its council
-    tax is rescaled to its new authority (María's ruling of 2026-11-25), so
-    the packaged copy area gate passes one that differs from its parent on
-    any of them, and fails one moved to another region (microcosm#931)."""
+def _packaged_copy_gate_outcome(household: pd.DataFrame):
+    """The packaged copy area gate's outcome on a hand-built household table."""
 
     from microcosm.build import load_country_spec
-    from microcosm.build.gate_battery import (
-        EvidenceContext,
-        GateStatus,
-        evaluate_phase,
-    )
+    from microcosm.build.gate_battery import EvidenceContext, evaluate_phase
     from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 
     (entry,) = [
@@ -6871,29 +7072,122 @@ def test_the_packaged_copy_gate_lets_a_high_value_copy_take_its_own_place(
         if entry.id == "uk_copy_area_agreement"
     ]
     stage = entry.parameters["stage"]
+    report = evaluate_phase(
+        _one_gate(entry),
+        "transferred",
+        EvidenceContext(
+            frame=_FrameStandIn(household),
+            artifacts={"stage_evidence": {stage: {"stage": stage}}},
+        ),
+        registry=UK_GATE_REGISTRY,
+    )
+    (result,) = report.outcomes
+    return result
 
-    def outcome(household):
-        report = evaluate_phase(
-            _one_gate(entry),
-            "transferred",
-            EvidenceContext(
-                frame=_FrameStandIn(household),
-                artifacts={"stage_evidence": {stage: {"stage": stage}}},
-            ),
-            registry=UK_GATE_REGISTRY,
-        )
-        (result,) = report.outcomes
-        return result
 
-    household = _households_for_the_packaged_copy_gate("high_value_support")
+def _two_priced_authorities() -> tuple[str, str]:
+    """Two England local authorities of the committed Band D resource whose
+    Band D differ."""
+
+    from microcosm.build.uk_runtime.council_tax_band_d import (
+        load_uk_council_tax_band_d,
+    )
+
+    band_d = load_uk_council_tax_band_d().band_d
+    codes = sorted(code for code in band_d if code.startswith("E"))
+    first = codes[0]
+    second = next(code for code in codes if band_d[code] != band_d[first])
+    return first, second
+
+
+def _priced(household: pd.DataFrame) -> pd.DataFrame:
+    """``household`` with every row in one local authority the committed Band
+    D resource prices, so that the copies' council tax can be carried."""
+
+    home, _ = _two_priced_authorities()
+    return household.assign(local_authority_code=home)
+
+
+@pytest.mark.parametrize(
+    "column", ["brma", "geography_household_key", "atomic_area_code", "oa_code"]
+)
+def test_the_packaged_copy_gate_lets_a_high_value_copy_take_its_own_place(
+    column,
+) -> None:
+    """A high-value support copy draws its own key and area (María's ruling
+    of 2026-11-25), so the packaged copy area gate passes one that differs
+    from its parent on any of them, and fails one moved to another region
+    (microcosm#931). The area mapping gates hold those columns to the draw
+    and the lookups (microcosm#1815)."""
+
+    from microcosm.build.gate_battery import GateStatus
+
+    household = _priced(_households_for_the_packaged_copy_gate("high_value_support"))
     moved = household.copy()
-    if moved[column].dtype == np.float64:
-        moved.loc[2, column] += 1.0
-    else:
-        moved.loc[2, column] = f"{column}-drawn"
-    passed = outcome(moved)
+    moved.loc[2, column] = f"{column}-drawn"
+    passed = _packaged_copy_gate_outcome(moved)
     assert passed.status is GateStatus.PASSED, passed.result.failures
     assert passed.result.details["layers"]["high_value_support"]["copies_checked"]
+    assert passed.result.details["rescaled"] == {"high_value_support": True}
+    # The hand-built table carries no kept draw or point: no home is localised.
+    assert passed.result.details["home_values_on_knots"] is None
     elsewhere = household.copy()
     elsewhere.loc[2, "region"] = "WALES"
-    assert outcome(elsewhere).status is GateStatus.FAILED
+    assert _packaged_copy_gate_outcome(elsewhere).status is GateStatus.FAILED
+
+
+def test_the_packaged_copy_gate_holds_a_high_value_copys_bill_to_its_parents() -> None:
+    """A high-value support copy's council tax is its parent's carried to
+    its own local authority (microcosm#1815): the parent's own where the
+    copy stays in its parent's authority, and the parent's times the new
+    authority's Band D over the former one's where it moves. A copy with any
+    other bill or rebate fails by name, and so does one placed in another
+    authority that kept its parent's bill."""
+
+    from microcosm.build.gate_battery import GateStatus
+    from microcosm.build.uk_runtime.council_tax_band_d import (
+        load_uk_council_tax_band_d,
+    )
+
+    home, away = _two_priced_authorities()
+    household = _priced(_households_for_the_packaged_copy_gate("high_value_support"))
+    assert _packaged_copy_gate_outcome(household).status is GateStatus.PASSED
+
+    for column in ("council_tax", "council_tax_rebate"):
+        other = household.copy()
+        other.loc[2, column] += 1.0
+        failed = _packaged_copy_gate_outcome(other)
+        assert failed.status is GateStatus.FAILED
+        assert failed.result.failures == (
+            f"cgt_residential_split: copy_area_agreement: high_value_support: a "
+            f"copy's {column} is not its parent's carried to the copy's "
+            "local_authority_code.",
+        )
+        assert failed.result.details["rescaled"] == {"high_value_support": False}
+
+    kept = household.copy()
+    kept.loc[2, "local_authority_code"] = away
+    failed = _packaged_copy_gate_outcome(kept)
+    assert failed.status is GateStatus.FAILED
+    assert failed.result.failures == (
+        "cgt_residential_split: copy_area_agreement: high_value_support: a copy's "
+        "council_tax is not its parent's carried to the copy's "
+        "local_authority_code.",
+    )
+
+    band_d = load_uk_council_tax_band_d().band_d
+    ratio = band_d[away] / band_d[home]
+    carried = kept.copy()
+    for column in ("council_tax", "council_tax_rebate"):
+        carried.loc[2, column] = float(
+            Fraction(float(household.loc[0, column])) * ratio
+        )
+    passed = _packaged_copy_gate_outcome(carried)
+    assert passed.status is GateStatus.PASSED, passed.result.failures
+
+    # An authority the Band D resource does not price cannot be carried to.
+    unpriced = household.copy()
+    unpriced.loc[2, "local_authority_code"] = "local_authority_code-drawn"
+    refused = _packaged_copy_gate_outcome(unpriced)
+    assert refused.status is GateStatus.FAILED
+    assert "cannot be carried again" in refused.result.failures[0]

@@ -42,6 +42,9 @@ def _frame() -> object:
             "age": [40] * _COUNT,
             "is_benunit_head": [True] * _COUNT,
             "is_household_head": [True] * _COUNT,
+            # An input the spine stores from its root stage, which the
+            # batched engine pass requires as a stored column.
+            "months_since_last_birthday": [0.0] * _COUNT,
         }
     )
     benunit = pd.DataFrame({"benunit_id": ids * 100 + 1})

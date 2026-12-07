@@ -41,6 +41,14 @@ The target registry binds Census household and demographic rows from the reviewe
 
 The spine's gate batteries check the geography. At the assembled boundary, `uk_atomic_area_mapping_integrity` checks the base area draw. At the transferred boundary, the gates check the SPI copies' areas (`uk_spi_copy_area_mapping_integrity`) and the high-value support copies' (`uk_high_value_copy_area_mapping_integrity`), each later copy's agreement with its parent (`uk_copy_area_agreement`), the BRMA and local-authority engine domains (`uk_brma_enum_domain`, `uk_local_authority_enum_domain`), the geography ladder (`uk_geography_ladder`), the ranking of the localised home values (`uk_stage_area_home_values_ranking`) and council tax reductions within the bill (`uk_council_tax_reduction_within_bill`). The local battery's own BRMA recheck, `uk_local_brma_enum_domain`, retired when the dense line took its areas from the spine.
 
+The three mapping gates do more than check that each stored ladder column is the lookup of its stored area (microcosm#1815):
+
+- They run the area draw again, once for each distinct geography key, on that key's stored draw inputs. Every household must hold the area, system and basis that the draw gives. The draw is keyed, so the comparison is exact. A draw that dropped the band weights fails, and so does a copy left at its parent's area under a key of its own.
+- Where the frame carries them, each Great Britain household's BRMA must be the area-to-BRMA layer's for its stored area, and each household's rural fuel duty relief flag the fuel-relief layer's.
+- The two transferred mapping gates read one frame, so this whole-frame pass runs once for both.
+
+`uk_copy_area_agreement` also holds the high-value support copies, which are placed again: each copy's council tax and rebate must be its parent's carried to the copy's local authority (the Band D ratio), and every England and Wales owner's home value must be its constituency's knots at its kept slice point. The gates do not hold Northern Ireland's BRMAs, which are drawn from census counts on an engine read.
+
 To include raw spine construction in the same execution, pass `--spine-request /data/uk/spine-request.json` instead of `--input-h5`. This file is a JSON array of the raw-source arguments accepted by `uk_runtime.spine_build` (the arguments of `tools/build_uk_frs_spine.py`):
 
 ```json

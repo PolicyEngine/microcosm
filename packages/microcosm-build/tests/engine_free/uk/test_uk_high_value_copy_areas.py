@@ -827,3 +827,160 @@ def test_the_transform_reads_homes_again_at_the_resources_it_is_given() -> None:
     transform(_localised_spine(1))
     evidence = transform.checkpoint_metadata()["evidence"]
     assert evidence["home_value"]["knots"]["sha256"] == _home_values().knots_sha256
+
+
+# --- the copy-area gate's holds on the copies placed again (microcosm#1815) -----------
+
+
+@functools.cache
+def _committed_run(clones: int):
+    """The toy owners localised on the committed knots and regional
+    reference, then the stage at the committed Band D, as a spine build runs
+    it: the frame the packaged copy-area gate reads its two holds on."""
+
+    from microcosm.build.uk_runtime.area_home_values import (
+        load_committed_area_home_values_resources,
+    )
+    from microcosm.build.uk_runtime.council_tax_band_d import (
+        load_uk_council_tax_band_d,
+    )
+
+    resources = load_committed_area_home_values_resources()
+    frame = _spine(clones)
+    household = frame.table("household").copy()
+    weights = np.asarray(frame.weights_for("household").values, dtype=np.float64)
+    drawn = household["main_residence_value"].to_numpy(dtype=np.float64)
+    result = localise_area_home_values(household, weights, drawn, resources=resources)
+    sources = household["source_household_id"].to_numpy(dtype=np.int64)
+    household["main_residence_value"] = result.value
+    household[RANK_BASIS_COLUMN] = result.rank_basis
+    household[SLICE_POINT_COLUMN] = result.slice_point
+    household["property_wealth"] = result.value + 20_000.0 + 1_250.0 * sources
+    household = uprate_household_property_by_region(
+        household, resources.regional_reference, denominator_column=RANK_BASIS_COLUMN
+    )
+    brma_layer, brma_sha = load_committed_brma_layer()
+    counts, counts_sha = load_committed_brma_counts()
+    rfdr_layer, rfdr_sha = load_committed_rfdr_layer()
+    return hv.support_uk_high_value_homes(
+        _rebuilt(frame, household, frame.table("person")),
+        definition=toy_area_draw_definition(),
+        supports=toy_conditioned_supports(),
+        engine=_Engine(),
+        brma_layer=brma_layer,
+        brma_layer_sha256=brma_sha,
+        count_resource=counts,
+        count_resource_sha256=counts_sha,
+        rfdr_layer=rfdr_layer,
+        rfdr_layer_sha256=rfdr_sha,
+        band_d=load_uk_council_tax_band_d(),
+        home_values=resources,
+        stratum_lower=_STRATUM,
+        copies=_COPIES,
+    )
+
+
+def _copy_area_gate(frame: Frame):
+    """The packaged copy-area gate on ``frame``."""
+
+    from importlib.resources import files
+
+    from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+
+    gates = json.loads(files("microcosm.build.uk").joinpath("gates.json").read_text())
+    (parameters,) = [
+        gate["parameters"]
+        for gate in gates["gates"]
+        if gate["id"] == "uk_copy_area_agreement"
+    ]
+    assert parameters["rescaled_by_copy_layer"] == {
+        "high_value_support": ["council_tax", "council_tax_rebate"]
+    }
+    assert parameters["home_values"] == {"knots": KNOTS_RESOURCE}
+    return uk_stage_health_gate(
+        evidence={"stage": parameters["stage"]},
+        stage=parameters["stage"],
+        check=parameters["check"],
+        parameters=parameters,
+        frame=frame,
+    )
+
+
+def _with_household(frame: Frame, household: pd.DataFrame) -> Frame:
+    return _rebuilt(frame, household, frame.table("person"))
+
+
+@pytest.mark.parametrize("clones", [1, 3])
+def test_the_packaged_copy_area_gate_passes_the_stages_own_frame(clones) -> None:
+    """The stage's frame, with copies placed in other authorities and other
+    constituencies, passes both holds: each copy's bill is its parent's
+    carried to its authority, and each home is its constituency's knots at
+    its kept point."""
+
+    result = _committed_run(clones)
+    household = result.frame.table("household")
+    copies = _copies(household)
+    parents = _parents(household, copies)
+    assert (
+        household.loc[copies, "local_authority_code"].to_numpy(dtype=object)
+        != parents["local_authority_code"].to_numpy(dtype=object)
+    ).any()
+    assert _moved_in_england_and_wales(household).any()
+    passed = _copy_area_gate(result.frame)
+    assert passed.passed, passed.failures
+    assert passed.details["rescaled"] == {"high_value_support": True}
+    assert passed.details["home_values_on_knots"] is True
+
+
+def test_the_copy_area_gate_fails_a_moved_copy_that_kept_its_parents_bill() -> None:
+    result = _committed_run(3)
+    household = result.frame.table("household")
+    copies = np.flatnonzero(_copies(household))
+    parents = _parents(household, _copies(household))
+    moved = (
+        household["local_authority_code"].to_numpy(dtype=object)[copies]
+        != parents["local_authority_code"].to_numpy(dtype=object)
+    ) & (household["region"].to_numpy(dtype=object)[copies] != NI)
+    differs = moved & (
+        household["council_tax"].to_numpy()[copies] != parents["council_tax"].to_numpy()
+    )
+    assert differs.any()
+    row = int(copies[np.flatnonzero(differs)[0]])
+    kept = household.copy()
+    kept.iloc[row, kept.columns.get_loc("council_tax")] = float(
+        parents["council_tax"].to_numpy()[np.flatnonzero(differs)[0]]
+    )
+    failed = _copy_area_gate(_with_household(result.frame, kept))
+    assert not failed.passed
+    assert failed.failures == (
+        "cgt_residential_split: copy_area_agreement: high_value_support: a copy's "
+        "council_tax is not its parent's carried to the copy's local_authority_code.",
+    )
+    assert failed.details["rescaled"] == {"high_value_support": False}
+
+
+def test_the_copy_area_gate_fails_a_moved_copy_that_kept_its_parents_home() -> None:
+    result = _committed_run(3)
+    household = result.frame.table("household")
+    copies = np.flatnonzero(_copies(household))
+    parents = _parents(household, _copies(household))
+    moved = np.flatnonzero(_moved_in_england_and_wales(household))
+    assert len(moved)
+    row = int(copies[moved[0]])
+    kept = household.copy()
+    kept.iloc[row, kept.columns.get_loc("main_residence_value")] = float(
+        parents["main_residence_value"].to_numpy()[moved[0]]
+    )
+    failed = _copy_area_gate(_with_household(result.frame, kept))
+    assert not failed.passed
+    assert failed.failures == (
+        "cgt_residential_split: copy_area_agreement: an England and Wales owner's "
+        "main_residence_value is not its constituency_code's knots at its "
+        "main_residence_value_slice_point.",
+    )
+    assert failed.details["home_values_on_knots"] is False
+    # A frame that carries no kept point cannot be held, and says so by name.
+    without = household.drop(columns=[SLICE_POINT_COLUMN])
+    absent = _copy_area_gate(_with_household(result.frame, without))
+    assert not absent.passed
+    assert SLICE_POINT_COLUMN in absent.failures[0]

@@ -462,13 +462,16 @@ class UKSpineGateKernel(KernelBase):
         from . import (
             atomic_area_conditioning,
             atomic_area_support,
+            brma_area_layer,
             council_tax_constants,
             frs_area_draw_columns,
             graph_kernels,
             household_lineage,
             national_frame,
             receipt_counts,
+            rfdr_area_layer,
             rowwise_geography,
+            spine_geography,
         )
         from .solve_scope import uk_solve_fingerprint
 
@@ -495,7 +498,10 @@ class UKSpineGateKernel(KernelBase):
         # the FRS region codes in rowwise_geography, canonical_json and the
         # keyed uniforms the operator's module holds), reading the support
         # channel's copies off the copy lineage (source_lineage,
-        # household_lineage); and the engine the kernel is built with,
+        # household_lineage), and which holds each stored BRMA and fuel-relief
+        # flag to its area's lookup (spine_geography's lookups over
+        # brma_area_layer and rfdr_area_layer, microcosm#1815); and the engine
+        # the kernel is built with,
         # through which each phase's enum gates resolve a domain no artifact
         # supplies (the engine adapter's PolicyEngineUKEngine.enum_domain).
         # What only one phase's
@@ -534,6 +540,9 @@ class UKSpineGateKernel(KernelBase):
                         graph_randomness,
                         source_lineage,
                         household_lineage,
+                        spine_geography,
+                        brma_area_layer,
+                        rfdr_area_layer,
                     ),
                     "country_resources": uk_solve_fingerprint(),
                 }
