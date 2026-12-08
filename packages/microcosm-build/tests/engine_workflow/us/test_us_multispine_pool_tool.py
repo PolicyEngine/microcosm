@@ -391,7 +391,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # known-gap hold-out (microcosm#1760). The local modes' two
             # district rules leave the target sets when the compile nests
             # every district row in one call (microcosm#1760).
-            "spec_sha256": "5b16eaa798d49a9ebc84bfbfd81ad022cd34194cc83df5c6731ac1854fb3d430",
+            "spec_sha256": "a0692c04a801ee92e8467da5e1da9fe397b7d66490410b291b196a54c9f6214a",
         },
     }
 

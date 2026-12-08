@@ -34,6 +34,7 @@ from microcosm.build.ledger_targets import (
     hierarchy_seed_from_catalog,
 )
 from microcosm.build.us_runtime.congressional_district_vintage import (
+    congressional_district_plan_prefix_of_id,
     prepare_congressional_district_vintage_crosswalk,
     translate_congressional_district_facts_to_current_vintage,
 )
@@ -4431,16 +4432,12 @@ def _state_fips(fact: object) -> str | None:
 
 def _congressional_district_geoid(fact: object) -> str | None:
     geoid = _geography_id(fact)
-    for prefix in ("5001700US", "5001900US"):
-        if geoid.startswith(prefix):
-            congressional_district_geoid = geoid.removeprefix(prefix)
-            break
-    else:
+    # A district of any plan: the source plan of a district file, or the
+    # current plan of a translated fact.
+    prefix = congressional_district_plan_prefix_of_id(geoid)
+    if prefix is None:
         return None
-    if len(congressional_district_geoid) != 4:
-        return None
-    if not congressional_district_geoid.isdigit():
-        return None
+    congressional_district_geoid = geoid.removeprefix(prefix)
     state_fips = congressional_district_geoid[:2]
     if state_fips not in US_STATE_FIPS_TO_POSTAL:
         return None

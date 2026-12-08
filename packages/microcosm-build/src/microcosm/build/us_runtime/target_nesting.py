@@ -52,6 +52,10 @@ from microcosm.build.cross_grain import (
     expand_bridge_selectors,
 )
 from microcosm.build.cross_grain_controls import SurfaceRow
+from microcosm.build.us_runtime.congressional_district_vintage import (
+    CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
+    congressional_district_crosswalk_source_plan,
+)
 from microcosm.build.us_runtime.cross_grain_declarations import (
     COUNTY_ACS_HOUSEHOLDS,
     COUNTY_POPULATION,
@@ -530,9 +534,10 @@ def nest_soi_levels(
         specs: The specs of a compile, or of a surface.
         national_legs: The country-to-state legs; their ``rows`` are
             positions in ``specs``.
-        crosswalk: The 117th->119th CD crosswalk the compile used; it names
-            each state's source-plan and current-plan districts. ``None`` is
-            refused when a district row is among ``specs``.
+        crosswalk: The CD crosswalk the compile used, from the district
+            file's plan onto the current plan; it names each state's
+            source-plan and current-plan districts. ``None`` is refused when
+            a district row is among ``specs``.
         crosswalk_sha256: Recorded in the receipt.
         factor_band: The bound as a ratio to the median factor: a state may
             sit between ``1 / factor_band`` and ``factor_band`` of it.
@@ -1046,8 +1051,12 @@ def nest_soi_levels(
             for measure, values in sorted(factors_by_measure.items())
         },
         "crosswalk": {
-            "source_plan": "117th_congress",
-            "target_plan": "119th_congress",
+            "source_plan": (
+                congressional_district_crosswalk_source_plan(crosswalk)
+                if crosswalk is not None
+                else None
+            ),
+            "target_plan": CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
             "method": "packaged 2020-block population crosswalk",
             "sha256": crosswalk_sha256,
         },

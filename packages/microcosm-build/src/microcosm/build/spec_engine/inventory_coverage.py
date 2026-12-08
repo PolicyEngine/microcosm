@@ -441,8 +441,11 @@ EXPECTED_HASHES = {
     # microcosm#1760's feed re-pin moves both again: congressional_district_geography
     # reads the district file's ty2022 record set and the District of Columbia's
     # Census seat 98 as seat 00.
-    "seed_map": '68b0c9bfadf7b0dc56719bce546d19d62d0ab04e773078922238905f2bee3a49',
-    "seed_protocol": 'fd97e6d5fea2e079f06cbce4f12c98e89e6df0899be6863f00cfff0f741023c1',
+    # microcosm#1760's crosswalk for each source plan moves both again:
+    # congressional_district_geography reads a district id of any plan's
+    # prefix, as the 118th plan's district file needs; no draw changes.
+    "seed_map": '3727285edac85e988d90ebad4622a35e5a4966c2aaabc08cfc14a4c749fe157d',
+    "seed_protocol": 'bf2f86aa22d395d4e3d5ef46f46ba089a5e231f029aff6eeade130ef4de57e88',
     "source_manifest": '43e50ea47dcd50e37474d2c162d7cbd19830e0d9bd4476f58cdd22d6bb6f172e',
     "take_up": 'ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c',
     "tail": 'f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936',

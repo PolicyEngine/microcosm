@@ -304,7 +304,8 @@ def _congressional_district_vintage_crosswalk_provenance() -> dict[str, Any]:
 
     from microcosm.build.us_runtime.congressional_district_vintage import (
         CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
-        load_default_congressional_district_vintage_crosswalk,
+        load_congressional_district_vintage_crosswalk,
+        packaged_congressional_district_vintage_crosswalk_path,
     )
 
     payload = _json_package_resource(
@@ -337,7 +338,11 @@ def _congressional_district_vintage_crosswalk_provenance() -> dict[str, Any]:
 
     # This validates the supported assignment input's columns, district rosters,
     # weights, and population-conservation contract in addition to its byte pin.
-    load_default_congressional_district_vintage_crosswalk()
+    # The location draw reads the 117th crosswalk, whatever the compile's
+    # default plan.
+    load_congressional_district_vintage_crosswalk(
+        packaged_congressional_district_vintage_crosswalk_path("117th_congress")
+    )
     return {**payload, "byte_size": len(raw)}
 
 

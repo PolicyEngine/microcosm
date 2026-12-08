@@ -38,6 +38,15 @@ from microcosm.build.us_runtime.congressional_district_geography import (
     SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
     congressional_district_distribution_from_ledger_facts,
 )
+from microcosm.build.us_runtime.congressional_district_vintage import (
+    DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN,
+    congressional_district_crosswalk_source_plan,
+    congressional_district_plan_of_prefix,
+    default_congressional_district_vintage_crosswalk_path,
+    load_congressional_district_vintage_crosswalk,
+    load_default_congressional_district_vintage_crosswalk,
+    packaged_congressional_district_vintage_crosswalk_path,
+)
 from microcosm.build.us_runtime.release_target_parity import (
     COMPILED_STATUS,
     RED_LINE_COMPILED_FAMILIES,
@@ -453,7 +462,9 @@ def test_district_ptc_amount_never_compiles(cd_record_set: str) -> None:
     """The district file reads its PTC amount from A85530, additional
     Medicare tax, which is not the gross annual PTC that ``assigned_aca_ptc``
     measures (microcosm#1038). The column register drops it at any vintage,
-    while the file's other district and state-total rows compile."""
+    while the file's other district and state-total rows compile: the
+    district rows on the current plan's districts, through the crosswalk of
+    the facts' plan, under the file's own state row."""
     facts = [
         *packaged_reference_facts(),
         _cd_fact(cd_record_set, "return_count", 100_000),
@@ -467,6 +478,13 @@ def test_district_ptc_amount_never_compiles(cd_record_set: str) -> None:
         _cd_fact(cd_record_set, "adjusted_gross_income", 10_000_000_000),
         _cd_fact(
             cd_record_set,
+            "adjusted_gross_income",
+            20_000_000_000,
+            groupby_value_id="hi_02",
+            geography_id="5001700US1502",
+        ),
+        _cd_fact(
+            cd_record_set,
             "premium_tax_credit_amount",
             90_000_000,
             source_column_id="A85530",
@@ -474,7 +492,15 @@ def test_district_ptc_amount_never_compiles(cd_record_set: str) -> None:
         _cd_fact(
             cd_record_set,
             "return_count",
-            100_000,
+            315_360,
+            groupby_value_id="hi_total",
+            geography_level="state",
+            geography_id="0400000US15",
+        ),
+        _cd_fact(
+            cd_record_set,
+            "adjusted_gross_income",
+            30_000_000_000,
             groupby_value_id="hi_total",
             geography_level="state",
             geography_id="0400000US15",
@@ -490,18 +516,29 @@ def test_district_ptc_amount_never_compiles(cd_record_set: str) -> None:
         ),
     ]
     registry = compile_us_fiscal_target_registry(
-        facts, allow_unaged_dollar_targets=True
+        facts,
+        allow_unaged_dollar_targets=True,
+        congressional_district_vintage_crosswalk=load_congressional_district_vintage_crosswalk(
+            packaged_congressional_district_vintage_crosswalk_path("117th_congress")
+        ),
     )
-    district_ids = {
-        spec.metadata["ledger_source_record_id"]
+    compiled = {
+        (
+            spec.metadata["ledger_geography_level"],
+            spec.metadata.get("congressional_district_geoid"),
+            spec.metadata["source_measure_id"],
+        )
         for spec in registry.specs
         if spec.metadata["ledger_source_record_id"].startswith(f"{cd_record_set}.")
     }
-    assert district_ids == {
-        f"{cd_record_set}.hi_01.return_count",
-        f"{cd_record_set}.hi_02.return_count",
-        f"{cd_record_set}.hi_01.adjusted_gross_income",
-        f"{cd_record_set}.hi_total.return_count",
+    assert compiled == {
+        (level, district, measure)
+        for measure in ("return_count", "adjusted_gross_income")
+        for level, district in (
+            ("state", None),
+            ("congressional_district", "1501"),
+            ("congressional_district", "1502"),
+        )
     }
 
 
@@ -712,6 +749,28 @@ def test_exact_district_pins_name_the_pinned_feed_scope_district_file() -> None:
     package_ids = {pair["package_id"] for pair in pairs}
     assert package_ids == {"soi-congressional-district-2022"}
     assert package_ids <= set(hard_target_package_aliases())
+
+
+def test_the_default_crosswalk_maps_the_plan_of_the_scopes_district_file() -> None:
+    """The compile translates the district file with the packaged crosswalk of
+    the file's plan: the plan of the Congress in office in its tax year. The
+    1st Congress sat from 1789 and each sits two years, so tax year 2022 is on
+    the 117th plan and tax years 2023 and 2024 on the 118th. A repin to a
+    district file of another plan fails here until the default crosswalk moves
+    with it."""
+    (year,) = {int(pair["period_value"]) for pair in _scope_district_pairs()}
+    congress = (year - 1789) // 2 + 1
+    plan = congressional_district_plan_of_prefix(f"500{congress - 100:02d}00US")
+    assert DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN == plan
+    assert default_congressional_district_vintage_crosswalk_path() == (
+        packaged_congressional_district_vintage_crosswalk_path(plan)
+    )
+    assert (
+        congressional_district_crosswalk_source_plan(
+            load_default_congressional_district_vintage_crosswalk()
+        )
+        == plan
+    )
 
 
 def test_household_district_distribution_refuses_another_district_file() -> None:

@@ -267,10 +267,17 @@ def test_no_county_materialization_matches_pre_county_surface(
         "load_ledger_consumer_artifact",
         lambda *_: SimpleNamespace(facts=[]),
     )
+
+    def compile_registry(*_args, congressional_district_vintage_crosswalk, **_kwargs):
+        # The compile nests the SOI state and district rows in one call
+        # (microcosm#1760); the stub keeps that step real.
+        return fiscal_targets._nest_soi_levels(
+            TargetRegistry(inputs, country="us"),
+            crosswalk=congressional_district_vintage_crosswalk,
+        )
+
     monkeypatch.setattr(
-        fiscal_targets,
-        "compile_us_fiscal_target_registry",
-        lambda *_a, **_kw: TargetRegistry(inputs, country="us"),
+        fiscal_targets, "compile_us_fiscal_target_registry", compile_registry
     )
     monkeypatch.setattr(
         medicaid_take_up,
