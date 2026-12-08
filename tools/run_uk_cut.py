@@ -62,7 +62,7 @@ read access to the input repositories). Nothing is signed: the
 certification records each check report's SHA-256 and the release manifest
 records the certification's. The build's uploads go through the separately
 installed ``microcosm-emitter``, which preflight starts to check write
-access. See ``docs/uk-cut-anyone.md``.
+access. See ``docs/national-build-runbook.md``.
 """
 
 from __future__ import annotations
@@ -2534,7 +2534,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 only=only,
             )
             if not _print_fetch(results):
-                print("Some inputs are not available; see docs/uk-cut-anyone.md.")
+                print("Some inputs are not available; see docs/national-build-runbook.md.")
                 return 1
             if args.command == "fetch":
                 return 0

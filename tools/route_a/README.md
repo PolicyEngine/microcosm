@@ -57,9 +57,9 @@ the build manifest records the opt-out.
 
 ## Configure and run
 
-For the next US national build (policyengine-us 2.145.3, `block_v1`), follow
-[the operator runbook](../../docs/us-national-build-runbook.md): it lists the
-settings, inputs, steps, times and stop points.
+For a US national build, follow
+[the national build runbook](../../docs/national-build-runbook.md): it lists the
+host, inputs, steps and times, and the certification and upload that follow.
 
 Copy the example and edit its paths and commit before running:
 
