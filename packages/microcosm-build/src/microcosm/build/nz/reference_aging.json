@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
   "feed_identity": {
-    "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-    "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-    "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+    "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+    "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+    "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
     "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
     "consumer_fact_schema_versions": [
       "chronicle.consumer_fact.v5"
     ],
     "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-    "fact_row_count": 12370
+    "fact_row_count": 12535
   },
   "factors": [
     {
@@ -20,15 +20,15 @@
         "operation_version": 1,
         "purpose": "profile_input",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2024,
         "target_period": 2027,
@@ -477,17 +477,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "ird_ty2024_to_ty2027_low",
-        "declaration_sha256": "20ef063ee578c03b4ff377535d7f8a824b8fe6aa958889b1351fa2ebfd04c2de",
+        "declaration_sha256": "880d75e441992fcf5b59a6dbd57743c7ac0b1ff1db209a95d9b55928c8c81bb1",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2024,
         "target_period": 2027,
@@ -1246,7 +1246,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, sections 1–2",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "a64369260f3e10c366df342f21eb1df8c152e931e8419e8ce576a33897d142a6"
+        "receipt_sha256": "4ccee4aca8c737a7bffe272dbc8157c773162f82b6209cb6006ad0571831d4e2"
       }
     },
     {
@@ -1257,15 +1257,15 @@
         "operation_version": 1,
         "purpose": "profile_input",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2024,
         "target_period": 2027,
@@ -1714,17 +1714,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "ird_ty2024_to_ty2027_central",
-        "declaration_sha256": "08b18cadc34f9b18550dd0777199beb06d5070aa800aceb9ce5efd4377bd64ae",
+        "declaration_sha256": "d8a860ed2d6aa0c7487d943ed4f39a029dc5b56f8c0fd297c6d1a1742f2fd910",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2024,
         "target_period": 2027,
@@ -2483,7 +2483,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, sections 1–2",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "d0c1c954f57468b562ac17c96f4c84ec74f12f3949be4e03e3d7ca29c89328ef"
+        "receipt_sha256": "ee546b09b335ab9be3b25b843f5e2d4f37abc22dbd8a027b0aa569258b238cf4"
       }
     },
     {
@@ -2494,15 +2494,15 @@
         "operation_version": 1,
         "purpose": "profile_input",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2024,
         "target_period": 2027,
@@ -2951,17 +2951,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "ird_ty2024_to_ty2027_high",
-        "declaration_sha256": "88077d09f7b4c694615bc91d4f745bffb55ff7a087cf175750cb9e858a0a7947",
+        "declaration_sha256": "f1e6802c76aa3dd158abbc1a23f32952c3ebbe2507232f066e584f7eca0e25ce",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2024,
         "target_period": 2027,
@@ -3720,7 +3720,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, sections 1–2",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "795e726ba05c675ec8829ad2ba861eef52941b86e0e1a5d4e2b230e0a9a128bd"
+        "receipt_sha256": "960c509ed340255ea29018308a9840eb97f712f248cfe859cc1caae0fa9b1409"
       }
     },
     {
@@ -3731,15 +3731,15 @@
         "operation_version": 1,
         "purpose": "profile_input",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2026,
         "target_period": 2027,
@@ -4188,17 +4188,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "p1_ty2026_to_ty2027_low",
-        "declaration_sha256": "b38b79279b379fb5e54eab92d07deab83c11fe1af6c9efa31e325db41d96c38c",
+        "declaration_sha256": "9aa057c9a8eb3b04e414103ec5f4ee4ffeda887383d5f8510282807601484740",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2026,
         "target_period": 2027,
@@ -4957,7 +4957,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, sections 1–2",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "18bb7590e8a4b78e869cff3766a27bd29e9171b36b23dfb1309994fb29a370a2"
+        "receipt_sha256": "f97f59ef43d044fbf937980a9b5fb934087120d25fbc1f0a3d00c15b9bcb4efe"
       }
     },
     {
@@ -4968,15 +4968,15 @@
         "operation_version": 1,
         "purpose": "profile_input",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2026,
         "target_period": 2027,
@@ -5425,17 +5425,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "p1_ty2026_to_ty2027_central",
-        "declaration_sha256": "90290d7fedac41f1464d4eba6a3bbe65649c0c5af1be1b3a14b3983ae3d3df08",
+        "declaration_sha256": "8bfa2567c2a8f5c248ce542ec5dd5205bc6175db9b0d5072b5bc315408193106",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2026,
         "target_period": 2027,
@@ -6194,7 +6194,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, sections 1–2",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "492c93a13573d84678f626281cf810ba1912fc985b96b13b44965aed148284f5"
+        "receipt_sha256": "6cdbb18fe3a27956b81c2c92e98142770735e3ad12acc1424bac89bc7e9297dd"
       }
     },
     {
@@ -6205,15 +6205,15 @@
         "operation_version": 1,
         "purpose": "profile_input",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2026,
         "target_period": 2027,
@@ -6662,17 +6662,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "p1_ty2026_to_ty2027_high",
-        "declaration_sha256": "4379961bc63008344f9feeb5efeff5b08daa5dbade5c488dfb9ac09870fbee54",
+        "declaration_sha256": "eb62362a898e2bf24c84ffa38a9a4e4d90a4786d5705700b6ada164512649d9c",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2026,
         "target_period": 2027,
@@ -7431,7 +7431,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, sections 1–2",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "7d4e0a99053d9d912228e42801d93f8ad65da7e051b67a4e7f7504ae5d116c67"
+        "receipt_sha256": "8d75e6e7291fd329430e170dbc5499b12f070ad203860c827f4a2dd772215a5c"
       }
     },
     {
@@ -7442,15 +7442,15 @@
         "operation_version": 1,
         "purpose": "diagnostic",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2024,
         "target_period": 2026,
@@ -7858,17 +7858,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "observed_ty2026_over_ty2024",
-        "declaration_sha256": "8d2415510102f0b44f376848db87f2e13a0c404abb73bb90548f769d60f6fab8",
+        "declaration_sha256": "84570c41e41cd0d956a85278d58711ea1c3dc65bc272424a6e26bcc7cb43223c",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": 2024,
         "target_period": 2026,
@@ -8615,7 +8615,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, sections 1–2",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "7a6e165af6084d9d250da2590c7138510302309500602ee8a62b990e6f0f6f15"
+        "receipt_sha256": "44cd4a50474d821d55d0214dc72ce0eafdb5fa9e66153b3022c32fb181fb0f60"
       }
     },
     {
@@ -8626,15 +8626,15 @@
         "operation_version": 1,
         "purpose": "money_normalization_input",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": "CY2024",
         "target_period": 2027,
@@ -9085,17 +9085,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "donor_cy2024_to_ty2027_low",
-        "declaration_sha256": "582a77217885654f16e9d7ccbd2c1d11ef9396d1f5cd80eb1a3aafef0f4bf991",
+        "declaration_sha256": "975d8617d1de5ae8c86f737c236a340bcf9e473067dfa2dca3ba12535d371779",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": "CY2024",
         "target_period": 2027,
@@ -9856,7 +9856,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, section 1",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "17368c2b5881349e41a5803959e99141d4967f3a44bb72216ec6666d59d8d6e8"
+        "receipt_sha256": "334f61cf0b6c0f49f0f9c106d2c87754222e523f0f06a23bf43a15f75be13f1a"
       }
     },
     {
@@ -9867,15 +9867,15 @@
         "operation_version": 1,
         "purpose": "money_normalization_input",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": "CY2024",
         "target_period": 2027,
@@ -10326,17 +10326,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "donor_cy2024_to_ty2027_central",
-        "declaration_sha256": "68373f100d23e474b664f8addd750f8433815160e36c79c8860ebcaa6ea16a45",
+        "declaration_sha256": "9778317184cee36717352052d1de38cf3fc1d2fc8a2ee1bb08dfe467d657776d",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": "CY2024",
         "target_period": 2027,
@@ -11097,7 +11097,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, section 1",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "f99b5da9bf52b8985601ea90b059c1ebcc676921a398dbb753856fc9d8d1084e"
+        "receipt_sha256": "9d3327ef5c07ac6e2210d079e7ac0ffdd350e2bd8e770e065a9eae117be5c8ab"
       }
     },
     {
@@ -11108,15 +11108,15 @@
         "operation_version": 1,
         "purpose": "money_normalization_input",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": "CY2024",
         "target_period": 2027,
@@ -11567,17 +11567,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "donor_cy2024_to_ty2027_high",
-        "declaration_sha256": "59cc0cbe87db02bc786411dc7d8909f44dff2276ffe2f09de3f6fb26a2431885",
+        "declaration_sha256": "4c1aece09f6680f37e7eee136ad1f852c7428e344356406c7c894368e9960a42",
         "feed_identity": {
-          "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
-          "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-          "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6",
+          "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+          "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+          "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 12370
+          "fact_row_count": 12535
         },
         "source_period": "CY2024",
         "target_period": 2027,
@@ -12338,7 +12338,7 @@
           "G8-r2 hub rulings 3, 23 October 2026, section 1",
           "NZ hub QES September 2026 re-declaration, 4 November 2026: each quarter from the newest Stats NZ vintage that publishes it (chronicle#405)"
         ],
-        "receipt_sha256": "278894bddc2b43d4c5abec28b99daff3b68d176a76a9490b1cc57d1f8729516b"
+        "receipt_sha256": "53f2b66cf6eec2b4b71597a92eb525bc4928ea87af389482ab5e2c915f8a0a8a"
       }
     }
   ]
