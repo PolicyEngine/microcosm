@@ -58,6 +58,15 @@ def _driver_helpers() -> str:
     return source[source.index("log() {") : source.index("free_bytes() {")]
 
 
+def _acceptance_helpers() -> str:
+    """The driver's stage_done, result_accepted and stage_kept, which it
+    defines as soon as the run directory is known."""
+    source = _driver_source()
+    return source[
+        source.index("stage_done() {") : source.index("# --- 1. Clean worktree")
+    ]
+
+
 def _shell_settings(settings: dict[str, str]) -> str:
     return "".join(f"{name}={shlex.quote(value)}\n" for name, value in settings.items())
 
@@ -307,7 +316,7 @@ def _run_check(tmp_path: Path, settings: dict[str, str], stub_exit: int = 0):
         **settings,
     }
     script = "set -u\n" + _shell_settings(every) + _driver_helpers()
-    script += _function("stage_done") + "\n" + _function("result_accepted") + "\n"
+    script += _acceptance_helpers()
     script += source[start:end] + "echo CHECKED\n"
     result = _run_script(script)
     arguments = json.loads(called.read_text()) if called.exists() else None
@@ -496,7 +505,7 @@ def test_a_pooled_stage_an_earlier_supervisor_finished_is_not_planned_again(
         "BUILD_ENV": "{}",
     }
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()
-    script += _function("stage_done") + "\n" + _function("result_accepted") + "\n"
+    script += _acceptance_helpers()
     script += "wait_prior_supervisor() { :; }\n"
     script += "certify_command() { CERTIFY_ARGV=(certify); }\n"
     script += "PROBE_ARGV=(probe)\n"

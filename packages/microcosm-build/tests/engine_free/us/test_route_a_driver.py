@@ -1469,12 +1469,12 @@ def test_route_a_stops_after_the_build_and_certifies_only_when_asked() -> None:
     assert ': "${ROUTE_A_CERTIFY=0}"' in example
     # The certify stage runs the command certify_command builds, in the
     # release stage's environment.
-    assert (
-        "  certify_command\n"
-        "  write_config certify 45 "
+    section = source[source.index("if ! stage_done certify; then\n") : certify]
+    assert section.index("  certify_command\n") < section.index(
+        "    write_config certify 45 "
         '"${CERTIFY_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- \\\n'
-        '    "${CERTIFY_ARGV[@]}"\n'
-    ) in source
+        '      "${CERTIFY_ARGV[@]}"\n'
+    )
 
 
 def _certify_argv(
@@ -1648,7 +1648,7 @@ def test_route_a_keeps_a_build_that_failed_its_release_gates() -> None:
 
     assert "US_BUILD_FAILED_RELEASE_GATES_EXIT = 3\n" in tool
     assert "BUILT_FAILED_GATES_RC=3\n" in source
-    assert 'result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC"' in source
+    assert 'stage_kept release "0 $BUILT_FAILED_GATES_RC"' in source
     assert 'run_stage release "0 $BUILT_FAILED_GATES_RC"' in source
     assert "run_stage release 0 " not in source
     handoff = source.index('if [ "$ROUTE_A_CERTIFY" != 1 ]; then')

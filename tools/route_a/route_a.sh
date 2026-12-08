@@ -878,6 +878,9 @@ result_accepted() {  # $1 dir, $2 accepted return codes ("0" or "0 2")
   case " $2 " in *" $rc "*) echo "$rc"; return 0 ;; esac
   return 1
 }
+# A stage that will not start again: accepted, or finished by the supervisor
+# of an earlier, stopped driver with a return code run_stage accepts.
+stage_kept() { stage_done "$1" || result_accepted "$RUN/$1-sup" "$2" >/dev/null; }
 
 # --- 1. Clean worktree(s) at pushed commits, with a locked environment. Light
 # (git worktree add + uv sync), so it runs before the wait and fails early. ---
@@ -921,28 +924,31 @@ PEUS=$("$PY" -c 'import importlib.metadata as m; print(m.version("policyengine-u
 log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 # The pool planner plans every pooled stage this run will start, now, before
 # the first stage: the run is refused here when the planner refuses one
-# (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run accepted is
-# kept, not started again, so it is not planned; the dry run runs whenever the
-# release does. Certification of an accepted build is planned at the batch
+# (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run kept is not
+# started again, so it is not planned; the dry run is planned whenever the
+# release is, since it is kept only for the settings it checked. --rebuild
+# sets the accepted build aside after this check, so it plans the release it
+# builds again. Certification of an accepted build is planned at the batch
 # size its build recorded, as at its own stage; of a build this run will
 # make, at the one RELEASE_EXTRA_ARGS gives the release, which records it.
-release_accepted() { stage_done release || result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC" >/dev/null; }
+release_accepted() { stage_kept release "0 $BUILT_FAILED_GATES_RC"; }
+release_kept() { [ "$REBUILD" != 1 ] && release_accepted; }
 accepted_release_id() {  # the accepted release's build ID, from its command
   "$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--release-id")+1])' "$RUN/release-sup/COMMAND.json"
 }
 RUN_STAGES=()
 RUN_BUILD_RECORD=()
-if [ "$CERTIFY_ONLY" != 1 ]; then
-  [ "$MODE" = sample ] || stage_done base || RUN_STAGES+=(base)
-  if ! release_accepted; then
+if [ "$CERTIFY_ONLY" != 1 ] || [ "$REBUILD" = 1 ]; then
+  [ "$MODE" = sample ] || stage_kept base 0 || RUN_STAGES+=(base)
+  if ! release_kept; then
     [ "$ROUTE_A_DRY_RUN" = 1 ] && RUN_STAGES+=(release-dry-run)
     RUN_STAGES+=(release)
   fi
 fi
-[ "$MODE" = probe ] && ! stage_done probe && RUN_STAGES+=(probe)
-if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] && ! stage_done certify; then
+[ "$MODE" = probe ] && ! stage_kept probe 0 && RUN_STAGES+=(probe)
+if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] && ! stage_kept certify 0; then
   RUN_STAGES+=(certify)
-  if release_accepted && ACCEPTED_RID=$(accepted_release_id 2>/dev/null) \
+  if release_kept && ACCEPTED_RID=$(accepted_release_id 2>/dev/null) \
       && [ -f "$RUN/release-out/$ACCEPTED_RID/build_record.json" ]; then
     RUN_BUILD_RECORD=(--build-record "$RUN/release-out/$ACCEPTED_RID/build_record.json")
   fi
@@ -1491,7 +1497,12 @@ if [ "$MODE" = probe ]; then
     run_stage probe-sample 0
   fi
   if ! stage_done probe; then
-    write_config probe 10 172800 800000 "$W" "$BUILD_ENV" -- "${PROBE_ARGV[@]}"
+    # A probe an earlier supervisor finished is accepted as it is: its
+    # config, which plans it, is not written again.
+    wait_prior_supervisor probe
+    if ! result_accepted "$RUN/probe-sup" 0 >/dev/null; then
+      write_config probe 10 172800 800000 "$W" "$BUILD_ENV" -- "${PROBE_ARGV[@]}"
+    fi
     run_stage probe 0
   fi
   log "ROUTE A PROBED: build $RID; $(grep -E '^\[probe\] ' "$RUN/probe-sup/run.log" 2>/dev/null | tail -1 | cut -c9-); report $RUN/probe/report/probe_report.json; not certified; nothing published"
@@ -1561,8 +1572,12 @@ fi
 wait_prior_supervisor certify
 if ! stage_done certify; then
   certify_command
-  write_config certify 45 "${CERTIFY_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- \
-    "${CERTIFY_ARGV[@]}"
+  # A certification an earlier supervisor finished is accepted as it is: its
+  # config, which plans it, is not written again.
+  if ! result_accepted "$RUN/certify-sup" 0 >/dev/null; then
+    write_config certify 45 "${CERTIFY_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- \
+      "${CERTIFY_ARGV[@]}"
+  fi
   run_stage certify 0 "Certification scores the written H5; free disk beside the build."
 fi
 [ -f "$REL_DIR/release_manifest.json" ] || fail "certify accepted but $REL_DIR/release_manifest.json is missing ($ROUTE_A_CERTIFY_TIER tier)"

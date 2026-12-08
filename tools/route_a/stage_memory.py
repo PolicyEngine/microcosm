@@ -51,7 +51,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Final
+from typing import TYPE_CHECKING, Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from load_host_resources import (  # noqa: E402
@@ -60,6 +60,13 @@ from load_host_resources import (  # noqa: E402
 )
 
 del sys.path[0]
+
+if TYPE_CHECKING:
+    # For type checkers only: the command loads these modules from the build
+    # worktree's files, without the package.
+    from microcosm.build.host_resources import ResourceBudget
+    from microcosm.build.pool_planner import PooledStage, PooledStagePlan
+    from microcosm.build.stage_cost_model import StageCostModel
 
 #: Every stage the Route A driver configures.
 STAGES: Final = (
@@ -127,7 +134,7 @@ def load_build_modules(build_worktree: Path) -> BuildModules | None:
     )
 
 
-def pooled_stages(planner: ModuleType, stage: str) -> list[Any]:
+def pooled_stages(planner: ModuleType, stage: str) -> list[PooledStage]:
     """The pooled stages ``stage``'s command runs."""
     if stage == PROBE:
         pooled = planner.POOLED_STAGES.get(PROBE_POOLED_STAGE)
@@ -194,12 +201,12 @@ def stage_plans(
     stage: str,
     *,
     modules: BuildModules,
-    budget: Any,
-    model: Any,
+    budget: ResourceBudget,
+    model: StageCostModel,
     environment: Mapping[str, str],
     release_args: str,
     build_record: Path | None = None,
-) -> list[Any]:
+) -> list[PooledStagePlan]:
     """The planner's plan of each pooled stage ``stage``'s command runs.
 
     Raises:
@@ -221,7 +228,7 @@ def stage_plans(
     return list(plans.values())
 
 
-def admission_bytes(plans: Sequence[Any], budget: Any) -> int:
+def admission_bytes(plans: Sequence[PooledStagePlan], budget: ResourceBudget) -> int:
     """The free memory a stage with ``plans`` waits for: the largest planned
     parent plus one worker (the parent alone when serial), at most the
     budget; 0 with no plan."""
@@ -290,7 +297,7 @@ def main(
     try:
         budget = modules.host_resources.resource_budget(environment)
         model = modules.stage_cost_model.load_stage_cost_model()
-        plans: dict[str, list[Any]] = {}
+        plans: dict[str, list[PooledStagePlan]] = {}
         problems: list[str] = []
         for stage in stages:
             try:
