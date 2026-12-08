@@ -3,4 +3,4 @@
 - The mix is 1.14-1.16 times HMRC's liability over all eight turnover bands with section O taken out.
 - After import VAT, the services reverse charge, capital spending and the VAT gap at their central values, £30-33bn is unexplained. The 8 December bar is not met.
 - Moving retail and wholesale toward ABS turnover shares moves mix VAT by £2.0bn, under the £4.7bn that would make it drive the level.
-- The mix's taxable share by industry group ranks with HMRC's net registered share (rank correlation 0.79), which permits proposing VAT registration by sector (T9a).
+- The mix's taxable share by industry group ranks with HMRC's count of VAT traders, net of out-of-frame traders, as a share of ONS's count of businesses (rank correlation 0.79), which permits proposing a step that sets the model's VAT registration propensity by sector (T9a).

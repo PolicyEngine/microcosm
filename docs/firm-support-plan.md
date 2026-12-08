@@ -345,10 +345,13 @@ and input tax come from fixtures under the pre-registered fallback. On seeds
   met, so VAT as a check stays opt-in.
 - Moving retail and wholesale toward ABS turnover shares moves mix VAT by
   £2.0bn, under the £4.7bn limit, so the tilt does not drive the level.
-- The mix's taxable share by industry group ranks with HMRC's net registered
-  share (rank correlation 0.79), and the four groups furthest below ONS counts
-  are among the least taxable. This permits proposing VAT registration by
-  sector (T9a). T9b stays not run, gate shut.
+- The mix's taxable share by industry group ranks with HMRC's count of VAT
+  traders, net of out-of-frame traders, as a share of ONS's count of
+  businesses (rank correlation 0.79), and the four groups furthest below ONS
+  counts are all in the lower half by taxable share, a weak test since they
+  were known to be exempt-heavy. This permits proposing a step that sets the
+  model's VAT registration propensity by sector (T9a). T9b stays not run, gate
+  shut.
 
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
