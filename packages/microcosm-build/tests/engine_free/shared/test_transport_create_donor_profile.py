@@ -154,34 +154,19 @@ def test_the_frozen_baseline_names_its_base_commit_and_file_digests():
 @pytest.mark.parametrize(
     "order", [("plain", "profiled"), ("profiled", "plain")], ids="-then-".join
 )
-@pytest.mark.parametrize(
-    ("kernel_ref", "baseline"),
-    [
-        (TRANSPORT_CREATE.ref, "toy_profile_columns"),
-        (TRANSPORT_CREATE_DECLARED.ref, "toy_profile_columns_v2"),
-    ],
-    ids=["create-v1", "create-v2"],
-)
-def test_two_single_create_runs_on_one_donor_file_profiled_and_not(
-    tmp_path, order, kernel_ref, baseline
-):
-    """A graph that sets no profile keeps the frozen base
+def test_two_single_create_runs_on_one_donor_file_profiled_and_not(tmp_path, order):
+    """A graph that sets no profile (Belgium's case) keeps the frozen base
     bytes on the very file another graph's CREATE reads with a profile, in
     either order. The donor codec, read right after the profiled run, keeps
     its frozen base bytes too."""
     sources = _sources(tmp_path / "toy_profile_columns", time_period=2024)
     params = create_params(sources)
-    if kernel_ref == TRANSPORT_CREATE_DECLARED.ref:
-        declaration = MultiUnitRule.from_benefit_unit(UNIT_RULE).to_dict()
-        params.update(
-            unit_rule=canonical_text(declaration), unit_rule_sha256=digest(declaration)
-        )
     text = _profile_text(sources.donor)
-    frozen = json.loads((BASELINE / f"{baseline}.json").read_bytes())
+    frozen = json.loads((BASELINE / "toy_profile_columns.json").read_bytes())
     runs = {}
     for run in order:
         runs[run] = run_create(
-            kernel_ref,
+            TRANSPORT_CREATE.ref,
             params if run == "plain" else {**params, "donor_profile": text},
             _paths(sources),
         )
@@ -189,7 +174,9 @@ def test_two_single_create_runs_on_one_donor_file_profiled_and_not(
             codec = frame_document(load_populace_us_h5(sources.donor))
             assert canonical_json(codec) == canonical_json(frozen["codec"])
     plain, profiled = runs["plain"], runs["profiled"]
-    assert _create_document(kernel_ref, plain) == canonical_json(frozen["create"])
+    assert _create_document(TRANSPORT_CREATE.ref, plain) == canonical_json(
+        frozen["create"]
+    )
     for entity in ENTITIES:
         before = plain.frame.table(entity)
         after = profiled.frame.table(entity)

@@ -779,7 +779,7 @@ _ASEC_PROFILE_V1_CHOICES = MappingProxyType(
     }
 )
 
-# Proposed, BE-MC9 choice 7, pending Max's ruling on d3517.
+# BE-MC9 choice 7, ruled by Max on 2026-12-07 (d3517).
 # Version 2 adds closed choices so a sensitivity run can change the mappings.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
     MappingProxyType(
@@ -788,17 +788,17 @@ DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] =
             (_ASEC_PROFILE_NAME, 2): MappingProxyType(
                 {
                     **_ASEC_PROFILE_V1_CHOICES,
-                    # Proposed, BE-MC9 choice 2, pending Max's ruling on d3517.
+                    # BE-MC9 choice 2, ruled by Max on 2026-12-07 (d3517).
                     "school_enrollment_college": (
                         "tertiary",
                         "post_secondary_non_tertiary",
                     ),
-                    # Proposed, BE-MC9 choice 3, pending Max's ruling on d3517.
+                    # BE-MC9 choice 3, ruled by Max on 2026-12-07 (d3517).
                     "school_enrollment_high_school": (
                         "upper_secondary",
                         "lower_secondary",
                     ),
-                    # Proposed, BE-MC9 choice 4, pending Max's ruling on d3517.
+                    # BE-MC9 choice 4, ruled by Max on 2026-12-07 (d3517).
                     "school_enrollment_under_16": (
                         "assumed_universal_schooling",
                         "not_enrolled",
@@ -989,7 +989,7 @@ _A_MARITL = MappingProxyType(
 #: CPS ASEC ``A_ENRLW`` (enrolled last week) and ``A_FTPT`` (full or part
 #: time): 0 not in universe, 1 yes or full time, 2 no or part time.
 _ENROLLMENT_CODES = frozenset({0, 1, 2})
-# Proposed, BE-MC9 choice 1, pending Max's ruling on d3517.
+# BE-MC9 choice 1, ruled by Max on 2026-12-07 (d3517).
 _SCHOOL_ENROLLMENT_SOURCE = "A_HSCOL"
 #: The raw columns the profile reads, by donor table.
 _PROFILE_COLUMNS = MappingProxyType(
@@ -1157,7 +1157,7 @@ def _stage_donor_profile(
     full_time, full_time_blank = _profile_codes(
         person["A_FTPT"], _ENROLLMENT_CODES, missing_ok=True
     )
-    # Proposed, BE-MC9 choice 6, pending Max's ruling on d3517.
+    # BE-MC9 choice 6, ruled by Max on 2026-12-07 (d3517).
     # Validate every survey code even where age bands override it.
     school_codes = (
         _profile_codes(person[_SCHOOL_ENROLLMENT_SOURCE], _ENROLLMENT_CODES)[0]
@@ -1312,7 +1312,7 @@ def _aligned_rows(
 def _education_enrollment(
     codes: np.ndarray, age: pd.Series, choices: Mapping[str, str]
 ) -> np.ndarray:
-    # Proposed, BE-MC9 choice 5, pending Max's ruling on d3517.
+    # BE-MC9 choice 5, ruled by Max on 2026-12-07 (d3517).
     by_code = np.asarray(
         [
             "not_enrolled",
@@ -1324,7 +1324,7 @@ def _education_enrollment(
     enrollment = by_code[codes]
     ages = age.to_numpy(dtype=np.int64)
     under_16 = ages < 16
-    # Proposed, BE-MC9 choice 4, pending Max's ruling on d3517.
+    # BE-MC9 choice 4, ruled by Max on 2026-12-07 (d3517).
     # Assume universal schooling in age bands 3–5, 6–11 and 12–15.
     if choices["school_enrollment_under_16"] == "assumed_universal_schooling":
         by_age = np.asarray(
@@ -1442,7 +1442,7 @@ def _attach_donor_profile(
                 },
             },
         }
-    # Proposed, BE-MC9 choice 8, pending Max's ruling on d3517.
+    # BE-MC9 choice 8, ruled by Max on 2026-12-07 (d3517).
     # The reader's final concept validation refuses full time with not_enrolled.
     return {
         "profile": profile.name,
